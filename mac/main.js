@@ -578,8 +578,8 @@ function createWindow() {
   if (quitting) return;
   const chrome = controlChrome();
   win = new BrowserWindow({
-    width: 1060,
-    height: 720,
+    width: 960,
+    height: 650,
     minWidth: 760,
     minHeight: 520,
     title: 'TwinDesk',
@@ -719,7 +719,7 @@ function updateTray() {
     found.map((d) => [d.id, d.name, d.os]), updates && updates.status.available && updates.status.latest]);
   if (key === trayKey) return;
   trayKey = key;
-  tray.setToolTip(c ? `TwinDesk: ${c.name}` : 'TwinDesk');
+  tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const model = {
     off: modulesAtStart, // General › Modules
     t,

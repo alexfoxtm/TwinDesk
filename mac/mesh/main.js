@@ -482,8 +482,8 @@ function applyLook() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1060,
-    height: 720,
+    width: 960,
+    height: 650,
     minWidth: 760,
     minHeight: 520,
     title: 'TwinDesk',
@@ -559,7 +559,7 @@ function updateTray() {
   const name = c ? c.name : t('the other computer');
   const k = settings.kvm;
   const where = state.input && state.input.where;
-  tray.setToolTip(c ? `TwinDesk: ${c.name}` : 'TwinDesk');
+  tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const found = (state.found || []).filter((d) => !c || d.id !== c.id);
   const other = c ? name : t('Other Computer');
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template({

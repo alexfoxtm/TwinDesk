@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Writes assets/trayTemplate.png (18 pt) and @2x: the app mark's two screens as a menu bar
+// Writes assets/trayTemplate.png (18 pt) and @2x: the fork’s T-in-display menu bar
 // template image (black + alpha; macOS tints it). Run: node dev/tray-icon.js
 'use strict';
 
@@ -7,12 +7,16 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-// Shapes in points on an 18 × 18 canvas: the app mark's two equal screen outlines.
+// Shapes in points on an 18 × 18 canvas: one display with a T monogram and a stand.
 const RECTS = [ // [x, y, w, h, stroke]
-  [1, 5.5, 7.5, 6.5, 1.5],
-  [9.5, 5.5, 7.5, 6.5, 1.5],
+  [1.5, 2.5, 15, 10.5, 1.5],
 ];
-const FILLS = [];
+const FILLS = [ // [x, y, w, h]
+  [6, 5.5, 6, 1.5],       // T crossbar
+  [8.25, 7, 1.5, 3.5],   // T stem
+  [8.25, 13, 1.5, 2],    // stand
+  [5.5, 14.5, 7, 1.5],   // base
+];
 
 function alphaAt(px, py) { // coverage of one point-space sample
   for (const [x, y, w, h, s] of RECTS) {
