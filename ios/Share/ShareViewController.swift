@@ -175,15 +175,53 @@ final class ShareViewController: UIViewController {
                     guard let o = o, o["ok"] as? Bool == true else { return self.notRunning() }
                     let to = (o["to"] as? String) ?? ""
                     let on = o["connected"] as? Bool == true
-                    self.show(on ? tr("Sending to {name}", ["name": to.isEmpty ? tr("the computer") : to]) : tr("Send to Computer"),
-                              on ? self.summary(items) : tr("TwinDesk isn’t connected: they go when it is."))
-                    self.send(items, 0)
+                    let targets = o["targets"] as? [[String: Any]] ?? []
+                    let filesOnly = items.allSatisfy { if case .file = $0 { return true }; return false }
+                    if on && filesOnly && !targets.isEmpty {
+                        self.chooseComputer(targets, connectedName: to) { id, name in
+                            self.line(["t": "select", "to": id])
+                            self.readLine(timeout: 4) { result in
+                                guard result?["selected"] as? Bool == true else {
+                                    return self.show(tr("Couldn’t send"), tr("Couldn’t send to {name}", ["name": name]), done: true)
+                                }
+                                self.show(tr("Sending to {name}", ["name": name]), self.summary(items))
+                                self.send(items, 0)
+                            }
+                        }
+                    } else {
+                        self.show(on ? tr("Sending to {name}", ["name": to.isEmpty ? tr("the computer") : to]) : tr("Send to Computer"),
+                                  on ? self.summary(items) : tr("TwinDesk isn’t connected: they go when it is."))
+                        self.send(items, 0)
+                    }
                 }
             case .failed, .waiting: if !started { started = true; self.notRunning() }
             default: break
             }
         }
         c.start(queue: q)
+    }
+
+    private func chooseComputer(_ targets: [[String: Any]], connectedName: String, picked: @escaping (String, String) -> Void) {
+        let names = targets.prefix(16).compactMap { item -> (String, String)? in
+            guard let id = item["id"] as? String, let name = item["name"] as? String,
+                  id.range(of: #"^[A-Za-z0-9._-]{1,64}\z"#, options: .regularExpression) != nil,
+                  !name.isEmpty, name.count <= 128, name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return (id, name)
+        }
+        DispatchQueue.main.async {
+            let alert = UIAlertController(title: tr("Send to"), message: nil, preferredStyle: .actionSheet)
+            let connected = connectedName.isEmpty ? tr("the computer") : connectedName
+            alert.addAction(UIAlertAction(title: tr("{name} (connected)", ["name": connected]), style: .default) { _ in
+                self.q.async { picked("", connected) }
+            })
+            for (id, name) in names {
+                alert.addAction(UIAlertAction(title: name, style: .default) { _ in self.q.async { picked(id, name) } })
+            }
+            alert.addAction(UIAlertAction(title: tr("Cancel"), style: .cancel) { _ in self.close() })
+            alert.popoverPresentationController?.sourceView = self.card
+            alert.popoverPresentationController?.sourceRect = self.card.bounds
+            self.present(alert, animated: true)
+        }
     }
 
     private func summary(_ items: [Item]) -> String {
@@ -210,6 +248,9 @@ final class ShareViewController: UIViewController {
         guard i < items.count else {
             line(["t": "end"])
             return readLine(timeout: 30) { o in
+                if o?["rejected"] as? Bool == true {
+                    return self.show(tr("Couldn’t send"), tr("The connection changed. Share again to choose a computer."), done: true)
+                }
                 let on = o?["sent"] as? Bool == true
                 self.show(o == nil ? tr("Something went wrong") : on ? tr("Sent") : tr("Waiting to send"),
                           o == nil ? tr("TwinDesk stopped answering.") : on ? tr("It’s on its way to the computer.") : tr("TwinDesk sends them once it’s connected."), done: true)

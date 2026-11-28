@@ -40,6 +40,27 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 class Files(core: Core) : Feature(core) {
+    class Destination internal constructor(val route: Link.TrustedRoute, val id: String, val name: String)
+    @Volatile private var shareTargets: List<Destination> = emptyList()
+
+    fun shareDestinations(): List<Destination> {
+        val route = core.link.currentTrustedRoute() ?: return emptyList()
+        val host = core.host ?: return emptyList()
+        return listOf(Destination(route, "", host.name)) +
+            shareTargets.filter { it.route.matches(route.marker, route.id, route.fp) }
+    }
+
+    private fun destinationCurrent(destination: Destination): Boolean =
+        core.link.accepts(destination.route) && (destination.id.isEmpty() ||
+            shareTargets.any { it === destination })
+
+    fun destinationRouteChanged() {
+        shareTargets = shareTargets.filter { core.link.accepts(it.route) }
+        for (batch in outBatches.values) {
+            if (batch.route != null && !core.link.accepts(batch.route)) failRouted(batch.id)
+        }
+    }
+
     // Where a batch goes: Downloads (with a notification), or a folder of ours (FileClip's copy), or
     // one on the storage the computer chose (FsBrowse: `where` names it, keepBoth: a name already
     // there gets " 2", nothing is overwritten).
@@ -68,13 +89,13 @@ class Files(core: Core) : Feature(core) {
         @Volatile var paused = false // the computer paused it: the rest comes on Resume there
     }
 
-    class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null) {
+    class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null) {
         val photoSocket = photoBatch?.photoSocket
         @Volatile var state = "offered" // offered | accepted | sending
         var sent = 0L
     }
 
-    class OutBatch(val id: String, val kind: String, val name: String, val files: Int, val bytes: Long, val photoSocket: okhttp3.WebSocket? = null) {
+    class OutBatch(val id: String, val kind: String, val name: String, val files: Int, val bytes: Long, val photoSocket: okhttp3.WebSocket? = null, val route: Link.TrustedRoute? = null, val destinationName: String? = null) {
         var sent = 0L
         val key = (id.hashCode() and 0x7fff) or 0x8000 // its notification (apart from the incoming ones')
         var shown = false // big enough for one (the progress bar while it goes)
@@ -152,6 +173,7 @@ class Files(core: Core) : Feature(core) {
 
     // A batch on its way stops here; the files that hadn't arrived wait (paused: for Resume).
     private fun keepRest(batch: String, paused: Boolean): Boolean {
+        if (outBatches[batch]?.route != null) return false
         val items = outItems[batch] ?: return false
         val got = arrived[batch] ?: emptySet<String>()
         val rest = items.filter { it.rel.ifEmpty { it.name } !in got }
@@ -168,6 +190,10 @@ class Files(core: Core) : Feature(core) {
     fun pause(batchId: String) = io.execute {
         val b = outBatches[batchId] ?: return@execute
         if (b.kind != "send") return@execute
+        if (b.route != null) {
+            cancelFiles(batchId)
+            return@execute
+        }
         keepRest(batchId, true)
         outBatches.remove(batchId)
         for (f in outgoing.filter { it.batch == batchId }) {
@@ -237,8 +263,9 @@ class Files(core: Core) : Feature(core) {
         if (out != null && out.photoSocket == null && outBatches.remove(batchId, out)) {
             for (f in outgoing.filter { it.photoSocket == null && it.batch == batchId }) {
                 outgoing.remove(f) // its upload thread sees it gone and stops
-                core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
+                sendOutgoing(f, msg(Proto.T.FILE_CANCEL, "id" to f.id))
             }
+            forgetOut(batchId)
             Notify.cancelFiles(core.ctx, out.key)
             cancelledSending(out)
         }
@@ -268,6 +295,21 @@ class Files(core: Core) : Feature(core) {
         val outb = outBatches.values.firstOrNull()
         if (outb != null) return tr("Sending {file} · {percent}%", "file" to outb.name, "percent" to pct(outb.sent, outb.bytes))
         return null
+    }
+
+    fun onMessage(t: String, m: JSONObject, route: Link.TrustedRoute?): Boolean {
+        if (t == "files.targets") {
+            if (route != null && core.link.accepts(route)) {
+                shareTargets = parseFileTargets(m, route).orEmpty()
+                core.changed()
+            }
+            return true
+        }
+        val batch = if (t == Proto.T.FILES_DONE) outBatches[m.optString("batch")] else null
+        val outgoingFile = outgoing.find { it.id == m.optString("id") && it.route != null }
+        val owner = batch?.route ?: outgoingFile?.route
+        if (owner != null && (route == null || !owner.matches(route.marker, route.id, route.fp) || !core.link.accepts(owner))) return true
+        return onMessage(t, m)
     }
 
     override fun onMessage(t: String, m: JSONObject): Boolean {
@@ -310,6 +352,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     override fun onWelcome(host: Host) {
+        shareTargets = emptyList()
         fxBroken = false
         fx2Broken = false
         core.send(msg(Proto.T.DRAG_POLICY, "accept" to true)) // files dragged across the edge go to Downloads
@@ -317,6 +360,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     override fun onClosed() {
+        shareTargets = emptyList()
         io.execute {
             for (id in incoming.keys.toList()) abort(id, "disconnected", false)
             for (b in batches.values) Notify.cancelFiles(core.ctx, b.key)
@@ -720,10 +764,13 @@ class Files(core: Core) : Feature(core) {
     fun send(
         items: List<Item>, kind: String, batch: String = UUID.randomUUID().toString(), cont: String = "",
         photoSocket: okhttp3.WebSocket? = null, photoGrant: Any? = null,
+        destination: Destination? = null,
     ): Boolean {
         if (items.isEmpty()) return false
+        if (destination != null && (kind != "send" || photoSocket != null || cont.isNotEmpty() || !destinationCurrent(destination))) return false
         if (photoSocket != null && (!core.link.photoRoute(photoSocket) || items.size != 1)) return false
         if (!core.link.connected) {
+            if (destination != null) return false
             val h = lastHost()
             if (kind != "send" || h == null || keepHours <= 0) return false
             waiting.add(Waiting(UUID.randomUUID().toString(), items, if (items.size == 1) items[0].name else trCount(items.size, "item"), "", h.id, h.name, false, System.currentTimeMillis()))
@@ -735,22 +782,32 @@ class Files(core: Core) : Feature(core) {
         val unique = items.map { if (it.rel.contains('/')) return@map it; var n = it.name; var i = 2; while (!seen.add(n)) { n = it.name.substringBeforeLast('.') + " ${i++}" + it.name.substringAfterLast('.', "").let { e -> if (e.isEmpty()) "" else ".$e" } }; it.copy(name = n) }
         val bytes = unique.sumOf { it.size }
         val tops = unique.map { it.rel.ifEmpty { it.name }.substringBefore('/') }.toSet()
-        val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket)
+        val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket, destination?.route, destination?.name)
         if (photoSocket == null) outBatches[batch] = out
-        if (kind == "send") {
+        if (kind == "send" && destination == null) {
             outItems[batch] = unique
             if (cont.isNotEmpty()) outCont[batch] = cont
         }
-        val more: Array<Pair<String, Any?>> = if (cont.isNotEmpty()) arrayOf("cont" to cont) else emptyArray()
+        val more: Array<Pair<String, Any?>> = listOfNotNull(
+            if (cont.isNotEmpty()) "cont" to cont else null,
+            destination?.id?.takeIf { it.isNotEmpty() }?.let { "to" to it },
+        ).toTypedArray()
         unique.forEachIndexed { index, it ->
+            if (destination != null && (outBatches[batch] !== out || !destinationCurrent(destination))) {
+                cancelFiles(batch)
+                return false
+            }
             val id = UUID.randomUUID().toString()
             val rel = it.rel.ifEmpty { it.name }
-            val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null })
+            val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null }, destination?.route)
             val offer = msg(Proto.T.FILE_OFFER, "id" to id, "name" to it.name, "size" to it.size, "drop" to kind, "batch" to batch, "rel" to rel, "index" to index, "count" to unique.size, "bytes" to bytes, *more)
             if (photoSocket == null) {
                 outgoing.add(file)
-                if (kind == "send") offered[id] = batch to rel
-                core.send(offer)
+                if (kind == "send" && destination == null) offered[id] = batch to rel
+                if (!sendOutgoing(file, offer) && destination != null) {
+                    cancelFiles(batch)
+                    return false
+                }
             } else synchronized(photoOut) {
                 if (photoGrant == null || photoGrant !== core.hub.photoSaveGrant || !core.link.photoRoute(photoSocket)
                     || outBatches.putIfAbsent(batch, out) != null) return false
@@ -766,6 +823,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     private fun sendOutgoing(file: Outgoing, m: JSONObject): Boolean {
+        file.route?.let { return core.link.sendFor(it, m) }
         val socket = file.photoSocket ?: return core.send(m)
         return synchronized(photoOut) {
             core.hub.photoSaveGrant != null && outgoing.contains(file) && core.link.sendPhoto(m, socket)
@@ -822,7 +880,7 @@ class Files(core: Core) : Feature(core) {
             val f = outgoing.firstOrNull { it.state == "accepted" } ?: return
             f.state = "sending"
             // Save As uses only chunks on the socket that requested it.
-            val fx = if (fxBroken || f.photoSocket != null) null else core.link.fx()
+            val fx = if (fxBroken || f.photoSocket != null || f.route != null) null else core.link.fx()
             val port2 = fx?.let { if (it.plain != null && it.plain.fx2Port > 0) it.plain.fx2Port else it.fx2Port } ?: 0
             if (fx != null && port2 > 0 && !fx2Broken) {
                 val hashes = try {
@@ -870,28 +928,30 @@ class Files(core: Core) : Feature(core) {
                 core.ctx.contentResolver.openInputStream(f.uri)!!.use { s ->
                     val buf = ByteArray(Proto.FILE_CHUNK_BYTES)
                     while (true) {
-                        if (!outgoing.contains(f) || !core.link.connected) {
-                            if (f.photoSocket == null) return
+                        if (!outgoing.contains(f) || !core.link.connected || (f.route != null && !core.link.accepts(f.route))) {
+                            if (f.photoSocket == null && f.route == null) return
                             throw IOException("cancelled")
                         }
-                        while ((f.photoSocket?.queueSize() ?: core.link.queued()) > 1024 * 1024) {
-                            if (f.photoSocket != null && (!outgoing.contains(f) || !core.link.photoRoute(f.photoSocket))) throw IOException("cancelled")
+                        while ((f.photoSocket?.queueSize() ?: f.route?.let { core.link.queuedFor(it.marker) } ?: core.link.queued()) > 1024 * 1024) {
+                            if (!outgoing.contains(f) || (f.photoSocket != null && !core.link.photoRoute(f.photoSocket)) ||
+                                (f.route != null && !core.link.accepts(f.route))) throw IOException("cancelled")
                             Thread.sleep(5)
                         }
                         val n = s.readNBytesCompat(buf)
                         if (n <= 0) break
                         md.update(buf, 0, n)
                         val sent = sendOutgoing(f, msg(Proto.T.FILE_CHUNK, "id" to f.id, "seq" to seq++, "data" to Base64.getEncoder().encodeToString(buf.copyOf(n))))
-                        if (!sent && f.photoSocket != null) throw IOException("disconnected")
+                        if (!sent && (f.photoSocket != null || f.route != null)) throw IOException("disconnected")
                         if (f.photoSocket == null) sentBytes(f, n)
                         else synchronized(photoOut) { if (outgoing.contains(f)) sentBytes(f, n) }
                     }
                 }
                 val sent = sendOutgoing(f, msg(Proto.T.FILE_END, "id" to f.id, "sha256" to md.digest().hex()))
-                if (!sent && f.photoSocket != null) throw IOException("disconnected")
+                if (!sent && (f.photoSocket != null || f.route != null)) throw IOException("disconnected")
             } catch (e: Exception) {
                 Log.w("TwinDesk", "send ${f.name}: ${e.message}")
-                if (f.photoSocket == null) core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
+                if (f.route != null) failRouted(f.batch)
+                else if (f.photoSocket == null) core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
                 else f.photoBatch?.let { abortPhoto(it, tell = true) }
             }
             if (f.photoSocket == null) outgoing.remove(f)
@@ -1035,8 +1095,21 @@ class Files(core: Core) : Feature(core) {
         }
     }
 
+    private fun failRouted(batchId: String) {
+        val batch = outBatches[batchId] ?: return
+        if (batch.route == null || !outBatches.remove(batchId, batch)) return
+        for (file in outgoing.filter { it.batch == batchId }) {
+            outgoing.remove(file)
+            sendOutgoing(file, msg(Proto.T.FILE_CANCEL, "id" to file.id))
+        }
+        forgetOut(batchId)
+        outDone(msg(Proto.T.FILES_DONE, "ok" to false), batch)
+    }
+
     private fun cancelOut(id: String) {
-        outgoing.removeIf { it.photoSocket == null && it.id == id }
+        val file = outgoing.find { it.photoSocket == null && it.id == id }
+        if (file?.route != null) failRouted(file.batch)
+        else outgoing.removeIf { it.photoSocket == null && it.id == id }
     }
 
     private fun outDone(m: JSONObject) {
@@ -1048,7 +1121,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     private fun outDone(m: JSONObject, b: OutBatch) {
-        val to = core.host?.name ?: tr("your computer")
+        val to = b.destinationName ?: core.host?.name ?: tr("your computer")
         if (b.shown) Notify.files(core.ctx, b.key, if (m.optBoolean("ok")) tr("Sent {file}", "file" to b.name) else tr("Some files weren’t delivered"), tr("On {name}", "name" to to), null, null, up = true)
         recent.add(0, if (m.optBoolean("ok")) tr("Sent {file} to {name}", "file" to b.name, "name" to to) else tr("{file} didn’t all arrive on {name}", "file" to b.name, "name" to to))
         while (recent.size > 20) recent.removeAt(recent.size - 1)

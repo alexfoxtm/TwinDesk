@@ -1003,5 +1003,10 @@
   "Continue watching": "İzlemeye devam et",
   "Continue at {time}": "{time} noktasından devam et",
   "Open video": "Videoyu aç",
-  "Dismiss": "Kapat"
+  "Dismiss": "Kapat",
+  "Send to": "Şuraya gönder",
+  "{name} (connected)": "{name} (bağlı)",
+  "Couldn’t send": "Gönderilemedi",
+  "Couldn’t send to {name}": "{name} adlı cihaza gönderilemedi",
+  "The connection changed. Share again to choose a computer.": "Bağlantı değişti. Bilgisayar seçmek için yeniden paylaşın."
 }

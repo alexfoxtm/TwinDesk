@@ -1003,5 +1003,10 @@
   "Continue watching": "Продолжить просмотр",
   "Continue at {time}": "Продолжить с {time}",
   "Open video": "Открыть видео",
-  "Dismiss": "Закрыть"
+  "Dismiss": "Закрыть",
+  "Send to": "Отправить на",
+  "{name} (connected)": "{name} (подключён)",
+  "Couldn’t send": "Не удалось отправить",
+  "Couldn’t send to {name}": "Не удалось отправить на {name}",
+  "The connection changed. Share again to choose a computer.": "Подключение изменилось. Поделитесь снова, чтобы выбрать компьютер."
 }

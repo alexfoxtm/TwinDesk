@@ -1539,5 +1539,7 @@
   "Continue at {time}": "Continuar em {time}",
   "Open video": "Abrir vídeo",
   "{time} remaining": "{time} restantes",
-  "{time} total": "{time} no total"
+  "{time} total": "{time} no total",
+  "Send to": "Enviar para",
+  "{name} (connected)": "{name} (conectado)"
 }

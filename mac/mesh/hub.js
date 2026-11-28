@@ -320,6 +320,7 @@ class Hub extends EventEmitter {
     const arrived = !!(source && source.arrived === true);
     const conn = arrived && source.conn ? source.conn : null;
     const ws = arrived && source.ws && typeof source.ws === 'object' ? source.ws : null;
+    if (this.filesRelay?.receive(msg, s, conn, ws)) return true;
     const fns = this._busHandlers.get(msg.t);
     // Bus handlers see a message only with its live connection, or when nothing arrived
     // (inject). A released or replaced socket is not stamped onto the bus.

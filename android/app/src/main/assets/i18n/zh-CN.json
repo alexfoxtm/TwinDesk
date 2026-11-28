@@ -1539,5 +1539,7 @@
   "Continue at {time}": "从 {time} 继续",
   "Open video": "打开视频",
   "{time} remaining": "剩余 {time}",
-  "{time} total": "共 {time}"
+  "{time} total": "共 {time}",
+  "Send to": "发送到",
+  "{name} (connected)": "{name}（已连接）"
 }

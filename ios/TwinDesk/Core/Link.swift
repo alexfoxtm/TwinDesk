@@ -64,6 +64,31 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
     private(set) var sessionID: UUID? // link queue; survives a transport move, never a new welcome
+    struct FileRoute: Equatable {
+        let session: UUID
+        let transport: UUID
+    }
+    private var fileTransport = UUID()
+
+    private func fileRouteOnQueue() -> FileRoute? {
+        guard state == "connected", let sessionID, ws != nil || embeddedSocket != nil else { return nil }
+        return FileRoute(session: sessionID, transport: fileTransport)
+    }
+
+    func fileRoute() -> FileRoute? { q.sync { fileRouteOnQueue() } }
+    func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
+
+    @discardableResult
+    func sendFile(_ message: JSON, route: FileRoute) -> Bool {
+        guard let text = encodeJSON(message) else { return false }
+        return q.sync {
+            guard fileRouteOnQueue() == route else { return false }
+            if quietSince != nil && probeAt == nil { probeAt = Date() }
+            write(text)
+            return true
+        }
+    }
+
     private var mode = "" // session | pair
     private var nw = ""
     private var pairNonce = ""
@@ -288,6 +313,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private func promote(_ t: URLSessionWebSocketTask) {
         guard let p = pending, p.task === t, state == "connected" else { return dropPending(false) }
         let old = ws
+        fileTransport = UUID()
         ws = t
         address = p.address
         viaBle = p.ble
@@ -298,6 +324,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         old?.cancel(with: .normalClosure, reason: nil)
         NSLog("TwinDesk: the session moved to %@", p.ble ? "Bluetooth" : p.address)
         dropPending(true)
+        var fileTargets: JSON = ["t": "files.targets", "targets": []]
+        fileTargets["_filesRoute"] = fileRouteOnQueue()
+        events?.linkMessage("files.targets", fileTargets)
         sayIdle()
         changed()
     }
@@ -574,6 +603,10 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 offer["_netemDial"] = netemDial?.serial
                 offer["_netemTurn"] = netemDial?.route.turnURL
                 events?.linkMessage(t, offer)
+            } else if t == "files.targets" || t.hasPrefix("file.") || t == Proto.T.filesDone {
+                var fileMessage = m
+                fileMessage["_filesRoute"] = fileRouteOnQueue()
+                events?.linkMessage(t, fileMessage)
             } else {
                 events?.linkMessage(t, m)
             }
@@ -782,6 +815,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         ws = nil
         netemDial = nil
         sessionID = nil
+        fileTransport = UUID()
         fxToken = ""
         fx2Port = 0
         resumeKey = ""
@@ -816,6 +850,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         ws = nil
         netemDial = nil
         sessionID = nil
+        fileTransport = UUID()
         fxToken = ""
         fx2Port = 0
         resumeKey = ""

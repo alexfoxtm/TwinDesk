@@ -151,6 +151,15 @@ class Drop extends EventEmitter {
     if (server.route) server.route.onState(() => this.checkPhotoSave());
   }
 
+  announceRelayReady() {
+    const c = this.server.current;
+    const socket = c && c.transport !== 'ble' && !P.isPhoneOs(c.os) ? this.server.outbound(c) : null;
+    if (!socket) { this.relayReady = null; return; }
+    const ready = this.cfg.acceptDrops === true && !this.getSettings().modules?.off?.includes('files');
+    if (this.relayReady?.socket === socket && this.relayReady.ready === ready) return;
+    if (this.server.sendNow({ t: P.T.FILES_RELAY_READY, ready })) this.relayReady = { socket, ready };
+  }
+
   get cfg() {
     return this.getSettings().files;
   }
@@ -261,6 +270,7 @@ class Drop extends EventEmitter {
   async _offer(m, ctx, ws) {
     const refuse = (why) => this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why });
     if (typeof m.id !== 'string' || this.active.has(m.id)) return;
+    if (Object.hasOwn(m, 'to')) return refuse('not_allowed'); // explicit destinations must go through the Mesh relay
     if (m.drop === 'photo-save-as') return this._offerPhoto(m, ctx, ws);
     if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ctx, ws); // rezume: a document taken here (shared/rezume.js)
     if (!this.cfg.acceptDrops) return refuse('not_allowed');

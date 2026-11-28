@@ -227,6 +227,7 @@ function pushState() {
   pushQueued = true;
   setImmediate(() => {
     pushQueued = false;
+    svc?.drop?.announceRelayReady();
     if (svc?.googleMessages?.sync()) state.googleMessages = null;
     // No window on screen: destroyed, hidden, minimized or covered. The snapshots
     // below are only for that window. The tray, the screen message, preview shots,

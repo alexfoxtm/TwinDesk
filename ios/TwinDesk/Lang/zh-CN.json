@@ -1003,5 +1003,10 @@
   "Continue watching": "继续观看",
   "Continue at {time}": "从 {time} 继续",
   "Open video": "打开视频",
-  "Dismiss": "关闭"
+  "Dismiss": "关闭",
+  "Send to": "发送到",
+  "{name} (connected)": "{name}（已连接）",
+  "Couldn’t send": "无法发送",
+  "Couldn’t send to {name}": "无法发送到 {name}",
+  "The connection changed. Share again to choose a computer.": "连接已更改。请重新分享以选择电脑。"
 }

@@ -177,6 +177,22 @@ struct RootView: View {
                 MirrorAskSheet(request: request).environmentObject(core).environmentObject(ui).presentationDetents([.large])
             }
             .modifier(PairPrompts())
+            .sheet(item: Binding(get: {
+                _ = core.tick
+                return core.pair == nil && ui.cover == nil ? core.files.sharePrompt : nil
+            }, set: { value in
+                if value == nil, let prompt = core.files.sharePrompt { core.files.dismissShare(prompt.id) }
+            })) { request in
+                ShareDestinationSheet(request: request).environmentObject(core)
+            }
+            .alert(tr("Couldn’t send"), isPresented: Binding(get: {
+                _ = core.tick
+                return !core.files.shareError.isEmpty
+            }, set: { if !$0 { core.files.shareError = ""; core.changed() } })) {
+                Button(tr("Done"), role: .cancel) { core.files.shareError = ""; core.changed() }
+            } message: {
+                Text(core.files.shareError)
+            }
             .sheet(isPresented: $ui.searching) {
                 NavigationStack { SearchView(sheet: true) }.environmentObject(core).environmentObject(ui)
             }

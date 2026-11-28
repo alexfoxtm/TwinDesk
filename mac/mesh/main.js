@@ -190,6 +190,7 @@ function pushState() {
     pushQueued = false;
     // A throw here must not leave the window on the old state (it froze once): log it and go on.
     try {
+      hub?.filesRelay?.refresh();
       publishState();
     } catch (e) {
       console.error('[main] state push failed:', (e && e.stack) || e);

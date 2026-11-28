@@ -1003,5 +1003,10 @@
   "Continue watching": "Continuar assistindo",
   "Continue at {time}": "Continuar em {time}",
   "Open video": "Abrir vídeo",
-  "Dismiss": "Dispensar"
+  "Dismiss": "Dispensar",
+  "Send to": "Enviar para",
+  "{name} (connected)": "{name} (conectado)",
+  "Couldn’t send": "Não foi possível enviar",
+  "Couldn’t send to {name}": "Não foi possível enviar para {name}",
+  "The connection changed. Share again to choose a computer.": "A conexão mudou. Compartilhe novamente para escolher um computador."
 }

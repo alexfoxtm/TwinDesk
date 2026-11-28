@@ -24,6 +24,7 @@ const { SshClient } = require('../ssh-client');
 const { AudioHub } = require('../audiohub');
 const { Audio } = require('../audio');
 const { FileSend } = require('../filesend');
+const { FilesRelay } = require('./files-relay');
 const { PcView } = require('../pcview');
 const { PcApps } = require('../pcapps');
 const { Notifs } = require('./notifs');
@@ -101,6 +102,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     activePair: (id) => meshHub.sessions.get(id)?.linkUp ? hostPair(id) : guestPair(id),
     knownPair: (id, pair) => pair === guestPair(id) || pair === hostPair(id),
   });
+  const filesRelay = new FilesRelay(meshHub, s);
+  meshHub.filesRelay = filesRelay;
   const drop = new Drop({ server, helper, displays, getSettings: s });
   const fileSend = new FileSend(server, s, { outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json') });
   kvm = new Kvm({ hub: meshHub, layoutSync, helper, getSettings: s, clipboard, input, drop, fileSend });
@@ -168,6 +171,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   return {
     helper, displays, stream, input, spaces, spaceLook, desktopRefresh, clipboard, kvm, terminal, drop, smb, apps, sshClient, audio, audioPeer, pcView, pcApps, hub, fileSend, notifs, history, fileClip, wake, appSend, updateAwake,
     shutdown() {
+      filesRelay.shutdown();
       pcView.shutdown();
       pcApps.shutdown();
       appSend.shutdown();

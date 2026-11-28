@@ -1539,5 +1539,7 @@
   "Continue at {time}": "Продолжить с {time}",
   "Open video": "Открыть видео",
   "{time} remaining": "Осталось {time}",
-  "{time} total": "Всего {time}"
+  "{time} total": "Всего {time}",
+  "Send to": "Отправить на",
+  "{name} (connected)": "{name} (подключено)"
 }

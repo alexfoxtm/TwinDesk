@@ -924,6 +924,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         lockView.linkChanged()
         tether.linkChanged()
         files.photoRouteChanged()
+        files.destinationRouteChanged()
         runCatching { photos.linkChanged() } // … and a camera-photo backup bound to the previous socket
         runCatching { remote.linkChanged() } // … and the Remote page's pace
         runCatching { taskAlerts.linkChanged() }
@@ -992,6 +993,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
             for (f in features) {
                 val mine = try {
                     when {
+                        f === files -> files.onMessage(t, m, route)
                         f === clip -> clip.onMessage(t, m, route)
                         f === tether -> tether.onMessage(t, m, route)
                         f === hub -> hub.onMessage(t, m, route)

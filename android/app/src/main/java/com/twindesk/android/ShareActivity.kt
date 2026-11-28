@@ -77,16 +77,36 @@ class ShareActivity : Activity() {
         // The share's read grant ends with this activity; the files are read later, when the
         // computer accepts them. Keep a grant of our own until the process ends.
         for (u in uris) runCatching { grantUriPermission(packageName, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        // Reading names and sizes may take a moment for big shares; the URIs stay readable for us.
+        val destinations = if (copy) emptyList() else core.files.shareDestinations()
+        if (destinations.size <= 1) {
+            sendTo(core, uris, copy, host.name)
+            return
+        }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(tr("Send to"))
+            .setItems(destinations.mapIndexed { index, destination ->
+                if (index == 0) tr("{name} (connected)", "name" to destination.name) else destination.name
+            }.toTypedArray()) { _, index ->
+                if (!isFinishing && !isDestroyed) {
+                    val destination = destinations[index]
+                    sendTo(core, uris, false, destination.name, destination)
+                }
+            }
+            .setOnCancelListener { finish() }
+            .show()
+    }
+
+    private fun sendTo(core: Core, uris: List<Uri>, copy: Boolean, name: String, destination: Files.Destination? = null) {
+        // The chooser's route stays attached while a provider resolves names and sizes.
         core.bg.execute {
             val items = core.files.describe(uris)
-            val ok = if (copy) core.fclip.copy(items) else core.files.send(items, "send")
+            val ok = if (copy) core.fclip.copy(items) else core.files.send(items, "send", destination = destination)
             runOnUiThread {
                 toast(
                     when {
-                        !ok -> tr("Couldn’t send to {name}", "name" to host.name)
-                        copy -> tr("Copied for {name}. Paste on it with ⌃⌥V", "name" to host.name)
-                        else -> tr("Sending {items} to {name}", "items" to trCount(items.size, "item"), "name" to host.name)
+                        !ok -> tr("Couldn’t send to {name}", "name" to name)
+                        copy -> tr("Copied for {name}. Paste on it with ⌃⌥V", "name" to name)
+                        else -> tr("Sending {items} to {name}", "items" to trCount(items.size, "item"), "name" to name)
                     },
                 )
             }
