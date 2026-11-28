@@ -1537,5 +1537,7 @@
   "Up to date": "Установлена последняя версия",
   "Continue watching": "Продолжить просмотр",
   "Continue at {time}": "Продолжить с {time}",
-  "Open video": "Открыть видео"
+  "Open video": "Открыть видео",
+  "{time} remaining": "Осталось {time}",
+  "{time} total": "Всего {time}"
 }

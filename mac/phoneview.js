@@ -827,7 +827,7 @@ class PhoneViews extends EventEmitter {
         break;
       }
       case 'touch': // a finger (pointer ≥ 0) or the mouse (-1) at video coordinates
-        if (!size) return;
+        if (!size || (m.action === ACTION.HOVER_MOVE && this.getSettings().phone?.hover === false)) return;
         s.touch(m.action | 0, Math.max(-3, Math.min(9, m.pointer | 0)), num(m.x), num(m.y), size.width, size.height,
           m.action === ACTION.UP ? 0 : 1, m.actionButton | 0, m.buttons | 0);
         break;

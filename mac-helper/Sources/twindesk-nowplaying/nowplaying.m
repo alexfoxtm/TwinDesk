@@ -5,13 +5,14 @@
 //   /usr/bin/perl -e 'require DynaLoader; DynaLoader::dl_load_file($ARGV[0], 0) or die; sleep 1 while 1' <this dylib>
 // Loaded, it starts a thread of its own (the loader's lock is held until the constructor returns,
 // and MediaRemote loads more as it goes) and perl sleeps: one JSON line on stdout whenever what plays changes
-//   {title, artist, album, app, bundle, playing, duration, art: 'data:image/jpeg;base64,…' | ''}
+//   {title, artist, album, app, bundle, playing, duration, position, rate, art: 'data:image/jpeg;base64,…' | ''}
 // ({} when nothing plays), and commands one a line on stdin: play, pause, toggle, next, previous.
 // Calls can send "pause <revision>" or "play <revision>" to act on a fresh, matching snapshot.
 // stdin closed (TwinDesk gone): it exits.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
+#include <math.h>
 #include <dlfcn.h>
 
 typedef void (*GetInfoFn)(dispatch_queue_t, void (^)(NSDictionary *));
@@ -123,13 +124,24 @@ static void read_(void) {
                         lastArtKey = @""; lastArt = @"";
                     }
                     NSNumber *dur = info[@"kMRMediaRemoteNowPlayingInfoDuration"];
+                    NSNumber *elapsed = info[@"kMRMediaRemoteNowPlayingInfoElapsedTime"];
+                    NSDate *sampledAt = info[@"kMRMediaRemoteNowPlayingInfoTimestamp"];
+                    NSNumber *playbackRate = info[@"kMRMediaRemoteNowPlayingInfoPlaybackRate"];
+                    double rate = [playbackRate isKindOfClass:NSNumber.class] ? playbackRate.doubleValue : 1;
+                    if (!isfinite(rate) || rate <= 0 || rate > 16) rate = 1;
+                    double position = [elapsed isKindOfClass:NSNumber.class] ? elapsed.doubleValue : -1;
+                    if (position >= 0 && playing && [sampledAt isKindOfClass:NSDate.class]) {
+                        position += fmax(0, -sampledAt.timeIntervalSinceNow) * rate;
+                    }
                     emitLine(@{ @"title": title,
                             @"artist": [info[@"kMRMediaRemoteNowPlayingInfoArtist"] description] ?: @"",
                             @"album": [info[@"kMRMediaRemoteNowPlayingInfoAlbum"] description] ?: @"",
                             @"bundle": b ?: @"", @"app": appName(b),
                             @"playing": @(playing ? YES : NO),
                             @"playback": playbackKnown ? @{ @"track": @(trackNumber), @"revision": @(playbackRevision), @"playing": @(playbackPlaying) } : NSNull.null,
-                            @"duration": [dur isKindOfClass:[NSNumber class]] ? @(round(dur.doubleValue)) : @0,
+                            @"duration": [dur isKindOfClass:NSNumber.class] && isfinite(dur.doubleValue) ? @(dur.doubleValue) : @0,
+                            @"position": isfinite(position) && position >= 0 ? @(floor(position)) : NSNull.null,
+                            @"rate": @(rate),
                             @"art": lastArt }, YES);
                 }
                 if (done && again) afterRead = done; // a notification arrived during this read

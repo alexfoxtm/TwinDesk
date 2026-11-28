@@ -1537,5 +1537,7 @@
   "Up to date": "Atualizado",
   "Continue watching": "Continuar assistindo",
   "Continue at {time}": "Continuar em {time}",
-  "Open video": "Abrir vídeo"
+  "Open video": "Abrir vídeo",
+  "{time} remaining": "{time} restantes",
+  "{time} total": "{time} no total"
 }

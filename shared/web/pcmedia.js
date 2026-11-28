@@ -52,7 +52,7 @@ function readMac() {
 function readLinux() {
   return require('../mpris.js').now().then((p) => {
     if (p === undefined) return readPlayerctl(); // no gdbus here
-    return p ? JSON.stringify({ app: p.app, title: p.title, artist: p.artist, album: p.album, playing: p.playing }) : '{}';
+    return p ? JSON.stringify({ app: p.app, title: p.title, artist: p.artist, album: p.album, playing: p.playing, position: p.position, duration: p.duration }) : '{}';
   });
 }
 
@@ -72,7 +72,7 @@ function readWin() {
   return winHelper('deckMedia', {}).then((r) => {
     const p = r && r.playing;
     if (!p || !p.title) return '{}';
-    return JSON.stringify({ app: p.app || '', title: p.title, artist: p.artist || '', album: p.album || '', playing: p.state === 'playing' });
+    return JSON.stringify({ app: p.app || '', title: p.title, artist: p.artist || '', album: p.album || '', playing: p.state === 'playing', position: p.position, duration: p.duration });
   }, () => '{}');
 }
 
@@ -175,6 +175,12 @@ class PcMedia extends EventEmitter {
 
   _set(m, art) {
     const next = m.title ? { title: str(m.title), artist: str(m.artist), album: str(m.album), app: str(m.app, 100), playing: m.playing !== false && m.playing !== 0 } : {};
+    if (next.title && Number.isFinite(m.duration) && m.duration > 0 && m.duration <= Number.MAX_SAFE_INTEGER / 1000
+        && Number.isFinite(m.position) && m.position >= 0) {
+      next.duration = m.duration;
+      next.position = Math.min(m.position, m.duration);
+      if (Number.isFinite(m.rate) && m.rate > 0 && m.rate <= 16) next.rate = m.rate;
+    }
     const k = JSON.stringify(next);
     if (k === this.last && art === this.artUrl) return;
     this.last = k;

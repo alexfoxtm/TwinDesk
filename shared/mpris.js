@@ -4,7 +4,7 @@
 // "Nothing playing" on Ubuntu 26.04). playerctl is still used when gdbus isn't there.
 // Which player: one that plays (a browser's own first only among equals), else the one that paused
 // last seen playing, else the first paused one; a stopped one never.
-//   now() → Promise<{app, title, artist, album, playing, position, name} | null>
+//   now() → Promise<{app, title, artist, album, playing, position, duration, name} | null>
 //   act(cmd) → Promise<bool>  cmd: toggle | play | pause | next | previous
 'use strict';
 
@@ -51,9 +51,10 @@ async function read(name) {
   if (!title || !status || status === 'Stopped') return null;
   if (status === 'Playing') lastPlaying.set(name, Date.now());
   const pos = num(out, 'Position');
+  const length = num(out, 'mpris:length');
   // The app: the bus name's own part ("firefox.instance_1_128" → firefox, "vlc" → vlc).
   const app = name.slice('org.mpris.MediaPlayer2.'.length).split('.')[0];
-  return { name, app, title, artist: list(out, 'xesam:artist').join(', '), album: field(out, 'xesam:album'), playing: status === 'Playing', position: pos === null ? null : Math.floor(pos / 1e6) };
+  return { name, app, title, artist: list(out, 'xesam:artist').join(', '), album: field(out, 'xesam:album'), playing: status === 'Playing', position: pos === null ? null : Math.floor(pos / 1e6), duration: length === null ? null : length / 1e6 };
 }
 
 // The one to show and control.

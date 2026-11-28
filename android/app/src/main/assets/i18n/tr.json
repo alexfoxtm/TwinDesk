@@ -1537,5 +1537,7 @@
   "Up to date": "Güncel",
   "Continue watching": "İzlemeye devam et",
   "Continue at {time}": "{time} noktasından devam et",
-  "Open video": "Videoyu aç"
+  "Open video": "Videoyu aç",
+  "{time} remaining": "{time} kaldı",
+  "{time} total": "Toplam {time}"
 }

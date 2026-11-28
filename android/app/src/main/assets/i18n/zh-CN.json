@@ -1537,5 +1537,7 @@
   "Up to date": "已是最新版本",
   "Continue watching": "继续观看",
   "Continue at {time}": "从 {time} 继续",
-  "Open video": "打开视频"
+  "Open video": "打开视频",
+  "{time} remaining": "剩余 {time}",
+  "{time} total": "共 {time}"
 }

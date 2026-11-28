@@ -983,7 +983,7 @@ class PhoneBridge extends EventEmitter {
     const d = this._display();
     if (!k || !d || !this.ctl) return;
     if (k.buttons) this.ctl.mouse(ACTION.MOVE, k.x, k.y, d.w, d.h, 0, k.buttons);
-    else this.ctl.mouse(ACTION.HOVER_MOVE, k.x, k.y, d.w, d.h, 0, 0);
+    else if (this.getSettings().phone?.hover !== false) this.ctl.mouse(ACTION.HOVER_MOVE, k.x, k.y, d.w, d.h, 0, 0);
     this._pointer(true, k.owner);
   }
 
@@ -1218,7 +1218,7 @@ class PhoneBridge extends EventEmitter {
     const base = { video: true, control: true, maxFps: 60, videoBitRate: (ph.bitrateMbps || 8) * 1000000, direct: !!ph.direct && !this.embeddedAdb.active, lowLatency: !!ph.lowLatency };
     if (kind === 'camera') return { ...base, audio: false, stayAwake: true, flex: false, ...extra };
     if (kind === 'screen') return { ...base, audio: !!ph.sound, maxSize: ph.maxSize || 0, stayAwake: true, ...extra };
-    return { ...base, audio: false, flex: true, ...extra };
+    return { ...base, audio: false, flex: true, stayAwake: true, ...extra };
   }
 
   async listCameras() {

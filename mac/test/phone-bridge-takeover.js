@@ -33,7 +33,7 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-phone-bridge-')
 const realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === '../scrcpy' && parent.filename.endsWith('/mesh/phone-bridge.js')) {
-    return { Session: Control, ACTION: { HOVER_EXIT: 10 } };
+    return { Session: Control, ACTION: { MOVE: 2, HOVER_MOVE: 7, HOVER_EXIT: 10 } };
   }
   if (request === 'electron') return { app: { getPath: () => userData } };
   return realLoad.call(this, request, parent, isMain);
@@ -173,6 +173,28 @@ test('Direct and Mesh require the exact authorized loopback serial and cancel a 
     assert.equal(closed, 4);
     assert.deepEqual(disconnected, Array(4).fill('127.0.0.1:40123'));
     h.stop();
+  }
+});
+
+test('app windows stay awake and disabling hover leaves drag input intact in Direct and Mesh', () => {
+  for (const Bridge of [PhoneBridge, MeshBridge]) {
+    const moves = [];
+    const bridge = Object.create(Bridge.prototype);
+    const phone = {};
+    bridge.getSettings = () => ({ phone });
+    bridge.embeddedAdb = { active: false };
+    bridge.kvm = { x: 4, y: 6, buttons: 0 };
+    Object.defineProperty(bridge, 'ctl', { value: { mouse: (...args) => moves.push(args) } });
+    bridge._display = () => ({ w: 1080, h: 2340 });
+    bridge._pointer = () => {};
+
+    assert.equal(bridge.sessionOpts('app').stayAwake, true);
+    bridge._hover();
+    phone.hover = false;
+    bridge._hover();
+    bridge.kvm.buttons = 1;
+    bridge._hover();
+    assert.deepEqual(moves, [[7, 4, 6, 1080, 2340, 0, 0], [2, 4, 6, 1080, 2340, 0, 1]]);
   }
 });
 
