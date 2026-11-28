@@ -7,6 +7,7 @@ object SearchIndex {
     class Entry(val en: String, val title: () -> String, val k: String, val page: String, val dir: String)
 
     val ENTRIES = listOf(
+        Entry("Message all your devices", { tr("Message all your devices") }, "drop chat send message link photo file", "Drop", ""),
         Entry("Play the computer’s sound on the phone", { tr("Play the computer’s sound on the phone") }, "share pc audio to phone, computer sound on phone, listen to laptop on mobile, speaker, music, stream audio, headphones", "Sound", "c2p"),
         Entry("Play the phone’s sound on the computer", { tr("Play the phone’s sound on the computer") }, "phone audio on pc, mobile sound on computer, share phone audio, music from phone, speakers", "Sound", "p2c"),
         Entry("Use the phone as a microphone", { tr("Use the phone as a microphone") }, "phone mic on pc, share mic, microphone, voice, talk, call", "Sound", "p2c"),

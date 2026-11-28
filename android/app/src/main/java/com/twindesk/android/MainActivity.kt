@@ -243,6 +243,7 @@ internal enum class Tab(val title: String, val icon: ImageVector, val colors: Li
     Notifications("Notifications", Ico.bell, grad(0xFFFF6961, 0xFFFF3B30), "Share"),
     Files("Files", Ico.files, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
     Rezume("ReZume", Ico.rezume, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
+    Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"),
     Sound("Sound", Ico.audio, grad(0xFFFF6482, 0xFFFF2D55), "More"),
     Media("Media", Ico.media, grad(0xFFFF6482, 0xFFBF5AF2), "More"),
     Camera("Camera", Ico.camera, grad(0xFFBF5AF2, 0xFF8944AB), "More"),
@@ -307,6 +308,7 @@ private fun isOnPc(core: Core, t: Tab): Boolean = when (t) {
     Tab.Media -> core.pcMedia.now?.playing == true
     Tab.Camera -> core.adb.camera.on
     Tab.Rezume -> core.rezume.on
+    Tab.Drop -> core.drop.on
     Tab.Calls -> core.hub.callsOn
     Tab.Messages -> core.hub.messagesOn
     Tab.Photos -> core.hub.mediaOn
@@ -585,7 +587,7 @@ private fun Sidebar(core: Core, v: Int, tab: Tab, go: (Tab) -> Unit) {
             if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(pal.line))
             else if (group != null && g != group) Spacer(Modifier.height(10.dp))
             group = g
-            NavItem(t.icon, t.colors, tr(t.title), tab == t, isOn(core, t)) { go(t) }
+            NavItem(t.icon, t.colors, if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title), tab == t, isOn(core, t)) { go(t) }
         }
     }
 }
@@ -657,7 +659,7 @@ private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, 
                     if (i > 0) Box(Modifier.padding(start = 58.dp).fillMaxWidth().height(1.dp).background(pal.line))
                     Row(Modifier.fillMaxWidth().clickable { go(t) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tile(t.icon, t.colors, 30)
-                        Text(tr(t.title), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        Text(if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
                         if (wifiOnly(core, t)) Text(tr("Wi-Fi Direct"), color = pal.muted, fontSize = 12.sp)
                         if (isOn(core, t)) Dot(pal.good, 7)
                         Text("›", color = pal.faint, fontSize = 20.sp, modifier = Modifier.padding(start = 8.dp))
@@ -671,6 +673,12 @@ private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, 
 @Composable
 private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab: (Tab) -> Unit) {
     val v by core.version.collectAsState()
+    if (tab == Tab.Drop && !peerMode(core)) {
+        Column(modifier.fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp)) {
+            Column(Modifier.widthIn(max = 820.dp).weight(1f)) { DropPage(core, v) }
+        }
+        return
+    }
     Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp)) {
         Column(Modifier.widthIn(max = 820.dp)) {
             if (peerMode(core) && tab != Tab.Connection && tab != Tab.General && tab != Tab.About) PeerPage(core, v, tab.name)
@@ -690,6 +698,7 @@ private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab
                 Tab.Notifications -> NotificationsPage(core, v + resumed)
                 Tab.Files -> FilesPage(core, v)
                 Tab.Rezume -> RezumePage(core, v)
+                Tab.Drop -> Unit // the conversation scrolls independently above
                 Tab.Sound -> SoundPage(core, v)
                 Tab.Media -> MediaPage(core, v)
                 Tab.Camera -> CameraPage(core, v)

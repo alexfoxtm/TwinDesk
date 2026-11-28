@@ -19,6 +19,7 @@ struct OverviewView: View {
             Columns {
                 Hero()
                 if core.connected { actions }
+                ComputersCard()
                 if core.connected && (core.dev.can.contains(.volume) || core.dev.can.contains(.lock)) { controls }
             } right: {
                 if core.connected { VideoHandoffCard() }
@@ -38,6 +39,8 @@ struct OverviewView: View {
             // Only for a TwinDesk a computer installed (AltStore and SideStore refresh their own).
             if core.signer.homeCard, core.signer.mine, Signer.expires > 0, Signer.expires - Date().timeIntervalSince1970 < 7 * 86400 { ExpiryCard() }
         }
+        .onAppear { core.computers.look(true) }
+        .onDisappear { core.computers.look(false) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { for u in urls { core.files.adopt(u) }; core.files.flushShares() }
         }

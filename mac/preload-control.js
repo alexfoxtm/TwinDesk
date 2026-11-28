@@ -46,6 +46,7 @@ const api = {
 };
 for (const name of ACTIONS) api[name] = (arg) => ipcRenderer.send(name, arg);
 api.embeddedTailnet = (op) => ipcRenderer.invoke('embeddedTailnet', op);
+api.drop = (request) => ipcRenderer.invoke('drop', request);
 api.qrPair = (route) => ipcRenderer.invoke('qrPair', route); // Connection: pair a phone with a QR code (its link)
 api.setReZume = api.setRezume; // the shared ReZume page (shared/ui-rezume.js) says it the PC's way
 // The one action with two arguments (Camera › Start and Window: {facing, show}): sent as one.

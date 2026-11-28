@@ -117,6 +117,7 @@ const { NetLink } = require('../shared/netlink.js');
 const { aboutInfo } = require('../shared/about.js');
 
 let win = null;
+let dropRoom = null;
 let tray = null;
 // Settings window: send state only while the user can see it (mac/win-watch.js).
 const controlWatch = require('./win-watch').createWatch();
@@ -228,6 +229,7 @@ function pushState() {
   setImmediate(() => {
     pushQueued = false;
     svc?.drop?.announceRelayReady();
+    state.drop = dropRoom?.state() || null;
     if (svc?.googleMessages?.sync()) state.googleMessages = null;
     // No window on screen: destroyed, hidden, minimized or covered. The snapshots
     // below are only for that window. The tray, the screen message, preview shots,
@@ -1008,6 +1010,12 @@ app.whenReady().then(() => {
   svc.embeddedTailnet = embeddedTailnet;
   state.embeddedTailnet = embeddedTailnet.view();
   app.once('will-quit', () => embeddedTailnet.close());
+  dropRoom = require('../shared/drop-host.js').start({
+    selfId: id.macId, name: () => id.macName, os: P.OS.MAC,
+    settings: () => settings, save: () => store.saveSettings(settings), push: pushState,
+    controlURL: require('url').pathToFileURL(path.join(__dirname, 'control.html')).href,
+    link: peer,
+  }, () => win);
   if (embeddedTailnet.enabled) void embeddedTailnet.start();
   pairing.consumeQr = () => { qrPair = null; }; // a QR pairing that went through: the link is single-use
   // Overview's controls of the other device, and this Mac's for it (shared/devctl.js): the session

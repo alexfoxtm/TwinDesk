@@ -161,6 +161,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val mirror = PhoneMirror(this) // this phone's screen there without wireless debugging
     val shots = Screenshots(this) // screenshots both ways, onto the other clipboard
     val nowPlaying = NowPlaying(this) // what plays here, for the computer's media controls
+    val drop = Drop(this) // opt-in conversation with the devices of the paired computer
     val rezume = Rezume(this) // ReZume: go on with what's in use on the other device (off until turned on)
     val videoHandoff = VideoHandoff(this)
     val dev = DevCtl(this) // this phone's controls on the computer's Overview, the computer's on the Computer page
@@ -178,12 +179,13 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // shown and its features hear nothing from the computer.
     val modulesAtStart: Set<String> = Modules.off(store)
     fun moduleOn(id: String) = id in Modules.FIXED || id !in modulesAtStart
-    private val features: List<Feature> = listOf(net, sync, clip, notifs, companion, files, fclip, info, apps, wake, adb, pointer, input, drive, screen, lockView, macSound, shortcuts, kvm, remote, hub, photos, share, sound, mirror, shots, nowPlaying, rezume, videoHandoff, dev, pcMedia, deck, silence, tether)
+    private val features: List<Feature> = listOf(drop, net, sync, clip, notifs, companion, files, fclip, info, apps, wake, adb, pointer, input, drive, screen, lockView, macSound, shortcuts, kvm, remote, hub, photos, share, sound, mirror, shots, nowPlaying, rezume, videoHandoff, dev, pcMedia, deck, silence, tether)
         .filter { f ->
             when (f) {
                 clip, fclip -> moduleOn("clipboard")
                 notifs, companion, silence -> moduleOn("notifications")
                 rezume -> moduleOn("rezume")
+                drop -> moduleOn("drop")
                 remote -> moduleOn("remote")
                 pcMedia, nowPlaying -> moduleOn("media")
                 sound, macSound -> moduleOn("sound")
@@ -925,6 +927,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         tether.linkChanged()
         files.photoRouteChanged()
         files.destinationRouteChanged()
+        drop.linkChanged()
         runCatching { photos.linkChanged() } // … and a camera-photo backup bound to the previous socket
         runCatching { remote.linkChanged() } // … and the Remote page's pace
         runCatching { taskAlerts.linkChanged() }
@@ -993,6 +996,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
             for (f in features) {
                 val mine = try {
                     when {
+                        f === drop -> drop.onMessage(t, m, route)
                         f === files -> files.onMessage(t, m, route)
                         f === clip -> clip.onMessage(t, m, route)
                         f === tether -> tether.onMessage(t, m, route)

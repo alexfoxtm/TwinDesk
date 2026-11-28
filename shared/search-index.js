@@ -46,10 +46,12 @@ const PAGES = {
   airplay: { desk: 'airplay', ios: 'airplay' },
   shortcuts: { ios: 'shortcuts' },
   general: { desk: 'general', android: 'General', ios: 'general' },
+  drop: { desk: 'drop', android: 'Drop', ios: 'drop' },
   about: { desk: 'about', android: 'About', ios: 'about' },
 };
 
 const ENTRIES = [
+  { t: 'Message all your devices', page: 'drop', k: 'drop chat send message link photo file' },
   // Sound
   { t: 'Play the computer’s sound on the phone', page: 'audio', dir: 'c2p', k: 'share pc audio to phone, computer sound on phone, listen to laptop on mobile, speaker, music, stream audio, headphones' },
   { t: 'Play the phone’s sound on the computer', page: 'audio', dir: 'p2c', k: 'phone audio on pc, mobile sound on computer, share phone audio, music from phone, speakers' },

@@ -327,6 +327,12 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         var fileTargets: JSON = ["t": "files.targets", "targets": []]
         fileTargets["_filesRoute"] = fileRouteOnQueue()
         events?.linkMessage("files.targets", fileTargets)
+        var roster: JSON = ["t": "mesh.view", "devices": [], "_meshReset": true]
+        roster["_filesRoute"] = fileRouteOnQueue()
+        events?.linkMessage("mesh.view", roster)
+        var dropRoute: JSON = ["t": "drop.route"]
+        dropRoute["_filesRoute"] = fileRouteOnQueue()
+        events?.linkMessage("drop.route", dropRoute)
         sayIdle()
         changed()
     }
@@ -603,7 +609,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 offer["_netemDial"] = netemDial?.serial
                 offer["_netemTurn"] = netemDial?.route.turnURL
                 events?.linkMessage(t, offer)
-            } else if t == "files.targets" || t.hasPrefix("file.") || t == Proto.T.filesDone {
+            } else if t == "files.targets" || t.hasPrefix("file.") || t == Proto.T.filesDone || t.hasPrefix("drop.") || t == "mesh.view" {
                 var fileMessage = m
                 fileMessage["_filesRoute"] = fileRouteOnQueue()
                 events?.linkMessage(t, fileMessage)

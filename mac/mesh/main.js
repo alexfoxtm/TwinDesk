@@ -90,6 +90,7 @@ const { NetLink } = require('../../shared/netlink.js');
 const { aboutInfo } = require('../../shared/about.js');
 
 let win = null;
+let dropRoom = null;
 let tray = null;
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
 let hud = null;
@@ -199,6 +200,7 @@ function pushState() {
 }
 
 function publishState() {
+    state.drop = dropRoom?.state() || null;
     // The address the other computer can reach, first (the UI shows only this one):
     // on the peer's network, then real adapters (en*), the default route, VPN tunnels and bridges last.
     const peerNet = String((peer && peer.current && peer.current.address) || '').replace(/^::ffff:/, '').split('.').slice(0, 3).join('.');
@@ -832,6 +834,12 @@ app.whenReady().then(() => {
   svc.embeddedTailnet = embeddedTailnet;
   state.embeddedTailnet = embeddedTailnet.view();
   app.once('will-quit', () => embeddedTailnet.close());
+  dropRoom = require('../../shared/drop-host.js').start({
+    selfId: id.macId, name: () => id.macName, os: P.OS.MAC,
+    settings: () => settings, save: () => store.saveSettings(settings), push: pushState,
+    controlURL: require('url').pathToFileURL(path.join(__dirname, 'control.html')).href,
+    hub,
+  }, () => win);
   if (embeddedTailnet.enabled) void embeddedTailnet.start();
   pairing.consumeQr = () => { qrPair = null; }; // a QR pairing that went through: the link is single-use
   // Connection › Pair a phone with a QR code (shared/ui-qrpair.js), and wireless debugging's (shared/adbqr.js).

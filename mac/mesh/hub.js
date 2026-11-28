@@ -23,7 +23,7 @@
 
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
-const { Route, viewOf } = require('../../shared/hub-route.js');
+const { Route, viewOf, outboundOf, ingressOf } = require('../../shared/hub-route.js');
 const { Heard } = require('../../shared/peerstate.js');
 const { Sessions } = require('./session.js');
 
@@ -321,6 +321,10 @@ class Hub extends EventEmitter {
     const conn = arrived && source.conn ? source.conn : null;
     const ws = arrived && source.ws && typeof source.ws === 'object' ? source.ws : null;
     if (this.filesRelay?.receive(msg, s, conn, ws)) return true;
+    if (msg.t === 'mesh.ask') {
+      if (s.peerOs === P.OS.IOS && conn && ws && ingressOf(s, ws) === ws && outboundOf(s) === ws) this._sendComputers(s);
+      return true;
+    }
     const fns = this._busHandlers.get(msg.t);
     // Bus handlers see a message only with its live connection, or when nothing arrived
     // (inject). A released or replaced socket is not stamped onto the bus.
@@ -343,6 +347,20 @@ class Hub extends EventEmitter {
     // saw it (duplex: ingress is null). Session handlers must not treat it as this device.
     if (arrived && !conn) return true;
     return consumed;
+  }
+
+  // The paired iPad's Overview needs names and availability only.
+  _sendComputers(phone) {
+    const name = (value, fallback) => String(value || fallback).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64) || fallback;
+    const desktops = new Set([P.OS.MAC, P.OS.WIN, P.OS.LINUX]);
+    const peers = this.peers()
+      .filter(p => desktops.has(p.os) && p.state !== 'via' && /^[A-Za-z0-9._:-]{1,64}$/.test(p.id))
+      .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name));
+    const devices = [
+      { id: this.device.id, name: name(this.device.name, 'Mac'), os: P.OS.MAC, self: true, online: true, on: true },
+      ...peers.slice(0, 31).map(p => ({ id: p.id, name: name(p.name, p.id), os: p.os, online: p.connected, on: true })),
+    ];
+    phone.send({ t: 'mesh.view', devices });
   }
 
   _up(s) {

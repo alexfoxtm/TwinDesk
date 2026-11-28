@@ -7,6 +7,7 @@ enum SearchIndex {
     struct Entry { let en: String; let title: () -> String; let k: String; let page: String; let dir: String }
 
     static let entries: [Entry] = [
+        Entry(en: "Message all your devices", title: { tr("Message all your devices") }, k: "drop chat send message link photo file", page: "drop", dir: ""),
         Entry(en: "Play the computer’s sound on the phone", title: { tr("Play the computer’s sound on the phone") }, k: "share pc audio to phone, computer sound on phone, listen to laptop on mobile, speaker, music, stream audio, headphones", page: "audio", dir: "c2p"),
         Entry(en: "Play the phone’s sound on the computer", title: { tr("Play the phone’s sound on the computer") }, k: "phone audio on pc, mobile sound on computer, share phone audio, music from phone, speakers", page: "audio", dir: "p2c"),
         Entry(en: "Use the phone as a microphone", title: { tr("Use the phone as a microphone") }, k: "phone mic on pc, share mic, microphone, voice, talk, call", page: "audio", dir: "p2c"),
