@@ -91,7 +91,7 @@ function dropHost(o) {
         rosterPending = true;
         queueMicrotask(() => {
           rosterPending = false;
-          for (const id of neighbors()) if (!isLeaf(id)) room.up(id, true);
+          for (const id of neighbors()) room.up(id, !isLeaf(id));
           room.rosterChanged();
         });
       },

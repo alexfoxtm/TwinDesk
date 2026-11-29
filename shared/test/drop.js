@@ -268,7 +268,7 @@ function hostMesh(t) {
       ...common, members: () => [...peers.values()],
       identity: from => sessions.has(from) ? meta(from) : null,
       neighbors: () => [...sessions.keys()],
-      relayedIdentity: (author, from) => sessions.has(from) ? peers.get(author) : null,
+      relayedIdentity: (author, from) => sessions.has(from) ? meta(author) : null,
       routesTo: (peer, target) => sessions.has(peer) && peers.has(target),
       send: (_target, m) => {
         const next = sessions.keys().next().value;
@@ -330,6 +330,16 @@ test('Drop hosts route a private file and receipt across a partial mesh and catc
   await drain();
   assert.equal(recipient.view().items.find(x => x.id === pending.id)?.text, 'Queued during the link change');
   assert.equal(sender.view().items.find(x => x.id === pending.id)?.delivered, true);
+
+  const missedReceipt = sender.post({ to: 'Q', text: 'Retained while the receipt was lost' });
+  await drain(event => event.from === 'Q' && event.to === 'C' && event.m.t === T.ACK);
+  assert.equal(recipient.view().items.some(x => x.id === missedReceipt.id), true);
+  assert.equal(sender.view().items.find(x => x.id === missedReceipt.id)?.delivered, false);
+  close('A', 'B');
+  await drain();
+  connect('A', 'B');
+  await drain();
+  assert.equal(sender.view().items.find(x => x.id === missedReceipt.id)?.delivered, true);
 });
 
 test('Drop hosts withdraw extended routes, reject retired sockets and ignore receipts from other edges', async t => {
