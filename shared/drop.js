@@ -286,8 +286,7 @@ class DropRoom extends EventEmitter {
     const item = this.byId.get(m.id);
     if (!item || item.gone || item.hid || item.from !== m.to || item.to !== m.by) return;
     if (item.from !== this.self) {
-      // A receipt returns only along a currently known route for this item's exact author.
-      this.send(item.from, { t: T.ACK, id: item.id, to: item.from, by: m.by });
+      this._returnReceipt(item, m.by);
       return;
     }
     if (item.delivered === true) return;
@@ -296,12 +295,20 @@ class DropRoom extends EventEmitter {
     this.onChange();
   }
 
+  _returnReceipt(item, recipient) {
+    const m = { t: T.ACK, id: item.id, to: item.from, by: recipient };
+    // A different shortest path may not hold this item. Prefer its authenticated incoming edge.
+    const peer = item.receivedFrom;
+    if (peer && this.identity(peer) && this._origin(item.from, peer) && this.send(peer, m)) return;
+    this.send(item.from, m);
+  }
+
   _acknowledge(receipts) {
     const retained = [...receipts].filter(item => item.to === this.self && !item.gone && !item.hid
       && this.byId.get(item.id) === item && !Object.hasOwn(this.cfg.blocked, item.from)
       && (!item.file || fs.existsSync(this.filePath(item.id))));
     if (!retained.length || !this.flush()) return;
-    for (const item of retained) this.send(item.from, { t: T.ACK, id: item.id, to: item.from, by: this.self });
+    for (const item of retained) this._returnReceipt(item, this.self);
   }
 
   // An item from a link: kept and passed on the first time. True when the room changed.
@@ -325,6 +332,10 @@ class DropRoom extends EventEmitter {
           try { if (!fs.readFileSync(this.filePath(old.id)).equals(it.data)) return false; }
           catch { return false; }
         }
+        if (old.receivedFrom !== from) {
+          old.receivedFrom = from;
+          this._save();
+        }
         if (old.to === this.self) receipts.add(old);
         else if (old.to !== '*') {
           // A phone's same-id retry can recover a missed relay or a missed receipt.
@@ -338,6 +349,7 @@ class DropRoom extends EventEmitter {
       this._save();
       return true;
     }
+    it.receivedFrom = from;
     const data = it.data;
     delete it.data;
     if (it.file) {

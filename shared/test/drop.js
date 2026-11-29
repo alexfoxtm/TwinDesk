@@ -219,7 +219,7 @@ test('direct Peer Drop uses native event names and the live outbound socket', t 
   assert.deepEqual(args.at(-1), { t: T.ACK, id: item.id, to: 'galaxy', by: 'desk' });
 });
 
-function hostMesh(t) {
+function hostMesh(t, topology = [['P', 'A'], ['A', 'B'], ['B', 'C'], ['C', 'Q'], ['B', 'X']]) {
   const { EventEmitter } = require('node:events');
   const { dropHost } = require('../drop-host.js');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drop-route-'));
@@ -253,7 +253,7 @@ function hostMesh(t) {
     queue.push({ from, to, m, ws });
     return true;
   }
-  for (const id of ['P', 'A', 'B', 'C', 'Q', 'X']) {
+  for (const id of new Set(topology.flat())) {
     const settings = { drop: { on: true }, mesh: { autoJoin: true } };
     const hub = new EventEmitter();
     const handlers = new Map();
@@ -301,7 +301,7 @@ function hostMesh(t) {
     }
     assert.fail('the Drop mesh did not settle');
   };
-  for (const [a, b] of [['P', 'A'], ['A', 'B'], ['B', 'C'], ['C', 'Q'], ['B', 'X']]) connect(a, b);
+  for (const [a, b] of topology) connect(a, b);
   return { nodes, queue, traffic, close, connect, send, drain };
 }
 
@@ -340,6 +340,17 @@ test('Drop hosts route a private file and receipt across a partial mesh and catc
   connect('A', 'B');
   await drain();
   assert.equal(sender.view().items.find(x => x.id === missedReceipt.id)?.delivered, true);
+
+  const ring = hostMesh(t, [['P', 'A'], ['A', 'B'], ['B', 'Y'], ['Y', 'D'], ['D', 'Q'],
+    ['A', 'C'], ['C', 'X'], ['X', 'D']]);
+  await ring.drain();
+  const ringSender = ring.nodes.get('P').host.room;
+  const ringItem = ringSender.post({ to: 'Q', text: 'Two equal routes' });
+  assert.equal(ringItem.ok, true);
+  await ring.drain();
+  assert.ok(ring.traffic.some(x => x.from === 'A' && x.to === 'B' && x.m.item?.id === ringItem.id));
+  assert.ok(ring.traffic.some(x => x.from === 'D' && x.to === 'Y' && x.m.t === T.ACK && x.m.id === ringItem.id));
+  assert.equal(ringSender.view().items.find(x => x.id === ringItem.id)?.delivered, true);
 });
 
 test('Drop hosts withdraw extended routes, reject retired sockets and ignore receipts from other edges', async t => {
