@@ -118,6 +118,7 @@ const { aboutInfo } = require('../shared/about.js');
 
 let win = null;
 let dropRoom = null;
+let sharedFolderSettings = null;
 let tray = null;
 // Settings window: send state only while the user can see it (mac/win-watch.js).
 const controlWatch = require('./win-watch').createWatch();
@@ -230,6 +231,7 @@ function pushState() {
     pushQueued = false;
     svc?.drop?.announceRelayReady();
     state.drop = dropRoom?.state() || null;
+    if (sharedFolderSettings) Object.assign(state, sharedFolderSettings.snapshot());
     if (svc?.googleMessages?.sync()) state.googleMessages = null;
     // No window on screen: destroyed, hidden, minimized or covered. The snapshots
     // below are only for that window. The tray, the screen message, preview shots,
@@ -1010,6 +1012,15 @@ app.whenReady().then(() => {
   svc.embeddedTailnet = embeddedTailnet;
   state.embeddedTailnet = embeddedTailnet.view();
   app.once('will-quit', () => embeddedTailnet.close());
+  sharedFolderSettings = require('./shared-folder-settings').installSharedFolders({
+    ipcMain, dialog, pairing, getWindow: () => win, controlFile: path.join(__dirname, 'control.html'),
+    getSettings: () => settings, save: () => store.saveSettings(settings),
+    changed: () => {
+      if (phoneHub?.share) void phoneHub.share.host().catch(() => {});
+      else if (peer?.current?.os === P.OS.ANDROID) loadHub();
+      pushState();
+    },
+  });
   dropRoom = require('../shared/drop-host.js').start({
     selfId: id.macId, name: () => id.macName, os: P.OS.MAC,
     settings: () => settings, save: () => store.saveSettings(settings), push: pushState,
@@ -1804,7 +1815,7 @@ function setupNet() {
 // one of them on, or the first time a page uses it. Before that none of it exists: no module, no
 // listener, nothing sent to the phone. The call window (shared/callwin.js) only with a call.
 function setupHub() {
-  const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether;
+  const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether || (Array.isArray(settings.hub.sharedFolders) && settings.hub.sharedFolders.some(s => s?.devices?.length));
   peer.on('client', (ctx) => P.isPhoneOs(ctx.os) && !phoneHub && anyOn() && loadHub());
   // The phone shares a folder: loaded for it (its listener comes with it, so this one passes it on).
   peer.on(`t:${P.T.SHARE_OFFER}`, (m, ctx) => ctx && ctx.os === P.OS.ANDROID && !phoneHub && loadHub().share && phoneHub.share.onOffer(m));

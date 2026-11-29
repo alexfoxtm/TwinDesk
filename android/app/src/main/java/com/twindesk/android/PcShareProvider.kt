@@ -43,6 +43,19 @@ class PcShareProvider : DocumentsProvider() {
         fun authority(ctx: Context) = "${ctx.packageName}.pcshare"
         private val ROOT_COLS = arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_FLAGS, Root.COLUMN_ICON, Root.COLUMN_MIME_TYPES, Root.COLUMN_AVAILABLE_BYTES)
         private val DOC_COLS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS)
+
+        internal fun documentFlags(virtualRoot: Boolean, id: String, directory: Boolean): Int {
+            val relative = id.trim('/')
+            if (virtualRoot && relative.isEmpty()) return 0
+            val access = if (directory) Document.FLAG_DIR_SUPPORTS_CREATE else Document.FLAG_SUPPORTS_WRITE
+            val fixed = relative.isEmpty() || (virtualRoot && '/' !in relative)
+            return access or if (fixed) 0 else Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
+        }
+
+        internal fun requireWritablePath(virtualRoot: Boolean, id: String) {
+            val relative = id.trim('/')
+            if (virtualRoot && (relative.isEmpty() || '/' !in relative)) throw FileNotFoundException("shared folder list is read-only")
+        }
     }
 
     private val auth get() = authority(context!!)
@@ -57,7 +70,7 @@ class PcShareProvider : DocumentsProvider() {
         ?: throw FileNotFoundException("not shared")
 
     private fun requireCurrent(p: FolderShare.Pc) {
-        if (core.share.pc !== p || p.embeddedRoute?.let(core.link::isEmbeddedRoute) == false) {
+        if (core.share.pc !== p || !core.link.accepts(p.route) || p.embeddedRoute?.let(core.link::isEmbeddedRoute) == false) {
             throw FileNotFoundException("share ended")
         }
     }
@@ -106,7 +119,9 @@ class PcShareProvider : DocumentsProvider() {
                 signal?.setOnCancelListener { call.cancel() }
                 try {
                     signal?.throwIfCanceled()
-                    call.execute().use(use)
+                    call.execute().use { response ->
+                        use(response).also { requireCurrent(p) }
+                    }
                 } finally {
                     signal?.setOnCancelListener(null)
                 }
@@ -119,6 +134,7 @@ class PcShareProvider : DocumentsProvider() {
 
     // A request to the computer: (status, body text).
     private fun call(p: FolderShare.Pc, method: String, op: String, id: String, extra: String = "", body: File? = null): Pair<Int, String> {
+        if (method != "GET") requireWritablePath(p.virtualRoot, id)
         if (p.embeddedRoute != null) {
             val requestBody = body?.asRequestBody() ?: if (method == "GET") null else ByteArray(0).toRequestBody()
             return withEmbeddedResponse(p, path(p, op, id, extra), method, requestBody) { response ->
@@ -141,6 +157,7 @@ class PcShareProvider : DocumentsProvider() {
             }
             val code = c.responseCode
             val text = runCatching { (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "" }.getOrDefault("")
+            requireCurrent(p)
             return code to text
         } finally {
             c.disconnect()
@@ -150,20 +167,19 @@ class PcShareProvider : DocumentsProvider() {
     private fun mime(name: String, dir: Boolean) = if (dir) Document.MIME_TYPE_DIR
     else MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
-    private fun addRow(c: MatrixCursor, id: String, o: JSONObject, rootName: String) {
+    private fun addRow(c: MatrixCursor, id: String, o: JSONObject, share: FolderShare.Pc) {
         val dir = o.optBoolean("dir")
         val name = o.optString("name")
         val root = rel(id).isEmpty()
         c.newRow().apply {
             add(Document.COLUMN_DOCUMENT_ID, id)
-            add(Document.COLUMN_DISPLAY_NAME, if (root) rootName else name)
+            add(Document.COLUMN_DISPLAY_NAME, if (root) share.name else name)
             add(Document.COLUMN_MIME_TYPE, mime(name, dir))
             add(Document.COLUMN_SIZE, if (dir) null else o.optLong("size"))
             add(Document.COLUMN_LAST_MODIFIED, o.optLong("mtime"))
             add(
                 Document.COLUMN_FLAGS,
-                (if (dir) Document.FLAG_DIR_SUPPORTS_CREATE else Document.FLAG_SUPPORTS_WRITE) or
-                    (if (root) 0 else Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME),
+                documentFlags(share.virtualRoot, id, dir),
             )
         }
     }
@@ -173,14 +189,14 @@ class PcShareProvider : DocumentsProvider() {
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val c = MatrixCursor(projection ?: ROOT_COLS)
-        val p = core.share.pc?.takeUnless { it.embeddedRoute?.let(core.link::isEmbeddedRoute) == false }
+        val p = core.share.pc?.takeUnless { !core.link.accepts(it.route) || it.embeddedRoute?.let(core.link::isEmbeddedRoute) == false }
             ?: return c.apply { setNotificationUri(context!!.contentResolver, DocumentsContract.buildRootsUri(auth)) }
         c.newRow().apply {
             add(Root.COLUMN_ROOT_ID, ROOT)
             add(Root.COLUMN_DOCUMENT_ID, "/")
             add(Root.COLUMN_TITLE, p.name)
             add(Root.COLUMN_SUMMARY, "TwinDesk")
-            add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD)
+            add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_IS_CHILD or if (p.virtualRoot) 0 else Root.FLAG_SUPPORTS_CREATE)
             add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
             add(Root.COLUMN_MIME_TYPES, "*/*")
             add(Root.COLUMN_AVAILABLE_BYTES, if (free >= 0) free else null)
@@ -194,7 +210,7 @@ class PcShareProvider : DocumentsProvider() {
         val p = pc()
         val (code, text) = call(p, "GET", "stat", documentId)
         if (code != 200) throw FileNotFoundException(documentId)
-        addRow(c, documentId, JSONObject(text), p.name)
+        addRow(c, documentId, JSONObject(text), p)
         return c
     }
 
@@ -209,7 +225,7 @@ class PcShareProvider : DocumentsProvider() {
         val base = rel(parentDocumentId)
         for (i in 0 until (items?.length() ?: 0)) {
             val it = items!!.getJSONObject(i)
-            addRow(c, idOf(if (base.isEmpty()) it.optString("name") else "$base/${it.optString("name")}"), it, p.name)
+            addRow(c, idOf(if (base.isEmpty()) it.optString("name") else "$base/${it.optString("name")}"), it, p)
         }
         c.setNotificationUri(context!!.contentResolver, DocumentsContract.buildChildDocumentsUri(auth, parentDocumentId))
         return c
@@ -270,6 +286,7 @@ class PcShareProvider : DocumentsProvider() {
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         val m = ParcelFileDescriptor.parseMode(mode)
         val p = pc()
+        if (mode.contains('w')) requireWritablePath(p.virtualRoot, documentId)
         if (!mode.contains('w')) {
             val f = copy(p, documentId, signal)
             try {
@@ -307,6 +324,7 @@ class PcShareProvider : DocumentsProvider() {
         val clean = displayName.replace(Regex("[/\\\\\\u0000-\\u001f]"), "_").trim().ifEmpty { if (dir) "New Folder" else "File" }
         // Name taken: "name 2.ext", as Finder does.
         val p = pc()
+        if (p.virtualRoot && base.isEmpty()) throw FileNotFoundException("shared folder list is read-only")
         val (code0, text) = call(p, "GET", "list", parentDocumentId)
         val taken = if (code0 == 200) JSONObject(text).optJSONArray("items")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name").lowercase() }.toSet() } ?: emptySet() else emptySet()
         var name = clean

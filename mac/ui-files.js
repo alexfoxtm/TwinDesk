@@ -41,6 +41,71 @@ UI.tab({
     // Waiting to send (shared/ui-outbox.js): sent while away, paused, cut off.
     const outbox = UI.outboxCard ? UI.outboxCard(api) : null;
 
+    // Additional folders are shared only with explicitly chosen paired phones.
+    const tr = (text, vars) => I18n.t(text, vars);
+    const sharedList = el('div');
+    const sharedStatus = el('div', { class: 'row hint', hidden: true, attrs: { role: 'status', 'aria-live': 'polite' } });
+    let sharedState = null, sharedKey = '', editingFolder = '', selectedDevices = new Set(), sharedBusy = false;
+    const manage = async (request) => {
+      if (sharedBusy || !api.manageSharedFolders) return;
+      sharedBusy = true;
+      paintShares();
+      let result;
+      try { result = await api.manageSharedFolders(request); } catch (_) { result = { ok: false }; }
+      sharedBusy = false;
+      const messages = {
+        duplicate: tr('This folder is already in the list.'),
+        limit: tr('You can share up to 10 folders.'),
+        invalid: tr('The folder or selected devices are no longer available.'),
+      };
+      sharedStatus.textContent = result?.ok || result?.why === 'cancelled' ? ''
+        : messages[result?.why] || tr('Couldn’t update shared folders. Try again.');
+      sharedStatus.hidden = !sharedStatus.textContent;
+      if (result?.ok && request.do !== 'add') editingFolder = '';
+      paintShares();
+    };
+    const addSharedFolder = UI.button(tr('Add folder…'), () => manage({ do: 'add' }), 'small');
+    const sharedCard = UI.card(tr('Shared folders for phones'), [sharedList, sharedStatus], { actions: [addSharedFolder], cls: 'keep-on' });
+    sharedCard.hidden = true;
+    function paintShares() {
+      if (!sharedState) return;
+      const shares = sharedState.sharedFolderShares || [];
+      const devices = sharedState.sharedFolderDevices || [];
+      addSharedFolder.disabled = sharedBusy || shares.length >= 10;
+      if (editingFolder && !shares.some((share) => share.id === editingFolder)) editingFolder = '';
+      const rows = [];
+      for (const share of shares) {
+        const names = share.devices.map((id) => devices.find((device) => device.id === id)?.name || tr('Unavailable device'));
+        const edit = UI.button(tr('Devices…'), () => {
+          editingFolder = editingFolder === share.id ? '' : share.id;
+          selectedDevices = new Set(share.devices);
+          paintShares();
+        }, 'small');
+        edit.disabled = sharedBusy;
+        edit.setAttribute('aria-expanded', String(editingFolder === share.id));
+        const remove = UI.button(tr('Stop sharing'), () => manage({ do: 'remove', id: share.id }), 'small danger');
+        remove.disabled = sharedBusy;
+        rows.push(UI.row(share.folder.split('/').filter(Boolean).pop() || share.folder,
+          `${tilde(share.folder)} · ${names.length ? names.join(', ') : tr('No devices selected')}`, [edit, remove], { literal: true }));
+        if (editingFolder !== share.id) continue;
+        for (const device of devices) {
+          const check = el('input', { type: 'checkbox', attrs: { 'aria-label': device.name } });
+          check.checked = selectedDevices.has(device.id);
+          check.disabled = sharedBusy;
+          check.onchange = () => { if (check.checked) selectedDevices.add(device.id); else selectedDevices.delete(device.id); };
+          rows.push(el('label', { class: 'row', attrs: { 'data-literal': '' } }, [el('span', { class: 'text', text: device.name }), check]));
+        }
+        if (!devices.length) rows.push(UI.row(tr('No paired phones available'), ''));
+        const save = UI.button(tr('Save'), () => manage({ do: 'setDevices', id: share.id, devices: [...selectedDevices] }), 'small primary');
+        const cancel = UI.button(tr('Cancel'), () => { editingFolder = ''; paintShares(); }, 'small');
+        save.disabled = sharedBusy;
+        cancel.disabled = sharedBusy;
+        rows.push(UI.row('', tr('Only selected phones can open this folder.'), [cancel, save]));
+      }
+      if (!shares.length) rows.push(UI.row(tr('Add a folder, then choose the phones that can open it.'), ''));
+      sharedList.replaceChildren(...rows);
+    }
+
     // Send files: drop zone + Choose…
     const zoneText = el('div', { class: 'big', text: I18n.t('Drop files or folders here') });
     const zone = el('div', { class: 'dropzone' }, [el('div', {}, [zoneText, el('div', { class: 'hint', text: I18n.t('They go to the other computer’s Downloads') })])]);
@@ -84,6 +149,7 @@ UI.tab({
       ),
       UI.card('', [dragRow, encryptRow], { cls: 'keep-on' }),
       ...(drive ? [drive.card] : []),
+      sharedCard,
       progress,
       ...(lan ? lan.els : []),
       ...(outbox ? [outbox.card] : []),
@@ -101,6 +167,13 @@ UI.tab({
     let key = '';
     let progressKey = '';
     return (s) => {
+      sharedState = s;
+      sharedCard.hidden = !api.manageSharedFolders || !Array.isArray(s.sharedFolderShares);
+      const nextSharedKey = JSON.stringify([s.sharedFolderShares, s.sharedFolderDevices]);
+      if (nextSharedKey !== sharedKey) {
+        sharedKey = nextSharedKey;
+        paintShares();
+      }
       if (lan) lan.update(s);
       const f = s.files;
       const m = s.smb;

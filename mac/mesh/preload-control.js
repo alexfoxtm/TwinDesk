@@ -49,6 +49,7 @@ api.deckPick = (o) => ipcRenderer.invoke('deckPick', o); // a file, folder or sc
 api.deckRun = (action) => ipcRenderer.invoke('deckRun', action); // Try: {ok, why}
 api.embeddedTailnet = (op) => ipcRenderer.invoke('embeddedTailnet', op);
 api.drop = (request) => ipcRenderer.invoke('drop', request);
+api.manageSharedFolders = (request) => ipcRenderer.invoke('manageSharedFolders', request);
 api.qrPair = (route) => ipcRenderer.invoke('qrPair', route); // Connection: pair a phone with a QR code (its link)
 api.phoneListCameras = () => ipcRenderer.invoke('phoneListCameras');
 

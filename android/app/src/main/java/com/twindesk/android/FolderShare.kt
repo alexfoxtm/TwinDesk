@@ -39,6 +39,8 @@ class FolderShare(core: Core) : Feature(core) {
     data class Pc(
         val host: String, val port: Int, val token: String, val name: String, val fp: String,
         val embeddedRoute: Link.TrustedRoute? = null,
+        val route: Link.TrustedRoute? = embeddedRoute,
+        val virtualRoot: Boolean = false,
     )
 
     private val embeddedToken = Regex("[a-f0-9]{32}")
@@ -91,24 +93,26 @@ class FolderShare(core: Core) : Feature(core) {
             return true
         }
         if (t != Proto.T.SHARE_HOST) return false
+        if (route == null || !core.link.accepts(route)) return true
         if (fromEmbedded) {
-            if (route == null || !core.link.isEmbeddedRoute(route) || m.opt("embedded") != 1) return true
+            if (!core.link.isEmbeddedRoute(route) || m.opt("embedded") != 1) return true
             pcServe = m.optBoolean("serve", m.optBoolean("on"))
             val token = m.opt("token") as? String
             // Repeated announcements on the same socket keep existing Files opens valid.
             val owner = pc?.embeddedRoute?.takeIf { it.matches(route.marker, route.id, route.fp) } ?: route
             val name = m.str("name", 80).ifEmpty { "Computer" }
             setPc(if (m.optBoolean("on") && token != null && embeddedToken.matches(token))
-                Pc("", 0, token, name, route.fp, owner) else null)
+                Pc("", 0, token, name, route.fp, embeddedRoute = owner, route = owner, virtualRoot = m.opt("virtual") == true) else null)
             return true
         }
         if (core.link.embedded || m.opt("embedded") == 1) return true
         pcServe = m.optBoolean("serve", m.optBoolean("on"))
+        val owner = pc?.route?.takeIf { it.matches(route.marker, route.id, route.fp) } ?: route
         val port = m.optInt("port")
         val token = m.str("token", 64)
         val h = core.link.host
         val host = if (core.link.wired) "127.0.0.1" else h?.address ?: ""
-        setPc(if (m.optBoolean("on") && port in 1..65535 && token.matches(Regex("[a-f0-9]{16,64}")) && host.isNotEmpty() && h != null && !core.link.ble) Pc(host, port, token, m.str("name", 80).ifEmpty { "Computer" }, h.fp) else null)
+        setPc(if (m.optBoolean("on") && port in 1..65535 && token.matches(Regex("[a-f0-9]{16,64}")) && host.isNotEmpty() && h != null && !core.link.ble) Pc(host, port, token, m.str("name", 80).ifEmpty { "Computer" }, h.fp, route = owner, virtualRoot = m.opt("virtual") == true) else null)
         return true
     }
 
@@ -123,7 +127,7 @@ class FolderShare(core: Core) : Feature(core) {
     private fun setPc(p: Pc?, expected: Pc? = null) {
         synchronized(pcLock) {
             if (p == pc || (expected != null && pc !== expected)) return
-            if (p?.embeddedRoute?.let(core.link::isEmbeddedRoute) == false) return
+            if (p != null && (!core.link.accepts(p.route) || p.embeddedRoute?.let(core.link::isEmbeddedRoute) == false)) return
             pc = p
         }
         if (p != null && opening) { opening = false; openPcShare(core.ctx) }
@@ -135,7 +139,7 @@ class FolderShare(core: Core) : Feature(core) {
     fun linkChanged() {
         val p = pc
         val owner = p?.embeddedRoute
-        if (p != null && (core.link.ble || core.link.embedded != (owner != null) ||
+        if (p != null && (core.link.ble || !core.link.accepts(p.route) || core.link.embedded != (owner != null) ||
             (owner != null && !core.link.isEmbeddedRoute(owner)))) setPc(null, expected = p)
         val key = "${core.link.connected}|${core.link.ble}|${core.link.wired}|${core.link.embedded}|${core.link.host?.address}"
         if (key == lastLink) return
