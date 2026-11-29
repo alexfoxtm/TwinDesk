@@ -60,6 +60,7 @@ async function testMode(mode) {
     discovery: { on: true, error: '', localNetwork: true }, connect: { busy: false, message: '', error: false },
     guest: { status: { state: 'idle', message: '' }, hosts: [], pairing: null },
     sharing: { ...settings.sharing, displays: [], virtual: { ...settings.virtual, active: false }, pace: 'fast', bitrateMbps: settings.bitrateMbps, streamMaxHeight: settings.streamMaxHeight },
+    localsend: null,
     streamInput: true, displayMode: 'extend', stream: {},
     clipboard: { ...settings.clipboard, enabled: true, history: [{ at: 1, dir: 'in', text: 'copied' }] }, audio: { ...settings.audio },
     phone: { nearby: [], settings: settings.phone, connected: null, top: [], assets: 0, bridge: { state: 'idle' } },
@@ -137,6 +138,9 @@ async function testMode(mode) {
     assert.ok((await text('overview')).includes('Windows PC'));
     await as('tv'); await go('overview');
     assert.deepStrictEqual(await shownBtns('tv-overview'), ['Share screen', 'Send files', 'Disconnect'], `${mode}: a TV's actions`);
+    assert.ok(await read(`[...document.querySelectorAll('#page-tv-overview .dv-actions button')]
+      .find(b => b.textContent.trim() === 'Send files')?.querySelector('path')?.getAttribute('d').startsWith('M')`),
+    `${mode}: Send files has its folder icon`);
     assert.ok((await text('tv-overview')).includes('Living room TV') && (await text('tv-overview')).includes('1920 × 1080'), `${mode}: a TV's Overview`);
     assert.ok(await read(`document.querySelector('#page-tv-overview .device.tv') !== null`), `${mode}: a TV's picture`);
     await as('android'); await go('overview');
