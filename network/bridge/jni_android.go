@@ -22,8 +22,12 @@ static inline jstring newReply(JNIEnv *env, const jchar *chars, jsize length) {
 import "C"
 
 import (
+	"errors"
+	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"twindesk.local/embedded/fileops"
 
 	"twindesk.local/embedded/engine"
 )
@@ -54,4 +58,28 @@ func goString(env *C.JNIEnv, input C.jstring) (string, bool) {
 func javaString(env *C.JNIEnv, text string) C.jstring {
 	chars := utf16.Encode([]rune(text))
 	return C.newReply(env, (*C.jchar)(unsafe.Pointer(unsafe.SliceData(chars))), C.jsize(len(chars)))
+}
+
+//export Java_com_twindesk_android_NativeFiles_renameNoReplace
+func Java_com_twindesk_android_NativeFiles_renameNoReplace(env *C.JNIEnv, _ C.jclass, from C.jstring, to C.jstring) C.jint {
+	if from == 0 || to == 0 {
+		return C.jint(syscall.EINVAL)
+	}
+	oldName, ok := goString(env, from)
+	if !ok {
+		return C.jint(syscall.ENOMEM)
+	}
+	newName, ok := goString(env, to)
+	if !ok {
+		return C.jint(syscall.ENOMEM)
+	}
+	err := fileops.RenameNoReplace(oldName, newName)
+	if err == nil {
+		return 0
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return C.jint(errno)
+	}
+	return C.jint(syscall.EIO)
 }

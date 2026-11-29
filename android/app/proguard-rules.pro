@@ -36,3 +36,5 @@
 # These JNI symbols use fixed Java class and method names.
 -keep class com.twindesk.android.embedded.NativeNode { native <methods>; }
 -keep class com.twindesk.android.embedded.NativeInterfaces { native <methods>; }
+
+-keep class com.twindesk.android.NativeFiles { native <methods>; }

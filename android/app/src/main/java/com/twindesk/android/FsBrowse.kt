@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -72,8 +73,13 @@ class FsBrowse(private val core: Core) {
                 val parent = rel(f.parentFile ?: root)
                 if (name == null || f == root) return done(false, "That name won’t do", parent)
                 val to = File(f.parentFile, name)
-                if (to.exists()) done(false, "$name is already there", parent)
-                else done(f.renameTo(to), if (to.exists()) "" else "Couldn’t rename ${f.name}", parent)
+                val error = NativeFiles.rename(f.absolutePath, to.absolutePath)
+                done(error == 0, when (error) {
+                    0 -> ""
+                    OsConstants.EEXIST -> "$name is already there"
+                    OsConstants.ENOSYS, OsConstants.EOPNOTSUPP, OsConstants.EINVAL -> "This storage doesn’t support safe renaming"
+                    else -> "Couldn’t rename ${f.name}"
+                }, parent)
             }
             "delete" -> {
                 val paths = m.optJSONArray("paths") ?: JSONArray()
