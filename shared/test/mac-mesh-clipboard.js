@@ -8,6 +8,8 @@ const Module = require('module');
 const P = require('../protocol.js');
 const { Mesh } = require('../mesh.js');
 
+const pngPicture = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+
 function picture() {
   const bitmap = Buffer.alloc(16 * 16 * 4, 8);
   return {
@@ -15,6 +17,7 @@ function picture() {
     getSize: () => ({ width: 4, height: 4 }),
     resize() { return this; },
     toBitmap: () => bitmap,
+    toPNG: () => pngPicture,
     toDataURL: () => 'data:image/png;base64,xx',
   };
 }
@@ -410,4 +413,54 @@ test('a live mesh clip that overtakes a queued paste wins', async () => {
   await pending;
   assert.deepEqual(clipboard.writes, ['live']);
   assert.equal(clip.lastSync.received, 'live');
+});
+test('Universal Clipboard text and pictures go through the helper within the read deadline (#364)', async () => {
+  const { clip, clipboard, helper, bus, texts } = setup();
+  clip._readText = async () => { throw new Error('read in the main process'); };
+  const asked = [];
+  helper.request = async (cmd) => {
+    asked.push(cmd);
+    return cmd === 'clipboardText' ? { changeCount: 1, text: 'from the iPhone' } : { changeCount: 1 };
+  };
+  clip.onLocalCopy({ remote: true, initial: true });
+  await clip.sendIfChanged('request');
+  assert.deepEqual(texts(), ['from the iPhone']);
+  assert.deepEqual(asked, ['clipboardText', 'clipboardInfo'], 'read through the helper only');
+
+  const frames = [];
+  bus.send = (_id, msg) => { frames.push(msg); return true; };
+  clip.cfg.images = true;
+  clip.images.policy({ images: true }, 'peer');
+  clipboard.readImage = async () => assert.fail('read a Universal Clipboard picture in the main process');
+  helper.request = async (cmd, args) => {
+    if (cmd === 'clipboardInfo') return { changeCount: 2 };
+    assert.equal(cmd, 'clipboardText');
+    assert.deepEqual(args, { picture: true });
+    return { changeCount: 2, text: '', png: pngPicture.toString('base64') };
+  };
+  await clip.sendIfChanged('request');
+  await clip.sendIfChanged('request');
+  assert.deepEqual(frames.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART]);
+  assert.deepEqual(Buffer.from(frames[1].data, 'base64'), pngPicture);
+
+  helper.request = (cmd, args, timeoutMs) => new Promise((resolve, reject) => setTimeout(() => reject(new Error('timed out')), Math.min(timeoutMs, 20)));
+  clipboard.text = '';
+  await clip.sendIfChanged('request');
+  assert.deepEqual(texts(), ['from the iPhone'], 'nothing published when the read takes too long');
+  assert.match(clip.lastSkip, /took too long/);
+  assert.equal(frames.length, 2, 'nothing sent for the timed-out snapshot');
+});
+
+test('a Mac that only receives asks the helper before reading the clipboard (#364)', async () => {
+  const { clip, clipboard, helper, settings } = setup();
+  settings.clipboard.send = false;
+  clipboard.text = 'on the clipboard';
+  let reads = 0;
+  clip._readText = async () => { reads += 1; return clipboard.text; };
+  helper.request = async (cmd) => (cmd === 'clipboardInfo' ? { remote: true } : {});
+  await clip._onClip({ t: P.T.CLIP, text: 'incoming' }, 'peer');
+  assert.equal(clipboard.text, 'incoming');
+  await clip.away.applyLatest('queued', () => true);
+  assert.equal(clipboard.text, 'queued');
+  assert.equal(reads, 0, 'neither a live nor queued paste reads a remote item to compare');
 });

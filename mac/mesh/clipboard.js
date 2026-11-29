@@ -16,6 +16,8 @@ const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
+// A Universal Clipboard item read through the helper (#364): how long a read waits for it.
+const REMOTE_READ_TIMEOUT_MS = 3000;
 
 // The Pool's view of the mesh for the clipboard. Items from a device are always applied (its
 // clip.policy says what it wants from us, not what it sends); items go only to devices whose
@@ -143,7 +145,10 @@ class Clip extends EventEmitter {
     const sequence = ++this.receiveSequence;
     ++this.receiving;
     try {
-      const current = await this._readText().catch(() => '');
+      // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
+      const remote = this._remoteFlagCurrent() ? this.remote : await this._remoteFromHelper();
+      if (sequence !== this.receiveSequence || !allowed()) return;
+      const current = remote ? null : await this._readText().catch(() => '');
       if (sequence !== this.receiveSequence || !allowed()) return;
       if (current !== text) {
         require('../../shared/otp.js').invalidateQuietCopy();
@@ -232,6 +237,17 @@ class Clip extends EventEmitter {
     return String((await this.clipboard.readText()) || '');
   }
 
+  // Whether the current item came from another Apple device (Universal Clipboard). The watcher's
+  // flag is only kept while this Mac sends (_applyWatch); otherwise the helper is asked (#364).
+  _remoteFlagCurrent() {
+    return this._anySend() || !this.helper || !this.helper.running;
+  }
+
+  async _remoteFromHelper() {
+    const info = await this.helper.request('clipboardInfo').catch(() => ({}));
+    return !!(info && info.remote);
+  }
+
   // item: the text, or a picture (shared/clipimage.js).
   _remember(dir, item, from, at = Date.now()) {
     // What went out last is no longer on the other side once something came in, and the other way
@@ -279,7 +295,8 @@ class Clip extends EventEmitter {
     const text = m.text;
     ++this.receiving;
     try {
-      const write = this.remote || (await this._readText()) !== text;
+      const remote = this._remoteFlagCurrent() ? this.remote : await this._remoteFromHelper();
+      const write = remote || (await this._readText()) !== text;
       if (sequence !== this.receiveSequence) return void console.log(`[clip] text from ${name}: a newer copy came in meanwhile, not applied`);
       this.images.text(); // a picture still on its way either way is out of date
       if (write) {
@@ -336,14 +353,35 @@ class Clip extends EventEmitter {
   // The read itself, counted by sendIfChanged while it runs.
   async _readAndSend(why, valid) {
     const c = this.cfg;
-    const text = await this._readText();
+    // A Universal Clipboard item is fetched from the other device when it is read, which can take
+    // seconds: the helper reads it off its main thread so this process keeps answering (#364).
+    let remoteItem;
+    let remoteInfo;
+    if (this.remote && this.helper && this.helper.running) {
+      const deadline = performance.now() + REMOTE_READ_TIMEOUT_MS;
+      remoteItem = await this.helper.request('clipboardText', { picture: true }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
+      if (!valid()) return;
+      if (!remoteItem) return this._skip('the copy from another Apple device took too long to read');
+      if (remoteItem.changed) return;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
+      remoteInfo = await this.helper.request('clipboardInfo', {}, remaining).catch(() => null);
+      if (!valid()) return;
+      if (performance.now() >= deadline) return this._skip('the copy from another Apple device took too long to read');
+      if (!remoteInfo || !Number.isInteger(remoteItem.changeCount) || remoteItem.changeCount !== remoteInfo.changeCount) return;
+    }
+    const text = remoteItem ? String(remoteItem.text || '') : await this._readText();
     if (!valid()) return;
-    if (!text) return this._picture(why, valid);
+    if (!text) {
+      if (!remoteItem) return this._picture(why, valid);
+      if (remoteItem.png) return this._picture(why, valid, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
+      return;
+    }
     const otp = require('../../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     otp.noteClipboardText(text);
     if (text === this.lastSync.sent || text === this.lastSync.received) return;
-    if (c.skipConcealed && (await this._isConcealed(why))) {
+    if (c.skipConcealed && (remoteInfo ? remoteInfo.concealed : await this._isConcealed(why))) {
       if (!valid()) return;
       this.lastSync.sent = text; // don't retry this item
       return this._skip('skipped a password (concealed item)');
@@ -374,11 +412,12 @@ class Clip extends EventEmitter {
 
   // No text on the clipboard: its picture, if any, to the devices that take pictures.
   // Nobody takes it: offerClipboard() logs why it stays here.
-  async _picture(why, valid) {
+  async _picture(why, valid, remoteInfo, png) {
     if (!valid()) return;
-    const concealed = this.images.canSend && this.cfg.skipConcealed && (await this._isConcealed(why));
+    const concealed = this.images.canSend && this.cfg.skipConcealed &&
+      (remoteInfo ? remoteInfo.concealed : await this._isConcealed(why));
     if (!valid()) return;
-    const r = await this.images.offerClipboard(!!concealed);
+    const r = await this.images.offerClipboard(!!concealed, png);
     if (!valid()) return;
     if (r === 'sent') {
       this.lastSkip = '';
