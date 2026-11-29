@@ -255,6 +255,10 @@ class DropRoom extends EventEmitter {
     const have = new Set(Array.isArray(m.ids) ? m.ids.slice(0, HI_IDS * 2).filter((x) => typeof x === 'string') : []);
     const buried = new Set(Array.isArray(m.gone) ? m.gone.slice(0, HI_IDS).filter((x) => typeof x === 'string') : []);
     const since = Number(m.since) || 0;
+    // A route can close after saving an item but before its receipt arrives.
+    if (have.size && this.identity(from)) {
+      this._acknowledge(this.items.filter(x => x.from === from && have.has(x.id) && !buried.has(x.id)));
+    }
     // What it hasn't got, and deletions it hasn't heard of (it still has the message).
     const lack = this.items.filter((x) => !x.hid && (!have.has(x.id) || (x.gone && !buried.has(x.id))) && x.at >= since && this._canSee(from, x)).slice(-MAX_ANSWER);
     let batch = [];

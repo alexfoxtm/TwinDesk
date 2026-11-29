@@ -153,8 +153,12 @@ class DropTest {
         assertEquals(listOf(addressed.id, "incoming-5", "incoming-7").toSet(), core.drop.view().map { it.id }.toSet())
         assertTrue(replacement.frames.none { JSONObject(it).optString("t") == Drop.ACK })
         assertTrue(replacement.frames.none { JSONObject(it).optString("t") == Drop.MSG })
-        core.drop.onMessage(Drop.MSG, JSONObject().put("item", valid), current)
-        waitUntil { replacement.frames.map(::JSONObject).count { it.optString("t") == Drop.ACK } == 1 }
+        val hi = JSONObject().put("ids", JSONArray().put("incoming-5").put("incoming-7").put(addressed.id))
+        core.drop.onMessage(Drop.HI, hi, current)
+        waitUntil { replacement.frames.any { JSONObject(it).optString("t") == Drop.ACK } }
+        val recovered = replacement.frames.map(::JSONObject).single { it.optString("t") == Drop.ACK }
+        assertEquals("incoming-5", recovered.getString("id"))
+        assertEquals("mac-a", recovered.getString("to"))
         assertEquals(2, core.drop.unread())
         core.drop.setOn(false)
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), current)

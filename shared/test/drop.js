@@ -98,6 +98,13 @@ test('Drop defaults off and refuses impostors, unlisted recipients, widened dele
   assert.deepEqual(wire, [{ id: 'galaxy', m: ack }, { id: 'galaxy', m: ack }]);
   assert.equal(room.view().items.length, 1);
   wire.length = 0;
+  room.heard(T.HI, { ids: [item.id] }, 'ipad');
+  room.heard(T.HI, { ids: [item.id], gone: [item.id] }, 'galaxy');
+  assert.deepEqual(wire, []);
+  room.heard(T.HI, { ids: [item.id] }, 'galaxy');
+  assert.deepEqual(wire, [{ id: 'galaxy', m: ack }]);
+  assert.equal(room.view().items.length, 1);
+  wire.length = 0;
   room.heard(T.DEL, { ...item, to: '*' }, 'galaxy');
   room.heard(T.DEL, item, 'desktop');
   assert.equal(room.view().items[0].text, item.text);

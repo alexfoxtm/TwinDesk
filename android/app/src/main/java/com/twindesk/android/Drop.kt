@@ -282,6 +282,10 @@ class Drop(core: Core) : Feature(core) {
         val since = m.optLong("since")
         val lack = synchronized(this) {
             load()
+            // The old route can close after retaining an item but before its receipt arrives.
+            if (have.isNotEmpty()) {
+                acknowledge(items.filter { it.from == owner.route.id && it.id in have && it.id !in buried }, owner)
+            }
             items.filter { it.from == me && !it.hid && (it.id !in have || (it.gone && it.id !in buried)) && it.at >= since }.takeLast(150)
         }
         var batch = JSONArray()
@@ -316,9 +320,17 @@ class Drop(core: Core) : Feature(core) {
     private fun safeName(n: String) = n.take(200).replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").replace(Regex("^\\.+"), "_").trim().ifEmpty { "file" }
 
     // A receipt means the complete valid item is saved here. Reading it is independent.
-    @Synchronized private fun acknowledge(item: Item, owner: Owner) {
-        if (item.to != me || item.from == me || !shown(item) || !current(owner) || !flush()) return
-        send(owner, JSONObject().put("t", ACK).put("id", item.id).put("to", item.from).put("by", me))
+    @Synchronized private fun acknowledge(items: List<Item>, owner: Owner) {
+        if (!current(owner)) return
+        val retained = items.filter { item ->
+            val file = item.file
+            item.to == me && item.from != me && byId[item.id] === item && shown(item) &&
+                (file == null || fileOf(item)?.let { it.isFile && it.length() == file.size } == true)
+        }
+        if (retained.isEmpty() || !flush()) return
+        for (item in retained) {
+            if (!send(owner, JSONObject().put("t", ACK).put("id", item.id).put("to", item.from).put("by", me))) return
+        }
     }
 
     // An item from the computer: kept the first time, when this phone may see it. True when the room changed.
@@ -357,7 +369,7 @@ class Drop(core: Core) : Feature(core) {
                         f != null && f.name == info!!.name && f.size == info!!.size && f.mime == info!!.mime &&
                             runCatching { fileOf(old)?.readBytes()?.contentEquals(data!!) == true }.getOrDefault(false)
                     }
-                    if (old.text == text && sameFile) acknowledge(old, owner)
+                    if (old.text == text && sameFile) acknowledge(listOf(old), owner)
                     return false
                 }
                 dropFile(old); old.text = ""; old.file = null; old.gone = true
@@ -371,7 +383,7 @@ class Drop(core: Core) : Feature(core) {
             }.onFailure { return false }
             insert(fresh)
             save()
-            acknowledge(fresh, owner)
+            acknowledge(listOf(fresh), owner)
         }
         if (current(owner) && shown(fresh) && fresh.from != me) announce(fresh)
         return true
