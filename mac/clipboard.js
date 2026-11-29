@@ -17,6 +17,8 @@ const Quiet = require('../shared/quiet.js');
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
 const readText = async () => String((await clipboard.readText()) || '');
 const PREVIEW = 300; // characters kept per history item for the UI
+// A Universal Clipboard item read through the helper (#364): how long a switch waits for it.
+const REMOTE_READ_TIMEOUT_MS = 3000;
 
 class Clipboard extends EventEmitter {
   constructor(server, helper, getSettings, paired = () => null) {
@@ -173,7 +175,10 @@ class Clipboard extends EventEmitter {
     ++this.receiving;
     try {
       // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
-      const write = this.remote || (await readText()) !== msg.text;
+      // The watcher's flag is only kept while this Mac sends (_watch); otherwise ask the helper (#364).
+      const remote = c.send ? this.remote : await this._remoteForReceive();
+      if (sequence !== this.receiveSequence) return;
+      const write = remote || (await readText()) !== msg.text;
       if (sequence !== this.receiveSequence) return; // a newer clip or picture came in meanwhile
       if (write) {
         require('../shared/otp.js').invalidateQuietCopy();
@@ -190,6 +195,11 @@ class Clipboard extends EventEmitter {
     } finally {
       this._endReceive();
     }
+  }
+
+  async _remoteForReceive() {
+    const info = await this.helper.request('clipboardInfo').catch(() => ({}));
+    return !!info.remote;
   }
 
   _endReceive() {
@@ -229,14 +239,35 @@ class Clipboard extends EventEmitter {
   // The read itself, counted by sendIfChanged while it runs.
   async _readAndSend(why, valid) {
     const c = this.cfg;
-    const text = await readText();
+    // A Universal Clipboard item is fetched from the other device when it is read, which can take
+    // seconds. The helper reads it off its main thread, so this process keeps answering the other
+    // computer (a switch waits for kvm.accept) while it does (#364).
+    const ctx = this.server.current;
+    let remoteItem;
+    let remoteInfo;
+    if (this.remote) {
+      const deadline = performance.now() + REMOTE_READ_TIMEOUT_MS;
+      remoteItem = await this.helper.request('clipboardText', {
+        picture: this.images.canSend, checkFiles: true,
+      }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
+      if (!valid() || ctx !== this.server.current) return;
+      if (!remoteItem) return this._skip('the copy from another Apple device took too long to read');
+      if (remoteItem.changed) return;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
+      remoteInfo = await this.helper.request('clipboardInfo', {}, remaining).catch(() => null);
+      if (!valid() || ctx !== this.server.current) return;
+      if (performance.now() >= deadline) return this._skip('the copy from another Apple device took too long to read');
+      if (!remoteInfo || !Number.isInteger(remoteItem.changeCount) || remoteItem.changeCount !== remoteInfo.changeCount) return;
+    }
+    const text = remoteItem ? String(remoteItem.text || '') : await readText();
     if (!valid()) return;
     const otp = require('../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     if (text) otp.noteClipboardText(text);
     // Files copied in Finder: the clipboard also holds their names and icon, which aren't the copy.
     // Files go with the Files tab's shortcuts (fclip.js).
-    const src = await this.helper.request('fileSource').catch(() => ({}));
+    const src = remoteItem || await this.helper.request('fileSource').catch(() => ({}));
     if (!valid()) return;
     if (src.files && src.files.length) {
       this.lastSent = text;
@@ -244,11 +275,15 @@ class Clipboard extends EventEmitter {
       return this._skip(f.shortcuts ? `files aren’t sent by ⌘C: copy them with ${keysLabel(f.copyKeys, 'mac')}, paste with ${keysLabel(f.pasteKeys, 'mac')}`
         : 'files aren’t sent by ⌘C: turn on the shortcuts in Files');
     }
-    if (!text) return this._picture(why);
+    if (!text) {
+      if (!remoteItem) return this._picture(why);
+      if (remoteItem.png) return this._picture(why, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
+      return;
+    }
     if (text === this.lastSent || text === this.lastReceived) return;
     if (c.skipConcealed) {
       // The watcher's flag may be stale for a request; ask the helper about the current item.
-      const info = why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({}));
+      const info = remoteInfo || (why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({})));
       if (!valid()) return;
       if (info.concealed) {
         this.lastSent = text; // don't retry this item
@@ -269,14 +304,14 @@ class Clipboard extends EventEmitter {
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(why) {
+  async _picture(why, remoteInfo, png) {
     if (!this.images.canSend) return;
     let concealed = false;
     if (this.cfg.skipConcealed) {
-      const info = why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({}));
+      const info = remoteInfo || (why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({})));
       concealed = !!info.concealed;
     }
-    const r = await this.images.offerClipboard(concealed);
+    const r = await this.images.offerClipboard(concealed, png);
     if (r === 'sent') {
       this.lastSkip = '';
       this.emit('change');
@@ -366,7 +401,9 @@ class Clipboard extends EventEmitter {
       const sequence = ++this.receiveSequence;
       ++this.receiving;
       try {
-        const same = !this.remote && (await readText().catch(() => '')) === last;
+        const remote = this.cfg.send ? this.remote : await this._remoteForReceive();
+        if (sequence !== this.receiveSequence || epoch !== this.queueEpoch || !allowed() || !this.cfg.queueLatest) return;
+        const same = !remote && (await readText().catch(() => '')) === last;
         if (sequence !== this.receiveSequence || epoch !== this.queueEpoch || !allowed() || !this.cfg.queueLatest) return;
         if (!same) {
           require('../shared/otp.js').invalidateQuietCopy();

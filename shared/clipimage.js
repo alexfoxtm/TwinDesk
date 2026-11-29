@@ -241,9 +241,9 @@ class ClipImages {
 
   // The clipboard holds no text: its picture, if there is one and it's new, goes over. Returns
   // what happened: '' (nothing to do), 'sent', or why not (for the tab's note).
-  async offerClipboard(concealed) {
+  async offerClipboard(concealed, png) {
     if (!this.canSend) return '';
-    const img = await this._read();
+    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read();
     if (img.isEmpty()) return '';
     const sig = sigOf(img);
     if (sig === this.sig.sent || sig === this.sig.received) return '';
@@ -346,9 +346,9 @@ class MeshClipImages extends ClipImages {
     return (this.peers.get(id) || {}).images ? 'takes pictures' : 'Pictures is off there (or an older TwinDesk)';
   }
   // No device takes it: the picture stays here, and the log says why (once per picture).
-  async offerClipboard(concealed) {
-    if (this.canSend) return super.offerClipboard(concealed);
-    const img = await this._read();
+  async offerClipboard(concealed, png) {
+    if (this.canSend) return super.offerClipboard(concealed, png);
+    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read();
     if (img.isEmpty()) return '';
     const sig = sigOf(img);
     if (sig === this.kept || sig === this.sig.sent || sig === this.sig.received) return '';

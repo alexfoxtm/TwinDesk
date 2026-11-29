@@ -48,7 +48,7 @@ fi
 
 # shellcheck disable=SC2086
 swiftc -O -swift-version 5 -target "$TARGET" $TDFAST \
-  -I Sources/VirtualDisplayBridge/include \
+  -I Sources/VirtualDisplayBridge/include -I Sources/ClipboardImageBridge/include \
   -framework CoreGraphics -framework AppKit -framework ApplicationServices -framework IOKit -framework ScreenCaptureKit -framework CoreMedia -framework NetFS -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation -framework LocalAuthentication -framework CryptoKit -lsqlite3 \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Sources/macshare-helper/Info.plist \
   Sources/macshare-helper/*.swift -o .build/release/macshare-helper
@@ -57,7 +57,7 @@ echo "built .build/release/macshare-helper"
 # (the #if MULTI parts of Capture.swift and main.swift); only mac/mesh starts it.
 # shellcheck disable=SC2086
 swiftc -O -swift-version 5 -target "$TARGET" -D MULTI $TDFAST \
-  -I Sources/VirtualDisplayBridge/include \
+  -I Sources/VirtualDisplayBridge/include -I Sources/ClipboardImageBridge/include \
   -framework CoreGraphics -framework AppKit -framework ApplicationServices -framework IOKit -framework ScreenCaptureKit -framework CoreMedia -framework NetFS -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation -framework LocalAuthentication -framework CryptoKit -lsqlite3 \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Sources/macshare-helper/Info.plist \
   Sources/macshare-helper/*.swift -o .build/release/macshare-helper-multi

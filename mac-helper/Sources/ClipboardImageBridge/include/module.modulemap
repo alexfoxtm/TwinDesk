@@ -1,0 +1,4 @@
+module ClipboardImageBridge {
+  header "ClipboardImage.h"
+  export *
+}
