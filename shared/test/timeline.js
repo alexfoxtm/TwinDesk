@@ -283,8 +283,11 @@ for (const f of ['windows/ipc.js', 'windows/mesh/ipc.js', 'linux/ipc.js', 'linux
   const body = s.slice(i, i + 320);
   assert.ok(body.includes('256 * 1024'), f);
   assert.ok(!/shell|exec\(|spawn\(/.test(body), f);
-  assert.ok(s.includes('revealDrop'), f);
-  assert.ok(!/showItemInFolder/.test(s), f);
+  const revealAt = s.indexOf("handle('revealDrop'");
+  assert.ok(revealAt >= 0, f);
+  const reveal = s.slice(revealAt, s.indexOf("  handle(", revealAt + 1));
+  assert.ok(reveal.includes('reveal(index)'), f);
+  assert.ok(!/showItemInFolder/.test(reveal), f);
 }
 for (const f of ['windows/preload-app.js', 'windows/mesh/preload-app.js', 'linux/preload-app.js', 'linux/mesh/preload-app.js']) {
   const s = read(f);

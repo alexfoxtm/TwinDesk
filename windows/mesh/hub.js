@@ -261,6 +261,7 @@ class Hub extends EventEmitter {
   select(id) {
     const s = id ? this.sessions.get(id) : null;
     if (!s || !s.connected) return false;
+    if (this.pendingSelect && this.pendingSelect.id !== String(id)) this.pendingSelect = null;
     this._select(id);
     return true;
   }

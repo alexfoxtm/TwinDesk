@@ -71,18 +71,20 @@ async function verify(dir, mesh) {
       wheel,
       { ...wheel, dx: -3, dy: 6 },
       { ...wheel, dx: -3, dy: 6 },
-      { t: 'k.wh', dx: 3.75, dy: -1.5, mode: 'pixel' },
+      { t: 'k.wh', dx: 3, dy: -1, mode: 'pixel' },
     ]);
     wire(second);
     assert.equal(injected.length, 4, 'the wire duplicate does not inject the lane event again');
 
-    // Fractional values from IPC or disk fall back to the original speed.
+    // Fractional speeds survive IPC and the profile; the wheel carries the partial line forward.
     setKvm({ scrollSpeed: 2.5 });
-    assert.equal(settings.kvm.scrollSpeed, 1);
+    assert.equal(settings.kvm.scrollSpeed, 2.5);
     wire(wheel);
-    assert.deepEqual(injected.at(-1), { ...wheel, dx: -1, dy: 2 });
+    assert.deepEqual(injected.at(-1), { ...wheel, dx: -2, dy: 5 });
+    wire(wheel);
+    assert.deepEqual(injected.at(-1), { ...wheel, dx: -3, dy: 5 });
     store.write('settings.json', { kvm: { scrollSpeed: 2.5 } });
-    assert.equal(store.loadSettings().kvm.scrollSpeed, 1);
+    assert.equal(store.loadSettings().kvm.scrollSpeed, 2.5);
   } finally {
     lane.close();
   }

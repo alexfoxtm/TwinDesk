@@ -214,7 +214,13 @@
   function pick(t) {
     if (t.cable) return api.iosScreen(t.cable); // its screen through a USB cable of the mesh
     if (t.action === 'connect') {
-      connectWant = { id: t.id, until: Date.now() + 60000 };
+      const open = () => show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
+      goAfter = M.armConnectOpen(goAfter, t.id, {
+        open,
+        schedule: setTimeout,
+        cancel: clearTimeout,
+        drop: (armed) => { if (goAfter === armed) goAfter = null; },
+      });
       return api.connectPhone(t.id);
     }
     if (t.action !== 'select') return;
@@ -234,7 +240,6 @@
   let phonesKey = '';
   // A phone clicked to connect becomes the selected device once it's connected (#317), as a second
   // click did: { id, until }, given up after a minute.
-  let connectWant = null;
   let assetsSeen = '';
   let assetsDevice = null;
   function renderPhones(s) {
@@ -277,14 +282,6 @@
             : peer.state === 'identity_changed' ? tr('Identity changed') : tr('Not connected');
       return { ...tile, sub };
     });
-    if (connectWant) {
-      const want = tiles.find((x) => x.id === connectWant.id && x.kind === 'phone');
-      if (Date.now() > connectWant.until) connectWant = null;
-      else if (want && want.action === 'select') {
-        connectWant = null;
-        setTimeout(() => pick(want), 0); // after this render: pick selects it and opens its sections
-      }
-    }
     const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors, x.platform, x.display]), colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
     if (key === phonesKey) {
       const subs = new Map(tiles.map((t) => [t.id, t.sub]));
