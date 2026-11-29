@@ -99,6 +99,9 @@ const step = (name) => done.push(name);
   session.linkUp = true;
   ctx.embeddedPeer = false;
   assert.strictEqual(localSessionRoute(session), false, 'local host connection cannot vouch for a remote outbound link');
+  delete link.ws._socket.remoteAddress;
+  link.pairing = { address: '192.168.2.10' };
+  assert.strictEqual(localSessionRoute(session), false, 'a saved address cannot prove locality of a live connection');
   step('unlock.js: fingerprints, the failure limit, local paths');
 }
 

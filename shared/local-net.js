@@ -37,7 +37,7 @@ function localSessionRoute(session, relayAddrs) {
   if (session.linkUp && ws === link?.ws) {
     return localRoute({
       transport: link.transport,
-      address: ws._socket?.remoteAddress || ws.address || link.pairing?.address,
+      address: ws._socket?.remoteAddress || ws.address,
     }, relayAddrs);
   }
   return session.hostUp && ws === session.ctx?.ws && localRoute(session.ctx, relayAddrs);
