@@ -698,10 +698,18 @@ class PhoneBridge extends EventEmitter {
     if (!isPhone(c)) return false;
     const audio = this.getSettings().audio || {};
     const views = this.views ? this.views.list() : [];
-    const adbOnly = views.some((v) => v.kind === 'app' || v.kind === 'camera') || !!audio.micReceive
+    // A window of another computer's Android phone (phone-relay.js) is not this phone's screen: it asks nothing of this phone's adb.
+    const adbOnly = views.some((v) => v.kind === 'app' || v.kind === 'camera') || !!audio.micReceive || this.relayHeld > 0
       || !!(this.install && this.install.state === 'installing')
-      || (this.mirrorVia === 'adb' && views.some((v) => v.kind === 'screen'));
+      || (this.mirrorVia === 'adb' && views.some((v) => v.kind === 'screen' && v.relay !== 'android'));
     return Modes.need({ ph: this.getSettings().phone, known: this.known.has(c.deviceId), setup: this.setup, adbOnly });
+  }
+
+  // Another computer of the mesh shows this phone's screen through us (shared/android-relay.js): wireless
+  // debugging is needed while one does, whatever the modes here are.
+  relayHold(on) {
+    this.relayHeld = Math.max(0, (this.relayHeld || 0) + (on ? 1 : -1));
+    this._kick();
   }
 
   // Connection's Try Again / Set Up: set it up now, wanted or not.

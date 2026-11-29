@@ -189,7 +189,7 @@ class PhoneViews extends EventEmitter {
   }
 
   list() {
-    return [...this.views.values()].filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({ id: v.id, kind: v.kind, app: v.app || null, title: v.title, facing: v.facing || null, torch: !!v.torch, quality: v.kind === 'camera' ? this.camMax || 1920 : undefined, screenOff: !!v.screenOff, native: !!v.native, usb: !!v.usb, shown: !!(v.win && !v.win.isDestroyed() && v.win.isVisible()), error: v.error || '' }));
+    return [...this.views.values()].filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({ id: v.id, kind: v.kind, app: v.app || null, title: v.title, facing: v.facing || null, torch: !!v.torch, quality: v.kind === 'camera' ? this.camMax || 1920 : undefined, screenOff: !!v.screenOff, native: !!v.native, relay: v.relay ? (v.relay.os === 'android' ? 'android' : 'ios') : '', usb: !!v.usb, shown: !!(v.win && !v.win.isDestroyed() && v.win.isVisible()), error: v.error || '' }));
   }
 
   get focused() {
@@ -904,7 +904,11 @@ class PhoneViews extends EventEmitter {
         break;
       case 'key': {
         if (typeof m.code !== 'string') return;
-        if (typeof s.keyCode === 'function') { s.keyCode(m.code, !!m.down); break; } // an iPhone on the cable: a HID keyboard, its own layout (iosusb.js)
+        if (typeof s.keyCode === 'function') { // an iPhone on the cable: a HID keyboard, its own layout (iosusb.js); a phone through another computer (phone-relay.js)
+          const swapR = s.os === 'android' && P.keySwapNeeded(P.OS.MAC, P.OS.ANDROID) && this.getSettings().keys?.swapCtrlCmd !== false;
+          s.keyCode(swapR ? P.mapKeyFromOtherPlatform(m.code) : m.code, !!m.down);
+          break;
+        }
         const swap = P.keySwapNeeded(P.OS.MAC, P.OS.ANDROID) && this.getSettings().keys?.swapCtrlCmd !== false;
         let code = swap ? P.mapKeyFromOtherPlatform(m.code) : m.code;
         if (this._special(v, code, !!m.down)) break;
@@ -927,7 +931,8 @@ class PhoneViews extends EventEmitter {
         if (m.key === 'rotate') s.simple(TYPE.ROTATE);
         // The phone's own screen off, its picture still here (scrcpy's display power).
         if (m.key === 'screenPower' && (v.kind === 'screen' || v.kind === 'app') && !v.native) { // an app window too: its app runs with the phone dark (#247)
-          if (![...this.views.values()].some((window) => window.screenOff) && this.appPanel?.toggle()) {
+          const relayed = !!v.relay && v.relay.os === 'android'; // another computer's phone: this phone's panel isn't its
+          if (!relayed && ![...this.views.values()].some((window) => window.screenOff) && this.appPanel?.toggle()) {
             this._sendOpts();
             break;
           }

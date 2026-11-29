@@ -209,6 +209,7 @@ function pushState() {
     // A throw here must not leave the window on the old state (it froze once): log it and go on.
     try {
       hub?.filesRelay?.refresh();
+      try { svc?.android?.refresh(); } catch (e) { console.log(`[relay] ${e.message}`); } // the Android phones we serve to the mesh, when that changed (its failure never holds the state back)
       publishState();
     } catch (e) {
       console.error('[main] state push failed:', (e && e.stack) || e);
@@ -233,7 +234,8 @@ function publishState() {
     }
     if (links) state.guest = links.view();
     state.peers = hub ? hub.peers() : [];
-    state.iosScreens = svc && svc.ios ? svc.ios.screens().map((pid) => ({ id: pid, name: (mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone' })) : []; // iPhones whose screen comes through a USB cable of the mesh (the sidebar opens it)
+    // The phones whose screen comes through another computer of the mesh (the sidebar opens it): iPhones on a USB cable, Android phones connected there.
+    state.iosScreens = [...(svc && svc.ios ? svc.ios.screens().map((pid) => ({ id: pid, name: (mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone', os: 'ios' })) : []), ...(svc && svc.android ? svc.android.screens() : [])];
     state.layout = layoutSync ? layoutSync.state() : null; // the shared layout: { rev, by, cells (this Mac's view), grid, targets }
     const c = peer && peer.current;
     state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
@@ -1149,8 +1151,27 @@ app.whenReady().then(() => {
     dir: require('path').join(app.getPath('userData'), 'ios-ddi'),
     borrow: (udid) => svc.phoneViews.usbSession(udid), onChange: pushState,
   });
-  svc.phoneViews.cableFor = (phone) => svc.ios.cableFor(phone);
-  svc.phoneViews.makeRelay = svc.ios.makeRelay;
+  // The Android phones connected here, their screen for the computers of the mesh; theirs here.
+  // TwinDesk: only a phone connected straight to this Mac on its network or its cable (directPhone): one
+  // on the embedded route, Tailscale or Bluetooth is neither offered nor served, its adb never held.
+  {
+    const { androidRelay, directPhone } = require('../../shared/android-relay.js');
+    const direct = (u) => { const c = u.link.current; return !!c && c.os === P.OS.ANDROID && directPhone(c, u.bridge); };
+    svc.android = androidRelay({
+      hub,
+      phones: () => (svc.phone.all || []).filter(direct).map((u) => ({
+        id: u.link.current.deviceId, name: u.link.current.name,
+        hold: (on) => u.bridge.relayHold(on), // adb up while another computer shows it
+        ready: () => (direct(u) && u.bridge.serial && u.bridge.state === 'ready' ? { adb: u.bridge.adb, serial: u.bridge.serial, opts: u.bridge.sessionOpts('screen') } : null),
+        why: () => u.bridge.message,
+      })),
+      Session: require('../scrcpy').Session,
+      KeyState: require('../android-keys').KeyState,
+      onChange: pushState,
+    });
+  }
+  svc.phoneViews.cableFor = (phone) => svc.ios.cableFor(phone) || svc.android.cableFor(phone);
+  svc.phoneViews.makeRelay = (r) => (r.os === 'android' ? svc.android.makeRelay(r) : svc.ios.makeRelay(r));
   svc.phoneViews.onUsbScreen = svc.ios.onUsbScreen;
   // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
   {
@@ -1406,7 +1427,7 @@ app.whenReady().then(() => {
   });
   svc.onModulesChanged = () => localsend.apply();
   setupWeb();
-  actions = setupIpc({ iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || 'iPhone'); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, manage: () => manage, unlocker: () => unlocker,
+  actions = setupIpc({ iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, manage: () => manage, unlocker: () => unlocker,
     syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on), // the matrix: the selected device's cell is the settings
     state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, login, refreshPermissions, updates, proximityLock });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'))); // "Template": macOS tints it

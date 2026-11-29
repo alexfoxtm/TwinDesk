@@ -143,7 +143,7 @@ class PhoneViews extends EventEmitter {
   }
 
   list() {
-    return [...this.views.values()].filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({ id: v.id, kind: v.kind, app: v.app || null, title: v.title, facing: v.facing || null, torch: !!v.torch, quality: v.kind === 'camera' ? this.camMax || 1920 : undefined, screenOff: !!v.screenOff, native: !!v.native, shown: !!(v.win && !v.win.isDestroyed() && v.win.isVisible()), error: v.error || '' }));
+    return [...this.views.values()].filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({ id: v.id, kind: v.kind, app: v.app || null, title: v.title, facing: v.facing || null, torch: !!v.torch, quality: v.kind === 'camera' ? this.camMax || 1920 : undefined, screenOff: !!v.screenOff, native: !!v.native, relay: v.relay ? (v.relay.os === 'android' ? 'android' : 'ios') : '', shown: !!(v.win && !v.win.isDestroyed() && v.win.isVisible()), error: v.error || '' }));
   }
 
   get focused() {
@@ -196,7 +196,8 @@ class PhoneViews extends EventEmitter {
     return v ? v.session : null;
   }
 
-  // An iPhone's screen through another computer's USB cable (shared/phone-relay.js): {host, id, name}. makeRelay(relay)
+  // A phone's screen through another computer (shared/phone-relay.js: an iPhone on its USB cable, an Android
+  // phone connected to it): {host, id, os, name}. makeRelay(relay)
   // (main.js) makes its session. One window per iPhone: an open one comes to the front.
   openRelay(relay) {
     if (!relay || !relay.host || !relay.id || !this.makeRelay) return;
@@ -627,8 +628,8 @@ class PhoneViews extends EventEmitter {
         break;
       case 'key': {
         if (typeof m.code !== 'string') return;
-        if (typeof s.keyCode === 'function') { // an iPhone on a Mac's cable: its HID keyboard, its own layout; Command where Ctrl is
-          const swapI = this.getSettings().keys.swapCtrlCmd !== false && P.keySwapNeeded(P.OS.LINUX, P.OS.MAC);
+        if (typeof s.keyCode === 'function') { // a phone through another computer (phone-relay.js): an iPhone's HID keyboard, Command where Ctrl is; an Android phone's keys by their place
+          const swapI = this.getSettings().keys.swapCtrlCmd !== false && P.keySwapNeeded(P.OS.LINUX, s.os === 'android' ? P.OS.ANDROID : P.OS.MAC);
           s.keyCode(swapI ? P.mapKeyFromOtherPlatform(m.code) : m.code, !!m.down);
           break;
         }

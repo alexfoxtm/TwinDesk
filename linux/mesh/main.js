@@ -184,6 +184,7 @@ let nowPlaying = null; // what plays on each phone, for the Overview's media con
 let btAudio = null; // the phone's sound here over Bluetooth (shared/btaudio.js), for the first phone
 let phone = null; // A phone as the peer: phone.js (its .bridge: phone-bridge.js)
 let ios = null; // shared/ios-mesh.js: an iPhone through a USB cable (ours or another computer's)
+let android = null; // shared/android-relay.js: an Android phone's screen through the computer it's connected to
 let phonePhoto = null; // Camera › Take a photo / Scan document (shared/phonephoto.js), made in startPhone
 let phoneDrive = null; // its storage as a drive here (phonedrive.js), the first phone's
 // (the screen and apps of a phone in windows here: phoneview.js, per phone, phone.views for the active one)
@@ -639,8 +640,8 @@ function start() {
   });
   const ipc = setupIpc({ iosScreen: (pid) => {
     const k = hub.mesh.known().find((x) => x.id === pid);
-    console.log(`[ios] show ${pid}: ${JSON.stringify(ios ? ios.cableFor(pid) : null)}`);
-    return !!(phone && phone.first.views.openCable(pid, (k && k.name) || 'iPhone'));
+    console.log(`[relay] show ${pid}: ${JSON.stringify((ios && ios.cableFor(pid)) || (android && android.cableFor(pid)) || null)}`);
+    return !!(phone && phone.first.views.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')));
   }, dbg: () => dbg, batteryAlerts, loadDrive,
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
     scanDocument: () => !!phonePhoto && phonePhoto.scan(),
@@ -864,8 +865,9 @@ function startPhone(server, pairing) {
       u.views.on('change', pushState);
       u.views.on('focus', () => kvm.applyConfig());
       // An iPhone's screen through a USB cable, ours or another computer's (shared/ios-mesh.js).
-      u.views.makeRelay = (r) => ios && ios.makeRelay(r);
-      u.views.cableFor = (pid) => (ios ? ios.cableFor(pid) : null);
+      // (and an Android phone connected to another computer: shared/android-relay.js)
+      u.views.makeRelay = (r) => (r.os === 'android' ? android && android.makeRelay(r) : ios && ios.makeRelay(r));
+      u.views.cableFor = (pid) => (ios && ios.cableFor(pid)) || (android && android.cableFor(pid)) || null;
       u.views.onUsbScreen = (udid) => ios && ios.onUsbScreen(udid);
       nowPlaying.unit(u);
       phoneRemote.unit(u);
@@ -912,6 +914,25 @@ function startPhone(server, pairing) {
     borrow: (udid) => { for (const u of phone.all) { const s = u.views.usbSession(udid); if (s) return s; } return null; },
     onChange: pushState,
   });
+  // The Android phones connected here, their screen for the computers of the mesh; theirs here.
+  // TwinDesk: only a phone connected straight to this computer on its network or its cable (directPhone):
+  // one on Tailscale or Bluetooth is neither offered nor served, its adb never held.
+  {
+    const { androidRelay, directPhone } = require('../../shared/android-relay.js');
+    const direct = (u) => { const c = u.link.current; return !!c && c.os === P.OS.ANDROID && directPhone(c, u.bridge); };
+    android = androidRelay({
+      hub,
+      phones: () => phone.all.filter(direct).map((u) => ({
+        id: u.link.current.deviceId, name: u.link.current.name,
+        hold: (on) => u.bridge.relayHold(on), // adb up while another computer shows it
+        ready: () => (direct(u) && u.bridge.serial && u.bridge.state === 'ready' ? { adb: u.bridge.adb, serial: u.bridge.serial, opts: u.bridge.sessionOpts('screen') } : null),
+        why: () => u.bridge.message,
+      })),
+      Session: require('../scrcpy').Session,
+      KeyState: require('../android-keys').KeyState,
+      onChange: pushState,
+    });
+  }
   pushState();
 }
 
@@ -1338,6 +1359,7 @@ function pushState() {
   setImmediate(() => {
     pushQueued = false;
     try {
+      try { if (android) android.refresh(); } catch (e) { console.log(`[relay] ${e.message}`); } // the Android phones we serve to the mesh, when that changed (its failure never holds the state back)
       const s = buildState();
       s.inviting = phoneInviteView(s);
       if (pcScreen) pcScreen.sendState(); // the viewer learns what we share
@@ -1493,7 +1515,8 @@ function buildState() {
     peer: peerView(),
     // Every paired device (connected or not), and the mesh's selection and live links.
     peers: hub.peers({ indirect: true }),
-    iosScreens: ios ? ios.screens().map((pid) => ({ id: pid, name: (hub.mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone' })) : [], // iPhones whose screen comes through a USB cable of the mesh (the sidebar opens it)
+    // The phones whose screen comes through another computer of the mesh (the sidebar opens it): iPhones on a USB cable, Android phones connected there.
+    iosScreens: [...(ios ? ios.screens().map((pid) => ({ id: pid, name: (hub.mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone', os: 'ios' })) : []), ...(android ? android.screens() : [])],
     matrix: edges ? edges.view() : null, // the Multi-device tab's matrix (shared/mesh-edges.js)
     manage: manage ? manage.pageView() : null, // Multi-device › Phones and Mesh managers, the Mesh manager tab (shared/mesh-manage.js)
     mesh: { selectedId: hub.selectedId, connectedIds: hub.bus.connectedIds(), autoJoin: settings.mesh.autoJoin === true, pcBle: false, shareLogs: settings.mesh.shareLogs !== false, collectLogs: settings.mesh.collectLogs !== false },
