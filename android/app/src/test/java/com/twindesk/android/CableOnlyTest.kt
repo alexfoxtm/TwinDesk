@@ -18,6 +18,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.lang.reflect.Field
 import java.lang.reflect.Proxy
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.ArrayDeque
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledExecutorService
@@ -42,6 +44,8 @@ class CableOnlyTest {
         val (exec, tasks) = queueExec()
         val original = swapExec(link, exec)
         val host = Host("mac-cable", "Cable Mac", "mac", "192.0.2.10", 47800, "pin", "token", 0)
+        // Hold a listening socket so OkHttp stays in its handshake while the dial is inspected.
+        val cable = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         try {
             assertFalse(core.cableOnly)
             core.store.putHost(host)
@@ -50,11 +54,11 @@ class CableOnlyTest {
             assertTrue(core.cableOnly)
             assertTrue(Store.cableOnly(context))
 
-            core.connectWired(host.id, 43111, "nonce-1", host.name)
+            core.connectWired(host.id, cable.localPort, "nonce-1", host.name)
             drain(tasks)
             assertTrue(link.wired)
             assertEquals("connecting", link.state)
-            assertEquals("127.0.0.1" to 43111, link.endpoint())
+            assertEquals("127.0.0.1" to cable.localPort, link.endpoint())
             val current = link.read("ws") as WebSocket
             val retired = socket {}
             val control = JSONObject().put("t", "clip")
@@ -71,6 +75,7 @@ class CableOnlyTest {
             assertFalse(core.cableMediaOk(offer("turn:127.0.0.1:47802?transport=udp")))
         } finally {
             releaseSocket(link.read("ws") as WebSocket?)
+            cable.close()
             original.shutdownNow()
             core.bg.shutdownNow()
             core.timers.shutdownNow()
