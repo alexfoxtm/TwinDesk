@@ -27,6 +27,7 @@ Module._load = function (id, ...args) {
   return id === 'electron' ? electron : load.call(this, id, ...args);
 };
 const { Drop } = require('../drop.js');
+const { DropSet } = require('../mesh/dropset.js');
 test.after(() => { Module._load = load; });
 // This fixture exercises the production routes with in-memory sockets and no file or input engines.
 process.env.TWINDESK_NO_FX2 = '1';
@@ -58,12 +59,15 @@ function setup(t, mesh, transport = 'ip') {
   const server = hub ? new MeshPeer(hub.facade, host)
     : new DirectPeer(host, Object.assign(new EventEmitter(), { poke() {} }));
   const settings = { hub: { media: true }, files: { folder: dir, acceptDrops: false, reveal: false } };
-  const drop = new Drop({ server, helper: new EventEmitter(), getSettings: () => settings });
+  const receiver = mesh
+    ? new DropSet({ hub, server: host, make: peer => new Drop({ server: peer, helper: new EventEmitter(), getSettings: () => settings }) })
+    : new Drop({ server, helper: new EventEmitter(), getSettings: () => settings });
   const phone = new PhoneHub({ server, getSettings: () => settings, save() {},
-    savePhotoAs: action(drop, () => ({ isDestroyed: () => false }), (s) => s) });
+    savePhotoAs: action(receiver, () => ({ isDestroyed: () => false }), (s) => s) });
   host.current = ctx;
   host.emit('client', ctx);
-  phone.on('change', () => drop.checkPhotoSave());
+  const drop = mesh ? receiver.byId.get(ctx.deviceId) : receiver;
+  phone.on('change', () => receiver.checkPhotoSave());
   const data = [];
   phone.on('data', (m) => data.push(m));
   const receive = (m, ws = ctx.ws) => host.emit('message', m, ctx, ws);
@@ -95,7 +99,7 @@ function setup(t, mesh, transport = 'ip') {
     if (f) await f.q;
     await new Promise((resolve) => setImmediate(resolve));
   };
-  return { dir, ctx, host, settings, drop, phone, receive, move, close, enable, click, requests, target, offer, flush, sent, policies };
+  return { dir, ctx, host, settings, drop, receiver, hub, phone, receive, move, close, enable, click, requests, target, offer, flush, sent, policies };
 }
 
 test('Save As publishes only the verified single photo on its direct or selected mesh route', async (t) => {
@@ -149,6 +153,10 @@ test('cancel, socket replacement, and a newly occupied destination leave the fil
   const s = setup(t, true);
   const { ctx, target } = s;
   s.enable();
+  assert.equal(await s.receiver.savePhotoAs({ id: 'i123', route: { deviceId: 'unknown', conn: s.ctx.ws },
+    live: () => true, choose: () => { throw new Error('an unknown owner must not open a save dialog'); } }), false);
+  assert.equal(await s.receiver.savePhotoAs({ id: 'i123', route: { deviceId: 'phone', conn: socket() },
+    live: () => true, choose: () => { throw new Error('a replaced socket must not open a save dialog'); } }), false);
   electron.dialog.showSaveDialog = () => ({ canceled: true });
   assert.equal(await s.click(), false);
   assert.equal(s.requests().length, 0);

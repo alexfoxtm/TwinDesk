@@ -88,6 +88,17 @@ const step = (name) => done.push(name);
   assert.ok(!lim.locked('bob'), 'old failures forgotten');
   const relay = new Set(['192.168.1.50']);
   assert.ok(U.localAddress('192.168.1.20', relay) && !U.localAddress('192.168.1.50', relay) && !U.localAddress('100.101.1.2') && !U.localAddress('fd7a:115c:a1e0::9') && !U.localAddress('81.2.69.160'));
+  const { localSessionRoute } = require('../local-net.js');
+  const ctx = { authed: true, address: '127.0.0.1', embeddedPeer: true, ws: { readyState: 1 } };
+  const link = { transport: 'ip', ws: { readyState: 1, _socket: { remoteAddress: '192.168.2.10' } } };
+  const session = { connected: true, hostUp: true, linkUp: true, ctx, link };
+  assert.strictEqual(localSessionRoute(session), true, 'the guest link is the local outbound route');
+  session.linkUp = false;
+  assert.strictEqual(localSessionRoute(session), false, 'the embedded host loopback is remote');
+  link.ws._socket.remoteAddress = '100.88.1.2';
+  session.linkUp = true;
+  ctx.embeddedPeer = false;
+  assert.strictEqual(localSessionRoute(session), false, 'local host connection cannot vouch for a remote outbound link');
   step('unlock.js: fingerprints, the failure limit, local paths');
 }
 

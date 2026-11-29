@@ -31,6 +31,7 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
 const P = require('./protocol.js');
+const { phoneOwner, samePhoneOwner } = require('./phonehub-link.js');
 
 const T = { NET: P.T.PHONENET, STATE: P.T.PHONENET_STATE };
 const PORTS = [31480, 31481, 31482, 0]; // this computer's proxy: the same one each time when free (a crash leaves it set)
@@ -131,7 +132,9 @@ class PhoneNet extends EventEmitter {
     this.stats = { down: 0, up: 0, open: 0, failed: 0 };
     this.socks = new Set();
     this.busy = false;
-    const on = (t, fn) => hub.server.on(`t:${t}`, (m, ctx) => ctx === hub.phone && fn(m));
+    const on = (t, fn) => hub.server.on(`t:${t}`, (m, ctx, ws) => {
+      if (samePhoneOwner(phoneOwner(hub.phone), phoneOwner(ctx, ws))) fn(m);
+    });
     on(T.STATE, (m) => this._state(m));
     this._recover();
   }
@@ -208,7 +211,7 @@ class PhoneNet extends EventEmitter {
     }
     if (this.phone.state === 'on' && this.phone.port && !this.busy && (!this.server || !this.proxied)) {
       this.busy = true;
-      this._start(ctx, this.token).catch((e) => this._err(e.message)).then(() => { this.busy = false; this.emit('change'); });
+      this._start(phoneOwner(ctx), this.token).catch((e) => this._err(e.message)).then(() => { this.busy = false; this.emit('change'); });
     }
   }
 
@@ -219,8 +222,12 @@ class PhoneNet extends EventEmitter {
     this.emit('change');
   }
 
-  async _start(ctx, token) {
-    const current = () => this.enabled && this.token === token && this.hub.phone === ctx && !embeddedRoute(ctx) && ctx.transport !== 'ble';
+  async _start(owner, token) {
+    const current = () => {
+      const phone = this.hub.phone;
+      return this.enabled && this.token === token && samePhoneOwner(owner, phoneOwner(phone))
+        && !embeddedRoute(phone) && phone.transport !== 'ble';
+    };
     await this._listen();
     if (!current()) {
       if (!this.sent || embeddedRoute(this.hub.phone)) this._stop('the phone route changed');

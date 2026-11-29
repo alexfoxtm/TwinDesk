@@ -162,8 +162,7 @@ class Notifs extends EventEmitter {
   }
 
   applySettings() {
-    if (!this.cfg.receive) this.otp.clearSource('notif');
-    else this.otp.revalidate();
+    this.otp.revalidate();
     this.sendPolicy();
     this._watch();
     this.emit('change');
@@ -375,8 +374,10 @@ class Notifs extends EventEmitter {
   // History can outlive a connection. Actions belong only to the exact origin session that
   // supplied the current item; restored history and relayed notifications have no such binding.
   _sendCurrent(item, message) {
-    if (!this.cfg.receive || !item || !(this.history || []).includes(item) || !item.actionPeer ||
-        this.mesh.get(item.from) !== item.actionPeer || !this.bus.connectedIds().includes(item.from)) return false;
+    if (!item || !this._takes(item.from) || !(this.history || []).includes(item) || !item.actionPeer ||
+        hidden(this, item, item.from) || this.mesh.get(item.from) !== item.actionPeer ||
+        !this.bus.connectedIds().includes(item.from) ||
+        (item.copySocket && this.replySocket(item.from) !== item.copySocket)) return false;
     return this.bus.send(item.from, message) !== false;
   }
 
@@ -518,7 +519,7 @@ class Notifs extends EventEmitter {
         label: appName || title,
         notifId: item.id,
         autoCopy: !!this.cfg.otpCopy,
-        isAuthorized: () => !!this.cfg.receive && !hidden(this, m) && this.mesh.get(from) === peer && this.bus.connectedIds().includes(from) && (!socket || this.replySocket(from) === socket),
+        isAuthorized: () => this._takes(from) && !hidden(this, m, r.msg.o || from) && this.mesh.get(from) === peer && this.bus.connectedIds().includes(from) && (!socket || this.replySocket(from) === socket),
       });
       otpOffer = res?.offer || null;
     }
@@ -549,7 +550,8 @@ class Notifs extends EventEmitter {
     n.tdId = id;
     n.tdActionCurrent = true;
     n.on('action', (_e, i) => {
-      if (!this.cfg.receive || !n.tdActionCurrent) return;
+      if (!n.tdActionCurrent || !this._takes(from) || !this._takes(r.msg.o || from) ||
+          hidden(this, m, r.msg.o || from) || (socket && this.replySocket(from) !== socket)) return;
       if (otpOffer && i === 0) return void this.useOtp(otpOffer.id);
       const copyIndex = otpOffer ? 1 : 0;
       if (code && i === copyIndex) return void this.copyOtp(code);
@@ -588,9 +590,10 @@ class Notifs extends EventEmitter {
 }
 
 withMeshPhoneActions(Notifs);
-Notifs.prototype.sendReply = function (item, message) {
+Notifs.prototype.sendTo = function (item, message) {
   return this._sendCurrent(item, message);
 };
+Notifs.prototype.sendReply = Notifs.prototype.sendTo;
 Notifs.prototype.send = function (message) {
   const items = (this.history || []).filter((item) => item.id === message.id);
   return items.length === 1 && this._sendCurrent(items[0], message);

@@ -38,4 +38,37 @@ test('Computers exposes only bounded status to the current authenticated iPad so
     { id: 'mini', name: 'mini', os: 'mac', online: true, on: true },
   ] });
   assert.equal(hub.selectedId, pad.deviceId);
+
+  const asked = [];
+  hub.bus.on('mesh.ask', (_m, from) => asked.push(from));
+  host.emit('message', { t: 'mesh.ask' }, pad, pad.alt);
+  host.emit('message', { t: 'mesh.ask' }, pad, pad.ws);
+  host.emit('message', { t: 'mesh.ask' }, galaxy, galaxy.ws);
+  host.emit('message', { t: 'mesh.ask' }, mac, mac.ws);
+  assert.deepEqual(asked, ['ipad', 'galaxy', 'mini']);
+  assert.equal(sent.filter(([, m]) => m.t === 'mesh.view').length, 1, 'the manager handles the live request once');
+});
+
+test('Mac Mesh Chats can initialize before the phone services exist', (t) => {
+  const { readFileSync, mkdtempSync, rmSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { runInNewContext } = require('node:vm');
+  const { Chats } = require('../../../shared/chats.js');
+  const dir = mkdtempSync(join(tmpdir(), 'td-chats-start-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = readFileSync(join(__dirname, '../main.js'), 'utf8');
+  const adapter = source.match(/^const phonesLink = \{[\s\S]*?^\};/m)[0];
+  const context = { svc: undefined };
+  const phones = runInNewContext(adapter + '\nphonesLink;', context);
+  const bus = Object.assign(new EventEmitter(), { connectedIds: () => [], onPeer() {} });
+  const chats = new Chats({
+    mesh: { bus, isPhone: () => true }, who: () => phones.current?.deviceId || '',
+    socket: () => phones.current?.conn || null, dir, want: () => true,
+  });
+  assert.equal(chats.chatSocket, null);
+  const conn = { readyState: 1 };
+  context.svc = { phone: { active: { link: { current: { deviceId: 'galaxy', conn } } } } };
+  chats.sync();
+  assert.equal(chats.chatSocket, conn);
 });

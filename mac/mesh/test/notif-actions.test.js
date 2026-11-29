@@ -192,6 +192,7 @@ function exactReplyAndPrivateRelay() {
 
 function privacyRelayBoundaries() {
   const f = fixture();
+  f.settings.notifs.send = true; // permit relaying notifications to the other computers
   const relayOther = [];
   const relayWin = [];
   f.mesh.get('other').notifPool = true;
@@ -228,6 +229,30 @@ function privacyRelayBoundaries() {
 }
 
 
+function consentFollowsNotificationOrigin() {
+  const f = fixture();
+  f.settings.notifs.receive = false; // the selected computer does not share its notifications
+  let receive = true;
+  f.notifs.consent = { get: (id, feature, dir) => id === 'phone' && feature === 'notifs' && dir === 'in' && receive };
+  const ws = f.sockets.get('phone');
+  f.bus.emit(P.T.NOTIF, {
+    id: 'per-device', app: 'mail', title: 'Verification', body: 'Your code is 731204', reply: true, actions: ['Mark read'],
+  }, 'phone', {}, ws);
+  const item = f.notifs.history[0];
+  assert.deepStrictEqual(f.shown[0].opts.actions.map(a => a.text), ['Use code', 'Copy 731204', 'Mark read']);
+  assert.strictEqual(f.notifs.copyText(item.id, 'phone', item.copySession), true);
+  assert.strictEqual(f.notifs.reply(item.id, 'Confirmed', 'phone', item.replySession), true);
+  assert.strictEqual(f.notifs.act(item.id, 0, 'phone'), true);
+  receive = false;
+  f.notifs.applySettings();
+  const before = f.sent.length;
+  assert.strictEqual(f.notifs.reply(item.id, 'No', 'phone', item.replySession), false);
+  assert.strictEqual(f.notifs.copyText(item.id, 'phone', item.copySession), false);
+  assert.strictEqual(f.notifs.act(item.id, 0, 'phone'), false);
+  assert.strictEqual(f.sent.length, before);
+  require('../../../shared/otp.js').invalidateQuietCopy();
+}
+
 try {
   actionsStayWithOrigin();
   exactReplyAndPrivateRelay();
@@ -235,6 +260,7 @@ try {
   refusesRelayAndDisconnectedActions();
   goneClosesOnlyThatSessionsPopup();
   goneClosesPopupAfterHistoryCleared();
+  consentFollowsNotificationOrigin();
   console.log('notif-actions: ok');
 } finally {
   Module._load = load;

@@ -62,8 +62,13 @@ function bindReply(item, from, socket, message, history) {
   });
 }
 
+function takesFrom(n, item) {
+  return typeof n._takes === 'function' ? n._takes(item.from) : !!n.cfg?.receive;
+}
+
 function replyIsCurrent(n, item) {
-  return !!(item.reply && item.replySocket && n.replySocket(item.from) === item.replySocket);
+  return !!(item.reply && item.replySocket && n.replySocket(item.from) === item.replySocket
+    && takesFrom(n, item) && !hidden(n, item, item.from));
 }
 
 function replyHistory(n) {
@@ -75,7 +80,7 @@ function replyHistory(n) {
 }
 
 function copyIsCurrent(n, item) {
-  return !!(n.cfg?.receive && item.copySocket && n.replySocket(item.from) === item.copySocket && !hidden(n, item));
+  return !!(takesFrom(n, item) && item.copySocket && n.replySocket(item.from) === item.copySocket && !hidden(n, item, item.from));
 }
 
 // Adds gone(id), act(id, i) and dismiss(id) to a notifs.js class. Its instances have history
@@ -113,7 +118,7 @@ function withPhoneActions(Cls) {
     },
     reply(id, text, from, session) {
       const item = (this.history || []).find((h) => h.id === id && h.from === from && h.replySession === session);
-      if (!item || !this.cfg.receive || !replyIsCurrent(this, item) || typeof text !== 'string' || !text.trim()) return false;
+      if (!item || !replyIsCurrent(this, item) || typeof text !== 'string' || !text.trim()) return false;
       const msg = { t: 'notif.reply', id, text: text.slice(0, 5000) };
       if (item.replyVersion) msg.replyVersion = item.replyVersion;
       if (this.sendReply(item, msg) === false) return false;

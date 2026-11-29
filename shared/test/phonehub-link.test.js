@@ -8,6 +8,7 @@ const assert = require('assert');
 const { EventEmitter } = require('events');
 const P = require('../protocol.js');
 const { hubLink } = require('../phonehub-link.js');
+const { Tether } = require('../tether.js');
 
 const T = P.T;
 
@@ -84,6 +85,17 @@ setImmediate(() => {
   assert.strictEqual(link.id, 'A');
   assert.deepStrictEqual(life.slice(-2), ['closed B', 'client A']);
   assert.ok(!phones.sent.some(([id, m]) => id === 'B' && m.t === T.HUB_POLICY && m.calls === false), 'a phone that left isn’t sent a goodbye');
+
+  const ws = { readyState: 1 };
+  const phone = { deviceId: 'A', ws, authed: true };
+  const tether = new Tether({
+    settings: { tether: false }, server: phones, get phone() { return { ...phone, conn: ws }; },
+  }, { log() {} });
+  phones.emit('t:tether.state', { can: true, state: 'on' }, { ...phone }, { readyState: 1 });
+  assert.strictEqual(tether.view.can, false, 'a retired socket cannot change Tether state');
+  phones.emit('t:tether.state', { can: true, state: 'on' }, { ...phone }, ws);
+  assert.strictEqual(tether.view.can, true, 'a new view of the live phone is accepted');
+  tether.close();
 
   console.log('phonehub-link: ok');
 });

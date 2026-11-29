@@ -393,7 +393,7 @@ function start() {
   // Biometric unlock through the mesh (shared/unlock-via.js): a phone on this computer reaches the others, and theirs this one.
   unlockVia = require('../../shared/unlock-via.js').unlockVia({
     hub, isPhone: (id) => { const x = hub.sessions.get(id); return !!x && P.isPhoneOs(x.peerOs); },
-    local: (id) => { const x = hub.sessions.get(id); const d = hub.peers().find((y) => y.id === id) || {}; return !!x && require('../../shared/local-net.js').localRoute({ ...x.ctx, transport: x.ctx?.transport || x.transport, address: d.address || x.ctx?.address, embedded: d.embedded }); },
+    local: (id) => require('../../shared/local-net.js').localSessionRoute(hub.sessions.get(id)),
     peerName: (id) => { const x = hub.sessions.get(id); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
   });
   if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').attach({ helper, hub, name: () => device.name, settings: () => settings, save: saveSettings, may: (id, cls) => (manage ? manage.may(id, cls, 'unlock') : cls === 'phone'), via: unlockVia.transport }); // the Full KVM build: its tab and service (docs/full-kvm.md)

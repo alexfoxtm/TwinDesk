@@ -358,11 +358,14 @@ class Hub extends EventEmitter {
     if (this.netTap && s.id === this.netTarget) this.netTap(msg);
     this.heard.note(s, msg, source);
     if (this.filesRelay?.receive(msg, s, conn, ws)) return true;
-    if (msg.t === 'mesh.ask') {
-      if (s.peerOs === P.OS.IOS && conn && ws && ingressOf(s, ws) === ws && outboundOf(s) === ws) this._sendComputers(s);
-      return true;
-    }
     const fns = this._busHandlers.get(msg.t);
+    if (msg.t === 'mesh.ask') {
+      if (!conn || !ws || ingressOf(s, ws) !== ws || outboundOf(s) !== ws) return true;
+      if (!fns?.length) {
+        if (s.peerOs === P.OS.IOS) this._sendComputers(s);
+        return true;
+      }
+    }
     // Bus handlers see a message only with its live connection, or when nothing arrived
     // (inject). A released or replaced socket is not stamped onto the bus.
     // Desktop asks get the connection session.inbound() already bound for this delivery.

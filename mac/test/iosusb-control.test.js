@@ -9,6 +9,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { test } = require('node:test');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
 
 const { IosUsbScreen } = require('../../shared/iosusb.js');
 const { ACTION, TYPE } = require('../scrcpy');
@@ -100,4 +102,65 @@ test("the window's decoder gets an hvc1 codec string from the helper's config", 
   const hevcCodecOf = new Function(`${code.slice(code.indexOf('function hevcCodecOf'), code.indexOf('let rail = null'))}; return hevcCodecOf;`)();
   assert.strictEqual(hevcCodecOf(new Uint8Array(SE_CONFIG)), 'hvc1.1.6.L120.B0');
   assert.strictEqual(hevcCodecOf(new Uint8Array([0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0, 0])), null); // H.264's SPS
+});
+
+
+// Exercise the production window creation and input dispatch without opening Electron.
+function viewer(options) {
+  const source = fs.readFileSync(path.join(__dirname, '../phoneview.js'), 'utf8');
+  const open = source.slice(source.indexOf('  _open({'), source.indexOf('\n  _send(v,'));
+  const input = source.slice(source.indexOf('  _input(v, m)'), source.indexOf('\n  _swipe(', source.indexOf('  _input(v, m)')));
+  assert.ok(open.startsWith('  _open({') && input.startsWith('  _input(v, m)'));
+  class Window extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = new EventEmitter();
+    }
+    loadFile(_file, details) { this.query = details.query; }
+    isDestroyed() { return false; }
+  }
+  const context = vm.createContext({
+    BrowserWindow: Window, KeyState: class {}, path, __dirname: path.join(__dirname, '..'),
+    P: require('../../shared/protocol.js'), T: require('../../shared/protocol.js').T,
+    TYPE, ACTION, ANDROID, nextId: 1, quitting: false,
+    handleIPad: () => false, stopIPad() {}, setImmediate() {},
+  });
+  vm.runInContext(`class Views { ${open} ${input} }; this.Views = Views;`, context);
+  const sent = [];
+  const views = Object.assign(new context.Views(), {
+    bridge: { serial: 'phone' }, server: { current: { deviceId: 'phone' } },
+    views: new Map(), _send() {}, _opts: () => ({}), emit() {},
+    _i18n: () => ({ locale: 'en' }), _start: async () => {}, getSettings: () => ({ phone: {} }),
+  });
+  const v = views._open({ kind: 'screen', title: 'iPhone', width: 400, height: 800, ...options });
+  v.size = { width: 750, height: 1334 };
+  v.session = {
+    touch: (...args) => sent.push(['touch', ...args]),
+    scroll: (...args) => sent.push(['scroll', ...args]),
+    keyCode: (...args) => sent.push(['key', ...args]),
+    tap: (...args) => sent.push(['button', ...args]),
+  };
+  return { views, v, sent };
+}
+
+test('controllable USB and mesh relay screens enable viewer input and dispatch it to their session', () => {
+  for (const options of [{ usb: 'udid', opts: { control: true } }, { relay: { id: 'ios-phone', host: 'mac' }, opts: {} }]) {
+    const { views, v, sent } = viewer(options);
+    assert.notStrictEqual(v.win.query.screenOS, 'ios', 'renderer must attach input listeners');
+    views._input(v, { t: 'touch', action: ACTION.DOWN, pointer: FINGER, x: 375, y: 667 });
+    views._input(v, { t: 'scroll', x: 375, y: 667, hs: 0, vs: 2 });
+    views._input(v, { t: 'key', code: 'KeyA', down: true });
+    views._input(v, { t: 'nav', key: 'home' });
+    assert.deepStrictEqual(sent.map((event) => event[0]), ['touch', 'scroll', 'key', 'button']);
+    assert.deepStrictEqual(sent[0].slice(1, 7), [ACTION.DOWN, FINGER, 375, 667, 750, 1334]);
+    assert.deepStrictEqual(sent[2], ['key', 'KeyA', true]);
+    assert.deepStrictEqual(sent[3], ['button', ANDROID.HOME]);
+  }
+});
+
+test('view-only cable capture and Wi-Fi ReplayKit retain the renderer input guard', () => {
+  for (const options of [{ usb: 'capture-id', opts: { control: false } }, { usb: 'legacy-capture-id' }, { native: true, ios: { pad: true }, opts: {} }]) {
+    const { v } = viewer(options);
+    assert.strictEqual(v.win.query.screenOS, 'ios', 'view-only streams keep input listeners disabled');
+  }
 });

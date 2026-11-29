@@ -17,6 +17,7 @@ const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
 const { Peer } = require('./peer.js');
 const { viewOf } = require('./hub.js');
+const { ingressOf } = require('../../shared/hub-route.js');
 
 const CONNECT_WAIT_MS = 8000; // an invited phone that doesn't say hello by then isn't coming
 // 'closed': Phone, Bridge (3), Views (2), battery, media, Remote, signing, Deck and PcNow.
@@ -36,9 +37,13 @@ class PhoneDir extends EventEmitter {
     this.on('newListener', (ev) => {
       if (typeof ev !== 'string' || !ev.startsWith('t:') || this.wired.has(ev)) return;
       this.wired.add(ev);
-      hub.bus.on(ev.slice(2), (m, fromId) => {
+      hub.bus.on(ev.slice(2), (m, fromId, _source, ws) => {
         const c = this.ctxOf(fromId);
-        if (c) this.emit(ev, m, c);
+        if (!c) return;
+        if (!ws) return this.emit(ev, m, c, ws);
+        const session = hub.sessions.get(fromId);
+        if (ingressOf(session, ws) !== ws) return;
+        this.emit(ev, m, { ...c, ws, conn: ws, source: () => ingressOf(session, ws) }, ws);
       });
     });
   }

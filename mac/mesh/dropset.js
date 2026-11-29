@@ -15,6 +15,7 @@
 
 const { EventEmitter } = require('events');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
+const { connectionOf } = require('../../shared/asked-send.js');
 
 class DropSet extends EventEmitter {
   // hub: hub.js; server: the Server; make(peer, id) -> Drop; partner() -> the device driving this Mac, or null.
@@ -60,6 +61,29 @@ class DropSet extends EventEmitter {
   // Photos › Save / Files › Save (#239): each Drop takes it only from that phone's session.
   allowAsked(...args) { for (const d of this.units) d.allowAsked(...args); }
   clearAsked() { for (const d of this.units) d.clearAsked(); }
+
+  get cfg() {
+    return this.units[0]?.cfg || {};
+  }
+
+  checkPhotoSave() {
+    for (const d of this.units) d.checkPhotoSave();
+  }
+
+  savePhotoAs(opts) {
+    const route = opts?.route;
+    const d = this.byId.get(route?.deviceId);
+    if (!d || !route.conn || typeof opts.live !== 'function') return false;
+    const { deviceId, conn } = route;
+    const authorized = opts.live;
+    const live = () => {
+      const current = connectionOf(d.server.current);
+      return this.byId.get(deviceId) === d && current?.conn === conn
+        && current.deviceId === deviceId && authorized();
+    };
+    if (!live()) return false;
+    return d.savePhotoAs({ ...opts, live });
+  }
 
   clearRecent() {
     this.recent.length = 0;

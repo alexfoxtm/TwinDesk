@@ -836,11 +836,14 @@ app.whenReady().then(() => {
     chats = new Chats({ // every phone's conversations, each under its own id; the Messages page's phone answered (#313)
       mesh: { bus: hub.bus, isPhone: (id) => { const s = hub.sessions.get(id); return !!s && P.isPhoneOs(s.peerOs); } },
       who: () => (phonesLink.current && phonesLink.current.deviceId) || '',
-      socket: () => phonesLink.current?.ws || null,
+      socket: () => phonesLink.current?.conn || null,
       dir: app.getPath('userData'), want: () => settings.ui.chats === true, onChange: pushState });
     googleMessages = require('../google-messages').setupGoogleMessages({
       app, ipcMain, window: () => win,
-      current: () => peer.current?.os === P.OS.ANDROID ? peer.current.deviceId : '',
+      current: () => {
+        const phone = phonesLink.current;
+        return phone?.os === P.OS.ANDROID ? phone.deviceId : '';
+      },
       enabled: () => settings.hub.messages === true, change: pushState,
       onMessage: (ev) => svc && svc.notifs && svc.notifs.onGoogleMessage(ev, googleMessages),
       onReset: (owner) => svc && svc.notifs && svc.notifs.clearOtpSource('gmessages', owner),
@@ -984,7 +987,7 @@ app.whenReady().then(() => {
     getSettings: () => settings, save: () => store.saveSettings(settings),
     changed: () => {
       if (phoneHub?.share) void phoneHub.share.host().catch(() => {});
-      else if (peer?.current?.os === P.OS.ANDROID) loadHub();
+      else if (phonesLink.current?.os === P.OS.ANDROID) loadHub();
       pushState();
     },
   });
@@ -1130,7 +1133,8 @@ app.whenReady().then(() => {
       if (!pcNowRef) pcNowRef = now; // what plays here, for Calls › Pause what plays here (one is enough: it's this computer's)
     },
   });
-  svc.phone.on('change', pushState);
+  svc.phone.on('change', () => { chats?.sync(); pushState(); });
+  chats?.sync();
   svc.phoneViews = svc.phone.viewsProxy; // the windows of the active phone
   // An iPhone with the app on a USB cable (shared/ios-mesh.js): linked to its app once, known to the
   // whole mesh, its screen through the cable on any computer (ours, or another's through it).
@@ -1362,7 +1366,7 @@ app.whenReady().then(() => {
     // Touch ID unlocks those that allow computers (shared/unlock-client.js).
     require('../../shared/unlock-via.js').unlockVia({
       hub, isPhone: (pid) => { const x = hub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
-      local: (pid) => { const x = hub.sessions.get(pid); const d = hub.peers().find((y) => y.id === pid) || {}; return !!x && require('../../shared/local-net.js').localRoute({ ...x.ctx, transport: x.ctx?.transport || x.transport, address: d.address || x.ctx?.address, embedded: d.embedded }); },
+      local: (pid) => require('../../shared/local-net.js').localSessionRoute(hub.sessions.get(pid)),
       peerName: (pid) => { const x = hub.sessions.get(pid); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
     });
     unlocker = require('../../shared/unlock-client.js').unlockClient({
@@ -1638,8 +1642,8 @@ function setupNet() {
 // On the selected device's peer, a phone that wasn't selected rang, texted and played unheard (#313).
 const phonesLink = {
   on: (ev, fn) => { svc.phoneDir.on(ev, fn); return phonesLink; },
-  get current() { const u = svc.phone && svc.phone.active; return (u && u.link.current) || null; },
-  sendToClient: (m) => { const u = svc.phone && svc.phone.active; return !!(u && u.link.current) && u.link.sendToClient(m); },
+  get current() { return svc?.phone?.active?.link.current || null; },
+  sendToClient: (m) => { const u = svc?.phone?.active; return !!u?.link.current && u.link.sendToClient(m); },
 };
 
 function setupHub() {
@@ -1648,8 +1652,15 @@ function setupHub() {
   // The phone shares a folder: loaded for it (its listener comes with it, so this one passes it on).
   phonesLink.on(`t:${P.T.SHARE_OFFER}`, (m, ctx) => ctx && P.isPhoneOs(ctx.os) && !phoneHub && loadHub().share && phoneHub.share.onOffer(m));
   phonesLink.on(`t:${P.T.SHARE_SET}`, (m, ctx) => ctx && P.isPhoneOs(ctx.os) && !phoneHub && loadHub().share && phoneHub.share.act('serve', { on: !!m.serve }));
-  phonesLink.on('t:tether.state', (m, ctx) => ctx && ctx.os === P.OS.ANDROID && m.can === true && !phoneHub && loadHub().tether && phoneHub.tether._state(m)); // a phone that can take Internet over USB (shared/tether.js)
-  phonesLink.on('t:phonenet.state', (m, ctx) => ctx && ctx.os === P.OS.ANDROID && m.can === true && !phoneHub && loadHub().phoneNet && phoneHub.phoneNet._state(m)); // a phone that can share its internet (shared/phonenet.js)
+  const { phoneOwner, samePhoneOwner } = require('../../shared/phonehub-link.js');
+  for (const [type, feature] of [['tether.state', 'tether'], ['phonenet.state', 'phoneNet']]) {
+    phonesLink.on(`t:${type}`, (m, ctx, ws) => {
+      if (!phoneHub && ctx?.os === P.OS.ANDROID && m.can === true
+          && samePhoneOwner(phoneOwner(phonesLink.current), phoneOwner(ctx, ws))) {
+        loadHub()[feature]?._state(m);
+      }
+    });
+  }
 }
 
 let callwin = null;

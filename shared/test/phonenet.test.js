@@ -73,8 +73,12 @@ test('through the phone: CONNECT, plain HTTP and SOCKS5; the proxy set and put b
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phonenet-'));
   const stateFile = path.join(dir, 'proxy.json');
   const { hub, sent, say } = makeHub(phone);
+  const route = { ...hub.phone, deviceId: 'phone', authed: true, ws: { readyState: 1 } };
+  Object.defineProperty(hub, 'phone', { get: () => ({ ...route, conn: route.ws }) });
   const pn = new PhoneNet(hub, { sysProxy, stateFile, log: () => {} });
   pn.started();
+  hub.server.emit('t:phonenet.state', { can: true, state: 'off' }, { ...route }, { readyState: 1 });
+  assert.strictEqual(sent.length, 0, 'a retired socket cannot start the proxy');
   say({ can: true, state: 'off' });
   assert.strictEqual(sent[0].t, 'phonenet');
   assert.ok(sent[0].on && /^[0-9a-f]{64}$/.test(sent[0].token));

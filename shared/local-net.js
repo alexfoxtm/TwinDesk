@@ -28,4 +28,19 @@ function localRoute(ctx, relayAddrs) {
     && (ctx.transport === 'ble' || localAddress(ctx.address, relayAddrs));
 }
 
-module.exports = { localAddress, localRoute };
+// A mesh device can hold both a guest link and a host connection. Judge the one that sends.
+function localSessionRoute(session, relayAddrs) {
+  const { outboundOf } = require('./hub-route.js');
+  const ws = outboundOf(session);
+  if (!ws || !session.connected) return false;
+  const link = session.link;
+  if (session.linkUp && ws === link?.ws) {
+    return localRoute({
+      transport: link.transport,
+      address: ws._socket?.remoteAddress || ws.address || link.pairing?.address,
+    }, relayAddrs);
+  }
+  return session.hostUp && ws === session.ctx?.ws && localRoute(session.ctx, relayAddrs);
+}
+
+module.exports = { localAddress, localRoute, localSessionRoute };

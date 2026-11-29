@@ -29,6 +29,7 @@ const { EventEmitter } = require('events');
 const { Relay, Packets } = require('./tetherrelay.js');
 
 const P = require('./protocol.js');
+const { phoneOwner, samePhoneOwner } = require('./phonehub-link.js');
 
 const T = { TETHER: P.T.TETHER, STATE: P.T.TETHER_STATE, SET: P.T.TETHER_SET };
 const PHONE_PORTS = [31417, 31427, 31437]; // the phone's side of adb reverse, the next one when one is taken there
@@ -58,7 +59,9 @@ class Tether extends EventEmitter {
     this.stream = null; // {sock, relay}
     this.tried = 0;
     this.timer = null;
-    const on = (t, fn) => hub.server.on(`t:${t}`, (m, ctx) => ctx === hub.phone && fn(m));
+    const on = (t, fn) => hub.server.on(`t:${t}`, (m, ctx, ws) => {
+      if (samePhoneOwner(phoneOwner(hub.phone), phoneOwner(ctx, ws))) fn(m);
+    });
     on(T.STATE, (m) => this._state(m));
     on(T.SET, (m) => this.act('set', { on: !!m.on }));
   }
@@ -133,7 +136,7 @@ class Tether extends EventEmitter {
     if (Date.now() - this.tried < RETRY_MS) return;
     this.tried = Date.now();
     this.busy = true;
-    this._start(serial).catch((e) => this._err(e.message)).then(() => { this.busy = false; });
+    this._start(serial, phoneOwner(ctx)).catch((e) => this._err(e.message)).then(() => { this.busy = false; });
   }
 
   _err(e) {
@@ -143,8 +146,16 @@ class Tether extends EventEmitter {
     this.emit('change');
   }
 
-  async _start(serial) {
+  async _start(serial, owner) {
+    const current = () => {
+      const phone = this.hub.phone;
+      return this.enabled && samePhoneOwner(owner, phoneOwner(phone)) && this.cableSerial(phone.deviceId) === serial;
+    };
     await this._listen();
+    if (!current()) {
+      if (!this.sent) this._stop('the phone route changed');
+      return;
+    }
     let port = 0;
     let last = '';
     for (const p of PHONE_PORTS) {
@@ -152,9 +163,13 @@ class Tether extends EventEmitter {
       if (r && r.code === 0) { port = p; break; }
       last = String((r && r.err) || '').split('\n')[0];
     }
+    if (!current()) {
+      if (port) this._unreverse(serial, port);
+      if (!this.sent) this._stop('the phone route changed');
+      return;
+    }
     if (!port) throw new Error(`adb reverse didn’t work through the cable${last ? ` (${last})` : ''}`);
     const ctx = this.hub.phone;
-    if (!ctx || !this.enabled) return this._unreverse(serial, port);
     this.serial = serial;
     this.phonePort = port;
     this.token = crypto.randomBytes(32).toString('hex');

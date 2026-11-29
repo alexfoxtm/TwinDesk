@@ -18,9 +18,20 @@
 
 const { EventEmitter } = require('events');
 const P = require('./protocol.js');
+const { connectionOf } = require('./asked-send.js');
 
 const T = P.T;
 const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os);
+
+// The same phone may be represented by a new view on every read in the mesh.
+function phoneOwner(ctx, ws) {
+  return connectionOf(ctx, ws) || (ws === undefined && ctx && ctx.authed !== false && !ctx.released
+    && !ctx.ws && !ctx.conn && !ctx.source ? ctx : null);
+}
+
+function samePhoneOwner(a, b) {
+  return !!a && !!b && (a === b || (!!a.conn && a.conn === b.conn && a.deviceId === b.deviceId));
+}
 
 class HubLink extends EventEmitter {
   constructor({ phones, ctxOf, sendTo, held = () => false, log = (...a) => console.log(...a) }) {
@@ -44,7 +55,7 @@ class HubLink extends EventEmitter {
     this.on('newListener', (ev) => {
       if (typeof ev !== 'string' || !ev.startsWith('t:') || this.wired.has(ev)) return;
       this.wired.add(ev);
-      phones.on(ev, (m, ctx) => ctx && ctx.deviceId === this.id && this.emit(ev, m, ctx));
+      phones.on(ev, (m, ctx, ws) => ctx && ctx.deviceId === this.id && this.emit(ev, m, ctx, ws));
     });
     this.refresh();
   }
@@ -76,4 +87,4 @@ class HubLink extends EventEmitter {
   }
 }
 
-module.exports = { HubLink, hubLink: (opts) => new HubLink(opts) };
+module.exports = { HubLink, hubLink: (opts) => new HubLink(opts), phoneOwner, samePhoneOwner };
