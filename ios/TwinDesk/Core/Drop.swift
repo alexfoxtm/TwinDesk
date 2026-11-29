@@ -7,12 +7,13 @@
 //   drop.who {} → ; drop.who {members} ← : who the To picker offers (the computer first)
 // item: {id, from, name, os, at, to: "*" | id, text?, file?: {name, size, mime, data (base64)}}
 import Foundation
+import CoreFoundation
 import UIKit
 import ImageIO
 import UniformTypeIdentifiers
 
 final class Drop: Feature {
-    static let HI = "drop.hi", MSGS = "drop.msgs", MSG = "drop.msg", DEL = "drop.del", WHO = "drop.who"
+    static let HI = "drop.hi", MSGS = "drop.msgs", MSG = "drop.msg", DEL = "drop.del", WHO = "drop.who", ACK = "drop.ack"
     static let maxFile = 5 * 1024 * 1024
     static let maxText = 8000
     private static let keep = 300
@@ -25,10 +26,10 @@ final class Drop: Feature {
     }
     final class Item: Identifiable {
         let id: String, from: String, name: String, os: String, at: Int64, to: String, k: Int64
-        var text: String, file: FileInfo?, gone: Bool, hid: Bool
-        init(id: String, from: String, name: String, os: String, at: Int64, to: String, text: String, file: FileInfo?, gone: Bool, hid: Bool, k: Int64) {
+        var text: String, file: FileInfo?, gone: Bool, hid: Bool, delivered: Bool
+        init(id: String, from: String, name: String, os: String, at: Int64, to: String, text: String, file: FileInfo?, gone: Bool, hid: Bool, k: Int64, delivered: Bool = false) {
             self.id = id; self.from = from; self.name = name; self.os = os; self.at = at; self.to = to
-            self.text = text; self.file = file; self.gone = gone; self.hid = hid; self.k = k
+            self.text = text; self.file = file; self.gone = gone; self.hid = hid; self.k = k; self.delivered = delivered
         }
     }
     struct Member: Identifiable { let id: String, name: String, os: String, online: Bool }
@@ -83,7 +84,7 @@ final class Drop: Feature {
             let it = Item(id: x.str("id", max: 64), from: x.str("from", max: 64), name: x.str("name", max: 64), os: x.str("os", max: 10), at: x.int64("at"),
                           to: x.str("to", max: 64).isEmpty ? "*" : x.str("to", max: 64), text: x.str("text", max: Self.maxText),
                           file: f.map { FileInfo(name: $0.str("name", max: 200), size: $0.int64("size"), mime: $0.str("mime", max: 100)) },
-                          gone: x.bool("gone"), hid: x.bool("hid"), k: x.int64("k"))
+                          gone: x.bool("gone"), hid: x.bool("hid"), k: x.int64("k"), delivered: x.str("from", max: 64) == me && x.bool("delivered"))
             if isItemId(it.id), byId[it.id] == nil { items.append(it); byId[it.id] = it }
         }
         items.sort { $0.at != $1.at ? $0.at < $1.at : $0.id < $1.id }
@@ -95,7 +96,8 @@ final class Drop: Feature {
         q.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.flush() }
     }
 
-    private func flush() {
+    @discardableResult
+    private func flush() -> Bool {
         saving = false
         let a: [JSON] = items.map { x in
             var o: JSON = ["id": x.id, "from": x.from, "name": x.name, "os": x.os, "at": x.at, "to": x.to, "k": x.k]
@@ -103,10 +105,18 @@ final class Drop: Feature {
             if let f = x.file { o["file"] = ["name": f.name, "size": f.size, "mime": f.mime] }
             if x.gone { o["gone"] = true }
             if x.hid { o["hid"] = true }
+            if x.delivered && x.from == me && x.to != "*" { o["delivered"] = true }
             return o
         }
         let o: JSON = ["v": 1, "k": k, "read": readK, "on": onFlag, "blocked": blocked, "items": a]
-        if let d = try? JSONSerialization.data(withJSONObject: o) { try? d.write(to: roomFile, options: .atomic) }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: o)
+            try data.write(to: roomFile, options: .atomic)
+            let handle = try FileHandle(forWritingTo: roomFile)
+            defer { try? handle.close() }
+            try handle.synchronize()
+            return true
+        } catch { return false }
     }
 
     func fileURL(_ x: Item) -> URL? { x.file.map { root.appendingPathComponent("files", isDirectory: true).appendingPathComponent(x.id, isDirectory: true).appendingPathComponent($0.name) } }
@@ -150,7 +160,7 @@ final class Drop: Feature {
             load()
             return items.filter { shown($0) }.suffix(300).map { item in
                 Item(id: item.id, from: item.from, name: item.name, os: item.os, at: item.at, to: item.to,
-                     text: item.text, file: item.file, gone: item.gone, hid: item.hid, k: item.k)
+                     text: item.text, file: item.file, gone: item.gone, hid: item.hid, k: item.k, delivered: item.delivered)
             }
         }
     }
@@ -205,7 +215,7 @@ final class Drop: Feature {
             hello()
             return true
         }
-        guard [Self.HI, Self.MSGS, Self.MSG, Self.DEL, Self.WHO].contains(t) else { return false }
+        guard [Self.HI, Self.MSGS, Self.MSG, Self.DEL, Self.WHO, Self.ACK].contains(t) else { return false }
         guard let captured = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(captured), on else { return true }
         if t == Self.WHO {
             guard let raw = m["members"] as? [JSON], raw.count <= 64 else { return true }
@@ -225,6 +235,7 @@ final class Drop: Feature {
             guard self.current(captured), self.onFlag else { return }
             switch t {
             case Self.HI: self.answer(m, route: captured)
+            case Self.ACK: self.acceptReceipt(m, route: captured)
             case Self.MSGS:
                 var any = false
                 for x in ((m["items"] as? [JSON]) ?? []).prefix(150) {
@@ -249,6 +260,7 @@ final class Drop: Feature {
         let have = Set(((m["ids"] as? [String]) ?? []).prefix(Self.hiIds * 2))
         let buried = Set(((m["gone"] as? [String]) ?? []).prefix(Self.hiIds))
         let since = m.int64("since")
+        acknowledge(items.filter { have.contains($0.id) && !buried.contains($0.id) }, route: captured)
         let lack = items.filter { DropPolicy.mayAnswer(author: $0.from, me: me) && !$0.hid && (!have.contains($0.id) || ($0.gone && !buried.contains($0.id))) && $0.at >= since }.suffix(150)
         var batch: [JSON] = [], size = 0
         for x in lack {
@@ -265,7 +277,8 @@ final class Drop: Feature {
         if x.gone { w["gone"] = true; return w }
         if !x.text.isEmpty { w["text"] = x.text }
         if let f = x.file {
-            guard let bytes = data ?? fileURL(x).flatMap({ try? Data(contentsOf: $0) }) else { return nil }
+            guard let bytes = data ?? fileURL(x).flatMap({ try? Data(contentsOf: $0) }),
+                  bytes.count <= Self.maxFile, Int64(bytes.count) == f.size else { return nil }
             w["file"] = ["name": f.name, "size": f.size, "mime": f.mime, "data": bytes.base64EncodedString()]
         }
         return w
@@ -277,40 +290,84 @@ final class Drop: Feature {
         return s.isEmpty ? "file" : s
     }
 
-    // An item from the computer (on q): kept the first time, when this iPhone may see it. True when the room changed.
+    // A receipt confirms retention here. Reading a message is independent.
+    private func acknowledge(_ candidates: [Item], route captured: Link.FileRoute) {
+        guard current(captured), onFlag else { return }
+        let retained = candidates.filter { item in
+            guard item.to == me, item.from != me, byId[item.id] === item, shown(item) else { return false }
+            guard let file = item.file else { return true }
+            guard let url = fileURL(item), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
+            return Int64(size) == file.size
+        }
+        guard !retained.isEmpty, flush() else { return }
+        for item in retained {
+            if !sendOnRoute(msg(Self.ACK, ["id": item.id, "to": item.from, "by": me]), captured) { return }
+        }
+    }
+
+    private func acceptReceipt(_ m: JSON, route captured: Link.FileRoute) {
+        guard current(captured), onFlag, let id = m["id"] as? String, isItemId(id),
+              let author = m["to"] as? String, author == me,
+              let recipient = m["by"] as? String, isId(recipient),
+              let item = byId[id], item.from == me, item.to == recipient, item.to != "*",
+              !item.hid, !item.gone, !item.delivered else { return }
+        item.delivered = true
+        guard flush() else { item.delivered = false; return }
+        core.changed()
+    }
+
+    // An item from the computer (on q): kept the first time, when this iPhone may see it.
     private func take(_ j: JSON, route captured: Link.FileRoute) -> Bool {
-        guard current(captured), onFlag else { return false }
-        guard let header = DropPolicy.header(j, me: me) else { return false }
+        guard current(captured), onFlag, let header = DropPolicy.header(j, me: me) else { return false }
         let id = header.id, from = header.from, to = header.to, at = header.at
         let gone = j.bool("gone")
         load()
+        var info: FileInfo?
+        var data: Data?
+        if j["file"] != nil && j.obj("file") == nil { return false }
+        if let f = j.obj("file"), !gone {
+            guard let size = f["size"] as? NSNumber, CFGetTypeID(size) != CFBooleanGetTypeID(),
+                  size.doubleValue.isFinite, size.doubleValue.rounded(.towardZero) == size.doubleValue,
+                  size.int64Value >= 0, size.int64Value <= Int64(Self.maxFile),
+                  let encoded = f["data"] as? String, encoded.count <= (Self.maxFile + 2) / 3 * 4,
+                  let bytes = Data(base64Encoded: encoded), Int64(bytes.count) == size.int64Value else { return false }
+            data = bytes
+            info = FileInfo(name: safeName(f.str("name", max: 200)), size: size.int64Value, mime: f.str("mime", max: 100))
+        }
+        let text = j.str("text", max: Self.maxText)
         if let old = byId[id] {
-            if !gone || old.gone || old.from != from { return false }
+            guard !old.gone, old.from == from, old.to == to else { return false }
+            if !gone {
+                guard !old.hid, old.at == at, old.text == text else { return false }
+                if let file = old.file {
+                    guard let info, let data, file.name == info.name, file.size == info.size, file.mime == info.mime,
+                          let url = fileURL(old), (try? Data(contentsOf: url)) == data else { return false }
+                } else if info != nil { return false }
+                acknowledge([old], route: captured)
+                return false
+            }
             dropFile(old); old.text = ""; old.file = nil; old.gone = true
             save()
             return true
         }
-        if from == me && !gone { return false } // ours, gone from here: not back
-        var info: FileInfo?
-        var data: Data?
-        if let f = j.obj("file"), !gone {
-            let size = (f["size"] as? NSNumber)?.int64Value ?? -1
-            guard size >= 0, size <= Int64(Self.maxFile), let d = Data(base64Encoded: f.str("data", max: Self.maxFile * 2)), Int64(d.count) == size else { return false }
-            data = d
-            info = FileInfo(name: safeName(f.str("name", max: 200)), size: size, mime: f.str("mime", max: 100))
-        }
-        let text = j.str("text", max: Self.maxText)
+        if from == me && !gone { return false }
         if !gone && text.isEmpty && info == nil { return false }
         k += 1
         let fresh = Item(id: id, from: from, name: j.str("name", max: 64), os: j.str("os", max: 10), at: at, to: to,
                          text: gone ? "" : text, file: gone ? nil : info, gone: gone, hid: false, k: k)
-        if let d = data, let u = fileURL(fresh) {
-            do { try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try d.write(to: u) }
-            catch { return false }
+        if let data, let url = fileURL(fresh) {
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                let handle = try FileHandle(forWritingTo: url)
+                defer { try? handle.close() }
+                try handle.synchronize()
+            } catch { dropFile(fresh); return false }
         }
         guard current(captured), onFlag else { dropFile(fresh); return false }
         insert(fresh)
         save()
+        acknowledge([fresh], route: captured)
         if shown(fresh) && fresh.from != me {
             let n = items.filter { $0.k > readK && $0.from != me && shown($0) }.count
             DispatchQueue.main.async {
@@ -392,6 +449,28 @@ final class Drop: Feature {
             }
             let n = big.isEmpty ? "" : tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", ["names": big.joined(separator: ", ")])
             DispatchQueue.main.async { self.note = n; self.core.changed() }
+        }
+    }
+
+    func canRetry(_ item: Item) -> Bool {
+        let online = members.contains { $0.id == item.to && $0.online }
+        return q.sync {
+            load()
+            guard let captured = route, let saved = byId[item.id] else { return false }
+            return onFlag && current(captured) && online && saved.from == me && saved.to != "*" &&
+                !saved.gone && !saved.hid && !saved.delivered
+        }
+    }
+
+    @discardableResult
+    func retry(_ id: String) -> Bool {
+        let online = Set(members.filter(\.online).map(\.id))
+        return q.sync {
+            load()
+            guard onFlag, let captured = route, current(captured), let item = byId[id],
+                  item.from == me, item.to != "*", online.contains(item.to),
+                  !item.hid, !item.gone, !item.delivered, let payload = wire(item) else { return false }
+            return sendOnRoute(msg(Self.MSG, ["item": payload]), captured)
         }
     }
 

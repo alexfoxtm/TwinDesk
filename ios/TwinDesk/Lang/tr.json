@@ -1103,5 +1103,8 @@
   "The connection changed. Share again to choose a computer.": "Bağlantı değişti. Bilgisayar seçmek için yeniden paylaşın.",
   "No messages yet. Choose who can see your message.": "Henüz mesaj yok. Mesajınızı kimlerin görebileceğini seçin.",
   "Share messages, links, pictures and files with connected devices.": "Bağlı cihazlarla mesaj, bağlantı, resim ve dosya paylaşın.",
-  "Offline": "Çevrimdışı"
+  "Offline": "Çevrimdışı",
+  "Delivered": "Teslim edildi",
+  "Awaiting receipt": "Onay bekleniyor",
+  "Retry": "Yeniden dene"
 }

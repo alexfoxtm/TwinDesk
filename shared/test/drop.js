@@ -218,3 +218,151 @@ test('direct Peer Drop uses native event names and the live outbound socket', t 
   assert.equal(host.room.view().items[0].text, item.text);
   assert.deepEqual(args.at(-1), { t: T.ACK, id: item.id, to: 'galaxy', by: 'desk' });
 });
+
+function hostMesh(t) {
+  const { EventEmitter } = require('node:events');
+  const { dropHost } = require('../drop-host.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drop-route-'));
+  const nodes = new Map();
+  const queue = [];
+  const traffic = [];
+  const meta = id => ({ id, name: id, os: id === 'P' ? 'android' : id === 'Q' ? 'ios' : 'mac' });
+  const links = new Map();
+  const key = (a, b) => [a, b].sort().join(':');
+  const close = (a, b) => {
+    links.get(key(a, b)).readyState = 3;
+    for (const [from, to] of [[a, b], [b, a]]) {
+      nodes.get(from).sessions.delete(to);
+      nodes.get(from).hub.emit('change');
+    }
+  };
+  const connect = (a, b) => {
+    const ws = { readyState: 1 };
+    links.set(key(a, b), ws);
+    for (const [from, to] of [[a, b], [b, a]]) {
+      nodes.get(from).sessions.set(to, {
+        id: to, peerOs: meta(to).os, displayName: () => to, connected: true, transport: 'ip',
+        ctx: { ws, authed: true }, hostUp: true, send: m => send(from, to, m, ws),
+      });
+    }
+    for (const id of [a, b]) nodes.get(id).hub.emit('change');
+    return ws;
+  };
+  function send(from, to, m, ws = links.get(key(from, to))) {
+    if (!ws || ws.readyState !== 1) return false;
+    queue.push({ from, to, m, ws });
+    return true;
+  }
+  for (const id of ['P', 'A', 'B', 'C', 'Q', 'X']) {
+    const settings = { drop: { on: true }, mesh: { autoJoin: true } };
+    const hub = new EventEmitter();
+    const handlers = new Map();
+    const sessions = new Map();
+    const peers = new Map();
+    hub.sessions = sessions;
+    hub.peers = () => [...sessions.keys()].map(id => meta(id));
+    hub.bus = { connectedIds: () => [...sessions.keys()], on: (type, fn) => handlers.set(type, fn) };
+    const common = { selfId: id, name: id, os: meta(id).os, dir: path.join(root, id),
+      settings: () => settings, push() {}, save() {} };
+    const host = ['P', 'Q'].includes(id) ? { room: new DropRoom({
+      ...common, members: () => [...peers.values()],
+      identity: from => sessions.has(from) ? meta(from) : null,
+      neighbors: () => [...sessions.keys()],
+      relayedIdentity: (author, from) => sessions.has(from) ? peers.get(author) : null,
+      routesTo: (peer, target) => sessions.has(peer) && peers.has(target),
+      send: (_target, m) => {
+        const next = sessions.keys().next().value;
+        return next && send(id, next, m);
+      },
+    }) } : dropHost({ ...common, hub });
+    nodes.set(id, { host, hub, sessions, handlers, peers, settings });
+  }
+  t.after(() => {
+    for (const { host } of nodes.values()) host.room.flush();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const drain = async (skip = () => false) => {
+    for (let count = 0; count < 400; count += 1) {
+      await Promise.resolve(); // host coalesces route sync and catch-up in a microtask
+      const event = queue.shift();
+      if (!event) return;
+      const { from, to, m, ws } = event;
+      traffic.push(event);
+      if (skip(event)) continue;
+      const node = nodes.get(to);
+      const handler = node.handlers.get(m.t);
+      if (handler) handler(m, from, ws, ws);
+      else if (['P', 'Q'].includes(to) && ws === links.get(key(from, to))) {
+        if (m.t === T.WHO) {
+          node.peers.clear();
+          for (const member of m.members) node.peers.set(member.id, member);
+        } else node.host.room.heard(m.t, m, from);
+      }
+    }
+    assert.fail('the Drop mesh did not settle');
+  };
+  for (const [a, b] of [['P', 'A'], ['A', 'B'], ['B', 'C'], ['C', 'Q'], ['B', 'X']]) connect(a, b);
+  return { nodes, queue, traffic, close, connect, send, drain };
+}
+
+test('Drop hosts route a private file and receipt across a partial mesh and catch up after a link returns', async t => {
+  const { nodes, traffic, close, connect, drain } = hostMesh(t);
+  await drain();
+  const sender = nodes.get('P').host.room;
+  const recipient = nodes.get('Q').host.room;
+  assert.equal(nodes.get('P').peers.get('Q')?.online, true);
+  const bytes = Buffer.from('private Drop file');
+  const first = sender.post({ to: 'Q', file: { name: 'note.txt', data: bytes.toString('base64') } });
+  assert.equal(first.ok, true);
+  await drain();
+  assert.deepEqual(fs.readFileSync(recipient.filePath(first.id)), bytes);
+  assert.equal(sender.view().items.find(x => x.id === first.id)?.delivered, true);
+  assert.equal(traffic.some(x => x.to === 'X' && [T.MSG, T.MSGS, T.ACK].includes(x.m.t)), false);
+  assert.equal(nodes.get('B').host.room.view().items.length, 0);
+
+  const pending = sender.post({ to: 'Q', text: 'Queued during the link change' });
+  await drain(event => event.from === 'B' && event.to === 'C' && event.m.t === T.MSG);
+  assert.equal(sender.view().items.find(x => x.id === pending.id)?.delivered, false);
+  close('B', 'C');
+  await drain();
+  assert.equal(nodes.get('P').peers.get('Q'), undefined);
+  connect('B', 'C');
+  await drain();
+  assert.equal(recipient.view().items.find(x => x.id === pending.id)?.text, 'Queued during the link change');
+  assert.equal(sender.view().items.find(x => x.id === pending.id)?.delivered, true);
+});
+
+test('Drop hosts withdraw extended routes, reject retired sockets and ignore receipts from other edges', async t => {
+  const { nodes, queue, close, connect, send, drain } = hostMesh(t);
+  await drain();
+  const a = nodes.get('A');
+  const b = nodes.get('B');
+  const c = nodes.get('C');
+  const x = nodes.get('X');
+  const pending = a.host.room.post({ to: 'Q', text: 'Waiting for Q' });
+  assert.equal(pending.ok, true);
+  await drain(event => event.from === 'C' && event.to === 'Q' && event.m.t === T.MSG);
+  send('X', 'B', { t: T.ACK, id: pending.id, by: 'Q', to: 'A' });
+  await drain();
+  assert.equal(a.host.room.view().items[0].delivered, false);
+  const retired = b.sessions.get('C').ctx.ws;
+  close('B', 'C');
+  const replacement = connect('B', 'C');
+  await drain();
+  const forged = { t: 'drop.msg', item: { id: 'retired-socket-1', from: 'C', to: 'B', at: Date.now(), text: 'stale' } };
+  queue.push({ from: 'C', to: 'B', m: forged, ws: retired });
+  send('C', 'B', { t: 'drop.routes', routes: [{ id: 'unknown', name: 'Unknown', os: 'ios', path: ['C', 'B', 'C'] }] }, replacement);
+  await drain();
+  assert.equal(b.host.room.view().items.some(item => item.id === forged.item.id), false);
+  assert.equal(b.host.room.view().members.some(item => item.id === 'unknown'), false);
+  c.settings.mesh.autoJoin = false;
+  c.host.state();
+  await drain();
+  assert.equal(a.host.room.view().members.some(item => item.id === 'Q'), false);
+  assert.deepEqual(a.host.room.post({ to: 'Q', text: 'No route' }), { ok: false, why: 'target' });
+  c.settings.mesh.autoJoin = true;
+  c.host.state();
+  await drain();
+  assert.equal(a.host.room.view().members.find(item => item.id === 'Q')?.online, true);
+  assert.equal(x.host.room.view().items.length, 0);
+});

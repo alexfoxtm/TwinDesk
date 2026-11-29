@@ -191,6 +191,15 @@ private struct DropBubble: View {
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(mine ? TDColor.accent : TDColor.card))
                 .foregroundStyle(mine ? Color.white : TDColor.text)
                 .contextMenu { actions }
+                if mine && item.to != "*" {
+                    HStack(spacing: 8) {
+                        Text(item.delivered ? tr("Delivered") : tr("Awaiting receipt"))
+                        if core.drop.canRetry(item) {
+                            Button(tr("Retry")) { core.drop.retry(item.id) }.buttonStyle(.borderless)
+                        }
+                    }
+                    .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 6)
+                }
                 Text(whenText).font(.caption2).foregroundStyle(.tertiary).padding(.horizontal, 6)
             }
             if !mine { Spacer(minLength: 50) }

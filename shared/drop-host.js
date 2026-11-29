@@ -16,6 +16,8 @@
 const fs = require('fs');
 const path = require('path');
 const { DropRoom, T } = require('./drop.js');
+const { DropRoutes, ROUTES } = require('./drop-routes.js');
+const { canHost } = require('./intro.js');
 const { ingressOf, outboundOf } = require('./hub-route.js');
 
 const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO, T.ACK];
@@ -30,20 +32,27 @@ function dropHost(o) {
   let identity;
   let relayedIdentity = () => null;
   let routesTo = () => false;
+  let refreshPolicy = () => {};
   const wire = [];
   if (o.hub) {
     const hub = o.hub;
     const sess = (id) => (hub.sessions && hub.sessions.get(id)) || null;
-    const current = (id) => { const s = sess(id); return s?.connected && s.transport !== 'ble' && outboundOf(s) ? s : null; };
-    const known = (id) => hub.mesh?.known().find((d) => d.id === id && !hub.forgotten?.has(id));
+    const allowed = (id) => !hub.forgotten?.has(id);
+    const current = (id) => {
+      const s = sess(id);
+      return allowed(id) && s?.connected && s.transport !== 'ble' && outboundOf(s) ? s : null;
+    };
+    const known = (id) => allowed(id) && hub.mesh?.known().find(d => d.id === id);
     const via = (id) => {
       const direct = current(id);
       if (direct) return direct;
+      const route = routes.lookup(id);
+      if (route) return current(route.next);
       const entry = known(id);
       if (!entry || entry.direct) return null;
       for (const hop of entry.via) {
         const next = current(hop);
-        if (next && !P.isPhoneOs(next.peerOs)) return next;
+        if (next && canHost(next.peerOs)) return next;
       }
       return null;
     };
@@ -51,26 +60,60 @@ function dropHost(o) {
     neighbors = () => hub.bus.connectedIds().filter(current);
     socket = (id) => outboundOf(via(id));
     send = (id, m) => via(id)?.send(m) === true;
-    identity = (id) => { const s = current(id); return s ? { name: s.displayName(), os: s.peerOs } : null; };
+    identity = (id) => {
+      const s = current(id);
+      return s ? { name: s.displayName(), os: s.peerOs } : null;
+    };
     relayedIdentity = (id, from) => {
-      const sender = current(from);
-      if (!sender) return null;
-      // A phone never claims another author. A live direct session also owns its own id.
-      if (P.isPhoneOs(sender.peerOs) || current(id)) return null;
+      if (!canHost(identity(from)?.os) || id === room.self || current(id)) return null;
+      const route = routes.lookup(id, from);
+      if (route) return route;
       const entry = known(id);
       return entry && !entry.direct && entry.via.includes(from) ? { name: entry.name, os: entry.os } : null;
     };
-    isLeaf = (id) => P.isPhoneOs(sess(id)?.peerOs || known(id)?.os);
-    members = () => hub.peers({ indirect: true })
-      .map((d) => ({ id: d.id, name: d.name, os: d.os, online: !!via(d.id) }));
+    isLeaf = (id) => P.isPhoneOs(sess(id)?.peerOs || routes.lookup(id)?.os || known(id)?.os);
+    members = () => {
+      const list = new Map();
+      for (const d of hub.peers({ indirect: true })) {
+        if (allowed(d.id)) list.set(d.id, { id: d.id, name: d.name, os: d.os, online: !!via(d.id) });
+      }
+      for (const d of routes.entries()) list.set(d.id, { id: d.id, name: d.name, os: d.os, online: true });
+      return [...list.values()].sort((a, b) => Number(b.online) - Number(a.online));
+    };
+    const enabled = () => o.settings().drop?.on === true && o.settings().mesh?.autoJoin !== false;
+    let rosterPending = false;
+    const routes = new DropRoutes({
+      selfId: o.selfId, name: o.name, os: o.os, neighbors, identity, allowed, enabled,
+      socket: id => outboundOf(current(id)),
+      send: (id, msg) => current(id)?.send(msg) === true,
+      onChange: () => {
+        if (rosterPending) return;
+        rosterPending = true;
+        queueMicrotask(() => {
+          rosterPending = false;
+          for (const id of neighbors()) if (!isLeaf(id)) room.up(id, true);
+          room.rosterChanged();
+        });
+      },
+    });
+    let lastPolicy;
+    refreshPolicy = () => {
+      const policy = enabled();
+      if (lastPolicy === policy) return;
+      lastPolicy = policy;
+      routes.sync();
+    };
     wire.push((room) => {
-      for (const t of TYPES) hub.bus.on(t, (m, from, connection, ws) => {
+      for (const t of [...TYPES, ROUTES]) hub.bus.on(t, (m, from, connection, ws) => {
         const s = current(from);
         const ingress = ws || connection;
-        if (s && ingress && outboundOf(s) === ingress && ingressOf(s, ingress) === ingress) room.heard(t, m, from);
+        if (!s || !ingress || outboundOf(s) !== ingress || ingressOf(s, ingress) !== ingress) return;
+        if (t === ROUTES) routes.receive(m, from, ingress);
+        else room.heard(t, m, from);
       });
       const seen = new Map();
-      hub.on('change', () => {
+      const update = () => {
+        routes.sync();
         const peers = new Set(neighbors());
         let updated = false;
         for (const id of seen.keys()) if (!peers.has(id)) { seen.delete(id); updated = true; }
@@ -82,7 +125,9 @@ function dropHost(o) {
           updated = true;
         }
         if (updated) room.rosterChanged();
-      });
+      };
+      hub.on('change', update);
+      update();
     });
   } else {
     const link = o.link;
@@ -118,7 +163,7 @@ function dropHost(o) {
   const room = new DropRoom({
     selfId: o.selfId, name: o.name, os: o.os, dir: o.dir, settings: o.settings, save: o.save,
     neighbors, send, identity, relayedIdentity, routesTo, isLeaf, members,
-    onChange: () => o.push(),
+    onChange: () => { refreshPolicy(); o.push(); },
     onNew: (it) => {
       if (!o.notify) return;
       const body = it.text || (it.file ? it.file.name : '');
@@ -200,7 +245,7 @@ function dropHost(o) {
     }
   }
 
-  return { room, act, state: () => room.state(), flush: () => room.flush() };
+  return { room, act, state: () => { refreshPolicy(); return room.state(); }, flush: () => room.flush() };
 }
 
 // The Electron parts every app passes the same way: its folder, the file picker, Open / Show in folder,

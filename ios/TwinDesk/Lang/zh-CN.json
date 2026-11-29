@@ -1103,5 +1103,8 @@
   "The connection changed. Share again to choose a computer.": "连接已更改。请重新分享以选择电脑。",
   "No messages yet. Choose who can see your message.": "还没有消息。请选择能看到你消息的设备。",
   "Share messages, links, pictures and files with connected devices.": "与已连接的设备共享消息、链接、图片和文件。",
-  "Offline": "离线"
+  "Offline": "离线",
+  "Delivered": "已送达",
+  "Awaiting receipt": "等待确认",
+  "Retry": "重试"
 }

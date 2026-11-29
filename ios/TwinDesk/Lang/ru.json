@@ -1103,5 +1103,8 @@
   "The connection changed. Share again to choose a computer.": "Подключение изменилось. Поделитесь снова, чтобы выбрать компьютер.",
   "No messages yet. Choose who can see your message.": "Сообщений пока нет. Выберите, кто увидит ваше сообщение.",
   "Share messages, links, pictures and files with connected devices.": "Делитесь сообщениями, ссылками, изображениями и файлами с подключёнными устройствами.",
-  "Offline": "Не в сети"
+  "Offline": "Не в сети",
+  "Delivered": "Доставлено",
+  "Awaiting receipt": "Ожидается подтверждение",
+  "Retry": "Повторить"
 }

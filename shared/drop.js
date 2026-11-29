@@ -5,7 +5,7 @@
 // (shared/web/webhub.js); this is the apps' room.
 //
 // Each device keeps bounded history. Computers relay items from authenticated direct authors or
-// computer neighbors whose live mesh roster establishes a route to the author. Phones speak only
+// computer neighbors whose live roster or Drop route establishes a route to the author. Phones speak only
 // for themselves and receive only their visible items. A device that was away exchanges IDs on
 // return (drop.hi) and gets the missing items (drop.msgs).
 // The order is the sender's time, then the id, so the room reads the same everywhere.
@@ -188,8 +188,7 @@ class DropRoom extends EventEmitter {
   _mine(x) { return x.to === '*' || x.to === this.self || x.from === this.self; }
   _shown(x) { return !x.hid && !x.gone && this._mine(x) && !(x.from !== this.self && Object.hasOwn(this.cfg.blocked, x.from)); }
   _canSee(peer, x) {
-    return x.to === '*' || x.to === peer || x.from === peer ||
-      (!this.isLeaf(peer) && (this.routesTo(peer, x.to) || this.routesTo(peer, x.from)));
+    return x.to === '*' || x.to === peer || (!this.isLeaf(peer) && this.routesTo(peer, x.to));
   }
 
   // The item as it goes on a link (its file's data read here).
@@ -214,11 +213,13 @@ class DropRoom extends EventEmitter {
 
   // ---- the links ----
 
-  up(id) {
+  up(id, ask = false) {
     if (!this.isOn || !id) return;
     this._load();
-    const list = this.items.filter((x) => this._canSee(id, x)).slice(-HI_IDS);
+    const list = this.items.filter((x) => this._canSee(id, x) || id === x.from ||
+      (!this.isLeaf(id) && this.routesTo(id, x.from))).slice(-HI_IDS);
     const hi = { t: T.HI, ids: list.map((x) => x.id), gone: list.filter((x) => x.gone).map((x) => x.id) };
+    if (ask) hi.ask = true;
     if (list.length === HI_IDS) hi.since = list[0].at;
     this.send(id, hi);
     if (this.isLeaf(id)) this._who(id);
@@ -275,10 +276,12 @@ class DropRoom extends EventEmitter {
       size += n;
     }
     if (batch.length) this.send(from, { t: T.MSGS, items: batch });
+    if (m.ask === true && this.identity(from) && !this.isLeaf(from)) this.up(from);
   }
 
   _acceptReceipt(m, from) {
     if (!this.identity(from) || typeof m.by !== 'string' || !this._origin(m.by, from)
+      || (m.by !== from && !this.routesTo(from, m.by))
       || typeof m.id !== 'string' || !ITEM_ID.test(m.id)) return;
     const item = this.byId.get(m.id);
     if (!item || item.gone || item.hid || item.from !== m.to || item.to !== m.by) return;
@@ -307,7 +310,8 @@ class DropRoom extends EventEmitter {
     const source = this._origin(raw.from, from);
     if (!source) return false;
     const it = clean(raw);
-    if (!it || (it.to !== '*' && it.to !== this.self && !this.members().some(d => d.id === it.to))) return false;
+    if (!it || (it.to !== '*' && it.to !== this.self &&
+      (it.to === from || this.routesTo(from, it.to) || !this.members().some(d => d.id === it.to)))) return false;
     it.name = str(source.name, 64);
     it.os = str(source.os, 10);
     const old = this.byId.get(it.id);
@@ -322,7 +326,7 @@ class DropRoom extends EventEmitter {
           catch { return false; }
         }
         if (old.to === this.self) receipts.add(old);
-        else if (old.to !== '*' && old.to !== from) {
+        else if (old.to !== '*') {
           // A phone's same-id retry can recover a missed relay or a missed receipt.
           const wire = this._wire(old);
           if (wire) this.send(old.to, { t: T.MSG, item: wire });

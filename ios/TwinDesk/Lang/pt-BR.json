@@ -1103,5 +1103,8 @@
   "The connection changed. Share again to choose a computer.": "A conexão mudou. Compartilhe novamente para escolher um computador.",
   "No messages yet. Choose who can see your message.": "Nenhuma mensagem ainda. Escolha quem pode ver sua mensagem.",
   "Share messages, links, pictures and files with connected devices.": "Compartilhe mensagens, links, imagens e arquivos com os dispositivos conectados.",
-  "Offline": "Offline"
+  "Offline": "Offline",
+  "Delivered": "Entregue",
+  "Awaiting receipt": "Aguardando confirmação",
+  "Retry": "Tentar novamente"
 }

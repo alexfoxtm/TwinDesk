@@ -296,3 +296,16 @@ before it acts; its own switch (Phones) and Revoke still have the last word. At 
 
 Each laptop's battery shows beside its name in the mesh manager (phones and the Mesh manager tab):
 every computer adds it to its `mesh.dev`, while it lets devices manage it.
+
+### Drop between indirectly connected devices
+
+When Drop and **Join every device** are enabled, paired computers exchange Drop routes
+for themselves and phones connected to them. This lets a phone address a device on
+another computer's branch, even if the phones cannot pair with the same computer.
+Private items follow the selected route and appear in Drop only for the sender
+and recipient. A delivery receipt means the recipient kept the item.
+
+Each computer trusts its paired introducers to report the devices they can reach.
+Routes are scoped to the current connections and withdrawn when they disappear.
+Turn off **Join every device** to stop using these extended routes. Direct Drop and
+the existing adjacent roster routes remain available.

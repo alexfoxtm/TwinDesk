@@ -509,6 +509,7 @@ function setupIpc(ctx) {
       const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, 1000);
       if (list.length) ctx.fileSend.send(list); // now, or when the device is back (shared/outbox.js)
     },
+    cancelSend() { if (ctx.fileSend) ctx.fileSend.cancelSending(); },
     pauseSend(batch) { if (typeof batch === 'string') ctx.fileSend.pause(batch); },
     resumeSend(id) { if (typeof id === 'string') ctx.fileSend.resume(id); },
     forgetSend(id) { if (typeof id === 'string') ctx.fileSend.forget(id); },

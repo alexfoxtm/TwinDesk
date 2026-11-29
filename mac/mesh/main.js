@@ -1027,7 +1027,7 @@ app.whenReady().then(() => {
   // this server and the WebRTC relay (wired.js), nothing else.
   svc.iosNet = new (require('../../shared/iosnet.js').IosNet)({
     getId: () => id.macId, getName: () => id.macName,
-    allowed: (port) => port === server.port || port === svc.wired.turnPort,
+    allowed: (port) => port === server.port || port === svc.wired.turnPort || (!!server.fx2Port && port === server.fx2Port()),
   });
   svc.iosNet.on('change', () => { if (svc.iosNet.view.devices.some((d) => d.app)) svc.wired.relay(); pushState(); });
   // What plays on each phone, for the Overview's media controls (one shared/nowplaying.js per phone,
