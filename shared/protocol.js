@@ -204,7 +204,7 @@
       FCLIP_KEY: 'fclip.key', // owner->driven {action:'copy'|'paste'}: the copy/paste shortcut pressed while driving it — do it there
       FCLIP_GONE: 'fclip.gone', // either {id}: nothing to paste any more (files moved, or a newer copy)
       FILES_RELAY_READY: 'files.relay.ready', // desktop -> desktop: {ready}, reception on this exact connection
-      FILES_TARGETS: 'files.targets', // Mac Multi-device -> phone, current session: {targets: [{id, name}]}
+      FILES_TARGETS: 'files.targets', // Multi-device host -> phone, current session: {targets: [{id, name}]}
       FILES_DONE: 'files.done', // receiver->sender {batch, ok, where?, files}: a Send/paste batch landed
       // roadmap, (PC -> Mac media)
       RTC2_OFFER: 'rtc2.offer', // W->M {session, sdp, kind}

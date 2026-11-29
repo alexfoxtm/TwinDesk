@@ -400,19 +400,14 @@ function start() {
   clip.useHelper(helper); // its "clipboard" event: something was copied (a picture after a picture too)
   // Files from every device, each on its own link: the computer driving this one isn't selected here
   // (shared/files-mesh.js). fileRecv and dragRecv are the set's single-receiver API.
-  // A phone's Send to another computer of the mesh: taken here and passed on (shared/files-relay.js).
-  const filesRelay = require('../../shared/files-relay.js').filesRelay({
-    selfId: device.id,
-    isPhone: (pid) => { const x = hub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
-    connected: (pid) => { const x = hub.sessions.get(pid); return !!x && x.connected; },
-    sendTo: (pid, paths) => { const u = fileDrop && fileDrop.unit(pid); if (!u) return false; u.send(paths); return true; },
-    nameOf: (pid) => { const x = hub.sessions.get(pid); return x ? x.displayName() : pid; },
-    notify: (key, vars) => hud.show('driven', { key: key.replace('file(s)', vars.count === 1 ? 'file' : 'files'), vars }),
+  // Addressed phone shares use private staging and the exact source/recipient sockets.
+  hub.filesRelay = require('../../shared/portable-files-relay.js').portableFilesRelay({
+    hub, settings: () => settings, consent, FileRecv, FileDrop,
   });
   const files = new FilesSet({
     hub, partner: () => (kvm && kvm.mode === 'driven' ? kvm.partner : null),
     make: (scoped) => ({
-      fileRecv: new FileRecv({ link: scoped, helper, settings, accepts: () => consent.get(scoped.id, 'files', 'in'), onChange: pushState, relayDir: (to, batch) => filesRelay.dir(scoped.id, to, batch) }),
+      fileRecv: new FileRecv({ link: scoped, helper, settings, accepts: () => consent.get(scoped.id, 'files', 'in'), onChange: pushState }),
       dragRecv: new DragRecv({ link: scoped, helper, settings, accepts: () => consent.get(scoped.id, 'files', 'in'), isDriven: () => kvm && kvm.mode === 'driven', onChange: pushState }),
     }),
   });
@@ -496,6 +491,7 @@ function start() {
     peerName: (id) => ((mesh.get(id) || {}).name || ''), selfName: () => device.name, onChange: pushState,
   });
   consent.on('change', () => { // a device's pair: its policies (and its keys) again
+    hub.filesRelay?.refresh();
     clip.applySettings(); notifs.applySettings(); sshd.apply(); terminal.apply();
     if (peerApps) peerApps.apply();
     if (pcApps) pcApps.apply();
@@ -569,7 +565,6 @@ function start() {
     for (const tag of ['recv', 'send']) if (!liveFor[tag] || liveFor[tag] === id) liveDone(tag, t('Files stopped'), t('{name} disconnected', { name }));
   });
   fileRecv.onBatch = (b) => {
-    if (filesRelay.done(b)) return; // a phone's batch for another device: passed on
     liveDone('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: fromName(b) }) : '');
     if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
     if (rezume && rezume.received(b)) return; // a document taken here with ReZume: it opens
@@ -1596,6 +1591,7 @@ function setStartup(on) {
 
 function saveSettings() {
   storeSettings(store, settings);
+  hub?.filesRelay?.refresh();
 }
 
 function statusLine(s) {
@@ -1901,6 +1897,7 @@ function loadMic() {
 }
 
 app.on('before-quit', () => {
+  hub?.filesRelay?.shutdown();
   require('../syscapture').shutdown(); // a speaker mute it made, given back
   proximityLock?.shutdown();
   if (web) web.shutdown();

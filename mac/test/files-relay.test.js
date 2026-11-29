@@ -13,8 +13,9 @@ const { OS, T } = require('../../shared/protocol.js');
 const { Hub } = require('../mesh/hub');
 
 const load = Module._load;
+const electron = { shell: { showItemInFolder: assert.fail }, app: {} };
 Module._load = function (id, ...args) {
-  return id === 'electron' ? { shell: { showItemInFolder: assert.fail }, app: {} } : load.call(this, id, ...args);
+  return id === 'electron' ? electron : load.call(this, id, ...args);
 };
 const { FilesRelay } = require('../mesh/files-relay');
 const { Drop } = require('../drop');
@@ -159,4 +160,99 @@ test('stale socket and destination revocation cannot deliver or fall back to the
   next.host.emit('transport', next.phone);
   assert.deepEqual(next.replies(next.target, T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: forwarded.id }]);
   assert.equal(next.replies(next.phone, T.FILES_DONE).length, 0, 'never send the previous socket’s receipt to the replacement');
+});
+
+function portable(t, platform) {
+  const { portableFilesRelay } = require('../../shared/portable-files-relay.js');
+  const FileRecv = require(`../../${platform}/filerecv.js`);
+  const FileDrop = require(`../../${platform}/filedrop.js`);
+  const { app } = require('electron');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-portable-relay-'));
+  const downloads = path.join(root, 'downloads');
+  fs.mkdirSync(downloads);
+  app.getPath = (name) => name === 'downloads' ? downloads : root;
+  const wires = [];
+  const hub = new EventEmitter();
+  const sessions = new Map();
+  hub.sessions = { get: (id) => sessions.get(id), list: () => [...sessions.values()] };
+  const endpoint = (id, peerOs) => {
+    const ctx = { ws: socket(), authed: true };
+    const s = {
+      id, peerOs, ctx, hostUp: true, connected: true, transport: 'ip',
+      displayName: () => id,
+      send(m) { wires.push({ id, m, ws: ctx.ws }); return true; },
+    };
+    sessions.set(id, s);
+    return s;
+  };
+  const phone = endpoint('phone', OS.ANDROID);
+  const target = endpoint('target', OS.MAC);
+  hub.selected = endpoint('unrelated', OS.WIN);
+  const allow = new Set([phone.id, target.id]);
+  const settings = { files: { acceptDrops: false } };
+  const consent = { get: (id, feature, dir) => feature === 'files' && dir === 'in' && allow.has(id) };
+  const relay = portableFilesRelay({ hub, settings: () => settings, consent, FileRecv, FileDrop, tmp: root });
+  relay.refresh();
+  const inbound = (s, m, ws = s.ctx.ws) => relay.receive(m, s, ws, ws);
+  const messages = (s, type) => wires.filter(entry => entry.id === s.id && entry.m.t === type).map(entry => entry.m);
+  t.after(async () => {
+    relay.shutdown();
+    await until(() => fs.readdirSync(root).length === 1);
+    assert.deepEqual(fs.readdirSync(downloads), [], 'the targeted file does not land in local Downloads');
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return { hub, relay, phone, target, allow, settings, inbound, messages };
+}
+
+test('Windows and Linux relays advertise consented desktop routes and wait for final-recipient delivery', async t => {
+  for (const platform of ['windows', 'linux']) {
+    const { hub, phone, target, inbound, messages } = portable(t, platform);
+    assert.deepEqual(messages(target, T.FILES_RELAY_READY), [{ t: T.FILES_RELAY_READY, ready: true }]);
+    assert.deepEqual(messages(hub.selected, T.FILES_RELAY_READY), []);
+    assert.equal(messages(phone, T.FILES_TARGETS).length, 0);
+    inbound(target, { t: T.FILES_RELAY_READY, ready: true });
+    assert.deepEqual(messages(phone, T.FILES_TARGETS).at(-1).targets, [{ id: 'target', name: 'target' }]);
+    assert.equal(inbound(phone, offer), true);
+    assert.equal(messages(phone, T.FILE_ACCEPT).length, 1);
+    inbound(phone, { t: T.FILE_CHUNK, id: offer.id, seq: 0, data: content.toString('base64') });
+    inbound(phone, { t: T.FILE_END, id: offer.id, sha256: checksum });
+    const forwarded = await until(() => messages(target, T.FILE_OFFER)[0]);
+    assert.equal(forwarded.to, undefined);
+    assert.equal(forwarded.name, offer.name);
+    assert.equal(messages(phone, T.FILES_DONE).length, 0, 'the intermediate disk write is not delivery');
+
+    inbound(target, { t: T.FILE_ACCEPT, id: forwarded.id });
+    assert.equal((await until(() => messages(target, T.FILE_END)[0])).sha256, checksum);
+    assert.deepEqual(Buffer.concat(messages(target, T.FILE_CHUNK).map(m => Buffer.from(m.data, 'base64'))), content);
+    inbound(target, { t: T.FILE_DONE, id: forwarded.id, ok: true });
+    inbound(target, { t: T.FILES_DONE, batch: forwarded.batch, ok: true, files: 1 });
+    const receipt = await until(() => messages(phone, T.FILES_DONE)[0]);
+    assert.deepEqual(receipt, { t: T.FILES_DONE, batch: offer.batch, ok: true, files: 1, where: target.id });
+  }
+});
+
+test('the portable relay withdraws a revoked phone route and refuses replacement-socket delivery', async t => {
+  for (const platform of ['windows', 'linux']) {
+    const { relay, phone, target, allow, settings, inbound, messages } = portable(t, platform);
+    inbound(target, { t: T.FILES_RELAY_READY, ready: true });
+    inbound(phone, offer);
+    assert.equal(messages(phone, T.FILE_ACCEPT).length, 1);
+    target.ctx.ws = socket();
+    relay.refresh();
+    assert.deepEqual(messages(phone, T.FILES_TARGETS).at(-1).targets, []);
+    assert.deepEqual(messages(phone, T.FILES_DONE), [{ t: T.FILES_DONE, batch: offer.batch, ok: false, files: 0 }]);
+    inbound(target, { t: T.FILES_RELAY_READY, ready: true });
+    assert.equal(messages(phone, T.FILES_TARGETS).at(-1).targets[0]?.id, 'target');
+    allow.delete(phone.id);
+    relay.refresh();
+    assert.deepEqual(messages(phone, T.FILES_TARGETS).at(-1).targets, []);
+    assert.equal(inbound(phone, offer), true, 'false may route this offer to ordinary Downloads');
+    assert.equal(messages(phone, T.FILE_REFUSE).length, 1);
+    assert.equal(messages(target, T.FILE_OFFER).length, 0);
+    allow.add(phone.id);
+    settings.modules = { off: ['files'] };
+    relay.refresh();
+    assert.deepEqual(messages(phone, T.FILES_TARGETS).at(-1).targets, []);
+    assert.deepEqual(messages(target, T.FILES_RELAY_READY).at(-1), { t: T.FILES_RELAY_READY, ready: false });
+  }
 });

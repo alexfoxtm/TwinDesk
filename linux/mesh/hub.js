@@ -371,6 +371,7 @@ class Hub extends EventEmitter {
       return true;
     }
     busVerbose(s, msg); // Debug › Verbose log › bus
+    if (this.filesRelay?.receive(msg, s, ws, ws)) return true;
     // The net hook's device's messages reach it first (netlink.js: its net.* and file chunks).
     if (this.netTap && s.id === this.netTarget) this.netTap(msg);
     let consumed = false;
