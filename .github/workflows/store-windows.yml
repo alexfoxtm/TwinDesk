@@ -18,6 +18,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'InukaAsith/TwinDesk'
     runs-on: windows-2022
 
     steps:

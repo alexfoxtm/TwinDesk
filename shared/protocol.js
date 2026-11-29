@@ -25,6 +25,11 @@
     PHONE_GRACE_MS: 30000,
     PING_MS: 1000,
     TIMEOUT_MS: 8000, // close the session after this much silence (8 s: a busy or throttled computer can miss a ping or two, #74)
+    // Prioritize performance, and both ends idle (shared/quiet.js). The peer has to say it understands
+    // this tier (`idle {perf:1}`); an older one never does, and both stay on PING_MS / TIMEOUT_MS.
+    // 3 s is under the 8 s limit, so one side can switch a tick before the other and neither drops.
+    PING_MS_IDLE_PERF: 3000,
+    TIMEOUT_MS_IDLE_PERF: 10000,
     HELLO_TIMEOUT_MS: 4000, // no `welcome` this long after hello = try again (an answer comes at once; not the silence limit)
     // Multi-device only (docs/mesh.md): many devices at once. A link that is selected, driving or being
     // driven keeps PING_MS/TIMEOUT_MS; the others are checked more rarely so ten links cost little.
@@ -39,6 +44,9 @@
     UNAUTH_TIMEOUT_MS: 70000, // Mac closes sockets that never authenticate
     RECONNECT_MS: [1000, 2000, 3000], // Windows: then keep using the last value
     MAX_PAYLOAD: 16 * 1024 * 1024,
+    LOCK_PATH: '/lockview', // pinned WSS, opaque RFB to the host's literal loopback Screen Sharing port
+    LOCK_TICKET_HEADER: 'x-twindesk-lock-ticket',
+    LOCK_TICKET_MS: 10000,
     SAS_LABEL: 'macshare-sas-v1',
 
     // Mouse & keyboard sharing
@@ -82,6 +90,12 @@
       PAIR_CONFIRM: 'pair.confirm',
       PAIR_OK: 'pair.ok',
       PAIR_CANCEL: 'pair.cancel',
+      LOCK_STATE: 'lock.state', // host->Android {locked,can,continuing?,layoutStale?}: single-session Mac viewer state
+      LOCK_OPEN: 'lock.open', // Android->host {request:32 lowercase hex}: explicit user action
+      LOCK_READY: 'lock.ready', // Android->host {request}: Screen Sharing authentication completed
+      LOCK_KEEP: 'lock.keep', // Android->host {request}: foreground fast viewer retains its authenticated session
+      LOCK_TICKET: 'lock.ticket', // host->Android {request,ticket,path,expiresIn,account?,primaryView?}; session-bound, never logged or persisted
+      LOCK_END: 'lock.end', // Android {request}; host {request?,reason:unavailable|ended|unlocked|session-ended|timeout|display-changed}
       // session
       HELLO: 'hello', // + {rc:1, resume:'0'} is a non-takeover reclaim (shared/reclaim.js); plain hello still takes a phone's session
       WELCOME: 'welcome',
@@ -158,7 +172,7 @@
       SSH_KEY: 'ssh.key', // W->M {pub}
       SSH_INFO: 'ssh.info', // M->W {enabled, user, port, hostKeys, why?}
       SSH_FORGET: 'ssh.forget', // W->M
-      FILE_OFFER: 'file.offer', // W->M {id, name, size, x?, y?, index, count, cont?, to?} (to: a phone's batch for another device of the mesh, passed on, shared/files-relay.js) (cont: the first batch's id, the rest of a paused or cut-off Send files batch, shared/outbox.js)
+      FILE_OFFER: 'file.offer', // W->M {id, name, size, x?, y?, index, count, cont?, to?} (to: a selected desktop in files.targets) (cont: the first batch's id, the rest of a paused or cut-off Send files batch, shared/outbox.js)
       FILE_ACCEPT: 'file.accept', // M->W {id}
       FILE_REFUSE: 'file.refuse', // M->W {id, why}
       FILE_CHUNK: 'file.chunk', // W->M {id, seq, data (base64)}
@@ -183,10 +197,14 @@
       // Notifications, Send files, copy/paste files with shortcuts
       NOTIF: 'notif', // either {id, app, appName, title, subtitle, body, at}: a notification on the sender
       NOTIF_POLICY: 'notif.policy', // either {accept}: this side shows the other's notifications
+      TASK_ALERT_POLICY: 'task.alert.policy', // Android -> Mac {on}: per-pair task alerts are allowed on this socket
+      TASK_ALERT: 'task.alert', // Mac -> Android {id, title, ok}: local command completion, no command or output
       FCLIP_OFFER: 'fclip.offer', // either {id, items: [{name, dir, size}], files, bytes}: files copied with the shortcut
       FCLIP_PASTE: 'fclip.paste', // either {id}: paste them here now (the copier then sends file.offer drop:'paste')
       FCLIP_KEY: 'fclip.key', // owner->driven {action:'copy'|'paste'}: the copy/paste shortcut pressed while driving it — do it there
       FCLIP_GONE: 'fclip.gone', // either {id}: nothing to paste any more (files moved, or a newer copy)
+      FILES_RELAY_READY: 'files.relay.ready', // desktop -> desktop: {ready}, reception on this exact connection
+      FILES_TARGETS: 'files.targets', // Mac Multi-device -> phone, current session: {targets: [{id, name}]}
       FILES_DONE: 'files.done', // receiver->sender {batch, ok, where?, files}: a Send/paste batch landed
       // roadmap, (PC -> Mac media)
       RTC2_OFFER: 'rtc2.offer', // W->M {session, sdp, kind}
@@ -250,8 +268,9 @@
       PAPP_RETURN: 'papp.return', // M->W {wid}: a window moved here (papp.windows moved: true) goes back, dragged past the edge home
       // A phone (os 'android') as the peer
       PHONE_INFO: 'phone.info', // phone->Mac {model, maker, sdk, release, battery?, charging?, colors: ['#rrggbb'], wallpaper?: data URL (small JPEG), app? (versionName), caps?: ['mirror.native', …] (what it can do without wireless debugging; an older app sends none)}
-      PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone
-      PHONE_APPS: 'phone.apps', // phone->Mac {apps: [{id (package), name, icon (data URL PNG)}]}
+      PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone {version?}
+      PHONE_APPS: 'phone.apps', // phone->Mac {version?, apps?}; only version is needed on a match
+      PHONE_APPS_READY: 'phone.apps.ready', // negotiated: current viewer presented its first frame
       PHONE_POINTER: 'phone.pointer', // Mac->phone {on, x?, y?}: where the Mac's pointer is while it drives the phone (the app draws it)
       // Driving the phone without wireless debugging (shared/phoneinput.js): the phone applies the input itself
       PHONE_IN: 'phone.in', // computer->phone {a: 'd'|'m'|'u'|'s'|'k', …}: touch, scroll, key
@@ -292,7 +311,7 @@
       PHONE_MEDIA_CTL: 'phone.media.ctl', // computer->phone {a: 'play'|'pause'|'toggle'|'next'|'prev'|'seek', pos?}
       // …and the other way: what plays on the computer, for the phone's Media page and its media notification (shared/pcnow.js, PcMedia.kt):
       PC_MEDIA_WANT: 'pc.media.want', // phone->computer {on}: send pc.media while on
-      PC_MEDIA: 'pc.media', // computer->phone {title, artist, album, app, playing, art?: data: URL ('' none; left out: unchanged)} or {none: true}
+      PC_MEDIA: 'pc.media', // computer->phone {title, artist, album, app, playing, position?, duration? (seconds), rate? (playback multiplier), art?: data: URL ('' none; left out: unchanged)} or {none: true}
       PC_MEDIA_CTL: 'pc.media.ctl', // phone->computer {a: 'play'|'pause'|'toggle'|'next'|'previous'}
       // The phone as the computer's remote (its Remote page: touchpad, keyboard, gamepad), phone->computer.
       // Relative like k.*, applied only while the computer lets the phone control it (Windows for now):
@@ -341,7 +360,8 @@
       PHONE_ACTIVE_APP: 'phone.activeApp', // phone->computer {pkg}: current foreground package
       // Wireless debugging (adb), which the Mac uses for the screen, touch, mouse and keyboard,
       // the clipboard in the background and apps in their own windows (scrcpy):
-      ADB_STATE: 'adb.state', // phone->Mac {devOptions, wifi (wireless debugging on), canEnable (WRITE_SECURE_SETTINGS granted), address, full, port (its wireless debugging port from its own mDNS, 0 if not known yet), net (on a Wi-Fi network: wireless debugging can't be on without one)}
+      // embeddedPort: verified Wi-Fi ADB TLS port for this embedded control connection, 0 if unavailable.
+      ADB_STATE: 'adb.state', // phone->Mac {devOptions, wifi (wireless debugging on), canEnable (WRITE_SECURE_SETTINGS granted), address, full, port (its wireless debugging port from its own mDNS, 0 if not known yet), net (on a Wi-Fi network: wireless debugging can't be on without one), embeddedPort?}
       ADB_ENABLE: 'adb.enable', // Mac->phone {on}: switch wireless debugging (needs canEnable)
       ADB_PAIR: 'adb.pair', // phone->computer {code, port?}: the code from "Pair device with pairing code", typed on the phone (port: its pairing port, 0 if unknown)
       ADB_BRIDGE: 'adb.bridge', // computer->phone {state, message}: how the computer's wireless debugging link is doing (off|missing|waitingWifi|needsPair|connecting|ready|error), viewed, camera {on, facing, error, virtual} (its camera running there, for its Camera page), need? (bool: something here uses wireless debugging; false: the phone doesn't switch it on or ask for it; an older computer never says, and the phone does as before)
@@ -349,17 +369,17 @@
       // side hosts a network (Wi-Fi Direct group / Windows' legacy access point), the other joins
       // it, and the guest moves the session onto it (hello {resume}, below) without ending it.
       NET_CAPS: 'net.caps', // either {host, join, hotspot, band5?}: what this side can do (host = a network the other joins; band5 false = joins 2.4 GHz only)
+      NET_LAN: 'net.lan', // on authenticated Bluetooth: computer {addresses: IPv4[], port} (empty withdraws), Android {ask:true}; phone {} when its own Wi-Fi is back and a fallback-hosted link can go
       NET_NEED: 'net.need', // either {why: 'files'|'screen'}: please host a network (I can't)
       NET_JOIN: 'net.join', // host->joiner {ssid, pass} | {error}: it's up, join it
       NET_JOINED: 'net.joined', // joiner->host {ok, error?}
       NET_RELEASE: 'net.release', // either {why}: I don't need it any more; {all: true}: Back to Bluetooth, nobody does
-      NET_LAN: 'net.lan', // phone->computer {}: its own Wi-Fi network is back while it hosts a link for 'fallback' (General › Network fallback): the link can go
       NET_HOTSPOT: 'net.hotspot', // computer->phone {on}: ask the person to switch the phone's hotspot on (the screen through adb)
       // Calls, Messages and Media from a phone (shared/phonehub.js here, Hub.kt on the phone). Each is
       // off until switched on (its page here, or the phone's Overview); while one is off the phone
       // keeps nothing running for it: no listener, no observer, no query.
-      HUB_POLICY: 'hub.policy', // computer->phone {calls, messages, media, files, bt}: which are on here (at every session start: it also says the computer has them); bt = call audio here over Bluetooth
-      HUB_STATE: 'hub.state', // phone->computer {calls: {perm}, messages: {perm}, media: {perm}, files: {perm}, bt: {name, bonded, le, bonding, forget, allowed, radio}}: perm 'ok'|'partial'|'ask'|'blocked'|'none' (not in this build)
+      HUB_POLICY: 'hub.policy', // computer->phone {calls, messages, media, files, bt, mediaAlerts?}: which are on here (at every session start: it also says the computer has them); bt = call audio here over Bluetooth; mediaAlerts: true (left out otherwise) = tell this computer of new camera photos and videos (media.new), with media on
+      HUB_STATE: 'hub.state', // phone->computer {calls: {perm}, messages: {perm}, media: {perm, remove?, trash?, alerts?}, files: {perm}, bt: {name, bonded, le, bonding, forget, allowed, radio}}: perm 'ok'|'partial'|'ask'|'blocked'|'none' (not in this build)
       HUB_ASK: 'hub.ask', // computer->phone {what: 'calls'|'messages'|'media'|'files'|'bt'}: ask the person on the phone for that one's permissions
       HUB_SET: 'hub.set', // phone->computer {what, on}: switched on or off on the phone
       HUB_BT: 'hub.bt', // computer->phone {address, unpair?}: this computer's Bluetooth address (is the phone paired with it?); unpair: forget it (classic and LE). phone->computer {unpair: true}: Forget on the phone, the computer forgets it too. Pairing itself is the person's, in Bluetooth settings
@@ -379,7 +399,29 @@
       MEDIA_THUMB: 'media.thumb', // computer->phone {ids}: these next (the ones still waiting are dropped) | phone->computer {id, data}
       MEDIA_VIEW: 'media.view', // computer->phone {id} | phone->computer {id, data}: a big preview
       MEDIA_SAVE: 'media.save', // computer->phone {ids}: send these files here (they come as file.offer, drop 'send')
-      MEDIA_DELETE: 'media.delete', // computer->phone {ids}: remove them (phones that say media.remove) | phone->computer {ids: gone, failed, confirm: waiting for Delete tapped on the phone}
+      MEDIA_SAVE_AS: 'media.saveAs', // Mac->Android {id, batch}: one original photo (file.offer, drop 'photo-save-as', same batch)
+      MEDIA_DELETE: 'media.delete', // computer->phone {ids, action?: 'trash'}: remove or move to Trash (phones that say media.remove / media.trash) | phone->computer {ids: gone, failed, confirm: waiting for confirmation tapped on the phone, action?: 'trash'}
+      // New camera photos and videos, for a notification on the computer. Only from a phone that says
+      // media.alerts in hub.state, only while hub.policy has media and mediaAlerts, and with media's
+      // perm 'ok' (all photos allowed): otherwise the phone watches nothing and sends nothing. What was there before the
+      // policy came is never told (no catching up after a reconnect). Screenshots, and what was saved,
+      // received or copied in, don't count. It says how many, never which: no id, name, path, place,
+      // time or picture; the computer loads nothing because of it.
+      MEDIA_NEW: 'media.new', // phone->computer {photos, videos}: how many since the last one
+      // Camera photo backup (shared/photobackup.js, PhotoBackup.kt). pb:1 on Android hello and Mac
+      // welcome; a missing pb means this build can't. Not file.offer and not fx: one image on the
+      // session socket, and every message echoes the request, the batch and the item revision.
+      BACKUP_STATE: 'backup.state', // phone {on, since, rev, perm, loc, api} | Mac {on, since, mrev}
+      BACKUP_SYNC: 'backup.sync', // Mac->phone {req, rev, mrev}: list new camera photos
+      BACKUP_INV: 'backup.inv', // phone->Mac {req, sync, rev, mrev, scan, page, more, remain, items}
+      BACKUP_TAKE: 'backup.take', // Mac->phone {req, inv, scan, batch, item, gen, size, rev, mrev}
+      BACKUP_ACCEPT: 'backup.accept', // phone echoes the take, then the bytes
+      BACKUP_HAVE: 'backup.have', // Mac already archived this revision: no bytes
+      BACKUP_CHUNK: 'backup.chunk', // phone {seq, data} plus the take's echo
+      BACKUP_END: 'backup.end', // phone {sha256, size} plus the take's echo
+      BACKUP_DONE: 'backup.done', // Mac, after the file is in the folder
+      BACKUP_REFUSE: 'backup.refuse', // {req, why} plus the echo when the item is known
+      BACKUP_STOP: 'backup.stop', // the transfer is dead; a retry uses a new request
       // Files: the phone's storage, through TwinDesk on it with All files access (no ADB). Paths are
       // relative to the phone's shared storage ('' its top, 'DCIM/Camera'), never '..'.
       FS_LIST: 'fs.list', // computer->phone {path, hidden?} | phone->computer {path, items: [{name, dir, size, at, n? (a folder's items)}], free, total, error?}

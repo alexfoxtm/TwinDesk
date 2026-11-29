@@ -350,8 +350,10 @@ class FileSend extends EventEmitter {
     try {
       const stream = fs.createReadStream(f.path, { highWaterMark: P.FILE_CHUNK_BYTES });
       for await (const chunk of stream) {
+        while (this.outgoing.has(id) && ws && ws.readyState === ws.OPEN && ws.bufferedAmount > HIGH_WATER) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
         if (!this.outgoing.has(id) || !ws || ws.readyState !== ws.OPEN) return stream.destroy();
-        while (ws.bufferedAmount > HIGH_WATER) await new Promise((r) => setTimeout(r, 10));
         hash.update(chunk);
         this.server.sendToClient({ t: P.T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64') });
         awake.touch(); // stay awake while the bytes go (shared/awake.js)

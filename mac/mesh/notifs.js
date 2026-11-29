@@ -12,11 +12,18 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { NotifGuard, isOwn } = require('../../shared/notif-guard.js');
 const { IconsOut, IconsIn } = require('../../shared/notificon.js');
-const { withMeshPhoneActions, hidden, present } = require('../../shared/notifacts.js');
-const { otpOf } = require('../../shared/otp.js');
+const { actionsOf, noticeScope, withMeshPhoneActions, hidden, present } = require('../../shared/notifacts.js');
+const { modeOf } = require('../../shared/notifrules.js');
+const { otpOf, quietCopy } = require('../../shared/otp.js');
+const { OtpOfferTracker } = require('../../shared/otp-offer.js');
 
 const T = P.T;
+const RELAYABLE_OS = new Set([P.OS.MAC, P.OS.WIN, P.OS.LINUX]);
 const str = (v, n = 500) => (typeof v === 'string' ? v.slice(0, n) : '');
+
+function formatFallback(key, vars) {
+  return vars ? String(key).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : String(key);
+}
 
 // The Pool's view of the mesh for notifications. Items from a device are always shown here; items
 // go only to devices whose notif.policy accepted (mesh entry .notifPool === true), checked in send().
@@ -62,12 +69,26 @@ class Notifs extends EventEmitter {
     this.sent = 0;
     this.shown = 0;
     this.live = new Set(); // shown toasts, kept alive until closed
+    this.otpToasts = new Map(); // offer id -> synthetic native Notification
+    this.otp = new OtpOfferTracker({
+      copy: (code) => this.copyOtp(code),
+      fill: (code, token) => this._fillOtp(code, token),
+      captureTarget: () => this._captureOtpTarget(),
+      cancelTarget: (token) => this.helper?.send?.('otpCancel', { token }),
+      presentOffer: (offer) => this._presentOtpOffer(offer),
+      dismissOffer: (offer) => this._dismissOtpOffer(offer),
+      onChange: () => this.emit('change'),
+    });
+    this.nativePermission = new (require('../notification-permission').NotificationPermission)();
+    this.nativePermission.on('change', () => this.emit('change'));
+    this.nativeFailure = false;
+    void this.nativePermission.refresh();
     this.guard = new NotifGuard(); // the same text from the same app within seconds goes once (a loop between devices)
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
 
     const bus = this.bus;
-    bus.on(T.NOTIF, (m, from) => this._show(m, from));
-    bus.on('notif.gone', (m, from) => { const h = (this.history || []).find((x) => x.id === m.id); if (h && h.from === from) this.gone(m.id); }); // gone from the phone (shared/notifacts.js)
+    bus.on(T.NOTIF, (m, from, _conn, ws) => this._show(m, from, ws));
+    bus.on('notif.gone', (m, from) => this._goneFrom(m.id, from));
     bus.on(T.NOTIF_POLICY, (m, from) => {
       const e = this.mesh.get(from);
       if (e) e.notifPool = m.accept === true;
@@ -75,15 +96,23 @@ class Notifs extends EventEmitter {
       this.emit('change');
     });
     bus.onPeer('welcome', (id) => {
+      this._expireActions(id);
+      this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false; // until its notif.policy says otherwise
       this._sendPolicy(id);
       this._watch();
     });
     bus.onPeer('closed', (id) => {
+      this._expireActions(id);
+      this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false;
       this._watch();
+    });
+    bus.onPeer('forgotten', (id) => {
+      this._expireActions(id);
+      this.otp.clearPhone(id);
     });
     this.helper.on('ready', () => this._watch());
     this.helper.on('event', (name, ev) => {
@@ -133,9 +162,169 @@ class Notifs extends EventEmitter {
   }
 
   applySettings() {
+    if (!this.cfg.receive) this.otp.clearSource('notif');
+    else this.otp.revalidate();
     this.sendPolicy();
     this._watch();
     this.emit('change');
+  }
+
+  _tr(key, vars) {
+    try {
+      const I18n = require('../../shared/i18n.js');
+      const s = this.getSettings() || {};
+      let sys = 'en';
+      try { sys = require('electron').app.getLocale(); } catch {}
+      const lang = I18n.resolveLanguage((s.ui && s.ui.language) || '', sys);
+      return I18n.create(lang).t(key, vars);
+    } catch {
+      return formatFallback(key, vars);
+    }
+  }
+
+  _peerOs(id) {
+    if (typeof id !== 'string' || !id) return '';
+    const direct = this.mesh.get(id);
+    if (direct && typeof direct.os === 'string' && direct.os) return direct.os;
+    if (typeof this.mesh.known === 'function') {
+      const known = this.mesh.known().find((k) => k && k.id === id);
+      if (known && typeof known.os === 'string' && known.os) return known.os;
+    }
+    return '';
+  }
+
+  // Only ordinary computer-origin notifications (Mac/Windows/Linux) may be pooled across peers.
+  // Android-origin (sensitive or unknown content approved for this Mac only), phone-origin, and
+  // unknown-origin notifications stay local to this Mac.
+  _canRelay(m, from) {
+    if (!m || typeof m !== 'object') return false;
+    const senderOs = this._peerOs(from);
+    if (!RELAYABLE_OS.has(senderOs)) return false;
+    const originId = m.o === undefined ? from : (typeof m.o === 'string' ? m.o : '');
+    const originOs = this._peerOs(originId);
+    return RELAYABLE_OS.has(originOs);
+  }
+
+  copyOtp(code) {
+    return quietCopy(code, {
+      readChangeCount: this.helper && this.helper.running && typeof this.helper.request === 'function'
+        ? () => this.helper.request('clipboardInfo', {}, 500).then((r) => (r && typeof r.changeCount === 'number' ? r.changeCount : null), () => null)
+        : null,
+    });
+  }
+
+  armOtpTarget(id) {
+    return this.otp.armTarget(id);
+  }
+
+  useOtp(id) {
+    return this.otp.use(id);
+  }
+
+  clearOtpSource(source, phoneId) {
+    this.otp.clearSource(source, phoneId);
+  }
+
+  clearOtp(phoneId) {
+    if (phoneId) this.otp.clearPhone(phoneId);
+    else this.otp.clearAll();
+  }
+
+  _captureOtpTarget() {
+    if (!this.helper || !this.helper.running || typeof this.helper.request !== 'function') {
+      return Promise.resolve({ valid: false, reason: 'helper-unavailable' });
+    }
+    return this.helper.request('otpTarget', {}, 500).catch(() => ({ valid: false, reason: 'helper-unavailable' }));
+  }
+
+  _fillOtp(code, token) {
+    if (!this.helper || !this.helper.running || typeof this.helper.request !== 'function') {
+      return Promise.resolve({ filled: false, reason: 'helper-unavailable' });
+    }
+    return this.helper.request('otpFill', { code, token }, 1000).catch(() => {
+      this.helper?.send?.('otpCancel', { token });
+      return { filled: false, reason: 'helper-unavailable' };
+    });
+  }
+
+  _presentOtpOffer(offer) {
+    if (modeOf(this.cfg, {}) !== 'show') return false;
+    const origin = this._nameOf(offer.phoneId, '', offer.phoneId);
+    const item = {
+      id: `otp:${offer.id}`, app: '', appName: '',
+      title: offer.label || this._tr('Verification code'),
+      subtitle: '', body: '', at: offer.at, from: offer.phoneId, reply: false, actions: [],
+    };
+    const how = present(this, item, {}, { from: origin, code: offer.code, otpId: offer.id, autoCopy: false });
+    if (how === 'popup') return true;
+    if (how !== 'native' || !this.Notification || !this.Notification.isSupported()) return false;
+    const n = new this.Notification({
+      title: item.title,
+      subtitle: origin,
+      body: '',
+      actions: [this._tr('Use code'), this._tr('Copy {code}', { code: offer.code })].map((text) => ({ type: 'button', text })),
+    });
+    n.tdOrigin = offer.phoneId;
+    n.tdId = item.id;
+    n.on('action', (_e, i) => {
+      if (i === 0) return void this.useOtp(offer.id);
+      if (i === 1) return void this.otp.copyOffer(offer.id);
+    });
+    const drop = () => {
+      if (this.otpToasts.get(offer.id) === n) this.otpToasts.delete(offer.id);
+      this.live.delete(n);
+    };
+    n.on('close', drop);
+    this.otpToasts.set(offer.id, n);
+    this.live.add(n);
+    const t = setTimeout(drop, 60000);
+    if (t && t.unref) t.unref();
+    n.show();
+    return true;
+  }
+
+  _dismissOtpOffer(offer) {
+    const id = `otp:${offer.id}`;
+    this._closeMatchingPopup(id, offer.phoneId);
+    const n = this.otpToasts.get(offer.id);
+    if (n) {
+      this.otpToasts.delete(offer.id);
+      try { n.close(); } catch {}
+      this.live.delete(n);
+    }
+  }
+
+  onSmsNew(ev, hub) {
+    if (!ev || !ev.phoneId || !ev.msg || ev.msg.out || !hub) return null;
+    const isAuthorized = () => !!this.getSettings().hub?.messages &&
+      ['ok', 'partial'].includes(hub.state?.messages?.perm) &&
+      hub.samePhone({ deviceId: ev.phoneId, session: ev.session });
+    if (!isAuthorized()) return null;
+    return this.otp.ingest({
+      source: 'sms',
+      phoneId: ev.phoneId,
+      session: `sms:${ev.session}`,
+      text: ev.msg.body,
+      at: ev.msg.at,
+      label: (ev.summary && ev.summary.name) || ev.msg.from || '',
+      autoCopy: !!this.cfg.otpCopy,
+      isAuthorized,
+    });
+  }
+
+  onGoogleMessage(ev, gm) {
+    if (!ev || !ev.owner || !ev.item || ev.item.me === true || !gm) return null;
+    if (!this.getSettings().hub?.messages || !gm.active || gm.state !== 'connected' || gm.owner !== ev.owner || gm.session !== ev.session) return null;
+    return this.otp.ingest({
+      source: 'gmessages',
+      phoneId: ev.owner,
+      session: `gm:${ev.session}`,
+      text: ev.item.text,
+      at: ev.item.at,
+      label: (ev.row && ev.row.name) || '',
+      autoCopy: !!this.cfg.otpCopy,
+      isAuthorized: () => !!this.getSettings().hub?.messages && gm.active && gm.state === 'connected' && gm.owner === ev.owner && gm.session === ev.session,
+    });
   }
 
   setMuted(app, muted) {
@@ -173,6 +362,60 @@ class Notifs extends EventEmitter {
     this.emit('change');
   }
 
+  _expireActions(id) {
+    for (const item of this.history || []) {
+      if (item.from !== id) continue;
+      item.actionPeer = null;
+      item.actions = [];
+      item.reply = false;
+    }
+    this.emit('change');
+  }
+
+  // History can outlive a connection. Actions belong only to the exact origin session that
+  // supplied the current item; restored history and relayed notifications have no such binding.
+  _sendCurrent(item, message) {
+    if (!this.cfg.receive || !item || !(this.history || []).includes(item) || !item.actionPeer ||
+        this.mesh.get(item.from) !== item.actionPeer || !this.bus.connectedIds().includes(item.from)) return false;
+    return this.bus.send(item.from, message) !== false;
+  }
+
+  _goneFrom(id, from) {
+    const before = (this.history || []).length;
+    this.history = (this.history || []).filter((item) => item.id !== id || item.from !== from);
+    for (const n of [...this.live]) {
+      if (n.tdId !== id || n.tdOrigin !== from) continue;
+      n.tdActionCurrent = false;
+      try { n.close(); } catch {}
+      this.live.delete(n);
+    }
+    // The popup is independent of history and of the system toast. A cleared list still closes
+    // a window whose origin is this session. A missing or different origin stays up.
+    this._closeMatchingPopup(id, from);
+    const offer = id ? this.otp.findByNotif(id, from) : null;
+    if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', from);
+    if (this.history.length !== before) this.changed();
+  }
+
+  // The device id stored on the one popup for this id, or ''. Absent, empty, or ambiguous origins
+  // fail closed. History is not consulted.
+  _explicitPopupOrigin(id) {
+    const pop = this.pop;
+    if (!pop || !id || !Array.isArray(pop.wins)) return '';
+    const wins = pop.wins.filter((w) => w && w.id === id);
+    if (wins.length !== 1 || !wins[0].item) return '';
+    const origin = wins[0].item.from;
+    return typeof origin === 'string' && origin !== '' ? origin : '';
+  }
+
+  _closeMatchingPopup(id, from) {
+    const pop = this.pop;
+    if (!pop || typeof pop.gone !== 'function') return false;
+    if (!from || this._explicitPopupOrigin(id) !== from) return false;
+    pop.gone(id);
+    return true;
+  }
+
   // TwinDesk Web's devices that show this Mac's notifications (shared/web/webhub.js notifSource).
   want(on) {
     if (!!on === !!this.webWant) return;
@@ -205,7 +448,6 @@ class Notifs extends EventEmitter {
     this.emit('change');
   }
 
-  // A notification from another device: relayed by the pool, shown here once when fresh.
   // The apps seen from each device (newest last, a few dozen each), kept for this run.
   _seen(origin, m) {
     const app = str(m.app, 200);
@@ -231,60 +473,113 @@ class Notifs extends EventEmitter {
     return out;
   }
 
-  _show(m, from) {
+  // Hidden items are recorded for Who shares what, then dropped before the pool can relay them.
+  // Only an allowed computer-origin notification is relayed; Android and unknown stay on this Mac.
+  _show(m, from, ws) {
     if (!this._takes(from)) return;
-    const r = this.pool.receive(from, m);
+    this._seen(m.o || from, m);
+    if (hidden(this, m, m.o || from)) return;
+    const relay = this._canRelay(m, from);
+    const r = this.pool.receive(from, m, { relay });
     if (r.fresh && r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose notifications we don't take
     if (!r.fresh || !this.Notification || !this.Notification.isSupported()) return;
-    if (this.guard.repeat('in', m.app, m.title, m.body)) return; // a repeat of what was just shown
-    this._seen(r.msg.o || from, m); // the apps each device sends, for Who shares what › Notifications
-    if (hidden(this, m, r.msg.o || from)) return; // an app set to Hide (Notifications, or from that device): not kept either
+    const id = str(m.id, 200);
+    let updated = false;
+    for (const old of this.live) {
+      if (id && old.tdOrigin === from && old.tdId === id) {
+        old.tdActionCurrent = false;
+        updated = true;
+        try { old.close(); } catch {}
+        this.live.delete(old);
+      }
+    }
+    if (this.guard.repeat('in', m.app, m.title, m.body, noticeScope(m, r.msg.o)) && !updated) return; // a repeat of what was just shown
     const origin = this._nameOf(r.msg.o, m.on, from);
     const appName = str(m.appName, 100);
     // The recent ones, for Overview and Messages' chat apps; buttons and Reply go back to the device.
-    const item = this.remember(m, { from, origin: r.msg.o || from, on: origin, direct: !r.msg.o || r.msg.o === from });
+    const peer = this.mesh.get(from);
+    const directOrigin = !!peer && (!r.msg.o || r.msg.o === from);
+    const direct = directOrigin && peer.os === P.OS.ANDROID;
+    const directPhone = directOrigin && P.isPhoneOs(peer.os);
+    const socket = ws && ws === this.replySocket(from) ? ws : null;
+    const item = this.remember(m, { from, origin: r.msg.o || from, on: origin, direct, copy: directOrigin, socket });
+    Object.defineProperty(item, 'actionPeer', { value: direct ? peer : null, writable: true });
     const title = item.title;
     const body = str(m.body);
+    const code = otpOf([title, str(m.subtitle, 200), body].join(' '));
+    let otpOffer = null;
+    if (code && directPhone && this.bus.connectedIds().includes(from)) {
+      const res = this.otp.ingest({
+        source: 'notif',
+        phoneId: from,
+        session: socket || peer,
+        code,
+        at: item.at,
+        label: appName || title,
+        notifId: item.id,
+        autoCopy: !!this.cfg.otpCopy,
+        isAuthorized: () => !!this.cfg.receive && !hidden(this, m) && this.mesh.get(from) === peer && this.bus.connectedIds().includes(from) && (!socket || this.replySocket(from) === socket),
+      });
+      otpOffer = res?.offer || null;
+    }
+    // Actions have no relay protocol: only the authenticated origin can run its buttons.
+    const actions = id && direct ? actionsOf(m) : [];
+    item.actions = actions;
+    if (!id) item.reply = false;
     // TwinDesk's window (Reply, buttons, picture, progress), the system's, or none (quiet).
-    const how = present(this, item, m, { from: origin, code: require('../../shared/otp.js').otpOf([title, body].join(' ')), icon: m.icon || (this.historyIcons && this.historyIcons.get(item.app)) });
+    const how = present(this, item, m, { from: origin, code, icon: m.icon || (this.historyIcons && this.historyIcons.get(item.app)), otpId: otpOffer ? otpOffer.id : '', autoCopy: !directPhone });
     if (how !== 'native') {
       if (how === 'popup') this.shown++;
       return void this.changed();
     }
     this.echoes.push({ title, body: body.slice(0, 80), until: Date.now() + 30000 });
-    // A one-time code: a Copy button on the notification; then the phone's own buttons (Mark as read…).
-    const code = otpOf([title, body].join(' '));
+    const otpActions = [
+      ...(otpOffer ? [this._tr('Use code')] : []),
+      ...(code ? [this._tr('Copy {code}', { code })] : []),
+    ];
+    // A one-time code: Use/Copy buttons on the notification; then the phone's own buttons (Mark as read…).
     const n = new this.Notification({
       title,
       icon: this.iconsIn.for(m),
       subtitle: [appName, origin].filter(Boolean).join(' · '),
       body: [str(m.subtitle, 200), body].filter(Boolean).join('\n'),
-      actions: [...(code ? ['Copy ' + code] : []), ...item.actions].map((text) => ({ type: 'button', text })),
+      actions: [...otpActions, ...actions].map((text) => ({ type: 'button', text })),
     });
-    n.tdId = item.id;
-    if (n.on) n.on('action', (_e, i) => {
-      if (code && i === 0) return require('electron').clipboard.writeText(code);
-      this.act(item.id, i - (code ? 1 : 0));
+    n.tdOrigin = from;
+    n.tdId = id;
+    n.tdActionCurrent = true;
+    n.on('action', (_e, i) => {
+      if (!this.cfg.receive || !n.tdActionCurrent) return;
+      if (otpOffer && i === 0) return void this.useOtp(otpOffer.id);
+      const copyIndex = otpOffer ? 1 : 0;
+      if (code && i === copyIndex) return void this.copyOtp(code);
+      const action = i - otpActions.length;
+      if (!id || !Number.isInteger(action) || !actions[action]) return;
+      this._sendCurrent(item, { t: 'notif.act', id, i: action });
     });
     this.live.add(n);
-    const drop = () => this.live.delete(n);
+    const drop = () => { n.tdActionCurrent = false; this.live.delete(n); };
     n.on('close', drop);
+    n.on('show', () => { this.nativeFailure = false; this.shown++; this.emit('change'); });
+    n.on('failed', () => { this.nativeFailure = true; void this.nativePermission.refresh(); this.emit('change'); });
     n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: r.msg.o }));
     const timer = setTimeout(drop, 60000);
     if (timer && timer.unref) timer.unref();
     n.show();
-    this.shown++;
     this.emit('change');
   }
 
   get view() {
     return {
       access: this.access,
+      nativeAccess: this.nativePermission.view,
+      nativeFailure: this.nativeFailure,
       peerAccepts: this.peerAccepts,
       sent: this.sent,
       shown: this.shown,
       apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
       appsFrom: this.appsFrom(), // per device: its apps and which are hidden here (Who shares what › Notifications)
+      otp: this.otp.view,
       ...this.historyView(),
     };
   }
@@ -293,5 +588,22 @@ class Notifs extends EventEmitter {
 }
 
 withMeshPhoneActions(Notifs);
+Notifs.prototype.sendReply = function (item, message) {
+  return this._sendCurrent(item, message);
+};
+Notifs.prototype.send = function (message) {
+  const items = (this.history || []).filter((item) => item.id === message.id);
+  return items.length === 1 && this._sendCurrent(items[0], message);
+};
+Notifs.prototype.dismiss = function (id) {
+  const items = (this.history || []).filter((item) => item.id === id);
+  // History can already be cleared while TwinDesk's window is still up. Close that window only
+  // from its own origin, and do not invent a device to notify.
+  if (!items.length) return this._closeMatchingPopup(id, this._explicitPopupOrigin(id));
+  // A stale or ambiguous item can still be dismissed locally; never send to the wrong peer.
+  if (items.length === 1) this._sendCurrent(items[0], { t: 'notif.dismiss', id });
+  this._goneFrom(id, items[0].from);
+  return true;
+};
 
 module.exports = { Notifs };

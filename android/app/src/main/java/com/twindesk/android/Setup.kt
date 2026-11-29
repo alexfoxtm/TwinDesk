@@ -7,13 +7,13 @@ package com.twindesk.android
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +31,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.State
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,6 +45,34 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal data class SetupPermissionInputs(
+    val resumes: Int,
+    val results: Int,
+    val listenerConnected: Boolean,
+    val accessibilityConnected: Boolean,
+    val debuggingChanges: Int,
+    val language: String,
+    val focusGains: Int,
+    val tick: Int,
+    val revision: Int?,
+)
+
+internal fun setupPermissionInputs(
+    resumes: Int,
+    results: Int,
+    listenerConnected: Boolean,
+    accessibilityConnected: Boolean,
+    debuggingChanges: Int,
+    language: String,
+    focusGains: Int,
+    tick: Int,
+    version: State<Int>,
+    visible: Boolean,
+) = SetupPermissionInputs(
+    resumes, results, listenerConnected, accessibilityConnected, debuggingChanges, language,
+    focusGains, tick, if (visible) version.value else null,
+)
+
 object SetupCheck {
     class Item(val id: String, val title: String, val hint: String, val icon: ImageVector, val colors: List<Color>, val required: Boolean, val done: Boolean)
 
@@ -48,11 +80,13 @@ object SetupCheck {
         val pm = ctx.getSystemService(PowerManager::class.java)
         val c = { a: Long, b: Long -> listOf(Color(a), Color(b)) }
         val list = mutableListOf<Item>()
-        if (Build.VERSION.SDK_INT >= 33) list += Item(
+        list += Item(
             "notify", tr("Notifications"), tr("Incoming files, clipboard and notifications from your computer"),
             Ico.bell, c(0xFFFF6961, 0xFFFF3B30), true,
-            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+            RuntimeGrant.notificationsEnabled(ctx),
         )
+        list += Item("microphone", tr("Microphone"), tr("Record voice notes and share this device’s sound"),
+            Ico.mic, c(0xFF5AC8FA, 0xFF0A84FF), false, RuntimeGrant.granted(ctx, Manifest.permission.RECORD_AUDIO))
         if (core.notifs.supported) list += Item("listener", tr("Notification access"), tr("Show this device’s notifications on your computer"), Ico.bell, c(0xFFFFB340, 0xFFFF9500), true, core.notifs.hasAccess)
         list += Item("battery", tr("Run in the background"), tr("Lets your computer connect to this device at any time"), Ico.general, c(0xFFAEAEB2, 0xFF636366), true, pm.isIgnoringBatteryOptimizations(ctx.packageName))
         list += Item("overlay", tr("Show the pointer"), tr("Shows your computer’s pointer over other apps"), Ico.cursor, c(0xFFFFB340, 0xFFFF9500), true, core.pointer.allowed)
@@ -64,8 +98,8 @@ object SetupCheck {
     // What is missing now, as a key: the screen shows unless that exact set was skipped.
     fun missingKey(items: List<Item>) = items.filter { it.required && !it.done }.joinToString(",") { it.id }
 
-    fun shouldShow(ctx: Context, core: Core): Boolean {
-        val key = missingKey(items(ctx, core))
+    fun shouldShow(core: Core, items: List<Item>): Boolean {
+        val key = missingKey(items)
         return key.isNotEmpty() && key != core.store.prefsString("setup.skipped", "")
     }
 
@@ -74,10 +108,9 @@ object SetupCheck {
         core.changed()
     }
 
-    fun open(ctx: Context, core: Core, id: String, askNotify: () -> Unit) {
+    fun open(ctx: Context, core: Core, id: String) {
         val pkg = Uri.parse("package:${ctx.packageName}")
         when (id) {
-            "notify" -> askNotify()
             "listener" -> ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             "battery" -> @Suppress("BatteryLife") ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
             "overlay" -> ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg))
@@ -88,10 +121,26 @@ object SetupCheck {
 }
 
 @Composable
-fun SetupScreen(core: Core, ctx: Context, v: Int, done: () -> Unit) {
-    @Suppress("UNUSED_EXPRESSION") v
-    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { core.changed() }
-    val items = SetupCheck.items(ctx, core)
+internal fun setupDebuggingChanges(ctx: Context): Int {
+    val revision = remember(ctx) { mutableStateOf(0) }
+    DisposableEffect(ctx) {
+        val resolver = ctx.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { revision.value++ }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ADB_ENABLED), false, observer)
+        resolver.registerContentObserver(Settings.Global.getUriFor("adb_wifi_enabled"), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return revision.value
+}
+
+@Composable
+fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissionResult: () -> Unit, done: () -> Unit) {
+    val notify = runtimeGrantAction(core, ctx,
+        if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList(),
+        notifications = true, onResult = permissionResult)
+    val mic = runtimeGrantAction(core, ctx, listOf(Manifest.permission.RECORD_AUDIO), onResult = permissionResult)
     val ready = items.none { it.required && !it.done }
     Box(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -116,16 +165,27 @@ fun SetupScreen(core: Core, ctx: Context, v: Int, done: () -> Unit) {
                             }
                             if (it.done) Pill(tr("Allowed"), "good")
                             else Button(
-                                onClick = { SetupCheck.open(ctx, core, it.id) { askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) } },
+                                onClick = {
+                                    when (it.id) {
+                                        "notify" -> notify.second()
+                                        "microphone" -> mic.second()
+                                        else -> SetupCheck.open(ctx, core, it.id)
+                                    }
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp),
-                            ) { Text(if (it.id == "adb") tr("Turn on") else tr("Allow")) }
+                            ) { Text(when (it.id) {
+                                "adb" -> tr("Turn on")
+                                "notify" -> notify.first
+                                "microphone" -> mic.first
+                                else -> tr("Allow")
+                            }) }
                         }
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
             Button(
-                onClick = { if (ready) done() else SetupCheck.skip(ctx, core) },
+                onClick = { if (ready) done() else { SetupCheck.skip(ctx, core); permissionResult() } },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
             ) { Text(if (ready) tr("Continue") else tr("Skip for now"), modifier = Modifier.padding(vertical = 4.dp)) }

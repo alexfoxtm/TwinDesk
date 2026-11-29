@@ -622,4 +622,5 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Use this {device} as a trackpad, keyboard, air mouse, presentation remote or gamepad for {name}.": "Bu {device} cihazını {name} için dokunmatik yüzey, klavye, hava faresi, sunum kumandası veya oyun kumandası olarak kullanın.",
   "Laser": "Lazer",
   "Hold to point the laser": "Lazerle göstermek için basılı tutun",
+  "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "{name} üzerinde ekran yakalama kullanılamıyor. Mac’in kilidini ve Ekran Kaydı ayarlarını kontrol edin. Yeniden deneniyor…",
 } };

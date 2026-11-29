@@ -40,6 +40,23 @@ old behaviour.
 | `resume: key` | welcome, then hello | The session may move to another path (Bluetooth to Wi-Fi, the cable) without ending | a new session |
 | `tail: [addresses]` | welcome | This computer's Tailscale addresses, for reaching it away from home (#161) | local discovery only |
 | `takeover: true` | hello | Take the session from the device that holds it | refused while busy |
+| `pb: 1` | Android hello, Mac welcome | This build can back up new camera photos from a paired Android phone into a folder on that Mac | no photo backup |
+
+`pb: 1` is negotiated between Android and the direct Mac app. A missing flag leaves backup off.
+The Android phone must be running Android 11 or later. Both sides must turn backup on for that
+pair. Backup starts at the first full second after the later opt-in, since Android reports the
+time a photo was added in whole seconds. Android also requires access to all photos and photo locations, because the copy retains
+the original metadata. Bluetooth, a replaced socket, or withdrawn permission stops work.
+Backup does not use the regular Send allowance or outbox.
+
+The Mac requests an inventory with `backup.sync`, then asks for a single matching item with
+`backup.take`. `backup.accept`, `backup.chunk`, and `backup.end` echo the request, item revision,
+and batch. Chunks carry at most 32 KiB of file bytes. The Mac returns `backup.done` after it
+verifies the size and SHA-256, saves the file without replacing another file, and records the
+receipt. `backup.have` reports a revision already archived. A transfer failure returns
+`backup.refuse`; cancellation uses `backup.stop`. Neither receipt reveals the Mac folder.
+An incomplete file is discarded on restart; a verified file that was already saved is kept.
+See `shared/test/photobackup.js` for the local storage and connection tests.
 
 ## Clipboard policy
 

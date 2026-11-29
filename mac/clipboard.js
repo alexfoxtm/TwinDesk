@@ -12,6 +12,7 @@ const P = require('../shared/protocol.js');
 const { ClipImages, trimPictures, itemView } = require('../shared/clipimage.js');
 const { ClipQueue } = require('../shared/clipqueue.js');
 const { keysLabel } = require('../shared/cursorlock.js');
+const Quiet = require('../shared/quiet.js');
 
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
 const readText = async () => String((await clipboard.readText()) || '');
@@ -48,7 +49,11 @@ class Clipboard extends EventEmitter {
       connected: () => !!this.server.current,
       ble: () => !!(this.server.current && this.server.current.transport === 'ble'),
       peerName: () => (this.server.current && this.server.current.name) || 'the other device',
-      onReceiveStart: () => { ++this.receiving; ++this.receiveSequence; },
+      onReceiveStart: () => {
+        require('../shared/otp.js').invalidateQuietCopy();
+        ++this.receiving;
+        ++this.receiveSequence;
+      },
       onReceiveEnd: (written) => {
         if (written) ++this.readSequence;
         this._endReceive();
@@ -75,6 +80,9 @@ class Clipboard extends EventEmitter {
       this.images.reset();
       this._watch();
     });
+    // Resume replaces the socket (idle BLE -> a fresh Wi-Fi socket) and emits transport,
+    // not client. The new socket has not said idle, so the watch goes back to 0.25 s now.
+    server.on('transport', () => this._watch());
     server.on(`t:${P.T.CLIP}`, (msg) => this._onClip(msg));
     server.on(`t:${P.T.CLIP_QUEUE}`, (msg, ctx, ws) => this._onQueue(msg, ctx, ws));
     server.on(`t:${P.T.CLIP_IMAGE}`, (msg) => this.images.header(msg));
@@ -96,6 +104,7 @@ class Clipboard extends EventEmitter {
       if (this.cfg.mode === 'instant' && !ev.initial) this.sendIfChanged('instant');
     });
     helper.on('ready', () => setTimeout(() => this.applySettings(), 100));
+    watchPeerIdle(this); // idle {on} is consumed before this hears messages (quiet.js)
   }
 
   get cfg() {
@@ -113,14 +122,24 @@ class Clipboard extends EventEmitter {
     this.emit('change');
   }
 
-  // The helper watches the clipboard (4 checks a second) only while a session could take a copy:
+  // The phone said idle. No socket, or an older phone that never says it, stays at 0.25 s.
+  _peerIdle() {
+    const ws = this.server.current && this.server.current.ws;
+    return !!(ws && ws.quietPeer === true);
+  }
+
+  // The helper watches the clipboard only while a session could take a copy:
   // with nobody connected nothing would be sent (sendIfChanged), so nothing wakes the Mac for it.
+  // 0.25 s while that session is in use (a copy still lands as fast as before). 1 s while the
+  // phone is idle. The queue, with no socket to be idle on, stays at 0.25 s.
   _watch(force = false) {
     const c = this.cfg;
     const on = !!(c.enabled && c.send && (this.server.current || (c.queue !== false && this.queueOwner))); // away: for the queue (shared/clipqueue.js)
-    if (!force && on === this.watching) return;
+    const every = on && this._peerIdle() ? 1 : 0.25;
+    if (!force && on === this.watching && every === this.watchEvery) return;
     this.watching = on;
-    this.helper.send('clipboardWatch', { on });
+    this.watchEvery = every;
+    this.helper.send('clipboardWatch', { on, every });
   }
 
   sendPolicy() {
@@ -156,7 +175,10 @@ class Clipboard extends EventEmitter {
       // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
       const write = this.remote || (await readText()) !== msg.text;
       if (sequence !== this.receiveSequence) return; // a newer clip or picture came in meanwhile
-      if (write) await clipboard.writeText(msg.text);
+      if (write) {
+        require('../shared/otp.js').invalidateQuietCopy();
+        await clipboard.writeText(msg.text);
+      }
       // A newer clip may have been applied while this one was written.
       if (sequence < this.lastAppliedText) return;
       this.lastAppliedText = sequence;
@@ -209,7 +231,9 @@ class Clipboard extends EventEmitter {
     const c = this.cfg;
     const text = await readText();
     if (!valid()) return;
-    if (require('../shared/otp.js').isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
+    const otp = require('../shared/otp.js');
+    if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
+    if (text) otp.noteClipboardText(text);
     // Files copied in Finder: the clipboard also holds their names and icon, which aren't the copy.
     // Files go with the Files tab's shortcuts (fclip.js).
     const src = await this.helper.request('fileSource').catch(() => ({}));
@@ -236,6 +260,7 @@ class Clipboard extends EventEmitter {
       return this._skip(`skipped ${Math.round(Buffer.byteLength(text, 'utf8') / 1024)} KB (over ${c.maxKB} KB)`);
     }
     this.lastSent = text;
+    this.lastReceived = null;
     this.images.text();
     this.server.sendToClient({ t: P.T.CLIP, text });
     this._remember('out', text);
@@ -272,6 +297,7 @@ class Clipboard extends EventEmitter {
     const h = this.history[index];
     if (!h) return;
     if (h.image) return this.images.copy(h, h.dir).catch((e) => console.error('[clip] picture not copied:', e.message));
+    require('../shared/otp.js').invalidateQuietCopy();
     clipboard.writeText(h.text);
     this.lastSent = h.dir === 'out' ? null : this.lastSent;
   }
@@ -309,8 +335,10 @@ class Clipboard extends EventEmitter {
     const epoch = this.queueEpoch;
     const text = await readText().catch(() => '');
     this.checkQueuePair();
+    const otp = require('../shared/otp.js');
     if (epoch !== this.queueEpoch || !this._queueEnabled() || this.server.current || this.remote ||
-        (this.concealed && this.cfg.skipConcealed) || !text || require('../shared/otp.js').isQuiet(text)) return;
+        (this.concealed && this.cfg.skipConcealed) || !text || otp.isQuiet(text)) return;
+    otp.noteClipboardText(text);
     if (this.queue.add(text, this.cfg.maxKB)) this.emit('change');
   }
 
@@ -340,7 +368,10 @@ class Clipboard extends EventEmitter {
       try {
         const same = !this.remote && (await readText().catch(() => '')) === last;
         if (sequence !== this.receiveSequence || epoch !== this.queueEpoch || !allowed() || !this.cfg.queueLatest) return;
-        if (!same) await clipboard.writeText(last);
+        if (!same) {
+          require('../shared/otp.js').invalidateQuietCopy();
+          await clipboard.writeText(last);
+        }
         if (sequence < this.lastAppliedText) return;
         this.lastAppliedText = sequence;
         ++this.readSequence;
@@ -361,6 +392,32 @@ class Clipboard extends EventEmitter {
       history: this.history.map((h) => itemView(h, PREVIEW)),
     };
   }
+}
+
+// quiet.js consumes idle before the server emits it. One wrap for the process; each
+// clipboard adds a weak ref. A true return is an idle edge on that socket, so only the
+// clipboard whose current socket it is re-paces. A collected clipboard is dropped.
+function watchPeerIdle(clip) {
+  if (!Quiet.seen._paceClips) {
+    const orig = Quiet.seen;
+    const clips = [];
+    function seen(ws, msg) {
+      const idle = orig(ws, msg);
+      if (idle) {
+        let i = 0;
+        while (i < clips.length) {
+          const c = clips[i].deref();
+          if (!c) { clips.splice(i, 1); continue; }
+          if (c.server.current && c.server.current.ws === ws) c._watch();
+          i++;
+        }
+      }
+      return idle;
+    }
+    seen._paceClips = clips;
+    Quiet.seen = seen;
+  }
+  Quiet.seen._paceClips.push(new WeakRef(clip));
 }
 
 module.exports = { Clipboard };

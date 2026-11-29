@@ -7,7 +7,14 @@ set -e
 unset ELECTRON_RUN_AS_NODE
 cd "$(dirname "$0")"
 ROOT=..
+FORK_BUILD=$(sh scripts/fork-build.sh "$ROOT")
+VER="$(node -p "require('./package.json').version")"
 STAGE=dist/stage
+FORK_APP='dist/TwinDesk Fork.app'
+if [ -e "$FORK_APP" ]; then
+  echo "error: $FORK_APP already exists; move the previous build before building again" >&2
+  exit 1
+fi
 ARCH=${1:-$(uname -m)}
 case "$ARCH" in
   x86_64) ARCH=x64 ;;
@@ -16,8 +23,15 @@ case "$ARCH" in
   *) echo "Error: unsupported macOS architecture '$ARCH' (use x64 or arm64)." >&2; exit 2 ;;
 esac
 EV=$(node -p "require('./node_modules/electron/package.json').version")
+LOCAL_IDENTITY=""
+if [ -z "${MAC_IDENTITY:-}" ] && [ "${MAC_ADHOC:-0}" != 1 ]; then
+  LOCAL_IDENTITY=$(node scripts/local-signing-identity.js)
+fi
 
 ../mac-helper/build.sh "$ARCH"
+./gmessages/build.sh "$ARCH"
+"$ROOT"/network/build.sh mac "$ARCH" "$ROOT/mac-helper/.build/embedded-network"
+cp "$ROOT/mac-helper/.build/embedded-network/twindesk-network" "$ROOT/mac-helper/.build/release/"
 # iPhone app signing's helper (ios-signer/, shared/iossign.js). Optional: without cargo, or its target,
 # the app leaves that page's work out.
 TWINDESK_SIGNER_ANY_IPA=1 ../ios-signer/build.sh "$ARCH" || echo "note: no iOS signing helper in this build" >&2
@@ -27,28 +41,66 @@ TWINDESK_SIGNER_ANY_IPA=1 ../ios-signer/build.sh "$ARCH" || echo "note: no iOS s
 # TwinDesk for Android with notification access, which the Mac installs on a phone over wireless
 # debugging (phone-bridge.js): the newest full build from android/dist, if one was built.
 FULL_APK=$(ls "$ROOT"/android/dist/*-full.apk 2>/dev/null | sort | tail -1)
-if [ -n "$FULL_APK" ]; then cp "$FULL_APK" vendor/twindesk-android-full.apk; else echo "note: no android/dist/*-full.apk — the app won't offer the full Android build"; fi
+APK_DEST=vendor/twindesk-android-full.apk
+APK=${FULL_APK:-}
+if [ -z "$APK" ] && [ -f "$APK_DEST" ]; then APK=$APK_DEST; fi
+if [ -n "$APK" ]; then
+  BADGING=$(sh scripts/apk-badging.sh "$APK")
+  APK_ID=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
+  [ "$APK_ID" = 'io.github.alexfoxtm.twindesk.android' ] || { echo 'error: the bundled Android APK is not the fork package' >&2; exit 1; }
+  APK_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/^package: .* versionCode='\([0-9]*\)'.*/\1/p")
+  APK_VERSION=$(printf '%s\n' "$BADGING" | sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p")
+  if [ "$APK_CODE" != "$((100000 + FORK_BUILD))" ] || [ "$APK_VERSION" != "$VER" ]; then
+    echo "error: Android APK needs version $VER and versionCode $((100000 + FORK_BUILD)); rebuild the full APK for this fork build" >&2
+    exit 1
+  fi
+  [ "$APK" = "$APK_DEST" ] || cp "$APK" "$APK_DEST"
+else
+  echo "note: no Android full APK — the app won't offer the full Android build"
+fi
 
 # adb for wireless debugging (phone-bridge.js), fetched once into mac/vendor/adb (scripts/fetch-adb.sh).
 sh scripts/fetch-adb.sh
 
 rm -rf "$STAGE" && mkdir -p "$STAGE/mac" "$STAGE/shared" "$STAGE/mac-helper/.build/release" "$STAGE/node_modules"
-rsync -a --exclude node_modules --exclude dist --exclude dev --exclude test --exclude dmg --exclude build-app.sh --exclude build-dmg.sh --exclude scripts/signing-identity.sh --exclude entitlements.plist ./ "$STAGE/mac/"
+rsync -a --exclude node_modules --exclude dist --exclude dev --exclude test --exclude ios-developer --exclude dmg --exclude build-app.sh --exclude build-dmg.sh --exclude scripts/signing-identity.sh --exclude entitlements.plist ./ "$STAGE/mac/"
 cp "$ROOT"/shared/*.js "$ROOT"/shared/*.css "$ROOT"/shared/*.html "$STAGE/shared/"
+mkdir -p "$STAGE/ios"
+printf 'CURRENT_PROJECT_VERSION = %s\n' "$FORK_BUILD" > "$STAGE/ios/ForkBuild.xcconfig"
 cp -R "$ROOT/shared/lang" "$STAGE/shared/"
 # TwinDesk Web (shared/web/webwire.js): its server, the page (web/, without the Shortcuts sources) and
 # the phone app's screen viewer and remote, which the page shows as they are.
 mkdir -p "$STAGE/shared/web" "$STAGE/web" "$STAGE/android-web"
 cp "$ROOT"/shared/web/*.js "$ROOT"/shared/web/*.html "$STAGE/shared/web/"
+# Files with LocalSend-compatible apps (shared/localsend).
+mkdir -p "$STAGE/shared/localsend"
+cp "$ROOT"/shared/localsend/*.js "$STAGE/shared/localsend/"
 rsync -a --exclude shortcuts-src "$ROOT/web/" "$STAGE/web/"
 cp -R "$ROOT/android/app/src/main/assets/web/." "$STAGE/android-web/"
 cp "$ROOT"/mac-helper/.build/release/macshare-helper "$ROOT"/mac-helper/.build/release/macshare-helper-multi "$ROOT"/mac-helper/.build/release/macshare-dockstub "$ROOT"/mac-helper/.build/release/macshare-calls "$ROOT"/mac-helper/.build/release/macshare-iosusb "$ROOT"/mac-helper/.build/release/libtwindesk-nowplaying.dylib "$STAGE/mac-helper/.build/release/"
+[ ! -f "$ROOT/mac-helper/.build/release/notification-permission.node" ] || cp "$ROOT/mac-helper/.build/release/notification-permission.node" "$STAGE/mac-helper/.build/release/"
 if [ -f "$ROOT/ios-signer/bin/$ARCH/twindesk-ios-signer" ]; then
   mkdir -p "$STAGE/ios-signer/bin/$ARCH" && cp "$ROOT/ios-signer/bin/$ARCH/twindesk-ios-signer" "$STAGE/ios-signer/bin/$ARCH/"
 fi
 if [ -f "$ROOT/ios-control/bin/$ARCH/twindesk-ios-control" ]; then
   mkdir -p "$STAGE/ios-control/bin/$ARCH" && cp "$ROOT/ios-control/bin/$ARCH/twindesk-ios-control" "$STAGE/ios-control/bin/$ARCH/"
 fi
+# Developer signing uses an explicitly supplied unsigned fork IPA from this release's iOS sources.
+# Start from an empty stage and never pick up a previous build's IPA from the checkout.
+if [ -n "${TWINDESK_IOS_DEVELOPER_IPA:-}" ]; then
+  case "$TWINDESK_IOS_DEVELOPER_IPA" in
+    /*.ipa) ;;
+    *) echo 'error: TWINDESK_IOS_DEVELOPER_IPA must be an absolute .ipa path' >&2; exit 1 ;;
+  esac
+  mkdir -p "$STAGE/mac/ios-developer"
+  cp "$TWINDESK_IOS_DEVELOPER_IPA" "$STAGE/mac/ios-developer/TwinDesk.ipa"
+fi
+cp "$ROOT"/mac-helper/.build/release/twindesk-gmessages "$ROOT"/mac-helper/.build/release/twindesk-gmessages-transport "$ROOT"/mac-helper/.build/release/twindesk-network "$STAGE/mac-helper/.build/release/"
+cp "$ROOT"/mac-helper/.build/embedded-network/TwinDeskNetworkNotices.txt "$STAGE/mac/"
+(
+  cd gmessages
+  GOWORK=off GOTOOLCHAIN=local go mod vendor -o "../$STAGE/mac/gmessages/vendor"
+)
 cp -R node_modules/ws "$STAGE/node_modules/"
 mkdir -p "$STAGE/mac/node_modules" && cp -R node_modules/ws "$STAGE/mac/node_modules/"
 cp "$ROOT/LICENSE" "$STAGE/"
@@ -67,6 +119,7 @@ cat > dist/extra.plist <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+  <key>NSUserNotificationAlertStyle</key><string>alert</string>
   <key>NSLocalNetworkUsageDescription</key><string>TwinDesk finds and connects to your PC on the local network.</string>
   <key>NSMicrophoneUsageDescription</key><string>TwinDesk sends sound between your Mac and your PC.</string>
   <key>NSAudioCaptureUsageDescription</key><string>TwinDesk sends your Mac's sound to your PC.</string>
@@ -76,7 +129,7 @@ cat > dist/extra.plist <<'EOF'
   <key>NSLocationUsageDescription</key><string>macOS shows Wi-Fi networks only to apps with Location. TwinDesk joins your phone's or PC's Wi-Fi to send files when they aren't on your network.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>macOS shows Wi-Fi networks only to apps with Location. TwinDesk joins your phone's or PC's Wi-Fi to send files when they aren't on your network.</string>
   <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>macOS shows Wi-Fi networks only to apps with Location. TwinDesk joins your phone's or PC's Wi-Fi to send files when they aren't on your network.</string>
-  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>TwinDesk</string><key>CFBundleURLSchemes</key><array><string>macshare</string></array></dict></array>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>TwinDesk</string><key>CFBundleURLSchemes</key><array><string>alexfoxtm-twindesk</string></array></dict></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ru</string><string>tr</string><string>pt-BR</string></array>
@@ -84,31 +137,49 @@ cat > dist/extra.plist <<'EOF'
 </dict></plist>
 EOF
 
-./node_modules/.bin/electron-packager "$STAGE" TwinDesk \
+# The bundle name and helper names must agree for Electron's helper lookup. Keep the main
+# executable stable while the fork gets its own visible name and matching helpers.
+./node_modules/.bin/electron-packager "$STAGE" "TwinDesk Fork" \
+  --executable-name=TwinDesk \
   --platform=darwin --arch="$ARCH" --electron-version="$EV" \
-  --app-bundle-id=org.macshare.mac --app-version="$(node -p "require('./package.json').version")" \
+  --app-bundle-id=io.github.alexfoxtm.twindesk --helper-bundle-id=io.github.alexfoxtm.twindesk.helper --app-version="$VER" --build-version="$FORK_BUILD" \
   --icon=dist/TwinDesk.icns --extend-info=dist/extra.plist \
   --no-prune --asar=false --out=dist --overwrite --quiet
 
-APP="dist/TwinDesk-darwin-$ARCH/TwinDesk.app"
+APP="dist/TwinDesk Fork-darwin-$ARCH/TwinDesk Fork.app"
+# Packager 20.3 has no locale filter. Keep Chromium's locale spellings and their
+# grammatical variants for the languages advertised by this app.
+RES="$APP/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources"
+for locale in "$RES"/*.lproj; do
+  [ -d "$locale" ] || continue
+  case "${locale##*/}" in
+    Base.lproj|en.lproj|en_*.lproj|ru.lproj|ru_*.lproj|tr.lproj|tr_*.lproj|pt_BR.lproj|pt_BR_*.lproj|zh_CN.lproj|zh_CN_*.lproj) ;;
+    *) rm -rf "$locale" ;;
+  esac
+done
+# A renamed or missing folder must stop the build, not ship an app without its languages.
+for locale in en ru tr pt_BR zh_CN; do
+  [ -f "$RES/$locale.lproj/locale.pak" ] || { echo "build-app: Electron locale $locale is missing in $RES" >&2; exit 1; }
+done
+# The packager derives this label from executable-name; keep the fork's visible name.
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName TwinDesk Fork" "$APP/Contents/Info.plist"
 cp -R locales/zh-Hans.lproj locales/ru.lproj locales/tr.lproj locales/pt-BR.lproj "$APP/Contents/Resources/"
-rm -rf dist/TwinDesk.app && mv "$APP" dist/ && rm -rf "dist/TwinDesk-darwin-$ARCH" "$STAGE" dist/extra.plist
+rm -rf dist/TwinDesk.app && mv "$APP" dist/TwinDesk.app && rm -rf "dist/TwinDesk Fork-darwin-$ARCH" "$STAGE" dist/extra.plist
 # The Share menu extension (mac-helper/Sources/macshare-share), sandboxed as macOS requires.
 APPEX=dist/TwinDesk.app/Contents/PlugIns/MacShareShare.appex
-VER="$(node -p "require('./package.json').version")"
 mkdir -p "$APPEX/Contents/MacOS"
 cp "$ROOT/mac-helper/.build/release/macshare-share" "$APPEX/Contents/MacOS/MacShareShare"
 cat > "$APPEX/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>org.macshare.mac.share</string>
-  <key>CFBundleName</key><string>TwinDesk</string>
-  <key>CFBundleDisplayName</key><string>TwinDesk</string>
+  <key>CFBundleIdentifier</key><string>io.github.alexfoxtm.twindesk.share</string>
+  <key>CFBundleName</key><string>TwinDesk Fork</string>
+  <key>CFBundleDisplayName</key><string>TwinDesk Fork</string>
   <key>CFBundleExecutable</key><string>MacShareShare</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>$VER</string>
-  <key>CFBundleVersion</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$FORK_BUILD</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSExtension</key><dict>
@@ -131,38 +202,47 @@ cat > dist/share.entitlements <<'PLIST'
 </dict></plist>
 PLIST
 
+# Release profiles are optional. Ad-hoc and the local self-signed certificate leave both unset.
+# When a profile is supplied it must be this fork's App ID; another id is not embedded.
+TEAM=${MAC_TEAM_ID:-$APPLE_TEAM_ID}
+if [ -n "${MAC_APP_PROFILE:-}" ]; then
+  node scripts/check-provision-profile.js "$MAC_APP_PROFILE" "io.github.alexfoxtm.twindesk" "MAC_APP_PROFILE" "$TEAM"
+fi
+if [ -n "${MAC_CAMERA_PROFILE:-}" ]; then
+  node scripts/check-provision-profile.js "$MAC_CAMERA_PROFILE" "io.github.alexfoxtm.twindesk.camera" "MAC_CAMERA_PROFILE" "$TEAM"
+fi
+
 # Camera › Virtual camera (vcam.js): the Camera Extension and twindesk-vcam, which installs and feeds
 # it, only in a build macOS takes it from: Developer ID (MAC_IDENTITY), the team (MAC_TEAM_ID, else
 # APPLE_TEAM_ID) and two Developer ID provisioning profiles with the System Extension capability, the
-# app's (MAC_APP_PROFILE, App ID org.macshare.mac) and the extension's (MAC_CAMERA_PROFILE, App ID
-# org.macshare.mac.camera), both with the app group <team>.org.macshare.mac. Without them it isn't
-# in the app, and the Camera tab says the virtual camera needs a release build.
+# app's (MAC_APP_PROFILE, App ID io.github.alexfoxtm.twindesk) and the extension's (MAC_CAMERA_PROFILE,
+# App ID io.github.alexfoxtm.twindesk.camera), both with the app group <team>.io.github.alexfoxtm.twindesk.
+# Without them it isn't in the app, and the Camera tab says the virtual camera needs a release build.
 # twindesk-vcam is in every build: it also feeds OBS Virtual Camera (OBS's own Camera Extension).
-TEAM=${MAC_TEAM_ID:-$APPLE_TEAM_ID}
 cp "$ROOT/mac-helper/.build/release/twindesk-vcam" dist/TwinDesk.app/Contents/MacOS/twindesk-vcam
-SYSEXT=dist/TwinDesk.app/Contents/Library/SystemExtensions/org.macshare.mac.camera.systemextension
+SYSEXT=dist/TwinDesk.app/Contents/Library/SystemExtensions/io.github.alexfoxtm.twindesk.camera.systemextension
 CAMERA=""
 if [ -n "$MAC_IDENTITY" ] && [ -n "$TEAM" ] && [ -f "$MAC_APP_PROFILE" ] && [ -f "$MAC_CAMERA_PROFILE" ]; then
   CAMERA=1
   mkdir -p "$SYSEXT/Contents/MacOS"
-  cp "$ROOT/mac-helper/.build/release/twindesk-camera" "$SYSEXT/Contents/MacOS/org.macshare.mac.camera"
+  cp "$ROOT/mac-helper/.build/release/twindesk-camera" "$SYSEXT/Contents/MacOS/io.github.alexfoxtm.twindesk.camera"
   cp "$MAC_CAMERA_PROFILE" "$SYSEXT/Contents/embedded.provisionprofile"
   cp "$MAC_APP_PROFILE" dist/TwinDesk.app/Contents/embedded.provisionprofile
   cat > "$SYSEXT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>org.macshare.mac.camera</string>
+  <key>CFBundleIdentifier</key><string>io.github.alexfoxtm.twindesk.camera</string>
   <key>CFBundleName</key><string>TwinDesk Camera</string>
   <key>CFBundleDisplayName</key><string>TwinDesk Camera</string>
-  <key>CFBundleExecutable</key><string>org.macshare.mac.camera</string>
+  <key>CFBundleExecutable</key><string>io.github.alexfoxtm.twindesk.camera</string>
   <key>CFBundlePackageType</key><string>SYSX</string>
   <key>CFBundleShortVersionString</key><string>$VER</string>
-  <key>CFBundleVersion</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$FORK_BUILD</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CMIOExtension</key><dict>
-    <key>CMIOExtensionMachServiceName</key><string>$TEAM.org.macshare.mac.camera</string>
+    <key>CMIOExtensionMachServiceName</key><string>$TEAM.io.github.alexfoxtm.twindesk.camera</string>
   </dict>
   <key>NSSystemExtensionUsageDescription</key><string>TwinDesk Camera: the other computer's or the phone's camera, as a camera every app on this Mac can pick.</string>
 </dict></plist>
@@ -172,23 +252,30 @@ PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>com.apple.security.app-sandbox</key><true/>
-  <key>com.apple.security.application-groups</key><array><string>$TEAM.org.macshare.mac</string></array>
-  <key>com.apple.application-identifier</key><string>$TEAM.org.macshare.mac.camera</string>
+  <key>com.apple.security.application-groups</key><array><string>$TEAM.io.github.alexfoxtm.twindesk</string></array>
+  <key>com.apple.application-identifier</key><string>$TEAM.io.github.alexfoxtm.twindesk.camera</string>
   <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
 </dict></plist>
 PLIST
   # The app (and twindesk-vcam, signed as the app) may install system extensions.
   cp entitlements.plist dist/app.entitlements
   /usr/libexec/PlistBuddy -c "Add :com.apple.developer.system-extension.install bool true" \
-    -c "Add :com.apple.security.application-groups array" -c "Add :com.apple.security.application-groups:0 string $TEAM.org.macshare.mac" \
-    -c "Add :com.apple.application-identifier string $TEAM.org.macshare.mac" -c "Add :com.apple.developer.team-identifier string $TEAM" dist/app.entitlements
+    -c "Add :com.apple.security.application-groups array" -c "Add :com.apple.security.application-groups:0 string $TEAM.io.github.alexfoxtm.twindesk" \
+    -c "Add :com.apple.application-identifier string $TEAM.io.github.alexfoxtm.twindesk" -c "Add :com.apple.developer.team-identifier string $TEAM" dist/app.entitlements
   echo "Camera extension: in the app"
 else
   echo "note: no camera extension (Camera › Virtual camera): needs MAC_IDENTITY, MAC_TEAM_ID (or APPLE_TEAM_ID), MAC_APP_PROFILE and MAC_CAMERA_PROFILE"
 fi
 
-# Signing: with Developer ID (MAC_IDENTITY) for releases, with TwinDesk's self-signed certificate
-# (scripts/signing-identity.sh) for local dev so permissions carry across updates, or ad-hoc.
+# Local network privacy keys off the main executable UUID (TN3179, TN3178). Electron's
+# prebuilt binary reuses one LC_UUID per version and architecture, and the packager copies
+# it unchanged. Stamp this fork's UUID after the bundle is assembled and before codesign,
+# which covers LC_UUID. Helpers, frameworks and the Electron cache are not modified. This
+# build emits no dSYM; one for the main executable has to be made from the stamped binary.
+node scripts/stamp-main-uuid.js dist/TwinDesk.app
+
+# Release signing is supplied by MAC_IDENTITY. Local builds pin an Apple Development certificate;
+# only an explicit MAC_ADHOC=1 produces a disposable identity.
 ENTITLEMENTS="entitlements.plist"
 OPTIONS=""
 
@@ -197,25 +284,19 @@ if [ -n "$MAC_IDENTITY" ]; then
   ID="$MAC_IDENTITY"
   OPTIONS="--options runtime --timestamp"
   echo "Signing with Developer ID: $ID"
-elif KC=$(scripts/signing-identity.sh 2>/dev/null) && SIGNTEST=$(mktemp) && cp /usr/bin/true "$SIGNTEST" \
-  && { security list-keychains -d user | grep -qF "$KC" || eval "security list-keychains -d user -s \"$KC\" $(security list-keychains -d user | tr '\n' ' ')"; } \
-  && codesign --force --keychain "$KC" --sign "TwinDesk Self-Signed" "$SIGNTEST" 2>/dev/null; then
-  # codesign finds the certificate only in a keychain on the search list (a fresh CI machine's isn't):
-  # it's added, and tried on a copy of true first; without it, ad-hoc below.
-  rm -f "$SIGNTEST"
-  SIGN="--keychain $KC --sign"
-  ID="TwinDesk Self-Signed"
-  OPTIONS=""
-  echo "Signing with local self-signed certificate"
+elif [ -n "$LOCAL_IDENTITY" ]; then
+  SIGN="--sign"
+  ID="$LOCAL_IDENTITY"
+  OPTIONS="--options runtime --timestamp=none"
+  echo "Signing with pinned local Apple Development certificate: $ID"
 else
-  rm -f "$SIGNTEST"
   echo "note: signing ad-hoc: permissions won't carry over to the next update"
   SIGN="--sign"
   ID="-"
   OPTIONS=""
 fi
 APP=dist/TwinDesk.app
-if [ -n "$MAC_IDENTITY" ]; then
+if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
   # Hardened runtime (for notarization): every piece of code signed on its own, inside out, with
   # the entitlements: Electron's helper apps need JIT, and macOS gives the microphone, camera and
   # location only to code that has them (the helpers too). --deep would sign the nested code with
@@ -226,7 +307,7 @@ if [ -n "$MAC_IDENTITY" ]; then
   done | sort -rn | cut -f2- | while IFS= read -r f; do
     # A library gets none: entitlements belong to executables (a dylib's are meaningless, and
     # notarization can flag them); executables (adb, the helpers) keep them.
-    if file -b "$f" | grep -q 'shared library'; then codesign --force $OPTIONS $SIGN "$ID" "$f"
+    if file -b "$f" | grep -Eq 'shared library|Mach-O .* bundle'; then codesign --force $OPTIONS $SIGN "$ID" "$f"
     else codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$f"; fi
   done
   for b in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.app; do
@@ -235,22 +316,22 @@ if [ -n "$MAC_IDENTITY" ]; then
   codesign --force $OPTIONS $SIGN "$ID" --entitlements dist/share.entitlements "$APPEX"
   if [ -n "$CAMERA" ]; then
     codesign --force $OPTIONS $SIGN "$ID" --entitlements dist/camera.entitlements "$SYSEXT"
-    codesign --force $OPTIONS $SIGN "$ID" -i org.macshare.mac --entitlements dist/app.entitlements "$APP/Contents/MacOS/twindesk-vcam"
+    codesign --force $OPTIONS $SIGN "$ID" -i io.github.alexfoxtm.twindesk --entitlements dist/app.entitlements "$APP/Contents/MacOS/twindesk-vcam"
     ENTITLEMENTS=dist/app.entitlements
   else
-    codesign --force $OPTIONS $SIGN "$ID" -i org.macshare.mac --entitlements "$ENTITLEMENTS" "$APP/Contents/MacOS/twindesk-vcam"
+    codesign --force $OPTIONS $SIGN "$ID" -i io.github.alexfoxtm.twindesk --entitlements "$ENTITLEMENTS" "$APP/Contents/MacOS/twindesk-vcam"
   fi
   codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$APP"
 else
-  # One signature over the whole bundle (helpers first), so the edited Info.plist is sealed. With
-  # TwinDesk's own certificate macOS keeps its permissions across updates; ad-hoc works, but each
-  # update asks for them again.
+  # Explicit disposable build: helpers first, then the edited app bundle.
   for b in "$APP"/Contents/Resources/app/mac-helper/.build/release/* "$APP"/Contents/Resources/app/ios-signer/bin/*/* "$APP"/Contents/Resources/app/ios-control/bin/*/*; do [ -f "$b" ] && codesign --force $SIGN "$ID" "$b"; done
-  codesign --force $SIGN "$ID" -i org.macshare.mac "$APP/Contents/MacOS/twindesk-vcam"
+  codesign --force $SIGN "$ID" -i io.github.alexfoxtm.twindesk "$APP/Contents/MacOS/twindesk-vcam"
   codesign --force --deep $SIGN "$ID" "$APP"
   codesign --force $SIGN "$ID" --entitlements dist/share.entitlements "$APPEX" # --deep dropped its sandbox
   codesign --force $SIGN "$ID" "$APP"
 fi
 rm -f dist/share.entitlements dist/camera.entitlements dist/app.entitlements
 codesign -dr - dist/TwinDesk.app 2>&1 | grep designated
-echo "built mac/dist/TwinDesk.app"
+codesign --verify --deep --strict dist/TwinDesk.app
+mv dist/TwinDesk.app "$FORK_APP"
+echo "built mac/$FORK_APP"

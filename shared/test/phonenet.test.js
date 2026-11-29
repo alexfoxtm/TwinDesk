@@ -183,4 +183,12 @@ test('the phone over Bluetooth or a phone that can’t: nothing asked', async ()
   say({ can: true, state: 'off' });
   assert.strictEqual(sent.length, 0);
   assert.strictEqual(pn.view.state, 'error');
+  hub.phone.transport = 'ip';
+  hub.phone.address = '127.0.0.1';
+  hub.phone.embeddedPeer = true;
+  say({ can: true, state: 'on', port: 9, addrs: ['192.168.1.10'] });
+  assert.strictEqual(sent.length, 0);
+  assert.strictEqual(pn.view.can, false);
+  assert.strictEqual(pn.server, null);
+  assert.strictEqual(pn.proxied, false);
 });

@@ -11,7 +11,7 @@ const { Displays } = require('./displays');
 const { Stream } = require('./stream');
 const { StreamSet } = require('./streams');
 const { Input } = require('../input');
-const { SpaceSwitch, SpaceLook, DesktopRefresh } = require('../space-switch');
+const { SpaceSwitch, SpaceLook, DesktopRefresh, meshLookOptions } = require('../space-switch');
 const Spaces = require('../../shared/mac-spaces.js');
 const { Clip } = require('./clipboard');
 const { Kvm } = require('./kvm');
@@ -24,6 +24,7 @@ const { SshClient } = require('../ssh-client');
 const { AudioHub } = require('../audiohub');
 const { Audio } = require('../audio');
 const { FileSend } = require('../filesend');
+const { FilesRelay } = require('./files-relay');
 const { PcView } = require('../pcview');
 const { PcApps } = require('../pcapps');
 const { Notifs } = require('./notifs');
@@ -46,42 +47,20 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   const helper = new Helper();
   const displays = new Displays(helper, s);
   const hub = new AudioHub(helper, s);
-  const stream = new StreamSet({ hub: meshHub, server, displays, make: (peer) => new Stream(peer, displays, s, hub) }); // one Stream per connected device
   let kvm = null;
-  // Stream input only when "Receive input" is on and shared input is home.
+  // StreamSet owns bus input (exact socket, iOS epoch) and calls inject(). listen:false keeps Input
+  // from also binding the selected device's socket, which would apply the same event twice.
   const input = new Input(server, helper, displays, {
-    enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
-    // Every device watching this Mac's stream (its own Stream has a session), each with its own key swap.
-    bus: meshHub.bus, takes: (id) => stream.watching(id),
-    swapKeys: (id) => { const x = id && meshHub.sessions.get(id); return s().keys.swapCtrlCmd !== false && P.keySwapNeeded(P.OS.MAC, x && x.peerOs); }, // never between two Macs
+    enabled: () => helper.running && s().streamInput !== false && (!kvm || kvm.mode === 'home'),
+    listen: false,
   });
-  // The pair a device's queued copies belong to (While away): the one its session authenticated now.
-  const guestPair = (id) => meshHub.pairing?.paired.find((pair) => pair.id === id);
-  const hostPair = (id) => meshHub.links.get(id)?.pairing;
-  const clipboard = new Clip({
-    bus: meshHub.bus, mesh, getSettings: s, helper, consent, session: (id) => meshHub.sessions.get(id),
-    activePair: (id) => meshHub.sessions.get(id)?.linkUp ? hostPair(id) : guestPair(id),
-    knownPair: (id, pair) => pair === guestPair(id) || pair === hostPair(id),
-  });
-  // Files from every device, each on its own peer: the computer driving this Mac isn't selected here (dropset.js).
-  // A phone's Send to another computer of the mesh: taken here and passed on (shared/files-relay.js).
-  let fileSend = null;
-  const filesRelay = require('../../shared/files-relay.js').filesRelay({
-    selfId: () => meshHub.device.id,
-    isPhone: (pid) => { const x = meshHub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
-    connected: (pid) => { const x = meshHub.sessions.get(pid); return !!x && x.connected; },
-    sendTo: (pid, paths) => { const u = fileSend && fileSend.unit(pid); if (!u) return false; u.send(paths); return true; },
-    nameOf: (pid) => { const x = meshHub.sessions.get(pid); return x ? x.displayName() : pid; },
-  });
-  const drop = new DropSet({
-    hub: meshHub, server, make: (peer, id) => new Drop({ server: peer, helper, displays, getSettings: s, accepts: consent ? () => consent.get(id, 'files', 'in') : null, relayDir: (to, batch) => filesRelay.dir(id, to, batch) }),
-    partner: () => (kvm && kvm.mode === 'driven' ? kvm.partner : null),
-  });
-  // Sending: a FileSend per device (sendset.js), so a crossing mid-send doesn't stop it.
-  fileSend = new SendSet({
-    hub: meshHub, server, FileSend, getSettings: s, outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json'),
-    partner: () => (kvm && kvm.mode === 'driving' ? kvm.partner : null),
-  });
+  const observeNetem = process.env.TWINDESK_NETEM_PHONE && require('../netem-trace.js').observeNetemStream;
+  const streamSwap = (c) => !!(c && s().keys.swapCtrlCmd !== false && P.keySwapNeeded(P.OS.MAC, c.os));
+  const stream = new StreamSet({ hub: meshHub, server, displays, input, swapKeys: streamSwap, make: (peer) => {
+    const target = new Stream(peer, displays, s, hub);
+    if (observeNetem) observeNetem(target, peer, s, meshHub);
+    return target;
+  } });
   // Each viewer's own picture, including one that is not the shared pointer's display.
   // The bus hears every device; a phone that is not the selected computer can still switch
   // the desktop on the display it is being shown.
@@ -89,7 +68,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     listen: (fn) => meshHub.bus.on(P.T.SCREEN_SPACE, (msg, id, source) => fn(msg, { id, source })),
     helper,
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
-    authorize: (ctx) => Spaces.meshGate(() => meshHub.sessions.get(ctx && ctx.id), Spaces.meshSource(meshHub.sessions.get(ctx && ctx.id), ctx && ctx.source)),
+    // source is the connection the hub stamped for this delivery, not a socket looked up by device id.
+    authorize: (ctx) => Spaces.meshGate(() => meshHub.sessions.get(ctx && ctx.id), ctx && ctx.source),
     targetFor: (ctx) => {
       const st = ctx && stream.byId.get(ctx.id);
       return st ? st.viewedDisplay() : null;
@@ -99,9 +79,23 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     offerDisplays: () => false,
   });
   const spaceLook = new SpaceLook(helper, pushState);
+  let lookTimer = null;
+  const invalidateLook = () => {
+    if (typeof meshLookOptions !== 'function') return; // mac/space-switch.js may still be resolving this export
+    const opts = meshLookOptions(server, stream);
+    if (!opts) return;
+    clearTimeout(lookTimer);
+    lookTimer = setTimeout(() => {
+      if (opts.still()) spaceLook.demand({ ...opts, invalidated: true });
+    }, 100);
+  };
+  helper.on('event', (event) => {
+    if (event === 'activeSpaceChanged') invalidateLook();
+    if (event === 'locationChanged') onHelperReady();
+  });
   const desktopRefresh = new DesktopRefresh({
     listen: (fn) => meshHub.bus.on(P.T.SCREEN_DESKTOPS, (msg, id, source) => fn(msg, { id, source })),
-    authorize: (ctx) => Spaces.meshGate(() => meshHub.sessions.get(ctx && ctx.id), Spaces.meshSource(meshHub.sessions.get(ctx && ctx.id), ctx && ctx.source)),
+    authorize: (ctx) => Spaces.meshGate(() => meshHub.sessions.get(ctx && ctx.id), ctx && ctx.source),
     viewFor: (ctx) => {
       const st = ctx && stream.byId.get(ctx.id);
       return st ? st.viewedDisplay() : null;
@@ -109,7 +103,39 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     spaceLook,
     reply: (ctx, msg) => meshHub.bus.send(ctx.id, msg),
   });
+
+  // The pair a device's queued copies belong to (While away): the one its session authenticated now.
+  const guestPair = (id) => meshHub.pairing?.paired.find((pair) => pair.id === id);
+  const hostPair = (id) => meshHub.links.get(id)?.pairing;
+  const clipboard = new Clip({
+    bus: meshHub.bus, mesh, getSettings: s, helper, consent, session: (id) => meshHub.sessions.get(id),
+    activePair: (id) => meshHub.sessions.get(id)?.linkUp ? hostPair(id) : guestPair(id),
+    knownPair: (id, pair) => pair === guestPair(id) || pair === hostPair(id),
+  });
+  // Two relays, on purpose. filesRelay is the phone-batch helper (done/notify/dir) main.js calls.
+  // meshFiles is the exact-socket desktop relay (receive/refresh/shutdown) the hub holds.
+  let fileSend = null;
+  const filesRelay = require('../../shared/files-relay.js').filesRelay({
+    selfId: () => meshHub.device.id,
+    isPhone: (pid) => { const x = meshHub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
+    connected: (pid) => { const x = meshHub.sessions.get(pid); return !!x && x.connected; },
+    sendTo: (pid, paths) => { const u = fileSend && fileSend.unit(pid); if (!u) return false; u.send(paths); return true; },
+    nameOf: (pid) => { const x = meshHub.sessions.get(pid); return x ? x.displayName() : pid; },
+  });
+  const meshFiles = new FilesRelay(meshHub, s);
+  meshHub.filesRelay = meshFiles;
+  // Files from every device, each on its own peer: the computer driving this Mac isn't selected here (dropset.js).
+  const drop = new DropSet({
+    hub: meshHub, server, make: (peer, id) => new Drop({ server: peer, helper, displays, getSettings: s, accepts: consent ? () => consent.get(id, 'files', 'in') : null, relayDir: (to, batch) => filesRelay.dir(id, to, batch) }),
+    partner: () => (kvm && kvm.mode === 'driven' ? kvm.partner : null),
+  });
+  // Sending: a FileSend per device (sendset.js), so a crossing mid-send doesn't stop it.
+  fileSend = new SendSet({
+    hub: meshHub, server, FileSend, getSettings: s, outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json'),
+    partner: () => (kvm && kvm.mode === 'driving' ? kvm.partner : null),
+  });
   kvm = new Kvm({ hub: meshHub, layoutSync, helper, getSettings: s, clipboard, input, drop, fileSend });
+  kvm.on('where', () => stream.syncScopedScreens());
   require('../../shared/applog.js').linkStats(() => kvm.linkSample()); // the link's line in the log every 30 s
   const terminal = new Terminal(server, s, { bus: meshHub.bus, consent }); // every device's key, by its own pair
   const smb = new SmbSet({ Smb, hub: meshHub, helper, getSettings: s, saveSettings: () => store.saveSettings(s()) }); // a folder per device, this Mac's to all (smbset.js)
@@ -253,12 +279,13 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
 
   for (const x of [stream, clipboard, kvm, terminal, drop, fileSend, smb, apps, sshClient, audio, pcView, pcApps, notifs, fileClip, wake, appSend]) x.on('change', pushState);
   displays.on('change', () => {
-    input.releaseAll(); // the shared display moved or changed size mid-press
+    invalidateLook();
     pushState();
   });
 
   // Helper lifecycle: (re)create the virtual display and restart the stream after every start.
   helper.on('ready', () => {
+    invalidateLook();
     displays.applyVirtual().then(() => stream.restart('helper started'));
     onHelperReady();
     pushState();
@@ -293,6 +320,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   return {
     helper, displays, stream, input, spaces, spaceLook, desktopRefresh, clipboard, kvm, terminal, drop, filesRelay, smb, apps, sshClient, audio, audioPeer, pcView, pcApps, hub, fileSend, notifs, history, fileClip, wake, appSend, updateAwake,
     shutdown() {
+      meshFiles.shutdown();
       pcView.shutdown();
       pcApps.shutdown();
       appSend.shutdown();

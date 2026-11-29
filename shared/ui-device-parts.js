@@ -141,11 +141,36 @@
     },
 
     // A phone's picture: its wallpaper, else its colours.
-    phonePic(pic, info) {
+    phonePic(pic, info, iosPreview) {
       pic.className = 'device big phone';
+      if (iosPreview !== undefined) return P.iosPic(pic, info, iosPreview);
       if (UI.phoneWall) pic.style.setProperty('--phone-wall', UI.phoneWall);
       else if (info.colors && info.colors.length) pic.style.setProperty('--phone-wall', `linear-gradient(160deg, ${info.colors.join(', ')}${info.colors.length === 1 ? `, ${info.colors[0]}` : ''})`);
       else pic.style.removeProperty('--phone-wall');
+    },
+
+    iosPreview(phone, id) {
+      const meta = phone.iosPreviews?.find((p) => p.id === id);
+      if (!meta) return null;
+      const image = UI.phoneAssets?.iosPreviews?.find((p) => p.id === id && p.revision === meta.revision);
+      return { ...meta, data: image?.data };
+    },
+
+    iosPic(pic, info, preview, longSide = 140) {
+      const display = preview?.display || info.display;
+      const w = display?.w, h = display?.h;
+      const reliable = Number.isInteger(w) && Number.isInteger(h) && w >= 2 && h >= 2
+        && w < 16384 && h < 16384 && w <= 8 * h && h <= 8 * w;
+      const platform = info.platform || preview?.platform;
+      const iphone = platform !== 'ipados' && (platform === 'ios' || /^iPhone/i.test(info.model || ''));
+      const ratio = reliable ? w / h : iphone ? 9 / 19.5 : 3 / 4;
+      pic.classList.add('ios-frame');
+      pic.style.setProperty('--ios-width', Math.round(longSide * Math.min(1, ratio)) + 'px');
+      pic.style.setProperty('--ios-height', Math.round(longSide * Math.min(1, 1 / ratio)) + 'px');
+      const jpeg = preview?.data;
+      if (jpeg) pic.style.setProperty('--phone-wall', `url("${jpeg}")`);
+      else pic.style.removeProperty('--phone-wall');
+      pic.classList.toggle('has-preview', !!jpeg);
     },
 
     // Which TwinDesk it runs (dev.state's app: shared/appinfo.js), red when older than this one.
@@ -507,31 +532,59 @@
         update(s, { phone, devName, top = [], ready = false }) {
           const ov = (s.ui && s.ui.overview) || {}; // General › Overview: what's left out
 
-          // latest notifications: while Notifications is on
+          // latest notifications: while Notifications is on (or a fresh phone OTP offer is active)
           const nf = s.notifs || {};
+          const otpOffer = nf.otp && nf.otp.id && nf.otp.code ? nf.otp : null;
           const history = (nf.history || []).slice(0, 6);
-          notifCard.hidden = !nf.receive || ov.notifs === false;
-          const nk = JSON.stringify([history.map((h) => [h.id, h.at, h.actions]), Object.keys(nf.historyIcons || {}).length, devName, phone]);
+          notifCard.hidden = (!nf.receive && !otpOffer) || ov.notifs === false;
+          const nk = JSON.stringify([otpOffer && [otpOffer.id, otpOffer.label], history.map((h) => [h.id, h.from, h.at, h.actions, h.copySession]), Object.keys(nf.historyIcons || {}).length, devName, phone]);
           if (nk !== notifKey) {
             notifKey = nk;
-            notifList.replaceChildren(...(history.length ? history.map((item) => {
-              const text = [item.subtitle, item.body].filter(Boolean).join(', ');
-              const code = otpOf([item.title, item.body].join(' '));
-              const copy = code ? UI.button(t('Copy {code}', { code }), () => api.copyText(code), 'small') : null;
+            const copyCode = (c) => (api.copyOtp ? api.copyOtp(c) : api.copyText(c));
+            const rows = [];
+            if (otpOffer && api.useOtp) {
+              const useBtn = UI.button(t('Use code'), async () => {
+                if (useBtn.disabled) return;
+                useBtn.disabled = true;
+                const res = await api.useOtp(otpOffer.id);
+                if (res && res.ok && res.mode === 'filled') useBtn.textContent = t('Filled');
+                else if (res && res.ok && res.mode === 'copied') { useBtn.textContent = t('Copied'); useBtn.disabled = false; }
+              }, 'small primary');
+              const copyBtn = UI.button(t('Copy {code}', { code: otpOffer.code }), () => {
+                void copyCode(otpOffer.code);
+                copyBtn.textContent = t('Copied');
+              }, 'small');
+              const r = row(otpOffer.label || t('Verification code'), t('Verification code'), [useBtn, copyBtn]);
+              r.classList.add('dv-notif');
+              rows.push(r);
+            }
+            for (const item of history) {
+              const text = [item.subtitle, item.body].filter(Boolean).join(' · ');
+              const code = otpOf([item.title, item.subtitle, item.body].join(' '));
+              const copy = code ? UI.button(t('Copy {code}', { code }), () => { void copyCode(code); copy.textContent = t('Copied'); }, 'small') : null;
               // A phone's: its own buttons (Mark as read…), and × dismisses it there too (shared/notifacts.js).
-              const acts = phone && api.notifReply ? (item.actions || []).map((a, i) => UI.button(a, () => api.notifReply({ id: item.id, act: i }), 'small')) : [];
-              const x = phone && api.notifReply ? UI.button('×', () => api.notifReply({ id: item.id, dismiss: true }), 'small') : null;
+              // Keyed by origin and ID: two devices' same-ID notifications each keep their own buttons.
+              const key = { id: item.id, ...(item.from ? { from: item.from } : {}) };
+              const acts = phone && api.notifReply ? (item.actions || []).map((a, i) => UI.button(a, () => api.notifReply({ ...key, act: i }), 'small')) : [];
+              const x = phone && api.notifReply ? UI.button('×', () => api.notifReply({ ...key, dismiss: true }), 'small') : null;
               if (x) { x.title = t('Dismiss'); x.setAttribute('aria-label', t('Dismiss')); }
-              const r = row([item.appName || item.app, item.title].filter(Boolean).join(', '), (text || t('Notification')) + ', ' + UI.ago(item.at), [copy, ...acts, x]);
+              const textCopies = api.copyNotif && item.copySession ? [false, true].map((includeTitle) => {
+                const button = UI.button(t(includeTitle ? 'Copy title and text' : 'Copy text'), async () => {
+                  if (await api.copyNotif({ ...key, copySession: item.copySession, includeTitle })) button.textContent = t('Copied');
+                }, 'small');
+                return button;
+              }) : [];
+              const r = row([item.appName || item.app, item.title].filter(Boolean).join(' · '), (text || t('Notification')) + ' · ' + UI.ago(item.at), [copy, ...textCopies, ...acts, x]);
               // Its buttons on a line of their own under the words, which keep the row's width.
-              if (copy || acts.length || x) r.classList.add('dv-notif');
+              if (copy || textCopies.length || acts.length || x) r.classList.add('dv-notif');
               const icon = (nf.historyIcons || {})[item.app];
               if (icon) {
                 r.querySelector('.text').prepend(el('img', { class: 'dv-nicon', src: icon, alt: '' }));
                 r.classList.add('with-ico');
               }
-              return r;
-            }) : [row(t('Nothing yet'), t('New notifications from {name} show here', { name: devName }))]));
+              rows.push(r);
+            }
+            notifList.replaceChildren(...(rows.length ? rows : [row(t('Nothing yet'), t('New notifications from {name} show here', { name: devName }))]));
           }
 
           // the clipboard's recent items: while Clipboard is on

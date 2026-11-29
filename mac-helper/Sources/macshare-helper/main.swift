@@ -47,6 +47,42 @@ func spaceHoldWhy(_ input: PollInput) -> String {
   }
 }
 
+private let spacesLookQueue = DispatchQueue(label: "macshare.spaces-look", qos: .userInitiated)
+private let helperWorkQueue = DispatchQueue(label: "macshare.work", qos: .userInitiated)
+private var lastSlowLook: TimeInterval = -.infinity
+private var lastSlowHandle: TimeInterval = -.infinity
+
+private func readSpacesLook(_ id: Any?) {
+  let hosts = MissionControlAccess.hosts()
+  let recovery = SpaceOverview.shared.lookRecovery()
+  spacesLookQueue.async {
+    let started = ProcessInfo.processInfo.systemUptime
+    let result = MacSpaces.look()
+    let overview: PollInput = result["error"] == nil || recovery != nil
+      ? MissionControlAccess.snapshot(hosts: hosts) : .unreadable
+    let move = InputRecovery.allowRestore(phase: .releasing, input: overview)
+      ? recovery?.checkMove?() ?? .pending : .pending
+    let trusted = AXIsProcessTrusted()
+    let finished = ProcessInfo.processInfo.systemUptime
+    let ms = (finished - started) * 1000
+    if ms > 50 && finished - lastSlowLook >= 5 {
+      lastSlowLook = finished
+      log(String(format: "spacesLook took %.1f ms", ms))
+    }
+    DispatchQueue.main.async {
+      recovery?.finish(overview, move)
+      if let err = result["error"] as? String { replyError(id, err); return }
+      var looked = result
+      let held = injector.remoteOverview
+      looked["ax"] = trusted
+      looked["inputHeld"] = held
+      looked["overview"] = OverviewReport.token(overview)
+      if held { looked["holdWhy"] = spaceHoldWhy(overview) }
+      reply(id, looked)
+    }
+  }
+}
+
 let virtualDisplay = VirtualDisplay()
 let injector = Injector()
 let pasteboardWatch = PasteboardWatch()
@@ -85,6 +121,16 @@ func handle(_ line: String) {
   let id = msg["id"]
   Capture.shared.touch() // every command is a keepalive for the capture dead-man
   let num = { (k: String, d: Double) in (msg[k] as? NSNumber)?.doubleValue ?? d }
+  let started = ProcessInfo.processInfo.systemUptime
+  defer {
+    let finished = ProcessInfo.processInfo.systemUptime
+    let ms = (finished - started) * 1000
+    if ms > 50 && finished - lastSlowHandle >= 5 {
+      lastSlowHandle = finished
+      let name = cmd
+      writerQueue.async { log(String(format: "main handle %@ took %.1f ms", name, ms)) }
+    }
+  }
   switch cmd {
   case "portalCapabilities":
     reply(id, ["version": 3])
@@ -242,10 +288,43 @@ func handle(_ line: String) {
       "accessibility": AXIsProcessTrusted(),
       "inputMonitoring": IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted,
       "screen": CGPreflightScreenCaptureAccess(),
+      "location": WifiCtl.shared.locationState(watchChanges: true),
     ])
+  case "textFocus":
+    helperWorkQueue.async { reply(id, textFocus()) }
+  case "otpTarget":
+    let front = NSWorkspace.shared.frontmostApplication
+    let frontPid = front?.processIdentifier ?? 0
+    let frontBundleId = front?.bundleIdentifier ?? ""
+    let overview = injector.remoteOverview
+    helperWorkQueue.async {
+      reply(id, OtpTargetController.shared.capture(frontPid: frontPid, frontBundleId: frontBundleId, remoteOverview: overview))
+    }
+  case "otpCancel":
+    if let token = msg["token"] as? String { OtpTargetController.shared.cancel(token) }
+    reply(id)
+  case "otpFill":
+    let code = (msg["code"] as? String) ?? ""
+    let token = (msg["token"] as? String) ?? ""
+    let front = NSWorkspace.shared.frontmostApplication
+    let frontPid = front?.processIdentifier ?? 0
+    let frontBundleId = front?.bundleIdentifier ?? ""
+    let overview = injector.remoteOverview
+    helperWorkQueue.async {
+      let result = OtpTargetController.shared.fill(
+        code: code, token: token, frontPid: frontPid, frontBundleId: frontBundleId, remoteOverview: overview
+      ) {
+        DispatchQueue.main.sync {
+          let current = NSWorkspace.shared.frontmostApplication
+          return !injector.remoteOverview && current?.processIdentifier == frontPid && current?.bundleIdentifier == frontBundleId
+        }
+      }
+      reply(id, result)
+    }
   case "notifWatch":
-    NotifWatch.shared.set(on: (msg["on"] as? Bool) ?? false)
-    reply(id, ["readable": NotifWatch.shared.readable()])
+    NotifWatch.shared.set(on: (msg["on"] as? Bool) ?? false) { readable in
+      reply(id, ["readable": readable])
+    }
   case "fileSource":
     // Copy shortcut: who is in front, and the files on the clipboard (if any).
     let pb = NSPasteboard.general
@@ -301,17 +380,7 @@ func handle(_ line: String) {
     // overview is a fresh accessibility read, including when TwinDesk itself is not
     // holding input. inputHeld is not that read: a Mission Control the person opened
     // leaves it false. "unknown" is not hidden.
-    SpaceOverview.shared.recoverHidden()
-    var looked = MacSpaces.look()
-    if let err = looked["error"] as? String { replyError(id, err) } else {
-      let held = injector.remoteOverview
-      let overview = MissionControlAccess.snapshot()
-      looked["ax"] = AXIsProcessTrusted()
-      looked["inputHeld"] = held
-      looked["overview"] = OverviewReport.token(overview)
-      if held { looked["holdWhy"] = spaceHoldWhy(overview) }
-      reply(id, looked)
-    }
+    readSpacesLook(id)
   case "spacesAbort": // before AXPress. A replaced session is this command, not a check after the press.
     SpaceOverview.shared.abort(id: id, token: (msg["token"] as? String) ?? "")
   case "spacesCommit": // next turn presses unless abort already settled it. The reply waits for the postcheck.
@@ -330,13 +399,18 @@ func handle(_ line: String) {
           let x = (b["x"] as? NSNumber)?.doubleValue, let y = (b["y"] as? NSNumber)?.doubleValue,
           let w = (b["width"] as? NSNumber)?.doubleValue, let h = (b["height"] as? NSNumber)?.doubleValue
     else { return replyError(id, "input needs ev and bounds") }
+#if MULTI
+    if let epoch = msg["meshScreen"] as? Int, !Capture.shared.allowScreenInput(epoch: epoch) { return }
+#endif
     injector.input(ev, bounds: CGRect(x: x, y: y, width: w, height: h))
   case "releaseAll":
     DragIn.shared.cancel() // first: its button must not come up as a drop
     injector.releaseAll()
     reply(id)
   case "clipboardWatch":
-    pasteboardWatch.set(on: (msg["on"] as? Bool) ?? false)
+    // JSON true bridges to NSNumber. A bool is not a period; keep the 0.25 s default.
+    let every = (msg["every"] is Bool) ? 0.25 : ((msg["every"] as? NSNumber)?.doubleValue ?? 0.25)
+    pasteboardWatch.set(on: (msg["on"] as? Bool) ?? false, every: every)
     reply(id)
   case "frontWatch": // ReZume: the app or window in front changed (FrontWatch.swift), so main looks only then
     reply(id, ["ax": FrontWatch.shared.set(on: (msg["on"] as? Bool) ?? false)])
@@ -351,14 +425,16 @@ func handle(_ line: String) {
   case "windowAt":
     // Frontmost normal window under a global point (for "drop here"): owner, title, bounds.
     let pt = CGPoint(x: num("x", 0), y: num("y", 0))
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
-    for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
-      guard let b = w[kCGWindowBounds as String] as? [String: Double],
-            CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(pt) else { continue }
-      return reply(id, ["owner": w[kCGWindowOwnerName as String] as? String ?? "", "title": w[kCGWindowName as String] as? String ?? "",
-                        "bounds": ["x": b["X"] ?? 0, "y": b["Y"] ?? 0, "width": b["Width"] ?? 0, "height": b["Height"] ?? 0]])
+    helperWorkQueue.async {
+      let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+      for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+        guard let b = w[kCGWindowBounds as String] as? [String: Double],
+              CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(pt) else { continue }
+        return reply(id, ["owner": w[kCGWindowOwnerName as String] as? String ?? "", "title": w[kCGWindowName as String] as? String ?? "",
+                          "bounds": ["x": b["X"] ?? 0, "y": b["Y"] ?? 0, "width": b["Width"] ?? 0, "height": b["Height"] ?? 0]])
+      }
+      reply(id, ["owner": ""]) // nothing but the desktop
     }
-    reply(id, ["owner": ""]) // nothing but the desktop
   case "smbMount":
     Smb.mount(url: (msg["url"] as? String) ?? "", user: (msg["user"] as? String) ?? "", password: (msg["password"] as? String) ?? "") { r in
       switch r {
@@ -367,9 +443,13 @@ func handle(_ line: String) {
       }
     }
   case "smbUnmount":
-    if let err = Smb.unmount(path: (msg["path"] as? String) ?? "") { replyError(id, err) } else { reply(id) }
+    let path = (msg["path"] as? String) ?? ""
+    helperWorkQueue.async {
+      if let err = Smb.unmount(path: path) { replyError(id, err) } else { reply(id) }
+    }
   case "appsList":
-    reply(id, ["apps": Apps.list()])
+    let running = Apps.runningRegular()
+    helperWorkQueue.async { reply(id, ["apps": Apps.list(running: running)]) }
   case "appLaunch":
     Apps.launch(id: (msg["appId"] as? String) ?? "") { r in
       switch r {
@@ -384,27 +464,41 @@ func handle(_ line: String) {
     TouchUnlock.handle(cmd, msg, id)
   case "appWindows":
     let pids = Set(((msg["pids"] as? [NSNumber]) ?? []).map { $0.intValue })
-    reply(id, ["windows": Apps.windows(pids: pids, popups: (msg["popups"] as? Bool) ?? false)])
+    let popups = (msg["popups"] as? Bool) ?? false
+    helperWorkQueue.async { reply(id, ["windows": Apps.windows(pids: pids, popups: popups)]) }
   case "appResize":
-    reply(id, ["done": Apps.resize(wid: (msg["wid"] as? NSNumber)?.intValue ?? 0,
-                                   w: (msg["w"] as? NSNumber)?.doubleValue ?? 0, h: (msg["h"] as? NSNumber)?.doubleValue ?? 0)])
+    let wid = (msg["wid"] as? NSNumber)?.intValue ?? 0
+    let w = (msg["w"] as? NSNumber)?.doubleValue ?? 0
+    let h = (msg["h"] as? NSNumber)?.doubleValue ?? 0
+    let owners = Apps.ownerPids()
+    helperWorkQueue.async { reply(id, ["done": Apps.resize(wid: wid, w: w, h: h, owners: owners)]) }
   case "appMove":
-    if let b = msg["bounds"] as? [String: NSNumber] {
-      Apps.moveOnto(pid: (msg["pid"] as? NSNumber)?.intValue ?? 0,
-                    bounds: CGRect(x: b["x"]?.doubleValue ?? 0, y: b["y"]?.doubleValue ?? 0,
-                                   width: b["width"]?.doubleValue ?? 0, height: b["height"]?.doubleValue ?? 0))
+    let pid = (msg["pid"] as? NSNumber)?.intValue ?? 0
+    let bounds = (msg["bounds"] as? [String: NSNumber]).map { b in
+      CGRect(x: b["x"]?.doubleValue ?? 0, y: b["y"]?.doubleValue ?? 0,
+             width: b["width"]?.doubleValue ?? 0, height: b["height"]?.doubleValue ?? 0)
     }
-    reply(id)
+    helperWorkQueue.async {
+      if let bounds { Apps.moveOnto(pid: pid, bounds: bounds) }
+      reply(id)
+    }
   case "appPlace":
-    reply(id, ["done": Apps.place(wid: (msg["wid"] as? NSNumber)?.intValue ?? 0,
-                                  x: (msg["x"] as? NSNumber)?.doubleValue ?? 0, y: (msg["y"] as? NSNumber)?.doubleValue ?? 0)])
+    let wid = (msg["wid"] as? NSNumber)?.intValue ?? 0
+    let x = (msg["x"] as? NSNumber)?.doubleValue ?? 0
+    let y = (msg["y"] as? NSNumber)?.doubleValue ?? 0
+    let owners = Apps.ownerPids()
+    helperWorkQueue.async { reply(id, ["done": Apps.place(wid: wid, x: x, y: y, owners: owners)]) }
   case "moveWin": // Apps › Move windows: the key held to grab a window, "" = off
     WindowGrab.shared.setKey((msg["key"] as? String) ?? "")
     reply(id)
   case "appFocus":
-    reply(id, ["done": Apps.focus(wid: (msg["wid"] as? NSNumber)?.intValue ?? 0)])
+    let wid = (msg["wid"] as? NSNumber)?.intValue ?? 0
+    let owners = Apps.ownerPids()
+    helperWorkQueue.async { reply(id, ["done": Apps.focus(wid: wid, owners: owners)]) }
   case "appClose":
-    reply(id, ["done": Apps.close(wid: (msg["wid"] as? NSNumber)?.intValue ?? 0)])
+    let wid = (msg["wid"] as? NSNumber)?.intValue ?? 0
+    let owners = Apps.ownerPids()
+    helperWorkQueue.async { reply(id, ["done": Apps.close(wid: wid, owners: owners)]) }
   case "dragStart":
     DragIn.shared.start(drag: (msg["drag"] as? String) ?? "", items: (msg["items"] as? [[String: Any]]) ?? [])
     reply(id)
@@ -442,10 +536,12 @@ func handle(_ line: String) {
     if let dev = msg["dev"] as? String, let text = msg["msg"] as? String { BleLook.shared.invite(dev: dev, text: text) }
     reply(id)
   case "wifiInfo":
-    reply(id, WifiCtl.shared.info())
+    WifiCtl.shared.info { dict in reply(id, dict) }
   case "wifiLocation":
     WifiCtl.shared.askLocation()
     reply(id)
+  case "requestLocation":
+    WifiCtl.shared.requestLocation { openSettings in reply(id, ["openSettings": openSettings]) }
   case "wifiJoin":
     WifiCtl.shared.join(ssid: (msg["ssid"] as? String) ?? "", password: (msg["password"] as? String) ?? "") { err in
       if let err = err { replyError(id, err) } else { reply(id) }
@@ -486,6 +582,9 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
   }
 }
 signal(SIGPIPE, SIG_IGN) // main closed a pipe (e.g. the audio fd): just stop writing
+let activeSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+  forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+) { _ in emit(["event": "activeSpaceChanged"]) }
 NSApplication.shared.setActivationPolicy(.prohibited)
 log("ready")
 NSApplication.shared.run()

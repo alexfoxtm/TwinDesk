@@ -10,18 +10,41 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const ALIAS = 'twindesk';
 const SSH_DIR = path.join(os.homedir(), '.ssh');
 const CONFIG = path.join(SSH_DIR, 'config');
-const begin = (alias) => `# >>> ${alias} (managed by TwinDesk, do not edit)`;
-const end = (alias) => `# <<< ${alias} (end)`;
-const OLD = [['# >>> macshare', '# <<< macshare']];
-const OLD_END = '# <<< twindesk'; // the default block's end before there were several
+const SCOPES = {
+  upstream: {
+    alias: 'twindesk',
+    begin: '# >>> twindesk (managed by TwinDesk, do not edit)',
+    end: '# <<< twindesk',
+    old: [['# >>> macshare', '# <<< macshare']],
+    backup: '.before-twindesk',
+    priorBackup: '.before-macshare',
+  },
+  // The Mac fork. Its block does not include upstream's markers, so writing it leaves `Host twindesk` alone.
+  fork: {
+    alias: 'alexfoxtm-twindesk',
+    begin: '# >>> alexfoxtm-twindesk (managed by Alexfoxtm TwinDesk, do not edit)',
+    end: '# <<< alexfoxtm-twindesk',
+    old: [],
+    backup: '.before-alexfoxtm-twindesk',
+    priorBackup: null,
+  },
+};
+const ALIAS = SCOPES.upstream.alias;
 
-// A device's alias: twindesk-<its name>, letters, digits and dashes (twindesk-<id> without a usable name).
-function aliasFor(name, id) {
-  const slug = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
-  return `${ALIAS}-${slug || String(id || 'device').replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toLowerCase()}`;
+function scopeOf(name) {
+  if (!name || name === 'upstream' || name === SCOPES.upstream.alias) return SCOPES.upstream;
+  if (name === 'fork' || name === SCOPES.fork.alias) return SCOPES.fork;
+  const selected = String(name);
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/.test(selected)) throw new Error('Invalid SSH alias');
+  const fork = selected.startsWith(SCOPES.fork.alias + '-');
+  return {
+    ...SCOPES[fork ? 'fork' : 'upstream'], alias: selected,
+    begin: `# >>> ${selected} (managed by TwinDesk, do not edit)`,
+    end: `# <<< ${selected} (end)`,
+    old: [],
+  };
 }
 
 // A value for the config file, quoted when it has spaces (Windows paths often do).
@@ -39,40 +62,59 @@ function strip(text, begin, end) {
   return text.slice(0, a) + text.slice(b);
 }
 
-// host: {address, port, user, identityFile, knownHostsFile}, or null to remove the entry. alias: whose block.
-function setHost(host, alias = ALIAS) {
-  let text = '';
-  try {
-    text = fs.readFileSync(CONFIG, 'utf8');
-  } catch { /* no config yet */ }
-  const before = text;
-  text = strip(text, begin(alias), end(alias));
-  if (alias === ALIAS) for (const [b, e] of [[begin(ALIAS), OLD_END], ...OLD]) text = strip(text, b, e);
+// host: {address, port, user, identityFile, knownHostsFile}, or null to remove the entry.
+// scopeName defaults to upstream (`Host twindesk`). 'fork' touches only the fork's block.
+function renderConfig(text, host, scopeName) {
+  const scope = scopeOf(scopeName);
+  let out = String(text || '');
+  const olderDefault = scope.alias === ALIAS ? [[scope.begin, '# <<< twindesk (end)']] : [];
+  for (const [b, e] of [...olderDefault, [scope.begin, scope.end], ...scope.old]) out = strip(out, b, e);
   if (host) {
     const lines = [
-      `Host ${alias}`,
+      `Host ${scope.alias}`,
       `  HostName ${host.address}`,
       `  Port ${Number(host.port) || 22}`,
       `  User ${quote(host.user)}`,
       `  IdentityFile ${quote(host.identityFile)}`,
       '  IdentitiesOnly yes',
-      `  HostKeyAlias ${alias}`,
+      `  HostKeyAlias ${scope.alias}`,
       `  UserKnownHostsFile ${quote(host.knownHostsFile)}`,
       '  StrictHostKeyChecking yes',
     ];
-    text = `${text}${text && !text.endsWith('\n') ? '\n' : ''}${text ? '\n' : ''}${begin(alias)}\n${lines.join('\n')}\n${end(alias)}\n`;
+    out = `${out}${out && !out.endsWith('\n') ? '\n' : ''}${out ? '\n' : ''}${scope.begin}\n${lines.join('\n')}\n${scope.end}\n`;
   }
-  if (text === before) return;
+  return out;
+}
+
+function setHost(host, scopeName) {
+  const scope = scopeOf(scopeName);
+  let text = '';
+  try {
+    text = fs.readFileSync(CONFIG, 'utf8');
+  } catch { /* no config yet */ }
+  const next = renderConfig(text, host, scopeName);
+  if (next === text) return;
   fs.mkdirSync(SSH_DIR, { recursive: true, mode: 0o700 });
-  const backup = `${CONFIG}.before-twindesk`;
-  if (fs.existsSync(CONFIG) && !fs.existsSync(backup) && !fs.existsSync(`${CONFIG}.before-macshare`)) fs.copyFileSync(CONFIG, backup);
+  const backup = `${CONFIG}${scope.backup}`;
+  const prior = scope.priorBackup ? `${CONFIG}${scope.priorBackup}` : '';
+  if (fs.existsSync(CONFIG) && !fs.existsSync(backup) && !(prior && fs.existsSync(prior))) fs.copyFileSync(CONFIG, backup);
   const mode = fs.existsSync(CONFIG) ? fs.statSync(CONFIG).mode & 0o777 : 0o600;
-  fs.writeFileSync(CONFIG, text, { mode });
+  fs.writeFileSync(CONFIG, next, { mode });
 }
 
-// Pinned host keys for the aliases, one per line.
-function knownHosts(keys, aliases = [ALIAS]) {
-  return [].concat(aliases).flatMap((a) => keys.map((k) => `${a} ${k}`)).join('\n') + '\n';
+function aliasFor(name, id, scopeName = 'upstream') {
+  const slug = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+  return `${alias(scopeName)}-${slug || String(id || 'device').replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toLowerCase()}`;
 }
 
-module.exports = { ALIAS, setHost, knownHosts, aliasFor };
+function alias(scopeName) {
+  return scopeOf(scopeName).alias;
+}
+
+// Pinned host keys for the alias, one per line.
+function knownHosts(keys, scopeName) {
+  return [].concat(scopeName || 'upstream').flatMap(name => keys.map(k => `${alias(name)} ${k}`)).join('\n') + '\n';
+}
+
+module.exports = { ALIAS, setHost, knownHosts, renderConfig, alias, aliasFor };

@@ -142,7 +142,8 @@ final class Injector {
     case "in.md", "in.mu":
       button((ev["b"] as? NSNumber)?.intValue ?? 0, down: t == "in.md", at: point(ev, bounds))
     case "in.wh":
-      scroll(dx: (ev["dx"] as? NSNumber)?.doubleValue ?? 0, dy: (ev["dy"] as? NSNumber)?.doubleValue ?? 0, lines: false)
+      let at = ev["x"] != nil && ev["y"] != nil ? point(ev, bounds) : nil
+      scroll(dx: (ev["dx"] as? NSNumber)?.doubleValue ?? 0, dy: (ev["dy"] as? NSNumber)?.doubleValue ?? 0, lines: false, at: at)
     case "in.kd", "in.ku":
       guard let code = ev["code"] as? String else { return }
       key(code, down: t == "in.kd")
@@ -174,25 +175,29 @@ final class Injector {
   }
 
   /// Scroll in DOM sign (positive dy = see content further down); pixels, or lines (wheel notches).
-  func scroll(dx: Double, dy: Double, lines: Bool) {
+  func scroll(dx: Double, dy: Double, lines: Bool, at: CGPoint? = nil) {
     let clamp = { (v: Double) in Int32(max(-10000, min(10000, -v.rounded()))) }
     let e = CGEvent(scrollWheelEvent2Source: source, units: lines ? .line : .pixel, wheelCount: 2,
                     wheel1: clamp(dy), wheel2: clamp(dx), wheel3: 0)
     e?.flags = flags
+    if let at = at { e?.location = at }
     post(e)
   }
 
   func key(_ code: String, down: Bool) {
     if let kt = KeyCodes.system[code] { return systemKey(kt, down: down) }
-    if code == "Space" {
-      let held = Set(heldMods.map(Injector.kind))
-      if down && InputSourceShortcut.shouldSwitch(heldKinds: held) {
+    if code == "Space", let space = KeyCodes.vk(code) {
+      // Keep repeats and key-up on the path chosen for the first key-down.
+      if swallowSpace {
+        if down { modsOnly = false } else { swallowSpace = false }
+        return
+      }
+      if down && !heldKeys.contains(space) && InputSourceShortcut.shouldSwitch(heldKinds: Set(heldMods.map(Injector.kind))) {
         swallowSpace = true
         modsOnly = false
         InputSources.next()
         return
       }
-      if !down && swallowSpace { swallowSpace = false; return }
     }
     if KeyCodes.modifiers[code] != nil || code == "Fn" {
       if down {
@@ -271,6 +276,9 @@ final class Injector {
 
   /// Key-up every key and button we hold, clear modifiers.
   func releaseAll() {
+#if MULTI
+    Capture.shared.clearScreenInput()
+#endif
     for vk in heldKeys {
       let e = CGEvent(keyboardEventSource: source, virtualKey: vk, keyDown: false)
       e?.flags = flags

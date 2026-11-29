@@ -14,8 +14,8 @@
 
   // The sidebar's order and groups (as ../ui-start.js): the device and Connection, the phone's own
   // things, screens, input, sharing, media; General below a line.
-  const GROUP = { overview: 0, connection: 0, messages: 1, calls: 1, media: 1, papps: 1, mirror: 2, receive: 2, share: 2, apps: 2, cursor: 3, keyboard: 3, remote: 3, clipboard: 4, notifications: 4, files: 4, pfiles: 4, mount: 4, audio: 5, camera: 5, rezume: 5, terminal: 5 };
-  const ORDER = { overview: 0, connection: 1, messages: 5, calls: 6, media: 7, papps: 8, mirror: 10, receive: 11, share: 12, apps: 13, cursor: 20, keyboard: 21, remote: 22, clipboard: 40, notifications: 41, files: 42, pfiles: 43, mount: 44, audio: 60, camera: 61, rezume: 62, terminal: 63, multi: 95, debug: 96, general: 100, about: 110 };
+  const GROUP = { overview: 0, connection: 0, messages: 1, calls: 1, media: 1, papps: 1, mirror: 2, receive: 2, share: 2, apps: 2, cursor: 3, keyboard: 3, remote: 3, activity: 4, clipboard: 4, notifications: 4, files: 4, pfiles: 4, mount: 4, audio: 5, camera: 5, rezume: 5, terminal: 5 };
+  const ORDER = { overview: 0, connection: 1, messages: 5, calls: 6, media: 7, papps: 8, mirror: 10, receive: 11, share: 12, apps: 13, cursor: 20, keyboard: 21, remote: 22, activity: 39, clipboard: 40, notifications: 41, files: 42, pfiles: 43, mount: 44, audio: 60, camera: 61, rezume: 62, terminal: 63, multi: 95, debug: 96, general: 100, about: 110 };
   const orderOf = (d) => ORDER[UI.baseOf(d)] ?? d.order ?? 50; // a kind's own version of a page (variantOf): the page's place
   let lastGroup = null;
   let gap = null; // the gap before the current group (hidden with the group: renderSidebar)
@@ -45,7 +45,7 @@
     if (def.bottom) navBtn.dataset.bottom = '1';
     navBtn.onclick = () => show(def.id, true);
     nav.append(el('li', {}, [navBtn]));
-    views.set(def.id, { def, ...buildPage(def), navBtn, stateEl, gap });
+    views.set(def.id, { def, ...buildPage(def), navBtn, stateEl, gap, label });
   }
   UI.arrangeHold(nav);
 
@@ -87,7 +87,7 @@
     } catch (e) { // one tab that fails to build doesn't take the rest of the sidebar with it
       console.error('build ' + def.id + ':', e);
     }
-    return { page, body, master, render, wifiNote, devTag, art };
+    return { page, body, master, h1Text, descEl, render, wifiNote, devTag, art };
   }
 
   // The session is through Bluetooth (pages that need Wi-Fi say so).
@@ -172,6 +172,12 @@
     // Tabs that don't apply to the peer (a phone has no terminal or screen to share to it…). A web
     // device picked: its own pages, then Connection, TwinDesk Web, AirPlay & SMB, General and About.
     for (const v of views.values()) {
+      if (v.def.titleFor && v.label) {
+        const title = v.def.titleFor(s);
+        if (v.label.textContent !== title) v.label.textContent = v.h1Text.textContent = title;
+      }
+      const description = v.def.descFor?.(s);
+      if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
       const hide = UI.tourPeek === v.def.id ? false : UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
         : !!v.def.web || !!(v.def.hidden && v.def.hidden(s));
       if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
@@ -229,14 +235,22 @@
   // A phone clicked to connect becomes the selected device once it's connected (#317), as a second
   // click did: { id, until }, given up after a minute.
   let connectWant = null;
-  let assetsSeen = -1;
+  let assetsSeen = '';
+  let assetsDevice = null;
   function renderPhones(s) {
     const ph = s.phone || { nearby: [] };
-    if (ph.assets !== assetsSeen) {
-      assetsSeen = ph.assets;
+    const deviceId = ph.connected?.id || null;
+    const assetKey = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
+    if (assetKey !== assetsSeen) {
+      assetsSeen = assetKey;
+      if (deviceId !== assetsDevice) {
+        assetsDevice = deviceId;
+        UI.phoneWall = '';
+      }
       api.phoneAssets().then((a) => {
+        if (assetKey !== assetsSeen || ('deviceId' in a && a.deviceId !== deviceId)) return;
         UI.phoneAssets = a;
-        UI.phoneWall = a.wallpaper ? 'url("' + a.wallpaper + '")' : '';
+        UI.phoneWall = a.wallpaper ? `url("${a.wallpaper}")` : '';
         phonesKey = '';
         if (UI.state) render(UI.state);
       }, () => {});
@@ -271,7 +285,7 @@
         setTimeout(() => pick(want), 0); // after this render: pick selects it and opens its sections
       }
     }
-    const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors]), colors, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
+    const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors, x.platform, x.display]), colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
     if (key === phonesKey) {
       const subs = new Map(tiles.map((t) => [t.id, t.sub]));
       for (const b of $('phones').children) {
@@ -287,7 +301,8 @@
         const mine = (ph.phones || []).find((x) => x.id === t.id) || null;
         const dcolors = mine && mine.colors ? mine.colors : colors;
         wall = el('span', { class: 'phone-wall' }, [UI.icon('phone')]);
-        if (t.connected && UI.phoneWall && (!ph.activeId || ph.activeId === t.id)) wall.style.backgroundImage = UI.phoneWall;
+        if (t.os === 'ios') UI.deviceParts.iosPic(wall, t.id === deviceId ? info : mine || {}, UI.deviceParts.iosPreview(ph, t.id), 46);
+        else if (t.connected && UI.phoneWall && (!ph.activeId || ph.activeId === t.id)) wall.style.backgroundImage = UI.phoneWall;
         else if (t.connected && dcolors) wall.style.backgroundImage = 'linear-gradient(160deg, ' + dcolors.join(', ') + (dcolors.length === 1 ? ', ' + dcolors[0] : '') + ')';
       } else {
         wall = el('span', { class: 'phone-wall computer-wall' }, [UI.osIcon(UI.osOf ? UI.osOf(t) : t.os)]);

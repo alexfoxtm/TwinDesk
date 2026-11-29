@@ -35,11 +35,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.accessibilityservice.AccessibilityService
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 class DevCtl(core: Core) : Feature(core) {
     companion object {
@@ -52,18 +55,44 @@ class DevCtl(core: Core) : Feature(core) {
     private val main = Handler(Looper.getMainLooper())
     private val sendSoon = Runnable { sendState() }
     private var watching = false
+    private var packagesWatching = false
+    private var peerAsks = false
+    private var askedUntil = 0L
+    private val tops = TopLookup()
     private var torchOn = false
     private var ringtone: Ringtone? = null
     private var alarmBefore = -1
-    private var last = ""
+    private val stateBuilds = DeviceStateBuilds(
+        executor = Executors.newSingleThreadExecutor { Thread(it, "td-device-state").apply { isDaemon = true } },
+        post = { main.post(it) },
+        scheduleDeadline = { main.postDelayed(it, 20_000L) },
+        cancelDeadline = { main.removeCallbacks(it) },
+        current = { if (core.link.connected) core.link.sessionMarker() else null },
+        capture = ::captureState,
+        sendFor = { marker, message -> core.link.sendFor(marker, message) },
+        onTimeout = { android.util.Log.w("TwinDesk", "Device state build timed out") },
+    )
 
     // The computer's own controls, for the Computer page (null: it hasn't said: an older TwinDesk).
     @Volatile var computer: JSONObject? = null; private set
     var onComputer: (() -> Unit)? = null
 
     override fun onWelcome(host: Host) {
+        val marker = core.link.sessionMarker()
+        main.post {
+            if (marker == null || core.link.sessionMarker() !== marker) return@post
+            welcomed()
+        }
+    }
+
+    private fun welcomed() {
         computer = null
-        last = ""
+        peerAsks = false
+        askedUntil = 0L
+        main.removeCallbacks(askExpired)
+        stateBuilds.resetKey()
+        // Until the computer's first dev.state, it may be a build that never asks. Keep today's stream.
+        watchPackages(true)
         watch(true)
         sendState()
         askTries = 0
@@ -79,16 +108,19 @@ class DevCtl(core: Core) : Feature(core) {
         override fun run() {
             if (!core.link.connected || computer != null || askTries >= 6) return
             askTries++
-            last = ""
-            asking = true
-            try { sendState() } finally { asking = false }
+            sendState(ask = true)
             main.postDelayed(this, 1500L * (askTries + 1))
         }
     }
 
     override fun onClosed() {
         main.removeCallbacks(askAgain)
+        main.removeCallbacks(askExpired)
+        main.post { stateBuilds.closed() }
+        peerAsks = false
+        askedUntil = 0L
         watch(false)
+        watchPackages(false)
         ring(false)
         computer = null
         main.post { onComputer?.invoke() }
@@ -97,11 +129,27 @@ class DevCtl(core: Core) : Feature(core) {
     override fun onMessage(t: String, m: JSONObject): Boolean {
         when (t) {
             DO -> main.post { act(m) }
-            STATE -> { computer = m; core.changed(); main.post { onComputer?.invoke() } }
+            STATE -> {
+                computer = m
+                if (m.optInt("asks") == 1) peerAsks = true
+                val asking = m.optBoolean("ask")
+                if (asking) noteAsk(SystemClock.elapsedRealtime() + DEV_ASKED_MS)
+                if (asking) sendState()
+                refreshWatch()
+                core.changed()
+                main.post { onComputer?.invoke() }
+            }
             // Explorer's Capture from phone on the computer: the camera here, each photo there.
             CaptureActivity.T -> main.post {
-                if (m.optBoolean("on")) runCatching { ctx.startActivity(android.content.Intent(ctx, CaptureActivity::class.java).putExtra("once", m.optBoolean("once")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                else CaptureActivity.running?.end(tell = false)
+                if (m.optBoolean("on")) {
+                    CaptureActivity.running?.end(tell = false) // a photo or a scan already open closes before the next one
+                    runCatching {
+                        ctx.startActivity(android.content.Intent(ctx, CaptureActivity::class.java)
+                            .putExtra("once", m.optBoolean("once"))
+                            .putExtra("mode", m.optString("mode")) // "scan" or absent: a normal capture (older computers)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                } else CaptureActivity.running?.end(tell = false)
             }
             else -> return false
         }
@@ -135,7 +183,8 @@ class DevCtl(core: Core) : Feature(core) {
                 "volume" -> volume(m.optDouble("level", -1.0))
             }
         }
-        later(250)
+        // One result even when the computer is not watching. While it is, the usual debounce applies.
+        if (deviceStateLive(peerAsks, askedUntil, SystemClock.elapsedRealtime())) later(250) else sendState()
     }
 
     private val audio get() = ctx.getSystemService(AudioManager::class.java)
@@ -151,7 +200,11 @@ class DevCtl(core: Core) : Feature(core) {
         ringtone = null
         if (was && !on) { Notify.cancelRinging(ctx); core.changed() }
         if (alarmBefore >= 0) { runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, alarmBefore, 0) }; alarmBefore = -1 }
-        if (!on) { later(0); return }
+        if (!on) {
+            // Stopping on the phone, or at the timeout, still tells the Mac when its window is hidden.
+            if (ringStopPublishesNow(deviceStateLive(peerAsks, askedUntil, SystemClock.elapsedRealtime()))) sendState() else later(0)
+            return
+        }
         val uri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return
         val r = RingtoneManager.getRingtone(ctx, uri) ?: return
@@ -199,14 +252,20 @@ class DevCtl(core: Core) : Feature(core) {
     }
 
     private fun torch(on: Boolean) {
-        val cm = ctx.getSystemService(CameraManager::class.java) ?: return
-        val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } ?: return
-        cm.setTorchMode(id, on)
+        var applied = false
+        runCatching {
+            val cm = ctx.getSystemService(CameraManager::class.java) ?: return@runCatching
+            val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } ?: return@runCatching
+            cm.setTorchMode(id, on)
+            applied = true
+        }
+        torchOn = torchReported(torchOn, on, applied)
     }
 
     // Do not disturb: the notification listener may set it (the full app), else with Do not
     // disturb access, else its settings open.
     private fun dnd(on: Boolean) {
+        if (!on) core.silence.personOff() // … and what Silence together turned on for the computer: its own rule, which this filter doesn't reach
         val f = if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.isNotificationPolicyAccessGranted) { nm.setInterruptionFilter(f); return }
@@ -241,8 +300,21 @@ class DevCtl(core: Core) : Feature(core) {
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun sendState() {
-        if (!core.link.connected) return
+    private fun sendState(ask: Boolean = false) = stateBuilds.request(ask)
+
+    private fun captureState(ask: Boolean): () -> Pair<String, JSONObject> {
+        val torch = torchOn
+        val ringing = ringing
+        val lock = InputService.running != null && Build.VERSION.SDK_INT >= 28
+        return {
+            val message = buildState(torch, ringing, lock)
+            val key = message.toString()
+            if (ask) message.put("ask", true)
+            key to message
+        }
+    }
+
+    private fun buildState(torch: Boolean, ringing: Boolean, lock: Boolean): JSONObject {
         val qs = JSONObject()
         val detail = JSONObject()
         val panel = JSONObject()
@@ -263,7 +335,7 @@ class DevCtl(core: Core) : Feature(core) {
             val m = w?.javaClass?.getMethod("isWifiApEnabled")
             if (m != null) qs.put("hotspot", m.invoke(w) == true)
         }
-        if (ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) qs.put("torch", torchOn)
+        if (ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) qs.put("torch", torch)
         runCatching { qs.put("dnd", ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) }
         runCatching { qs.put("rotate", Settings.System.getInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1) }
         runCatching { qs.put("saver", ctx.getSystemService(PowerManager::class.java).isPowerSaveMode) }
@@ -278,17 +350,12 @@ class DevCtl(core: Core) : Feature(core) {
             qs.put("ringer", when (a.ringerMode) { AudioManager.RINGER_MODE_SILENT -> "silent"; AudioManager.RINGER_MODE_VIBRATE -> "vibrate"; else -> "ring" })
         }
         val can = JSONObject().put("ring", true).put("qs", true).put("ringer", true).put("volume", true)
-        if (InputService.running != null && Build.VERSION.SDK_INT >= 28) can.put("lock", true)
-        val m = msg(STATE, "can" to can, "ringing" to (ringtone != null), "qs" to qs, "info" to info())
+        if (lock) can.put("lock", true)
+        val m = msg(STATE, "can" to can, "ringing" to ringing, "qs" to qs, "info" to info())
         m.put("app", JSONObject().put("v", BuildConfig.VERSION_NAME)) // which TwinDesk (shared/appinfo.js): the computer warns when it's older
         top()?.let { m.put("top", jsonArray(it)) }
-        val k = m.toString()
-        if (k == last) return
-        last = k
-        if (asking) m.put("ask", true) // the computer answers with its own (shared/devctl.js)
-        core.send(m)
+        return stampDeviceAsks(m)
     }
-    private var asking = false
 
     // For the computer's Overview card: storage, the network, the signal.
     private fun info(): JSONObject {
@@ -326,7 +393,11 @@ class DevCtl(core: Core) : Feature(core) {
     }
 
     // The most used apps of the last week, with Usage access (wireless debugging grants it).
-    private fun top(): List<String>? {
+    // Cached for five minutes. Dropped when an app is installed or removed, or the link closes.
+    // No usage access returns nothing and does not scan the launcher.
+    private fun top(): List<String>? = tops.lookup(SystemClock.elapsedRealtime(), ::queryTop, ::launchablePackages)
+
+    private fun queryTop(): List<String>? {
         val ops = ctx.getSystemService(AppOpsManager::class.java)
         @Suppress("DEPRECATION")
         val mode = runCatching { ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) }.getOrDefault(AppOpsManager.MODE_IGNORED)
@@ -340,9 +411,34 @@ class DevCtl(core: Core) : Feature(core) {
             .entries.sortedByDescending { it.value }.take(8).map { it.key }
     }
 
+    private fun launchablePackages(): Set<String> = runCatching {
+        ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.packageName }
+            .toSet()
+    }.getOrDefault(emptySet())
+
     private fun later(ms: Long) {
+        if (!deviceStateLive(peerAsks, askedUntil, SystemClock.elapsedRealtime())) return
         main.removeCallbacks(sendSoon)
         main.postDelayed(sendSoon, ms + 150)
+    }
+
+    private fun noteAsk(until: Long) {
+        askedUntil = until
+        main.removeCallbacks(askExpired)
+        val delay = monotonicAskDelay(until, SystemClock.elapsedRealtime())
+        if (delay > 0) main.postDelayed(askExpired, delay) else refreshWatch()
+    }
+
+    private val askExpired = Runnable { refreshWatch() }
+
+    /** Sensors and the minute poll run only while a build that speaks "asks" still has a fresh one. */
+    private fun refreshWatch() {
+        val connected = core.link.connected
+        val live = connected && deviceStateLive(peerAsks, askedUntil, SystemClock.elapsedRealtime())
+        if (!live) main.removeCallbacks(sendSoon)
+        watch(live)
+        if (!connected) watchPackages(false)
     }
 
     // ---- watching for changes while connected ----
@@ -357,7 +453,34 @@ class DevCtl(core: Core) : Feature(core) {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) { torchOn = enabled; later(100) }
     }
     private val poll = object : Runnable {
-        override fun run() { later(0); main.postDelayed(this, 60_000) } // volume and the most used apps
+        override fun run() {
+            // The ask window closed between polls: drop the sensors instead of building another snapshot.
+            if (!deviceStateLive(peerAsks, askedUntil, SystemClock.elapsedRealtime())) {
+                refreshWatch()
+                return
+            }
+            later(0)
+            main.postDelayed(this, 60_000) // volume and the most used apps
+        }
+    }
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { tops.invalidate() }
+    }
+
+    private fun watchPackages(on: Boolean) {
+        // Off drops the usage cache too: installs while the link is down must not stay cached.
+        if (!on) tops.invalidate()
+        if (on == packagesWatching) return
+        packagesWatching = on
+        if (on) {
+            val f = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addDataScheme("package")
+            }
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(packageReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+            else ctx.registerReceiver(packageReceiver, f)
+        } else runCatching { ctx.unregisterReceiver(packageReceiver) }
     }
 
     private fun watch(on: Boolean) = main.post {
@@ -385,6 +508,162 @@ class DevCtl(core: Core) : Feature(core) {
             runCatching { cm?.unregisterTorchCallback(torchCb) }
             main.removeCallbacks(poll)
             main.removeCallbacks(sendSoon)
+        }
+    }
+}
+
+internal fun shouldSendDeviceState(owner: Any, current: Any?, previous: String, next: String, ask: Boolean): Boolean =
+    owner === current && (ask || previous != next)
+
+internal const val DEV_ASKED_MS = 150_000L
+internal const val TOP_FRESH_MS = 5 * 60_000L
+
+/** A peer that never says `asks` is served as before. A peer that does is served only while its last ask is fresh. */
+internal fun deviceStateLive(peerAsks: Boolean, askedUntil: Long, now: Long): Boolean =
+    !peerAsks || now < askedUntil
+
+/** Delay until an ask expires. A backward clock does not schedule a negative wait. */
+internal fun monotonicAskDelay(until: Long, now: Long): Long {
+    val delay = until - now
+    return if (delay < 0L) 0L else delay
+}
+
+/** Stop ringing publishes at once when the computer is not watching. A live window keeps the debounce. */
+internal fun ringStopPublishesNow(live: Boolean): Boolean = !live
+
+/** The torch we report is the one the camera accepted. A miss or a throw keeps the previous state. */
+internal fun torchReported(previous: Boolean, requested: Boolean, applied: Boolean): Boolean =
+    if (applied) requested else previous
+
+/** Marks a phone snapshot as one the computer may ask to refresh (shared/devctl.js). */
+internal fun stampDeviceAsks(message: JSONObject): JSONObject = message.put("asks", 1)
+
+/** The 7-day usage list, kept until it is five minutes old or the installed package set changes. */
+internal class TopCache {
+    private var at = 0L
+    private var packages: Set<String> = emptySet()
+    private var value: List<String>? = null
+    private var have = false
+
+    fun get(now: Long, packages: Set<String>): List<String>? {
+        if (!have || packages != this.packages) return null
+        val age = now - at
+        if (age < 0L || age >= TOP_FRESH_MS) return null
+        return value
+    }
+
+    fun put(now: Long, packages: Set<String>, value: List<String>?) {
+        at = now
+        this.packages = packages
+        this.value = value
+        have = true
+    }
+
+    fun invalidate() {
+        have = false
+    }
+}
+
+/**
+ * The usage-list cache plus the generation of the installed package set.
+ * A package broadcast or a disconnect bumps the generation, and a query that
+ * started before that bump is not stored. No usage access returns nothing and
+ * does not scan the launcher.
+ */
+internal class TopLookup(
+    private val cache: TopCache = TopCache(),
+) {
+    private val lock = Any()
+    private val gen = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var packages: Set<String>? = null
+
+    fun invalidate() {
+        synchronized(lock) {
+            gen.incrementAndGet()
+            packages = null
+            cache.invalidate()
+        }
+    }
+
+    fun lookup(now: Long, query: () -> List<String>?, launchable: () -> Set<String>): List<String>? {
+        val before = synchronized(lock) {
+            val pkgs = packages
+            if (pkgs != null) cache.get(now, pkgs)?.let { return it }
+            pkgs
+        }
+        val start = gen.get()
+        val result = query() ?: return null
+        if (gen.get() != start) return result
+        val after = packages ?: launchable()
+        synchronized(lock) {
+            if (gen.get() != start) return result
+            if (packages == null) packages = after
+            val current = packages ?: return result
+            if (current != after) return result
+            if (before == null || before == current) cache.put(now, current, result)
+        }
+        return result
+    }
+}
+
+
+// Main owns the queue and publication. The worker only runs the captured build.
+internal class DeviceStateBuilds<T>(
+    private val executor: Executor,
+    private val post: (Runnable) -> Unit,
+    private val scheduleDeadline: (Runnable) -> Unit,
+    private val cancelDeadline: (Runnable) -> Unit,
+    private val current: () -> Any?,
+    private val capture: (Boolean) -> () -> Pair<String, T>,
+    private val sendFor: (Any, T) -> Boolean,
+    private val onTimeout: () -> Unit,
+) {
+    private var building = false
+    private var pending: Boolean? = null
+    private var last = ""
+
+    fun resetKey() {
+        last = ""
+    }
+
+    fun closed() {
+        pending = null
+    }
+
+    fun request(ask: Boolean) {
+        val marker = current() ?: return
+        if (building) {
+            pending = ask || pending == true
+            return
+        }
+        val build = try {
+            capture(ask)
+        } catch (e: Exception) {
+            android.util.Log.e("TwinDesk", "Device state capture failed", e)
+            return
+        }
+        building = true
+        var expired = false
+        // A blocked Android system call may ignore cancellation. Keep its slot until it
+        // returns, so timeouts cannot accumulate workers or reorder state messages.
+        val deadline = Runnable {
+            expired = true
+            onTimeout()
+        }
+        scheduleDeadline(deadline)
+        executor.execute {
+            val result = runCatching(build)
+            post {
+                cancelDeadline(deadline)
+                building = false
+                if (!expired) result.getOrNull()?.let { (key, message) ->
+                    if (shouldSendDeviceState(marker, current(), last, key, ask) &&
+                        sendFor(marker, message)) last = key
+                }
+                val followUp = pending
+                pending = null
+                if (followUp != null) request(followUp)
+            }
         }
     }
 }

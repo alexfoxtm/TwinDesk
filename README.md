@@ -734,6 +734,8 @@ Install .apk files on the phone straight from the computer.
 
 Browse the phone's **photos and videos** by **album**, open any of them big (or in another app with
 **Open with…**), save or remove one or many.
+On a Mac, Photos can also **notify you when an Android phone's camera takes a photo or a video**
+(off until you switch it on; the phone says only how many, and nothing is copied until you save it).
 **Phone Files** browses the phone's whole storage: save, upload, rename, delete, or just drop files
 on the page. **Shared folders work both ways.** On a Mac, **Mount** puts the phone in Finder like
 any drive.
@@ -789,6 +791,9 @@ to show what's on your screen. Use touch as the mouse, or switch on touchpad mod
 
 - **Files.** *Send to computer* or *Copy to computer* from any Android app's share menu; from the
   computer, the Share menu, *Send to*, a drag across the screen edge or <kbd>⌃⌥C</kbd> / <kbd>Ctrl+Alt+C</kbd>.
+- **Files with LocalSend-compatible apps** (Mac and Android, off until you turn it on): find devices
+  that speak the LocalSend protocol, send them files and accept theirs one transfer at a time. See
+  [docs/localsend.md](docs/localsend.md).
 - **Clipboard.** Text and pictures both ways, the phone's screenshots included.
 - **Notifications.** The phone's on the computer as native notifications, or in TwinDesk's own
   pop-ups with Reply, buttons, pictures and live progress; per app Show, No pop-ups or Hide, paused

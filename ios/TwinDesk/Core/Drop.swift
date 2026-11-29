@@ -52,9 +52,23 @@ final class Drop: Feature {
     private var thumbs = NSCache<NSString, UIImage>()
     private var me: String { core.store.deviceId }
     private var saving = false
+    private var route: Link.FileRoute? // owned by q, separate from the persisted room
 
-    private func isId(_ s: String) -> Bool { s.range(of: "^[A-Za-z0-9_.:-]{1,64}$", options: .regularExpression) != nil }
-    private func isItemId(_ s: String) -> Bool { s.range(of: "^[A-Za-z0-9_-]{8,64}$", options: .regularExpression) != nil }
+    private func current(_ captured: Link.FileRoute) -> Bool {
+        route == captured && core.link.fileRouteCurrent(captured)
+    }
+
+    @discardableResult
+    private func sendOnRoute(_ message: JSON, _ captured: Link.FileRoute) -> Bool {
+        current(captured) && onFlag && core.link.sendFile(message, route: captured)
+    }
+
+    private func chosen(_ target: String) -> Bool {
+        DropPolicy.maySelect(target, members: members.map(\.id))
+    }
+
+    private func isId(_ s: String) -> Bool { DropPolicy.isID(s) }
+    private func isItemId(_ s: String) -> Bool { DropPolicy.isItemID(s) }
 
     // ---- the room on disk (on q) ----
 
@@ -131,7 +145,15 @@ final class Drop: Feature {
 
     func blockedList() -> [(id: String, name: String)] { q.sync { load(); return blocked.map { ($0.key, $0.value) }.sorted { $0.name < $1.name } } }
 
-    func view() -> [Item] { q.sync { load(); return Array(items.filter { shown($0) }.suffix(300)) } }
+    func view() -> [Item] {
+        q.sync {
+            load()
+            return items.filter { shown($0) }.suffix(300).map { item in
+                Item(id: item.id, from: item.from, name: item.name, os: item.os, at: item.at, to: item.to,
+                     text: item.text, file: item.file, gone: item.gone, hid: item.hid, k: item.k)
+            }
+        }
+    }
 
     func unread() -> Int { q.sync { load(); return onFlag ? items.filter { $0.k > readK && $0.from != me && shown($0) }.count : 0 } }
 
@@ -142,8 +164,18 @@ final class Drop: Feature {
 
     // ---- the link ----
 
-    override func onWelcome(_ host: Computer, _ m: JSON) { DispatchQueue.main.async { self.members = [] }; hello() }
-    override func onClosed() { DispatchQueue.main.async { self.members = []; self.core.changed() } }
+    override func onWelcome(_ host: Computer, _ m: JSON) {
+        let captured = core.link.fileRoute()
+        q.sync { route = captured }
+        members = []
+        hello()
+    }
+
+    override func onClosed() {
+        q.sync { route = nil }
+        members = []
+        core.changed()
+    }
 
     private func hello() {
         guard on else { return }
@@ -154,49 +186,78 @@ final class Drop: Feature {
         }
         var m: JSON = ["ids": ids, "gone": gone]
         if since > 0 { m["since"] = since }
-        _ = core.send(msg(Self.HI, m))
+        guard let captured = core.link.fileRoute() else { return }
+        q.async { _ = self.sendOnRoute(msg(Self.HI, m), captured) }
         ask()
     }
 
     // The To picker's devices (the page asks when it opens).
-    func ask() { if on && core.connected { _ = core.send(msg(Self.WHO)) } }
+    func ask() {
+        guard on, let captured = core.link.fileRoute() else { return }
+        q.async { _ = self.sendOnRoute(msg(Self.WHO), captured) }
+    }
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
+        if t == "drop.route" {
+            guard let captured = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(captured) else { return true }
+            q.sync { route = captured }
+            members = []
+            hello()
+            return true
+        }
         guard [Self.HI, Self.MSGS, Self.MSG, Self.DEL, Self.WHO].contains(t) else { return false }
-        guard on else { return true }
-        switch t {
-        case Self.HI: q.async { self.answer(m) }
-        case Self.WHO:
-            let list = ((m["members"] as? [JSON]) ?? []).filter { isId($0.str("id", max: 64)) && $0.str("id", max: 64) != me }
-                .map { Member(id: $0.str("id", max: 64), name: $0.str("name", max: 64), os: $0.str("os", max: 10), online: $0.bool("online")) }
-            DispatchQueue.main.async { self.members = list; self.core.changed() }
-        case Self.MSGS:
-            q.async {
-                var any = false
-                for x in ((m["items"] as? [JSON]) ?? []).prefix(150) { any = self.take(x) || any }
-                if any { self.core.changed() }
+        guard let captured = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(captured), on else { return true }
+        if t == Self.WHO {
+            guard let raw = m["members"] as? [JSON], raw.count <= 64 else { return true }
+            var ids = Set<String>()
+            let list = raw.compactMap { member -> Member? in
+                guard let id = member["id"] as? String, isId(id), id != me, ids.insert(id).inserted,
+                      let name = member["name"] as? String, !name.isEmpty, name.count <= 64,
+                      name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+                return Member(id: id, name: name, os: member.str("os", max: 10), online: member.bool("online"))
             }
-        case Self.MSG: q.async { if let x = m.obj("item"), self.take(x) { self.core.changed() } }
-        default: q.async { var x = m; x["gone"] = true; if self.take(x) { self.core.changed() } }
+            guard list.count == raw.count else { return true }
+            members = list
+            core.changed()
+            return true
+        }
+        q.async {
+            guard self.current(captured), self.onFlag else { return }
+            switch t {
+            case Self.HI: self.answer(m, route: captured)
+            case Self.MSGS:
+                var any = false
+                for x in ((m["items"] as? [JSON]) ?? []).prefix(150) {
+                    guard self.current(captured), self.onFlag else { break }
+                    any = self.take(x, route: captured) || any
+                }
+                if any { self.core.changed() }
+            case Self.MSG:
+                if let x = m.obj("item"), self.take(x, route: captured) { self.core.changed() }
+            default:
+                var x = m
+                x["gone"] = true
+                if self.take(x, route: captured) { self.core.changed() }
+            }
         }
         return true
     }
 
     // On q.
-    private func answer(_ m: JSON) {
+    private func answer(_ m: JSON, route captured: Link.FileRoute) {
         load()
         let have = Set(((m["ids"] as? [String]) ?? []).prefix(Self.hiIds * 2))
         let buried = Set(((m["gone"] as? [String]) ?? []).prefix(Self.hiIds))
         let since = m.int64("since")
-        let lack = items.filter { !$0.hid && (!have.contains($0.id) || ($0.gone && !buried.contains($0.id))) && $0.at >= since }.suffix(150)
+        let lack = items.filter { DropPolicy.mayAnswer(author: $0.from, me: me) && !$0.hid && (!have.contains($0.id) || ($0.gone && !buried.contains($0.id))) && $0.at >= since }.suffix(150)
         var batch: [JSON] = [], size = 0
         for x in lack {
             guard let w = wire(x) else { continue }
             let n = ((w["file"] as? JSON)?["data"] as? String)?.count ?? (200 + x.text.count)
-            if !batch.isEmpty && size + n > Self.batch { _ = core.send(msg(Self.MSGS, ["items": batch])); batch = []; size = 0 }
+            if !batch.isEmpty && size + n > Self.batch { _ = sendOnRoute(msg(Self.MSGS, ["items": batch]), captured); batch = []; size = 0 }
             batch.append(w); size += n
         }
-        if !batch.isEmpty { _ = core.send(msg(Self.MSGS, ["items": batch])) }
+        if !batch.isEmpty { _ = sendOnRoute(msg(Self.MSGS, ["items": batch]), captured) }
     }
 
     private func wire(_ x: Item, data: Data? = nil) -> JSON? {
@@ -217,10 +278,10 @@ final class Drop: Feature {
     }
 
     // An item from the computer (on q): kept the first time, when this iPhone may see it. True when the room changed.
-    private func take(_ j: JSON) -> Bool {
-        let id = j.str("id", max: 64), from = j.str("from", max: 64), at = j.int64("at")
-        let to = j.str("to", max: 64).isEmpty ? "*" : j.str("to", max: 64)
-        guard isItemId(id), isId(from), at > 0, to == "*" || isId(to), mine(to, from) else { return false }
+    private func take(_ j: JSON, route captured: Link.FileRoute) -> Bool {
+        guard current(captured), onFlag else { return false }
+        guard let header = DropPolicy.header(j, me: me) else { return false }
+        let id = header.id, from = header.from, to = header.to, at = header.at
         let gone = j.bool("gone")
         load()
         if let old = byId[id] {
@@ -247,11 +308,15 @@ final class Drop: Feature {
             do { try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try d.write(to: u) }
             catch { return false }
         }
+        guard current(captured), onFlag else { dropFile(fresh); return false }
         insert(fresh)
         save()
         if shown(fresh) && fresh.from != me {
             let n = items.filter { $0.k > readK && $0.from != me && shown($0) }.count
-            DispatchQueue.main.async { if !self.core.inFront { Notifier.shared.drop(fresh.name, fresh.text.isEmpty ? (fresh.file?.name ?? "") : fresh.text, count: n) } }
+            DispatchQueue.main.async {
+                guard self.core.link.fileRouteCurrent(captured), self.on, !self.core.inFront else { return }
+                Notifier.shared.drop(fresh.name, fresh.text.isEmpty ? (fresh.file?.name ?? "") : fresh.text, count: n)
+            }
         }
         return true
     }
@@ -261,35 +326,46 @@ final class Drop: Feature {
     private func newItem(_ to: String, _ text: String, _ file: FileInfo?) -> Item {
         k += 1
         return Item(id: UUID().uuidString, from: me, name: String(core.store.deviceName.prefix(64)), os: Proto.os, at: Int64(Date().timeIntervalSince1970 * 1000),
-                    to: to == "*" || !isId(to) ? "*" : to, text: text, file: file, gone: false, hid: false, k: k)
+                    to: to, text: text, file: file, gone: false, hid: false, k: k)
     }
 
     private func send(_ it: Item, _ data: Data?) {
-        guard core.connected, let w = wire(it, data: data) else { return } // it goes with the next drop.hi
-        _ = core.send(msg(Self.MSG, ["item": w]))
+        guard onFlag, let captured = route, current(captured), it.from == me,
+              let w = wire(it, data: data) else { return } // own queued messages go with the next drop.hi
+        _ = sendOnRoute(msg(Self.MSG, ["item": w]), captured)
     }
 
-    func post(to: String, text: String) {
+    @discardableResult
+    func post(to: String, text: String) -> Bool {
         let t = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxText))
-        guard !t.isEmpty, on else { return }
+        guard !t.isEmpty, on, chosen(to) else { return false }
         q.async {
             self.load()
+            guard self.onFlag else { return }
             let it = self.newItem(to, t, nil)
             self.insert(it); self.readK = self.k; self.save()
             self.core.changed()
             self.send(it, nil)
         }
+        return true
     }
 
     // Files picked here (security-scoped URLs from the file picker).
     func postFiles(to: String, urls: [URL]) {
-        guard on else { return }
+        guard on, chosen(to) else { return }
         var picked: [(String, Data?, Bool)] = [] // name, bytes, too big
         for u in urls.prefix(20) {
             let scoped = u.startAccessingSecurityScopedResource()
             let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
             if size > Self.maxFile { picked.append((u.lastPathComponent, nil, true)) }
-            else { let d = try? Data(contentsOf: u); picked.append((u.lastPathComponent, d, (d?.count ?? 0) > Self.maxFile)) }
+            else {
+                var data: Data?
+                if let handle = try? FileHandle(forReadingFrom: u) {
+                    data = try? handle.read(upToCount: Self.maxFile + 1)
+                    try? handle.close()
+                }
+                picked.append((u.lastPathComponent, data, (data?.count ?? 0) > Self.maxFile))
+            }
             if scoped { u.stopAccessingSecurityScopedResource() }
         }
         post(to: to, files: picked)
@@ -297,10 +373,15 @@ final class Drop: Feature {
 
     // A picture or file already in hand (the photo picker).
     func post(to: String, files: [(String, Data?, Bool)]) {
+        guard on, chosen(to) else { return }
         q.async {
+            self.load()
+            guard self.onFlag else { return }
             var big: [String] = []
-            for (name, data, tooBig) in files {
-                guard !tooBig, let bytes = data else { if tooBig { big.append(name) }; continue }
+            for (name, data, tooBig) in files.prefix(20) {
+                guard self.onFlag else { return }
+                if tooBig || (data?.count ?? 0) > Self.maxFile { big.append(name); continue }
+                guard let bytes = data else { continue }
                 self.load()
                 let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                 let it = self.newItem(to, "", FileInfo(name: self.safeName(name), size: Int64(bytes.count), mime: mime))
@@ -323,7 +404,9 @@ final class Drop: Feature {
             save()
             return everyone ? msg(Self.DEL, ["id": x.id, "from": x.from, "at": x.at, "to": x.to]) : [:]
         }
-        if let t = tomb, !t.isEmpty, core.connected { _ = core.send(t) }
+        if let t = tomb, !t.isEmpty, let captured = core.link.fileRoute() {
+            q.async { _ = self.sendOnRoute(t, captured) }
+        }
         core.changed()
     }
 

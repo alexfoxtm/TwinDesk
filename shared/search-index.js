@@ -34,8 +34,8 @@ const PAGES = {
   deck: { desk: 'deck', android: 'Deck', ios: 'deck' },
   clipboard: { desk: 'clipboard', android: 'Clipboard', ios: 'clipboard' },
   notifications: { desk: 'notifications', android: 'Notifications', ios: 'notifications' },
+  activity: { desk: 'activity' }, // Mac, Windows and Linux. Phones have no Activity page.
   files: { desk: 'files', android: 'Files', ios: 'files' },
-  drop: { desk: 'drop', android: 'Drop', ios: 'drop' },
   rezume: { desk: 'rezume', android: 'Rezume' },
   audio: { desk: 'audio', android: 'Sound', ios: 'audio' },
   camera: { desk: 'camera', android: 'Camera', ios: 'camera' },
@@ -48,6 +48,7 @@ const PAGES = {
   airplay: { desk: 'airplay', ios: 'airplay' },
   shortcuts: { ios: 'shortcuts' },
   general: { desk: 'general', android: 'General', ios: 'general' },
+  drop: { desk: 'drop', android: 'Drop', ios: 'drop' },
   about: { desk: 'about', android: 'About', ios: 'about' },
 };
 
@@ -81,15 +82,18 @@ const ENTRIES = [
   { t: 'Clipboard history', page: 'clipboard', k: 'copied before, recent copies, paste history, past clips' },
   { t: 'Keep history, encrypted', page: 'clipboard', k: 'save clipboard history, save notifications history, remember, keep, encrypted, restart' },
   { t: 'Phone notifications on the computer', page: 'notifications', dir: 'p2c', k: 'notifications on pc, alerts, mirror notifications, messages on computer' },
+  { t: 'Phone battery alerts', page: 'notifications', on: 'desk', k: 'low battery, fully charged, charging, battery level' },
   { t: 'Computer notifications on the phone', page: 'notifications', dir: 'c2p', k: 'pc notifications on phone, alerts' },
   { t: 'Notification history', page: 'notifications', k: 'past notifications, missed, old alerts, history' },
+  { t: 'Activity', page: 'activity', k: 'activity timeline, recent activity, what happened, newest first' },
   { t: 'Send files', page: 'files', k: 'send file, transfer, share file, airdrop, drag and drop, upload, photos to pc' },
   { t: 'Received files', page: 'files', k: 'downloads, where are files, received folder, save to' },
-  { t: 'Message all your devices', page: 'drop', k: 'drop, chat, group chat, message, send text, send link, note to self, pictures, conversation, every device' },
+  { t: 'Message all your devices', page: 'drop', k: 'drop, chat, group chat, message, send text, send link, note to self, pictures, photos, files, conversation, every device' },
   { t: 'Browse the phone’s storage', page: 'phonefiles', dir: 'p2c', k: 'phone files, file manager, storage, copy from phone, sd card' },
   { t: 'The phone as a drive', page: 'mount', dir: 'p2c', k: 'mount phone, finder, explorer, drive, disk' },
   { t: 'Phone photos on the computer', page: 'photos', dir: 'p2c', k: 'gallery, pictures, videos, copy photos' },
   { t: 'Use the phone as a webcam', page: 'camera', dir: 'p2c', k: 'phone camera on pc, webcam, video call, zoom, share camera, virtual camera' },
+  { t: 'Scan document to PDF', page: 'camera', on: 'desk android', dir: 'p2c', k: 'scan document, document scanner, continuity camera, multi page pdf, phone camera scan, pages to pdf' },
   { t: 'Use the computer’s camera on the phone', page: 'camera', dir: 'c2p', k: 'pc camera on phone, webcam' },
   { t: 'Calls on the computer', page: 'calls', dir: 'p2c', k: 'answer calls on pc, phone calls, dial, ringing' },
   { t: 'Text messages on the computer', page: 'messages', dir: 'p2c', k: 'sms, texts, whatsapp, chat, send message' },
@@ -122,6 +126,8 @@ const ENTRIES = [
   { t: 'Modules: turn pages off', page: 'general', k: 'modules, hide pages, disable features, lighter' },
   { t: 'Tour of TwinDesk', page: 'general', on: 'desk', k: 'tutorial, tour, guide, help, getting started, introduction, how to use, what is new, whats new, new features, changelog' },
   { t: 'Open at login', page: 'general', on: 'desk', k: 'startup, launch at login, autostart, boot' },
+  { t: 'Lock Mac when the phone disconnects', page: 'general', on: 'mac', k: 'proximity lock, auto lock, walk away, security, paired phone' },
+  { t: 'Lock this computer when the phone disconnects', page: 'general', on: 'windows linux', k: 'proximity lock, auto lock, walk away, security, paired phone' },
   { t: 'Run in the background', page: 'general', on: 'android', k: 'background, battery, stay connected, keep running' },
   { t: 'Battery and performance', page: 'general', k: 'battery saver, power, prioritize performance, ping, idle' },
   { t: 'Permissions', page: 'general', k: 'allow, access, privacy, accessibility, screen recording, permission' },
@@ -215,9 +221,9 @@ function match(q, entries, title = (e) => e.t) {
 // The entries for one app: 'mac', 'windows', 'linux', 'android', 'ios', each with its page id.
 function forApp(app) {
   const desk = ['mac', 'windows', 'linux'].includes(app);
-  const key = desk ? 'desk' : app;
   return ENTRIES.flatMap((e) => {
-    if (e.on && !e.on.split(' ').includes(key)) return [];
+    const on = e.on && e.on.split(' ');
+    if (on && !on.includes(app) && !(desk && on.includes('desk'))) return [];
     const p = PAGES[e.page] || {};
     const id = desk ? (app === 'mac' ? p.mac : p.win) || p.desk : p[app];
     return id ? [{ ...e, id }] : [];

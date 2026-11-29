@@ -16,7 +16,7 @@ const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 class Input {
-  constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true } = {}) {
+  constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true } = {}) {
     this.server = server;
     this.helper = helper;
     this.displays = displays;
@@ -24,6 +24,7 @@ class Input {
     this.swapKeys = swapKeys; // (from): Ctrl and Cmd swapped for that device's keys
     this.dirty = false; // something may be held in the helper
     this.from = null; // the device whose input came last (Multi-device)
+    this.focusRequest = 0;
 
     if (bus) {
       for (const t of IN_TYPES) bus.on(t, (msg, from) => takes(from) && this._onInput(msg, from));
@@ -31,22 +32,40 @@ class Input {
       bus.on(P.T.CLIP_REQUEST, (m, from) => { if (from === this.from) this.releaseAll(); }); // its Monitor 2 lost focus
       return;
     }
-    for (const t of IN_TYPES) server.on(`t:${t}`, (msg) => this._onInput(msg));
+    if (!listen) return; // Mesh authorizes and routes the same events before injection.
+    server.on('client', () => { this.focusRequest++; });
+    server.on('closed', () => { this.focusRequest++; });
+
+    for (const t of IN_TYPES) server.on(`t:${t}`, (msg, ctx) => this._onInput(msg, ctx));
     server.on('closed', () => {
       if (!server.current) this.releaseAll();
     });
     server.on(`t:${P.T.CLIP_REQUEST}`, () => this.releaseAll()); // Monitor 2 lost focus
   }
 
-  _onInput(msg, from = null) {
+  _onInput(msg, fromOrCtx = null) {
     if (msg.wid != null) return; // input for one app window: appsend.js
+    const ctx = fromOrCtx && typeof fromOrCtx === 'object' ? fromOrCtx : null;
+    const from = ctx ? (ctx.deviceId ?? null) : fromOrCtx;
     if (!this.enabled()) return;
     if (from !== this.from) { // another device's input: what the last one held goes
       this.releaseAll();
       this.from = from;
     }
-    const target = this.displays.target();
-    if (!target) return;
+    const swap = typeof this.swapKeys === 'function' ? !!this.swapKeys(from) : !!this.swapKeys;
+    if (!this.inject(msg, this.displays.target(), { swapKeys: swap })) return;
+    const samePeer = () => ctx?.authed && ctx.ws && this.server.current?.ws === ctx.ws && this.server.current?.deviceId === ctx.deviceId;
+    if (msg.t === P.T.IN_UP && (num(msg.b) | 0) <= 0 && ctx?.os === 'android' && samePeer()) {
+      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m));
+    }
+  }
+
+  inject(msg, target, { swapKeys, meshScreen, scrollAt } = {}) {
+    if (swapKeys === undefined) swapKeys = typeof this.swapKeys === 'function' ? !!this.swapKeys() : !!this.swapKeys;
+    else swapKeys = !!swapKeys;
+    if (!target) return false;
+    const route = { bounds: target.bounds };
+    if (meshScreen) route.meshScreen = meshScreen;
     let ev;
     switch (msg.t) {
       case P.T.IN_MOVE:
@@ -57,26 +76,40 @@ class Input {
         ev = { t: msg.t, x: num(msg.x), y: num(msg.y), b: Math.max(0, Math.min(4, num(msg.b) | 0)) };
         break;
       case P.T.IN_WHEEL:
-        ev = { t: msg.t, dx: num(msg.dx), dy: num(msg.dy) };
+        ev = { t: msg.t, dx: num(msg.dx), dy: num(msg.dy), ...scrollAt };
         break;
       default: // in.kd / in.ku
-        if (typeof msg.code !== 'string' || msg.code.length > 32) return;
-        ev = { t: msg.t, code: this.swapKeys(from) ? P.mapKeyFromOtherPlatform(msg.code) : msg.code };
+        if (typeof msg.code !== 'string' || msg.code.length > 32) return false;
+        ev = { t: msg.t, code: swapKeys ? P.mapKeyFromOtherPlatform(msg.code) : msg.code };
     }
     const pen = msg.t === P.T.IN_MOVE || msg.t === P.T.IN_DOWN || msg.t === P.T.IN_UP ? P.penOf(msg.pen) : null;
     if (pen) ev.pen = pen; // a phone's stylus: a tablet pen (Inject.swift)
     if (pen && msg.t === P.T.IN_MOVE) { // the stroke's samples before this one, in order
-      for (const q of P.penPoints(msg.pts, pen)) this.helper.send('input', { ev: { t: msg.t, x: q.x, y: q.y, pen: q.pen }, bounds: target.bounds });
+      for (const q of P.penPoints(msg.pts, pen)) this.helper.send('input', { ev: { t: msg.t, x: q.x, y: q.y, pen: q.pen }, ...route });
     }
-    if (msg.t !== P.T.IN_MOVE && msg.t !== P.T.IN_WHEEL) this.dirty = true;
-    this.helper.send('input', { ev, bounds: target.bounds });
+    if (meshScreen || (msg.t !== P.T.IN_MOVE && msg.t !== P.T.IN_WHEEL)) this.dirty = true;
+    this.helper.send('input', { ev, ...route });
+    return true;
+  }
+
+  textFocus(still, reply) {
+    const request = ++this.focusRequest;
+    setTimeout(async () => {
+      const current = () => request === this.focusRequest && still();
+      if (!current()) return;
+      try {
+        const focus = await this.helper.request('textFocus', {}, 1000);
+        if (current() && focus.editable === true) reply({ t: 'screen.textFocus', secure: focus.secure === true });
+      } catch (_) { /* The viewer's Keyboard button remains available. */ }
+    }, 150);
   }
 
   releaseAll() {
+    this.focusRequest++;
     if (!this.dirty) return;
     this.dirty = false;
     this.helper.send('releaseAll');
   }
 }
 
-module.exports = { Input };
+module.exports = { Input, IN_TYPES };

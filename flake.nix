@@ -99,7 +99,7 @@
               mkdir -p linux-helper/bin
               BLE_FLAGS="$(pkg-config --cflags --libs gio-2.0)"
               # The native input lane (native/tdfast): libtdfast.a built by the tdfast derivation
-              BLE_FLAGS="$BLE_FLAGS -DTDFAST -Inative/tdfast -L${tdfast}/lib -ltdfast -ldl"
+              BLE_FLAGS="$BLE_FLAGS -DTDFAST -Inative/tdfast ${tdfast}/lib/libtdfast.a -ldl"
 
               $CC -O2 -Wall -Wextra -std=gnu11 linux-helper/src/*.c \
                 -o linux-helper/bin/macshare-linuxhelper \

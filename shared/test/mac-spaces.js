@@ -1013,22 +1013,29 @@ async function main() {
     session.ctx = host;
     const seen = [];
     hub.bus.on(P.T.SCREEN_SPACE, (msg, id, source) => seen.push({ id, source, dir: msg.dir }));
-    const authorize = (ctx) => S.meshGate(() => hub.sessions.get(ctx && ctx.id), S.meshSource(hub.sessions.get(ctx && ctx.id), ctx && ctx.source));
-    // A released host ctx's message is still delivered (#344: hub-route marks it as no ingress), but
-    // it never authorizes a desktop change.
+    const authorize = (ctx) => S.meshGate(() => hub.sessions.get(ctx && ctx.id), ctx && ctx.source);
     session.fromHost({ t: P.T.SCREEN_SPACE, dir: 'next' }, host, host.ws);
-    assert.strictEqual(seen.length, 1);
-    assert.strictEqual(authorize({ id: 'phone', source: seen[0].source }), null);
-    seen.length = 0;
+    assert.strictEqual(seen.length, 0);
+    assert.strictEqual(authorize({ id: 'phone', source: host }), null);
     host.released = false;
+    host.alt = { readyState: 1 };
+    for (const type of [P.T.SCREEN_SPACE, P.T.SCREEN_DESKTOPS]) {
+      const unexpected = () => assert.fail('a fallback arrival reached the bus');
+      hub.bus.on(type, unexpected);
+      session.handlers.set(type, [() => assert.fail('a fallback arrival reached session handlers')]);
+      session.fromHost({ t: type, dir: 'next' }, host, host.alt);
+      hub._busHandlers.get(type).pop();
+      session.handlers.delete(type);
+    }
+    assert.strictEqual(seen.length, 0);
     session.fromHost({ t: P.T.SCREEN_SPACE, dir: 'next' }, host, host.ws);
     assert.strictEqual(seen.length, 1);
     assert.strictEqual(seen[0].id, 'phone');
-    assert.strictEqual(seen[0].source, host.ws);
+    assert.strictEqual(seen[0].source, host);
     assert.strictEqual(authorize({ id: 'phone', source: seen[0].source }), null);
     session._fromLink({ t: P.T.SCREEN_SPACE, dir: 'prev' }, guest.ws);
     assert.strictEqual(seen.length, 2);
-    assert.strictEqual(seen[1].source, guest.ws);
+    assert.strictEqual(seen[1].source, guest);
     const still = authorize({ id: 'phone', source: seen[1].source });
     assert.strictEqual(typeof still, 'function');
     assert.strictEqual(still(), true);
@@ -1038,9 +1045,8 @@ async function main() {
     const replaced = { authed: true, ws: { readyState: 1 }, pairing: {} };
     session.link = replaced;
     assert.strictEqual(still(), false);
-    assert.strictEqual(authorize({ id: 'phone', source: replaced.ws })(), true);
-    const other = { authed: true, ws: { readyState: 1 } };
-    session.fromHost({ t: P.T.SCREEN_SPACE, dir: 'next' }, other, other.ws);
+    assert.strictEqual(authorize({ id: 'phone', source: replaced })(), true);
+    session.fromHost({ t: P.T.SCREEN_SPACE, dir: 'next' }, { authed: true, ws: { readyState: 1 } });
     assert.strictEqual(seen.length, 2);
   }
 

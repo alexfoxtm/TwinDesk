@@ -8,6 +8,74 @@ import CryptoKit
 import UIKit
 
 final class Files: Feature {
+    typealias ShareTarget = FileShareTarget
+
+    struct SharePrompt: Identifiable {
+        let id = UUID()
+        let files: [URL]
+        let route: Link.FileRoute
+        let hostName: String
+        let targets: [ShareTarget]
+    }
+
+    private var batchRoutes: [String: (route: Link.FileRoute, name: String)] = [:]
+    private var advertisedTargets: [ShareTarget] = []
+    private var advertisedRoute: Link.FileRoute?
+    private(set) var sharePrompt: SharePrompt?
+    var shareError = ""
+
+    var shareTargets: [ShareTarget] {
+        guard let route = advertisedRoute, core.link.fileRouteCurrent(route) else { return [] }
+        return advertisedTargets
+    }
+
+    private func receiveTargets(_ message: JSON) {
+        guard let route = message["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) else { return }
+        let oldRoute = advertisedRoute
+        advertisedTargets = []
+        advertisedRoute = route
+        advertisedTargets = FileShareTarget.advertised(message["targets"], excluding: core.link.host?.id)
+        if oldRoute != nil && oldRoute != route {
+            for (batch, bound) in batchRoutes where bound.route != route {
+                if let index = batches.firstIndex(where: { $0.id == batch }) {
+                    batches[index].finished = true
+                    batches[index].ok = false
+                }
+                batchRoutes.removeValue(forKey: batch)
+            }
+            for file in outgoing where file.route != nil {
+                file.state = "cancelled"
+                file.stop?()
+                if let index = batches.firstIndex(where: { $0.id == file.batch }) {
+                    batches[index].finished = true
+                    batches[index].ok = false
+                }
+            }
+            outgoing.removeAll { $0.route != nil && $0.state != "sending" }
+        }
+        core.changed()
+    }
+
+    func dismissShare(_ id: UUID) {
+        guard sharePrompt?.id == id else { return }
+        sharePrompt = nil
+        core.changed()
+    }
+
+    func sendShare(_ id: UUID, to target: String) {
+        guard let prompt = sharePrompt, prompt.id == id else { return }
+        sharePrompt = nil
+        let name = target.isEmpty ? prompt.hostName : prompt.targets.first { $0.id == target }?.name ?? ""
+        guard core.link.fileRouteCurrent(prompt.route),
+              target.isEmpty || shareTargets.contains(where: { $0.id == target }),
+              send(prompt.files, to: target, route: prompt.route) else {
+            shareError = tr("Couldn’t send to {name}", ["name": name.isEmpty ? tr("the computer") : name])
+            core.changed()
+            return
+        }
+        core.changed()
+    }
+
     struct Batch: Identifiable {
         let id: String
         let dir: String // in | out
@@ -43,9 +111,10 @@ final class Files: Feature {
     private final class Outgoing {
         let id: String, url: URL, name: String, size: Int64, batch: String
         var state = "offered" // offered, accepted, sending, cancelled
+        let route: Link.FileRoute?
         var stop: (() -> Void)? // the transfer under way (fx2's ranges, fx's upload)
-        init(id: String, url: URL, name: String, size: Int64, batch: String) {
-            self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch
+        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?) {
+            self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route
         }
     }
 
@@ -96,12 +165,22 @@ final class Files: Feature {
     }
 
     override func onWelcome(_ host: Computer, _ m: JSON) {
+        advertisedTargets = []
+        advertisedRoute = nil
         fxBroken = false
         fx2Broken = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.flushShares() }
     }
 
     override func onClosed() {
+        advertisedTargets = []
+        advertisedRoute = nil
+        batchRoutes.removeAll()
+        if let prompt = sharePrompt {
+            sharePrompt = nil
+            shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
+        }
+        for file in outgoing where file.route != nil { file.state = "cancelled"; file.stop?() }
         for f in incoming.values { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
         incoming.removeAll()
         outgoing.removeAll()
@@ -110,6 +189,9 @@ final class Files: Feature {
     }
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
+        if t == "files.targets" { receiveTargets(m); return true }
+        if let file = outgoing.first(where: { $0.id == m.str("id") }), let route = file.route,
+           m["_filesRoute"] as? Link.FileRoute != route || !core.link.fileRouteCurrent(route) { return true }
         switch t {
         case Proto.T.fileOffer: offer(m)
         case Proto.T.fileChunk: chunk(m)
@@ -121,7 +203,14 @@ final class Files: Feature {
         case Proto.T.fileAccept:
             outgoing.first { $0.id == m.str("id") && $0.state == "offered" }?.state = "accepted"
             pump()
-        case Proto.T.fileRefuse: outgoing.removeAll { $0.id == m.str("id") }
+        case Proto.T.fileRefuse:
+            if let file = outgoing.first(where: { $0.id == m.str("id") }), file.route != nil {
+                let recipient = batchRoutes.removeValue(forKey: file.batch)?.name ?? tr("the computer")
+                cancel(file.batch)
+                if let index = batches.firstIndex(where: { $0.id == file.batch }) { batches[index].cancelled = false }
+                shareError = tr("Couldn’t send to {name}", ["name": recipient])
+                core.changed()
+            } else { outgoing.removeAll { $0.id == m.str("id") } }
         case Proto.T.fileDone: break
         case Proto.T.filesDone: outDone(m)
         case "drag.policy": break
@@ -398,18 +487,29 @@ final class Files: Feature {
     }
 
     func flushShares() {
-        guard core.connected, !pendingShares.isEmpty else { return }
+        guard core.connected, !pendingShares.isEmpty, sharePrompt == nil else { return }
         let list = pendingShares
         pendingShares = []
-        send(list)
+        let targets = shareTargets
+        if !targets.isEmpty, let route = core.link.fileRoute() {
+            sharePrompt = SharePrompt(files: list, route: route, hostName: core.host?.name ?? tr("the computer"), targets: targets)
+            core.changed()
+        } else {
+            send(list)
+        }
     }
 
     var waitingShares: Int { pendingShares.count }
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.
     @discardableResult
-    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil) -> Bool {
+    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil) -> Bool {
         guard core.connected, !urls.isEmpty else { return false }
+        if let route, !core.link.fileRouteCurrent(route) { return false }
+        if !to.isEmpty {
+            guard kind == "send", let route, advertisedRoute == route,
+                  shareTargets.contains(where: { $0.id == to }) else { return false }
+        }
         let batch = UUID().uuidString
         var items: [(URL, String, Int64)] = []
         var seen = Set<String>()
@@ -426,16 +526,35 @@ final class Files: Feature {
             items.append((u, name, size))
         }
         let bytes = items.reduce(Int64(0)) { $0 + $1.2 }
+        if let route {
+            batchRoutes[batch] = (route, to.isEmpty ? core.host?.name ?? tr("the computer") : shareTargets.first { $0.id == to }?.name ?? tr("the computer"))
+        }
         batches.insert(Batch(id: batch, dir: "out", name: items.count == 1 ? items[0].1 : trCount(items.count, "item"), count: items.count, bytes: bytes), at: 0)
         for (index, it) in items.enumerated() {
             let id = UUID().uuidString
             let leaf = (it.1 as NSString).lastPathComponent
-            outgoing.append(Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch))
-            core.send(msg(Proto.T.fileOffer, ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
-                                              "index": index, "count": items.count, "bytes": bytes]))
+            let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route)
+            outgoing.append(file)
+            var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
+                                "index": index, "count": items.count, "bytes": bytes]
+            if !to.isEmpty { fields["to"] = to }
+            guard sendFor(file, msg(Proto.T.fileOffer, fields)) else {
+                cancel(batch)
+                return false
+            }
         }
         core.changed()
         return true
+    }
+
+    private func current(_ file: Outgoing) -> Bool {
+        file.state != "cancelled" && (file.route.map { core.link.fileRouteCurrent($0) } ?? core.link.connected)
+    }
+
+    @discardableResult
+    private func sendFor(_ file: Outgoing, _ message: JSON) -> Bool {
+        if let route = file.route { return core.link.sendFile(message, route: route) }
+        return core.send(message)
     }
 
     private func pump() {
@@ -449,13 +568,13 @@ final class Files: Feature {
             self.pumping = false
             self.pump()
         }
-        if !fxBroken, !fx2Broken, let to = core.link.fx2Target() {
+        if f.route == nil, !fxBroken, !fx2Broken, let to = core.link.fx2Target() {
             f.stop = Fx2.put(to, id: f.id, url: f.url, size: f.size, progress: { [weak self] n in self?.addGot(f.batch, n) }) { [weak self] r in
                 guard let self = self else { return }
-                if f.state == "cancelled" { return done() }
+                if !self.current(f) { return done() }
                 switch r {
                 case .success(let hs):
-                    self.core.send(msg(Proto.T.fileEnd, ["id": f.id, "sha256": Fx2.joined(hs), "fx2": hs]))
+                    self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": Fx2.joined(hs), "fx2": hs]))
                     done()
                 case .failure(let e) where e.early:
                     NSLog("TwinDesk: fast file (fx2) %@: %@: the fx way for this session", f.name, e.why)
@@ -465,31 +584,31 @@ final class Files: Feature {
                     self.pump()
                 case .failure(let e):
                     NSLog("TwinDesk: send %@: %@", f.name, e.why)
-                    self.core.send(msg(Proto.T.fileCancel, ["id": f.id]))
+                    self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
                     done()
                 }
             }
             return
         }
-        if !fxBroken, let req = core.link.fxRequest(f.id, method: "PUT") {
+        if f.route == nil, !fxBroken, let req = core.link.fxRequest(f.id, method: "PUT") {
             io.async {
                 let sha = Self.hashFile(f.url)
                 DispatchQueue.main.async {
                     guard let sha = sha else {
-                        self.core.send(msg(Proto.T.fileCancel, ["id": f.id]))
+                        self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
                         return done()
                     }
                     var r = req
                     r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                     r.setValue(String(f.size), forHTTPHeaderField: "Content-Length")
-                    if f.state == "cancelled" { return done() }
+                    if !self.current(f) { return done() }
                     let task = self.core.link.urlSession.uploadTask(with: r, fromFile: f.url) { _, res, err in
                         DispatchQueue.main.async {
-                            if f.state == "cancelled" { return done() }
+                            if !self.current(f) { return done() }
                             let code = (res as? HTTPURLResponse)?.statusCode ?? 0
                             if err == nil && (200..<300).contains(code) {
                                 self.addGot(f.batch, f.size)
-                                self.core.send(msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha]))
+                                self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha]))
                                 done()
                             } else {
                                 NSLog("TwinDesk: fast file %@: %@ (HTTP %d): file.chunk for this session", f.name, err?.localizedDescription ?? "", code)
@@ -513,24 +632,27 @@ final class Files: Feature {
             var h = SHA256()
             var seq = 0
             guard let r = try? FileHandle(forReadingFrom: f.url) else {
-                DispatchQueue.main.async { self.core.send(msg(Proto.T.fileCancel, ["id": f.id])); done() }
+                DispatchQueue.main.async { self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id])); done() }
                 return
             }
             defer { try? r.close() }
             while true {
-                if !self.core.link.connected || f.state == "cancelled" { DispatchQueue.main.async(execute: done); return }
-                while self.core.link.queued() > 1 << 20 { usleep(5000) }
+                if !self.current(f) { DispatchQueue.main.async(execute: done); return }
+                while self.core.link.queued() > 1 << 20 {
+                    if !self.current(f) { DispatchQueue.main.async(execute: done); return }
+                    usleep(5000)
+                }
                 let d = r.readData(ofLength: Proto.fileChunkBytes)
                 if d.isEmpty { break }
                 h.update(data: d)
-                self.core.send(msg(Proto.T.fileChunk, ["id": f.id, "seq": seq, "data": d.base64EncodedString()]))
+                self.sendFor(f, msg(Proto.T.fileChunk, ["id": f.id, "seq": seq, "data": d.base64EncodedString()]))
                 seq += 1
                 let n = Int64(d.count)
                 DispatchQueue.main.async { self.addGot(f.batch, n) }
             }
             let sha = Data(h.finalize()).hex
             DispatchQueue.main.async {
-                self.core.send(msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha]))
+                self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha]))
                 done()
             }
         }
@@ -544,7 +666,7 @@ final class Files: Feature {
             let was = f.state
             f.state = "cancelled"
             f.stop?()
-            core.send(msg(Proto.T.fileCancel, ["id": f.id]))
+            sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
             if was != "sending" { outgoing.removeAll { $0 === f } } // a sending one leaves when its transfer stops
         }
         batches[i].finished = true
@@ -567,11 +689,14 @@ final class Files: Feature {
 
     private func outDone(_ m: JSON) {
         let id = m.str("batch", max: 128)
+        if let bound = batchRoutes[id],
+           m["_filesRoute"] as? Link.FileRoute != bound.route || !core.link.fileRouteCurrent(bound.route) { return }
+        let recipient = batchRoutes.removeValue(forKey: id)?.name ?? core.link.host?.name ?? tr("the computer")
         guard let i = batches.firstIndex(where: { $0.id == id }), !batches[i].cancelled else { return }
         batches[i].finished = true
         batches[i].ok = m.bool("ok")
         batches[i].done = batches[i].count
-        Notifier.shared.filesOut(batches[i].name, ok: batches[i].ok, to: core.link.host?.name ?? tr("the computer"))
+        Notifier.shared.filesOut(batches[i].name, ok: batches[i].ok, to: recipient)
         core.changed()
     }
 }

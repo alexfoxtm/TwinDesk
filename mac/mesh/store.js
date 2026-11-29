@@ -86,4 +86,4 @@ function saveSettings(s) {
   store.write(MULTI, { ...store.read(MULTI, {}), layout, layoutDisplays, mesh: { ...(join ? { autoJoin: true } : { autoJoin: false, chosen: true }), shareLogs: !mesh || mesh.shareLogs !== false, collectLogs: !mesh || mesh.collectLogs !== false, debug: normalizeDebug(mesh && mesh.debug) } });
 }
 
-module.exports = { init: store.init, filePath: store.filePath, read, write, loadSettings, saveSettings };
+module.exports = { init: store.init, filePath: store.filePath, read, write, loadSettings, saveSettings, validScrollSpeed: store.validScrollSpeed };

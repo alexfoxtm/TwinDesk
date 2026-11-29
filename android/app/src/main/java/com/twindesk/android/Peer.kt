@@ -53,7 +53,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private val store = core.store
     private val main = Handler(Looper.getMainLooper())
     val server = PeerServer(this)
-    val link = Link(store, this, HOSTS)
+    val link = Link(store, this, HOSTS, ctx)
     private val work = Executors.newFixedThreadPool(2) { r -> Thread(r, "td-peer").apply { isDaemon = true } }
     private val xfer = Executors.newCachedThreadPool { r -> Thread(r, "td-peer-x").apply { isDaemon = true } }
 
@@ -72,12 +72,12 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             message = ""
             core.discovery.phones.clear()
         }
-        hosting()
+        hosting(reset = true)
         core.bg.execute { runCatching { core.discovery.beacon() } }
         core.changed()
     }
     val hostOn get() = store.flag("peer.host", false)
-    fun setHostOn(v: Boolean) { store.setFlag("peer.host", v); hosting(); core.changed() }
+    fun setHostOn(v: Boolean) { store.setFlag("peer.host", v); hosting(reset = true); core.changed() }
     val clipOn get() = store.flag("peer.clip", true)
     fun setClipOn(v: Boolean) { store.setFlag("peer.clip", v); core.changed() }
     val notifsOn get() = store.flag("peer.notifs", true)
@@ -148,27 +148,74 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     fun start() {
         core.discovery.peerOn = on
-        core.discovery.onPeerAsk = { f, m -> main.post { onAsk(f, m) } }
+        core.discovery.onPeerAsk = { f, m -> main.post { if (!core.cableOnly) onAsk(f, m) } }
         link.busyHere = {
             PeerScreen.screenActive || PeerScreen.standaloneSoundActive || PeerScreen.viewer != null || inFiles.isNotEmpty() || outFiles.isNotEmpty()
         }
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         ctx.mainExecutor.execute { cm.addPrimaryClipChangedListener { clipNow() } }
-        core.bg.scheduleWithFixedDelay({ runCatching { tick() }.onFailure { Log.e("TwinDesk", "peer", it) } }, 1, 1, TimeUnit.SECONDS)
+        hosting()
+    }
+
+    // Hosting and the guest dial are wireless. The saved "Connect with Android" switch stays.
+    @Synchronized
+    internal fun suspendForCable() {
+        waitingFor = ""
+        tempUntil = 0
+        asked = null
+        core.discovery.peerOn = false
+        if (connected) disconnect()
+        if (link.pair != null) link.cancelPairing()
+        hosting()
+    }
+
+    @Synchronized
+    internal fun restoreAfterCable() {
+        core.discovery.peerOn = on
         hosting()
     }
 
     // The server runs while it's wanted: the setting, an ask, a session, a pairing.
+    private var hostRetryAt = 0L
+    private var hostRetryDelay = 5_000L
+
     @Synchronized
-    private fun hosting() {
+    private fun hosting(reset: Boolean = false) {
         val now = System.currentTimeMillis()
-        val want = on && (hostOn || now < tempUntil || role == "host" || pairing != null)
-        if (want && !server.running) server.start()
+        val want = wantsHosting(now)
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        if (reset || !want || server.running) {
+            hostRetryAt = 0L
+            hostRetryDelay = 5_000L
+        }
+        if (want && !server.running && elapsed >= hostRetryAt) {
+            runCatching { server.start() }.onFailure { Log.e("TwinDesk", "peer: hosting failed", it) }
+            if (!server.running) {
+                hostRetryAt = elapsed + hostRetryDelay
+                hostRetryDelay = (hostRetryDelay * 2).coerceAtMost(30_000L)
+            }
+        }
         if (!want && server.running) server.stop()
         val port = if (server.running) server.port else 0
         if (core.discovery.peerPort != port) {
             core.discovery.peerPort = port
             core.bg.execute { runCatching { core.discovery.beacon() } }
+        }
+    }
+
+    private fun wantsHosting(now: Long) =
+        !core.cableOnly && on && (hostOn || now < tempUntil || role == "host" || pairing != null)
+
+    private var ticker: java.util.concurrent.ScheduledFuture<*>? = null
+
+    @Synchronized internal fun updateTicker() {
+        val needed = peerTimerNeeded(hostWs != null, pairing != null, waitingFor.isNotEmpty(), tempUntil > 0) ||
+            (!server.running && wantsHosting(System.currentTimeMillis()))
+        if (needed && ticker == null) {
+            ticker = core.timers.scheduleWithFixedDelay({ runCatching { tick() }.onFailure { Log.e("TwinDesk", "peer", it) } }, 1, 1, TimeUnit.SECONDS)
+        } else if (!needed) {
+            ticker?.cancel(false)
+            ticker = null
         }
     }
 
@@ -189,7 +236,11 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             if (f != null && f.port > 0) { waitingFor = ""; main.post { connect(f) } }
             else if (now > waitUntil) { waitingFor = ""; message = tr("{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.", "name" to (f?.name ?: tr("That phone"))); core.changed() }
         }
-        if (ticks % 5 == 0) hosting()
+        if (ticks % 5 == 0) {
+            if (tempUntil in 1..now) tempUntil = 0
+            hosting()
+        }
+        updateTicker()
     }
 
     // ---- as the guest ----
@@ -200,6 +251,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     // Connect on a phone near: straight to it while it hosts; else ask it to.
     fun connect(f: Found) {
+        if (core.cableOnly) return
         message = ""
         if (connected && peerId == f.id) return
         if (connected) disconnect()
@@ -255,7 +307,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         send(msg("peer.rev", "token" to token, "fp" to myFp, "port" to PeerServer.PEER_PORT))
         started()
     }
-    override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) = dispatch(m)
+    override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) = dispatch(m, route?.marker)
     override fun onClosed(host: Host, code: String?) {
         if (role == "guest") ended()
         // Dropped by accident: try to get it back for a while (as Core does with the computer).
@@ -284,7 +336,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 Proto.T.PING -> ws.send(msg(Proto.T.PONG, "ts" to m.opt("ts")).toString())
                 Proto.T.PONG -> Unit
                 Proto.T.BYE -> ws.close()
-                else -> dispatch(m)
+                else -> dispatch(m, ws)
             }
             return
         }
@@ -406,6 +458,33 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         else -> false
     }
 
+    // The phone captured before a notification is read. A replacement socket does not get that payload.
+    internal fun notificationRecipient(): SensitiveNotif.Recipient? {
+        if (!connected || peerId.isEmpty()) return null
+        return when (role) {
+            "host" -> {
+                val marker = hostWs?.takeIf { it.open } ?: return null
+                SensitiveNotif.Recipient(marker, peerId, peerId, mac = false)
+            }
+            "guest" -> {
+                val marker = link.sessionMarker() ?: return null
+                val host = link.host ?: return null
+                if (host.id != peerId) return null
+                SensitiveNotif.Recipient(marker, peerId, host.fp.ifEmpty { peerId }, mac = false)
+            }
+            else -> null
+        }
+    }
+
+    fun sendFor(marker: Any?, m: JSONObject): Boolean = when (role) {
+        "host" -> {
+            val w = hostWs
+            if (marker == null || w == null || w !== marker || !w.open) false else w.send(m.toString())
+        }
+        "guest" -> link.sendFor(marker, m)
+        else -> false
+    }
+
     fun queued(): Long = when (role) { "host" -> hostWs?.queued() ?: 0; "guest" -> link.queued(); else -> 0 }
 
     private fun started() {
@@ -457,6 +536,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun allowHost(f: Found) {
         tempUntil = System.currentTimeMillis() + 120_000
         hosting()
+        updateTicker()
         val port = server.port
         if (port > 0) core.bg.execute { core.discovery.sendTo(msg("peer.hosting", "v" to Proto.VERSION, "id" to store.deviceId, "name" to store.deviceName, "port" to port), f.address) }
     }
@@ -483,7 +563,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     fun tvScroll(dx: Float, dy: Float) { send(msg("tv.scroll", "dx" to dx, "dy" to dy)) }
     fun tvKey(k: String) { send(msg("tv.key", "k" to k)) }
 
-    private fun dispatch(m: JSONObject) {
+    private fun dispatch(m: JSONObject, marker: Any?) {
         when (m.optString("t")) {
             "peer.key" -> key = m.optString("key").take(64)
             "peer.info" -> {
@@ -510,7 +590,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             "f.pull" -> Unit
             "f.done" -> outDone(m.optString("id"), m.optBoolean("ok"))
             "f.cancel" -> { inFailed(m.optString("id")); outFiles.remove(m.optString("id")) }
-            "q" -> work.execute { answer(m) }
+            "q" -> if (marker != null) work.execute { answer(m, marker) }
             "r" -> calls.remove(m.optString("qid"))?.let { cb -> main.post { cb(m) } }
             "screen.ready" -> PeerScreen.ready(this)
             "screen.stop" -> PeerScreen.remoteStop(this)
@@ -559,6 +639,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     // From Notifs.posted: this phone's notification, to the other phone too.
     fun notifPosted(sbn: StatusBarNotification, n: Notifs) {
         if (!connected || !notifsOn) return
+        // This phone is not the Mac that completed companion approval. Captured before the text is read.
+        val captured = notificationRecipient() ?: return
+        val plan = n.releasePlan(captured, toPhone = true)
         val no = sbn.notification ?: return
         val pkg = sbn.packageName
         if (pkg == ctx.packageName || sbn.isOngoing || no.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
@@ -567,10 +650,22 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         val title = n.titleOf(no.extras)
         val text = if (store.flag("notifs.hideText", false)) "" else n.textOf(no.extras)
         if (title.isEmpty() && text.isEmpty()) return
-        val hash = "$pkg|$title|$text"
+        val out = n.outgoing(title, "", text, toPhone = true, bound = plan)
+        val showTitle = if (out.redacted && out.title.isEmpty()) n.appName(pkg) else out.title
+        val showText = out.body
+        if (showTitle.isEmpty() && showText.isEmpty()) return
+        val hash = "$pkg|$showTitle|$showText"
         val now = System.currentTimeMillis()
-        synchronized(recentNotifs) { if (now - (recentNotifs[hash] ?: 0L) < 2000L) return; recentNotifs[hash] = now }
-        send(msg("notif", "id" to sbn.key.take(200), "app" to pkg, "appName" to n.appName(pkg), "title" to title.take(300), "body" to text.take(1000), "at" to sbn.postTime))
+        synchronized(recentNotifs) {
+            if (now - (recentNotifs[hash] ?: 0L) < 2000L) return
+            recentNotifs[hash] = now
+        }
+        val payload = msg("notif", "id" to sbn.key.take(200), "app" to pkg, "appName" to n.appName(pkg), "title" to showTitle.take(300), "body" to showText.take(1000), "at" to sbn.postTime)
+        val current = notificationRecipient()
+        val fresh = current?.let { n.releasePlan(it, toPhone = true) }
+        if (!SensitiveNotif.deliver(plan, current, fresh) || !sendFor(captured.marker, payload)) {
+            synchronized(recentNotifs) { if (recentNotifs[hash] == now) recentNotifs.remove(hash) }
+        }
     }
 
     private fun notifIn(m: JSONObject) {
@@ -778,11 +873,12 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private val media by lazy { Media(core.hub, core) }
     private val fs by lazy { FsBrowse(core) }
 
-    private fun answer(m: JSONObject) {
+    private fun answer(m: JSONObject, marker: Any) {
+        if (notificationRecipient()?.marker !== marker) return
         val id = m.optString("qid")
-        val r = runCatching { op(m.optString("op"), m) }.getOrElse { e -> JSONObject().put("error", e.message ?: "Failed") }
-        // Thumbnails wait while files are queued on the session.
-        send(r.put("t", "r").put("qid", id))
+        val r = runCatching { op(m.optString("op"), m, marker) }.getOrElse { e -> JSONObject().put("error", e.message ?: "Failed") }
+        // A request that finishes after replacement cannot send its response to the new peer.
+        sendFor(marker, r.put("t", "r").put("qid", id))
     }
 
     private fun need(what: String): JSONObject? {
@@ -791,7 +887,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         return JSONObject().put("error", "perm").put("perm", p)
     }
 
-    private fun op(op: String, m: JSONObject): JSONObject = when (op) {
+    private fun op(op: String, m: JSONObject, marker: Any): JSONObject = when (op) {
         "perms" -> JSONObject().put("messages", core.hub.perm("messages")).put("media", core.hub.perm("media")).put("files", core.hub.perm("files"))
         "ask" -> {
             val what = m.str("what", 20)
@@ -804,7 +900,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         "sms.threads" -> need("messages") ?: JSONObject().put("items", messages.threads(m.optInt("n", 80)))
         "sms.thread" -> need("messages") ?: messages.thread(m).let { JSONObject().put("items", it.optJSONArray("items") ?: JSONArray()).put("more", it.optBoolean("more")) }
         "sms.part" -> need("messages") ?: JSONObject().put("data", messages.part(m.str("id", 40)))
-        "sms.send" -> need("messages") ?: smsSend(m)
+        "sms.send" -> need("messages") ?: smsSend(m, marker)
         "media.list" -> need("media") ?: media.list(m).let { JSONObject().put("items", it.optJSONArray("items")).put("more", it.optBoolean("more")).put("next", it.optString("next")) }
         "media.thumb" -> JSONObject().put("data", thumb(m.str("id", 40)))
         "media.view" -> JSONObject().put("data", media.view(m.str("id", 40)))
@@ -860,11 +956,30 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     }.getOrNull()
 
     @Suppress("DEPRECATION")
-    private fun smsSend(m: JSONObject): JSONObject {
+    private fun smsSend(m: JSONObject, marker: Any): JSONObject {
         if (!core.hub.granted(Manifest.permission.SEND_SMS)) return JSONObject().put("error", "Allow sending messages on $peerName")
-        val to = m.str("to", 60).filter { it.isDigit() || it in "+*#" }
         val body = m.str("body", 5000)
-        if (to.isEmpty() || body.isBlank()) return JSONObject().put("error", "Nothing to send")
+        val requested = m.str("to", 60)
+        val addrs = m.optJSONArray("addrs")
+        // A member list from the peer is only a reason to refuse. The store, when it can be queried,
+        // is the only proof of who a thread may be sent to, and a group is never cut down to one.
+        val groupClaim = m.optBoolean("group") || m.optBoolean("unresolved") || (addrs != null && addrs.length() != 1)
+        val threadId = m.str("id", 20).toLongOrNull()
+        val proof = if (threadId != null) messages.recipientProof(threadId) else Messages.RecipientProof.Unavailable
+        val legacyWithoutThread = !m.has("id")
+        val to = Messages.peerDispatchAddress(proof, requested, groupClaim, legacyWithoutThread)
+        if (to == null) {
+            val error = when {
+                groupClaim || proof is Messages.RecipientProof.Group -> Messages.GROUP_REFUSED
+                !legacyWithoutThread -> "recipient-unverified"
+                else -> "Nothing to send"
+            }
+            return JSONObject().put("error", error)
+        }
+        if (body.isBlank()) return JSONObject().put("error", "Nothing to send")
+        if (notificationRecipient()?.marker !== marker) return JSONObject().put("error", "Not connected")
+        need("messages")?.let { return it }
+        if (!core.hub.granted(Manifest.permission.SEND_SMS)) return JSONObject().put("error", "perm")
         val sm = if (android.os.Build.VERSION.SDK_INT >= 31) ctx.getSystemService(android.telephony.SmsManager::class.java) else android.telephony.SmsManager.getDefault()
         sm.sendMultipartTextMessage(to, null, sm.divideMessage(body), null, null)
         return JSONObject().put("ok", true)

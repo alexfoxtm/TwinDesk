@@ -12,7 +12,9 @@
 // Selection: `selectedId` is a string (or null), `selected` is its Session (or null). Never mix them.
 // It is the device the pages show and a crossing picks; nothing routes through it. The first device
 // that connects while nothing is selected is selected; when the selected device drops, another
-// connected one is picked; 'selected' says so. netTarget: the device the net hook serves (netId, set by
+// connected one is picked; 'selected' says so. wantSelect(id) asks for a clicked device for 20 s,
+// even if another is already selected. A reconnect the user did not click does not call it, so it
+// does not take the selection. netTarget: the device the net hook serves (netId, set by
 // main.js; else the selected one): its messages go to netTap, files to it wait in netHold.
 //
 // Events: 'change' (anything the UI shows), 'selected' (id or null), 'peerAdded' (id),
@@ -21,11 +23,12 @@
 
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
-const { Route } = require('../../shared/hub-route.js');
+const { Route, outboundOf, ingressOf } = require('../../shared/hub-route.js');
 const { LinkMemory, Goodbyes } = require('../../shared/link-memory.js');
 const { Sessions } = require('./session.js');
 
 const ROSTER = 'mesh.roster';
+const WANT_SELECT_MS = 20 * 1000; // a clicked phone is still the one to select when it connects
 
 function addTo(map, key, fn) {
   if (!map.has(key)) map.set(key, []);
@@ -59,6 +62,7 @@ class Hub extends EventEmitter {
     this.pairing = null;
     this.mesh = mesh;
     this.selectedId = null;
+    this.pendingSelect = null; // { id, at } | null: the device a click asked to select when it connects
     this.sessions = new Sessions({ links });
     this.bus = this._makeBus();
     this.facade = this._makeFacade();
@@ -144,12 +148,22 @@ class Hub extends EventEmitter {
 
   // Forget a device: its guest link (we dialled it) and its host entry (it dialled us), both.
   forgetPeer(id) {
+    this._forgetPending(id);
     if (this.links.get(id)) this.links.forget(id);
     if (this.pairing && this.pairing.list().some((x) => x.id === id)) this.pairing.forget(id);
   }
 
   forgetGuest(id) {
+    this._forgetPending(id);
     if (this.pairing) this.pairing.forget(id);
+  }
+
+  // The user clicked this device while it was still connecting. For 20 s, that id becomes
+  // the selected device when it comes up, even if another device is selected now.
+  wantSelect(id) {
+    const sid = String(id || '');
+    if (!sid) return;
+    this.pendingSelect = { id: sid, at: Date.now() };
   }
 
   // Sound and microphone (mesh #194): same target rules as mac/mesh/hub.js audioRoute().
@@ -197,7 +211,7 @@ class Hub extends EventEmitter {
       on(type, fn) {
         if (type === 'welcome') route.on('client', (v) => fn(hub._welcomeInfo(hub.sessions.get(v.deviceId))));
         else if (type === 'closed') route.on('closed', (v) => fn(v));
-        else route.on(`t:${type}`, (m) => fn(m));
+        else route.on(`t:${type}`, (m, v) => fn(m, v));
       },
       send: (obj) => route.send(obj),
       get status() {
@@ -237,6 +251,7 @@ class Hub extends EventEmitter {
   select(id) {
     const s = id ? this.sessions.get(id) : null;
     if (!s || !s.connected) return false;
+    if (this.pendingSelect && this.pendingSelect.id !== String(id)) this.pendingSelect = null;
     this._select(id);
     return true;
   }
@@ -352,7 +367,7 @@ class Hub extends EventEmitter {
   // and to the facade (the selected device). True keeps it away from the session's own handlers.
   _fromDevice(s, msg, ws = null) {
     if (msg.t === ROSTER) {
-      if (this.mesh.handle(s.id, msg)) this._change();
+      if (ws && outboundOf(s) === ws && ingressOf(s, ws) === ws && this.mesh.handle(s.id, msg)) this._change();
       return true;
     }
     busVerbose(s, msg); // Debug › Verbose log › bus
@@ -367,7 +382,8 @@ class Hub extends EventEmitter {
     if (this._audioRoute && this._audioRoute.targetId === s.id
       && (this._audioRoute.listenerCount(`t:${msg.t}`) > 0 || this._audioRoute.listenerCount('message') > 0)) {
       consumed = true;
-      this._audioRoute.deliver(msg);
+      if (ws && typeof ws === 'object') this._audioRoute.deliver(msg, ws);
+      else this._audioRoute.deliver(msg);
     } else if (!consumed && (msg.t === 'audio.policy' || msg.t === 'audio.offer' || msg.t === 'mic.policy')) {
       const to = this._audioRoute && this._audioRoute.targetId;
       console.log('[audio-route]', msg.t, 'from', this._nameOf(s.id), 'kept for later: sound is with', to ? this._nameOf(to) : 'nobody', msg.t.endsWith('policy') ? 'accept ' + msg.accept : '');
@@ -384,7 +400,9 @@ class Hub extends EventEmitter {
     this.mesh.addPeer({ id: s.id, name: s.displayName(), os: s.peerOs, send: (m) => s.send(m), mesh: s.meshCapable });
     this._rosterAll();
     this._peerEvent('welcome', s.id, this._welcomeInfo(s));
-    if (this.selectedId === null) this._select(s.id);
+    const wanted = this._pendingHit(s.id);
+    if (wanted) this.pendingSelect = null;
+    if (this.selectedId === null || wanted) this._select(s.id);
     if (this._audioRoute) this._audioRoute.refresh();
     this.emit('peerAdded', s.id);
     this._change();
@@ -441,6 +459,21 @@ class Hub extends EventEmitter {
 
   // ---- internals: selection and the facade ----
 
+  // True when a click asked for this id and the ask is still inside 20 s. A stale ask is dropped.
+  _pendingHit(id) {
+    const p = this.pendingSelect;
+    if (!p || p.id !== String(id)) return false;
+    if (Date.now() - p.at > WANT_SELECT_MS) {
+      this.pendingSelect = null;
+      return false;
+    }
+    return true;
+  }
+
+  _forgetPending(id) {
+    if (this.pendingSelect && this.pendingSelect.id === String(id)) this.pendingSelect = null;
+  }
+
   // The selection is the device the pages show (and a crossing picks). Nothing routes through it any more
   // (step 5 of docs/mesh-graph.md): the facade has no events, no replay and no goodbyes; every feature is
   // on its own link per device, and the ones that follow the selection bind to it themselves ('selected').
@@ -489,6 +522,7 @@ class Hub extends EventEmitter {
         const s = this.sessions.get(peerId);
         return !!s && s.connected && s.send(msg) === true;
       },
+      replySocket: (peerId) => this.sessions.get(peerId)?.outbound() || null,
       selectedId: () => this.selectedId,
       connectedIds: () => this._connectedIds(),
     };
@@ -555,7 +589,7 @@ class Hub extends EventEmitter {
     const link = this.scoped(this.selectedId);
     const fns = new Map(); // type -> [fn]: told again on a move
     const said = new Goodbyes(); // the policies it turned on at its device: switched off there when it leaves
-    const memory = new LinkMemory(this.bus, remember);
+    const memory = new LinkMemory(this.bus, remember, id => hub.sessions.get(id));
     let moves = 0;
     const on = link.on;
     link.on = (type, fn) => { addTo(fns, type, fn); on(type, fn); };
@@ -581,7 +615,7 @@ class Hub extends EventEmitter {
         for (const fn of fns.get('closed') || []) fn({});
         const old = hub.sessions.get(was);
         const bye = said.take(was);
-        if (old && old.connected) for (const m of bye) old.send(m);
+        if (old && old.connected && outboundOf(old)) for (const m of bye) old.send(m);
       }
       link.bind(next);
       moves++;

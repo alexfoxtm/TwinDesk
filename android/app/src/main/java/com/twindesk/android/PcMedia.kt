@@ -15,6 +15,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONObject
 
 class PcMedia(core: Core) : Feature(core) {
@@ -23,7 +24,30 @@ class PcMedia(core: Core) : Feature(core) {
         private const val ID = 20
     }
 
-    class Now(val title: String, val artist: String, val album: String, val app: String, val playing: Boolean)
+    data class Now(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val app: String,
+        val playing: Boolean,
+        val timeline: Timeline?,
+    )
+
+    data class Timeline(val position: Double, val duration: Double, val rate: Double, val sampledAt: Long) {
+        fun positionAt(at: Long, playing: Boolean): Double =
+            (position + if (playing) (at - sampledAt).coerceAtLeast(0L) / 1000.0 * rate else 0.0)
+                .coerceAtMost(duration)
+
+        companion object {
+            fun from(message: JSONObject): Timeline? {
+                val position = message.optDouble("position")
+                val duration = message.optDouble("duration")
+                if (!position.isFinite() || position < 0 || !duration.isFinite() || duration <= 0 || duration > 9_007_199_254_740.0) return null
+                val rate = message.optDouble("rate").takeIf { it.isFinite() && it > 0 && it <= 16 } ?: 1.0
+                return Timeline(position.coerceAtMost(duration), duration, rate, SystemClock.elapsedRealtime())
+            }
+        }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile var now: Now? = null; private set
@@ -32,6 +56,7 @@ class PcMedia(core: Core) : Feature(core) {
     private var session: MediaSession? = null
     private var asked = false
     @Volatile var pageOpen = false; private set
+    private var deskOpen = false
 
     // Media › Show in the notification shade (on unless switched off).
     val notifOn: Boolean get() = core.store.flag("pcmedia.notif", true)
@@ -40,8 +65,10 @@ class PcMedia(core: Core) : Feature(core) {
     // The Media page in front: it shows what plays even with the notification off.
     fun page(open: Boolean) { pageOpen = open; main.post { want() } }
 
+    fun desk(open: Boolean) { main.post { deskOpen = open; want() } }
+
     private fun want() {
-        val w = core.link.connected && (notifOn || pageOpen)
+        val w = core.link.connected && (notifOn || pageOpen || deskOpen)
         if (w == asked) return
         asked = w
         if (core.link.connected) core.send(msg(Proto.T.PC_MEDIA_WANT, "on" to w))
@@ -63,7 +90,7 @@ class PcMedia(core: Core) : Feature(core) {
     override fun onMessage(t: String, m: JSONObject): Boolean {
         if (t != Proto.T.PC_MEDIA) return false
         val n = if (m.optBoolean("none") || m.optString("title").isEmpty()) null
-        else Now(m.str("title", 200), m.str("artist", 200), m.str("album", 200), m.str("app", 100), m.optBoolean("playing", true))
+        else Now(m.str("title", 200), m.str("artist", 200), m.str("album", 200), m.str("app", 100), m.optBoolean("playing", true), Timeline.from(m))
         val a: android.graphics.Bitmap? = when {
             n == null -> null
             !m.has("art") -> art // unchanged
@@ -81,7 +108,10 @@ class PcMedia(core: Core) : Feature(core) {
         // Shown at once (the computer's answer follows in a moment).
         val n = now ?: return
         if (a == "toggle" || a == "play" || a == "pause") main.post {
-            now = Now(n.title, n.artist, n.album, n.app, if (a == "toggle") !n.playing else a == "play")
+            if (now !== n) return@post
+            val at = SystemClock.elapsedRealtime()
+            val timeline = n.timeline?.let { it.copy(position = it.positionAt(at, n.playing), sampledAt = at) }
+            now = n.copy(playing = if (a == "toggle") !n.playing else a == "play", timeline = timeline)
             show()
             core.changed()
         }

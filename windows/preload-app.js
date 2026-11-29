@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('macshare', {
   connectAddress: call('connectAddress'),
   refreshFound: call('refreshFound'),
   copyText: call('copyText'),
+  copyLiteral: call('copyLiteral'), // Activity: a notification or a call, text only
   deviceDo: call('deviceDo'),
   iosSign: call('iosSign'), iosSignIpa: call('iosSignIpa'), // TwinDesk iPhone (shared/iossign.js)
   setOverview: call('setOverview'),
@@ -47,6 +48,7 @@ contextBridge.exposeInMainWorld('macshare', {
   identifyDisplays: call('identifyDisplays'),
   setKeys: call('setKeys'),
   setApp: call('setApp'),
+  setProximityLock: call('setProximityLock'),
   setUpdates: call('setUpdates'),
   skipUpdate: call('skipUpdate'),
   unskipUpdate: call('unskipUpdate'),
@@ -90,6 +92,7 @@ contextBridge.exposeInMainWorld('macshare', {
   resumeSend: call('resumeSend'),
   forgetSend: call('forgetSend'),
   clearFiles: call('clearFiles'),
+  revealDrop: call('revealDrop'), // Activity: show a received file by its index
   setShareOn: call('setShareOn'),
   chooseReceivedFolder: call('chooseReceivedFolder'),
   resetReceivedFolder: call('resetReceivedFolder'),
@@ -112,6 +115,7 @@ contextBridge.exposeInMainWorld('macshare', {
   phoneScreen: call('phoneScreen'),
   phoneCamera: call('phoneCamera'),
   takePhoto: call('takePhoto'),
+  scanDocument: call('scanDocument'),
   phoneListCameras: call('phoneListCameras'),
   phoneOpenApp: call('phoneOpenApp'),
   phoneCloseView: call('phoneCloseView'),

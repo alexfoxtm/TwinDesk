@@ -11,17 +11,18 @@ const root = path.join(__dirname, '../..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 const viewer = read('android/app/src/main/java/com/twindesk/android/ViewerActivity.kt');
+const toolbar = read('android/app/src/main/java/com/twindesk/android/MacViewerToolbar.kt');
 const sheet = read('android/app/src/main/java/com/twindesk/android/DesktopOverview.kt');
 const web = read('android/app/src/main/java/com/twindesk/android/Web.kt');
 const gestures = read('android/app/src/main/assets/web/viewer.js');
 
 for (const label of ['tr("Mirror")', 'tr("Extend")', 'tr("Previous desktop")', 'tr("Next desktop")', 'tr("Displays & desktops")']) {
-  assert.ok(viewer.includes(label), label);
+  assert.ok(viewer.includes(label) || toolbar.includes(label), label);
 }
 assert.ok(viewer.includes('MacDisplayPick('));
-assert.ok(viewer.includes('s.space("prev")'));
-assert.ok(viewer.includes('s.space("next")'));
-assert.ok(viewer.includes('heightIn(min = 48.dp)'));
+assert.ok(viewer.includes('s.space("prev")') || toolbar.includes('onSpace("prev")'));
+assert.ok(viewer.includes('s.space("next")') || toolbar.includes('onSpace("next")'));
+assert.ok(viewer.includes('heightIn(min = 48.dp)') || toolbar.includes('size(48.dp)'));
 
 assert.ok(sheet.includes('tr("Done")'));
 assert.ok(sheet.includes('tr("Not previewed yet")'));
@@ -60,6 +61,9 @@ assert.ok(gestures.includes('function reportVideo'));
 assert.ok(gestures.includes('function requireCurrentFrame'));
 assert.ok(gestures.includes('let videoOwner'));
 assert.ok(gestures.includes('viewerGeneration'));
+assert.ok(gestures.includes("g.ids.length === 3 ? 'pan'"));
+assert.ok(gestures.includes('three fingers pan the view'));
+assert.ok(gestures.includes('if (viewGestures && (touches.size > 1 || gesture))'));
 
 assert.ok(web.includes('result.action is DesktopSelect.Action.Space'));
 assert.ok(web.includes('pending = previous'));
@@ -79,12 +83,12 @@ assert.ok(web.includes('if (!on) cancelDesktopWait()'));
 assert.ok(web.includes('if (!inputOn)'));
 assert.ok(web.includes('core.link.ownsVideoSession(videoMarker)')); // #303: the session's own socket, connected, not parting
 assert.ok(web.includes('fun videoState'));
-assert.ok(!web.includes('fun lockChanged'));
-assert.ok(!web.includes('viewGestures'));
-assert.ok(!web.includes('lockView'));
 const screenSrc = web.slice(web.indexOf('class Screen'), web.indexOf('class MacSound'));
 const welcomeAt = screenSrc.indexOf('override fun onWelcome');
 const welcome = screenSrc.slice(welcomeAt, screenSrc.indexOf('override fun onClosed', welcomeAt));
+const videoAt = screenSrc.indexOf('fun videoState(h:');
+const videoState = screenSrc.slice(videoAt, screenSrc.indexOf('fun videoMetrics(h:', videoAt));
+assert.match(videoState, /!core\.link\.ownsVideoSession\(videoMarker\)\) return/);
 assert.ok(welcome.includes('sessionEpoch++'));
 assert.ok(welcome.includes('cancelDesktopWait()'));
 assert.ok(welcome.includes('endPreviewSession()'));
@@ -110,7 +114,8 @@ assert.ok(!sheet.includes('val current = desk.current && display.id == viewingId
 assert.ok(viewer.includes('val sheetReady'));
 assert.ok(viewer.includes('if (!sheetReady)'));
 assert.ok(viewer.includes('!sheetReady && s.remote && s.displays.size > 1'));
-assert.ok(viewer.includes('!sheetReady && s.spaces && s.sharing && s.inputOn'));
+assert.ok(viewer.includes('spaces = s.spaces && s.sharing && s.inputOn') || viewer.includes('!sheetReady && s.spaces && s.sharing && s.inputOn'));
+assert.ok(toolbar.includes('if (sheetReady) onOverview() else onMenu("display")') || viewer.includes('!sheetReady && s.spaces && s.sharing && s.inputOn'));
 assert.ok(!viewer.includes('showLogin'));
 assert.ok(!viewer.includes('lockView'));
 assert.ok(viewer.includes('LaunchedEffect(overview)'));
@@ -147,8 +152,8 @@ for (const file of ['mac/services.js', 'mac/mesh/services.js']) {
   assert.ok(src.includes('DesktopRefresh'), file);
   assert.ok(src.includes('SCREEN_DESKTOPS'), file);
 }
-assert.ok(read('mac/main.js').includes('spaceLook.refresh({'));
-assert.ok(read('mac/mesh/main.js').includes('spaceLook.refresh({'));
+assert.ok(read('mac/main.js').includes('spaceLook.refresh({') || read('mac/main.js').includes('spaceLook.demand({'));
+assert.ok(read('mac/mesh/main.js').includes('spaceLook.refresh({') || read('mac/mesh/main.js').includes('spaceLook.demand(lookOpts)'));
 
 for (const file of ['windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js']) {
   assert.ok(!read(file).includes('desktopCatalog'), file);

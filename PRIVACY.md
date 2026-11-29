@@ -25,6 +25,7 @@ When you pair devices, TwinDesk sends the content of the features you use direct
 - calls (ringing, answering, dialling, contact names and numbers, and call audio)
 - text messages, contacts and call history the phone app shows
 - photos and files you choose to open from the phone
+- how many new photos and videos the phone's camera took, when you switch on that notification on a Mac (a count only: no picture, name, place or time)
 - the apps you open from the other device
 - shared folders, and the terminal when you turn it on
 
@@ -41,6 +42,12 @@ TwinDesk keeps these on the device they belong to:
 - settings and pairing keys
 - received files, in the folder you choose
 - logs of what the app did, to attach to a bug report if you want; they never leave your computer unless you send them yourself
+
+If you turn on **Back up new camera photos** on your paired Android phone and Mac, TwinDesk copies
+new camera photos to the folder you choose on the Mac. The copy includes original metadata, such as
+location when the photo has it. Android asks for photo-location access when you turn backup on.
+TwinDesk keeps a local record of saved copies to avoid duplicates. Turning backup off stops new
+copies; existing copies stay in your folder.
 
 If you turn on **Keep history**, your clipboard history and phone notifications are kept encrypted, for as long as you choose. You can clear them at any time. Uninstalling TwinDesk, or deleting its folder, removes them.
 

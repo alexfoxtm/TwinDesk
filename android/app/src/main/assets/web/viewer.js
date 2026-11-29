@@ -32,9 +32,23 @@
   const t = (text, vars = {}) => (typeof TD.tr === 'function' ? TD.tr(text, JSON.stringify(vars))
     : text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)));
   const TD = window.TD;
-  const send = (m) => TD.send(JSON.stringify(m));
+  let scopedInput = null; // stream.input from the iOS host bridge
+  const send = (m) => {
+    if (scopedInput && m.t.startsWith('in.')) {
+      if (!scopedInput.on || scopedInput.session !== session || !videoOwner ||
+          (!pc || pc.connectionState !== 'connected') || video.srcObject !== videoOwner.stream ||
+          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.paused) return;
+      m.session = session;
+      m.inputEpoch = scopedInput.inputEpoch;
+      if (m.t === 'in.mm') m.engaged = touches.size > 0 || (m.pen && m.pen.c === true);
+    }
+    TD.send(JSON.stringify(m));
+  };
   // in.mm straight to the socket (WebHost's TD.move): no object or JSON per pointer event.
-  const sendAt = typeof TD.move === 'function' ? (x, y) => TD.move(2, x, y, false) : (x, y) => send({ t: 'in.mm', x, y });
+  const sendAt = (x, y) => {
+    if (!scopedInput && typeof TD.move === 'function') TD.move(2, x, y, false);
+    else send({ t: 'in.mm', x, y });
+  };
   const B = { LEFT: 0, RIGHT: 1, MIDDLE: 2 };
 
   let pc = null;
@@ -43,10 +57,15 @@
   let viewerGeneration = 0;
   let videoOwner = null;
   let frameProbe = 0;
+  let frameAllowed = true;
   let name = t('the computer'); // the one we're connected to (opts)
   let streamAudio = false;
   let sound = true;
   let pacing = 'fast';
+  let captureUnavailable = false;
+  let routeError = '';
+  let sharingUpdate = null;
+  const captureUnavailableMessage = () => t('Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…', { name });
   let touchMode = 'pad'; // 'pad' | 'direct' (opts.touch)
   let speed = 1; // the touchpad's pointer speed (opts.speed)
   let tapClick = true; // a quick tap left-clicks (opts.tap)
@@ -54,7 +73,10 @@
   let penFast = false; // Fast writing (opts.penFast): a stroke's samples in one in.mm (pts); off: each its own, paced
   let realTouch = false; // the computer injects real touch (screen.state touch): Direct sends in.tc
   let zoom = 1, panX = 0, panY = 0;
-  let viewGestures = false; // A host advertises per-stream detail sizes to enable local pinch/pan.
+  const PRESETS = ['fit', 'fill', 'actual'];
+  let scalePreset = 'fit', scaleMode = 'fit';
+  let viewGestures = false; // Mac controls or a desktop detail offer enable local gestures.
+  let macViewGestures = false;
   let detail = null;
   let detailTimer = null;
   let detailRevision = 0;
@@ -81,9 +103,9 @@
     const owner = videoOwner, revision = detailRevision;
     if (!detail || !viewGestures || typeof TD.detail !== 'function' ||
         typeof TD.canDecodeVideo !== 'function' || !(owner && owner.playing) ||
-        (zoom <= 1 && detailHeight === 0)) return;
+        (scaleMode !== 'custom' && detailHeight === 0)) return;
     const current = () => revision === detailRevision && owner === videoOwner &&
-      owner.pc === pc && owner.playing && !document.hidden &&
+      owner.pc === pc && owner.playing && frameAllowed && !document.hidden &&
       pc.connectionState === 'connected' && !touches.size;
     detailTimer = setTimeout(async () => {
       detailTimer = null;
@@ -92,23 +114,23 @@
       const r = fitRect();
       if (!r) return;
       const need = r.h * zoom * (window.devicePixelRatio || 1) / 1.04;
-      if (zoom > 1 && need > detail.baseline) {
+      if (scaleMode === 'custom' && zoom > 1 && need > detail.baseline) {
         if (!(owner.detailSizes && owner.detailSizes.length)) {
           let codec;
           try {
             const stats = await owner.pc.getStats();
             const inbound = [...stats.values()].find(stat =>
               stat.type === 'inbound-rtp' && (stat.kind === 'video' || stat.mediaType === 'video'));
-            const c = inbound && stats.get(inbound.codecId);
-            codec = c && c.mimeType;
+            const descriptor = inbound && stats.get(inbound.codecId);
+            codec = descriptor && descriptor.mimeType;
           } catch { return; }
           if (!current() || typeof codec !== 'string') return;
           owner.detailSizes = detail.sizes.filter(size =>
             TD.canDecodeVideo(codec, size.width, size.height, detail.fps));
         }
         const supported = owner.detailSizes;
-        const fit = supported.find(size => size.height >= need) || supported[supported.length - 1];
-        height = (fit && fit.height) || 0;
+        const match = supported.find(size => size.height >= need) || supported[supported.length - 1];
+        height = match ? match.height : 0;
       }
       if (!current() || height === detailHeight) return;
       detailHeight = height;
@@ -123,8 +145,35 @@
     const k = Math.min(W / vw, H / vh);
     return { x: (W - vw * k) / 2, y: (H - vh * k) / 2, w: vw * k, h: vh * k };
   }
-  function resetLocalZoom() {
-    if (zoom === 1) return;
+  function presetZoom(mode, r) {
+    if (!r) return 1;
+    if (mode === 'fill') return Math.max(window.innerWidth / r.w, window.innerHeight / r.h);
+    if (mode === 'actual') return video.videoWidth / (r.w * (window.devicePixelRatio || 1));
+    return 1;
+  }
+
+  function reportScale(mode) {
+    if (scaleMode === mode) return;
+    scaleMode = mode;
+    if (macViewGestures && typeof TD.event === 'function') TD.event('viewer.scale.' + mode);
+  }
+
+  function selectScale(mode) {
+    if (!viewGestures || !PRESETS.includes(mode)) return;
+    cancelInput();
+    scalePreset = mode;
+    reportScale(mode);
+    panX = panY = 0;
+    applyViewport();
+    scheduleDetail();
+  }
+
+  function updateTouch(nextRealTouch, nextTouchMode) {
+    const wasDirect = real();
+    if (nextTouchMode !== touchMode) cancelInput();
+    realTouch = nextRealTouch;
+    touchMode = nextTouchMode;
+    if (macViewGestures || !detail || wasDirect || !real() || zoom === 1) return;
     cancelInput();
     zoom = 1;
     panX = panY = 0;
@@ -132,19 +181,32 @@
     scheduleDetail();
   }
 
+  function updateSharingOverlay(on) {
+    if (!pc) setOverlay(on ? t('Waiting for {name}…', { name })
+      : viewGestures ? t('{name} isn’t sharing its screen', { name })
+      : t('{name} isn’t sharing its screen. Start it with the button below.', { name }));
+  }
+
   function applyViewport() {
     const r = fitRect();
+    if (scaleMode !== 'custom') zoom = presetZoom(scaleMode, r);
     const dx = r ? Math.max(0, (r.w * zoom - window.innerWidth) / 2) : 0;
     const dy = r ? Math.max(0, (r.h * zoom - window.innerHeight) / 2) : 0;
     panX = Math.max(-dx, Math.min(dx, panX));
     panY = Math.max(-dy, Math.min(dy, panY));
     video.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
   }
-  window.addEventListener('resize', () => { if (viewGestures) cancelViewTouch(); applyViewport(); scheduleDetail(); });
+  window.addEventListener('resize', () => { if (viewGestures) cancelViewTouch(); else hidePointerCue(); applyViewport(); scheduleDetail(); });
 
   function setOverlay(t) {
-    overlay.textContent = t || '';
-    overlay.classList.toggle('hidden', !t);
+    if (sharingUpdate && sharingUpdate.t === 'stream.stop') {
+      captureUnavailable = sharingUpdate.reason === 'capture-unavailable';
+      if (captureUnavailable) t = captureUnavailableMessage();
+    }
+    if (sharingUpdate && sharingUpdate.t === 'screen.state' && captureUnavailable) return;
+    const message = routeError || t || '';
+    overlay.textContent = message;
+    overlay.classList.toggle('hidden', !message);
   }
 
   // steady: no hints, and the answer leaves out the playout-delay extension, so the computer's
@@ -166,12 +228,32 @@
     doctorRevision++;
   }
 
+  function netemPath(report, inbound, expectedTurn) {
+    const transport = report.get(inbound.transportId);
+    const nominated = [...report.values()].filter(row =>
+      row.type === 'candidate-pair' && row.nominated && row.state === 'succeeded' &&
+      inbound.transportId && row.transportId === inbound.transportId);
+    const pair = transport && transport.selectedCandidatePairId ? report.get(transport.selectedCandidatePairId)
+      : nominated.length === 1 ? nominated[0] : null;
+    if (!pair || pair.state !== 'succeeded') return 'unverified';
+    const local = report.get(pair.localCandidateId), remote = report.get(pair.remoteCandidateId);
+    if (!local || !local.candidateType || !remote || !remote.candidateType) return 'unverified';
+    if (local.candidateType !== 'relay') return 'bypass';
+    if (!expectedTurn || !local.url) return 'unverified';
+    if (local.url !== expectedTurn && local.url !== expectedTurn.split('?')[0]) return 'bypass';
+    return local.relayProtocol === 'tcp' && remote.candidateType === 'relay' ? 'proxy-turn-tcp' : 'unverified';
+  }
+
+  function reportsNetem(owner) {
+    return owner && owner.netem && typeof TD.netemSample === 'function';
+  }
+
   function scheduleDoctor(owner = videoOwner) {
-    if (doctorTimer !== null || typeof TD.videoMetrics !== 'function' || !(owner && owner.playing) ||
-        document.hidden) return;
+    if (doctorTimer !== null || (typeof TD.videoMetrics !== 'function' && !reportsNetem(owner)) || !(owner && owner.playing) ||
+        document.hidden || !frameAllowed) return;
     const revision = doctorRevision;
     const current = () => revision === doctorRevision && owner === videoOwner && owner.pc === pc &&
-      owner.playing && !document.hidden && video.srcObject === owner.stream &&
+      owner.playing && frameAllowed && !document.hidden && video.srcObject === owner.stream &&
       pc.connectionState === 'connected';
     doctorTimer = setTimeout(async () => {
       doctorTimer = null;
@@ -190,8 +272,10 @@
             ? Math.round((inbound[key] - last[key]) * factor / elapsed) : -1;
           const dropped = Number.isSafeInteger(inbound.framesDropped) && inbound.framesDropped >= 0
             ? inbound.framesDropped : -1;
-          TD.videoMetrics(owner.generation, owner.session, video.videoWidth, video.videoHeight,
-            rate('framesDecoded', 1000), rate('bytesReceived', 8), dropped);
+          const fps = rate('framesDecoded', 1000), kbps = rate('bytesReceived', 8);
+          if (typeof TD.videoMetrics === 'function') TD.videoMetrics(owner.generation, owner.session, video.videoWidth, video.videoHeight, fps, kbps, dropped);
+          if (reportsNetem(owner)) TD.netemSample(owner.generation, owner.session, false, fps, kbps,
+            netemPath(report, inbound, owner.expectedTurn));
           doctorLast = inbound;
         }
       } catch { /* Statistics can be unavailable while the receiver changes tracks. */ }
@@ -203,24 +287,34 @@
   }
 
   function reportVideo(playing, owner = videoOwner) {
-    if (!playing) stopDoctor();
-    if (!playing) { frameProbe++; cancelDetail(); if (owner) owner.playing = false; }
+    if (!playing) { frameProbe++; cancelDetail(); hidePointerCue(); stopDoctor(); if (owner) owner.playing = false; }
+    else if (!frameAllowed) return;
     if (owner && owner === videoOwner && owner.pc === pc && video.srcObject === owner.stream &&
-        (!playing || owner.pc.connectionState === 'connected') && typeof TD.videoState === 'function' && Number.isInteger(owner.generation) && owner.generation > 0 && Number.isInteger(owner.session)) {
+        (!playing || owner.pc.connectionState === 'connected') &&
+        (typeof TD.videoState === 'function' || reportsNetem(owner)) &&
+        Number.isInteger(owner.generation) && owner.generation > 0 && Number.isInteger(owner.session)) {
       owner.playing = playing;
-      TD.videoState(owner.generation, owner.session, playing, video.videoWidth, video.videoHeight);
+      if (typeof TD.videoState === 'function') TD.videoState(owner.generation, owner.session, playing, video.videoWidth, video.videoHeight);
       if (playing) scheduleDetail();
       if (playing) scheduleDoctor(owner);
     }
   }
 
   function requireCurrentFrame(owner = videoOwner) {
-    if (typeof TD.videoState !== 'function') return;
-    if (!owner || owner !== videoOwner || owner.pc !== pc || video.srcObject !== owner.stream) return;
+    if (typeof TD.videoState !== 'function' && !reportsNetem(owner)) return;
+    if (!frameAllowed || !owner || owner !== videoOwner || owner.pc !== pc || video.srcObject !== owner.stream) return;
     const probe = ++frameProbe;
     const current = () => probe === frameProbe && owner === videoOwner && owner.pc === pc && video.srcObject === owner.stream;
     if (typeof video.requestVideoFrameCallback === 'function') {
-      video.requestVideoFrameCallback(() => { if (current()) reportVideo(true, owner); });
+      video.requestVideoFrameCallback(() => {
+        if (!current()) return;
+        reportVideo(true, owner);
+        if (owner.playing && reportsNetem(owner) && !owner.presented && frameAllowed &&
+            owner.pc.connectionState === 'connected' && !document.hidden) {
+          owner.presented = true;
+          TD.netemSample(owner.generation, owner.session, true, -1, -1, 'unverified');
+        }
+      });
     } else {
       const started = video.currentTime;
       let left = 60;
@@ -236,13 +330,15 @@
   function closePc() {
     reportVideo(false);
     videoOwner = null;
-    if (detail) {
-      zoom = 1; panX = panY = 0;
+    if (detail && !macViewGestures) {
+      cancelInput();
+      reportScale('fit');
+      panX = panY = 0;
       applyViewport();
     }
     detail = null;
     detailHeight = 0;
-    viewGestures = false;
+    viewGestures = macViewGestures;
     if (pc) pc.close();
     pc = null;
     session = null;
@@ -258,14 +354,28 @@
   }
 
   async function onOffer(msg) {
-    if (viewGestures) cancelInput();
+    if (viewGestures || scopedInput) cancelInput();
     closePc();
+    captureUnavailable = false;
     // On a USB cable the computer sends its relay (msg.ice): the picture goes through adb.
-    const my = (pc = new RTCPeerConnection(msg.ice || { iceServers: [] }));
+    const netem = typeof TD.netemSample === 'function' && typeof msg._netemTurn === 'string';
+    const scopedRelay = netem && msg.ice && msg.ice.netem === true && msg.ice.iceTransportPolicy === 'relay' &&
+      Array.isArray(msg.ice.iceServers) &&
+      msg.ice.iceServers.find(server => server && server.urls === 'turn:127.0.0.1:43200?transport=tcp');
+    const expectedTurn = scopedRelay ? msg._netemTurn : null;
+    const ice = expectedTurn ? { iceTransportPolicy: 'relay', iceServers: [{ ...scopedRelay, urls: expectedTurn }] }
+      : msg.ice || { iceServers: [] };
+    const generation = msg.viewerGeneration || 0;
+    const note = (kind) => {
+      if (netem && typeof TD.netemStage === 'function') TD.netemStage(generation, msg.session, kind, !!expectedTurn);
+    };
+    note(0);
+    const my = (pc = new RTCPeerConnection(ice));
     session = msg.session;
     detail = readDetail(msg.detail);
-    viewGestures = !!detail;
-    viewerGeneration = msg.viewerGeneration || 0;
+    viewGestures = macViewGestures || !!detail;
+    viewerGeneration = generation;
+    frameAllowed = true;
     const queue = (pending = []);
     setOverlay(t('Connecting to {name}…', { name }));
     my.ontrack = (e) => {
@@ -277,21 +387,25 @@
         return;
       }
       hidePointerCue();
+      note(5);
       pace(e.receiver);
       const stream = new MediaStream([e.track]);
-      videoOwner = { pc: my, stream, generation: viewerGeneration, session: msg.session };
+      videoOwner = { pc: my, stream, generation: viewerGeneration, session: msg.session, netem, expectedTurn };
       video.srcObject = stream;
       video.play().catch(() => {});
     };
+    let notedRelay = false;
     my.onicecandidate = (e) => {
-      if (e.candidate && my === pc) send({ t: 'rtc.ice', session: msg.session, candidate: e.candidate.toJSON() });
+      if (!e.candidate || my !== pc) return;
+      if (netem && !notedRelay && e.candidate.type === 'relay') { notedRelay = true; note(1); }
+      send({ t: 'rtc.ice', session: msg.session, _embeddedOffer: msg._embeddedOffer, candidate: e.candidate.toJSON() });
     };
     my.onconnectionstatechange = () => {
       if (my !== pc) return;
       if (my.connectionState !== 'connected') hidePointerCue();
       const connection = my.connectionState;
-      if (connection === 'connected') requireCurrentFrame();
-      else if (connection === 'failed') { reportVideo(false); setOverlay(t('Reconnecting…')); }
+      if (connection === 'connected') { note(2); requireCurrentFrame(); }
+      else if (connection === 'failed') { note(3); reportVideo(false); setOverlay(t('Reconnecting…')); }
       else if (connection === 'disconnected') { reportVideo(false); setOverlay(t('The video connection was interrupted…')); }
     };
     try {
@@ -301,14 +415,17 @@
       pending = null;
       await my.setLocalDescription(await my.createAnswer());
       if (my !== pc) return;
-      send({ t: 'rtc.answer', session: msg.session, sdp: my.localDescription.sdp });
+      send({ t: 'rtc.answer', session: msg.session, _embeddedOffer: msg._embeddedOffer, sdp: my.localDescription.sdp });
     } catch (err) {
-      console.log(`viewer offer failed: ${err.message}`);
-      if (my === pc) setOverlay(t('Couldn’t start the video: {error}', { error: err.message }));
+      if (my === pc) note(4);
+      const error = netem ? 'WebRTC setup failed' : err.message;
+      console.log(`viewer offer failed: ${error}`);
+      if (my === pc) setOverlay(t('Couldn’t start the video: {error}', { error }));
     }
   }
 
   video.addEventListener('playing', () => {
+    captureUnavailable = false;
     setOverlay('');
     applyViewport();
     TD.playing(video.videoWidth, video.videoHeight);
@@ -321,29 +438,32 @@
   let videoAspect = 0;
   video.addEventListener('resize', () => {
     const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 0;
-    if (viewGestures && videoAspect && Math.abs(aspect - videoAspect) > 0.001) cancelInput();
+    const nextZoom = scaleMode === 'custom' ? zoom : presetZoom(scaleMode, fitRect());
+    if (viewGestures && videoAspect && (Math.abs(aspect - videoAspect) > 0.001 || nextZoom !== zoom)) cancelInput();
     videoAspect = aspect;
     applyViewport(); TD.playing(video.videoWidth, video.videoHeight);
     requireCurrentFrame();
   });
 
-  window.tdRecv = (msg) => {
+  function receive(msg) {
     if (msg.t !== 'rtc.ice') console.log(`viewer <- ${msg.t}${msg.session != null ? ` #${msg.session}` : ''}`);
     switch (msg.t) {
       case 'viewer.probe':
-        if (videoOwner && msg.session === session && Number.isInteger(msg.viewerGeneration) && msg.viewerGeneration > 0) {
+        if (pc && msg.session === session && Number.isInteger(msg.viewerGeneration) && msg.viewerGeneration > viewerGeneration) {
           reportVideo(false);
           viewerGeneration = msg.viewerGeneration;
-          videoOwner = { ...videoOwner, generation: viewerGeneration };
-          if (msg.accept === true) requireCurrentFrame();
+          if (videoOwner) videoOwner = { ...videoOwner, generation: viewerGeneration };
+          frameAllowed = msg.accept === true;
+          if (frameAllowed) requireCurrentFrame();
         }
         break;
       case 'stream.info': // its name is the display shared, not the computer
         streamAudio = msg.audio === true;
         applyAudio();
-        if (!pc) setOverlay(t('Waiting for {name}…', { name }));
+        if (!pc && !captureUnavailable) setOverlay(t('Waiting for {name}…', { name }));
         break;
       case 'rtc.offer':
+        routeError = '';
         setOverlay(t('Waiting for {name}…', { name }));
         onOffer(msg); break;
       case 'rtc.ice':
@@ -352,36 +472,55 @@
         else pc.addIceCandidate(msg.candidate).catch(() => {});
         break;
       case 'stream.stop':
-        if (viewGestures) cancelInput();
+        routeError = '';
+        if (viewGestures || scopedInput) cancelInput();
         closePc();
         setOverlay(t('{name} isn’t sharing its screen', { name }));
+        break;
+      case 'viewer.unavailable':
+        routeError = typeof msg.reason === 'string' ? msg.reason : '';
+        setOverlay(routeError);
         break;
       case 'viewer.input':
         inputAllowsCue = msg.on === true;
         if (!inputAllowsCue) hidePointerCue();
         break;
-      case 'screen.state': {
-        const wasDirect = real();
-        if ('touch' in msg) realTouch = msg.touch === true;
-        shareAllowsCue = msg.on === true;
-        if (!shareAllowsCue) hidePointerCue();
-        if (viewGestures && !wasDirect && real()) resetLocalZoom();
-        if (msg.on === false) reportVideo(false);
-        if (!pc) setOverlay(msg.on ? t('Waiting for {name}…', { name })
-          : t('{name} isn’t sharing its screen. Start it with the button below.', { name }));
-        break;
-      }
-      case 'opts': {
-        inputAllowsCue = msg.inputOn === true;
+      case 'stream.input':
+        if (Object.prototype.hasOwnProperty.call(msg, 'inputEpoch')) {
+          if ((!scopedInput || scopedInput.inputEpoch !== msg.inputEpoch)) cancelInput();
+          scopedInput = msg;
+        }
+        inputAllowsCue = msg.on === true;
         if (!inputAllowsCue) hidePointerCue();
+        break;
+      case 'screen.state':
+        updateTouch('touch' in msg ? msg.touch === true : realTouch, touchMode);
+        shareAllowsCue = msg.on === true && !msg.spaceHold;
+        if (!shareAllowsCue) hidePointerCue();
+        if (msg.on === false) reportVideo(false);
+        updateSharingOverlay(msg.on);
+        break;
+      case 'viewer.scale':
+        selectScale(msg.mode);
+        break;
+      case 'opts': {
+        inputAllowsCue = scopedInput ? scopedInput.on === true : msg.inputOn === true;
+        if (!inputAllowsCue) hidePointerCue();
+        macViewGestures = msg.viewGestures === true;
+        const gestures = macViewGestures || !!detail;
+        if (viewGestures !== gestures) {
+          cancelInput();
+          viewGestures = gestures;
+          scalePreset = 'fit';
+          reportScale('fit');
+          panX = panY = 0;
+          applyViewport();
+        }
+        if (macViewGestures && msg.viewScale !== scalePreset) selectScale(msg.viewScale);
         if (msg.name) name = msg.name;
         sound = msg.sound !== false;
         pacing = ['smooth', 'steady'].includes(msg.pacing) ? msg.pacing : 'fast';
-        const touch = msg.touch === 'direct' ? 'direct' : 'pad';
-        const wasDirect = real();
-        if (touch !== touchMode) cancelInput();
-        touchMode = touch;
-        if (viewGestures && !wasDirect && real()) resetLocalZoom();
+        updateTouch(realTouch, msg.touch === 'direct' ? 'direct' : 'pad');
         if (Number(msg.speed) > 0) speed = Number(msg.speed);
         tapClick = msg.tap === true;
         if (msg.pen === false && penOn) penLeave(); // switched off while it is near
@@ -398,6 +537,18 @@
         if (msg.on) { kbd.value = ''; sent = ''; kbd.focus(); } else kbd.blur();
         break;
       default: break;
+    }
+  }
+
+  window.tdRecv = (msg) => {
+    if (msg.t !== 'screen.state' && msg.t !== 'stream.stop') return receive(msg);
+    if (msg.t === 'screen.state' && msg.on === false) captureUnavailable = false;
+    // The overlay uses the stop reason while the normal sharing update runs.
+    sharingUpdate = msg;
+    try {
+      return receive(msg);
+    } finally {
+      sharingUpdate = null;
     }
   };
 
@@ -427,6 +578,7 @@
   const SLOP = 10;
   let gesture = null;
   function cancelFinger() {
+    hidePointerCue();
     if (one) {
       clearTimeout(one.timer);
       if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
@@ -447,11 +599,11 @@
     if (gesture && gesture.frozen) return;
     if (gesture && gesture.latched) {
       if (gesture.ids.length !== 2 || touches.size !== 3 || performance.now() - gesture.started >= 150) return;
-      zoom = gesture.zoom; panX = gesture.panX; panY = gesture.panY; applyViewport();
+      zoom = gesture.zoom; panX = gesture.panX; panY = gesture.panY; reportScale(gesture.scale); applyViewport();
     }
     const ids = [...touches.keys()];
     const at = fingerGeometry(ids);
-    gesture = { ids, at, last: at, zoom, panX, panY, started: performance.now(), latched: false, frozen: false, mode: null, queued: false };
+    gesture = { ids, at, last: at, zoom, panX, panY, scale: scaleMode, started: performance.now(), latched: false, frozen: false, mode: null, queued: false };
   }
   function moveGesture(e) {
     const g = gesture;
@@ -496,9 +648,11 @@
       applyViewport();
       return;
     }
-    const min = 1;
-    const max = Math.max(4, g.zoom);
+    const preset = presetZoom(scalePreset, fitRect());
+    const min = Math.min(1, preset, g.zoom);
+    const max = Math.max(4, preset, g.zoom);
     const next = Math.max(min, Math.min(max, g.at.span > 0 ? g.zoom * at.span / g.at.span : g.zoom));
+    reportScale('custom');
     zoom = Math.abs(next - 1) < 0.05 ? 1 : next;
     panX = at.x - window.innerWidth / 2 - (g.at.x - window.innerWidth / 2 - g.panX) * zoom / g.zoom;
     panY = at.y - window.innerHeight / 2 - (g.at.y - window.innerHeight / 2 - g.panY) * zoom / g.zoom;
@@ -588,7 +742,8 @@
       const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const dx = (two.x - c.x) * 2, dy = (two.y - c.y) * 2;
       if (Math.abs(dx) + Math.abs(dy) >= 1) {
-        send({ t: 'in.wh', dx, dy });
+        const at = scopedInput ? (touchMode === 'pad' ? cur : norm(c.x, c.y, true)) : null;
+        send({ t: 'in.wh', dx, dy, ...at });
         two = c;
       }
       return;
@@ -634,7 +789,7 @@
   // finger never clicks; held still it right-clicks. cur is the pointer, normalized like in.mm.
   const cur = { x: 0.5, y: 0.5 };
   let cueFrame = null, cueTimer = null;
-  let inputAllowsCue = false, shareAllowsCue = false;
+  let shareAllowsCue = false, inputAllowsCue = false;
 
   function hidePointerCue() {
     clearTimeout(cueTimer);
@@ -644,9 +799,8 @@
   }
 
   function previewPointer() {
-    if (!pointerCue || !inputAllowsCue || !shareAllowsCue || document.hidden ||
-        !pc || pc.connectionState !== 'connected' || !video.srcObject ||
-        video.paused || video.readyState < video.HAVE_CURRENT_DATA) return;
+    if (!pointerCue || !shareAllowsCue || !inputAllowsCue || document.hidden ||
+        !frameAllowed || !(videoOwner && videoOwner.playing) || (!pc || pc.connectionState !== 'connected')) return;
     clearTimeout(cueTimer);
     cueTimer = setTimeout(hidePointerCue, 160);
     if (cueFrame !== null) return;
@@ -942,6 +1096,7 @@
   let mouseLast = { x: 0.5, y: 0.5 };
   function cancelInput() {
     cancelDetail();
+    hidePointerCue();
     if (one) {
       clearTimeout(one.timer);
       if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
@@ -992,18 +1147,16 @@
     }
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      if (viewGestures) cancelInput();
-      reportVideo(false);
-    }
+    if (document.hidden) { stopDoctor(); if (viewGestures || scopedInput) cancelInput(); else hidePointerCue(); reportVideo(false); }
     else requireCurrentFrame();
   });
-  window.addEventListener('blur', () => { if (viewGestures) cancelInput(); });
+  window.addEventListener('blur', () => { if (viewGestures || scopedInput) cancelInput(); else hidePointerCue(); });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('wheel', (e) => {
     e.preventDefault();
     const k = e.deltaMode === 1 ? 40 : 1;
-    send({ t: 'in.wh', dx: e.deltaX * k, dy: e.deltaY * k });
+    const at = scopedInput ? norm(e.clientX, e.clientY, true) : null;
+    send({ t: 'in.wh', dx: e.deltaX * k, dy: e.deltaY * k, ...at });
   }, { passive: false });
 
   // Keys: a hardware keyboard sends codes; the soft keyboard sends characters (mapped to keys).

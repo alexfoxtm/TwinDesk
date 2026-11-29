@@ -33,10 +33,16 @@ UI.tab({
     let hidden = false;
     let asking = '';
     const chosen = new Set(); // names in cwd
-    let anchor = ''; // the name last chosen or let go: Shift-click does the same to every row from it (#319)
+    let anchor = null; // last plain-selected name in cwd for Shift-click range
     let confirmDelete = false;
     let renaming = ''; // the name being renamed
     let refs = 0;
+
+    function clearSelection() {
+      chosen.clear();
+      anchor = null;
+      confirmDelete = false;
+    }
 
     const crumbs = el('div', { class: 'hub-crumbs', attrs: { 'data-literal': '' } });
     const upBtn = UI.button('‹', () => cwd && open(cwd.split('/').slice(0, -1).join('/')), 'small');
@@ -55,12 +61,11 @@ UI.tab({
     const deleteBtn = UI.button(tr('Delete'), () => {
       if (!confirmDelete) { confirmDelete = true; return paint(); }
       act({ a: 'delete', path: cwd, paths: [...chosen].map(join) });
-      chosen.clear();
-      confirmDelete = false;
+      clearSelection();
       paint();
     }, 'small');
     const allBtn = UI.button(tr('All'), () => chooseAll(), 'small');
-    const clearBtn = UI.button(tr('Done'), () => { chosen.clear(); confirmDelete = false; paint(); }, 'small');
+    const clearBtn = UI.button(tr('Done'), () => { clearSelection(); paint(); }, 'small');
     const folderBtn = UI.saveFolderButton();
     const selBar = el('div', { class: 'hub-media-bar hub-fs-sel' }, [selText, el('span', { class: 'hub-grow' }), folderBtn, saveBtn, renameBtn, deleteBtn, allBtn, clearBtn]);
 
@@ -122,11 +127,10 @@ UI.tab({
     const act = (m) => UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
 
     function open(path) {
+      if (path !== cwd) items = []; // the old rows belong to a different folder
       cwd = path;
       asking = path;
-      chosen.clear();
-      anchor = '';
-      confirmDelete = false;
+      clearSelection();
       renaming = '';
       newRow.hidden = true;
       UI.hubAsk({ t: 'fs.list', path, hidden });
@@ -144,17 +148,34 @@ UI.tab({
       if (!names.length) return;
       UI.hubAsk({ t: 'fs.save', paths: names.map(join) });
       status.textContent = tr(names.length === 1 ? 'Saving {file} to {me}’s {folder}…' : 'Saving {count} items to {me}’s {folder}…', { file: names[0], count: names.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) });
-      chosen.clear();
+      clearSelection();
       paint();
     }
 
-    // Chooses (on) or lets go of a row; with Shift, every row between it and the last one clicked too.
-    function choose(name, on, shift) {
-      const a = shift && anchor ? items.findIndex((x) => x.name === anchor) : -1;
-      const b = items.findIndex((x) => x.name === name);
-      const names = a >= 0 && b >= 0 ? items.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.name) : [name];
-      for (const n of names) if (on) chosen.add(n); else chosen.delete(n);
-      anchor = name;
+    function setChoice(name, selected) {
+      if (selected) {
+        chosen.add(name);
+        anchor = name;
+      } else {
+        chosen.delete(name);
+        if (anchor === name) anchor = null;
+      }
+      confirmDelete = false;
+      paint();
+    }
+
+    function toggleChoice(name) {
+      setChoice(name, !chosen.has(name));
+    }
+
+    function shiftSelect(name) {
+      const to = items.findIndex((x) => x.name === name);
+      if (to < 0) return;
+      const from = anchor ? items.findIndex((x) => x.name === anchor) : -1;
+      if (from < 0) return setChoice(name, true);
+      const lo = Math.min(from, to);
+      const hi = Math.max(from, to);
+      for (let i = lo; i <= hi; i++) chosen.add(items[i].name);
       confirmDelete = false;
       paint();
     }
@@ -176,7 +197,12 @@ UI.tab({
     function row(it) {
       const check = el('input', { type: 'checkbox', class: 'hub-fs-check', attrs: { 'data-literal': '', 'aria-label': tr('Choose {file}', { file: it.name }) } });
       check.checked = chosen.has(it.name);
-      check.onclick = (e) => choose(it.name, check.checked, e.shiftKey);
+      check.onclick = (e) => {
+        if (!e.shiftKey) return;
+        e.preventDefault();
+        shiftSelect(it.name);
+      };
+      check.onchange = () => setChoice(it.name, check.checked);
       const when = it.at ? UI.clock(it.at) : '';
       const hint = it.dir ? [it.n != null ? tr(it.n === 1 ? '{count} item' : '{count} items', { count: it.n }) : tr('Folder'), when] : [UI.bytes(it.size || 0), when];
       let r;
@@ -185,19 +211,28 @@ UI.tab({
         const done = (ok) => {
           const name = input.value.trim();
           renaming = '';
-          if (ok && name && name !== it.name && !/[/\\]/.test(name)) { act({ a: 'rename', path: join(it.name), name }); chosen.clear(); }
+          if (ok && name && name !== it.name && !/[/\\]/.test(name)) { act({ a: 'rename', path: join(it.name), name }); clearSelection(); }
           paint();
         };
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
         r = UI.row('', '', [UI.button(tr('Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
         r.querySelector('.text').replaceChildren(input);
         setTimeout(() => {
- input.focus(); input.setSelectionRange(0, it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length); });
+          input.focus();
+          const end = it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length;
+          input.setSelectionRange(0, end);
+        });
       } else {
         r = UI.row(it.name, hint.filter(Boolean).join(', '), it.dir ? [el('span', { class: 'chev', text: '›' })] : [UI.button(tr('Save'), () => save([it.name]), 'small')], {
           literal: true,
-          onClick: (e) => (it.dir ? open(join(it.name)) : choose(it.name, !chosen.has(it.name), !!(e && e.shiftKey))),
         });
+        r.classList.add('clickable');
+        r.onclick = (e) => {
+          if (e.target.closest('input,button,select')) return;
+          if (e.shiftKey) return shiftSelect(it.name);
+          if (it.dir) return open(join(it.name));
+          toggleChoice(it.name);
+        };
       }
       if (renaming !== it.name) { r.label.textContent = it.name; delete r.label.dataset.peer; } // a name as it is, braces too
       r.classList.add('hub-fs-row');
@@ -235,11 +270,17 @@ UI.tab({
       asking = '';
       if (m.error) {
         items = [];
+        clearSelection();
         status.textContent = tr(m.error);
       } else {
         items = (m.items || []).filter((x) => x && typeof x.name === 'string' && x.name)
           .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-        for (const n of [...chosen]) if (!items.some((x) => x.name === n)) chosen.delete(n);
+        for (const name of chosen) {
+          if (items.some((it) => it.name === name)) continue;
+          chosen.delete(name);
+          if (name === anchor) anchor = null;
+          confirmDelete = false;
+        }
         const gb = (n) => `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`;
         status.textContent = m.total ? tr('{free} free of {total}', { free: gb(m.free || 0), total: gb(m.total) }) : '';
       }
@@ -277,7 +318,9 @@ UI.tab({
     UI.onDeviceChange(() => { // another device: its folders, from the top
       cwd = '';
       items = [];
-      chosen.clear();
+      clearSelection();
+      renaming = '';
+      newRow.hidden = true;
       loaded = false;
       paint();
       if (!page.hidden && UI.hubReady(UI.state, 'files') && !UI.onBle(UI.state)) { loaded = true; open(cwd); }

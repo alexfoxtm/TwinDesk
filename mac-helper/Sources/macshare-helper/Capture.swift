@@ -152,6 +152,43 @@ final class Capture {
   private var remoteDown = Set<UInt16>()  // pressed while capturing (went to the other machine)
   private var swallowUps = Set<UInt16>()  // their releases, to swallow at home
   private var localDown = Set<UInt16>()   // pressed at home (their releases stay local)
+#if MULTI
+  private var screenInputEpoch: Int?
+  private var retiredScreenInputEpoch = 0
+  private var localMouseButtons = Set<Int64>()
+  private var lastLocalScreenEvent: TimeInterval = -.infinity
+
+  func allowScreenInput(epoch: Int) -> Bool {
+    guard epoch > retiredScreenInputEpoch, !capturing, startTap() else { return false }
+    guard ProcessInfo.processInfo.systemUptime - lastLocalScreenEvent >= 0.35,
+          localDown.isEmpty, localMouseButtons.isEmpty else {
+      retireScreenInput(epoch: epoch)
+      return false
+    }
+    screenInputEpoch = epoch
+    return true
+  }
+
+  func clearScreenInput() { screenInputEpoch = nil }
+
+  private func retireScreenInput(epoch: Int) {
+    retiredScreenInputEpoch = max(epoch, retiredScreenInputEpoch)
+    if screenInputEpoch != nil { injector.releaseAll() }
+    emit(["event": "screenInputLocal", "epoch": epoch])
+  }
+
+  private func localScreenActivity(_ type: CGEventType, _ event: CGEvent) {
+    switch type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+      localMouseButtons.insert(event.getIntegerValueField(.mouseEventButtonNumber))
+    case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+      localMouseButtons.remove(event.getIntegerValueField(.mouseEventButtonNumber))
+    default: break
+    }
+    lastLocalScreenEvent = ProcessInfo.processInfo.systemUptime
+    if let epoch = screenInputEpoch { retireScreenInput(epoch: epoch) }
+  }
+#endif
 
   /// Any command from main counts as a keepalive.
   func touch() { lastCommand = now() }
@@ -187,10 +224,9 @@ final class Capture {
       hkStage = 0
       hkPending = nil
     }
-    self.dragFiles = dragFiles
     self.sides = sides
     self.resistance = resistance
-    self.edgeEnabled = edgeEnabled
+    noteDragPolicy(edgeEnabled: edgeEnabled, dragFiles: dragFiles)
     self.cfgKeyboard = keyboard
     self.cooldown = cooldown
     edgeBy.removeAll()
@@ -206,15 +242,22 @@ final class Capture {
       hkStage = 0
       hkPending = nil
     }
-    self.dragFiles = dragFiles
     self.side = side
     self.resistance = resistance
-    self.edgeEnabled = edgeEnabled
+    noteDragPolicy(edgeEnabled: edgeEnabled, dragFiles: dragFiles)
     self.cfgKeyboard = keyboard
     self.cooldown = cooldown
     edge.push = 0
   }
 #endif
+
+  /// A drag that starts while crossing is off has no pasteboard baseline. Arm a fresh one when
+  /// either gate opens, so the next real drag is measured from a new left button.
+  private func noteDragPolicy(edgeEnabled: Bool, dragFiles: Bool) {
+    if (edgeEnabled && !self.edgeEnabled) || (dragFiles && !self.dragFiles) { dragPbCount = -1 }
+    self.dragFiles = dragFiles
+    self.edgeEnabled = edgeEnabled
+  }
 
   // MARK: capture
 
@@ -556,6 +599,26 @@ final class Capture {
 
   // MARK: tap callback
 
+  private var lastSlowTap: UInt64 = 0
+  static let tick: (UInt64, UInt64) = {
+    var tb = mach_timebase_info_data_t()
+    mach_timebase_info(&tb)
+    return (UInt64(max(tb.numer, 1)), UInt64(max(tb.denom, 1)))
+  }()
+
+  // How long ago the event was made, in nanoseconds. Its timestamp is documented as nanoseconds
+  // since startup, but may come in mach ticks (125/3 ns each on Apple silicon): take the reading
+  // that is a possible age, nil when neither is.
+  static func eventAge(now: UInt64, timestamp: UInt64, tick: (UInt64, UInt64) = Capture.tick) -> UInt64? {
+    guard timestamp > 0 else { return nil }
+    let limit: UInt64 = 10_000_000_000
+    if now >= timestamp, now - timestamp < limit { return now - timestamp }
+    let (n, d) = tick
+    let scaled = timestamp / d * n + timestamp % d * n / d
+    if now >= scaled, now - scaled < limit { return now - scaled }
+    return nil
+  }
+
   func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
     let pass = Unmanaged.passUnretained(event)
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -563,6 +626,16 @@ final class Capture {
       return pass
     }
     if event.getIntegerValueField(.eventSourceUserData) == injectedMark { return pass }
+#if MULTI
+    localScreenActivity(type, event)
+#endif
+    let arrived = DispatchTime.now().uptimeNanoseconds
+    if let age = Capture.eventAge(now: arrived, timestamp: event.timestamp), age > 50_000_000,
+       lastSlowTap == 0 || arrived - lastSlowTap >= 5_000_000_000 {
+      lastSlowTap = arrived
+      let ms = Double(age) / 1_000_000
+      writerQueue.async { log(String(format: "input tap event age %.1f ms", ms)) }
+    }
     if Capture.gestureTypes.contains(type.rawValue) { return onGesture(event) ? nil : pass }
     if type.rawValue == Capture.systemDefined { return onSystemKey(event) ? nil : pass }
     switch type {
@@ -796,7 +869,8 @@ final class Capture {
         if e.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 {
           ev(["t": "k.wh", "mode": "pixel",
               "dx": -e.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
-              "dy": -e.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)])
+              "dy": -e.getDoubleValueField(.scrollWheelEventPointDeltaAxis1),
+              "momentum": e.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0])
         } else {
           ev(["t": "k.wh", "mode": "line",
               "dx": -e.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2),
@@ -815,7 +889,7 @@ final class Capture {
 
     if noteLocal(type, dx, dy) { return false } // ours again: the event goes on here as it is
     let allowed = !capturing && edgeEnabled ? crossingAllowed(e.flags) : true
-    if type == .leftMouseDown { dragPbCount = NSPasteboard(name: .drag).changeCount }
+    if type == .leftMouseDown && edgeEnabled && dragFiles { dragPbCount = NSPasteboard(name: .drag).changeCount }
     // A file drag pushed through the crossing edge carries the files over.
 #if MULTI
     if type == .leftMouseDragged, !capturing, edgeEnabled, dragFiles, allowed,

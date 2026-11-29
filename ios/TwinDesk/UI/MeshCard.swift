@@ -82,8 +82,6 @@ struct MeshCard: View {
                 }
             }
         }
-        .onAppear { core.mesh.look(true) }
-        .onDisappear { core.mesh.look(false) }
     }
 
     private func pill(_ label: String, strong: Bool = false, _ action: @escaping () -> Void) -> some View {

@@ -105,3 +105,35 @@ struct FilesView: View {
         if let url = URL(string: "shareddocuments://" + dir.path) { UIApplication.shared.open(url) }
     }
 }
+
+
+struct ShareDestinationSheet: View {
+    @EnvironmentObject var core: Core
+    let request: Files.SharePrompt
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button {
+                    core.files.sendShare(request.id, to: "")
+                } label: {
+                    Label(tr("{name} (connected)", ["name": request.hostName]), systemImage: "desktopcomputer")
+                }
+                ForEach(request.targets) { target in
+                    Button {
+                        core.files.sendShare(request.id, to: target.id)
+                    } label: {
+                        Label(target.name, systemImage: "desktopcomputer")
+                    }
+                }
+            }
+            .navigationTitle(tr("Send to"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("Cancel")) { core.files.dismissShare(request.id) }
+                }
+            }
+        }
+    }
+}

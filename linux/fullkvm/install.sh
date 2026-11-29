@@ -182,6 +182,7 @@ EOF
     ;;
   sync)
     cfg=${2:-}
+    [ "$declared" = 1 ] || die "sync requires declarative Full KVM"
     grep -q '"mode": *"system"' "$CONF_DIR/fullkvm.json" 2>/dev/null || die "sync is for System-wide (fullKvmMode = \"system\")"
     copy_state "$cfg"
     reload_service

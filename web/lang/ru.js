@@ -622,4 +622,5 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Use this {device} as a trackpad, keyboard, air mouse, presentation remote or gamepad for {name}.": "Используйте этот {device} как трекпад, клавиатуру, аэромышь, пульт для презентаций или геймпад для {name}.",
   "Laser": "Лазер",
   "Hold to point the laser": "Удерживайте для лазерной указки",
+  "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "Захват экрана на {name} недоступен. Проверьте блокировку Mac и разрешение на запись экрана. Повторная попытка…",
 } };

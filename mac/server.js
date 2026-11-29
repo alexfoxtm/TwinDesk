@@ -5,11 +5,16 @@
 //   'preauth' (ctx, msg)  — hello / pair.* before auth (pairing.js handles them)
 //   'client'  (ctx)       — a client got `welcome`
 //   'message' (msg, ctx)  — any message from the authenticated client except ping/pong (peer.js routes)
-//   'closed'  (ctx)       — a socket closed (authed or not)
+//   'closed'  (ctx, unexpected) — a session/socket closed, with abnormal loss of the current session flagged
+//   'forget'  (deviceId)  — the pairing was forgotten, even if its socket is already gone
 //   'rtt'     (ctx)       — ctx.rttMs updated
 //   'transport' (ctx)     — the session moved to another socket (hello {resume}) or back (ctx.transport)
 //   'listening' / 'listenError' (err)
 'use strict';
+
+const { cable } = require('../shared/cableonly.js');
+
+const { embeddedMediaAllowed } = require('./embedded-media.js');
 
 const https = require('https');
 const { EventEmitter } = require('events');
@@ -17,6 +22,7 @@ const { WebSocketServer } = require('ws');
 const P = require('../shared/protocol.js');
 const { unauthRoute } = require('../shared/reclaim.js');
 const Quiet = require('../shared/quiet.js'); // idle sessions stop pinging every second (#143)
+const CloseInfo = require('../shared/ws-close-info.js');
 
 const ICE_OFFERS = new Set([P.T.RTC_OFFER, P.T.AUDIO_OFFER]);
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1';
@@ -40,6 +46,8 @@ class Server extends EventEmitter {
     this.wss.on('error', () => {}); // ws repeats the server's errors here; listenError below reports them
     this.https.on('error', (err) => this.emit('listenError', err));
     this.port = LISTEN_PORT;
+    // Cancel the fork's lock-view lease before the remaining Forget listeners or socket closure.
+    this.prependListener('forget', (deviceId) => this.emit('deviceClosed', deviceId));
     if (!opts.hold) this.listen();
     this.tick = null; // the liveness timer: only while there are sockets (_arm), none on an idle tray
     this.unquiet = Quiet.onChange(() => { if (this.tick) this._liveness(); }); // a hold reaches the other end at once
@@ -52,9 +60,16 @@ class Server extends EventEmitter {
   }
 
   _onConnection(ws, req) {
+    if (req.url && req.url.split('?')[0] === P.LOCK_PATH) {
+      if (this.lockview) return this.lockview.accept(ws, req, this.embeddedPeer?.(req.socket) || null);
+      ws.on('error', () => {});
+      return ws.close(1008, 'Unavailable');
+    }
     const now = Date.now();
+    const embeddedPeer = this.embeddedPeer?.(req.socket) || null;
     const ctx = {
       ws,
+      embeddedPeer,
       authed: false,
       deviceId: null,
       name: null,
@@ -63,10 +78,10 @@ class Server extends EventEmitter {
       lastRx: now,
       rttMs: null,
       // 'ble': through a Bluetooth pipe (our own connection from 127.0.0.1), else the network
-      transport: 'ip',
+      transport: embeddedPeer ? 'embedded-tailnet' : 'ip',
       alt: null, // the session's other socket, if it moved (resume): the fallback
     };
-    if (isLoopback(ctx.address) && this.blePorts.has(req.socket.remotePort)) ctx.transport = 'ble';
+    if (!embeddedPeer && isLoopback(ctx.address) && this.blePorts.has(req.socket.remotePort)) ctx.transport = 'ble';
     Object.assign(ws, { ctx, lastRx: now, transport: ctx.transport, address: ctx.address, blePort: ctx.transport === 'ble' ? req.socket.remotePort : 0 });
     // At most 16 sockets from one address that haven't authenticated (a LAN peer can't open
     // thousands and hold each for UNAUTH_TIMEOUT_MS): past that the oldest goes, never the new one,
@@ -79,7 +94,8 @@ class Server extends EventEmitter {
     this.sockets.add(ctx);
     this._arm();
     ws.on('message', (data, isBinary) => this._onMessage(ws.ctx, data, isBinary, ws));
-    ws.on('close', (code, reason) => this._onSocketClose(ws, code, String(reason || '')));
+    CloseInfo.watch(ws, req.socket, now);
+    ws.on('close', (code, reason) => this._onSocketClose(ws, code, reason));
     ws.on('error', (err) => console.error(`[server] socket ${ws.address}: ${err.message}`));
     // Once open, ws destroys the socket on a TCP error without passing it on (the close says only
     // 1006): its code (ECONNRESET, ETIMEDOUT, EPIPE…) is kept for the close's line (#327).
@@ -89,10 +105,12 @@ class Server extends EventEmitter {
   _onSocketClose(ws, code, reason) {
     const ctx = ws.ctx;
     if (ws.detached) return;
-    if (ctx.authed) { // which path went, and how (1000/1001: closed on purpose there; 1006: the connection dropped)
-      const path = ws.transport === 'ble' ? 'Bluetooth' : ws.address;
+    if (ctx.authed && (ctx.ws === ws || ctx.alt === ws)) {
+      CloseInfo.log(ws, code, reason, Date.now());
+      const why = Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason || '');
+      const where = ws.transport === 'ble' ? 'Bluetooth' : ws.transport === 'embedded-tailnet' ? `embedded tailnet ${ws.address}` : ws.address;
       const heard = ws.lastRx ? `, last heard ${((Date.now() - ws.lastRx) / 1000).toFixed(1)} s before` : '';
-      console.log(`[server] ${ctx.name}: ${ctx.alt === ws ? 'fallback' : 'session'} socket on ${path} closed (${code || '?'}${reason ? ` ${reason}` : ''}${ws.sockErr ? `, ${ws.sockErr}` : ''}) after ${Math.round((Date.now() - ctx.connectedAt) / 1000)} s${heard}`);
+      console.log(`[server] ${ctx.name}: ${ctx.alt === ws ? 'fallback' : 'session'} socket on ${where} closed (${code || '?'}${why ? ` ${why}` : ''}${ws.sockErr ? `, ${ws.sockErr}` : ''}) after ${Math.round((Date.now() - ctx.connectedAt) / 1000)} s${heard}`);
     }
     if (ctx.alt === ws) {
       ctx.alt = null;
@@ -108,18 +126,19 @@ class Server extends EventEmitter {
       return this.emit('transport', ctx);
     }
     this.sockets.delete(ctx);
-    if (this.current === ctx) {
+    const wasCurrent = this.current === ctx;
+    if (wasCurrent) {
       this.current = null;
       if (P.isPhoneOs(ctx.os) && !ctx.released) this._phoneGrace(ctx.deviceId);
     }
-    this.emit('closed', ctx);
+    this.emit('closed', ctx, wasCurrent && code === 1006 && !ctx.expectedClose && !ctx.released && !this.closed);
   }
 
   // hello {resume}: the session's guest reached us another way (the network, once both are on one).
   // The new socket becomes the session's, the old one stays as the fallback.
   _resume(tmp, msg) {
     const c = this.current;
-    if (!c || !c.resumeKey || msg.resume !== c.resumeKey || msg.id !== c.deviceId) {
+    if (!c || tmp.embeddedPeer || c.embeddedPeer || !c.resumeKey || msg.resume !== c.resumeKey || msg.id !== c.deviceId) {
       return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
     }
     this.sockets.delete(tmp);
@@ -165,11 +184,12 @@ class Server extends EventEmitter {
       if (route === 'reclaim' || route === 'preauth') return this.emit('preauth', ctx, msg);
       return this.fail(ctx, P.E.BAD_MESSAGE, `"${msg.t}" is not allowed before welcome`);
     }
-    if (Quiet.seen(ws, msg)) return; // `idle {on}`: the other end's side of a quiet link
+    if (!embeddedMediaAllowed(ctx, msg.t) || Quiet.seen(ws, msg)) return;
 
     if (msg.t === P.T.PING) return this.send(ctx, { t: P.T.PONG, ts: msg.ts });
     if (msg.t === P.T.BYE) { // Disconnect there: nothing to wait for
       ctx.released = true;
+      this.retireEmbeddedMedia?.(ctx);
       // A phone's own Disconnect. A Windows or Linux guest must not be written into noreclaim.json.
       if (this.current === ctx && P.isPhoneOs(ctx.os) && !(ctx.automaticReturn && msg.retry === true)) this.noteReleased(ctx.deviceId);
       if (ctx.alt) { // the whole session goes, its fallback path too
@@ -178,6 +198,7 @@ class Server extends EventEmitter {
         alt.detached = true;
         alt.close();
       }
+      CloseInfo.mark(ctx.ws, 'bye');
       return ctx.ws.close();
     }
     if (msg.t === P.T.PONG) {
@@ -187,7 +208,7 @@ class Server extends EventEmitter {
       }
       return;
     }
-    this.emit('message', msg, ctx, ws); // peer.js routes it by type
+    this.emit('message', msg, ctx, ws, data.length); // peer.js routes by type; lockview also checks the exact IP socket
   }
 
   // Pings and silence checks every PING_MS while any socket is open; with none, nothing wakes the app.
@@ -208,11 +229,15 @@ class Server extends EventEmitter {
           if (!ws) continue;
           const limit = ws.transport === 'ble' ? P.BLE_TIMEOUT_MS : P.TIMEOUT_MS;
           let rx = Math.max(ws.lastRx, (ws.blePort && this.blePorts.get(ws.blePort)) || 0); // through Bluetooth, bytes of a big message count too
-          // Quiet links (shared/quiet.js): both ends idle, a ping every few minutes. Not through Bluetooth.
+          // Quiet links (shared/quiet.js): both ends idle. A ping every few minutes, or every
+          // PING_MS_IDLE_PERF with TIMEOUT_MS_IDLE_PERF when Prioritize performance is the only
+          // reason and the peer said `idle {perf:1}`. The 1 s / 8 s path below is active use
+          // and an older peer. Not through Bluetooth. One side switching a tick early stays
+          // inside the other's limit: 3 s is under 8 s, and leaving a long quiet raises rx.
           if (ws.transport !== 'ble' && ws.readyState === ws.OPEN) {
             const q = Quiet.tick(ws, now, rx, (m) => ws.send(JSON.stringify(m)));
             if (q.quiet) {
-              if (q.dead) { console.log(`[server] ${ctx.name || ctx.address} silent on a quiet link, closing`); ws.terminate(); }
+              if (q.dead) { console.log(`[server] ${ctx.name || ctx.address} silent on a quiet link, closing`); CloseInfo.mark(ws, 'quiet-timeout'); ws.terminate(); }
               else if (q.ping) ws.send(JSON.stringify({ t: P.T.PING, ts: now }));
               continue;
             }
@@ -220,6 +245,7 @@ class Server extends EventEmitter {
           }
           if (now - rx > limit) {
             console.log(`[server] ${ctx.name || ctx.address} silent for ${limit} ms on ${ws.transport === 'ble' ? 'Bluetooth' : ws.address}, closing`);
+            CloseInfo.mark(ws, 'silence-timeout');
             ws.terminate();
           } else if (ws.readyState === ws.OPEN) {
             ws.send(JSON.stringify({ t: P.T.PING, ts: now }));
@@ -232,27 +258,32 @@ class Server extends EventEmitter {
   }
 
   socketFor(ctx, msg) {
-    if (!ctx || !ctx.ws || ctx.ws.readyState !== ctx.ws.OPEN) return null;
+    if (!ctx || !ctx.ws || ctx.ws.readyState !== (ctx.ws.OPEN ?? 1)) return null;
     // Cursor sharing can use Bluetooth while other traffic stays on the network socket.
     return this.bleInput ? this.bleInput.route(ctx.ws, ctx.alt, msg) : ctx.ws;
   }
 
   send(ctx, msg) {
     const ws = this.socketFor(ctx, msg);
-    if (!ws) return;
+    if (!ws || !embeddedMediaAllowed(ctx, msg.t)) return false;
     // A phone on the USB cable: its WebRTC goes through the relay too (wired.js).
-    if (ctx.ice && ICE_OFFERS.has(msg.t)) msg = { ...msg, ice: ctx.ice };
+    const ice = (msg.t === P.T.RTC_OFFER && ctx.netemIce) || ctx.embeddedIce || ctx.ice;
+    if (ice && ICE_OFFERS.has(msg.t)) msg = { ...msg, ice };
     Quiet.sent(ws, msg);
     ws.send(JSON.stringify(msg));
+    return true;
   }
 
   // Send to the authenticated client, if any.
   sendToClient(msg) {
-    this.send(this.current, msg);
+    return this.send(this.current, msg);
   }
 
   // Send an error and close the socket.
   fail(ctx, code, message) {
+    ctx.expectedClose = true;
+    this.retireEmbeddedMedia?.(ctx);
+    CloseInfo.mark(ctx.ws, 'local-' + code);
     this.send(ctx, { t: P.T.ERROR, code, message });
     if (ctx.alt) { // the whole session goes, not just this path of it
       const alt = ctx.alt;
@@ -276,8 +307,8 @@ class Server extends EventEmitter {
     // Bye already won (Disconnect while connecting). Do not commit, and do not evict whoever is current.
     if (ctx.released) return this.fail(ctx, P.E.RELEASED, 'The Mac disconnected');
     // Fast files v2: the files engine starts on demand (shared/fx2.js) and its port goes in this
-    // welcome, so when it isn't listening yet (it usually is: someone nearby, the socket coming in
-    // started it) the welcome waits for it, a few tens of ms. Never long: without it, the fx way.
+    // welcome, so when it isn't listening yet (a session that asked for it is what starts it, see
+    // mac/peer.js) the welcome waits for it, at most 1.5 s. Never longer: without it, the fx way.
     const wait = ctx.fxWanted && ctx.fx2Wanted && this.fxOn && !ctx.fx2Waited && this.fx2Wait ? this.fx2Wait(1500) : null;
     if (wait) {
       ctx.fx2Waited = true;
@@ -309,7 +340,9 @@ class Server extends EventEmitter {
     ctx.deviceId = deviceId;
     ctx.name = name;
     ctx.os = os;
-    ctx.ice = this.iceFor ? this.iceFor(ctx) : null; // a phone through adb reverse: the relay's RTCConfiguration
+    cable.noteAuthenticated(ctx, who.cable);
+    this.netemIceFor?.(ctx);
+    ctx.ice = !ctx.netemRequested && this.iceFor ? this.iceFor(ctx) : null; // USB's RTCConfiguration
     ctx.resumeKey = P.randomHex(16);
     // Fast files (shared/fastfile.js): when its hello asked and this app serves them, a token for them.
     ctx.fx = ctx.fxWanted && this.fxOn ? P.randomHex(16) : '';
@@ -385,7 +418,7 @@ class Server extends EventEmitter {
       // Suppress grace for this socket while preserving the phone's saved return.
       const { ws, alt } = ctx;
       ctx.released = true;
-      this.fail(ctx, P.E.ASLEEP, 'Asleep');
+      if (!ctx.expectedClose) this.fail(ctx, P.E.ASLEEP, 'Asleep');
       // End the session even if the guest never answers the Close frame.
       if (this.sockets.has(ctx)) this._onSocketClose(ws);
       ws.detached = true;
@@ -400,17 +433,23 @@ class Server extends EventEmitter {
 
   // Close every socket that belongs to a device id (used by Forget).
   closeDevice(deviceId, code, message) {
+    this.emit('forget', deviceId);
     for (const ctx of this.sockets) if (ctx.deviceId === deviceId) this.fail(ctx, code, message);
   }
 
   close() {
     this.closed = true;
+    this.emit('closing');
     if (this.unquiet) this.unquiet();
     clearInterval(this.tick);
     this.tick = null;
     clearTimeout(this.graceTimer);
     for (const ctx of this.sockets) {
-      if (ctx.alt) ctx.alt.terminate();
+      if (ctx.alt) {
+        CloseInfo.mark(ctx.alt, 'shutdown');
+        ctx.alt.terminate();
+      }
+      CloseInfo.mark(ctx.ws, 'shutdown');
       ctx.ws.terminate();
     }
     this.wss.close();

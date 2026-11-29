@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,15 +26,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -106,6 +112,7 @@ private fun PlayTab(core: Core, name: String) {
                 color = pal.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
             )
             Spacer(Modifier.height(20.dp))
+            if (connected && now?.timeline != null) PlaybackTime(core.store, now.timeline, now.playing)
             val enabled = connected && now != null
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 RoundButton(Ico.prev, tr("Previous"), enabled, big = false) { m.control("previous") }
@@ -126,6 +133,37 @@ private fun PlayTab(core: Core, name: String) {
             else -> tr("TwinDesk controls the player shown in Windows media controls, such as browsers, Spotify and Media Player.")
         },
     )
+}
+
+@Composable
+private fun PlaybackTime(store: Store, timeline: PcMedia.Timeline, playing: Boolean) {
+    var remaining by remember(store) { mutableStateOf(store.flag("pcmedia.remaining", false)) }
+    var at by remember(timeline, playing) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(timeline, playing) {
+        while (playing && timeline.positionAt(at, true) < timeline.duration) {
+            delay(1000)
+            at = SystemClock.elapsedRealtime()
+        }
+    }
+    val elapsed = timeline.positionAt(at, playing)
+    val tail = if (remaining) tr("{time} remaining", "time" to playbackTime(timeline.duration - elapsed))
+        else tr("{time} total", "time" to playbackTime(timeline.duration))
+    LinearProgressIndicator(progress = { (elapsed / timeline.duration).toFloat() }, modifier = Modifier.fillMaxWidth())
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(playbackTime(elapsed), color = pal.muted, fontSize = 13.sp)
+        TextButton(onClick = {
+            remaining = !remaining
+            store.setFlag("pcmedia.remaining", remaining)
+        }) { Text(tail, color = pal.accent, fontSize = 13.sp) }
+    }
+}
+
+private fun playbackTime(seconds: Double): String {
+    val total = seconds.toLong()
+    val hours = total / 3600
+    val minutes = (total / 60) % 60
+    val secs = (total % 60).toString().padStart(2, '0')
+    return if (hours == 0L) "$minutes:$secs" else "$hours:${minutes.toString().padStart(2, '0')}:$secs"
 }
 
 @Composable

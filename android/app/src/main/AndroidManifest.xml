@@ -59,6 +59,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Photo backup only (PhotoBackup.kt): the original file, location included. Asked when the
+         person turns backup on, never in Setup. Without it, nothing is copied. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
@@ -73,11 +76,12 @@
     </queries>
 
     <application
-        android:label="TwinDesk"
+        android:label="TwinDesk Fork"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.TwinDesk"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true">
 
         <activity
@@ -88,8 +92,36 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Silence together's own Do not disturb rule (Silence.kt): Settings opens TwinDesk for it -->
+            <intent-filter>
+                <action android:name="android.app.action.AUTOMATIC_ZEN_RULE" />
+            </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <receiver
+            android:name=".MacWidgetProvider"
+            android:exported="false"
+            android:label="@string/mac_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mac_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".MacWidgetConfigureActivity"
+            android:exported="true"
+            android:label="@string/mac_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MacWidgetConnectActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
             android:name=".ViewerActivity"
@@ -97,9 +129,14 @@
             android:label="@string/label_screen"
             android:theme="@style/Theme.TwinDesk"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
-            android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
             android:launchMode="singleTask" />
+
+        <activity
+            android:name=".DeskModeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.TwinDesk" />
 
         <!-- The Remote page: this device as the computer's touchpad and keyboard, or gamepad. -->
         <activity
@@ -110,6 +147,13 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize"
             android:launchMode="singleTask" />
+
+        <activity
+            android:name=".MacWidgetTouchpadActivity"
+            android:exported="false"
+            android:label="@string/label_remote"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- The Deck full screen (Deck.kt): held landscape unless the computer's Deck says portrait. -->
         <activity
@@ -159,6 +203,24 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity-alias>
+
+        <!-- This target is enabled only while LocalSend is on. Keep the activity's temporary file grants through transfer. -->
+        <activity
+            android:name=".LocalSendShareActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/label_send_nearby"
+            android:icon="@mipmap/ic_launcher"
+            android:theme="@style/Theme.TwinDesk"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
 
         <!-- ReZume (Rezume.kt): a link shared opens on the computer. Enabled only while ReZume is on. -->
         <activity-alias

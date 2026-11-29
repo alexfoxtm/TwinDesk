@@ -12,7 +12,7 @@ const { IconsIn } = require('../../shared/notificon.js');
 
 const electronNotification = electron.Notification; // undefined under plain node (tests inject one)
 const { NotifGuard, isOwn } = require('../../shared/notif-guard.js');
-const { withMeshPhoneActions, hidden, present } = require('../../shared/notifacts.js');
+const { noticeScope, withMeshPhoneActions, hidden, present } = require('../../shared/notifacts.js');
 const { otpOf } = require('../../shared/otp.js');
 const xmlEsc = (t) => String(t).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 
@@ -69,8 +69,8 @@ class Notifs extends EventEmitter {
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
 
     const bus = this.bus;
-    bus.on(T.NOTIF, (m, from) => this._show(m, from));
-    bus.on('notif.gone', (m, from) => { const h = (this.history || []).find((x) => x.id === m.id); if (h && h.from === from) this.gone(m.id); }); // gone from the phone (shared/notifacts.js)
+    bus.on(T.NOTIF, (m, from, ws) => this._show(m, from, ws));
+    bus.on('notif.gone', (m, from) => this.expireOrigin(m.id, from)); // this origin only (shared/notifacts.js)
     bus.on(T.NOTIF_POLICY, (m, from) => {
       const e = this.mesh.get(from);
       if (e) e.notifPool = m.accept === true;
@@ -229,18 +229,19 @@ class Notifs extends EventEmitter {
     return out;
   }
 
-  _show(m, from) {
+  _show(m, from, ws) {
     if (!this._takes(from)) return;
     const r = this.pool.receive(from, m);
     if (r.fresh && r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose notifications we don't take
     if (!r.fresh || !this.Notification.isSupported()) return;
-    if (this.guard.repeat('in', m.app, m.title, m.body)) return; // a repeat of what was just shown
+    if (this.guard.repeat('in', m.app, m.title, m.body, noticeScope(m, r.msg.o))) return; // a repeat of what was just shown
     this._seen(r.msg.o || from, m); // the apps each device sends, for Who shares what › Notifications
     if (hidden(this, m, r.msg.o || from)) return; // an app set to Hide (Notifications, or from that device): not kept either
     const origin = this._nameOf(r.msg.o, m.on, from);
     const appName = str(m.appName, 100);
     // The recent ones, for Overview and Messages' chat apps; buttons and Reply go back to the device.
-    const item = this.remember(m, { from, origin: r.msg.o || from, on: origin, direct: !r.msg.o || r.msg.o === from });
+    const socket = ws && ws === this.replySocket(from) ? ws : null;
+    const item = this.remember(m, { from, origin: r.msg.o || from, on: origin, direct: r.msg.o === from, socket: this.mesh.get(from)?.os === P.OS.ANDROID ? socket : null });
     const title = item.title;
     const body = str(m.body);
     // TwinDesk's window (Reply, buttons, picture, progress), the system's, or none (quiet).
@@ -264,6 +265,7 @@ class Notifs extends EventEmitter {
         + '<actions><action content="' + xmlEsc('Copy ' + code) + '" activationType="protocol" arguments="twindesk:copy?code=' + code + '"/></actions></toast>',
     }) : new this.Notification({ title, icon, body: text });
     n.tdId = item.id;
+    n.tdOrigin = item.from;
     this.live.add(n);
     const drop = () => this.live.delete(n);
     n.on('close', drop);

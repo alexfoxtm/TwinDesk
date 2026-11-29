@@ -23,23 +23,33 @@ const { FolderShare } = require('../foldershare.js');
   const hub = { settings: app.hub, getSettings: () => app, phone: { deviceId: 'PHONE', address: '1.2.3.4' }, server: { sendToClient() {} }, save() {} };
   const fsh = new FolderShare(hub, { mounter: {}, defaultFolder: mine, tls: () => null });
 
-  assert.strictEqual(fsh.serving, true, 'a shared folder: served though this computer’s folder is off');
-  assert.deepStrictEqual((await fsh._local('')).roots.map((r) => r.name), ['Photos'], 'only what is shared with this phone');
-  assert.deepStrictEqual(await fsh._local('Photos/cat.jpg'), { p: path.join(photos, 'cat.jpg'), root: photos });
-  assert.strictEqual(await fsh._local('Work/x'), null, 'not shared with it');
-  assert.strictEqual(await fsh._local('Photos/../Mine'), null);
+  let snapshot = fsh._roots();
+  assert.strictEqual(snapshot.virtual, true, 'a shared folder: a virtual root though this computer’s folder is off');
+  assert.deepStrictEqual(snapshot.roots.map((r) => r.name), ['Photos'], 'only what is shared with this phone');
+  assert.strictEqual(await fsh._local('cat.jpg', snapshot.roots[0].real), path.join(photos, 'cat.jpg'));
+  assert.strictEqual(snapshot.roots.find((r) => r.name === 'Work'), undefined, 'not shared with it');
+  assert.strictEqual(await fsh._local('../Mine', snapshot.roots[0].real), null);
+
+  // Fork-only per-phone folders coexist with the upstream Drive folder assignments.
+  app.hub.sharedFolders = [{ id: 'fork-work', folder: work, devices: ['PHONE'] }];
+  assert.deepStrictEqual(fsh._roots().roots.map((r) => r.name), ['Work', 'Photos']);
+  app.hub.sharedFolders = [{ id: 'fork-same-path', folder: photos, devices: ['PHONE'] }];
+  assert.deepStrictEqual(fsh._roots().roots.map((r) => r.name), ['Photos'], 'one physical root is served once');
+  app.hub.sharedFolders = [];
 
   app.hub.shareServe = true;
-  assert.deepStrictEqual((await fsh._local('/')).roots.map((r) => r.name), ['Mine', 'Photos'], 'this computer’s folder beside it');
+  assert.deepStrictEqual(fsh._roots().roots.map((r) => r.name), ['Mine', 'Photos'], 'this computer’s folder beside it');
 
   app.drive.folders[0].devices = 'all';
   app.drive.folders[1].devices = 'all';
-  assert.deepStrictEqual((await fsh._local('')).roots.map((r) => r.name), ['Mine', 'Photos', 'Work']);
+  assert.deepStrictEqual(fsh._roots().roots.map((r) => r.name), ['Mine', 'Photos', 'Work']);
 
   app.drive.folders = [];
-  assert.deepStrictEqual(await fsh._local('x.txt'), { p: path.join(mine, 'x.txt'), root: mine }, 'none: the folder itself, as before');
+  snapshot = fsh._roots();
+  assert.strictEqual(snapshot.virtual, false, 'none: the folder itself, as before');
+  assert.strictEqual(await fsh._local('x.txt', snapshot.roots[0].real), path.join(mine, 'x.txt'));
   app.hub.shareServe = false;
-  assert.strictEqual(fsh.serving, false);
+  assert.strictEqual(fsh._roots().roots.length, 0);
 
   fsh.stop();
   fs.rmSync(base, { recursive: true, force: true });

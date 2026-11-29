@@ -672,7 +672,7 @@ test('(h2) the audio route gets the audio.policy a device sent before the route 
 
     const heardC = [];
     A.hub.bus.on('audio.policy', (m, from) => from === C.id && heardC.push(m));
-    C.hub.bus.send(A.id, { t: 'audio.policy', accept: true });
+    C.hub.bus.send(A.id, { t: 'audio.policy', accept: true, meshLeave: true });
     await waitFor(() => heardC.length === 1, 'A heard C (the route keeps it)');
     assert.strictEqual(route.send({ t: 'audio.policy', accept: true }), true);
     await waitFor(() => atB.length === 1, 'B gets our policy');
@@ -708,6 +708,31 @@ test('(h4) a scoped link hears its own device with the socket the message came o
       assert.strictEqual(got[0].ws, ws, `${from.name}: the detail came on that socket`);
     }
   } finally {
+    close3(N);
+  }
+});
+
+// A click while another device is selected still selects the intended phone once it connects.
+test('a pending user selection follows the connecting phone and expires without changing selection', async () => {
+  const N = await world(['A', 'B'], [['A', 'B']]);
+  const { A, B } = N;
+  let client;
+  try {
+    A.hub.select(B.id);
+    const phone = await pairPhone(A, { name: 'Pending phone' });
+    client = phone.client;
+    A.hub.wantSelect(phone.id);
+    const welcome = await helloPhone(client, { id: phone.id, name: 'Pending phone', token: phone.token });
+    assert.strictEqual(welcome.t, P.T.WELCOME);
+    await waitFor(() => A.hub.selectedId === phone.id, 'the clicked phone selected');
+    assert.strictEqual(A.hub.pendingSelect, null);
+    A.hub.wantSelect(B.id);
+    A.hub.pendingSelect.at -= 21000;
+    assert.strictEqual(A.hub._pendingHit(B.id), false);
+    assert.strictEqual(A.hub.pendingSelect, null);
+    assert.strictEqual(A.hub.selectedId, phone.id);
+  } finally {
+    if (client) client.close();
     close3(N);
   }
 });

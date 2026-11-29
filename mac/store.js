@@ -6,11 +6,19 @@ const fs = require('fs');
 const path = require('path');
 
 let baseDir = null;
+let profileName = 'MacShare';
+
+function profilePath(appData) {
+  return process.env.MACSHARE_PROFILE || path.join(appData, profileName);
+}
 
 function init(dir) {
   baseDir = dir;
   fs.mkdirSync(baseDir, { recursive: true });
 }
+
+// The fork keeps its Local API and settings in its own support directory.
+profileName = 'io.github.alexfoxtm.twindesk';
 
 function filePath(name) {
   return path.join(baseDir, name);
@@ -88,7 +96,7 @@ const DEFAULT_SETTINGS = {
   // setupSkipped: the missing items when Setup was skipped; setupDone: Setup has been through once
   // (everything allowed, or skipped), so it never takes over the window again (General shows the rest).
   ui: { tab: 'overview', setupSkipped: '', setupDone: false, language: '', style: 'glass', theme: 'system', accent: '' }, // style/theme/accent: General › Appearance
-  app: { openAtLogin: false, keepAwake: true, hud: true, inputProtocol: 'udp', keepPinging: false, localApi: false, lockTogether: false }, // lockTogether: General › Lock together (shared/locksync.js) // localApi: General › Local API (shared/localapi.js), off // inputProtocol: udp = tdv2 input lane, tcp = tdv1 // hud = popup when switching computers
+  app: { openAtLogin: false, keepAwake: true, hud: true, proximityLock: false, inputProtocol: 'udp', keepPinging: false, localApi: false, lockTogether: false }, // proximityLock: lock as the phone leaves (mac/proximity-lock.js) // lockTogether: General › Lock together (shared/locksync.js) // localApi: General › Local API (shared/localapi.js), off // inputProtocol: udp = tdv2 input lane, tcp = tdv1 // hud = popup when switching computers
   updates: { auto: true, notified: '', skipped: '', install: false }, // check GitHub for new releases; notified = last version announced, skipped = version ignored
   audio: { send: false, receive: false, muteLocal: false, engine: 'helper', volume: 1, phoneMedia: false, micSend: false, micReceive: false, micDevice: '', micOut: '', routes: {}, sync: false }, // Independent, both ways; phoneMedia: a phone's media controls on Overview
   rezume: require('../shared/rezume.js').DEFAULTS, // ReZume tab (shared/rezume.js): off until turned on; what goes, which ways, where it shows
@@ -100,16 +108,22 @@ const DEFAULT_SETTINGS = {
     outboxHours: 24, // Keep files to send: hours they wait for the other device (shared/outbox.js), 0 = off
     plain: false, // Encrypt file transfers off: plain HTTP for file bytes where both allow it (shared/fastfile.js fxPlain)
     shortcuts: false, copyKeys: 'Control+Alt+C', pasteKeys: 'Control+Alt+V' }, // Copy/paste files
-  notifs: { send: false, receive: false, hideText: false, muted: [], style: '', look: 'card', otpCopy: false, takeAll: false, quiet: { on: false, from: '22:00', to: '07:00' }, phoneApps: {}, fromApps: {} }, // style…phoneApps: how a phone's show here (shared/notifrules.js)
+  notifs: { send: false, receive: false, hideText: false, muted: [], style: '', look: 'card', otpCopy: false, takeAll: false, quiet: { on: false, from: '22:00', to: '07:00' }, phoneApps: {}, fromApps: {}, batteryAlerts: false }, // style…phoneApps: how a phone's show here (shared/notifrules.js); batteryAlerts: phone battery on this Mac (shared/battery-alerts.js)
   apps: { offer: false, onVirtual: false, moveWindows: false, moveKey: 'MetaRight' }, // The PC can list and open this Mac's apps; onVirtual: they open on the virtual display, in Mirror mode too (off: on the shared display, as always); moveWindows: a window dragged past the edge with moveKey held moves there (movewin.js)
+  // Notifications › Silence together (shared/silence.js, silence-mac.js): peers {deviceId: {send, follow}},
+  // each off until switched on for that phone; on / off / probe: the person's shortcuts {id, name} that set
+  // a Focus and read it; dedicated: their word that the Focus is TwinDesk's alone; proof: what the check
+  // on the page showed; held: a Focus TwinDesk turned on and hasn't seen off (found again after a restart).
+  silence: { peers: {}, on: null, off: null, probe: null, dedicated: false, proof: null, held: null },
   papps: { on: false }, // PC apps on this Mac, each window here with its own Dock icon
   // A phone as the peer: its screen window, apps and setup.
-  phone: { sound: false, bitrateMbps: 8, maxSize: 0, wallpaper: true, input: 'adb', inputPicked: false, mirror: 'auto', soundVia: 'auto', enterSends: true, enterAll: false, arrowSwipe: false, hover: true, uhid: false, direct: false, lowLatency: false, keepPanelOff: false }, // mirror, soundVia: 'auto' | 'adb' | 'native' (shared/phonemodes.js) // input: 'adb' | 'phone' (phone-bridge.js ctl), automatic until picked (inputMode)
+  phone: { sound: false, bitrateMbps: 8, maxSize: 0, wallpaper: true, input: 'adb', inputPicked: false, mirror: 'auto', soundVia: 'auto', enterSends: true, enterAll: false, arrowSwipe: false, hover: true, uhid: false, direct: false, lowLatency: false, keepPanelOff: false }, // keepPanelOff: the phone's own screen stays dark while an app window is open (#247), off until switched on // enterAll: Return sends in every field // mirror, soundVia: 'auto' | 'adb' | 'native' (shared/phonemodes.js) // input: 'adb' | 'phone' (phone-bridge.js ctl), automatic until picked (inputMode)
   mount: { on: false }, // the phone in Finder (phonedrive.js), only when Mount is clicked
   drive: { on: false, folder: '' }, // File Sharing › TwinDesk Drive (shared/drive-host.js): off until turned on; folder '' = ~/TwinDesk Drive
   // Calls, Messages, Photos and Files from a phone (shared/phonehub.js), each off until switched on.
   // callAudio: the calls' sound on this Mac over Bluetooth (btDevices: which paired device each phone is).
-  hub: { calls: false, messages: false, media: false, files: false, callAudio: true, callPause: false, shareMount: false, shareServe: false, shareFolder: '', tether: false, phoneNet: false }, // share*: shared folders (foldershare.js); tether: Internet over USB (tether.js)
+  // callPause: pause local media during calls (shared/callmedia.js).
+  hub: { calls: false, messages: false, media: false, files: false, callAudio: true, callPause: false, shareMount: false, shareServe: false, shareFolder: '', sharedFolders: [], tether: false, phoneNet: false }, // share*: shared folders (foldershare.js); sharedFolders: the fork's folder list; tether: Internet over USB (tether.js); phoneNet: the phone's internet (shared/phonenet.js)
   // Not on one network: Bluetooth for the session (blepipe.js), Wi-Fi for files and screens
   // (netlink.js). hotspots: {deviceId: {ssid, pass (safeStorage)}}, a phone's hotspot as typed once.
   net: { ble: true, blePc: false, bleWifiOff: true, hotspots: {}, tailscale: true, bleInput: false, fallback: false }, // fallback: General › Network fallback (shared/netlink.js), off by default // ble: with phones, blePc: with computers; bleWifiOff: none on the same Wi-Fi (blepolicy.js wifiQuiet); tailscale: shared/tailnet.js; bleInput: mouse and keyboard over Bluetooth beside Wi-Fi (shared/bleinput.js)
@@ -122,14 +136,49 @@ const DEFAULT_SETTINGS = {
   // TwinDesk Web (shared/web/webhub.js): this Mac as a page for iPhones and browsers; off until turned on.
   // screen / control / camera: what web devices may do; port: https there, http on port + 1.
   web: { on: false, port: 47870, screen: true, control: true, camera: true, mic: true },
+  // Files with LocalSend-compatible apps (shared/localsend): nothing listens or announces until turned on.
+  localsend: { on: false },
+  // New camera photos from a paired Android phone (shared/photobackup.js). Nothing is copied until
+  // this Mac and that phone each turn it on. peers: {deviceId: {on, since, rev, folder}}.
+  photoBackup: { peers: {} },
 };
+
+// mediaAlerts: a notification here for new camera photos and videos on the phone (photoalert.js), with media on.
+DEFAULT_SETTINGS.hub.mediaAlerts = false;
+
+// A saved backup peer: a real id, an absolute folder, and a boolean switch. Anything else is dropped.
+function cleanPhotoPeers(raw) {
+  const peers = Object.create(null);
+  if (!raw || typeof raw !== 'object') return peers;
+  for (const [id, p] of Object.entries(raw)) {
+    if (!/^[0-9A-Za-z._-]{1,64}$/.test(id) || !p || typeof p !== 'object') continue;
+    const folder = typeof p.folder === 'string' && path.isAbsolute(p.folder) ? p.folder : '';
+    const since = Number.isFinite(p.since) && p.since >= 0 ? p.since : 0;
+    const rev = Number.isInteger(p.rev) && p.rev >= 0 && p.rev <= Number.MAX_SAFE_INTEGER ? p.rev : 0;
+    if (typeof p.pair !== 'string' || !/^[0-9a-f]{64}$/.test(p.pair)) continue;
+    peers[id] = { pair: p.pair, on: p.on === true && folder.length > 0, since, rev, folder };
+  }
+  return peers;
+}
+
+function validScrollSpeed(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.kvm.scrollSpeed;
+  if (Number.isInteger(n) && n >= 1 && n <= 4) return n;
+  return Math.max(0.25, Math.min(4, n));
+}
 
 function loadSettings() {
   const s = read('settings.json', {});
   if (s.sharing) s.sharing.on = false; // screen sharing never starts by itself
   const out = { ...DEFAULT_SETTINGS, ...s };
   for (const k of ['wake', 'sharing', 'virtual', 'kvm', 'keys', 'clipboard', 'ui', 'app', 'audio', 'terminal', 'files', 'smb', 'apps', 'receive', 'papps', 'notifs', 'updates', 'phone', 'mount', 'drive', 'hub', 'camera', 'remote', 'web']) out[k] = { ...DEFAULT_SETTINGS[k], ...(s[k] || {}) };
+  out.app.proximityLock = out.app.proximityLock === true;
   if (!['', 'Command', 'Control', 'Alt', 'Shift'].includes(out.kvm.crossingModifier)) out.kvm.crossingModifier = '';
+  for (const k of ['localsend', 'silence', 'photoBackup']) out[k] = { ...DEFAULT_SETTINGS[k], ...(s[k] || {}) };
+  out.photoBackup.peers = cleanPhotoPeers(s.photoBackup && s.photoBackup.peers);
+  if (!out.silence.peers || typeof out.silence.peers !== 'object') out.silence.peers = {};
+  out.kvm.scrollSpeed = validScrollSpeed(out.kvm.scrollSpeed);
   out.rezume = require('../shared/rezume.js').normalize(s.rezume);
   out.modules = require('../shared/modules.js').normalize(s.modules); // General › Modules
   out.ui.language = require('../shared/i18n.js').savedLanguage(out.ui.language);
@@ -156,4 +205,4 @@ function saveSettings(s) {
   write('settings.json', s);
 }
 
-module.exports = { init, filePath, read, write, loadSettings, saveSettings };
+module.exports = { init, filePath, read, write, loadSettings, saveSettings, profilePath, validScrollSpeed };

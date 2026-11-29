@@ -127,6 +127,15 @@ is built (windows/scripts/fetch-adb.js) and included in it, for wireless debuggi
 adb for Linux likewise when the Linux packages are built (linux/scripts/fetch-adb.js).
 
 
+LocalSend Protocol v2.2
+-----------------------
+TwinDesk speaks LocalSend Protocol v2.2 (https://github.com/localsend/protocol) in its own code
+(shared/localsend/core.js and android/app/src/main/java/com/twindesk/android/LocalSendCore.kt).
+No LocalSend code is included. "LocalSend" is used only to name the protocol. TwinDesk is not
+affiliated with or endorsed by LocalSend.
+The protocol text is MIT, Copyright (c) 2022-2024 Tien Do Nam.
+
+
 Downloaded at run time (not included in this repository)
 --------------------------------------------------------
 Virtual Display Driver — https://github.com/VirtualDrivers/Virtual-Display-Driver — MIT.
@@ -139,3 +148,16 @@ npm dependencies (installed by npm, not included in this repository)
 --------------------------------------------------------------------
 ws (MIT), Electron (MIT), electron-builder (MIT), @electron/packager (BSD-2-Clause) and their
 dependencies (MIT, ISC, BSD, BlueOak-1.0.0 and Apache-2.0 licenses, all compatible with GPL-3.0).
+
+noVNC 1.7.0 — https://github.com/novnc/noVNC — MPL-2.0.
+Bundled under android/app/src/main/assets/novnc, including its LICENSE.txt, AUTHORS and vendor licenses.
+TwinDesk modifications to core/rfb.js enforce ARD-only authentication and clear credentials after constructing the authentication response.
+
+## Google Messages transport (macOS)
+
+The optional Google Messages transport links mautrix-gmessages libgm v0.2611.0,
+copyright the mautrix-gmessages contributors, under the GNU Affero General
+Public License version 3. The pinned source is available at
+https://github.com/mautrix/gmessages/tree/3c3a87849d0a1bebc415493927be0314ec7e245b.
+The wrapper, license, build instructions and linked dependency source are
+distributed under Resources/app/mac/gmessages in the macOS bundle.

@@ -12,13 +12,17 @@ import UIKit
 final class Screen: Feature {
     private(set) var state: JSON? // the computer's screen.state
     private(set) var inputOn = true
+    private var inputPolicy: JSON?
     private(set) var viewing = false
     private(set) var size: (Int, Int)?
     private(set) var autoOpened = false
     private var host: WebHost?
+    private var viewerComputer: String?
     private var lastInfo: JSON?
     private var wantStart = false
     private var startedByUs = false
+    private var netemGeneration = 0
+    private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
     // The computer started sharing by itself while we're in front: the page opens the viewer.
     var autoOpen = false
 
@@ -51,15 +55,17 @@ final class Screen: Feature {
     // makes Extend this shape).
     func attach(_ h: WebHost) {
         host = h
+        viewerComputer = core.link.host?.id
         viewing = true
-        h.onEvent = { [weak self] ev, data in
+        h.onEvent = { [weak self, weak h] ev, data in
             if ev == "playing", let d = data { self?.size = (d.int("w"), d.int("h")); self?.core.changed() }
+            if ev == "netemSample", let h, let data { self?.netemSample(h, data) }
         }
         h.post(opts())
+        if let policy = inputPolicy { h.post(policy) }
         if let i = lastInfo { h.post(i) }
         if let s = state { h.post(s) }
-        let px = UIScreen.main.nativeBounds.size
-        core.send(msg("screen.policy", ["accept": true, "width": Int(max(px.width, px.height)), "height": Int(min(px.width, px.height))]))
+        sendViewerPolicy()
         if state == nil { wantStart = true } else { startIfNeeded() }
         Awake.hold("viewer", true)
         core.changed()
@@ -68,10 +74,13 @@ final class Screen: Feature {
     func detach(_ h: WebHost) {
         guard host === h else { return }
         host = nil
+        netemOffer = nil
+        let computer = viewerComputer
+        viewerComputer = nil
         viewing = false
         size = nil
         wantStart = false
-        if core.connected {
+        if core.connected && core.link.host?.id == computer {
             core.send(msg("screen.policy", ["accept": false]))
             if startedByUs && sharing { control(share: false) }
         }
@@ -81,19 +90,34 @@ final class Screen: Feature {
         core.changed()
     }
 
+    private func sendViewerPolicy() {
+        let px = UIScreen.main.nativeBounds.size
+        core.send(msg("screen.policy", ["accept": true, "width": Int(max(px.width, px.height)),
+                                        "height": Int(min(px.width, px.height)), "inputEpoch": true]))
+    }
+
+    override func onWelcome(_ computer: Computer, _ m: JSON) {
+        guard viewing, host != nil, viewerComputer == computer.id,
+              core.link.state == "connected", core.link.host?.id == computer.id else { return }
+        // A surviving viewer must report its presence on the new session. A new remote
+        // Start still requires a fresh viewer open or an explicit action in its toolbar.
+        sendViewerPolicy()
+    }
+
     private func startIfNeeded() {
         wantStart = false
-        guard viewing, !sharing, remote else { return }
+        guard viewing, viewerComputer == core.link.host?.id, !sharing, remote else { return }
         startedByUs = true
         control(share: true, mode: modes.contains("mirror") ? "mirror" : (modes.first ?? "mirror"))
     }
 
     func control(share: Bool? = nil, mode: String? = nil, close: Bool = false) {
+        guard !viewing || viewerComputer == core.link.host?.id else { return }
         var m = msg("screen.ctl")
         if let s = share { m["share"] = s }
         if let md = mode { m["mode"] = md }
         if close { m["close"] = true }
-        if share == false { startedByUs = false }
+        if share == false { startedByUs = false; netemOffer = nil }
         core.send(m)
     }
 
@@ -104,7 +128,11 @@ final class Screen: Feature {
 
     override func onClosed() {
         state = nil
+        inputOn = true
+        inputPolicy = nil
+        netemOffer = nil
         lastInfo = nil
+        wantStart = false
         startedByUs = false
         host?.post(msg("stream.stop"))
         core.changed()
@@ -124,15 +152,52 @@ final class Screen: Feature {
                 if UIApplication.shared.applicationState == .active { autoOpen = true }
                 else { Notifier.shared.screen(core.host?.name ?? tr("Your computer")) }
             }
-            if !on { Notifier.shared.cancel("screen") }
+            if !on { netemOffer = nil; Notifier.shared.cancel("screen") }
             if wantStart { startIfNeeded() }
             core.changed()
-        case "stream.input": inputOn = (m["on"] as? Bool) ?? true; core.changed()
+        case "stream.input":
+            inputOn = (m["on"] as? Bool) ?? true
+            inputPolicy = m
+            host?.post(m)
+            if m.bool("refreshViewer"), viewing, viewerComputer == core.link.host?.id {
+                sendViewerPolicy()
+            }
+            core.changed()
         case "stream.info": lastInfo = m; host?.post(m)
-        case "rtc.offer", "rtc.ice", "stream.stop": host?.post(m)
+        case "rtc.offer":
+            netemOffer = nil
+            if let dial = m["_netemDial"] as? Int {
+                guard host != nil, viewing, core.link.netemElapsed(dial) != nil else { return true }
+                var offer = m
+                offer.removeValue(forKey: "_netemDial")
+                netemGeneration += 1
+                netemOffer = (dial, m.int("session"), DispatchTime.now().uptimeNanoseconds, false)
+                offer["viewerGeneration"] = netemGeneration
+                host?.post(offer)
+            } else { host?.post(m) }
+        case "stream.stop": netemOffer = nil; host?.post(m)
+        case "rtc.ice": host?.post(m)
         default: return false
         }
         return true
+    }
+
+    private func netemSample(_ sender: WebHost, _ sample: JSON) {
+        guard host === sender, viewing, sharing, UIApplication.shared.applicationState == .active,
+              var offer = netemOffer, sample.int("generation") == netemGeneration,
+              sample.int("session") == offer.session, let elapsed = core.link.netemElapsed(offer.dial) else { return }
+        if sample.bool("first") {
+            guard !offer.presented else { return }
+            offer.presented = true
+            netemOffer = offer
+            let fromOffer = (DispatchTime.now().uptimeNanoseconds - offer.started) / 1_000_000
+            NSLog("TwinDeskNetem first_presented_ms=%llu offer_to_presented_ms=%llu", elapsed, fromOffer)
+        } else {
+            let fps = sample.int("fps", -1), kbps = sample.int("kbps", -1), path = sample.str("path", max: 24)
+            guard (-1...240).contains(fps), (-1...1_000_000).contains(kbps),
+                  ["unverified", "bypass", "proxy-turn-tcp"].contains(path) else { return }
+            NSLog("TwinDeskNetem receiver_fps=%d receiver_kbps=%d media_path=%@", fps, kbps, path)
+        }
     }
 
     // ---- the keyboard (KeyProxy): characters as the keys that type them, US layout ----
@@ -147,7 +212,25 @@ final class Screen: Feature {
         }
     }
 
-    func key(_ code: String, _ down: Bool) { core.send(msg(down ? "in.kd" : "in.ku", ["code": code])) }
+    func key(_ code: String, _ down: Bool) {
+        guard let host else { return }
+        var m = msg(down ? "in.kd" : "in.ku", ["code": code])
+        if let policy = inputPolicy, let epoch = policy["inputEpoch"] as? Int {
+            m["session"] = policy["session"]
+            m["inputEpoch"] = epoch
+        }
+        sendViewerInput(m, from: host)
+    }
+
+    func sendViewerInput(_ m: JSON, from sender: WebHost) {
+        guard inputOn, host === sender, viewing, viewerComputer == core.link.host?.id,
+              let linkSession = core.link.sessionID else { return }
+        if let policy = inputPolicy, policy["inputEpoch"] != nil {
+            guard let epoch = policy["inputEpoch"] as? Int, let session = policy["session"] as? Int,
+                  m["inputEpoch"] as? Int == epoch, m["session"] as? Int == session else { return }
+        }
+        core.link.send(m, session: linkSession)
+    }
 }
 
 // The computer's sound here (mac/audio.js m2w): accepted while the switch is on, played by

@@ -10,12 +10,16 @@
   const pages = $('pages');
   const views = new Map(); // id -> { def, page, navBtn, stateEl, master, render }
   let current = null;
+  // Shells for every page are created below. Their build() waits: the page about to be shown
+  // runs now, the rest one at a time while idle (mac/page-idle.js). Search, a deep link, the
+  // tour and the keyboard call ensureAllBuilt before they look at a page that may not be built.
+  const pageQueue = window.PageIdle.createQueue((id) => finishPage(id));
 
   // The sidebar's order and groups (the same as the PC's and Linux's): the device and Connection,
   // the phone's own things, screens, input, sharing, media; Multi-device, General and About below a
   // line. A tab not named here keeps its own order and group.
-  const GROUP = { overview: 0, connection: 0, messages: 1, calls: 1, media: 1, papps: 1, mirror: 2, receive: 2, share: 2, apps: 2, cursor: 3, keyboard: 3, remote: 3, deck: 3, clipboard: 4, notifications: 4, files: 4, pfiles: 4, mount: 4, audio: 5, camera: 5, rezume: 5, terminal: 5 };
-  const ORDER = { overview: 0, connection: 1, messages: 5, calls: 6, media: 7, papps: 8, mirror: 10, receive: 11, share: 12, apps: 13, cursor: 20, keyboard: 21, remote: 22, deck: 23, clipboard: 40, notifications: 41, files: 42, pfiles: 43, mount: 44, audio: 60, camera: 61, rezume: 62, terminal: 63, multi: 95, general: 100, about: 110 };
+  const GROUP = { overview: 0, connection: 0, messages: 1, calls: 1, media: 1, papps: 1, mirror: 2, receive: 2, share: 2, apps: 2, cursor: 3, keyboard: 3, remote: 3, deck: 3, activity: 4, clipboard: 4, notifications: 4, files: 4, pfiles: 4, mount: 4, audio: 5, camera: 5, rezume: 5, terminal: 5 };
+  const ORDER = { overview: 0, connection: 1, messages: 5, calls: 6, media: 7, papps: 8, mirror: 10, receive: 11, share: 12, apps: 13, cursor: 20, keyboard: 21, remote: 22, deck: 23, activity: 39, clipboard: 40, notifications: 41, files: 42, pfiles: 43, mount: 44, audio: 60, camera: 61, rezume: 62, terminal: 63, multi: 95, general: 100, about: 110 };
   const ALIAS = { phone: 'overview', display: 'share' }; // older names (saved, the tray, a popup)
   const orderOf = (d) => ORDER[UI.baseOf(d)] ?? d.order ?? 50; // a kind's own version of a page (variantOf): the page's place
   let lastGroup = null;
@@ -46,9 +50,49 @@
     if (def.bottom) navBtn.dataset.bottom = '1';
     navBtn.onclick = () => show(def.id, true);
     nav.append(el('li', {}, [navBtn]));
-    views.set(def.id, { def, ...buildPage(def), navBtn, stateEl, gap });
+    views.set(def.id, { def, ...buildPage(def), navBtn, stateEl, gap, label });
   }
   UI.arrangeHold(nav);
+
+  function finishPage(id) {
+    const v = views.get(id);
+    if (!v || v.built) return;
+    v.built = true;
+    try {
+      v.render = v.def.build(v.body, v.page) || (() => {});
+    } catch (e) { // one tab that fails to build doesn't take the rest of the sidebar with it
+      console.error('build ' + id + ':', e);
+      v.render = () => {};
+    }
+    if (UI.state) UI.names(UI.state, v.page); // a page built after the last full pass
+  }
+
+  function ensureAllBuilt() { pageQueue.ensureAll(); }
+  UI.ensureAllBuilt = ensureAllBuilt;
+
+  // The saved tab (the load query) is built before the first paint. Nothing saved: Connection,
+  // which is where an unlinked window opens. The state push may then open a different page; show()
+  // builds that one too.
+  function shownFirst() {
+    let tab = '';
+    try { tab = new URLSearchParams(location.search).get('tab') || ''; } catch (e) { tab = ''; }
+    tab = ALIAS[tab] || tab;
+    if (!views.has(tab)) tab = 'connection';
+    pageQueue.ensure(tab);
+  }
+
+  function scheduleRest() {
+    if (scheduleRest.done) return;
+    scheduleRest.done = true;
+    const later = (step) => {
+      if (window.requestIdleCallback) window.requestIdleCallback(() => step(), { timeout: 800 });
+      else setTimeout(step, 1);
+    };
+    pageQueue.schedule(later);
+  }
+
+  shownFirst();
+  scheduleRest();
 
   function buildPage(def) {
     const page = el('section', { class: 'page', id: `page-${def.id}`, hidden: true, attrs: { role: 'tabpanel' } });
@@ -81,13 +125,15 @@
     const body = el('div', { class: 'page-body' });
     page.append(body);
     pages.append(page);
-    let render = () => {};
-    try {
-      render = def.build(body, page) || render;
-    } catch (e) { // one tab that fails to build doesn't take the rest of the sidebar with it
-      console.error('build ' + def.id + ':', e);
+    // Not built yet. The first render (or show) builds it, then calls the real render.
+    // ensure() replaces this function, so this does not call itself.
+    function paint(s) {
+      pageQueue.ensure(def.id);
+      const v = views.get(def.id);
+      if (v && v.render !== paint) v.render(s);
     }
-    return { page, body, master, render, wifiNote, art };
+    pageQueue.add(def.id);
+    return { page, body, master, h1Text, descEl, render: paint, wifiNote, art };
   }
 
   // The session is through Bluetooth (pages that need Wi-Fi say so).
@@ -108,6 +154,7 @@
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null; // TwinDesk Web, AirPlay, General, About: both
     let v = views.get(id) || views.get(home(UI.state));
     if (UI.state && v.def.hidden && v.def.hidden(UI.state) && UI.tourPeek !== v.def.id) v = views.get(home(UI.state)) || v; // tourPeek: the tour shows it for now (shared/ui-tour.js)
+    if (v) pageQueue.ensure(v.def.id); // a click, a deep link or the keyboard: this page exists before it is shown
     if (current === v) {
       if (UI.state) { renderSidebar(UI.state); renderPage(v, UI.state); }
       return;
@@ -121,6 +168,7 @@
     if (UI.state) renderSidebar(UI.state); // in or out of a web device's pages
     if (current !== v) return; // it sent us elsewhere (this page is hidden for the device now): that page is shown
     v.page.hidden = false;
+    if (UI.state) UI.names(UI.state, v.page); // a page built after the last full pass
     v.navBtn.classList.add('active');
     v.navBtn.setAttribute('aria-selected', 'true');
     $('content').scrollTop = 0;
@@ -157,16 +205,21 @@
     }
   }
 
+  function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
+  function setClass(el, cls) { if (el && el.className !== cls) el.className = cls; }
+
   function renderSidebar(s) {
     const c = s.client;
-    $('peer-dot').className = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
     const gs = s.guest && s.guest.status && s.guest.status.state;
-    $('peer-text').textContent = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
+    let dotCls = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
+    let peerText = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
       : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
     if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
     // A web device's pages: the line under TwinDesk is that device (shared/ui-web.js).
     const wl = UI.webPeerLine && UI.webPeerLine(s);
-    if (wl) { $('peer-text').textContent = wl.text; $('peer-dot').className = `dot ${wl.dot}`; }
+    if (wl) { peerText = wl.text; dotCls = `dot ${wl.dot}`; }
+    setClass($('peer-dot'), dotCls);
+    setText($('peer-text'), peerText);
     renderPhones(s);
     renderPcs(s);
     UI.webTiles($('webdevs'), s, (devId) => {
@@ -176,28 +229,43 @@
     // Tabs that don't apply to the peer (a phone has no terminal or screen to share to it…). A web
     // device picked: its own pages, then TwinDesk Web, AirPlay & SMB, General and About.
     for (const v of views.values()) {
+      if (v.def.titleFor && v.label) {
+        const title = v.def.titleFor(s);
+        if (v.label.textContent !== title) v.label.textContent = v.h1Text.textContent = title;
+      }
+      const description = v.def.descFor?.(s);
+      if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
       const hide = UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
         : !!v.def.web || (!!(v.def.hidden && v.def.hidden(s)) && UI.tourPeek !== v.def.id);
-      if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
+      if (v.navBtn.parentElement && v.navBtn.parentElement.hidden !== hide) v.navBtn.parentElement.hidden = hide;
       // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
       if (hide && current === v) { const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s); show(twin !== v.def.id ? twin : home(s), false); }
     }
     // A group with every tab hidden takes its gap with it.
-    for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+    for (const v of views.values()) if (v.gap) {
+      const gapHide = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+      if (v.gap.hidden !== gapHide) v.gap.hidden = gapHide;
+    }
     const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
-    if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
+    if (wdFirst && wdFirst.gap) {
+      const gapHide = wdFirst.gap.hidden || !!UI.webDev;
+      if (wdFirst.gap.hidden !== gapHide) wdFirst.gap.hidden = gapHide;
+    }
     for (const v of views.values()) {
       let b = v.def.badge ? v.def.badge(s) : v.def.phase ? `P${v.def.phase}` : '';
       if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
-      v.stateEl.className = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
-      v.stateEl.textContent = b === 'on' || b === 'warn' ? '' : tr(b || '');
+      const cls = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
+      const text = b === 'on' || b === 'warn' ? '' : tr(b || '');
+      setClass(v.stateEl, cls);
+      setText(v.stateEl, text);
     }
   }
 
   // Paired phones nearby, above Overview: the phone's wallpaper, its name and the link. Clicking
   // one connects it (the computer steps aside); the connected one opens its page.
   let phonesKey = '';
-  let assetsSeen = -1;
+  let assetsSeen = '';
+  let assetsDevice = null;
   // Paired computers nearby, under the phones (shared/ui-look.js): click to connect.
   function renderPcs(s) {
     const g = s.guest || { hosts: [] };
@@ -210,16 +278,28 @@
       seen.add(x.id);
       const connected = !!(c && c.id === x.id);
       if (!connected && !near.has(x.id)) continue;
-      list.push({ id: x.id, name: x.name, os: x.os, connected, sub: connected ? (c.rttMs != null ? tr('{value} ms', { value: c.rttMs }) : tr('Connected')) : tr('Nearby · Click to connect'), go: () => api.pairWith(x.id) });
+      list.push({ id: x.id, name: x.name, os: x.os, connected, sub: connected ? tr('Connected') : tr('Nearby · Click to connect'), go: () => api.pairWith(x.id) });
     }
     UI.renderPcs($('pcs'), list, { open: () => show('overview', true), active: !UI.webDev });
+    // The ping changes every second. Patch the text so the tile (and its dot) is not rebuilt.
+    // A ping that comes back null has to clear the old number. The phones tile already says Connected.
+    const sub = $('pcs').querySelector('.phone-tile.connected .phone-sub');
+    if (c && c.rttMs != null) setText(sub, tr('{value} ms', { value: c.rttMs }));
+    else if (c) setText(sub, tr('Connected'));
   }
 
   function renderPhones(s) {
     const ph = s.phone || { nearby: [] };
-    if (ph.assets !== assetsSeen) {
-      assetsSeen = ph.assets;
+    const deviceId = ph.connected?.id || null;
+    const assetKey = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
+    if (assetKey !== assetsSeen) {
+      assetsSeen = assetKey;
+      if (deviceId !== assetsDevice) {
+        assetsDevice = deviceId;
+        UI.phoneWall = '';
+      }
       api.phoneAssets().then((a) => {
+        if (assetKey !== assetsSeen || ('deviceId' in a && a.deviceId !== deviceId)) return;
         UI.phoneAssets = a;
         UI.phoneWall = a.wallpaper ? `url("${a.wallpaper}")` : '';
         phonesKey = '';
@@ -228,17 +308,27 @@
     }
     const info = ph.info || {};
     const colors = info.colors && info.colors.length ? info.colors : null;
-    const key = JSON.stringify([UI.webDev, ph.nearby, ph.connecting, ph.connected && ph.connected.rttMs, ph.held, info.battery, info.charging, colors, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
-    if (key === phonesKey) return;
+    const phoneSub = (d) => {
+      const connecting = ph.connecting && ph.connecting.id === d.id;
+      return d.connected
+        ? `${ph.connected && ph.connected.rttMs != null ? `${ph.connected.rttMs} ms` : tr('Connected')}${info.battery != null ? ` · ${info.battery}%${info.charging ? ' ⚡' : ''}` : ''}`
+        : connecting ? tr('Connecting…') : tr('Nearby · Click to connect');
+    };
+    // rtt is not in the key: rebuilding the tile every second restarts the connected dot.
+    const key = JSON.stringify([UI.webDev, ph.nearby, ph.connecting, ph.connected && ph.connected.id, ph.held, info.battery, info.charging, colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
+    if (key === phonesKey) {
+      const sub = $('phones').querySelector('.phone-tile.connected .phone-sub');
+      const d = (ph.nearby || []).find((x) => x.connected);
+      if (sub && d) setText(sub, phoneSub(d));
+      return;
+    }
     phonesKey = key;
     $('phones').replaceChildren(...ph.nearby.map((d) => {
       const wall = el('span', { class: 'phone-wall' }, [UI.icon('phone')]);
-      if (d.connected && UI.phoneWall) wall.style.backgroundImage = UI.phoneWall;
+      if (d.os === 'ios') UI.deviceParts.iosPic(wall, d.id === deviceId ? info : {}, UI.deviceParts.iosPreview(ph, d.id), 46);
+      else if (d.connected && UI.phoneWall) wall.style.backgroundImage = UI.phoneWall;
       else if (d.connected && colors) wall.style.backgroundImage = `linear-gradient(160deg, ${colors.join(', ')}${colors.length === 1 ? `, ${colors[0]}` : ''})`;
-      const connecting = ph.connecting && ph.connecting.id === d.id;
-      const sub = d.connected
-        ? `${ph.connected.rttMs != null ? `${ph.connected.rttMs} ms` : tr('Connected')}${info.battery != null ? `, ${info.battery}%${info.charging ? ' ⚡' : ''}` : ''}`
-        : connecting ? tr('Connecting…') : tr('Nearby · Click to connect');
+      const sub = phoneSub(d);
       const b = el('button', { class: `phone-tile${d.connected ? ' connected' : ''}`, title: d.connected ? `${d.name}` : tr('Connect to {name}', { name: d.name }) }, [
         wall,
         el('span', { class: 'phone-text' }, [el('span', { class: 'phone-name', text: d.name, attrs: { 'data-literal': '' } }), el('span', { class: 'phone-sub', text: sub, attrs: { 'data-literal': '' } })]),
@@ -343,6 +433,9 @@
   let wasLinked = null;
   function render(s) {
     UI.state = s;
+    // A covered or hidden window keeps the latest state and paints it when it is shown.
+    // The main process already stops sending while the page reports hidden.
+    if (document.visibilityState === 'hidden') return;
     UI.look(s.look); // the accent colour (shared/ui-look.js)
     // Something just connected while Connection is open: its Overview.
     const now = linked(s);
@@ -360,16 +453,30 @@
     if (current) renderPage(current, s);
   }
 
+  if (api.pageVisible) {
+    const reportVis = () => {
+      api.pageVisible(document.visibilityState !== 'hidden');
+      if (document.visibilityState !== 'hidden' && UI.state) render(UI.state);
+    };
+    document.addEventListener('visibilitychange', reportVis);
+    reportVis();
+  }
+
   $('pair-allow').onclick = () => (bannerMode === 'guest' ? api.confirmGuestCode() : api.pairRespond(true));
   $('pair-deny').onclick = () => (bannerMode === 'guest' ? api.cancelGuestPair() : api.pairRespond(false));
   PairPop.attach($('banner'), $('pair-allow')); // the popup over the window, Allow there presses this one
-  window.addEventListener('macshare-go', (e) => show(e.detail, true));
-  if (api.onGo) api.onGo((tab) => typeof tab === 'string' && views.has(ALIAS[tab] || tab) && show(tab, true));
+  window.addEventListener('macshare-go', (e) => { ensureAllBuilt(); show(e.detail, true); }); // search results and the tour (UI.go)
+  if (api.onGo) api.onGo((tab) => { // menu bar and a notification: the page they name, and the rest, before the jump
+    if (!(typeof tab === 'string' && views.has(ALIAS[tab] || tab))) return;
+    ensureAllBuilt();
+    show(tab, true);
+  });
 
   // ↑/↓ move between tabs while the sidebar has focus.
   nav.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
+    ensureAllBuilt(); // the next page may still be waiting its idle turn
     const ids = [...views.keys()];
     const i = ids.indexOf(current.def.id) + (e.key === 'ArrowDown' ? 1 : -1);
     const next = ids[(i + ids.length) % ids.length];
@@ -378,7 +485,7 @@
   });
 
   // Relative times ("2 min ago") age without a state push.
-  setInterval(() => UI.state && current && renderPage(current, UI.state), 15000);
+  setInterval(() => UI.state && current && document.visibilityState !== 'hidden' && renderPage(current, UI.state), 15000);
 
   api.onState(render);
   api.getState().then((s) => {

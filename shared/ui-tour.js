@@ -412,7 +412,7 @@
         };
       } else {
         const how = {
-          mac: [t('Download the Mac app (Apple silicon or Intel), or brew install --cask inukaasith/twindesk/twindesk'), t('Drag TwinDesk into Applications and open it'), t('Allow Accessibility and Screen Recording when it asks')],
+          mac: [t('Download TwinDesk and install it'), t('Drag TwinDesk into Applications and open it'), t('Allow Accessibility and Screen Recording when it asks')],
           win: [t('Download TwinDesk Setup (x64 or ARM)'), t('Run it: TwinDesk installs and opens'), t('Allow it through the firewall when Windows asks')],
           linux: [t('Download the AppImage, .deb or the Arch package, or add our apt repository'), t('Install it, or make the AppImage executable'), t('Open TwinDesk')],
         }[os];

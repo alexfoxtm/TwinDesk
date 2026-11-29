@@ -11,7 +11,7 @@ const path = require('path');
 const ScreenCodec = require('../shared/screencodec.js');
 const { loopback } = require('./audiohub.js');
 const util = require('util');
-const { BrowserWindow, ipcMain, session, desktopCapturer, systemPreferences } = require('electron');
+const { BrowserWindow, ipcMain, session, desktopCapturer, systemPreferences, powerMonitor } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 
@@ -32,6 +32,9 @@ class Stream extends EventEmitter {
     this.session = 0;
     this.active = null; // {session, displayId, width, height} while a session runs
     this.retryTimer = null;
+    this._retryN = 0; // failed starts so far; the wait doubles up to 30s. Live frames or a new request clear it; sending start does not
+    this._statsWindow = false; // the settings window is on screen and can show fps
+    this._statsGate = null; // last on/off told to the capture window
     this.viewer = null; // the peer's screen.policy accept; null = never said (older app: always watching)
     this.view = { status: 'off', display: null, width: 0, height: 0, fps: 0, mbps: 0, encoder: '', codec: '' };
 
@@ -109,6 +112,18 @@ class Stream extends EventEmitter {
     ipcMain.on('capture:stats', (e, s) => {
       if (!this._fromCapture(e) || !this.active || s.session !== this.active.session) return;
       const { fps, mbps, encoder, codec, qp, encodeMs, limit, targetMbps } = s;
+      const frames = (fps || 0) > 0 || (mbps || 0) > 0;
+      // A zero sample is the timer starting, not a picture. A late packet must not
+      // cancel a retry that a failure already scheduled (_captureReady leaves that timer).
+      if (frames) this._captureReady();
+      // Hidden and not live: keep a frames sample for the next push, and do not
+      // rebuild state. Zeros are dropped. A watched window or a live stream still emits.
+      if (!this._statsOn()) {
+        if (!frames) return;
+        Object.assign(this.view, { fps, mbps, encoder, codec, qp, encodeMs, limit, targetMbps });
+        if (s.width) Object.assign(this.view, { width: s.width, height: s.height });
+        return;
+      }
       Object.assign(this.view, { fps, mbps, encoder, codec, qp, encodeMs, limit, targetMbps });
       if (process.env.MACSHARE_DEBUG_STATS) console.log(`[stream] ${JSON.stringify(s)}`);
       if (s.width) Object.assign(this.view, { width: s.width, height: s.height });
@@ -127,8 +142,16 @@ class Stream extends EventEmitter {
     ipcMain.on('capture:state', (e, s) => {
       if (!this._fromCapture(e) || !this.active || s.session !== this.active.session) return;
       this._setStatus(s.status);
-      if (s.status === 'failed' || s.status.startsWith('error')) this._scheduleRetry();
+      if (s.status === 'live' || s.status === 'streaming') this._captureReady();
+      else if (s.status === 'failed' || s.status.startsWith('error')) this._scheduleRetry();
     });
+    // Tests stub electron without powerMonitor. A real one retries at once after sleep or
+    // unlock, and only while a retry is already waiting (a live capture is left alone).
+    if (powerMonitor && typeof powerMonitor.on === 'function') {
+      const wake = () => this.nudge('wake');
+      powerMonitor.on('resume', wake);
+      powerMonitor.on('unlock-screen', wake);
+    }
   }
 
   _releaseAudio() {
@@ -158,6 +181,7 @@ class Stream extends EventEmitter {
   _ensureWindow() {
     clearTimeout(this.dropTimer);
     if (this.win && !this.win.isDestroyed()) return Promise.resolve();
+    this._statsGate = null; // this window has not been told a gate yet
     const w = this.win = new BrowserWindow({
       show: false,
       webPreferences: {
@@ -171,6 +195,7 @@ class Stream extends EventEmitter {
       if (this.win !== w) return; // closed on purpose (_drop)
       console.error(`[stream] capture window gone: ${d.reason}`);
       this.win = null;
+      this._statsGate = null; // the crashed window's last gate must not stick
       this._scheduleRetry();
     });
     this.win.webContents.on('console-message', (e) => console.log(`[capture] ${e.message}`));
@@ -178,24 +203,79 @@ class Stream extends EventEmitter {
   }
 
   _toWindow(channel, msg) {
-    if (this.win && !this.win.isDestroyed()) this.win.webContents.send(channel, msg);
+    if (this.win && !this.win.isDestroyed()) {
+      this.win.webContents.send(channel, msg);
+      return true;
+    }
+    return false;
+  }
+
+  // Sending start is not success: the capture window can still answer failed.
+  // Frames, or a live capture, are. Only those clear a retry that is still waiting.
+  _captureReady() {
+    this._retryN = 0;
+    if (this.view.status === 'live' || this.view.status === 'streaming') {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
   }
 
   _setStatus(status) {
     this.view.status = status;
+    if (status.startsWith('error') && this.server.current && this.getSettings().sharing.on) {
+      this.server.sendToClient({ t: P.T.STREAM_STOP, reason: 'capture-unavailable' });
+    }
+    if (typeof this._syncStatsGate === 'function') this._syncStatsGate();
     this.emit('change');
   }
 
+  // The settings window can show fps, or the capture is live (fps may fall to 0).
+  _statsOn() {
+    return this._statsWindow === true || this.view.status === 'live' || this.view.status === 'streaming';
+  }
+
+  setStatsWindow(on) {
+    const next = !!on;
+    if (next === !!this._statsWindow) return;
+    this._statsWindow = next;
+    this._syncStatsGate();
+  }
+
+  _syncStatsGate() {
+    if (!this.win || this.win.isDestroyed()) return;
+    const on = this._statsOn();
+    if (on === this._statsGate) return;
+    this._statsGate = on;
+    this._toWindow('stats-gate', { on });
+  }
+
+  // 2s, 4s, 8s, 16s, then 30s. The timer does not keep the process up.
   _scheduleRetry() {
     clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.restart('retry'), RETRY_MS);
+    const n = this._retryN || 0;
+    const delay = Math.min(30000, RETRY_MS * 2 ** n);
+    this._retryN = Math.min(n + 1, 4);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.restart('retry');
+    }, delay);
+    if (this.retryTimer.unref) this.retryTimer.unref();
+  }
+
+  // Permission granted, or wake: try again now when a retry is what we're waiting on.
+  nudge(reason) {
+    if (!this._retryN && !this.retryTimer) return;
+    return this.restart(reason);
   }
 
   // Start a fresh WebRTC session (or stop, if sharing is off or no PC is connected).
   async restart(reason) {
     clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    if (reason !== 'retry') this._retryN = 0; // the user asked, the display changed, or the Mac woke
     if (!this.getSettings().sharing.on) return this.stop('off');
     if (!this.server.current) return this._stopWindow('nothing connected');
+    if (this.server.current.embeddedPeer && !this.server.current.embeddedIce) return this._stopWindow('no viewer');
     if (this.viewer === false || this.waitingPolicy) return this._stopWindow('no viewer');
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js, 'transport').
     if (this.server.current.transport === 'ble') return this._stopWindow('waiting for Wi-Fi');
@@ -234,14 +314,20 @@ class Stream extends EventEmitter {
       const src = await this._source(target);
       if (!this.active || this.active.session !== s || this.displays.target()?.id !== target.id) return;
       const set = this.getSettings();
+      // The window answering live, or frames, clears the wait. Sending this does not.
+      // start is the gate this window has. Remember it, or a later live looks unchanged
+      // and never sends stats-gate (the previous window may have crashed on true).
+      const stats = this._statsOn();
+      this._statsGate = stats;
       this._toWindow('start', {
         session: s, bitrateMbps: set.bitrateMbps, // Share screen › Quality, for phones too
         sourceId: src.id, width, height, audio,
         detailSource: detailOwner ? { width: target.pixelWidth, height: target.pixelHeight } : null,
-        ice: (this.server.current && this.server.current.ice) || null, // a phone on the USB cable: through the relay
+        ice: this.server.current?.netemIce || this.server.current?.embeddedIce || this.server.current?.ice || null, // USB relay ice; embedded tailnet, then netem test TURN
         fps: ScreenCodec.fps(target.hz, set.sharing && set.sharing.fps), // Share screen › Frame rate
         steady: !!(set.sharing && set.sharing.pace === 'steady'), // Playback › Steady (shared/screencodec.js)
         codec: ScreenCodec.mode(set.sharing && set.sharing.codec), // Share screen › Encoder
+        stats, // false: the capture window posts only samples that have frames
       });
     } catch (e) {
       if (!this.active || this.active.session !== s) return;
@@ -321,6 +407,7 @@ class Stream extends EventEmitter {
     this.awaitingDisplay = false;
     if (!waiting) this.displays.captureWanted?.(this, false);
     clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this._releaseAudio();
     this.audio.on = false;
     this.active = null;
@@ -336,6 +423,7 @@ class Stream extends EventEmitter {
     if (this.active || !this.win || (this.server.current && this.getSettings().sharing.on)) return;
     const w = this.win;
     this.win = null;
+    this._statsGate = null; // the dropped window's last gate must not stick
     if (!w.isDestroyed()) w.destroy();
   }
 

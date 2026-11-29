@@ -3,14 +3,15 @@
 'use strict';
 
 const { EventEmitter } = require('events');
-const { LinkMemory, Goodbyes } = require('./link-memory.js');
+const { Said, activeSocket, arrivalSocket } = require('./peerstate.js');
+const { Goodbyes } = require('./link-memory.js');
 
 // What a feature sees of its device: the one-to-one "client" object (role 'guest' = it connected to
 // this computer, 'host' = this computer is its guest).
 const OPEN = 1; // WebSocket.OPEN
 
 function socketOpen(ws) {
-  return !!ws && typeof ws === 'object' && ws.readyState === OPEN && ws.released !== true;
+  return !!ws && typeof ws === 'object' && ws.readyState === OPEN && ws.released !== true && ws.detached !== true;
 }
 
 // The socket send() writes. The guest link wins when it is up (Mac Session.send, and Windows
@@ -43,6 +44,9 @@ function ingressOf(s, sock) {
 function viewOf(s) {
   if (!s) return null;
   const c = s.hostUp ? s.ctx : null;
+  const outbound = outboundOf(s);
+  const embedded = !!c?.embeddedPeer && !s.linkUp && !!outbound && outbound === c.ws;
+  const netemIce = c?.netemIce;
   return {
     deviceId: s.id,
     name: s.displayName(),
@@ -55,9 +59,12 @@ function viewOf(s) {
     authed: true,
     ws: c ? c.ws : (s.link ? s.link.ws : null),
     ice: c ? c.ice : null,
+    ...(embedded ? { embeddedPeer: true, embeddedIce: c.embeddedIce,
+      embeddedMediaWanted: c.embeddedMediaWanted, openEmbeddedDav: c.openEmbeddedDav } : {}),
+    ...(netemIce ? { netemIce } : {}),
     // Save binds this: the outbound socket. Route.deliver replaces it with the ingress socket
     // when a message names the one it arrived on. Not a protocol field.
-    conn: outboundOf(s),
+    conn: outbound,
     source: () => outboundOf(s),
   };
 }
@@ -72,8 +79,26 @@ class Route extends EventEmitter {
     this.targetId = null;
     this.lastView = null;
     this.stateFns = [];
-    this.said = new Goodbyes(); // the policies this route turned on at its device
-    this.memory = opts.remember && opts.remember.length && hub.bus ? new LinkMemory(hub.bus, opts.remember) : null;
+    this.said = new Said(); // active outbound policies this route told its device (shared/peerstate.js)
+    this._refreshing = false;
+    this._refreshAgain = false;
+    this.policies = new Goodbyes();
+    this.memory = new Map();
+    if (hub.bus && opts.remember && opts.remember.length) {
+      for (const type of opts.remember || []) hub.bus.on(type, (msg, id, source, socket) => {
+        const session = this.hub.sessions.get(id);
+        const active = activeSocket(session);
+        const incoming = socket || arrivalSocket(source);
+        if (!active || incoming !== active || !msg) return;
+        let state = this.memory.get(id);
+        if (!state || state.ws !== active) {
+          state = { ws: active, messages: new Map() };
+          this.memory.set(id, state);
+        }
+        state.messages.set(type, { ...msg });
+      });
+      hub.bus.onPeer('closed', id => this.memory.delete(id));
+    }
   }
 
   get session() {
@@ -85,31 +110,72 @@ class Route extends EventEmitter {
   }
 
   refresh() {
-    const want = this.pick(this.hub);
-    const s = want ? this.hub.sessions.get(want) : null;
-    const next = s && s.connected ? want : null;
-    if (next === this.targetId) {
-      this._stateChanged();
+    if (this._refreshing) {
+      this._refreshAgain = true;
       return;
     }
-    this.drop();
-    if (next) {
-      this.targetId = next;
-      this.lastView = viewOf(this.hub.sessions.get(next));
-      this.emit('client', this.lastView);
-      // What the device said while this route was elsewhere: its features reset it on 'client'.
-      if (this.memory) for (const m of this.memory.replay(next)) this.deliver(m);
+    this._refreshing = true;
+    try {
+      do {
+        this._refreshAgain = false;
+        const want = this.pick(this.hub);
+        const s = want ? this.hub.sessions.get(want) : null;
+        const next = s && s.connected ? want : null;
+        if (next === this.targetId) {
+          this._stateChanged();
+          continue;
+        }
+        this.drop();
+        if (next) {
+          const target = this.hub.sessions.get(next);
+          if (target && target.connected) {
+            this.targetId = next;
+            this.lastView = viewOf(target);
+            this.emit('client', this.lastView);
+            this._replay(target);
+          }
+        }
+        this._stateChanged();
+      } while (this._refreshAgain);
+    } finally {
+      this._refreshing = false;
     }
-    this._stateChanged();
+  }
+
+  _replay(target) {
+    if (!target) return;
+    const entries = this.hub.heard ? this.hub.heard.replayEntries(target) : [];
+    const memory = this.memory.get(target.id);
+    if (memory && memory.ws === activeSocket(target)) {
+      for (const msg of memory.messages.values()) {
+        if (msg.t === 'audio.policy' && msg.accept === true && msg.meshLeave !== true) continue;
+        if (!entries.some(entry => entry.msg.t === msg.t)) entries.push({ msg, ws: memory.ws });
+      }
+    } else this.memory.delete(target.id);
+    for (const { msg: original, ws } of entries) {
+      const msg = { ...original };
+      delete msg.ask;
+      if (this.targetId !== target.id || this.session !== target) break;
+      if (activeSocket(target) !== ws) break;
+      if (this.listenerCount(`t:${msg.t}`) > 0 || this.listenerCount('message') > 0) {
+        this.deliver(msg, ws);
+      }
+    }
   }
 
   drop(id) {
     if (!this.targetId || (id && id !== this.targetId)) return;
-    const v = this.lastView || {};
-    // Leaving a device that stays connected: what we turned on there goes off.
+    const oldId = this.targetId;
     const s = this.session;
-    const bye = this.said.take(this.targetId);
-    if (s && s.connected) for (const m of bye) s.send(m);
+    const v = this.lastView || {};
+    // Leaving a still-connected peer (refresh, no id): switch off policies we told it.
+    // Disconnecting or replaced peer (drop(id) from hub._down): forget without sending.
+    const goodbyes = id ? (this.said.forget(oldId), this.policies.forget(oldId), []) :
+      [...this.said.goodbyes(oldId), ...this.policies.take(oldId)]
+        .filter((msg, index, all) => all.findIndex(other => other.t === msg.t) === index);
+    if (goodbyes.length && s && s.connected && outboundOf(s)) {
+      for (const m of goodbyes) s.send(m);
+    }
     this.targetId = null;
     this.lastView = null;
     this.emit('closed', v);
@@ -148,8 +214,15 @@ class Route extends EventEmitter {
 
   sendNow(obj) {
     const s = this.session;
-    const ok = !!s && s.send(obj) === true;
-    if (ok) this.said.note(this.targetId, obj);
+    // Positive audio acceptance is replayable only if this route revokes it on leave.
+    const msg = obj.t === 'audio.policy' && obj.accept === true
+      ? { ...obj, meshLeave: true }
+      : obj;
+    const ok = !!s && s.send(msg) === true;
+    if (ok) {
+      this.said.note(this.targetId, msg);
+      this.policies.note(this.targetId, msg);
+    }
     return ok;
   }
 

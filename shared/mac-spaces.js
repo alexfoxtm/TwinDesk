@@ -396,6 +396,8 @@ function meshGate(readSession, source) {
 // fallback). A socket no part of this session holds is no source.
 function meshSource(session, sock) {
   if (!session || !sock || typeof sock !== 'object') return null;
+  // Older adapters pass their authenticated connection; newer ones pass its physical socket.
+  if (session.link === sock || session.ctx === sock) return sock;
   if (session.link && session.link.ws === sock) return session.link;
   const ctx = session.ctx;
   if (ctx && (ctx.ws === sock || ctx.alt === sock)) return ctx;

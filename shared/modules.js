@@ -20,6 +20,7 @@
     { id: 'cursor', label: 'Cursor', pages: ['cursor'] },
     { id: 'keyboard', label: 'Keyboard', pages: ['keyboard'] },
     { id: 'remote', label: 'Remote', pages: ['remote'] },
+    { id: 'activity', label: 'Activity', pages: ['activity'] },
     { id: 'clipboard', label: 'Clipboard', pages: ['clipboard'] },
     { id: 'notifications', label: 'Notifications', pages: ['notifications'] },
     { id: 'files', label: 'Files', pages: ['files'] },
@@ -37,7 +38,7 @@
     { id: 'deck', label: 'Deck', pages: ['deck'] },
     { id: 'web', label: 'TwinDesk Web', pages: ['web', 'wd-overview', 'wd-drop'] },
     { id: 'airplay', label: 'AirPlay', pages: ['airplay'] },
-    { id: 'iossign', label: 'TwinDesk iPhone', pages: ['iossign'] },
+    { id: 'iossign', label: 'TwinDesk for iPhone & iPad', pages: ['iossign'] },
     { id: 'multi', label: 'Multi-device', pages: ['multi'] },
     { id: 'fullkvm', label: 'Full KVM', pages: ['fullkvm'] }, // Windows and Linux (shared/ui-fullkvm.js); off: the app doesn't use the service either (shared/edition.js)
   ];
@@ -48,7 +49,7 @@
     'ui-display.js': ['share'], 'ui-share.js': ['share'], 'ui-fullkvm.js': ['fullkvm'],
     'ui-display-pc.js': ['receive'], 'ui-receive.js': ['receive'],
     'kvm-geom.js': ['cursor'], 'kvm-map-ui.js': ['cursor'], 'cursor-portals.js': ['cursor'], 'ui-cursor-portals.js': ['cursor'], 'ui-cursor.js': ['cursor'], 'mesh-intro.js': ['cursor', 'multi'],
-    'ui-keyboard.js': ['keyboard'], 'ui-clipboard.js': ['clipboard'], 'ui-notifs.js': ['notifications'],
+    'ui-keyboard.js': ['keyboard'], 'ui-timeline.js': ['activity'], 'ui-clipboard.js': ['clipboard'], 'ui-notifs.js': ['notifications'],
     'ui-mic.js': ['audio'], 'ui-audio.js': ['audio'], 'ui-camera.js': ['camera'], 'ui-remote.js': ['remote'],
     'ui-terminal.js': ['terminal'], 'ui-files.js': ['files'], 'ui-drive.js': ['files'], 'ui-mount.js': ['mount'], 'ui-apps.js': ['apps'],
     'ui-mirror.js': ['mirror', 'papps'], 'ui-ios-screen.js': ['mirror'], 'ui-multi.js': ['multi'],

@@ -48,8 +48,10 @@ UI.tab({
       },
     });
     const speed = UI.slider({ min: 0.25, max: 4, step: 0.25, format: (v) => `${v.toFixed(2)}×` }, (v) => api.setKvm({ speed: v }));
+    const scrollSpeedLabel = I18n.t('Scrolling speed here');
     const reverse = UI.switch((v) => api.setKvm({ reverseScroll: v }), { label: I18n.t('Reverse scrolling') });
     const scrollSpeed = UI.slider({ min: 0.25, max: 4, step: 0.25, format: (v) => `${v.toFixed(2)}×` }, (v) => api.setKvm({ scrollSpeed: v }));
+    scrollSpeed.el.querySelector('input').setAttribute('aria-label', scrollSpeedLabel);
     const gestures = UI.switch((v) => api.setKvm({ gestures: v }), { label: I18n.t('Trackpad gestures') });
     const gestureRow = UI.row(I18n.t('Trackpad gestures'), I18n.t('Pinch to zoom, swipe between desktops, Mission Control / Task View, back and forward — done the native way on {name}. The same on both'), [gestures]);
     const syncPads = UI.switch((v) => api.setKvm({ syncPads: v }), { label: I18n.t('Sync touchpads') });
@@ -94,7 +96,7 @@ UI.tab({
         crossingModifierRow = UI.row(I18n.t('Hold key to switch'), I18n.t('Hold this key when this Mac’s own mouse or trackpad leaves it at an edge.'), [crossingModifier.el]),
         UI.row(I18n.t('Pointer speed here'), I18n.t('Another computer’s mouse on this Mac, and this Mac’s on a phone'), [speed]),
         peerRow(I18n.t('Reverse scrolling from {name}'), '', [reverse]),
-        UI.row(I18n.t('Scrolling speed here'), I18n.t('Another computer’s mouse wheel on this Mac'), [scrollSpeed]),
+        UI.row(scrollSpeedLabel, I18n.t('Another computer’s mouse wheel on this Mac'), [scrollSpeed]),
         gestureRow,
         syncRow,
         shakeRow,
@@ -128,8 +130,8 @@ UI.tab({
       if (portals) portals.update(s);
       emergencyKey.set((s.keys && s.keys.emergencyKeys) || 'Control+Alt+Command+Escape');
       speed.set(k.speed);
+      scrollSpeed.set(k.scrollSpeed ?? 1);
       reverse.set(k.reverseScroll);
-      scrollSpeed.set(k.scrollSpeed || 1);
       gestures.set(k.gestures !== false);
       syncPads.set(k.syncPads === true);
       shake.set(k.shakeHome !== false);

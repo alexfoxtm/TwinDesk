@@ -4,7 +4,7 @@
 // resizing the window resizes the app). One scrcpy session per window (scrcpy.js); the window
 // decodes the H.264 itself (phoneview-renderer.js) and sends touches, keys and scrolls back.
 // A phone app with windows here has a Dock icon of its own (dockstub.js, like a PC app), and pin()
-// keeps it in the Dock: opened from there, it asks TwinDesk for macshare://pc-app/phone:<package>.
+// keeps it in the Dock: opened from there, it asks TwinDesk for alexfoxtm-twindesk://pc-app/phone:<package>.
 //
 // A phone notification clicked on the Mac opens its app here (openNotified): the phone wakes and
 // asks for its unlock first if it's locked (Wake.kt), as the app's window would show the lock screen.
@@ -13,12 +13,13 @@
 'use strict';
 
 const path = require('path');
+const { existsSync } = require('node:fs');
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const I18n = require('../shared/i18n.js');
 const { Session, ACTION, TYPE } = require('./scrcpy');
-const { NativeScreen } = require('../shared/nativescreen.js');
+const { NativeScreen, screenSize } = require('../shared/nativescreen.js');
 const iosusb = require('./iosusb.js'); // an iPhone's screen over its cable
 const { uhidKey } = require('../shared/uhidkbd.js');
 const { KeyState, ANDROID } = require('./android-keys');
@@ -27,12 +28,16 @@ const { MirrorSave } = require('../shared/mirror-save.js');
 const { DockStub, addToDock } = require('./dockstub');
 const { AppPanel } = require('./app-panel.js');
 const { startApp } = require('../shared/appstart.js');
+const { pairedIPad, matchesIPad, stopIPad, handleIPad, installIPadQuitDrain } = require('./phoneview-ipad');
+const { runnerTemplate } = require('./iosctl-xctest');
 
 const T = P.T;
+const PHONEVIEW_BAR = 32; // #stage inset in phoneview.css
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
 app.on('before-quit', () => { quitting = true; });
+installIPadQuitDrain(app);
 
 class PhoneViews extends EventEmitter {
   constructor({ bridge, phone, getSettings, server, fileSend }) {
@@ -49,15 +54,35 @@ class PhoneViews extends EventEmitter {
     // app sends (shared/phonechat.js); a11y: the phone clicks Send itself.
     this.activeApp = '';
     this.a11y = false;
+    this.multipleApps = true;
     server.on(`t:${T.PHONE_ACTIVE_APP}`, (m) => {
       if (!m || typeof m.pkg !== 'string') return;
+      if ((this.activeApp !== m.pkg || m.multi !== false) && this.bridge.pan) this.bridge.pan.end();
       this.activeApp = m.pkg.slice(0, 200);
+      this.multipleApps = m.multi !== false;
       this.a11y = true;
     });
     server.on('closed', () => {
+      for (const v of this.views.values()) stopIPad(v, 'lost');
       this.activeApp = '';
+      this.multipleApps = true;
       this.a11y = false;
       if (!this.appPanel.owns(this.appPanel.current)) this.releaseAppPanel();
+    });
+    const checkIPads = () => {
+      for (const v of this.views.values()) {
+        if (v.ipadLease && !matchesIPad(this, v.ipadOwner)) stopIPad(v, 'lost');
+      }
+    };
+    server.on('client', checkIPads);
+    server.on('transport', checkIPads);
+    server.on(`t:${T.PHONE_MIRROR_STATE}`, (m, ctx, ws) => {
+      const socket = this.server.route ? ctx?.conn : ws;
+      for (const v of this.views.values()) {
+        if (!v.ipadOwner || !m || m.key !== v.session?.secret || ctx?.authed !== true || ctx.deviceId !== v.ipadOwner.pair.id
+            || socket !== v.ipadOwner.socket || !v.session.owns() || !matchesIPad(this, v.ipadOwner) || !m.on || !Number.isInteger(m.sw) || !Number.isInteger(m.sh)) continue;
+        if (v.ipadGeometry?.w !== m.sw || v.ipadGeometry?.h !== m.sh) v.ipadGeometry = { w: m.sw, h: m.sh };
+      }
     });
     server.on(`t:${T.PHONE_AWAKE}`, (m) => this._awake(m));
     // The phone's own Show and Close (its Screen page): its screen in a window here (openScreen
@@ -70,10 +95,17 @@ class PhoneViews extends EventEmitter {
         for (const v of this.list()) if (v.kind === 'camera') this.close(v.id);
       } else this.openCamera({ facing: m && m.facing });
     });
-    server.on(`t:${T.PHONE_MIRROR}`, (m) => {
+    server.on(`t:${T.PHONE_MIRROR}`, (m, ctx) => {
+      if (ctx?.os === P.OS.IOS && !this._currentIosMessage(ctx)) return;
       if (m && m.open === false) {
-        for (const v of this.list()) this.close(v.id);
-      } else this.openScreen();
+        this.openingIos = null;
+        // ReplayKit sends a keyed state before this legacy close message.
+        for (const v of this.views.values()) {
+          if (['sound', 'netsound', 'mic'].includes(v.kind)) continue;
+          if (ctx?.os === P.OS.IOS && (!v.ios || !v.session?.closed)) continue;
+          this.close(v.id);
+        }
+      } else this.openScreen(ctx?.os === P.OS.IOS);
     });
     bridge.on('change', () => {
       if (this.appPanel.current && !this.appPanel.owns(this.appPanel.current)) this.releaseAppPanel();
@@ -88,8 +120,9 @@ class PhoneViews extends EventEmitter {
     });
     ipcMain.on('phoneview:in', (e, m) => {
       const v = [...this.views.values()].find((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender);
-      if (v && this.saver.handle(v.id, m)) return;
-      if (v && m && typeof m === 'object') this._input(v, m);
+      if (!v || (v.ipadOwner && (v.ending || e.senderFrame !== e.sender.mainFrame))) return;
+      if (this.saver.handle(v.id, m)) return;
+      if (m && typeof m === 'object') this._input(v, m);
     });
     // Files dropped on a phone window go to the phone (its Downloads).
     ipcMain.on('phoneview:drop', (e, paths) => {
@@ -188,9 +221,43 @@ class PhoneViews extends EventEmitter {
     });
   }
 
-  openScreen() {
-    const open = [...this.views.values()].find((v) => v.kind === 'screen');
-    if (open) return open.win.show(), open.win.focus();
+  _iosOwner(c = this.server.current) {
+    if (c?.os !== P.OS.IOS || !c.authed || c.released) return null;
+    const routed = this.server.route?.session;
+    if (!this.server.route) return c;
+    // The hosting context survives a transport resume. A newly authenticated context replaces it.
+    return c.conn ? (routed?.linkUp ? c.conn : routed?.ctx) || null : null;
+  }
+
+  _currentIosMessage(ctx) {
+    const c = this.server.current;
+    return !!this._iosOwner(c) && (this.server.route ? !!ctx.conn && ctx.deviceId === c.deviceId : ctx === c);
+  }
+
+  _focusScreen(o = {}) {
+    const v = [...this.views.values()].find((v) => v.kind === 'screen' && !v.ending && !v.win.isDestroyed());
+    if (!v) return false;
+    if (v.ios && (v.failed || v.session?.closed || v.ios.owner !== this._iosOwner())) {
+      const owner = this._iosOwner();
+      this.close(v.id);
+      if (!owner) return false;
+      this._openIosNative(o, owner);
+    } else {
+      v.win.show();
+      v.win.focus();
+    }
+    return true;
+  }
+
+  openScreen(fromIos = false) {
+    if (this._focusScreen()) return;
+    const current = this.server.current;
+    if (current?.os === P.OS.IOS) {
+      const owner = this._iosOwner(current);
+      if (!owner) return;
+      if (fromIos === true) return this._openIosNative({}, owner);
+      return void this.openIosScreen();
+    }
     const info = this.phone.info || {};
     const d = info.display || { w: 1080, h: 2400 };
     const work = screen.getPrimaryDisplay().workAreaSize;
@@ -198,8 +265,6 @@ class PhoneViews extends EventEmitter {
     const w = Math.round(h * Math.min(d.w, d.h) / Math.max(d.w, d.h));
     const name = (this.server.current && this.server.current.name) || this._i18n().t('Phone');
     const titleKey = (this.server.current && this.server.current.name) ? '' : 'Phone';
-    // An iPhone: its cable when it's on one (iosusb.js: the picture, and input with iOS 27), else its Share Screen.
-    if (this.server.current && this.server.current.os === 'ios') return void this.openIosScreen({ title: name, titleKey, width: w, height: h });
     // Mirroring › Native (or Automatic without wireless debugging): the phone shares it itself.
     const native = this.bridge.mirrorVia === 'native';
     this._open({ kind: 'screen', native, title: name, titleKey, width: w, height: h, opts: this.bridge.sessionOpts('screen') });
@@ -227,33 +292,69 @@ class PhoneViews extends EventEmitter {
     return v ? v.session : null;
   }
 
-  // An iPhone's or iPad's screen: over USB when one is on the cable (any, paired or not: it needs no
-  // app), else asked of the connected iPhone (its Share Screen, Meet-style).
-  // Multi-device (mesh/main.js cableFor): the app's iPhone through the USB cable it's linked to
-  // (shared/ios-links.js), this Mac's ({udid, control}) or another Mac's ({relay: {host, id}}), else
-  // its Share Screen; any other iPhone on our cable isn't shown.
+  // A direct open can use a cable. ReplayKit notifications and retries stay with their exact peer.
+  // An iPad with its Wi-Fi runner skips the USB list so that runner stays the screen.
   async openIosScreen(o = {}) {
+    if (this._focusScreen(o) || this.openingIos) return;
     const cur = this.server.current;
     const ios = cur && cur.os === 'ios';
-    const open = [...this.views.values()].find((v) => v.kind === 'screen' && (v.usb || v.relay || ios)); // not an Android phone's
-    if (open) return open.win.show(), open.win.focus();
-    if (this.cableFor) {
-      const c = ios ? this.cableFor(cur.deviceId) : null;
-      if (c && c.relay) return void this._open({ kind: 'screen', relay: { ...c.relay, name: cur.name }, title: o.title || cur.name, titleKey: o.titleKey || '', width: o.width || 397, height: o.height || 860, opts: {} });
-      if (!c && ios) return void this._open({ kind: 'screen', native: true, title: o.title || cur.name, titleKey: o.titleKey || '', width: o.width || 397, height: o.height || 860, opts: this.bridge.sessionOpts('screen') });
-      if (!c) return;
-      if (this.onUsbScreen) this.onUsbScreen(c.udid);
-      return void this._open({ kind: 'screen', usb: c.udid, title: o.title || (cur && cur.name) || 'iPhone', titleKey: '', width: o.width || 397, height: o.height || 860, opts: { maxSize: 0, videoBitRate: 12000000, control: c.control } });
+    if (this.cableFor && ios) {
+      const c = this.cableFor(cur.deviceId);
+      if (c && c.relay) {
+        return void this._open({ kind: 'screen', relay: { ...c.relay, name: cur.name }, title: o.title || cur.name, titleKey: o.titleKey || '', width: o.width || 397, height: o.height || 860, opts: {} });
+      }
+      if (c) {
+        if (this.onUsbScreen) this.onUsbScreen(c.udid);
+        const { width, height } = this._iosSize(o);
+        return void this._open({ kind: 'screen', usb: c.udid, title: o.title || cur.name || 'iPhone', titleKey: '', width, height, opts: { maxSize: 0, videoBitRate: 12000000, control: c.control } });
+      }
+      return this._openIosNative(o, this._iosOwner());
     }
-    const usb = await iosusb.list();
-    const work = screen.getPrimaryDisplay().workAreaSize;
-    const h = o.height || Math.min(860, work.height - 80);
-    const pad = ((this.phone && this.phone.info) || {}).platform === 'ipados'; // an iPad: 3:4 until its picture says (the window takes its shape)
-    const w = o.width || Math.round(h * (pad ? 3 / 4 : 9 / 19.5));
-    const opts = { maxSize: 0, videoBitRate: 12000000 };
-    if (usb.length && this.onUsbScreen) this.onUsbScreen(usb[0].id); // the background input session gives way (one stream per device)
-    if (usb.length) return void this._open({ kind: 'screen', usb: usb[0].id, title: o.title || usb[0].name, titleKey: '', width: w, height: h, opts: { ...opts, control: usb[0].control } });
-    if (this.server.current && this.server.current.os === 'ios') this._open({ kind: 'screen', native: true, title: o.title || this.server.current.name, titleKey: o.titleKey || '', width: w, height: h, opts: this.bridge.sessionOpts('screen') });
+    if (this.cableFor && !ios) return; // mesh: do not scan a USB device that is not this peer's
+    const owner = this._iosOwner();
+    const ipadOwner = pairedIPad(this);
+    const pending = this.openingIos = {};
+    const usb = ipadOwner && existsSync(this.ipadRunnerTemplate()) ? [] : await iosusb.list();
+    if (this.openingIos !== pending) return;
+    this.openingIos = null;
+    if (this._iosOwner() !== owner || (ipadOwner && !matchesIPad(this, ipadOwner)) || this._focusScreen(o)) return;
+    if (usb.length) {
+      const { width, height } = this._iosSize(o, usb[0].model);
+      if (this.onUsbScreen) this.onUsbScreen(usb[0].id);
+      return void this._open({ kind: 'screen', usb: usb[0].id, title: o.title || usb[0].name, width, height, opts: { maxSize: 0, videoBitRate: 12000000, control: usb[0].control } });
+    }
+    if (owner) this._openIosNative(o, owner);
+  }
+
+  _iosSize(o, usbModel = '') {
+    const height = o.height || Math.min(860, screen.getPrimaryDisplay().workAreaSize.height - 80);
+    const info = this.phone.info;
+    const pad = info?.platform === 'ipados' || /^iPad/i.test(info?.model || usbModel);
+    const iphone = !pad && (info?.platform === 'ios' || /^iPhone/i.test(info?.model || usbModel));
+    const display = screenSize(info?.display?.w, info?.display?.h);
+    const aspect = display ? display.width / display.height : iphone ? 9 / 19.5 : 3 / 4;
+    return { pad, height, width: o.width || Math.round((height - PHONEVIEW_BAR) * aspect) };
+  }
+
+  _openIosNative(o, owner) {
+    const c = this.server.current;
+    if (!owner || owner !== this._iosOwner(c)) return;
+    this.openingIos = null;
+    const ipadOwner = pairedIPad(this, c);
+    const { pad, width, height } = this._iosSize(o);
+    return this._open({ kind: 'screen', native: true, ipadOwner, ios: { owner, pad, deviceId: c.deviceId }, title: c.name || this._i18n().t('Phone'),
+      width, height, opts: this.bridge.sessionOpts('screen') });
+  }
+
+  _retryIos(v) {
+    if (!v.ios?.pad || v.ending || v.ios.owner !== this._iosOwner() || !(v.failed || v.session?.closed)) return;
+    const owner = v.ios.owner;
+    this.close(v.id);
+    this._openIosNative({}, owner);
+  }
+
+  ipadRunnerTemplate() {
+    return runnerTemplate(app.getPath('userData'));
   }
 
   // The phone's camera (Camera's switch, or the phone's Camera page; scrcpy's camera source, Android
@@ -428,10 +529,12 @@ class PhoneViews extends EventEmitter {
     const v = this.views.get(id);
     if (!v || !v.win || v.win.isDestroyed()) return;
     v.ending = true;
+    stopIPad(v, 'off', quitting);
     v.win.close();
   }
 
   closeAll() {
+    this.openingIos = null;
     this.releaseAppPanel();
     for (const v of [...this.views.values()]) this.close(v.id);
   }
@@ -445,34 +548,47 @@ class PhoneViews extends EventEmitter {
     return I18n.create(I18n.resolveLanguage(settings.ui && settings.ui.language, app.getLocale()));
   }
 
-  _open({ kind, app, title, titleKey = '', titleName = '', width, height, opts, hidden = false, sink = '', native = false, net = false, usb = '', relay = null }) {
+  _open({ kind, app, title, titleKey = '', titleName = '', width, height, opts, hidden = false, sink = '', native = false, net = false, usb = '', relay = null, ios = null, ipadOwner = null }) {
     if (!this.bridge.serial && kind !== 'netsound' && !net && !native && !usb && !relay) {
       // Through Bluetooth: the phone's hotspot first (main.js), then this window.
       if (kind !== 'mic' && this.onNoAdb && this.onNoAdb({ kind, app, title, titleKey, titleName, width, height, opts, hidden })) return;
       return this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first');
     }
     const id = nextId++;
+    // backgroundThrottling stays off: a window that is only unfocused still decodes and plays
+    // sound. Minimized is told to the page, which stops decoding until the window is shown.
     const win = new BrowserWindow({
       width, height, minWidth: 220, minHeight: 300, title, show: false,
       titleBarStyle: 'hiddenInset', backgroundColor: '#000000',
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
-    const v = { id, kind, app, title, win, sink, native, net, usb, relay, session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
+    const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
     this._send(v, 'phoneview:opts', this._opts(v));
     this.views.set(id, v);
     if (kind === 'app') setImmediate(() => this._stubs());
-    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
+    const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
+    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, deviceId: this.server.current?.deviceId || '', ...(ios || usb || relay ? { screenOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => win.show());
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
       for (const [ch, m] of v.queue.splice(0)) win.webContents.send(ch, m);
-      if (kind === 'app') this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
+      tellMinimized();
     });
-    if (kind === 'app') {
-      const paintState = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
-      win.on('minimize', paintState);
-      win.on('restore', paintState);
-      win.on('show', paintState);
+    win.on('minimize', tellMinimized);
+    win.on('restore', tellMinimized);
+    win.on('show', tellMinimized);
+    if (kind === 'screen') {
+      const refit = () => {
+        if (v.size && (v.ios || v.usb || require('../shared/appturn.js').autoRotate(this.getSettings()))) this._fitScreen(v, v.size);
+      };
+      for (const ev of ['restore', 'unmaximize', 'leave-full-screen']) win.on(ev, refit);
+    }
+    if (ipadOwner) {
+      win.on('close', () => stopIPad(v, 'off', quitting));
+      win.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => {
+        if (mainFrame && !inPlace) stopIPad(v, 'off', quitting);
+      });
+      win.webContents.on('render-process-gone', () => stopIPad(v, 'lost'));
     }
     // A camera's window: closed, it only hides (the camera stops with Camera's switch).
     if (kind === 'camera') {
@@ -498,10 +614,13 @@ class PhoneViews extends EventEmitter {
     });
     this.emit('change');
     if (kind !== 'netsound' && !net) this._start(v, opts).catch((e) => {
+      if (v.ios && (v.ending || this.views.get(v.id) !== v || v.win.isDestroyed())) return;
       if (this.appPanel.remove(v)) this._sendOpts();
       if (v.kind === 'app') v.session?.stop();
+      if (v.ios) v.failed = true;
       console.log(`[phone] ${kind} window: ${e.message}`);
-      this._send(v, 'phoneview:status', { error: e.message, errorKey: e.messageKey, errorVars: e.messageVars });
+      this._send(v, 'phoneview:status', { error: e.message, errorKey: e.messageKey, errorVars: e.messageVars,
+        retryIpad: !!v.ios?.pad && v.ios.owner === this._iosOwner() });
     });
     return v;
   }
@@ -517,29 +636,38 @@ class PhoneViews extends EventEmitter {
     const dark = v.kind === 'app' && !v.native && this.getSettings().phone?.keepPanelOff === true;
     const appOwner = v.app && !v.native && !dark ? this.appPanel.capture() : null;
     v.keepPanelOff = dark;
-    const s = v.relay ? this.makeRelay(v.relay) : v.usb ? new iosusb.IosUsbScreen({ ...opts, id: v.usb }) : v.native ? new NativeScreen(this.server, opts)
+    const owns = v.ios ? () => v.ios.owner === this._iosOwner() : null;
+    const s = v.relay ? this.makeRelay(v.relay) : v.usb ? new iosusb.IosUsbScreen({ ...opts, id: v.usb }) : v.native ? new NativeScreen(this.server, opts, owns)
       : new Session(adb, serial, dark ? { ...opts, powerOn: false, keepActive: true } : opts);
     const current = () => this.views.get(v.id) === v && v.session === s && !v.ending && !s.closed
       && this.bridge.serial === serial && !v.win.isDestroyed();
-    const via = v.native || v.usb || v.relay ? null : this.bridge.via;
+    const tunneledAdb = serial && this.bridge.embeddedAdb?.attempt?.serial === serial;
+    const via = v.native || v.usb || v.relay ? null : tunneledAdb ? 'embedded' : this.bridge.via;
     if (v.native && !v.usb) setImmediate(() => this.bridge._sound()); // its sound, when it plays it
-    if (v.native) s.on('waiting', () => this._send(v, 'phoneview:status', { error: 'Tap Start on the phone to share its screen', errorKey: 'Tap Start on the phone to share its screen' }));
+    if (v.native) s.on('waiting', () => {
+      const errorKey = v.ios?.pad ? 'On the iPad tap Share Screen, then Start Broadcast with TwinDesk selected' : 'Tap Start on the phone to share its screen';
+      this._send(v, 'phoneview:status', { error: errorKey, errorKey });
+    });
     v.session = s;
     s.on('size', (size) => {
       v.size = size;
       this._send(v, 'phoneview:size', size);
       const auto = require('../shared/appturn.js').autoRotate(this.getSettings());
       if (v.kind === 'app') require('../shared/appturn.js').appSized(v, size, auto); // the app turned its display round (#258)
-      else if ((v.kind === 'camera' || auto || !v.shaped) && v.win && !v.win.isDestroyed()) v.win.setAspectRatio(size.width / size.height); // Auto-rotate off: the window keeps its shape
+      else if (v.kind === 'screen' && (v.ios || v.usb || auto)) this._fitScreen(v, size);
+      else if ((v.kind === 'camera' || !v.shaped) && v.win && !v.win.isDestroyed()) v.win.setAspectRatio(size.width / size.height); // Auto-rotate off: the window keeps its shape
       v.shaped = true;
     });
     s.on('video', (p) => this._send(v, 'phoneview:video', p));
     s.on('audio', (p) => !p.config && this._send(v, 'phoneview:audio', p.data));
     s.on('closed', (why, metadata) => {
       if (v.session !== s) return; // one a flip replaced
+      stopIPad(v, 'lost', quitting);
       v.appFrame = null;
       if (this.appPanel.remove(v)) this._sendOpts();
-      this._send(v, 'phoneview:status', { closed: why, closedKey: metadata && metadata.messageKey, closedVars: metadata && metadata.messageVars });
+      if (v.ios) v.failed = true;
+      this._send(v, 'phoneview:status', { closed: why, closedKey: metadata && metadata.messageKey, closedVars: metadata && metadata.messageVars,
+        retryIpad: !!v.ios?.pad && !v.ending && v.ios.owner === this._iosOwner() });
       if (v.kind === 'camera' && why !== 'stopped') {
         v.error = why;
         this.emit('change');
@@ -552,13 +680,14 @@ class PhoneViews extends EventEmitter {
       const errorKey = 'Wake and unlock the phone to open this app.';
       const waiting = () => this._showUnlock(v);
       if (panel && await this.appPanel.waitUnlocked(panel, live, waiting)) return true;
-      if (current()) throw Object.assign(new Error(errorKey), { messageKey: errorKey });
+      if (panel ? live() : current()) throw Object.assign(new Error(errorKey), { messageKey: errorKey });
       return false;
     };
     if (dark && !await waitForUnlock()) return;
     if (v.app && !live()) return;
     if (appOwner && !this.appPanel.wake(appOwner)) { s.stop(); return; }
     await s.start();
+    if (v.ios && (v.ending || v.session !== s || s.closed || !owns() || v.win.isDestroyed())) return;
     if (v.app && !live()) { s.stop(); return; }
     v.started = true;
     this._send(v, 'phoneview:status', { ready: true, via });
@@ -568,9 +697,40 @@ class PhoneViews extends EventEmitter {
     if (!dark && !v.native && !appOwner) s.tap(ANDROID.WAKEUP);
     const maker = this.phone?.info?.maker;
     await new Promise((resolve) => setTimeout(resolve, 300));
-    if (!live() || (dark && !await waitForUnlock()) || !live()) return;
+    if (!live() || (dark && !await waitForUnlock()) || !live()) { s.stop(); return; }
     await startApp(s, { adb, serial, maker, app: v.app, live });
+    if (!live()) { s.stop(); return; }
     if (dark) await this._blankAfterAppFrame(v, s, panel, live);
+  }
+
+  _fitScreen(v, size) {
+    const win = v.win;
+    if (!screenSize(size.width, size.height) || v.ending || win.isDestroyed() || !win.isNormal()) return;
+    const aspect = size.width / size.height;
+    // The encoder rounds scaled dimensions to even pixels.
+    if (v.videoAspect && Math.abs(aspect / v.videoAspect - 1) < 0.01) return;
+    const bounds = win.getBounds();
+    const content = win.getContentBounds();
+    const work = screen.getDisplayMatching(bounds).workArea;
+    const extraW = bounds.width - content.width;
+    const chromeHeight = PHONEVIEW_BAR + (v.toolbarHeight || 0);
+    const extraH = bounds.height - content.height + chromeHeight;
+    const [minW, minH] = win.getMinimumSize();
+    const long = Math.max(content.width, content.height - chromeHeight);
+    const w = aspect >= 1 ? long : long * aspect;
+    const h = w / aspect;
+    const maxScale = Math.min((work.width - extraW) / w, (work.height - extraH) / h);
+    const minScale = Math.max((minW - extraW) / w, (minH - extraH) / h);
+    const scale = Math.min(maxScale, Math.max(1, minScale));
+    const width = Math.min(work.width, Math.max(minW, Math.round(w * scale + extraW)));
+    const height = Math.min(work.height, Math.max(minH, Math.round(h * scale + extraH)));
+    const x = Math.max(work.x, Math.min(work.x + work.width - width, bounds.x + Math.round((bounds.width - width) / 2)));
+    const y = Math.max(work.y, Math.min(work.y + work.height - height, bounds.y + Math.round((bounds.height - height) / 2)));
+    v.videoAspect = aspect;
+    win.setAspectRatio(aspect, { width: 0, height: chromeHeight });
+    if (bounds.x !== x || bounds.y !== y || bounds.width !== width || bounds.height !== height) {
+      win.setBounds({ x, y, width, height });
+    }
   }
 
   _showUnlock(v) {
@@ -581,7 +741,7 @@ class PhoneViews extends EventEmitter {
   async _blankAfterAppFrame(v, s, panel, live) {
     if (!live() || this.appPanel.off || !await this.appPanel.waitForApp(s, v.app, live) || !live()) return false;
     v.appFrame = { panel, capture: s.scid };
-    this._send(v, 'phoneview:status', { appFrame: s.scid });
+    this._send(v, 'phoneview:status', { ready: true, appFrame: s.scid });
     s.simple(TYPE.RESET_VIDEO);
     return true;
   }
@@ -616,7 +776,8 @@ class PhoneViews extends EventEmitter {
   // The window's switches as they are now (its buttons light up).
   _opts(v) {
     const ph = this.getSettings().phone || {};
-    return { enterSends: ph.enterSends !== false, autoRotate: ph.autoRotate !== false, arrowSwipe: ph.arrowSwipe === true, screenOff: !!v.screenOff || (!v.native && (v.kind === 'app' || v.kind === 'screen') && this.appPanel?.off === true), pinned: !!(v.win && !v.win.isDestroyed() && v.win.isAlwaysOnTop()) };
+    const mirrorPreview = v.ios && this.phone.pairing?.previews?.owner(v.ios.owner) ? v.id : null;
+    return { mirrorPreview, enterSends: ph.enterSends !== false, autoRotate: ph.autoRotate !== false, arrowSwipe: ph.arrowSwipe === true, screenOff: !!v.screenOff || (!v.native && (v.kind === 'app' || v.kind === 'screen') && this.appPanel?.off === true), pinned: !!(v.win && !v.win.isDestroyed() && v.win.isAlwaysOnTop()) };
   }
 
   // Return sends / Arrow keys swipe changed (here, or on the Phone page): every window shows it.
@@ -668,7 +829,41 @@ class PhoneViews extends EventEmitter {
     return done;
   }
 
+  _saveIosPreview(v, m) {
+    const s = v.session;
+    if (!v.ios || v.ending || v.id !== m.capture || !v.started || !s?.on_ || !s.req || s.closed || !s.owns?.()) return;
+    const size = s.size;
+    if (!size) return;
+    const sw = s.screen?.w, sh = s.screen?.h;
+    const display = sw && sh && Math.abs((sw / sh) / (size.width / size.height) - 1) < 0.01
+      ? { width: sw, height: sh } : size;
+    const info = this.phone.infoId === v.ios.deviceId ? this.phone.info : null;
+    if (this.phone.pairing?.previews?.save(v.ios.owner, m.jpeg, display, info)) this.phone.emit('change');
+  }
+
   _input(v, m) {
+    if (quitting && v.ipadOwner) return;
+    if (m.t === 'mirrorPreview') return this._saveIosPreview(v, m);
+    if (m.t === 'retryIpad') return this._retryIos(v);
+    if (m.t === 'toolbarHeight') {
+      if ((v.kind !== 'screen' && v.kind !== 'app') || v.ios || !Number.isInteger(m.height) || m.height < 0 || m.height > 200) return;
+      const delta = m.height - (v.toolbarHeight || 0);
+      v.toolbarHeight = m.height;
+      const win = v.win;
+      if (v.kind === 'screen' && v.size && !win.isDestroyed()) {
+        win.setAspectRatio(v.size.width / v.size.height, { width: 0, height: PHONEVIEW_BAR + m.height });
+        if (delta && win.isNormal()) {
+          const bounds = win.getBounds();
+          const work = screen.getDisplayMatching(bounds).workArea;
+          const [, minHeight] = win.getMinimumSize();
+          const height = Math.min(work.height, Math.max(minHeight, bounds.height + delta));
+          const y = Math.max(work.y, Math.min(bounds.y, work.y + work.height - height));
+          if (height !== bounds.height || y !== bounds.y) win.setBounds({ ...bounds, y, height });
+        }
+      }
+      return;
+    }
+    if (handleIPad(this, v, m)) return;
     // Keep on top (the title bar's pin): the window's own, no phone needed. 'floating': over other
     // apps' windows, under menus and the Dock.
     if (m.t === 'pin') {
@@ -699,8 +894,7 @@ class PhoneViews extends EventEmitter {
         break;
       }
       case 'touch': // a finger (pointer ≥ 0) or the mouse (-1) at video coordinates
-        if (!size) return;
-        if (m.action === ACTION.HOVER_MOVE && (this.getSettings().phone || {}).hover === false) return; // Phone › Hover off (#330)
+        if (!size || (m.action === ACTION.HOVER_MOVE && (this.getSettings().phone || {}).hover === false)) return; // Phone › Hover off (#330)
         s.touch(m.action | 0, Math.max(-3, Math.min(9, m.pointer | 0)), num(m.x), num(m.y), size.width, size.height,
           m.action === ACTION.UP ? 0 : 1, m.actionButton | 0, m.buttons | 0);
         break;

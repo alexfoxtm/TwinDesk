@@ -6,11 +6,15 @@ package com.twindesk.android
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -31,6 +35,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,8 +76,8 @@ private object DropIco {
 }
 
 @Composable
-private fun IconBtn(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) =
-    Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+private fun IconBtn(icon: ImageVector, label: String, tint: Color, enabled: Boolean = true, onClick: () -> Unit) =
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).clickable(enabled = enabled, onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = tint, modifier = Modifier.size(20.dp))
     }
 
@@ -85,15 +91,17 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
     var to by rememberSaveable { mutableStateOf("*") }
     var text by rememberSaveable { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) drop.postFiles(to, uris) }
+    var pickedTo by remember { mutableStateOf("*") }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) drop.postFiles(pickedTo, uris) }
     DisposableEffect(Unit) { drop.ask(); onDispose { } }
-    PageHead(tr("Drop"), tr("One conversation with all your devices: messages, links, pictures and files."), drop.on) { drop.setOn(it) }
+    PageHead(tr("Drop"), tr("Share messages, links, pictures and files with connected devices."), drop.on) { drop.setOn(it) }
     if (!drop.on) { Note(tr("Drop is off. Turn it on to send and receive messages with your other devices.")); return }
     val items = drop.view()
     if (drop.unread() > 0 && MainActivity.shown) LaunchedEffect(items.size) { drop.read() }
     val members = drop.members
-    if (to != "*" && members.none { it.id == to && it.online }) to = "*"
+    val destinationReady = to == "*" || members.any { it.id == to && it.online }
     if (core.host == null) Note(tr("Not connected. What you send waits here and goes when TwinDesk connects to a computer."))
+    if (!destinationReady) Note(tr("Not connected"))
     Note(drop.note)
 
     Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(pal.card).border(1.dp, pal.line, RoundedCornerShape(18.dp))) {
@@ -105,7 +113,7 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
             } else {
                 Text(tr("To"), color = pal.muted, fontSize = 14.sp)
                 Box(Modifier.padding(start = 8.dp).weight(1f)) {
-                    val label = if (to == "*") tr("Everyone") else members.firstOrNull { it.id == to }?.name ?: tr("Everyone")
+                    val label = if (to == "*") tr("Everyone") else members.firstOrNull { it.id == to }?.name ?: tr("one device")
                     Text("$label  ▾", color = pal.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true }.padding(horizontal = 8.dp, vertical = 8.dp))
                     DropdownMenu(picking, { picking = false }) {
@@ -121,16 +129,19 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
         if (!settings) {
             Box(Modifier.fillMaxWidth().background(pal.line).padding(top = 1.dp))
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ico.plus, tr("Attach files"), pal.accent) { pick.launch("*/*") }
+                IconBtn(Ico.plus, tr("Attach files"), pal.accent, enabled = destinationReady) { pickedTo = to; pick.launch("*/*") }
                 BasicTextField(text, { text = it }, textStyle = TextStyle(color = pal.text, fontSize = 15.sp), cursorBrush = SolidColor(pal.accent), maxLines = 5,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp).clip(RoundedCornerShape(18.dp)).background(pal.trackOff.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 9.dp),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(tr("Message"), color = pal.faint, fontSize = 15.sp); inner() } })
-                IconBtn(DropIco.send, tr("Send"), if (text.isBlank()) pal.faint else pal.accent) { if (text.isNotBlank()) { drop.post(to, text); text = "" } }
+                IconBtn(DropIco.send, tr("Send"), if (text.isBlank() || !destinationReady) pal.faint else pal.accent, enabled = text.isNotBlank() && destinationReady) {
+                    if (drop.post(to, text)) text = ""
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier: Modifier) {
     val list = rememberLazyListState()
@@ -138,7 +149,7 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
     var open by remember { mutableStateOf<String?>(null) }
     if (items.isEmpty()) {
         Box(modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(tr("No messages yet. What you send here reaches every device, or the one you pick."), color = pal.muted, fontSize = 14.sp)
+            Text(tr("No messages yet. Choose who can see your message."), color = pal.muted, fontSize = 14.sp)
         }
         return
     }
@@ -171,13 +182,22 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                         }
                     }
                     if (x.text.isNotEmpty()) SelectionContainer { Text(x.text, color = fg, fontSize = 15.sp) }
-                    if (open == x.id) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (out && x.to != "*") Text(
+                        if (x.delivered) tr("Delivered") else tr("Awaiting receipt"),
+                        color = fg.copy(alpha = 0.8f), fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    if (open == x.id) FlowRow(Modifier.padding(top = 4.dp)) {
                         Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.at)), fontSize = 11.sp, color = fg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp))
                         if (x.file != null) {
                             IconBtn(DropIco.open, tr("Open"), fg) { drop.open(x) }
                             IconBtn(DropIco.save, tr("Save to Downloads"), fg) { drop.save(x) }
                         } else IconBtn(DropIco.copy, tr("Copy"), fg) { clip.setText(AnnotatedString(x.text)); drop.note(tr("Copied")) }
                         IconBtn(DropIco.share, tr("Share"), fg) { drop.share(x) }
+                        if (out && x.to != "*" && !x.delivered) TextButton(
+                            onClick = { drop.retry(x.id) }, enabled = drop.canRetry(x),
+                            colors = ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.4f)),
+                        ) { Text(tr("Retry")) }
                         IconBtn(DropIco.del, tr("Delete for me"), fg) { drop.del(x.id, false); open = null }
                         if (out) IconBtn(DropIco.delAll, tr("Delete for everyone"), fg) { drop.del(x.id, true); open = null }
                     }
@@ -190,7 +210,7 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
 
 @Composable
 private fun ColumnScope.DropSettings(core: Core, drop: Drop) {
-    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp)) {
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
         val blocked = drop.blockedList().toMap()
         val seen = HashSet<String>()
         var first = true

@@ -202,6 +202,7 @@ fun TilesCard(core: Core) {
     val byId = (defs + deckDefs).associateBy { it.id }
 
     var layout by remember { mutableStateOf(Tiles.load(core.store)) }
+    var collapsed by remember(core.store) { mutableStateOf(core.store.flag("tiles.collapsed", false)) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var sel by rememberSaveable { mutableStateOf<String?>(null) }
     val set = { l: Tiles.Layout -> layout = l; Tiles.save(core.store, l) }
@@ -209,10 +210,23 @@ fun TilesCard(core: Core) {
     val shown = layout.items.filter { byId[it.id]?.let { d -> editing || d.has() } == true }
 
     MacCard(tr("Shortcuts"), action = {
-        TextButton(onClick = { editing = !editing; sel = null }) {
-            Text(if (editing) tr("Done") else tr("Edit"), color = pal.accent, fontSize = 14.sp, fontWeight = if (editing) FontWeight.SemiBold else null)
+        FlowRow {
+            if (!collapsed) {
+                TextButton(onClick = { editing = !editing; sel = null }) {
+                    Text(if (editing) tr("Done") else tr("Edit"), color = pal.accent, fontSize = 14.sp, fontWeight = if (editing) FontWeight.SemiBold else null)
+                }
+            }
+            TextButton(onClick = {
+                collapsed = !collapsed
+                core.store.setFlag("tiles.collapsed", collapsed)
+                editing = false
+                sel = null
+            }) {
+                Text(if (collapsed) tr("Show") else tr("Hide"), color = pal.accent, fontSize = 14.sp)
+            }
         }
     }) {
+        if (collapsed) return@MacCard
         BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
             val gap = 10.dp
             val cell = ((maxWidth - gap * 3) / 4).coerceAtMost(120.dp) // four across on a phone

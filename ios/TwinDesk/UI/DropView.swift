@@ -39,7 +39,7 @@ struct DropView: View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 12) {
-                    ToggleRow(title: tr("Drop"), detail: tr("One conversation with all your devices: messages, links, pictures and files."),
+                    ToggleRow(title: tr("Drop"), detail: tr("Share messages, links, pictures and files with connected devices."),
                               on: Binding(get: { core.drop.on }, set: { core.drop.setOn($0) }))
                     Text(tr("Drop is off. Turn it on to send and receive messages with your other devices.")).font(.caption).foregroundStyle(.secondary)
                 }
@@ -60,7 +60,7 @@ struct DropView: View {
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 8)
                         }
                         if items.isEmpty {
-                            Text(tr("No messages yet. What you send here reaches every device, or the one you pick."))
+                            Text(tr("No messages yet. Choose who can see your message."))
                                 .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 60).padding(.horizontal, 30)
                         }
                         ForEach(items) { x in DropBubble(item: x).id(x.id) }
@@ -109,7 +109,7 @@ struct DropView: View {
                     Button { picking = true } label: { Label(tr("Attach files"), systemImage: "doc") }
                     PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) { Label(tr("Photos"), systemImage: "photo") }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).frame(width: 36, height: 36)
+                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(tr("Attach files"))
                 TextField(tr("Message"), text: $text, axis: .vertical)
@@ -118,9 +118,9 @@ struct DropView: View {
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(TDColor.card))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(TDColor.line))
                 Button {
-                    core.drop.post(to: to, text: text); text = ""
+                    if core.drop.post(to: to, text: text) { text = "" }
                 } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).frame(width: 36, height: 36)
+                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).frame(width: 44, height: 44)
                         .background(Circle().fill(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray.opacity(0.35) : TDColor.accent))
                         .foregroundStyle(.white)
                 }
@@ -234,7 +234,7 @@ private struct DropSettings: View {
         NavigationStack {
             List {
                 Section {
-                    ToggleRow(title: tr("Drop"), detail: tr("One conversation with all your devices: messages, links, pictures and files."),
+                    ToggleRow(title: tr("Drop"), detail: tr("Share messages, links, pictures and files with connected devices."),
                               on: Binding(get: { core.drop.on }, set: { core.drop.setOn($0) }))
                 }
                 Section {

@@ -24,6 +24,15 @@ const P = require('./protocol.js');
 const DRIVE_TYPES = [P.T.DRIVE_HELLO, P.T.DRIVE_INDEX, P.T.DRIVE_UPDATE, P.T.DRIVE_WANT, P.T.DRIVE_GONE];
 const defaultFolder = () => path.join(os.homedir(), 'TwinDesk Drive');
 
+function memoryFor(memories, id) {
+  if (!id) return {};
+  const memory = memories.get(id) || {};
+  memories.delete(id);
+  memories.set(id, memory);
+  if (memories.size > 64) memories.delete(memories.keys().next().value);
+  return memory;
+}
+
 function create({ settings, save, me, meName, userData, trash, adapter, onChange = () => {} }) {
   return createMesh({ settings, save, me, meName, userData, trash, onChange, mesh: soloMesh(adapter) });
 }
@@ -35,13 +44,20 @@ function create({ settings, save, me, meName, userData, trash, adapter, onChange
 function soloMesh(adapter) {
   let up = !!adapter.session();
   const id = () => (adapter.peerId && adapter.peerId()) || 'peer';
+  let previousId = id();
   const fns = { welcome: [], closed: [], transport: [] };
   let wired = false;
   const wire = () => {
     if (wired) return;
     wired = true;
-    adapter.onUp(() => { up = true; for (const fn of fns.welcome) fn(id()); });
-    adapter.onDown(() => { up = false; for (const fn of fns.closed) fn(id()); });
+    adapter.onUp(() => {
+      const next = id();
+      if (up) for (const fn of fns.closed) fn(previousId);
+      previousId = next;
+      up = true;
+      for (const fn of fns.welcome) fn(next);
+    });
+    adapter.onDown(() => { up = false; for (const fn of fns.closed) fn(previousId); });
     adapter.onMoved(() => { for (const fn of fns.transport) fn(id()); });
   };
   return {
@@ -94,10 +110,10 @@ function createMesh({ settings, save, me, meName, userData, trash, mesh, onChang
 
   const open = (f, id) => {
     const u = units.get(f);
-    if (!u || !u.drive || !canLink(f, id)) return null;
+    if (!running || !u || !u.drive || !canLink(f, id)) return null;
     if (u.links.has(id)) return u.links.get(id);
-    if (!u.memories.has(id)) u.memories.set(id, {});
-    const l = new DriveLink({ drive: u.drive, folder: f, send: (m) => mesh.send(id, m), session: () => mesh.session(id), peerName: () => mesh.peerName(id), onChange, memory: u.memories.get(id) });
+    const l = new DriveLink({ drive: u.drive, folder: f, send: (m) => mesh.send(id, m), session: () => mesh.session(id), peerName: () => mesh.peerName(id), onChange,
+      memory: memoryFor(u.memories, id), canStart: () => running && units.get(f) === u && u.started });
     u.links.set(id, l);
     return l;
   };
@@ -175,15 +191,17 @@ function createMesh({ settings, save, me, meName, userData, trash, mesh, onChang
   };
 
   async function startUnit(f) {
-    if (units.has(f)) return;
-    const u = { drive: null, links: new Map(), memories: new Map(), error: '' };
+    if (!running || (f ? !def(f) : !cfg().on) || units.has(f)) return;
+    const selectedFolder = pathOf(f);
+    const u = { drive: null, links: new Map(), memories: new Map(), started: false, error: '' };
     units.set(f, u);
-    const drive = new Drive({ me, meName, folder: () => pathOf(f), indexFile: path.join(userData, f ? `drive-index-${f}.json` : 'drive-index.json'), trash });
+    const drive = new Drive({ me, meName, folder: () => selectedFolder, indexFile: path.join(userData, f ? `drive-index-${f}.json` : 'drive-index.json'), trash });
     drive.on('change', onChange);
     u.drive = drive;
     try {
-      if (f) require('fs').mkdirSync(pathOf(f), { recursive: true });
       await drive.start();
+      if (units.get(f) !== u || !running) return;
+      u.started = true;
     } catch (e) {
       u.error = e.message;
     }
@@ -195,8 +213,10 @@ function createMesh({ settings, save, me, meName, userData, trash, mesh, onChang
   async function stopUnit(f) {
     const u = units.get(f);
     if (!u) return;
+    u.started = false;
     for (const id of [...u.links.keys()]) close(f, id);
     units.delete(f);
+    u.memories.clear();
     if (u.drive) await u.drive.stop();
     onChange();
   }

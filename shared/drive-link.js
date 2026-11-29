@@ -6,7 +6,7 @@
 //   drive.hello  either {v: 1, have?, again?}: Drive is on here. Each side answers once with its own.
 //                have {e, n}: where this side last had all of the other's index (shared/drive.js
 //                cursor()); again: send it once more (a failed download, the session moved).
-//   drive.index  either {entries, last, upto?}: in parts, after both said hello: what changed since
+//   drive.index  either {entries, last, part?, upto?}: in parts, after both said hello: what changed since
 //                the other's have, or everything when it has none of this epoch (an older TwinDesk
 //                never says have). upto {e, n}, on the last part: where this index is.
 //   drive.update either {entries, r?}: what changed here since. r {e, from, to}, on the last part:
@@ -27,11 +27,8 @@
 // new DriveLink({drive, send, session, peerName, onChange, folder, memory, partGapMs, stableMs})
 //   send(msg); session(): {host, token, address, port?, fp?, transport} or null (an app without fast
 //   files: Drive doesn't run with it); peerName().
-//   folder: one of Multi-device's extra folders (shared/drive-host.js createMesh): its id goes on every
-//   message (f) and request (&f=), so the other side finds the folder's own link. '' (the main folder):
-//   nothing added, as an older TwinDesk speaks.
-//   memory: kept by the caller for that computer (and folder) across its sessions ({have, ups}); a
-//   link per session gets the same one back.
+//   folder: an extra shared folder id, added to every message and HTTPS request; empty for Drive.
+//   memory: kept for that computer and folder across sessions ({have, ups}).
 'use strict';
 
 const fs = require('fs');
@@ -54,7 +51,7 @@ const FLAP_MS = 60000; // this many reconnects within this long …
 const FLAP_COUNT = 3;
 const STABLE_MS = 15000; // … and Drive waits this long of a link that stays up
 
-const cursorOk = (c) => !!c && typeof c.e === 'string' && c.e.length <= 64 && Number.isSafeInteger(c.n) && c.n >= 0;
+const cursorOk = (c) => !!c && typeof c.e === 'string' && c.e.length > 0 && c.e.length <= 64 && Number.isSafeInteger(c.n) && c.n >= 0;
 
 const same = (a, b) => {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -64,8 +61,8 @@ const same = (a, b) => {
 const plainAddr = (a) => String(a || '').replace(/^::ffff:/, '');
 
 class DriveLink {
-  constructor({ drive, send, session, peerName = () => '', onChange = () => {}, folder = '', memory = {}, partGapMs = PART_GAP_MS, stableMs = STABLE_MS }) {
-    Object.assign(this, { drive, session, peerName, onChange, memory, partGapMs, stableMs });
+  constructor({ drive, send, session, peerName = () => '', onChange = () => {}, folder = '', memory = {}, canStart = () => true, partGapMs = PART_GAP_MS, stableMs = STABLE_MS }) {
+    Object.assign(this, { drive, session, peerName, onChange, memory, canStart, partGapMs, stableMs });
     this.q = folder ? '&f=' + encodeURIComponent(folder) : '';
     this.sendFn = folder ? (m) => send({ ...m, f: folder }) : send;
     this.theyHello = false;
@@ -74,6 +71,10 @@ class DriveLink {
     this.holding = false;
     this.holdTimer = null;
     this.sendGen = 0; // an index on its way stops when this moves on
+    this.sessionGen = 0;
+    this.indexTimer = null;
+    this.sendingIndex = false;
+    this.nextIndexPart = null;
     this.candidate = null; // where we'll be in theirs once everything on its way is here
     this.broken = false; // something didn't come: no candidate until their next index
     this.merging = 0;
@@ -89,16 +90,16 @@ class DriveLink {
 
   get ready() {
     const s = this.session();
-    return this.theyHello && !!s && !!s.token && s.transport !== 'ble';
+    return this.saidHello && this.theyHello && !!s && !!s.token && s.transport !== 'ble';
   }
 
   // ---- the session ----
   // A session started, or moved off Bluetooth: say Drive is on here.
   start() {
-    if (this.holding || this.saidHello) return;
+    if (this.holding || this.saidHello || !this.canStart()) return;
     const now = Date.now();
     this.memory.ups = (this.memory.ups || []).filter((t) => now - t < FLAP_MS);
-    this.memory.ups.push(now);
+    this.memory.ups = [...this.memory.ups, now].slice(-FLAP_COUNT);
     if (this.memory.ups.length >= FLAP_COUNT) {
       this.holding = true;
       console.log(`[drive] ${this.peerName()}: came back ${this.memory.ups.length} times within a minute, syncing once it stays up ${Math.round(this.stableMs / 1000)} s`);
@@ -111,7 +112,7 @@ class DriveLink {
 
   _hello() {
     this.saidHello = true;
-    this._sayHello();
+    this._sayHello(true);
     if (this.theyHello) this._sendIndex(this.theirHave);
   }
 
@@ -124,7 +125,9 @@ class DriveLink {
 
   // The session moved (off Bluetooth onto Wi-Fi or a cable): what waited goes now.
   kick() {
-    if (!this.ready || this.holding) return;
+    if (this.holding || !this.saidHello) return;
+    this._clearWork();
+    if (!this.ready) return;
     this._sayHello(true);
     this._sendIndex(this.theirHave);
   }
@@ -136,12 +139,23 @@ class DriveLink {
     this.theirHave = null;
     this.holding = false;
     clearTimeout(this.holdTimer);
+    this._clearWork();
+  }
+
+  _clearWork() {
+    this.sessionGen++;
     this.sendGen++;
+    clearTimeout(this.indexTimer);
+    this.sendingIndex = false;
+    this.nextIndexPart = null;
     this.candidate = null; // what didn't come comes again: the next hello asks from memory.have
     this.broken = false;
+    this.merging = 0;
     for (const p of this.queue) this.drive.release(p);
     this.queue = [];
     for (const [id, w] of this.wants) this._wantDone(id, w, false);
+    this.active = 0;
+    this.moving = 0;
     clearTimeout(this.retryTimer);
     if (this.agent) this.agent.destroy();
     this.agent = null;
@@ -162,10 +176,16 @@ class DriveLink {
       if (this.holding) return true; // we say hello (and send ours) once the link stayed up
       if (!this.saidHello) this.start();
       else if (first || m.again) this._sendIndex(this.theirHave); // again: it missed something
-    } else if (!this.theyHello) {
       return true;
-    } else if (m.t === T.DRIVE_INDEX || m.t === T.DRIVE_UPDATE) {
-      if (m.t === T.DRIVE_INDEX) this.broken = false; // an index: it covers what didn't come before
+    }
+    // The peer may already have said hello while this side's Drive folder was switching.
+    if (!this.theyHello && this.saidHello && m.t === T.DRIVE_INDEX) {
+      this.theyHello = true;
+      this._sendIndex(this.theirHave);
+    }
+    if (!this.ready) return true;
+    if (m.t === T.DRIVE_INDEX || m.t === T.DRIVE_UPDATE) {
+      if (m.t === T.DRIVE_INDEX && !this._beginIndexPart(m)) return true;
       this._merge(Array.isArray(m.entries) ? m.entries.slice(0, PART) : [], this._mark(m));
     } else if (m.t === T.DRIVE_WANT) {
       this._put(m);
@@ -177,7 +197,23 @@ class DriveLink {
   }
 
   _send(m) {
-    if (this.ready && this.saidHello) this.sendFn(m);
+    return this.ready && this.sendFn(m) !== false;
+  }
+
+  _beginIndexPart(m) {
+    const numbered = Number.isSafeInteger(m.part);
+    if (numbered ? m.part === 0 : this.nextIndexPart === null) {
+      this.nextIndexPart = 0;
+      this.broken = false;
+      this.candidate = null;
+    }
+    if (numbered && m.part !== this.nextIndexPart) {
+      this._missed();
+      this._retryLater();
+      return false;
+    }
+    this.nextIndexPart = m.last ? null : this.nextIndexPart + 1;
+    return true;
   }
 
   // Ours, for them: what changed since their have, or everything when it isn't of this epoch. The
@@ -188,25 +224,35 @@ class DriveLink {
     const since = have && have.e === upto.e && have.n <= upto.n ? have.n : null;
     const all = since === null ? this.drive.entries() : this.drive.entriesSince(since);
     const gen = ++this.sendGen;
+    clearTimeout(this.indexTimer);
+    this.sendingIndex = true;
     const part = (i) => {
-      if (gen !== this.sendGen || !this.ready) return;
+      if (gen !== this.sendGen) return;
       const last = i + PART >= all.length;
-      const m = { t: T.DRIVE_INDEX, entries: all.slice(i, i + PART), last };
+      const m = { t: T.DRIVE_INDEX, entries: all.slice(i, i + PART), last, part: i / PART };
       if (last) m.upto = upto;
-      this.sendFn(m);
-      if (!last) {
-        const t = setTimeout(() => part(i + PART), this.partGapMs);
-        if (t.unref) t.unref();
+      if (!this._send(m)) { this.sendingIndex = false; return; }
+      if (gen !== this.sendGen) return;
+      if (last) {
+        this.sendingIndex = false;
+        const latest = this.drive.cursor();
+        if (latest.e === upto.e && latest.n > upto.n) {
+          this._update(this.drive.entriesSince(upto.n), { e: upto.e, from: upto.n, to: latest.n });
+        }
+      } else {
+        this.indexTimer = setTimeout(() => part(i + PART), this.partGapMs);
+        this.indexTimer.unref?.();
       }
     };
     part(0);
   }
 
   _update(entries, range) {
-    for (let i = 0; i < entries.length; i += PART) {
+    if (this.sendingIndex) return; // the last index part catches up with all intervening changes
+    for (let i = 0; i < entries.length || i === 0 && range; i += PART) {
       const m = { t: T.DRIVE_UPDATE, entries: entries.slice(i, i + PART) };
       if (range && i + PART >= entries.length) m.r = range;
-      this._send(m);
+      if (!this._send(m)) return;
     }
   }
 
@@ -221,21 +267,23 @@ class DriveLink {
   }
 
   async _merge(entries, mark) {
+    const gen = this.sessionGen;
+    const current = () => gen === this.sessionGen && this.ready;
     this.merging++;
     if (mark && !this.broken) this.candidate = mark;
     let pulls = [];
     try {
-      pulls = await this.drive.merge(entries, this.peerName());
+      pulls = await this.drive.merge(entries, this.peerName(), current);
     } catch {
       pulls = Object.defineProperty([], 'deferred', { value: true });
     }
-    this.merging--;
-    if (pulls.deferred) this._missed();
-    if (!this.ready) {
+    if (!current()) {
       for (const p of pulls) this.drive.release(p);
-      if (pulls.length) this._missed();
+      if (gen === this.sessionGen) this.merging--;
       return;
     }
+    this.merging--;
+    if (pulls.deferred) { this._missed(); this._retryLater(); }
     this.queue.push(...pulls);
     this._next();
     this._settle();
@@ -250,7 +298,7 @@ class DriveLink {
 
   // Everything on its way is here: where we are in their index now.
   _settle() {
-    if (!this.candidate || this.broken || this.merging || this.queue.length || this.active) return;
+    if (!this.candidate || this.broken || this.nextIndexPart !== null || this.merging || this.queue.length || this.active) return;
     this.memory.have = this.candidate;
     this.candidate = null;
   }
@@ -263,7 +311,9 @@ class DriveLink {
       this.moving++;
       this.onChange();
       const s = this.session();
+      const gen = this.sessionGen;
       const done = (ok) => {
+        if (gen !== this.sessionGen) return;
         this.active--;
         this.moving--;
         if (!ok) { this._missed(); this._retryLater(); }
@@ -271,7 +321,7 @@ class DriveLink {
         this._next();
         this._settle();
       };
-      (s.host ? this._want(p) : this._get(p, s)).then(done, () => done(false));
+      (s.host ? this._want(p) : this._get(p, s, () => gen === this.sessionGen && this.ready)).then(done, () => done(false));
     }
   }
 
@@ -283,17 +333,31 @@ class DriveLink {
   }
 
   // As guest: GET it from the host.
-  _get(pull, s) {
+  _get(pull, s, current) {
     return new Promise((resolve) => {
       const tmp = this.drive.tempPath();
       const out = fs.createWriteStream(tmp);
-      const fail = () => { out.destroy(); fs.rm(tmp, { force: true }, () => {}); this.drive.release(pull); resolve(false); };
+      let finished = false;
+      const fail = () => {
+        if (finished) return;
+        finished = true;
+        out.destroy();
+        fs.rm(tmp, { force: true }, () => {});
+        this.drive.release(pull);
+        resolve(false);
+      };
       const q = `p=${encodeURIComponent(pull.p)}&h=${pull.h}${this.q}`;
-      const req = this._request(s, 'GET', PATH + 'f?' + q);
+      let req;
+      try { req = this._request(s, 'GET', PATH + 'f?' + q); } catch { return fail(); }
       req.on('response', (res) => {
         if (res.statusCode !== 200) { res.resume(); return fail(); }
         res.setTimeout(IDLE_MS, () => res.destroy());
-        pipeline(res, out, (err) => (err ? fail() : this.drive.adopt(pull, tmp).then(resolve, () => resolve(false))));
+        pipeline(res, out, (err) => {
+          if (err || !current()) return fail();
+          if (finished) return;
+          finished = true;
+          this.drive.adopt(pull, tmp, current).then(resolve, () => resolve(false));
+        });
       });
       req.on('error', fail);
       req.setTimeout(IDLE_MS, () => req.destroy());
@@ -305,8 +369,9 @@ class DriveLink {
     return new Promise((resolve) => {
       const id = crypto.randomBytes(8).toString('hex');
       const timer = setTimeout(() => this._wantDone(id, this.wants.get(id), false), WANT_MS);
-      this.wants.set(id, { pull, resolve, timer, started: false });
-      this.sendFn({ t: T.DRIVE_WANT, id, p: pull.p, h: pull.h });
+      const w = { pull, resolve, timer, started: false };
+      this.wants.set(id, w);
+      if (!this._send({ t: T.DRIVE_WANT, id, p: pull.p, h: pull.h })) this._wantDone(id, w, false);
     });
   }
 
@@ -314,7 +379,7 @@ class DriveLink {
     if (!w || this.wants.get(id) !== w) return;
     this.wants.delete(id);
     clearTimeout(w.timer);
-    if (!ok) this.drive.release(w.pull);
+    if (!ok && !w.adopting) this.drive.release(w.pull);
     w.resolve(ok);
   }
 
@@ -322,7 +387,9 @@ class DriveLink {
   async _put(m) {
     const id = String(m.id || '').slice(0, 32);
     const s = this.session();
+    const gen = this.sessionGen;
     const src = s && !s.host ? await this.drive.open(m.p, String(m.h || '')) : null;
+    if (gen !== this.sessionGen || !this.ready) return;
     if (!src) return this.sendFn({ t: T.DRIVE_GONE, id });
     const q = `id=${id}${this.q}`;
     const req = this._request(s, 'PUT', PATH + 'u?' + q, { 'content-length': src.size });
@@ -358,13 +425,15 @@ class DriveLink {
     if (!req.url.startsWith(PATH)) return false;
     const s = this.session();
     const deny = (code) => { res.writeHead(code); res.end(); return true; };
-    if (!s || !s.host || !s.token || !this.theyHello || !same(req.headers[HEADER], s.token)) return deny(403);
+    if (!s || !s.host || !this.ready || !same(req.headers[HEADER], s.token)) return deny(403);
     if (s.address && plainAddr(req.socket.remoteAddress) !== plainAddr(s.address)) return deny(403);
     let u;
     try { u = new URL(req.url, 'https://x'); } catch { return deny(400); }
     const route = u.pathname.slice(PATH.length);
     if (req.method === 'GET' && route === 'f') {
+      const gen = this.sessionGen;
       this.drive.open(u.searchParams.get('p') || '', u.searchParams.get('h') || '').then((src) => {
+        if (gen !== this.sessionGen || !this.ready) return deny(403);
         if (!src) return deny(404);
         res.writeHead(200, { 'content-length': src.size, 'content-type': 'application/octet-stream' });
         pipeline(fs.createReadStream(src.abs), res, () => {});
@@ -381,12 +450,13 @@ class DriveLink {
       const out = fs.createWriteStream(tmp);
       req.setTimeout(IDLE_MS, () => req.destroy());
       pipeline(req, out, (err) => {
-        if (err) {
+        if (err || this.wants.get(id) !== w) {
           fs.rm(tmp, { force: true }, () => {});
           this._wantDone(id, w, false);
           return deny(500);
         }
-        this.drive.adopt(w.pull, tmp).then((ok) => {
+        w.adopting = true;
+        this.drive.adopt(w.pull, tmp, () => this.wants.get(id) === w && this.ready).then((ok) => {
           this._wantDone(id, w, ok);
           deny(ok ? 200 : 409);
         }, () => { this._wantDone(id, w, false); deny(500); });

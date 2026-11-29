@@ -45,6 +45,11 @@ final class ShareIn: Feature {
         var file: (handle: FileHandle, url: URL, left: Int64)?
         var files: [URL] = []
         var texts: [String] = []
+        var route: Link.FileRoute?
+        var targets = Set<String>()
+        var selected = false
+        var target = ""
+        var hello = false
     }
 
     private func serve(_ c: NWConnection) {
@@ -96,12 +101,32 @@ final class ShareIn: Feature {
                 guard let o = (try? JSONSerialization.jsonObject(with: line)) as? JSON else { return false }
                 switch o.str("t", max: 16) {
                 case "hello":
-                    let st = DispatchQueue.main.sync { (self.core.connected, self.core.link.host?.name ?? Store.shared.hosts().first?.name ?? "") }
-                    reply(["ok": true, "connected": st.0, "to": st.1])
+                    guard !s.hello else { return false }
+                    s.hello = true
+                    let st = DispatchQueue.main.sync { () -> (Bool, String, Link.FileRoute?, [Files.ShareTarget]) in
+                        (self.core.connected, self.core.link.host?.name ?? Store.shared.hosts().first?.name ?? "",
+                         self.core.link.fileRoute(), self.core.files.shareTargets)
+                    }
+                    s.route = st.2
+                    s.targets = Set(st.3.map(\.id))
+                    reply(["ok": true, "connected": st.0, "to": st.1,
+                           "targets": st.3.map { ["id": $0.id, "name": $0.name] }])
+                case "select":
+                    let target = o.str("to", max: 65)
+                    let allowed = DispatchQueue.main.sync {
+                        s.route.map { self.core.link.fileRouteCurrent($0) } == true &&
+                        (target.isEmpty || (s.targets.contains(target) && self.core.files.shareTargets.contains { $0.id == target }))
+                    }
+                    guard s.hello, allowed, s.files.isEmpty, s.file == nil, s.texts.isEmpty, !s.selected else { return false }
+                    s.selected = true
+                    s.target = target
+                    reply(["selected": true])
                 case "text":
+                    guard s.hello else { return false }
                     let t = o.str("text", max: Proto.clipMaxBytes)
                     if !t.isEmpty { s.texts.append(t) }
                 case "file":
+                    guard s.hello else { return false }
                     let size = o.int64("size", -1)
                     var name = (o.str("name", max: 200) as NSString).lastPathComponent
                     if name.isEmpty || name == "." || name == ".." { name = "Shared" }
@@ -113,17 +138,28 @@ final class ShareIn: Feature {
                     guard FileManager.default.createFile(atPath: url.path, contents: nil), let h = try? FileHandle(forWritingTo: url) else { return false }
                     if size == 0 { try? h.close(); s.files.append(url) } else { s.file = (h, url, size) }
                 case "end":
+                    guard s.hello else { return false }
                     let files = s.files, texts = s.texts
                     s.files = []
                     s.texts = []
-                    let sent = DispatchQueue.main.sync { () -> Bool in
+                    let result = DispatchQueue.main.sync { () -> (sent: Bool, rejected: Bool) in
                         let on = self.core.connected
+                        if s.selected {
+                            guard let route = s.route, self.core.link.fileRouteCurrent(route),
+                                  s.target.isEmpty || texts.isEmpty else { return (false, true) }
+                            if !files.isEmpty, !self.core.files.send(files, to: s.target, route: route) { return (false, true) }
+                            for text in texts { self.core.clip.sendText(text) }
+                            return (true, false)
+                        }
                         if !files.isEmpty { self.core.files.queue(files) }
                         for t in texts { if on { self.core.clip.sendText(t) } else { self.pendingText.append(t) } }
                         if !files.isEmpty || !texts.isEmpty { self.core.changed() }
-                        return on
+                        return (on, false)
                     }
-                    reply(["done": true, "sent": sent])
+                    if result.rejected {
+                        for file in files { try? FileManager.default.removeItem(at: file) }
+                    }
+                    reply(["done": true, "sent": result.sent, "rejected": result.rejected])
                 default: return false
                 }
             }

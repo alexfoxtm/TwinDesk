@@ -6,11 +6,13 @@
 'use strict';
 
 const { EventEmitter } = require('events');
+const { PhonePreviews } = require('../phone-preview.js');
 const P = require('../../shared/protocol.js');
 const { PairFails } = require('../../shared/pairfail.js');
 const store = require('./store');
 
 const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
+const RETURNS = 'phone-return-mesh.json';
 
 class Pairing extends EventEmitter {
   // identity: {macId, macName, fp}. storage: {read, write} (default: store.js). No client is refused
@@ -21,10 +23,18 @@ class Pairing extends EventEmitter {
     this.server = server;
     this.id = identity;
     this.paired = this.store.read('paired.json', []);
+    const saved = this.store.read(RETURNS, []);
+    this.returnPairs = new Set(this.paired.filter((e) =>
+      e.os === P.OS.ANDROID && Array.isArray(saved) && saved.includes(e.tokenHash)).map((e) => e.tokenHash));
+    this.previews = new PhonePreviews(this);
     this.pending = null; // {ctx, id, name, commit, nm, nw, code, confirmed, allowed, timer}
     this.fails = new PairFails(); // failed pairings per address: a lockout after too many (#136)
     server.on('preauth', (ctx, msg) => this._onMessage(ctx, msg));
     server.on('closed', (ctx) => this._onClosed(ctx));
+    server.on('client', (ctx) => {
+      if (ctx.os === P.OS.ANDROID) this._setReturn(ctx.deviceId, true);
+    });
+    server.on('noreclaim', (id) => this._setReturn(id, false));
   }
 
   list() {
@@ -45,6 +55,7 @@ class Pairing extends EventEmitter {
   }
 
   forget(id) {
+    this._setReturn(id, false);
     // A pairing from it still going would add it straight back when it finishes: it ends here.
     const p = this.pending;
     if (p && p.id === id) { this._clear(); this.server.fail(p.ctx, P.E.PAIR_REFUSED, 'The pairing was forgotten'); }
@@ -64,6 +75,7 @@ class Pairing extends EventEmitter {
     // The token it has may still be one of the last ones: a grant can be lost on its way (the introducer
     // gone, or the device already linked), and with only the new one valid it was 'not paired' at its
     // next connect and forgot this computer for good. The last two stay valid with the new one.
+    this._setReturn(id, false);
     const prev = this.paired.find((x) => x.id === id);
     const oldHashes = prev ? [prev.tokenHash].concat(prev.oldHashes || []).filter((h) => typeof h === 'string').slice(0, 2) : [];
     const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
@@ -90,6 +102,23 @@ class Pairing extends EventEmitter {
     this.store.write('paired.json', this.paired);
   }
 
+  _setReturn(id, allow) {
+    const e = this.paired.find((entry) => entry.id === id && entry.os === P.OS.ANDROID);
+    if (!e || this.returnPairs.has(e.tokenHash) === allow) return;
+    if (allow) this.returnPairs.add(e.tokenHash);
+    else this.returnPairs.delete(e.tokenHash);
+    try {
+      this.store.write(RETURNS, [...this.returnPairs]);
+    } catch (error) {
+      this.returnPairs.clear();
+      try { require('fs').unlinkSync(this.store.filePath(RETURNS)); }
+      catch (removeError) {
+        if (removeError.code !== 'ENOENT') console.error('[pairing] automatic return revocation failed:', removeError.code);
+      }
+      console.error('[pairing] automatic return disabled:', error.code || 'write');
+    }
+  }
+
   _onMessage(ctx, msg) {
     if (msg.t === P.T.HELLO) return this._hello(ctx, msg);
 
@@ -107,6 +136,10 @@ class Pairing extends EventEmitter {
         this.fails.fail(ctx.address);
         return this.server.fail(ctx, P.E.BAD_MESSAGE, 'pair.start needs id and commit');
       }
+      const embedded = !!ctx.embeddedPeer;
+      if (embedded && (!P.isPhoneOs(msg.os) || !this.embeddedTailnet?.knows(msg.wired))) {
+        return this.server.fail(ctx, P.E.PAIR_REFUSED, 'Open a fresh embedded Tailscale pairing QR on this Mac');
+      }
       const nm = P.randomHex(16);
       this.pending = {
         ctx,
@@ -121,8 +154,9 @@ class Pairing extends EventEmitter {
         allowed: false,
         // A phone on the USB cable, with the nonce wired.js sent it through adb (wired.knows):
         // no code to compare, only Allow here.
-        wired: !!(this.isWired && this.isWired(msg.wired)),
-        qr: !!(this.isQr && this.isQr(msg.wired)), // the same, by Connection's QR code: on the network
+        wired: !embedded && !!(this.isWired && this.isWired(msg.wired)),
+        embeddedNonce: embedded ? msg.wired : null,
+        qr: embedded || !!(this.isQr && this.isQr(msg.wired)), // the same, by Connection's QR code: on the network
         timer: setTimeout(() => this._abort(P.E.PAIR_TIMEOUT, 'Pairing timed out'), P.PAIR_TIMEOUT_MS),
       };
       this.server.send(ctx, { t: P.T.PAIR_NONCE, nonce: nm, os: P.OS.MAC });
@@ -162,15 +196,23 @@ class Pairing extends EventEmitter {
   _maybeFinish() {
     const p = this.pending;
     if (!p || !p.confirmed || !p.allowed) return;
+    if (p.embeddedNonce && !this.embeddedTailnet?.knows(p.embeddedNonce)) {
+      return this._abort(P.E.PAIR_REFUSED, 'The embedded Tailscale pairing QR expired');
+    }
     const token = P.randomHex(32);
     const now = Date.now();
+    this._setReturn(p.id, false);
     this.paired = this.paired.filter((x) => x.id !== p.id);
-    this.paired.push({ id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now });
+    this.paired.push({
+      id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
+      ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
+    });
     this._save();
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, mesh: 1 });
     console.log(`[pairing] paired with ${p.name} (${p.id})`);
-    if (p.qr && this.consumeQr) this.consumeQr(); // a QR pairing that went through: the link is single-use
+    if (p.embeddedNonce) this.embeddedTailnet.consume(p.embeddedNonce);
+    else if (p.qr && this.consumeQr) this.consumeQr(); // a QR pairing that went through: the link is single-use
     this._clear();
   }
 
@@ -179,22 +221,46 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
     }
     const e = this.paired.find((x) => x.id === msg.id);
-    if (!e || !(P.tokenMatches(msg.token, e.tokenHash) || (e.oldHashes || []).some((h) => P.tokenMatches(msg.token, h)))) {
+    const tokenOk = !!(e && (P.tokenMatches(msg.token, e.tokenHash) || (e.oldHashes || []).some((h) => P.tokenMatches(msg.token, h))));
+    const newTailBinding = !!(e && ctx.embeddedPeer && e.tailNode == null && e.os === P.OS.ANDROID && msg.os === P.OS.ANDROID);
+    const tailOk = !ctx.embeddedPeer || !!(e && (ctx.embeddedPeer === e.tailNode || newTailBinding));
+    if (!tokenOk || !tailOk) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
+    }
+    let gate;
+    if (msg.rc === 1) {
+      if (e.os !== P.OS.ANDROID || msg.os !== P.OS.ANDROID) {
+        return this.server.fail(ctx, P.E.BAD_MESSAGE, 'Reclaim is only for a paired phone');
+      }
+      gate = () => this.paired.includes(e) && this.returnPairs.has(e.tokenHash);
+      if (!gate()) return this.server.fail(ctx, P.E.RELEASED, 'The Mac disconnected');
+      ctx.automaticReturn = true;
+      ctx.returnBase = this.server.clients.get(e.id);
     }
     if (typeof msg.name === 'string' && msg.name && msg.name !== e.name) e.name = msg.name.slice(0, 64);
     if (Object.values(P.OS).includes(msg.os)) e.os = msg.os;
     e.lastSeen = Date.now();
     this._save();
-    ctx.ilWanted = msg.il && typeof msg.il === 'object' ? msg.il : null; // the input lane (shared/inputlane.js)
-    ctx.fx2Wanted = msg.fx2 === 1; // … and the files engine (shared/meshfx2.js)
-    ctx.fxWanted = msg.fx === 1; // fast files (shared/fastfile.js): the bytes over HTTPS, a token of this session
+    ctx.ilWanted = !ctx.embeddedPeer && msg.il && typeof msg.il === 'object' ? msg.il : null; // the input lane (shared/inputlane.js)
+    ctx.fx2Wanted = !ctx.embeddedPeer && msg.fx2 === 1; // … and the files engine (shared/meshfx2.js)
+    if (!ctx.embeddedPeer && msg.netem === 1) ctx.netemRequested = true;
+    ctx.embeddedMediaWanted = !!ctx.embeddedPeer && e.os === P.OS.ANDROID && msg.em === 1;
+    if (e.os === P.OS.ANDROID && msg.pa === 1) ctx.appsPair = P.sha256Hex(`phone apps:${e.id}:${e.tokenHash}`);
+    ctx.fxWanted = !ctx.embeddedPeer && msg.fx === 1; // fast files (shared/fastfile.js): the bytes over HTTPS, a token of this session
     ctx.mesh = !!msg.mesh; // the device speaks the mesh (docs/mesh.md): it gets the roster
-    this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN }, {
+    this.previews.authorize(ctx, e);
+    this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN, cable: msg.cable }, {
       t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, mesh: 1,
+      ...(ctx.appsPair ? { pa: 1 } : {}),
+      ...(e.os === P.OS.ANDROID ? { rc: 1 } : {}),
       tail: require('../../shared/tailnet.js').mine(), // its Tailscale addresses, for reconnecting away from this network (#161)
       lan: require('../../shared/lanaddrs.js').mine(), lanPort: this.server.port, // its LAN addresses: a phone on Bluetooth moves to the Wi-Fi without discovery (#287)
-    });
+    }, gate);
+    // Embedded HELLO authenticates synchronously. Learn its witnessed node only after admission.
+    if (newTailBinding && ctx.authed && this.paired.includes(e)) {
+      e.tailNode = ctx.embeddedPeer;
+      this._save();
+    }
     this.emit('change');
   }
 

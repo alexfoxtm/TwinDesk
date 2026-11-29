@@ -12,6 +12,7 @@
   I.translate();
   const q = new URLSearchParams(location.search);
   const kind = q.get('kind') || 'screen';
+  const iosScreen = kind === 'screen' && q.get('screenOS') === 'ios';
   // A camera's window opens hidden: its picture goes to the Camera tab, and to the virtual camera
   // while that's on (shared/vcam-feed.js); Camera › Rotate turns it here too.
   const vcam = kind === 'camera' && window.CamOut ? window.CamOut() : null;
@@ -27,6 +28,8 @@
   const canvas = document.getElementById('screen');
   const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   const status = document.getElementById('status');
+  const retry = document.getElementById('retry-ipad');
+  retry?.querySelector('button').addEventListener('click', () => api.send({ t: 'retryIpad' }));
   const localStatuses = new Set(['The phone can’t share its screen', 'The phone’s screen helper didn’t start', 'the screen helper stopped', 'the connection closed', 'closed', 'stopped']);
   let closedStatus = null;
   const ACTION = { DOWN: 0, UP: 1, MOVE: 2, HOVER_MOVE: 7, HOVER_EXIT: 10 };
@@ -45,12 +48,40 @@
     askedKey = now;
     api.send({ t: 'resetVideo' });
   }
+  let keyRetry = null;
+  function stopKeyRetry() {
+    if (keyRetry) clearTimeout(keyRetry);
+    keyRetry = null;
+  }
+  // After a restore the phone may be still, so nothing else asks. Once a second until a
+  // keyframe is decoded, or the window is minimized or closed. needKey keeps the one-second throttle.
+  function armKeyRetry() {
+    stopKeyRetry();
+    const tick = () => {
+      keyRetry = null;
+      if (!waitingKey || minimized) return;
+      needKey();
+      if (waitingKey && !minimized) keyRetry = setTimeout(tick, 1000);
+    };
+    keyRetry = setTimeout(tick, 1000);
+  }
 
   const setStatus = (key, vars) => {
     closedStatus = null;
     I.text(status, key, vars);
     status.hidden = !key;
   };
+
+  // The first picture is a black canvas and this line. A restore that still needs a keyframe
+  // does the same, so the frame from before the gap is not left up. Clicks still go to the phone
+  // once its size is known, as they do while the first picture is on its way.
+  function showWaitingPicture() {
+    if (canvas.width > 0 && canvas.height > 0) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    setStatus('Waiting for the picture…');
+  }
 
   function renderClosedStatus(s) {
     const key = s.closedKey || (localStatuses.has(s.closed) ? s.closed : '');
@@ -108,8 +139,51 @@
 
   let rail = null;
   let minimized = false;
+  // True once this minimize gap dropped decoder state. Restore waits for a keyframe only then.
+  // A camera, and a recording, never set it: their pictures kept coming.
+  let skipped = false;
+  // The capture closed or failed: its message stays, and nothing asks for a keyframe until a new one starts.
+  let ended = false;
+  let previewCapture = null;
+  let previewCanvas = null;
+  let previewAt = -Infinity;
+
+  function publishPreview(frame) {
+    if (previewCapture == null || ended) return;
+    const now = performance.now();
+    if (now - previewAt < 4000) return;
+    previewAt = now;
+    const scale = Math.min(1, 200 / Math.max(frame.displayWidth, frame.displayHeight));
+    const width = Math.max(1, Math.round(frame.displayWidth * scale));
+    const height = Math.max(1, Math.round(frame.displayHeight * scale));
+    previewCanvas ||= document.createElement('canvas');
+    if (previewCanvas.width !== width) previewCanvas.width = width;
+    if (previewCanvas.height !== height) previewCanvas.height = height;
+    const image = previewCanvas.getContext('2d', { alpha: false });
+    image.drawImage(frame, 0, 0, width, height);
+    api.send({ t: 'mirrorPreview', capture: previewCapture, jpeg: previewCanvas.toDataURL('image/jpeg', 0.64) });
+  }
+  // Decoder errors in a row with no picture in between. Past a few, asking again cannot help.
+  let decodeErrors = 0;
   let heldFrame = null;
   let videoEpoch = 0;
+  let codecName = null;
+  // Outputs older than this are from before a minimize gap. Null: paint. Infinity: drop until the
+  // next keyframe we submit (its timestamp replaces this).
+  let acceptPts = null;
+
+  // A camera stays live while minimized: vcam.push, on this same path, is the virtual camera
+  // and the Camera tab (shared/vcam-feed.js). A recording is the canvas. Everything else skips.
+  function skipMinimized() {
+    return minimized && kind !== 'camera' && !rail?.recording();
+  }
+
+  // Keep the phone screen off (phoneview.js appFrame) even though this window is not painting.
+  function flushAppFrame() {
+    if (ended || kind !== 'app' || typeof appFrame !== 'string' || !skipMinimized()) return;
+    api.send({ t: 'appFrame', capture: appFrame });
+    appFrame = null;
+  }
 
   function releaseHeldFrame() {
     if (heldFrame) heldFrame.close();
@@ -137,8 +211,19 @@
     try { paintFrame(heldFrame); } finally { releaseHeldFrame(); }
   }
 
-  window.addEventListener('beforeunload', () => { videoEpoch++; releaseHeldFrame(); });
+  window.addEventListener('beforeunload', () => { videoEpoch++; releaseHeldFrame(); stopKeyRetry(); });
+  function configureDecoder(codec) {
+    decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: hwDecode ? 'prefer-hardware' : 'prefer-software' });
+  }
+
+  // Drop compressed frames already queued. They would decode into the gap and smear on restore.
+  function discardPending() {
+    if (!decoder || decoder.state === 'closed' || typeof decoder.reset !== 'function' || !codecName) return;
+    try { decoder.reset(); configureDecoder(codecName); } catch {}
+  }
+
   function makeDecoder(codec) {
+    codecName = codec;
     if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch {}
     releaseHeldFrame();
     const epoch = ++videoEpoch;
@@ -150,8 +235,10 @@
           heldFrame = frame;
         } else {
           releaseHeldFrame();
+          decodeErrors = 0;
           try {
             paintFrame(frame);
+            publishPreview(frame);
             if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
           } finally { frame.close(); }
         }
@@ -167,31 +254,38 @@
         console.warn('decoder', e.message);
         // The GPU's decoder refused this stream (some drivers, a high H.264 level): the window waited
         // for the picture for good (#233), as a closed decoder takes nothing more. Software from then on.
+        // The asked keyframe may be the one that failed, inside needKey's throttle: keep asking.
+        decodeErrors++;
+        const ask = () => { if (!skipMinimized()) { needKey(); if (!ended && decodeErrors <= 5) armKeyRetry(); else stopKeyRetry(); } };
         if (hwDecode) {
           hwDecode = false;
           console.warn('decoder: trying software decoding');
           setTimeout(() => {
             if (epoch !== videoEpoch) return;
-            makeDecoder(codec); waitingKey = true; needKey();
+            makeDecoder(codec); waitingKey = true; ask();
           }, 0);
           return;
         }
-        needKey();
+        ask();
       },
     });
-    decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: hwDecode ? 'prefer-hardware' : 'prefer-software' });
+    configureDecoder(codec);
   }
   let hwDecode = true;
 
   api.on('video', (p) => {
     const data = p.data instanceof Uint8Array ? p.data : new Uint8Array(p.data);
+    ended = false; // video is arriving: the capture is live, whatever the last status said
     if (p.config) {
       config = data;
+      decodeErrors = 0;
       makeDecoder(codecOf(data));
       waitingKey = true;
       return;
     }
     if (!decoder || decoder.state !== 'configured') return;
+    // A minimized app keeps decoding so the latest frame can be held and painted on restore.
+    // A screen and a camera keep painting. Recording paints too.
     if (waitingKey && !p.key) return needKey();
     // Behind (a slow decoder): drop up to a fresh keyframe rather than one frame, which smears.
     if (decoder.decodeQueueSize > 4 && !p.key) return needKey();
@@ -202,6 +296,9 @@
       chunk.set(data, config.length);
     }
     waitingKey = false;
+    if (p.key) skipped = false;
+    stopKeyRetry();
+    if (p.key && acceptPts != null) acceptPts = p.pts;
     decoder.decode(new EncodedVideoChunk({ type: p.key ? 'key' : 'delta', timestamp: p.pts, data: chunk }));
   });
 
@@ -211,16 +308,21 @@
   });
 
   api.on('status', (s) => {
-    if (kind === 'app' && typeof s.appFrame === 'string') appFrame = s.appFrame;
+    if (retry && 'retryIpad' in s) retry.hidden = !s.retryIpad;
     if (s.via) {
       const el = document.getElementById('via');
-      I.literal(el, s.via === 'usb' ? 'USB' : 'Wi-Fi');
+      const tunneled = s.via === 'embedded';
+      I.literal(el, tunneled ? 'TwinDesk Network' : s.via === 'usb' ? 'USB' : 'Wi-Fi');
       el.className = s.via;
-      el.setAttribute('data-i18n-title', s.via === 'usb' ? 'Through the USB cable' : 'Through wireless debugging');
+      el.setAttribute('data-i18n-title', tunneled ? 'TwinDesk Network' : s.via === 'usb' ? 'Through the USB cable' : 'Through wireless debugging');
       I.translate(el);
       el.hidden = false;
     }
-    if (s.closed || s.error) { appFrame = null; releaseHeldFrame(); }
+    if (s.closed || s.error) { ended = true; appFrame = null; releaseHeldFrame(); stopKeyRetry(); }
+    else {
+      if (s.ready) ended = false;
+      if (!ended && kind === 'app' && typeof s.appFrame === 'string') appFrame = s.appFrame;
+    }
     if (s.closed) videoEpoch++;
     if (s.error) {
       closedStatus = null;
@@ -344,7 +446,11 @@
     }
   });
 
-  // ---- input ----
+  // ---- Android screen input ----
+
+  function onAndroidPointer(type, handler, options) {
+    if (!iosScreen) canvas.addEventListener(type, handler, options);
+  }
 
   const at = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -381,7 +487,7 @@
     fingers.delete(e.pointerId);
   };
 
-  canvas.addEventListener('pointerdown', (e) => {
+  onAndroidPointer('pointerdown', (e) => {
     canvas.focus();
     if (e.pointerType === 'touch') return fingerDown(e);
     if (e.button === 1) return api.send({ t: 'nav', key: 'home' });
@@ -398,7 +504,7 @@
     api.send({ t: 'touch', action: ACTION.DOWN, pointer: FINGER, ...at(e) });
   });
 
-  canvas.addEventListener('pointermove', (e) => {
+  onAndroidPointer('pointermove', (e) => {
     if (e.pointerType === 'touch') return fingerMove(e);
     if (rightDown && rightStart) {
       const dist = Math.hypot(e.clientX - rightStart.clientX, e.clientY - rightStart.clientY);
@@ -434,8 +540,8 @@
     down = false;
     api.send({ t: 'touch', action: ACTION.UP, pointer: FINGER, ...at(e) });
   };
-  canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', (e) => {
+  onAndroidPointer('pointerup', up);
+  onAndroidPointer('pointercancel', (e) => {
     if (e.pointerType === 'touch') return fingerUp(e);
     try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch {}
     if (rightDown) {
@@ -451,16 +557,16 @@
   });
   // Off the picture: the mouse stops hovering there (left hovering, the phone's edges and gesture
   // navigation stop answering touches until it restarts).
-  canvas.addEventListener('pointerleave', (e) => {
+  onAndroidPointer('pointerleave', (e) => {
     if (e.pointerType === 'touch') return;
     if (!down && !rightDown) api.send({ t: 'touch', action: ACTION.HOVER_EXIT, pointer: -1, ...at(e) });
   });
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  onAndroidPointer('contextmenu', (e) => e.preventDefault());
 
   // Scroll, and pinch (Chromium turns a trackpad pinch into ctrl+wheel): two fingers around the
   // pointer, moving apart or together, lifted when the pinch stops.
   let pinch = null;
-  canvas.addEventListener('wheel', (e) => {
+  onAndroidPointer('wheel', (e) => {
     e.preventDefault();
     const p = at(e);
     if (e.ctrlKey) {
@@ -488,13 +594,14 @@
   // Keys go to the phone; ⌘W closes the window like any other. Return in a chat app and the
   // arrows that swipe are worked out in phoneview.js (shared/phonechat.js).
   const onKey = (e) => {
-    if (e.metaKey && (e.code === 'KeyW' || e.code === 'KeyQ') && e.type === 'keydown') return;
+    if (iosScreen || (e.metaKey && (e.code === 'KeyW' || e.code === 'KeyQ') && e.type === 'keydown')) return;
     e.preventDefault();
     api.send({ t: 'key', code: e.code, down: e.type === 'keydown', repeat: e.repeat, key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey, altGr: !!(e.getModifierState && e.getModifierState('AltGraph')) }); // key: what it types here (shared/phonetype.js)
   };
   window.addEventListener('keydown', onKey);
   window.addEventListener('keyup', onKey);
   window.addEventListener('blur', () => {
+    if (iosScreen) return;
     if (rightDown) {
       if (rightDragging) api.send({ t: 'touch', action: ACTION.UP, pointer: FINGER, x: 0, y: 0 });
       rightDown = false;
@@ -520,13 +627,16 @@
 
   for (const k of ['back', 'home', 'recents', 'notifs', 'rotate']) {
     const el = document.getElementById(`b-${k}`);
-    if (el) el.onclick = () => api.send({ t: 'nav', key: k === 'notifs' ? 'notifications' : k });
+    if (!el) continue;
+    if (iosScreen) el.hidden = true;
+    else el.onclick = () => api.send({ t: 'nav', key: k === 'notifs' ? 'notifications' : k });
   }
 
   // The phone's screen off (its picture stays here; right click: the power key), Return sends in
   // chat apps, the arrows swipe: lit while on (phoneview.js says, 'opts').
   const powerBtn = document.getElementById('b-power');
-  if (powerBtn) {
+  if (iosScreen && powerBtn) powerBtn.hidden = true;
+  else if (powerBtn) {
     powerBtn.onclick = () => api.send({ t: 'nav', key: 'screenPower' });
     powerBtn.oncontextmenu = (e) => {
       e.preventDefault();
@@ -534,17 +644,21 @@
     };
   }
   const enterBtn = document.getElementById('b-enter-send');
-  if (enterBtn) enterBtn.onclick = () => api.send({ t: 'toggle', what: 'enterSends' });
+  if (iosScreen && enterBtn) enterBtn.hidden = true;
+  else if (enterBtn) enterBtn.onclick = () => api.send({ t: 'toggle', what: 'enterSends' });
   const swipeBtn = document.getElementById('b-swipe');
-  if (swipeBtn) swipeBtn.onclick = () => api.send({ t: 'toggle', what: 'arrowSwipe' });
+  if (iosScreen && swipeBtn) swipeBtn.hidden = true;
+  else if (swipeBtn) swipeBtn.onclick = () => api.send({ t: 'toggle', what: 'arrowSwipe' });
   // Keep on top: this window over the others (phoneview.js toggles it), lit while it is.
   const pinBtn = document.getElementById('b-pin');
   if (pinBtn) pinBtn.onclick = () => { api.send({ t: 'pin' }); canvas.focus(); };
   api.on('opts', (m) => {
     if (!m) return;
-    if (kind === 'app' && typeof m.minimized === 'boolean') {
+    if ('mirrorPreview' in m) previewCapture = Number.isSafeInteger(m.mirrorPreview) ? m.mirrorPreview : null;
+    if (typeof m.minimized === 'boolean') {
+      const was = minimized;
       minimized = m.minimized;
-      if (!minimized) paintHeldFrame();
+      if (was && !minimized && kind === 'app') paintHeldFrame();
     }
     if (pinBtn && typeof m.pinned === 'boolean') { pinBtn.classList.toggle('active', m.pinned); pinBtn.setAttribute('aria-pressed', String(m.pinned)); }
     if (powerBtn && typeof m.screenOff === 'boolean') powerBtn.classList.toggle('active', m.screenOff);
@@ -577,7 +691,7 @@
   // The side rail (shared/mirror-rail.js): Screenshot, Record, volume, Rotate, Power; the title bar's
   // rail button shows or hides it. Not in the hidden sound and mic windows.
   if (window.MirrorRail && kind !== 'sound' && kind !== 'mic' && kind !== 'netsound') {
-    rail = window.MirrorRail({ api, canvas, kind, sound: () => (actx && player ? { actx, node: player } : null) });
+    rail = window.MirrorRail({ api, canvas, kind, deviceControls: !iosScreen, sound: () => (actx && player ? { actx, node: player } : null) });
     // Screenshots and new recordings consume the canvas, including a static frame held while minimized.
     for (const control of rail.controls) {
       if (control.k === 'shot' || control.k === 'rec') {
@@ -586,7 +700,10 @@
         control.el.addEventListener('click', paintHeldFrame, { capture: true });
       }
     }
-    rail.mount(document.querySelector('#bar .tools'));
+    const mountedRail = rail.mount(document.querySelector('#bar .tools'));
+    if (window.MirrorToolbar && !iosScreen && (kind === 'screen' || kind === 'app')) {
+      window.MirrorToolbar({ deviceId: q.get('deviceId') || '', rail: mountedRail, api });
+    }
   }
   canvas.focus();
 })();

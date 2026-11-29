@@ -1,14 +1,16 @@
 // TwinDesk — Copyright (C) 2026 inukaasith, Erdoğan Yeşil. GPL-3.0, see LICENSE.
 // Share screen to several devices on the Mac: a Stream per connected device on a peer bound to it,
 // a choice of its own per device, the active one answers for the single-stream API.
-// Run with: node mac/test/streams.test.js  (NODE_PATH as in CI)
+// Run with: node mac/mesh/test/streams.test.js  (NODE_PATH as in CI)
 'use strict';
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const Module = require('module');
 const P = require('../../../shared/protocol.js');
 const { StreamSet } = require('../streams.js');
-const { node, close, waitFor, pairPhone, helloPhone } = require('./lib/mesh.js');
+const { Input } = require('../../input.js');
+const { node, close, waitFor, pairPhone, helloPhone, hello, rawConnect } = require('./lib/mesh.js');
 
 const T = P.T;
 const tests = [];
@@ -73,6 +75,377 @@ test('a stream per device, choices of their own, the single-stream API follows t
     assert.ok(!set.table[p2.id]);
   } finally {
     for (const c of clients) { try { c.close(); } catch (_) { /* already */ } }
+    close(A);
+  }
+});
+
+function receiveFixture(A) {
+  const load = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return {
+      ipcMain: Object.assign(new EventEmitter(), { handle() {} }),
+      session: { defaultSession: { setDisplayMediaRequestHandler() {} } },
+    };
+    if (request === '../audiohub.js') return {};
+    return load.call(this, request, parent, isMain);
+  };
+  let Stream;
+  try { ({ Stream } = require('../stream.js')); }
+  finally { Module._load = load; }
+  const settings = { sharing: { on: false, remote: true } };
+  const target = { id: 1, label: 'Built-in', primary: true, pixelWidth: 3024, pixelHeight: 1964,
+    bounds: { x: 0, y: 0, width: 1512, height: 982 } };
+  const left = { id: 2, label: 'Left', pixelWidth: 1920, pixelHeight: 1080,
+    bounds: { x: -1920, y: 0, width: 1920, height: 1080 } };
+  const extended = { id: 9, label: 'TwinDesk', virtual: true, pixelWidth: 1920, pixelHeight: 1080,
+    bounds: { x: 1512, y: 0, width: 1920, height: 1080 } };
+  const displays = Object.assign(new EventEmitter(), {
+    model: () => MODEL, target: () => target, list: () => [target, left, extended], setOverride() {},
+  });
+  const started = [];
+  const injected = [];
+  const helper = Object.assign(new EventEmitter(), { send: (op, data) => injected.push({ op, ...data }) });
+  const input = new Input(new EventEmitter(), helper, displays, {
+    listen: false, enabled: () => settings.streamInput !== false, swapKeys: () => false,
+  });
+  const set = new StreamSet({
+    hub: A.hub, server: A.server, displays, input,
+    make: (peer) => {
+      const stream = new Stream(peer, displays, () => settings, { release() {}, loopback() {} });
+      stream._ensureWindow = async () => {};
+      stream._source = async () => ({ id: 'screen:1:0' });
+      stream._toWindow = (ch, m) => {
+        if (ch !== 'start') return;
+        started.push([peer.id, m.session]);
+        stream._setStatus('live');
+      };
+      return stream;
+    },
+  });
+  return { set, settings, started, injected, target, left, extended, helper };
+}
+
+async function ipadFixture(A) {
+  const other = await pairPhone(A, { name: 'Android' });
+  await helloPhone(other.client, other);
+  const ipad = await pairPhone(A, { name: 'iPad', os: P.OS.IOS });
+  ipad.client.close();
+  const connect = async () => {
+    const result = await hello(A.port, { ...ipad, name: 'iPad', os: P.OS.IOS });
+    assert.strictEqual(result.reply.t, T.WELCOME);
+    return result.client;
+  };
+  return { other, ipad, connect };
+}
+
+const accept = (client, inputEpoch = true) => client.send({ t: T.SCREEN_POLICY, accept: true, width: 2732, height: 2048,
+  ...(inputEpoch ? { inputEpoch: true } : {}) });
+const start = (client) => client.send({ t: T.SCREEN_CTL, share: true, mode: 'mirror' });
+
+test('a non-selected iPad can receive its own screen again after reconnect', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, started } = receiveFixture(A);
+    const { other, ipad, connect } = await ipadFixture(A);
+
+    const first = await connect();
+    const st = set.byId.get(ipad.id);
+    assert.strictEqual(A.hub.selectedId, other.id);
+    accept(first);
+    await waitFor(() => st.viewer === true, 'iPad policy reached its own Stream');
+    assert.strictEqual(started.length, 0, 'policy alone cannot start sharing that is off');
+    start(first);
+    await waitFor(() => started.length === 1, 'the unselected iPad’s own capture', 800);
+    assert.deepStrictEqual(started.map(([id]) => id), [ipad.id]);
+    await first.until((m) => m.t === T.SCREEN_STATE && m.on);
+    const retiredSocket = st.peer.current.conn;
+
+    assert.strictEqual(A.hub.select(ipad.id), true);
+    first.close();
+    await waitFor(() => !st.active && !st.peer.current, 'iPad sender retired');
+    assert.strictEqual(A.hub.selectedId, other.id);
+    const next = await connect();
+    assert.strictEqual(set.byId.get(ipad.id), st);
+    assert.strictEqual(st.viewer, null, 'the scoped client event reset viewer policy');
+    assert.strictEqual(started.length, 1);
+    await next.until((m) => m.t === T.SCREEN_STATE && !m.on && m.remote);
+    st.peer.route.deliver({ t: T.SCREEN_POLICY, accept: true }, retiredSocket);
+    assert.strictEqual(st.viewer, null, 'retired socket cannot accept for the replacement');
+    accept(next);
+    start(next);
+    await waitFor(() => started.length === 2, 'fresh policy and Start restarted the iPad’s sender');
+    assert.ok(started[1][1] > started[0][1]);
+    assert.strictEqual(next.count(T.STREAM_INFO), 1);
+    st.peer.route.deliver({ t: T.SCREEN_CTL, share: false, close: true }, retiredSocket);
+    assert.ok(st.active, 'retired socket cannot stop the replacement');
+    next.send({ t: T.SCREEN_CTL, share: false, close: true });
+    await waitFor(() => !st.active, 'iPad Stop retired its own sender');
+    const acceptedAgain = new Promise((resolve) => st.peer.once(`t:${T.SCREEN_POLICY}`, resolve));
+    accept(next);
+    await acceptedAgain;
+    await next.until((m) => m.t === T.STREAM_STOP);
+    assert.strictEqual(started.length, 2, 'repeated acceptance does not undo Stop');
+    assert.strictEqual(settings.sharing.on, false);
+    assert.strictEqual(A.hub.selectedId, other.id);
+    assert.strictEqual(other.client.count(T.STREAM_INFO), 0);
+
+    // Stopping the iPad's separate share must not veto a later Mac Share Screen action.
+    settings.sharing.on = true;
+    await set.restart('sharing on');
+    assert.ok(st.active, 'the Mac can start global sharing after the iPad stops a scoped share');
+
+    // A Stop during an active global share applies until that share ends.
+    const stopped = next.until((m) => m.t === T.STREAM_STOP);
+    next.send({ t: T.SCREEN_CTL, share: false });
+    await stopped;
+    await waitFor(() => !st.active, 'iPad can stop receiving the current global share');
+    await set.restart('bitrate changed');
+    assert.strictEqual(st.active, null, 'a restart of the same global share must respect the iPad Stop');
+    settings.sharing.on = false;
+    set.stop('off');
+    settings.sharing.on = true;
+    await set.restart('sharing on');
+    assert.ok(st.active, 'the next Mac share is independent of the previous stop');
+  } finally {
+    close(A);
+  }
+});
+
+test('remote revocation and a Mac target set to off deny the iPad’s scoped requests', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, started } = receiveFixture(A);
+    const { ipad, connect } = await ipadFixture(A);
+    const client = await connect();
+    const st = set.byId.get(ipad.id);
+    const request = async () => {
+      const delivered = new Promise((resolve) => st.peer.once(`t:${T.SCREEN_CTL}`, resolve));
+      start(client);
+      await delivered;
+    };
+    await request();
+    assert.strictEqual(st.active, null, 'Start requires live viewer acceptance');
+    accept(client);
+    await request();
+    await waitFor(() => started.length === 1, 'iPad capture before revoke');
+
+    settings.sharing.remote = false;
+    set.syncScopedScreens();
+    assert.strictEqual(st.active, null, 'remote-start revocation retires the sender');
+    await client.until((m) => m.t === T.STREAM_STOP);
+    await request();
+    assert.strictEqual(st.active, null, 'remote-start revocation stops and denies the request');
+
+    settings.sharing.remote = true;
+    assert.strictEqual(set.setTarget(ipad.id, { mode: 'none' }).ok, true);
+    await request();
+    assert.strictEqual(st.active, null, 'Mac’s per-device Off overrides remote start');
+    assert.strictEqual(started.length, 1);
+  } finally {
+    close(A);
+  }
+});
+
+test('selected and unselected iPad control their streamed display and hand off with Galaxy', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, injected, target, left, extended } = receiveFixture(A);
+    const { other, ipad, connect } = await ipadFixture(A);
+    const client = await connect();
+    const st = set.byId.get(ipad.id);
+    const galaxy = set.byId.get(other.id);
+    settings.sharing.on = true;
+    set.setTarget(ipad.id, { mode: 'mirror', displayId: left.id });
+    assert.strictEqual(A.hub.selectedId, other.id);
+    accept(other.client);
+    accept(client);
+    await waitFor(() => st.view.status === 'live' && galaxy.view.status === 'live', 'both viewers live');
+    const state = await client.until((m) => m.t === T.SCREEN_STATE && m.on && m.input);
+    const grant = await client.until((m) => m.t === T.STREAM_INPUT && m.on && m.session === st.session);
+    assert.strictEqual(state.mode, 'mirror');
+    const send = (c, t, fields = {}) => c.send({ t, x: 0.5, y: 0.25, ...fields });
+    const ios = (t, fields = {}) => send(client, t, { session: grant.session, inputEpoch: grant.inputEpoch, ...fields });
+
+    send(other.client, T.IN_DOWN);
+    await waitFor(() => injected.length === 1, 'selected Galaxy input');
+    assert.deepStrictEqual(injected[0].bounds, target.bounds);
+    const attempted = new Promise(resolve => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+    ios(T.IN_DOWN);
+    await attempted;
+    assert.strictEqual(injected.length, 1, 'an iPad touch does not bisect a Galaxy drag');
+    send(other.client, T.IN_UP);
+    await waitFor(() => injected.length === 2, 'Galaxy release');
+    const untagged = new Promise(resolve => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+    send(client, T.IN_DOWN);
+    await untagged;
+    assert.strictEqual(injected.length, 2, 'an iPad that advertised epochs cannot fall back to untagged input');
+    ios(T.IN_MOVE, { engaged: true });
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_MOVE, 'unselected iPad touchpad claims ownership');
+    assert.deepStrictEqual(injected.at(-1).bounds, left.bounds);
+    ios(T.IN_DOWN);
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'unselected iPad input');
+    assert.deepStrictEqual(injected.at(-1).bounds, left.bounds);
+    assert.strictEqual(injected.at(-1).meshScreen, grant.inputEpoch, 'the helper gets the numeric input epoch');
+    ios(T.IN_UP);
+    ios(T.IN_KEY_DOWN, { code: 'KeyA' });
+    ios(T.IN_KEY_UP, { code: 'KeyA' });
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_KEY_UP, 'iPad keyboard follows its touch');
+    ios(T.IN_WHEEL, { dx: 4, dy: 8 });
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_WHEEL, 'iPad scroll');
+    assert.deepStrictEqual(injected.at(-1).ev, { t: T.IN_WHEEL, x: 0.5, y: 0.25, dx: 4, dy: 8 });
+    ios(T.IN_MOVE, { pen: { p: 0.3, c: true }, pts: [[0.4, 0.2, 0.2, 0, 0]] });
+    await waitFor(() => injected.at(-1)?.ev?.pen?.p === 0.3, 'Pencil sample arrived');
+    assert.deepStrictEqual(injected.slice(-2).map((e) => [e.ev.x, e.ev.pen.p, e.bounds.x]),
+      [[0.4, 0.2, left.bounds.x], [0.5, 0.3, left.bounds.x]]);
+
+    assert.strictEqual(A.hub.select(ipad.id), true);
+    ios(T.IN_DOWN);
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'selected iPad still drives its display');
+    assert.deepStrictEqual(injected.at(-1).bounds, left.bounds);
+    ios(T.IN_UP);
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_UP, 'selected iPad release');
+    assert.strictEqual(A.hub.select(other.id), true);
+    send(other.client, T.IN_DOWN);
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'Galaxy can retake');
+    assert.deepStrictEqual(injected.at(-1).bounds, target.bounds);
+
+    client.close();
+    await waitFor(() => !st.peer.current, 'retired scoped iPad link');
+    A.hub.wantSelect(ipad.id);
+    const selected = await connect();
+    assert.strictEqual(A.hub.selectedId, ipad.id);
+    assert.strictEqual(st.scopedScreen, false, 'the fresh selected iPad still uses selected screen controls');
+    assert.strictEqual(set.setTarget(ipad.id, { mode: 'virtual' }).ok, true);
+    accept(selected);
+    const extend = await selected.until((m) => m.t === T.STREAM_INPUT && m.on && m.session === st.session);
+    send(selected, T.IN_DOWN, { session: extend.session, inputEpoch: extend.inputEpoch });
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'fresh selected iPad controls Extend');
+    assert.deepStrictEqual(injected.at(-1).bounds, extended.bounds);
+  } finally {
+    close(A);
+  }
+});
+
+test('legacy iPad input is limited to the selected viewer', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, injected, target } = receiveFixture(A);
+    const { other, ipad, connect } = await ipadFixture(A);
+    const client = await connect();
+    const st = set.byId.get(ipad.id);
+    settings.sharing.on = true;
+    accept(client, false);
+    await waitFor(() => st.view.status === 'live', 'legacy iPad viewer live');
+    assert.strictEqual(st.inputGrant, null, 'unselected legacy viewer remains view-only');
+
+    assert.strictEqual(A.hub.select(ipad.id), true);
+    await client.until((m) => m.t === T.STREAM_INPUT && m.on && !Object.hasOwn(m, 'inputEpoch'));
+    client.send({ t: T.IN_DOWN, x: 0.5, y: 0.25 });
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'legacy selected viewer can still click');
+    assert.deepStrictEqual(injected.at(-1).bounds, target.bounds);
+    assert.strictEqual(A.hub.select(other.id), true);
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    assert.strictEqual(st.inputGrant, null, 'selecting Galaxy revokes the legacy grant');
+  } finally {
+    close(A);
+  }
+});
+
+test('iPad stream input retires on policy, Stop, remap and socket replacement', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, injected, left, helper } = receiveFixture(A);
+    const { ipad, connect } = await ipadFixture(A);
+    let client = await connect();
+    const st = set.byId.get(ipad.id);
+    settings.sharing.on = true;
+    accept(client);
+    const grant = () => client.until((m) => m.t === T.STREAM_INPUT && m.on && m.inputEpoch === st.inputGrant?.inputEpoch);
+    let current = await grant();
+    const message = (g, t = T.IN_DOWN) => ({ t, x: 0.5, y: 0.25, session: g.session, inputEpoch: g.inputEpoch });
+    const press = async () => {
+      client.send(message(current));
+      await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'press held');
+    };
+    const reject = async (g = current) => {
+      const count = injected.length;
+      const arrived = new Promise((resolve) => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+      client.send(message(g));
+      await arrived;
+      assert.strictEqual(injected.length, count);
+    };
+
+    await press();
+    settings.streamInput = false;
+    set.syncScopedScreens();
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    await reject();
+    settings.streamInput = true;
+    set.syncScopedScreens();
+    const revoked = current;
+    current = await client.until((m) => m.t === T.STREAM_INPUT && m.on && m.inputEpoch !== revoked.inputEpoch);
+    await reject(revoked);
+    await press();
+    settings.sharing.remote = false;
+    set.syncScopedScreens();
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    await reject();
+    settings.sharing.remote = true;
+    set.syncScopedScreens();
+    current = await grant();
+    await press();
+    set.setTarget(ipad.id, { mode: 'mirror', displayId: left.id });
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    const oldMapping = current;
+    current = await grant();
+    await reject(oldMapping);
+    await press();
+    assert.deepStrictEqual(injected.at(-1).bounds, left.bounds);
+    const beforeLocal = current;
+    helper.emit('event', 'screenInputLocal', { epoch: current.inputEpoch });
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    current = await grant();
+    await reject(beforeLocal);
+    await press();
+    const countBeforeStaleLocal = injected.length;
+    helper.emit('event', 'screenInputLocal', { epoch: beforeLocal.inputEpoch });
+    assert.strictEqual(injected.length, countBeforeStaleLocal, 'late local event cannot retire a newer owner');
+    client.send({ t: T.SCREEN_CTL, share: false, close: true });
+    await waitFor(() => !st.active, 'Stop retired the stream');
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    await reject();
+    const retiredSocket = st.peer.current.conn;
+    client.close();
+    await waitFor(() => !st.peer.current, 'socket retired');
+    client = await connect();
+    accept(client);
+    current = await grant();
+    const count = injected.length;
+    const session = A.hub.sessions.get(ipad.id);
+    session.fromHost(message(current), session.ctx, retiredSocket);
+    session.inject(message(current));
+    assert.strictEqual(injected.length, count, 'stale socket and synthetic route events are ignored');
+    await press();
+
+    const old = client;
+    const resumed = await rawConnect(A.port);
+    resumed.send({ t: T.HELLO, id: ipad.id, resume: session.ctx.resumeKey });
+    await resumed.until(m => m.t === T.WELCOME && m.resumed);
+    await resumed.until(m => m.t === T.STREAM_INPUT && !m.on && m.refreshViewer);
+    assert.strictEqual(injected.at(-1).op, 'releaseAll', 'same-transport resume releases the held button');
+    client = resumed;
+    await reject();
+    accept(client);
+    const oldGrant = current;
+    current = await grant();
+    await reject(oldGrant);
+    const countBeforeFallback = injected.length;
+    const fallback = new Promise(resolve => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+    old.send(message(current));
+    await fallback;
+    assert.strictEqual(injected.length, countBeforeFallback, 'a fallback socket cannot use the new grant');
+    await press();
+  } finally {
     close(A);
   }
 });

@@ -5,6 +5,14 @@
 // tabs along the bottom (the rest under More). The building blocks are in Ui.kt.
 package com.twindesk.android
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,9 +24,11 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,6 +38,7 @@ import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,6 +57,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.ColumnScope
@@ -53,6 +66,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,9 +75,14 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,12 +110,31 @@ import androidx.compose.ui.unit.sp
 
 class MainActivity : ComponentActivity() {
     private var resumed = mutableStateOf(0)
+    private val focusGains = mutableStateOf(0)
+    private var widgetEntry = false
+    private var widgetConnect: MacWidget.Request? = null
+    private var widgetConnectWait: Job? = null
+    private var enteredForeground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        TwinService.start(this)
-        setContent { Theme { App(Core.get(this), resumed.value) } }
+        widgetEntry = intent?.action == MacWidget.DISPATCH_CONNECT
+        if (widgetEntry) {
+            widgetConnect = MacWidget.takeConnect(intent)
+            if (widgetConnect == null) {
+                val restored = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+                if (!restored) {
+                    finish()
+                    return
+                }
+                // Android may restore the task's original intent after the one-use ticket is gone.
+                widgetEntry = false
+                setIntent(Intent(Intent.ACTION_MAIN).setComponent(componentName))
+            }
+        }
+        if (!widgetEntry) TwinService.start(this)
+        setContent { Theme { App(Core.get(this), resumed.value, focusGains) } }
         openTab.value = intent?.getStringExtra("tab")
         if (intent?.getBooleanExtra("update", false) == true) Core.get(this).updates.installNow() // the update notification
     }
@@ -104,6 +142,16 @@ class MainActivity : ComponentActivity() {
     // A notification opened a page (the computer's media: Media).
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == MacWidget.DISPATCH_CONNECT) {
+            val request = MacWidget.takeConnect(intent) ?: return
+            widgetEntry = true
+            widgetConnect = request
+            if (enteredForeground) dispatchWidgetConnect(Core.get(this))
+            return
+        }
+        widgetEntry = false
+        widgetConnect = null
+        widgetConnectWait?.cancel()
         setIntent(intent)
         intent.getStringExtra("tab")?.let { openTab.value = it }
         if (intent.getBooleanExtra("update", false)) Core.get(this).updates.installNow()
@@ -111,25 +159,63 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing) return
+        val request = widgetConnect
+        if (request != null && MacWidget.saved(this, Core.running()?.store ?: Store(this), request) == null) {
+            widgetConnect = null
+            if (intent.action == MacWidget.DISPATCH_CONNECT) {
+                finish()
+                return
+            }
+        }
+        if (intent.action == MacWidget.DISPATCH_CONNECT) setIntent(Intent(Intent.ACTION_MAIN).setComponent(componentName))
         shown = true
+        enteredForeground = true
         resumed.value++ // permissions may have changed in Settings
-        Core.get(this).foreground() // a look at the session; one put off by Reconnect in the background
+        val core = Core.get(this)
+        core.foreground(reconnect = !widgetEntry)
+        if (widgetConnect != null) dispatchWidgetConnect(core)
         Core.get(this).adb.check() // back from Settings: is wireless debugging on now?
+        Core.get(this).photos.permsChanged() // photo backup stops if photo or location access changed in Settings
         Core.get(this).hub.let { if (it.callsOn || it.messagesOn || it.mediaOn || it.filesOn) it.permsChanged() }
+        Core.get(this).taskAlerts.linkChanged()
         Core.get(this).share.let { if (it.on && it.serving != it.allowed) it.core.bg.execute { it.sync() } } // All files access just allowed (or taken away)
         Core.get(this).unlock.opened() // opened from "is locked": the Unlock asks at once
     }
 
+    private fun dispatchWidgetConnect(core: Core) {
+        val request = widgetConnect ?: return
+        widgetConnect = null
+        widgetConnectWait?.cancel()
+        if (MacWidget.saved(this, core.store, request) == null) return
+        val result = core.connectFromWidget(request)
+        // A valid widget tap also opens TwinDesk. Keep the usual service running even when its
+        // specific attempt cannot connect, or a foreground network wait is cancelled.
+        TwinService.start(this)
+        if (result == MacWidget.ConnectResult.WAITING_FOR_NETWORK) {
+            widgetConnectWait = lifecycleScope.launch {
+                withTimeoutOrNull(10_000) {
+                    core.version.first { core.connectFromWidget(request) != MacWidget.ConnectResult.WAITING_FOR_NETWORK }
+                }
+            }
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        widgetConnectWait?.cancel()
+        widgetEntry = false
+        if (!enteredForeground) return
+        enteredForeground = false
         shown = false
         Core.get(this).background()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) focusGains.value++
         // In front: Android lets us read the clipboard now.
-        if (hasFocus) Core.get(this).let { if (it.sync.get("clipboard", "out")) it.clip.sendCurrent(false); it.peer.clipNow() }
+        if (hasFocus && !widgetEntry && !isFinishing) Core.get(this).let { if (it.sync.get("clipboard", "out")) it.clip.sendCurrent(false); it.peer.clipNow() }
     }
 
     companion object {
@@ -141,7 +227,7 @@ class MainActivity : ComponentActivity() {
 private fun grad(a: Long, b: Long) = listOf(Color(a), Color(b))
 
 // The pages, with the Mac's tile colours and groups.
-private enum class Tab(val title: String, val icon: ImageVector, val colors: List<Color>, val group: String) {
+internal enum class Tab(val title: String, val icon: ImageVector, val colors: List<Color>, val group: String) {
     // Overview: the computer itself, only while connected; Connection: pairing, Nearby, the link.
     Overview("Overview", Ico.overview, grad(0xFF8E8E93, 0xFF636366), ""),
     Connection("Connection", Ico.link, grad(0xFF5AC8FA, 0xFF0A84FF), ""),
@@ -159,7 +245,7 @@ private enum class Tab(val title: String, val icon: ImageVector, val colors: Lis
     Notifications("Notifications", Ico.bell, grad(0xFFFF6961, 0xFFFF3B30), "Share"),
     Files("Files", Ico.files, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
     Rezume("ReZume", Ico.rezume, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
-    Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"), // one conversation with every device (Drop.kt)
+    Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"),
     Sound("Sound", Ico.audio, grad(0xFFFF6482, 0xFFFF2D55), "More"),
     Media("Media", Ico.media, grad(0xFFFF6482, 0xFFBF5AF2), "More"),
     Camera("Camera", Ico.camera, grad(0xFFBF5AF2, 0xFF8944AB), "More"),
@@ -240,18 +326,54 @@ private fun them(core: Core) = core.host?.name ?: core.hosts().firstOrNull()?.na
 // is on Bluetooth, saying so, with Connect with Wi-Fi Direct (WifiGate).
 private fun wifiOnly(core: Core, t: Tab) = (t == Tab.Sound || t == Tab.Photos) && core.host != null && core.link.ble
 
+internal data class AppShell(
+    val connected: Boolean,
+    val peerMode: Boolean,
+    val tabs: List<Tab>,
+    val adbOff: Boolean,
+    val ble: Boolean,
+    val debugHost: String,
+    val ringing: Boolean,
+    val hostName: String?,
+    val invite: Found?,
+    val pair: PairState?,
+    val listener: Boolean,
+    val accessibility: Boolean,
+)
+
+internal fun appShellState(version: State<Int>, read: () -> AppShell) =
+    derivedStateOf(structuralEqualityPolicy()) {
+        version.value
+        read()
+    }
+
 @Composable
-fun App(core: Core, resumed: Int) {
-    val v by core.version.collectAsState()
-    @Suppress("UNUSED_EXPRESSION") v; @Suppress("UNUSED_EXPRESSION") resumed // re-read Core on every bump
+private fun CoreUpdates(core: Core, content: @Composable (Int) -> Unit) {
+    val version by core.version.collectAsState()
+    content(version)
+}
+
+@Composable
+internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
+    val version = core.version.collectAsState()
+    val shell by remember(core, version) {
+        appShellState(version) {
+            AppShell(
+                core.host != null || core.peer.connected, peerMode(core), Tab.entries.filter { shown(core, it) },
+                core.adb.off, core.link.ble, if (core.adb.off) them(core) else "",
+                core.dev.ringing, core.host?.name, core.invite, core.link.pair,
+                NotifListener.running != null, InputService.running != null,
+            )
+        }
+    }
     var tab by rememberSaveable { mutableStateOf(Tab.Connection) }
     // Connected (to a computer or a phone): its Overview (from Connection); not connected: Connection in its place.
-    val connected = core.host != null || core.peer.connected
+    val connected = shell.connected
     var wasConnected by rememberSaveable { mutableStateOf(false) }
     if (connected && !wasConnected && tab == Tab.Connection) tab = Tab.Overview
     wasConnected = connected
     if (!connected && tab == Tab.Overview) tab = Tab.Connection
-    if (!shown(core, tab)) tab = if (connected) Tab.Overview else Tab.Connection // a page the other device can't do
+    if (tab !in shell.tabs) tab = if (connected) Tab.Overview else Tab.Connection // a page the other device can't do
     @Suppress("UNUSED_EXPRESSION") NavOrder.version.intValue // redraw when arranged
     val BOTTOM = bottom(core).filter { core.moduleOn(it.name.lowercase()) } // General › Modules
     var more by rememberSaveable { mutableStateOf(false) }
@@ -260,12 +382,11 @@ fun App(core: Core, resumed: Int) {
         MainActivity.openTab.value = null
     }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    // Wireless debugging went off (MIUI / HyperOS): ask once per time it happens. Don't ask again keeps it
-    // quiet on this device for good (a work tablet that can't keep it on, #345); Overview still sets it up.
+    // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
-    if (!core.adb.off) adbAsked = false
-    if (core.adb.off && !adbAsked && !core.link.ble && !core.store.flag("adb.noAsk", false)) { // over Bluetooth it can't be used anyway
-        val name = them(core)
+    if (!shell.adbOff) adbAsked = false
+    if (shell.adbOff && !adbAsked && !shell.ble && !core.store.flag("adb.noAsk", false)) {
+        val name = shell.debugHost
         AlertDialog(
             onDismissRequest = { adbAsked = true },
             containerColor = pal.card,
@@ -280,8 +401,11 @@ fun App(core: Core, resumed: Int) {
             },
             confirmButton = { TextButton(onClick = { adbAsked = true; core.adb.openSettings() }) { Text(tr("Open Settings"), color = pal.accent) } },
             dismissButton = {
-                Row {
-                    TextButton(onClick = { adbAsked = true; core.store.setFlag("adb.noAsk", true) }) { Text(tr("Don’t ask again"), color = pal.muted) }
+                FlowRow(horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        core.store.setFlag("adb.noAsk", true)
+                        adbAsked = true
+                    }) { Text(tr("Don’t ask again"), color = pal.muted) }
                     TextButton(onClick = { adbAsked = true }) { Text(tr("Not now"), color = pal.muted) }
                 }
             },
@@ -290,8 +414,8 @@ fun App(core: Core, resumed: Int) {
 
     // Another device rang this phone (its Overview › Ring): Stop over whatever page is open, not
     // only on the notification and the Connection page.
-    if (core.dev.ringing) {
-        val who = core.host?.name ?: tr("Your computer")
+    if (shell.ringing) {
+        val who = shell.hostName ?: tr("Your computer")
         AlertDialog(
             onDismissRequest = {},
             containerColor = pal.card,
@@ -303,7 +427,7 @@ fun App(core: Core, resumed: Int) {
 
     // A computer wants to pair, or its code is up: over whatever page is open, not only the
     // notification and the Overview.
-    core.invite?.let { inv ->
+    shell.invite?.let { inv ->
         AlertDialog(
             onDismissRequest = {},
             containerColor = pal.card,
@@ -313,7 +437,7 @@ fun App(core: Core, resumed: Int) {
             dismissButton = { TextButton(onClick = { core.dismissInvite() }) { Text(tr("Not now"), color = pal.muted) } },
         )
     }
-    core.link.pair?.takeIf { it.phase == "code" && !it.wired && !it.qr }?.let { p ->
+    shell.pair?.takeIf { it.phase == "code" && !it.wired && !it.qr }?.let { p ->
         AlertDialog(
             onDismissRequest = {},
             containerColor = pal.card,
@@ -329,14 +453,32 @@ fun App(core: Core, resumed: Int) {
         )
     }
 
-    PeerDialogs(core, v) // another phone (Connect with Android): asks to connect, or its pairing code
+    CoreUpdates(core) { PeerDialogs(core, it) } // another phone (Connect with Android): asks to connect, or its pairing code
 
     // Setup first while something needed isn't allowed (Skip for now remembers what was skipped).
     val ctx = LocalContext.current
     var setupDone by rememberSaveable { mutableStateOf(false) }
-    if (!setupDone && SetupCheck.shouldShow(ctx, core)) return SetupScreen(core, ctx, v + resumed) { setupDone = true }
+    if (!setupDone) {
+        var permissionResult by remember { mutableStateOf(0) }
+        val debuggingChanges = setupDebuggingChanges(ctx)
+        if (SetupGate(
+            focusGains = focusGains,
+            inputs = { visible, tick, focus ->
+                setupPermissionInputs(
+                    resumed, permissionResult,
+                    if (visible) NotifListener.running != null else shell.listener,
+                    if (visible) InputService.running != null else shell.accessibility,
+                    debuggingChanges, I18n.lang, focus, tick, version, visible,
+                )
+            },
+            readItems = { SetupCheck.items(ctx, core) },
+            shouldShow = { SetupCheck.shouldShow(core, it) },
+        ) { items ->
+            SetupScreen(core, ctx, items, { permissionResult++ }) { setupDone = true }
+        }) return
+    }
     // The wireless debugging guide when opened from General › Setup / Cursor (Overview has it as a card).
-    if (Guide.open.value) return WirelessGuide(core, ctx, v + resumed)
+    if (Guide.open.value) return CoreUpdates(core) { WirelessGuide(core, ctx, it + resumed) }
 
     if (NavOrder.open.value) {
         val items = ordered(core).filter { it.group != "bottom" && core.moduleOn(it.name.lowercase()) }
@@ -344,7 +486,7 @@ fun App(core: Core, resumed: Int) {
         ArrangeDialog(core.store, items, NavOrder.load(core.store)?.bar ?: BOTTOM.size) { NavOrder.open.value = false }
     }
     // A history's own view (History.kt): from its page or an Overview shortcut.
-    History.view.value?.let { what -> return HistoryScreen(core, v, what) }
+    History.view.value?.let { what -> return CoreUpdates(core) { HistoryScreen(core, it, what) } }
     // Search (Search.kt): over everything; a result opens its page.
     if (Search.open.value) return SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }) { name ->
         Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { tab = it; more = false }
@@ -353,10 +495,10 @@ fun App(core: Core, resumed: Int) {
     Box(Modifier.fillMaxSize().background(pal.content)) {
         if (wide) {
             Row(Modifier.safeDrawingPadding()) {
-                Sidebar(core, v, tab) { tab = it }
+                CoreUpdates(core) { Sidebar(core, it, tab) { tab = it } }
                 // the page in a rounded sheet beside the sidebar, as the phone's under its branding
                 Box(Modifier.weight(1f).fillMaxHeight().padding(top = 10.dp, end = 10.dp, bottom = 10.dp).clip(RoundedCornerShape(28.dp)).background(pal.sheet)) {
-                    Page(core, v, resumed, tab, Modifier.fillMaxSize())
+                    Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) tab = it }
                 }
             }
         } else {
@@ -376,19 +518,20 @@ fun App(core: Core, resumed: Int) {
                 if (shown(core, back.first)) { tab = back.first; more = back.second }
             }
             Column(Modifier.safeDrawingPadding()) {
-                if (!more && tab == BOTTOM.first()) TopIdentity(core, v) // TwinDesk on the main page only
+                if (!more && tab == BOTTOM.first()) CoreUpdates(core) { TopIdentity(core, it) } // TwinDesk on the main page only
                 else Spacer(Modifier.height(10.dp))
                 // The page in a big rounded sheet under the branding; the bar floats at its bottom.
                 Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(pal.sheet)) {
-                if (more) MoreList(core, v, BOTTOM, Modifier.weight(1f)) { go(it, false) }
-                else Page(core, v, resumed, tab, Modifier.weight(1f))
+                if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.weight(1f)) { go(it, false) } }
+                else Page(core, resumed, tab, Modifier.weight(1f)) { if (shown(core, it)) go(it, false) }
                 // Line icons, the selected one on a pill of the accent colour, a label under each.
                 // The bar floats off the edges, rounded (the tablet keeps the sidebar). Search is the
                 // round button at the right (Search.kt). Holding the bar opens Arrange.
+                val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
                 PhoneBottomChrome(buildList {
                     for (t in BOTTOM) add(BottomDest(
                         if (t == Tab.Connection) tr("Connect") else tr(t.title),
-                        t.icon, !more && tab == t, isOn(core, t),
+                        t.icon, !more && tab == t, t in active,
                     ) { go(t, false) })
                     add(BottomDest(tr("More"), Ico.more, more || tab !in BOTTOM, false) { go(tab, true) })
                 }, search = if (NavOrder.searchButton(core.store)) {
@@ -447,7 +590,7 @@ private fun Sidebar(core: Core, v: Int, tab: Tab, go: (Tab) -> Unit) {
             if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(pal.line))
             else if (group != null && g != group) Spacer(Modifier.height(10.dp))
             group = g
-            NavItem(t.icon, t.colors, tr(t.title), tab == t, isOn(core, t)) { go(t) }
+            NavItem(t.icon, t.colors, if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title), tab == t, isOn(core, t)) { go(t) }
         }
     }
 }
@@ -519,7 +662,7 @@ private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, 
                     if (i > 0) Box(Modifier.padding(start = 58.dp).fillMaxWidth().height(1.dp).background(pal.line))
                     Row(Modifier.fillMaxWidth().clickable { go(t) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tile(t.icon, t.colors, 30)
-                        Text(tr(t.title), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        Text(if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
                         if (wifiOnly(core, t)) Text(tr("Wi-Fi Direct"), color = pal.muted, fontSize = 12.sp)
                         if (isOn(core, t)) Dot(pal.good, 7)
                         Text("›", color = pal.faint, fontSize = 20.sp, modifier = Modifier.padding(start = 8.dp))
@@ -531,19 +674,20 @@ private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, 
 }
 
 @Composable
-private fun Page(core: Core, v: Int, resumed: Int, tab: Tab, modifier: Modifier) {
-    @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    // Drop: the conversation fills the page, which doesn't scroll (its messages do).
+private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab: (Tab) -> Unit) {
+    val v by core.version.collectAsState()
     if (tab == Tab.Drop && !peerMode(core)) {
-        Column(modifier.fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp)) { Column(Modifier.widthIn(max = 820.dp).weight(1f)) { DropPage(core, v) } }
+        Column(modifier.fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp)) {
+            Column(Modifier.widthIn(max = 820.dp).weight(1f)) { DropPage(core, v) }
+        }
         return
     }
     Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp)) {
         Column(Modifier.widthIn(max = 820.dp)) {
             if (peerMode(core) && tab != Tab.Connection && tab != Tab.General && tab != Tab.About) PeerPage(core, v, tab.name)
             else when (tab) {
-                Tab.Overview -> OverviewPage(core, v, connection = false)
-                Tab.Connection -> OverviewPage(core, v, connection = true)
+                Tab.Overview -> OverviewPage(core, v, connection = false, openTab = openTab)
+                Tab.Connection -> OverviewPage(core, v, connection = true, openTab = openTab)
                 Tab.Calls -> CallsPage(core, v)
                 Tab.Messages -> MessagesPage(core, v)
                 Tab.Photos -> PhotosPage(core, v)
@@ -557,7 +701,7 @@ private fun Page(core: Core, v: Int, resumed: Int, tab: Tab, modifier: Modifier)
                 Tab.Notifications -> NotificationsPage(core, v + resumed)
                 Tab.Files -> FilesPage(core, v)
                 Tab.Rezume -> RezumePage(core, v)
-                Tab.Drop -> Unit // above
+                Tab.Drop -> Unit // the conversation scrolls independently above
                 Tab.Sound -> SoundPage(core, v)
                 Tab.Media -> MediaPage(core, v)
                 Tab.Camera -> CameraPage(core, v)
@@ -604,7 +748,7 @@ private fun NotConnected(core: Core, v: Int) {
 @Composable
 // One page, two halves: Connection (pairing, the link, Nearby, Switch to, Bluetooth, Scan QR code)
 // and Overview (the link, the computer's controls, every feature's switches; only while connected).
-private fun OverviewPage(core: Core, v: Int, connection: Boolean) {
+private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     val link = core.link
     val host = core.host
@@ -662,8 +806,12 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean) {
     val heroAccent = pal.accent
     if (Modern.on) HeroCard { HeroBody(core, v, me, host, link, heroAccent) } else MacCard { HeroBody(core, v, me, host, link, heroAccent) }
 
+    if (!connection) VideoHandoffCard(core)
 
-    if (connection) ConnectionDoctorCard(core, v)
+    if (connection) {
+        EmbeddedNetworkCard(core, v, connection = true)
+        ConnectionDoctorCard(core, v, openTab)
+    }
 
     // The computer's own controls (dev.state, DevCtl.kt): ring, lock, sleep, Bluetooth, Do not disturb, volume.
     if (!connection && host != null) ComputerCard(core, host.name)
@@ -736,23 +884,101 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean) {
         }
     }
 
-    // Connect with Android (PeerUi.kt): another phone, beside the computer, at the bottom.
-    if (connection) AndroidSection(core, v)
-}
-
-@Composable
-private fun ConnectionDoctorCard(core: Core, version: Int) {
-    var expanded by remember { mutableStateOf(false) }
-    MacCard {
-        MacRow(tr("Connection troubleshooter"), first = true) {
-            Secondary(if (expanded) tr("Hide") else tr("Show")) { expanded = !expanded }
+    if (connection) {
+        AndroidSection(core, v)
+        MacCard {
+            SwitchRow(
+                tr("USB cable only"),
+                if (core.cableOnly) tr("Only the USB cable is used. Wi-Fi, Bluetooth, Wi-Fi Direct, Tailscale and TwinDesk Network stay suspended.")
+                else tr("Wi-Fi, Bluetooth and TwinDesk Network can connect as well."),
+                core.cableOnly,
+                first = true,
+            ) { core.cableOnly = it }
         }
-        if (expanded) ConnectionDoctorDetails(core, version)
     }
 }
 
 @Composable
-private fun ConnectionDoctorDetails(core: Core, version: Int) {
+private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = false) {
+    @Suppress("UNUSED_EXPRESSION") version
+    val network = core.embeddedNetwork
+    val status = network.status
+    val context = LocalContext.current
+    var accountMenu by remember(status.state) { mutableStateOf(false) }
+    val label = when (status.state) {
+        "starting" -> tr("Starting…")
+        "needsLogin" -> tr("Sign in to Tailscale")
+        "needsApproval" -> tr("Waiting for Tailscale device approval")
+        "running" -> tr("Signed in")
+        "stopping" -> tr("Stopping…")
+        "error" -> tr("TwinDesk Network couldn’t start or stopped responding")
+        else -> if (status.logoutPending) tr("Signed out on this device. Tailscale couldn’t confirm removal.")
+            else tr("Stopped")
+    }
+    MacCard(tr("TwinDesk Network")) {
+        MacRow(label, first = true) {
+            if (!core.cableOnly) when (status.state) {
+                "stopped", "error" -> Primary(tr("Start")) { network.start(false) }
+                "needsLogin" -> Primary(tr("Sign in")) { network.start(true) }
+            }
+            if (status.state != "stopping") Box {
+                IconButton(onClick = { accountMenu = true }) {
+                    Icon(Ico.more, contentDescription = tr("Network account"), tint = pal.muted)
+                }
+                DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
+                    if (connection && status.state == "running") DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(tr("Pair a Mac"))
+                                Text(tr("Scan the TwinDesk Network pairing code shown on the Mac."), color = pal.muted, fontSize = 12.5.sp)
+                            }
+                        },
+                        onClick = { accountMenu = false; scanQr(context) },
+                    )
+                    if (status.state != "stopped") DropdownMenuItem(
+                        text = { Text(tr("Stop")) },
+                        onClick = { accountMenu = false; core.stopEmbedded(signOut = false) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(tr("Sign out")) },
+                        onClick = { accountMenu = false; core.stopEmbedded(signOut = true) },
+                    )
+                }
+            }
+        }
+        if (connection && status.state == "running") {
+            val pairs = core.hosts().filter { it.os == "mac" && !core.link.isNetemPeer(it) }
+            for (host in pairs) {
+                val online = host.embeddedNode in status.peers
+                val current = core.link.embedded && core.link.host?.sameEmbeddedPair(host) == true
+                val hint = when {
+                    current && core.link.connected -> tr("Connected")
+                    current && core.link.state == "connecting" -> tr("Connecting…")
+                    online -> tr("Online")
+                    host.embeddedNode == null -> tr("Paired")
+                    else -> tr("Offline")
+                }
+                MacRow(host.name, hint) {
+                    if (!current && core.canConnectEmbedded(host)) Secondary(tr("Connect")) { core.connectEmbedded(host) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionDoctorCard(core: Core, version: Int, openTab: (Tab) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    MacCard {
+        MacRow(tr("Connection Doctor"), first = true) {
+            Secondary(if (expanded) tr("Hide") else tr("Show")) { expanded = !expanded }
+        }
+        if (expanded) ConnectionDoctorDetails(core, version, openTab)
+    }
+}
+
+@Composable
+private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") version
     val link = core.link
     val selected = if (link.pair == null) link.host?.let { current -> core.hosts().find { it.id == current.id && it.fp == current.fp } } else null
@@ -789,6 +1015,15 @@ private fun ConnectionDoctorDetails(core: Core, version: Int) {
     }
     MacRow(if (core.screen.viewing && core.screen.videoPlaying) tr("Stream") else tr("Last stream"),
         core.screen.doctorSummary ?: tr("No stream measured on this connection"))
+    ConnectionFeatureRows(core) { page ->
+        val tab = when (page) {
+            "screen" -> Tab.Screen
+            "files" -> Tab.Files
+            "messages" -> Tab.Messages
+            else -> return@ConnectionFeatureRows
+        }
+        openTab(tab)
+    }
 }
 
 // The connected computer's controls, when it has them (an older TwinDesk says nothing: no card).
@@ -1018,10 +1253,60 @@ private fun MessagesPage(core: Core, v: Int) {
 private fun PhotosPage(core: Core, v: Int) {
     val name = them(core)
     WifiGate(core, tr("Photos on {name}", "name" to name))
-    if (!HubHead(core, v, "media", tr("Photos"), tr("View and copy this phone’s photos and videos on {name}.", "name" to them(core)))) return
-    MacCard(tr("On {name}", "name" to name)) {
-        MacRow(tr("Photos, videos and screenshots"), tr("Newest first, in Photos on {name}", "name" to name), first = true)
-        MacRow(tr("Save"), tr("Saved to the Downloads folder on {name}", "name" to name))
+    if (HubHead(core, v, "media", tr("Photos"), tr("View and copy this phone’s photos and videos on {name}.", "name" to them(core)))) {
+        MacCard(tr("On {name}", "name" to name)) {
+            MacRow(tr("Photos, videos and screenshots"), tr("Newest first, in Photos on {name}", "name" to name), first = true)
+            MacRow(tr("Save"), tr("Saved to the Downloads folder on {name}", "name" to name))
+            // Switched on on the computer (MediaAlerts.kt): said here while it is.
+            if (core.hub.mediaAlertsOn) MacRow(tr("New photos and videos"), tr("{name} shows a notification when the camera takes one. Only how many is sent, never the picture.", "name" to name))
+        }
+    }
+    PhotoBackupCard(core, v)
+}
+
+// New camera photos into a folder on the paired Mac. Opting in requests photo and embedded
+// location access.
+@Composable
+private fun PhotoBackupCard(core: Core, v: Int) {
+    @Suppress("UNUSED_EXPRESSION") v
+    val pb = core.photos
+    val name = them(core)
+    val ctx = LocalContext.current
+    val activity = LocalActivity.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val partial = PbPermissions.photoAccess(Build.VERSION.SDK_INT) { RuntimeGrant.granted(ctx, it) } == "partial"
+        grants.forEach { (permission, granted) ->
+            if (!partial || permission == Manifest.permission.ACCESS_MEDIA_LOCATION) {
+                RuntimeGrant.record(core.store, permission, granted)
+            }
+        }
+        pb.onPermissionResult(grants.isNotEmpty())
+    }
+    MacCard(tr("Back up new camera photos")) {
+        @Suppress("UNUSED_EXPRESSION") v
+        SwitchRow(
+            tr("Back up new camera photos"),
+            pb.hint(name),
+            pb.on(),
+            first = true,
+            enabled = pb.canToggle() || pb.on(),
+        ) { want ->
+            if (!want) pb.setOn(false)
+            else {
+                val permissions = pb.enableFromUi()
+                if (permissions.isNotEmpty()) {
+                    val missingRequired = permissions.filter {
+                        it != Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED && !RuntimeGrant.granted(ctx, it)
+                    }
+                    if (activity != null && RuntimeGrant.requestable(activity, core.store, missingRequired).size < missingRequired.size) {
+                        pb.onPermissionResult(false)
+                        RuntimeGrant.openSettings(ctx)
+                    } else {
+                        ask.launch(permissions.toTypedArray())
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1225,12 +1510,14 @@ private fun ScreenPage(core: Core, v: Int) {
             MacRow(tr("Slide"), tr("Moves the pointer"))
             MacRow(tr("Tap"), if (core.remote.tapClick) tr("Clicks") else tr("No action (Tap to click is off in Remote)"))
             MacRow(tr("Touch and hold"), tr("Right-click"))
-            MacRow(tr("Two fingers"), tr("Scrolls"))
+            MacRow(tr("Two fingers"), if (core.host?.os == "mac") tr("Pinch to zoom, slide to scroll") else tr("Scrolls"))
+            if (core.host?.os == "mac") MacRow(tr("Three fingers"), tr("Moves the view"))
         } else {
             MacRow(tr("Tap"), tr("Clicks"))
             MacRow(tr("Touch and hold"), tr("Right-click"))
             MacRow(tr("Drag"), tr("Select or move windows"))
-            MacRow(tr("Two fingers"), tr("Scrolls"))
+            MacRow(tr("Two fingers"), if (core.host?.os == "mac") tr("Pinch to zoom, slide to scroll") else tr("Scrolls"))
+            if (core.host?.os == "mac") MacRow(tr("Three fingers"), tr("Moves the view"))
         }
         if (!s.inputOn) MacRow(tr("Input is off"), tr("{name} doesn’t accept input from this device. Turn on Receive input in Share screen on {name}.", "name" to name))
     }
@@ -1609,7 +1896,52 @@ private fun NotificationsPage(core: Core, v: Int) {
     val hideText = core.store.flag("notifs.hideText", false)
     val paired = core.adb.paired
     val inOn = core.sync.get("notifs", "in")
+    val companion = core.companion
+    val companionState = companion.state
+    val companionBusy = companion.busy
+    val companionHost = core.host?.takeIf { it.os == "mac" }
+    val companionApproved = companionHost?.let { companion.hasApproval(it.id) } == true
+    val protectedReady = companionHost?.let { companion.readyFor(it.id) } == true
+    val companionBluetooth = core.ble.allowed() && core.ble.radioOn
+    val canApprove = companionHost != null && access && !core.link.ble && companionBluetooth
+    val canToggleSensitive = !companionBusy && companionState != CompanionApproval.State.RECOVERY &&
+        (protectedReady || (canApprove && !companionApproved))
+    // Android does not say which notifications are sensitive. While a companion association may
+    // have privileged the listener, unapproved recipients get the app name only.
+    val contentHeld = companion.supported && companion.maySeeSensitive() && !protectedReady
+    val approve = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_CANCELED) companion.cancel()
+    }
+    DisposableEffect(companion) { onDispose { companion.cancel() } }
+    val companionHint = when {
+        companionState == CompanionApproval.State.RECOVERY -> tr("Review TwinDesk’s companion-device associations in Android settings, then try again. Notification forwarding is paused.")
+        protectedReady -> tr("Message text is sent only to {name} on this connection. A phone does not get it from this approval, and another Mac does not either. Android does not tell TwinDesk which notifications are sensitive. Turning this off holds text, buttons, and pictures back immediately. App filters and hidden text still apply.", "name" to name)
+        companionApproved -> tr("Approval is saved for {name}. Text, buttons, and pictures stay held back until Android reconnects the notification listener. This does not apply to a phone.", "name" to name)
+        companionBusy -> when (companionState) {
+            CompanionApproval.State.WAITING -> tr("Waiting for {name}…", "name" to name)
+            CompanionApproval.State.CHOOSING -> tr("Choose your Mac in Android’s companion-device approval.")
+            else -> tr("Checking the selected Mac…")
+        }
+        companionState == CompanionApproval.State.FAILED -> tr("Approval did not complete. Check Bluetooth on both devices and try again.")
+        companionHost == null && contentHeld -> tr("Connect to your paired Mac to allow sensitive notifications. While a companion device is linked, message text, buttons, pictures, and chat messages are held back, because Android does not say which notifications are sensitive. A notification can still show the app name. A phone does not receive the held text.")
+        companionHost == null -> tr("Connect to your paired Mac to allow sensitive notifications.")
+        !access -> tr("Allow Notification access first.")
+        core.link.ble -> tr("Connect over Wi-Fi or USB to approve sensitive notifications.")
+        !companionBluetooth -> tr("Turn on Bluetooth and allow Nearby devices to approve your Mac.")
+        contentHeld -> tr("A companion-device link can let TwinDesk see notification text that Android would otherwise hold back. There is no public Android API that says which notifications those are, so message text, buttons, pictures, and chat messages are held back until you approve {name}. A notification can still show the app name. A phone does not inherit that approval.", "name" to name)
+        else -> tr("Approving {name} lets TwinDesk send that Mac the original notification text, including security codes. Until then, Android is not supposed to give an untrusted listener that text. TwinDesk cannot check what was removed. This approval does not apply to a phone. App filters and hidden text still apply.", "name" to name)
+    }
+    val silence = core.silence.view()
     val shown = core.notifs.shown
+    val taskRoute = core.link.currentTrustedRoute()
+    val taskOn = core.taskAlerts.enabled
+    val taskCanNotify = core.taskAlerts.canNotify
+    val taskHint = if (taskCanNotify)
+        tr("Receive completion alerts for tasks you start on {name}.", "name" to name)
+    else tr("Allow notifications in Android settings to receive task alerts.")
+    val (_, askTaskNotify) = runtimeGrantAction(core, ctx,
+        if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList(),
+        notifications = true)
     if (!supported) Note(
         tr("This version of TwinDesk can’t read notifications, as Play Protect restricts downloaded apps. ") +
             tr("Once wireless debugging is set up, install the full version from the Phone page on {name}. Your settings and pairings are kept.", "name" to name),
@@ -1619,22 +1951,101 @@ private fun NotificationsPage(core: Core, v: Int) {
     MacCard {
         DirHead(me, true, name, false)
         SwitchRow(tr("Show this device’s notifications on {name}", "name" to name), tr("{count} sent", "count" to sent), outOn, first = true) { core.sync.set("notifs", "out", it) }
-        SwitchRow(tr("Hide the message text"), tr("Only the app name and title are shown on {name}", "name" to name), hideText) { core.store.setFlag("notifs.hideText", it); core.changed() }
+        SwitchRow(tr("Hide the message text"), tr("Only the app name and title are shown on {name}", "name" to name), hideText) { core.store.setFlag("notifs.hideText", it); core.notifs.messagePrefsChanged(); core.changed() }
         if (supported && !access) MacRow(tr("Notification access"), tr("Required to read notifications")) { Primary(tr("Allow")) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
+        if (companion.supported) {
+            SwitchRow(tr("Sensitive notifications"), companionHint, protectedReady, enabled = canToggleSensitive) { on ->
+                if (on) companion.begin { sender -> approve.launch(IntentSenderRequest.Builder(sender).build()) }
+                else companionHost?.let { companion.forget(it.id) }
+            }
+            if (companionBusy || companionState == CompanionApproval.State.RECOVERY || (companionApproved && !protectedReady)) {
+                MacRow(tr("Companion approval"), first = true) {
+                    if (companionBusy) Secondary(tr("Cancel")) { companion.cancel() }
+                    else if (companionApproved) Secondary(tr("Remove approval")) { companion.forget(companionHost.id) }
+                    else Secondary(tr("Try again")) { companion.retryRecovery() }
+                }
+            }
+        }
         if (!supported && !paired) MacRow(tr("Wireless debugging"), tr("Set it up, then install the full version from {name}", "name" to name)) { Primary(tr("Guide")) { Guide.open.value = true } }
     }
     MacCard {
         DirHead(name, false, me, true)
         SwitchRow(tr("Show {name}’s notifications here", "name" to name), tr("{count} shown", "count" to shown), inOn, first = true) { core.sync.set("notifs", "in", it) }
+        if (core.host?.os == "mac") {
+            SwitchRow(tr("Task alerts"), taskHint, taskOn) { on ->
+                core.taskAlerts.setEnabled(taskRoute, on)
+                if (on && !core.taskAlerts.canNotify) {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        askTaskNotify()
+                    } else {
+                        val intent = if (Notify.nm(ctx).areNotificationsEnabled()) {
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, Notify.CH_TASK)
+                        } else {
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        }
+                        runCatching { ctx.startActivity(intent) }
+                    }
+                }
+            }
+        }
     }
     // Each app on its own (#102): every app on the phone, as a block list or an allow list (AppCards.kt).
     if (core.notifs.supported) NotifAppsCard(core, name)
+    if (silence.peer) SilenceCard(core, silence, name)
     HistoryCard(core, "notifs") // History.kt
     // The computer's notifications shown here, newest first (all of them: History's own view).
     val recent = core.history.notifs().take(8)
     if (recent.isNotEmpty()) MacCard(tr("Recent")) {
         recent.forEachIndexed { i, e ->
             MacRow(listOf(e.app, e.title).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { e.text.take(80) }, e.text.replace('\n', ' ').take(140), first = i == 0)
+        }
+    }
+}
+
+// Silence together (Silence.kt), with a Mac: this phone's Do not disturb and the Mac's Focus, each
+// way its own switch here and on the Mac. Only "silenced or not" is shared. Do Not Disturb access
+// is asked for only by the button, and each hint says what is so, not what was wished. This phone
+// is silenced with a rule of TwinDesk's own, so the person's Do not disturb and modes are never changed.
+@Composable
+private fun SilenceCard(core: Core, s: Silence.View, name: String) {
+    val ctx = LocalContext.current
+    val failed = s.remote == true && s.last?.r == "failed"
+    val sendHint = when {
+        !s.send -> tr("Only whether it is silenced is shared, never which mode")
+        !s.known -> tr("{name} needs a newer TwinDesk", "name" to name)
+        !s.peerFollow -> tr("Switch it on on {name} too", "name" to name)
+        !s.peerSet -> tr("Finish setting it up on {name}", "name" to name)
+        s.ack == "applied" -> tr("{name} is silenced too", "name" to name)
+        s.ack == "kept" -> tr("{name} was silenced already", "name" to name)
+        s.ack == "overridden" -> tr("Turned off on {name}: left off", "name" to name)
+        s.ack == "failed" || s.ack == "refused" -> tr("{name} couldn’t be silenced", "name" to name)
+        else -> tr("While Do not disturb or a mode is on here")
+    }
+    val followHint = when {
+        !s.follow -> tr("Do not disturb you turned on yourself is never turned off")
+        !s.canSet -> tr("Needs Do Not Disturb access")
+        s.ruleOff -> tr("TwinDesk’s Do not disturb rule is off in Settings")
+        !s.known -> tr("{name} needs a newer TwinDesk", "name" to name)
+        !s.peerSend -> tr("Switch it on on {name} too", "name" to name)
+        !s.peerRead -> tr("Finish setting it up on {name}", "name" to name)
+        s.stale -> tr("Do not disturb turned on for {name} couldn’t be turned off", "name" to name)
+        s.leased -> tr("This phone is silenced with {name}", "name" to name)
+        s.overridden -> tr("You turned it off: left off until {name} is off and on again", "name" to name)
+        failed && s.last?.why == "flapping" -> tr("Stopped: it kept being turned off")
+        failed -> tr("Do not disturb couldn’t be turned on")
+        s.remote == true && s.state == true -> tr("Do not disturb was on already: left alone")
+        else -> tr("Only while {name} is connected", "name" to name)
+    }
+    MacCard(tr("Silence together")) {
+        SwitchRow(tr("Silence {name} when this phone is on Do not disturb", "name" to name), sendHint, s.send, first = true) { core.silence.set("send", it) }
+        SwitchRow(tr("Silence this phone when {name} is in a Focus", "name" to name), followHint, s.follow) { core.silence.set("follow", it) }
+        if (s.follow && !s.canSet) MacRow(tr("Do Not Disturb access"), tr("TwinDesk adds its own Do not disturb rule and never changes yours")) {
+            Primary(tr("Allow")) { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) } }
         }
     }
 }
@@ -1651,7 +2062,12 @@ private fun FilesPage(core: Core, v: Int) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) core.files.send(core.files.describe(uris), "send") }
     val pickCopy = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) core.fclip.copy(core.files.describe(uris)) }
     PageHead(tr("Files"), tr("Send, copy and drag files between your devices."))
-    if (host == null) { NotConnected(core, v); WaitingToSend(core, v); return }
+    LocalSendOffers(core, v) // a LocalSend-compatible device asking: before everything else
+    if (host == null) {
+        NotConnected(core, v)
+        WaitingToSend(core, v) // files sent while away, with or without a computer connected now
+        return LocalSendCards(core, v) // these need no computer
+    }
 
     core.fclip.incoming?.let { o ->
         MacCard(tr("Copied on {name}", "name" to name)) {
@@ -1724,6 +2140,7 @@ private fun FilesPage(core: Core, v: Int) {
         MacRow(tr("Clear this list"), tr("Only the list here. The files stay where they are.")) { Secondary(tr("Clear")) { core.files.clearRecent() } }
         MacRow(tr("Downloads"), "") { Secondary(tr("Show")) { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
+    LocalSendCards(core, v)
 }
 
 // Files waiting to go (Files.Waiting): sent while away, paused, cut off; Resume, Remove, and how long
@@ -1809,8 +2226,21 @@ private fun ModulesCard(core: Core) {
         if (off != core.modulesAtStart) MacRow(tr("Restart to apply"), tr("Modules load or unload when TwinDesk starts")) { Primary(tr("Restart")) { Modules.restart(ctx) } }
         if (open) for (t in Tab.entries) {
             val id = t.name.lowercase()
+            if (id == "files" || id == "photos") {
+                SwitchRow(tr(t.title), "", id !in off) {
+                    Modules.set(core.store, id, it)
+                    off = Modules.off(core.store)
+                    if (id == "files") core.localSend.start()
+                    if (id == "photos") core.photos.modulesChanged()
+                }
+                continue
+            }
             if (id in Modules.FIXED) continue
-            SwitchRow(tr(t.title), "", id !in off) { Modules.set(core.store, id, it); off = Modules.off(core.store) }
+            SwitchRow(tr(t.title), "", id !in off) {
+                Modules.set(core.store, id, it)
+                if (id == "notifications") core.taskAlerts.modulesChanged()
+                off = Modules.off(core.store)
+            }
         }
     }
 }
@@ -1867,6 +2297,8 @@ private fun GeneralPage(core: Core, v: Int) {
         SwitchRow(tr("Reconnect in the background"), if (core.reconnectBg) tr("Restores a dropped connection while TwinDesk is closed") else tr("Restores a dropped connection when TwinDesk opens"), core.reconnectBg) { core.reconnectBg = it }
     }
     LinkedCard(core, v) // CompanionLink.kt
+    EmbeddedNetworkCard(core, v)
+    DeskModeCard(core)
     TailscaleCard(core, v) // #161 (Tailnet.kt)
     // Arrange (Arrange.kt): the pages' order, and which are in the bottom bar.
     MacCard(tr("Page order")) {
@@ -1878,22 +2310,21 @@ private fun GeneralPage(core: Core, v: Int) {
     fun Setup(label: String, hint: String, done: Boolean, action: String, first: Boolean = false, onClick: () -> Unit) =
         MacRow(label, hint, first) { if (done) Pill(tr("Allowed"), "good") else Primary(action, onClick) }
     // Bluetooth and Wi-Fi Direct, for a computer not on this network.
-    val nearbyPerms = (Ble.permissions() + BleServe.permissions() + Direct.permission()).distinct().toTypedArray()
-    val nearbyAllowed = nearbyPerms.all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-    val askNearby = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
-    ) { core.changed() }
-    val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-    ) { core.changed() }
+    val nearbyPerms = (Ble.permissions() + BleServe.permissions() + Direct.permission()).distinct()
+    val nearbyAllowed = nearbyPerms.all { RuntimeGrant.granted(ctx, it) }
+    val (nearbyAction, askNearby) = runtimeGrantAction(core, ctx, nearbyPerms)
+    val (notifyAction, askNotify) = runtimeGrantAction(core, ctx,
+        if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList(),
+        notifications = true)
+    val (micAction, askMic) = runtimeGrantAction(core, ctx, listOf(Manifest.permission.RECORD_AUDIO))
     // Every permission and feature in one place: each is asked for only when switched on elsewhere,
     // or here.
     MacCard(tr("Permissions")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        if (Build.VERSION.SDK_INT >= 33) Setup(tr("Notifications"), tr("Incoming files, pairing requests and connection status"),
-            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED, tr("Allow")) {
-            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        Setup(tr("Notifications"), tr("Incoming files, pairing requests and connection status"),
+            RuntimeGrant.notificationsEnabled(ctx), notifyAction, onClick = askNotify)
+        Setup(tr("Microphone"), tr("Record voice notes and share this device’s sound"),
+            RuntimeGrant.granted(ctx, Manifest.permission.RECORD_AUDIO), micAction, onClick = askMic)
         // Calls, Messages, Photos and Files on $name (Hub): what each needs, asked here too.
         for ((what, hint) in listOf(
             "calls" to tr("Answer and make calls on {name}", "name" to name),
@@ -1960,9 +2391,7 @@ private fun GeneralPage(core: Core, v: Int) {
             },
             core.adb.autoOffEnabled, enabled = core.adb.canEnable,
         ) { core.adb.setAutoOff(it) }
-        Setup(tr("Nearby devices"), tr("Bluetooth and Wi-Fi Direct, when {name} isn’t on this network", "name" to name), nearbyAllowed, tr("Allow")) {
-            askNearby.launch(nearbyPerms)
-        }
+        Setup(tr("Nearby devices"), tr("Bluetooth and Wi-Fi Direct, when {name} isn’t on this network", "name" to name), nearbyAllowed, nearbyAction, onClick = askNearby)
         if (core.input.supported) Setup(tr("Mouse and keyboard"), tr("Accessibility service: control from {name} without wireless debugging", "name" to name), core.input.on, tr("Allow")) { core.input.openSettings() }
         else MacRow(tr("Mouse and keyboard"), tr("Uses wireless debugging. The Accessibility service requires the full version of TwinDesk"))
         Setup(tr("Display over other apps"), tr("Shows the pointer from {name}", "name" to name), core.pointer.allowed, tr("Allow")) {
@@ -2134,7 +2563,8 @@ private fun AboutPage(core: Core, v: Int) {
     Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Logo(110)
         Text("TwinDesk", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = pal.text, modifier = Modifier.padding(top = 10.dp))
-        Text(tr("Version {version}", "version" to BuildConfig.VERSION_NAME), color = pal.muted)
+        val build = BuildConfig.FORK_BUILD.toString().padStart(3, '0')
+        Text(tr("Version {version}", "version" to "${BuildConfig.VERSION_NAME} ($build)"), color = pal.muted)
         Text(tr("Use your computer and phone together as one workspace."), color = pal.muted, modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
     }
     val ctx = LocalContext.current
@@ -2173,10 +2603,12 @@ private fun AboutPage(core: Core, v: Int) {
         SwitchRow(tr("Check automatically"), tr("Looks for new releases on GitHub every few hours"), u.auto) { u.auto = it }
         SwitchRow(tr("Install automatically"), tr("Downloads a new version and installs it when no computer is connected. Settings and permissions stay"), u.install) { u.install = it }
     }
+    if (BuildConfig.UPDATER) ForkUpdateCard(core, v)
     MacCard(tr("Made by")) {
         MacRow("Inuka Asith", "inukaasith.vercel.app", first = true) { Secondary(tr("Portfolio")) { open("https://inukaasith.vercel.app") } }
-        MacRow(tr("Source code"), "github.com/InukaAsith/TwinDesk") { Secondary("GitHub") { open("https://github.com/InukaAsith/TwinDesk") } }
-        MacRow(tr("Releases"), tr("New versions for every platform")) { Secondary(tr("Open")) { open("https://github.com/InukaAsith/TwinDesk/releases") } }
+        MacRow(tr("Source code"), "github.com/alexfoxtm/TwinDesk") { Secondary("GitHub") { open("https://github.com/alexfoxtm/TwinDesk") } }
+        MacRow(tr("Releases"), tr("Downloads for this fork")) { Secondary(tr("Open")) { open("https://github.com/alexfoxtm/TwinDesk/releases") } }
+        MacRow(tr("Upstream releases"), tr("InukaAsith/TwinDesk builds are a different app. They are not installed as updates.")) { Secondary(tr("Open")) { open("https://github.com/InukaAsith/TwinDesk/releases") } }
     }
     MacCard(tr("License")) {
         MacRow(tr("GNU General Public License v3"), tr("Free and open source. Copyright © 2026 inukaasith"), first = true) {
@@ -2184,7 +2616,76 @@ private fun AboutPage(core: Core, v: Int) {
         }
         MacRow(tr("Screen, input and sound over wireless debugging"), "scrcpy-server (Apache-2.0)")
         MacRow(tr("Network"), "OkHttp (Apache-2.0)")
+        MacRow(tr("Files with LocalSend-compatible apps"), "LocalSend Protocol v2.2. No LocalSend code is included. TwinDesk is not affiliated with LocalSend.")
     }
     Text(tr("Crafted with ☕ and ❤️ in Sri Lanka 🇱🇰"), color = pal.muted, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp))
+}
+
+@Composable
+private fun ForkUpdateCard(core: Core, version: Int) {
+    @Suppress("UNUSED_EXPRESSION") version
+    val update = core.updates.fork
+    val mac = core.link.host?.takeIf { it.os == "mac" && core.link.connected && !core.link.ble }
+    val offered = update.offer?.let { "${it.version} (${it.build.toString().padStart(3, '0')})" }
+    val hint = when (update.stage) {
+        "checking" -> tr("Checking…")
+        "current" -> tr("Up to date")
+        "downloading" -> tr("Downloading… {percent}%", "percent" to (update.progress * 100).toInt())
+        "installing" -> tr("Installing…")
+        "error" -> update.error.ifEmpty { tr("Couldn’t update") }
+        "offered" -> offered ?: ""
+        "ready" -> listOfNotNull(offered, update.error.takeIf { it.isNotEmpty() }).joinToString(" · ")
+        else -> mac?.let { tr("On {name}", "name" to it.name) } ?: tr("Connect to your Mac to check for a fork update.")
+    }
+    MacCard {
+        MacRow(tr("Update from your Mac"), hint, first = true) {
+            when (update.stage) {
+                "offered" -> Primary(tr("Download")) { update.download() }
+                "downloading" -> Secondary(tr("Cancel")) { update.cancel() }
+                "ready" -> Primary(tr("Install now")) { update.installNow() }
+                "checking", "installing" -> Unit
+                else -> if (mac != null) Secondary(tr("Check now")) { update.checkNow() }
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun <T> SetupGate(
+    focusGains: State<Int>,
+    inputs: (Boolean, Int, Int) -> Any,
+    readItems: () -> T,
+    shouldShow: (T) -> Boolean,
+    content: @Composable (T) -> Unit,
+): Boolean {
+    val ctx = LocalContext.current
+    var visible by remember { mutableStateOf(true) }
+    var tick by remember { mutableStateOf(0) }
+    val permissionInputs = inputs(visible, tick, focusGains.value)
+    val items = remember(ctx, permissionInputs) { readItems() }
+    val showSetup = shouldShow(items)
+    SideEffect { visible = showSetup }
+    if (showSetup) {
+        SetupRefreshEffect { tick++ }
+        content(items)
+    }
+    return showSetup
+}
+
+@Composable
+internal fun SetupRefreshEffect(refresh: () -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentRefresh by androidx.compose.runtime.rememberUpdatedState(refresh)
+    LaunchedEffect(lifecycle) { refreshSetupWhileResumed(lifecycle) { currentRefresh() } }
+}
+
+internal suspend fun refreshSetupWhileResumed(lifecycle: Lifecycle, refresh: () -> Unit) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        while (true) {
+            kotlinx.coroutines.delay(1500)
+            refresh()
+        }
+    }
 }

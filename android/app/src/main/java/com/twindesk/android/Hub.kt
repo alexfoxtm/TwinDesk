@@ -2,7 +2,7 @@
 // Calls, Messages, Photos and Files on the computer (shared/phonehub.js there). Each is off until it is
 // switched on (its page on the computer, or Overview here), and while it's off nothing of it runs:
 // no receiver, no observer, no thread, and the classes that do the work (Calls.kt, Messages.kt,
-// Media.kt, FsBrowse.kt) aren't even made. Switched off, or the session gone: all of it stops at once.
+// Media.kt, MediaAlerts.kt, FsBrowse.kt) aren't even made. Switched off, or the session gone: all of it stops at once.
 // What each needs is asked for when it's switched on (here, or Allow at the top of its page on
 // the computer), never in Setup.
 package com.twindesk.android
@@ -35,6 +35,8 @@ class Hub(core: Core) : Feature(core) {
     @Volatile var callsOn = false; private set
     @Volatile var messagesOn = false; private set
     @Volatile var mediaOn = false; private set
+    @Volatile var mediaAlertsOn = false; private set // the computer shows a notification for new camera photos and videos (its own switch)
+    @Volatile var photoSaveGrant: Any? = null; private set
     @Volatile var filesOn = false; private set // the computer browses this phone's storage (All files access)
     @Volatile var btAudio = false; private set // the computer takes calls' sound over Bluetooth
     @Volatile private var btAddress = "" // the computer's Bluetooth address (hub.bt)
@@ -45,8 +47,10 @@ class Hub(core: Core) : Feature(core) {
     fun appCallPosted(sbn: android.service.notification.StatusBarNotification, appName: String, title: String): Boolean =
         callsOn && (calls?.appPosted(sbn, appName, title) ?: false)
     fun appCallRemoved(key: String) { calls?.appRemoved(key) }
-    private var messages: Messages? = null
-    private var media: Media? = null
+    @Volatile private var messages: Messages? = null
+    @Volatile private var policyRoute: Link.TrustedRoute? = null // the route whose hub.policy is in force
+    @Volatile private var media: Media? = null
+    private var alerts: MediaAlerts? = null
     private var fs: FsBrowse? = null
 
     // One background thread for the three's queries: made when one is first used, gone when all are off.
@@ -66,9 +70,10 @@ class Hub(core: Core) : Feature(core) {
     // A new session, or none: all off until the computer says (hub.policy).
     private fun reset() {
         peer = false
-        callsOn = false; messagesOn = false; mediaOn = false; filesOn = false; btAudio = false
+        callsOn = false; messagesOn = false; mediaOn = false; mediaAlertsOn = false; filesOn = false; btAudio = false
         btAddress = ""
         lastState = ""
+        policyRoute = null
         apply()
     }
 
@@ -76,16 +81,23 @@ class Hub(core: Core) : Feature(core) {
 
     override fun onClosed() = reset()
 
-    override fun onMessage(t: String, m: JSONObject): Boolean {
+    override fun onMessage(t: String, m: JSONObject): Boolean = onMessage(t, m, null)
+
+    internal fun onMessage(t: String, m: JSONObject, route: Link.TrustedRoute?): Boolean {
         when (t) {
             Proto.T.HUB_POLICY -> {
                 peer = true
+                // Each message carries a fresh route object: keep the one in force while it is the same socket and pair.
+                if (policyRoute?.let { r -> route?.matches(r.marker, r.id, r.fp) } != true) policyRoute = route
                 callsOn = m.optBoolean("calls")
+                val messagesChanged = messagesOn != m.optBoolean("messages")
                 messagesOn = m.optBoolean("messages")
                 mediaOn = m.optBoolean("media")
+                mediaAlertsOn = m.optBoolean("mediaAlerts") // only a computer that shows them sends it
                 filesOn = m.optBoolean("files")
                 btAudio = m.optBoolean("bt")
                 apply()
+                if (messagesChanged) core.notifs.messagePolicyChanged()
                 lastState = ""
                 sendState()
                 core.changed()
@@ -99,17 +111,24 @@ class Hub(core: Core) : Feature(core) {
             Proto.T.CALL_DO -> calls?.act(m) ?: core.send(msg(Proto.T.CALL_DONE, "a" to m.str("a", 20), "ok" to false, "error" to "off"))
             Proto.T.CALL_LOG -> calls?.let { c -> run { core.send(msg(Proto.T.CALL_LOG, "items" to c.log(m.optInt("n", 100)))) } }
             Proto.T.CONTACTS -> calls?.let { c -> val q = m.str("q", 80); run { core.send(msg(Proto.T.CONTACTS, "q" to q, "items" to c.contacts(q))) } }
-            Proto.T.SMS_THREADS -> messages?.let { s -> run { core.send(msg(Proto.T.SMS_THREADS, "items" to s.threads(m.optInt("n", 60)))) } }
-            Proto.T.SMS_THREAD -> messages?.let { s -> run { core.send(s.thread(m)) } }
-            Proto.T.SMS_PART -> messages?.let { s -> val id = m.str("id", 40); run { core.send(msg(Proto.T.SMS_PART, "id" to id, "data" to s.part(id))) } }
-            Proto.T.SMS_SEND -> messages?.send(m) ?: core.send(msg(Proto.T.SMS_SENT, "ref" to m.str("ref", 60), "ok" to false, "error" to "off"))
+            Proto.T.SMS_THREADS -> carrierRead(route) { s ->
+                val country = MessageChat.simCountry(core.ctx)
+                msg(Proto.T.SMS_THREADS, "items" to s.threads(m.optInt("n", 60), country),
+                    "nanp" to (country == "US" || country == "CA"))
+            }
+            Proto.T.SMS_THREAD -> carrierRead(route) { it.thread(m) }
+            Proto.T.SMS_PART -> carrierRead(route) { s ->
+                val id = m.str("id", 40)
+                msg(Proto.T.SMS_PART, "id" to id, "data" to s.part(id))
+            }
+            Proto.T.SMS_SEND -> messages?.takeIf { messagesOn }?.send(m, route) ?: core.link.sendFor(route, msg(Proto.T.SMS_SENT, "ref" to m.str("ref", 60), "ok" to false, "error" to "off"))
             // Pictures never go through Bluetooth (they held up everything else): USB, Wi-Fi, Wi-Fi Direct.
             Proto.T.MEDIA_ALBUMS -> if (mediaOn && !core.link.ble) media().let { md -> run { core.send(md.albums()) } }
             Proto.T.MEDIA_LIST -> if (mediaOn && !core.link.ble) media().let { md -> run { core.send(md.list(m)) } }
             Proto.T.MEDIA_THUMB -> if (mediaOn && !core.link.ble) media().thumbs(m.optJSONArray("ids"))
             Proto.T.MEDIA_VIEW -> if (mediaOn && !core.link.ble) media().let { md -> val id = m.str("id", 40); run { core.send(msg(Proto.T.MEDIA_VIEW, "id" to id, "data" to md.view(id))) } }
             Proto.T.MEDIA_SAVE -> if (mediaOn) media().let { md -> val ids = m.optJSONArray("ids"); run { md.save(ids) } }
-            Proto.T.MEDIA_DELETE -> if (mediaOn) media().let { md -> val ids = m.optJSONArray("ids"); run { core.send(md.delete(ids)) } }
+            Proto.T.MEDIA_DELETE -> mediaDelete(m, route)
             Proto.T.FS_LIST -> if (filesOn) fs().let { f -> run { core.send(f.list(m)) } }
             Proto.T.FS_DO -> if (filesOn) fs().let { f -> run { core.send(f.act(m)) } }
             Proto.T.FS_SAVE -> if (filesOn) fs().let { f -> val paths = m.optJSONArray("paths"); run { f.save(paths) } }
@@ -119,7 +138,57 @@ class Hub(core: Core) : Feature(core) {
         return true
     }
 
-    private fun media(): Media = media ?: Media(this, core).also { media = it }
+    private fun carrierRead(route: Link.TrustedRoute?, query: (Messages) -> JSONObject) {
+        val service = messages ?: return
+        fun current() = messages === service && messagesOn && core.link.accepts(route)
+        if (!current()) return
+        run {
+            if (!current()) return@run
+            val result = query(service)
+            if (current()) core.link.sendFor(route, result)
+        }
+    }
+
+    // A carrier send may dispatch only from the Messages instance the policy in force started, while
+    // Messages is still on: the same socket with Messages since switched off (Files keeping the
+    // worker alive) is not enough.
+    internal fun messagesCurrent(service: Messages): Boolean = messagesOn && messages === service
+
+    internal fun matchChat(m: JSONObject, route: Link.TrustedRoute?) {
+        messages?.matchChat(m, route)
+    }
+
+    fun savePhotoAs(m: JSONObject, source: okhttp3.WebSocket) {
+        val batch = m.opt("batch") as? String ?: return
+        val id = m.opt("id") as? String ?: return
+        val grant = photoSaveGrant ?: return
+        if (!batch.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+            || !id.matches(Regex("i[0-9]{1,18}"))) return
+        val md = media()
+        run {
+            if (grant !== photoSaveGrant || !core.link.photoRoute(source)) return@run
+            val sent = md.savePhotoAs(id, batch, source, grant)
+            if (!sent) core.link.sendPhoto(msg(Proto.T.MEDIA_SAVE_AS, "batch" to batch, "ok" to false), source)
+        }
+    }
+
+    private fun mediaDelete(m: JSONObject, route: Link.TrustedRoute?) {
+        if (!mediaOn || !core.link.accepts(route) || policyRoute?.let { r -> route?.matches(r.marker, r.id, r.fp) } != true) return
+        val md = media()
+        if (!mediaCurrent(md, route)) return
+        run {
+            if (!mediaCurrent(md, route)) return@run
+            val reply = md.delete(m, route)
+            if (mediaCurrent(md, route)) core.link.sendFor(route, reply)
+        }
+    }
+
+    internal fun mediaCurrent(service: Media, route: Link.TrustedRoute?): Boolean =
+        mediaOn && media === service && core.link.accepts(route) &&
+            policyRoute?.let { r -> route?.matches(r.marker, r.id, r.fp) } == true &&
+            service.route?.let { r -> route?.matches(r.marker, r.id, r.fp) } == true
+
+    private fun media(): Media = media ?: Media(this, core, policyRoute).also { media = it }
 
     private fun fs(): FsBrowse = fs ?: FsBrowse(core).also { fs = it }
 
@@ -127,13 +196,30 @@ class Hub(core: Core) : Feature(core) {
     // permissions change: start() does nothing when already running.
     private fun apply() {
         val live = core.link.connected && peer
+        if (live && mediaOn && perm("media") in listOf("ok", "partial")) {
+            if (photoSaveGrant == null) photoSaveGrant = Any()
+        } else if (photoSaveGrant != null) {
+            photoSaveGrant = null
+            core.files.photoRouteChanged()
+        }
         if (live && callsOn) (calls ?: Calls(this, core).also { calls = it }).start() else { calls?.stop(); calls = null }
-        if (live && messagesOn) (messages ?: Messages(this, core).also { messages = it }).start() else { messages?.stop(); messages = null }
+        // Messages' observer belongs to the route whose policy started it; a new route gets a new one.
+        if (live && messagesOn && messages != null && messages?.route !== policyRoute) { messages?.stop(); messages = null }
+        if (live && messagesOn) (messages ?: Messages(this, core, policyRoute).also { messages = it }).start() else { messages?.stop(); messages = null }
+        if (live && mediaOn && media != null && media?.route !== policyRoute) { media?.stop(); media = null }
         if (!(live && mediaOn)) { media?.stop(); media = null }
+        synchronized(this) {
+            if (alertsLive()) (alerts ?: MediaAlerts(this, core).also { alerts = it }).start() else { alerts?.stop(); alerts = null }
+        }
         if (!(live && filesOn)) fs = null
         if (!(live && (callsOn || messagesOn || mediaOn || filesOn))) synchronized(this) { io?.shutdownNow(); io = null }
         watchBonds(live && callsOn && btAudio)
     }
+
+    // New camera photos and videos are told to the computer (MediaAlerts.kt): it asked for them, in
+    // this session, with Photos on here and there and all of the gallery allowed (with only chosen
+    // photos allowed a new one can't be seen). Anything else: nothing watches, asks or sends.
+    fun alertsLive() = core.link.connected && peer && mediaOn && mediaAlertsOn && perm("media") == "ok"
 
     // The person switched one here: the computer follows (it keeps the setting).
     fun set(what: String, on: Boolean) {
@@ -160,7 +246,7 @@ class Hub(core: Core) : Feature(core) {
                 .put("sims", calls?.sims() ?: JSONArray()).put("companion", CallCompanion.allowed(core.ctx)),
             "messages" to JSONObject().put("perm", perm("messages")).put("missing", jsonArray(missing("messages"))).put("sims", messages?.sims() ?: JSONArray())
                 .put("mms", true), // pictures and group texts (sms.send image, addrs)
-            "media" to JSONObject().put("perm", perm("media")).put("remove", true), // media.delete
+            "media" to JSONObject().put("perm", perm("media")).put("remove", true).put("trash", Build.VERSION.SDK_INT >= 30).put("alerts", true).put("saveAs", true),
             "files" to JSONObject().put("perm", perm("files")),
             "bt" to if (callsOn) bt() else JSONObject(),
             "opens" to Settings.canDrawOverlays(core.ctx), // Allow on the computer opens the prompt here (else a notification)

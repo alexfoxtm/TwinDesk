@@ -211,6 +211,26 @@ class SpaceLook {
     this.againForce = false;
     this.againOpts = null;
     this.ticket = 0;
+    this.sampledSession = null;
+    this.sampledView = null;
+    this.pendingDemand = null;
+  }
+
+  demand({ session, view, still, invalidated = false }) {
+    const viewed = view();
+    const changed = session !== this.sampledSession || !S.fenceView(this.sampledView, viewed);
+    if (!invalidated && !changed && (!viewed || this.busy)) return;
+    if (this.busy) {
+      const dirty = invalidated || this.pendingDemand?.session === session &&
+        this.pendingDemand.invalidated;
+      this.pendingDemand = { session, view, still, invalidated: dirty };
+      return;
+    }
+    if (!still()) return;
+    if (session !== this.sampledSession) this.retried = false;
+    this.sampledSession = session;
+    this.sampledView = viewed;
+    this.refresh({ view, still, force: invalidated || changed });
   }
 
   current() {
@@ -238,6 +258,7 @@ class SpaceLook {
     }
     const finish = (look) => {
       if (ticket !== this.ticket) return;
+      let retry = false;
       let now = null;
       let stale = typeof still === 'function' && !still();
       if (!stale && fence) {
@@ -256,6 +277,9 @@ class SpaceLook {
         try { if (opts && opts.onStale) opts.onStale(); } catch (_) { /* the session is already gone */ }
       } else {
         this.look = look;
+        // A failed read with nothing else due leaves the phone without a catalog: one more try.
+        retry = !look && !this.retried;
+        this.retried = !look;
         const finger = spaceFinger(look);
         const diff = finger !== this.finger;
         this.finger = finger;
@@ -263,6 +287,16 @@ class SpaceLook {
         try { if (opts && opts.onFresh) opts.onFresh(); } catch (_) { /* the session is already gone */ }
       }
       if (again) this.refresh(againForce ? Object.assign({}, againOpts, { force: true }) : againOpts);
+      const pending = this.pendingDemand;
+      this.pendingDemand = null;
+      if (pending && pending.still()) this.demand(pending);
+      if (retry && !this.busy) {
+        const t = setTimeout(() => {
+          if (this.busy || this.look || (typeof still === 'function' && !still())) return;
+          this.refresh(Object.assign({}, opts, { force: true }));
+        }, 1000);
+        if (t && t.unref) t.unref();
+      }
     };
     this.helper.request('spacesLook', {}).then((look) => {
       finish(look && typeof look === 'object' ? look : null);
@@ -319,4 +353,19 @@ function spaceFinger(look) {
   });
 }
 
-module.exports = { SpaceSwitch, SpaceLook, DesktopRefresh };
+// A route's current view is rebuilt on every read. Fence the demand to its selected outbound socket.
+function meshLookOptions(peer, stream, current = peer.current) {
+  const session = current?.conn;
+  if (!session) return null;
+  const id = current.deviceId;
+  return {
+    session,
+    view: () => stream.byId.get(id)?.viewedDisplay() ?? null,
+    still: () => {
+      const now = peer.current;
+      return now?.deviceId === id && now.conn === session;
+    },
+  };
+}
+
+module.exports = { SpaceSwitch, SpaceLook, DesktopRefresh, meshLookOptions };

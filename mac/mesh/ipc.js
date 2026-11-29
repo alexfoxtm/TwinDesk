@@ -2,25 +2,36 @@
 // Actions from the control window (and the menu bar): validate, save settings, apply.
 'use strict';
 
-const { ipcMain, shell, app, screen, dialog, clipboard, Menu } = require('electron');
+const { ipcMain, shell, app, screen, dialog, clipboard, Menu, systemPreferences } = require('electron');
+const { pathToFileURL } = require('node:url');
 const P = require('../../shared/protocol.js');
 const CL = require('../../shared/cursorlock.js');
 const Crossing = require('../../shared/crossing.js');
-const { LINKS } = require('../../shared/about.js');
+const { LINKS: ABOUT_LINKS } = require('../../shared/about.js');
+const LINKS = {
+  ...ABOUT_LINKS,
+  github: 'https://github.com/alexfoxtm/TwinDesk',
+  releases: 'https://github.com/alexfoxtm/TwinDesk/releases',
+  upstream: 'https://github.com/InukaAsith/TwinDesk/releases',
+};
 const store = require('./store');
+const { createLocationRequest } = require('../location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('../connect-plan');
 
 const SETTINGS_URLS = {
+  camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+  microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
   screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
   inputMonitoring: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent',
   localNetwork: 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
+  automation: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation',
   fullDisk: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
   bluetooth: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth',
   location: 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices',
   extensions: 'x-apple.systempreferences:com.apple.ExtensionsPreferences?Sharing',
 };
-const TABS = ['phone', 'overview', 'connection', 'mirror', 'papps', 'calls', 'messages', 'media', 'pfiles', 'share', 'receive', 'cursor', 'keyboard', 'clipboard', 'notifications', 'files', 'mount', 'terminal', 'audio', 'camera', 'remote', 'deck', 'rezume', 'apps', 'multi', 'debug', 'web', 'airplay', 'iossign', 'general', 'about'];
+const TABS = ['phone', 'overview', 'connection', 'mirror', 'papps', 'calls', 'messages', 'media', 'pfiles', 'share', 'receive', 'cursor', 'keyboard', 'activity', 'clipboard', 'notifications', 'files', 'mount', 'terminal', 'audio', 'camera', 'remote', 'deck', 'rezume', 'apps', 'multi', 'debug', 'web', 'airplay', 'iossign', 'general', 'about'];
 
 const bool = (v) => !!v;
 const clamp = (lo, hi, dflt) => (v) => {
@@ -47,7 +58,7 @@ const SCHEMA = {
   audio: { send: bool, receive: bool, muteLocal: bool, volume: clamp(0, 1, 1), phoneMedia: bool, micSend: bool, micReceive: bool, micDevice: devId, micOut: devId, routes: (v) => require('../../shared/sound-route.js').normRoutes(v), sync: bool }, // mic*: shared/mic.js; routes, sync: the mixer (shared/sound-route.js)
   terminal: { allowPc: bool, connectPc: bool },
   files: { acceptDrops: bool, reveal: bool, dragEdge: bool, outboxHours: oneOf([0, 1, 24, 168], 24), clipReceived: bool, shortcuts: bool, copyKeys: accel('Control+Alt+C'), pasteKeys: accel('Control+Alt+V') },
-  notifs: { send: bool, receive: bool, hideText: bool },
+  notifs: { send: bool, receive: bool, hideText: bool, batteryAlerts: bool },
   smb: { connectPc: bool },
   apps: { offer: bool, onVirtual: bool, moveWindows: bool, moveKey: oneOf(['ControlRight', 'ControlLeft', 'ShiftRight', 'ShiftLeft', 'AltRight', 'AltLeft', 'MetaRight', 'MetaLeft'], 'MetaRight') }, // moveWindows: Apps › Move windows (movewin.js)
   receive: { on: bool, fullScreen: bool, input: bool, framegen: bool },
@@ -112,6 +123,7 @@ function setupIpc(ctx) {
     if (plan.id && up(plan.id)) return report('');
     if (plan.action === 'phone') {
       report('');
+      ctx.hub.wantSelect(String(plan.id));
       return ctx.phone.connect(plan.id);
     }
     if (plan.action === 'invite') {
@@ -144,6 +156,7 @@ function setupIpc(ctx) {
     link.startPairing({ address: plan.address, port: plan.port || P.PORT, macName: plan.name });
   }
 
+  const requestLocation = createLocationRequest(ctx, pushState, () => shell.openExternal(SETTINGS_URLS.location));
   const actions = {
     async connectAddress(text) {
       const address = String(text || '').trim();
@@ -155,13 +168,20 @@ function setupIpc(ctx) {
       connectTo(dev, address); // no answer: try the WSS port directly (a Mac host answers there)
     },
     connectPhone(deviceId) {
-      ctx.phone.connect(String(deviceId));
+      ctx.proximityLock?.cancel();
+      const id = String(deviceId);
+      ctx.hub.wantSelect(id);
+      ctx.phone.connect(id);
     },
     disconnectPhone() {
+      ctx.notifs?.clearOtp?.();
+      ctx.proximityLock?.cancel();
       ctx.phone.disconnect();
     },
     // Disconnect the session (phone or computer); Connect again / Take over the Mac we're a guest of.
     disconnect() {
+      ctx.notifs?.clearOtp?.();
+      ctx.proximityLock?.cancel();
       if (ctx.server.current && P.isPhoneOs(ctx.server.current.os)) return ctx.phone.disconnect();
       ctx.server.disconnect();
     },
@@ -203,6 +223,12 @@ function setupIpc(ctx) {
       if (open === false) {
         for (const v of ctx.phoneViews.list()) if (v.kind === 'camera') ctx.phoneViews.close(v.id);
       } else ctx.phoneViews.openCamera(opts);
+    },
+    takePhoto() { // Camera › Take a photo with the phone (shared/phonephoto.js), the active Android phone
+      return !!ctx.takePhoto && ctx.takePhoto();
+    },
+    scanDocument() { // Camera › Scan document (shared/phonephoto.js), the active Android phone
+      return !!ctx.scanDocument && ctx.scanDocument();
     },
     phoneOpenApp(arg) {
       if (arg && typeof arg.id === 'string') ctx.phoneViews.openApp(arg.id.slice(0, 200), String(arg.name || '').slice(0, 100));
@@ -258,9 +284,12 @@ function setupIpc(ctx) {
     },
     forgetPeer(deviceId) {
       if (!ctx.hub) return;
+      ctx.notifs?.clearOtp?.(String(deviceId));
+      ctx.proximityLock?.forget(String(deviceId));
       ctx.hub.forgetPeer(String(deviceId));
       ctx.kvm.forgetDevice(String(deviceId)); // it leaves the shared layout too (docs/mesh.md)
       ctx.terminal.forget(String(deviceId));
+      if (ctx.batteryAlerts) ctx.batteryAlerts.forget(String(deviceId));
     },
     confirmGuestCode() {
       ctx.link.confirmCode();
@@ -277,13 +306,33 @@ function setupIpc(ctx) {
       ctx.discovery.refresh();
     },
     copyText(text) {
-      if (typeof text === 'string' && text.length < 200) clipboard.writeText(text);
+      if (typeof text === 'string' && text.length < 200) {
+        require('../../shared/otp.js').invalidateQuietCopy();
+        clipboard.writeText(text);
+      }
+    },
+    // Activity copies a notification or a call. Text only, capped, never a path and never a shell.
+    copyLiteral(text) {
+      if (typeof text !== 'string' || !text || text.length > 256 * 1024 || !clipboard) return;
+      require('../../shared/otp.js').invalidateQuietCopy();
+      clipboard.writeText(text);
     },
     // Ask first (that puts TwinDesk in the System Settings list), then open the pane.
     async allowPermission(kind) {
       if (!SETTINGS_URLS[kind]) return;
+      if (kind === 'location') return requestLocation();
       let granted = false;
-      if (kind !== 'localNetwork' && ctx.helper.running) {
+      if (kind === 'screen') {
+        try { granted = ctx.notifs.nativePermission.requestScreen(); }
+        catch (err) { console.warn(`[permissions] Screen Recording request failed: ${err.message}`); }
+      } else if (kind === 'accessibility') {
+        try { granted = systemPreferences.isTrustedAccessibilityClient(true); }
+        catch (err) { console.warn(`[permissions] Accessibility request failed: ${err.message}`); }
+      } else if (kind === 'camera' || kind === 'microphone') {
+        const status = systemPreferences.getMediaAccessStatus(kind);
+        try { granted = status === 'granted' || (status === 'not-determined' && await systemPreferences.askForMediaAccess(kind)); }
+        catch (err) { console.warn(`[permissions] ${kind} request failed: ${err.message}`); }
+      } else if (kind === 'inputMonitoring' && ctx.helper.running) {
         try {
           granted = !!(await ctx.helper.request('requestAccess', { kind })).granted;
         } catch {}
@@ -314,6 +363,7 @@ function setupIpc(ctx) {
     setSharingOpts(partial) {
       const was = { steady: settings.sharing.pace === 'steady', fps: settings.sharing.fps || 0 };
       setGroup('sharing', partial);
+      ctx.stream.syncScopedScreens();
       ctx.pcView.applySettings(); // playback pace in the open viewer
       // Steady is set up per session (the viewer's answer), the frame rate too: a new one.
       if (ctx.stream && ctx.stream.active && (was.steady !== (settings.sharing.pace === 'steady') || was.fps !== (settings.sharing.fps || 0))) ctx.stream.restart('playback changed');
@@ -331,9 +381,9 @@ function setupIpc(ctx) {
     },
     setStreamInput(on) {
       settings.streamInput = !!on;
+      ctx.stream.syncScopedScreens();
       save();
       if (!on) ctx.input.releaseAll();
-      for (const pid of ctx.hub.bus.connectedIds()) ctx.hub.bus.send(pid, { t: P.T.STREAM_INPUT, on: !!on }); // every viewer goes view-only when off
     },
     // Share this Mac's screen with one device its own way: { mode: 'default'|'none'|'mirror'|'virtual', displayId? }.
     setStreamTarget(o, more) {
@@ -471,9 +521,17 @@ function setupIpc(ctx) {
       Object.assign(settings.notifs, require('../../shared/notifrules.js').clean(partial, settings.notifs)); // style, otpCopy, quiet, phoneApps
       save();
       ctx.notifs.applySettings();
+      if (ctx.batteryAlerts) ctx.batteryAlerts.setting(!!settings.notifs.batteryAlerts);
     },
     muteNotifApp(arg) {
       if (arg && typeof arg.app === 'string') ctx.notifs.setMuted(arg.app.slice(0, 200), !!arg.muted);
+    },
+    async allowNativeNotifications() {
+      const permission = await ctx.notifs.nativePermission.request();
+      if (permission.authorization !== 'authorized' || permission.alerts !== 'enabled') {
+        const id = permission.bundleId ? '?id=' + encodeURIComponent(permission.bundleId) : '';
+        shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension' + id);
+      }
     },
     // Full Disk Access has no request API: open the pane and show TwinDesk in Finder to drag in.
     allowFullDisk() {
@@ -497,6 +555,9 @@ function setupIpc(ctx) {
     clearFiles() {
       ctx.drop.clearRecent();
       if (ctx.fileSend) ctx.fileSend.clearRecent();
+    },
+    showFileShelf() {
+      ctx.showFileShelf();
     },
     setSmb(partial) {
       setGroup('smb', partial);
@@ -557,6 +618,7 @@ function setupIpc(ctx) {
     },
     // Bluetooth when not on one network (netlink.js, blepipe.js).
     setNet(partial) {
+      if (partial?.ble === false && settings.net.ble !== false) ctx.proximityLock?.reset();
       if (typeof partial.ble === 'boolean') settings.net.ble = partial.ble;
       if (typeof partial.blePc === 'boolean') settings.net.blePc = partial.blePc;
       if (typeof partial.bleWifiOff === 'boolean') settings.net.bleWifiOff = partial.bleWifiOff; // blepolicy.js wifiQuiet
@@ -612,6 +674,7 @@ function setupIpc(ctx) {
       const Mods = require('../../shared/modules.js');
       settings.modules = typeof m.restored === 'string' ? Mods.restored(settings.modules, m.restored) : Mods.set(settings.modules, String(m.id), m.on === true, m.wasOn === true);
       save();
+      if (ctx.onModulesChanged) ctx.onModulesChanged();
       ctx.pushState();
     },
     // TwinDesk iPhone (shared/iossign.js): one action, and Choose an IPA….
@@ -735,6 +798,12 @@ function setupIpc(ctx) {
       ctx.updateAwake();
       if (ctx.applyLocalApi) ctx.applyLocalApi(); // General › Local API
     },
+    setProximityLock(on) {
+      if (typeof on !== 'boolean') return;
+      settings.app.proximityLock = on;
+      if (!on) ctx.proximityLock?.cancel();
+      save();
+    },
     setUpdates(partial) {
       setGroup('updates', partial);
       if (partial && typeof partial.install === 'boolean') ctx.updates.setInstall(partial.install);
@@ -800,7 +869,6 @@ function setupIpc(ctx) {
       if ((ctx.chats && ctx.chats())) (ctx.chats && ctx.chats()).sync();
       ctx.pushState();
     },
-    // A phone chat's notification answered here (its own Reply).
     // Keep history: {do: 'set', save, days} | {do: 'unlock', what} | {do: 'clear'} (shared/histkeeper.js).
     history(r) {
       if (ctx.history && r && typeof r === 'object') ctx.history.act(r);
@@ -808,13 +876,6 @@ function setupIpc(ctx) {
     // Connection › Wireless debugging › Pair with a QR code: on while shown.
     adbQr(on) {
       if (ctx.adbQr) ctx.adbQr(on === true);
-    },
-    notifReply(r) {
-      if (r && typeof r === 'object' && r.chat) return void ((ctx.chats && ctx.chats()) && (ctx.chats && ctx.chats()).reply(String(r.chat), r.text, r.image, r.remove === true)); // a chat app's conversation (shared/chats.js)
-      if (!r || typeof r !== 'object' || !ctx.notifs) return;
-      if (r.dismiss) return void ctx.notifs.dismiss(String(r.id || '')); // Overview's × (shared/notifacts.js)
-      if (Number.isInteger(r.act)) return void ctx.notifs.act(String(r.id || ''), r.act); // one of its buttons
-      ctx.notifs.reply(String(r.id || ''), r.text);
     },
     // General › Appearance: { style }, { theme } and/or { accent } ('' follows the system); local only.
     setLook(o) {
@@ -842,7 +903,10 @@ function setupIpc(ctx) {
       ctx.pairing.respond(!!allow);
     },
     forget(deviceId) {
+      if (ctx.notifs?.clearOtp && deviceId != null && deviceId !== '') ctx.notifs.clearOtp(String(deviceId));
+      if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
       // The device can be a saved host or a paired client.
+      ctx.proximityLock?.forget(String(deviceId));
       if (ctx.link.hosts.some((h) => h.id === String(deviceId))) return ctx.link.forget(String(deviceId));
       ctx.pairing.forget(String(deviceId));
       ctx.terminal.forget(String(deviceId));
@@ -877,7 +941,51 @@ function setupIpc(ctx) {
     const dir = require('../../shared/applog.js').dir();
     if (typeof p === 'string' && dir && path.resolve(p).startsWith(path.resolve(dir) + path.sep)) shell.showItemInFolder(p);
   });
-  ipcMain.handle('qrPair', () => (ctx.qrPair ? ctx.qrPair() : { url: '' })); // Connection: the phone pairing QR code's link
+  const controlURL = pathToFileURL(`${__dirname}/control.html`).href;
+  ipcMain.handle('videoHandoff', ({ sender, senderFrame }, request) => {
+    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return { ok: false };
+    return require('../../shared/video-handoff.js').sendVideo(ctx.server, request);
+  });
+  ipcMain.handle('notifReply', ({ sender, senderFrame }, r) => {
+    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return false;
+    if (!r || typeof r !== 'object') return false;
+    if (r.chat) {
+      return typeof r.chat === 'string' && ctx.chats?.()?.reply?.(r.chat, r.text, r.image, r.remove === true, r.from, r.replySession) === true;
+    }
+    if (typeof r.id !== 'string' || !r.id) return false;
+    if (r.dismiss) return ctx.notifs?.dismiss?.(r.id) === true;
+    if (Number.isInteger(r.act)) return ctx.notifs?.act?.(r.id, r.act) === true;
+    return ctx.notifs?.reply?.(r.id, r.text, r.from, r.replySession) === true;
+  });
+  ipcMain.handle('copyNotif', ({ sender, senderFrame }, arg) => {
+    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return false;
+    if (!arg || typeof arg.id !== 'string' || typeof arg.from !== 'string' || typeof arg.copySession !== 'string') return false;
+    return ctx.notifs?.copyText?.(arg.id, arg.from, arg.copySession, arg.includeTitle === true) === true;
+  });
+  ipcMain.handle('copyOtp', ({ sender, senderFrame }, code) => {
+    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return false;
+    if (typeof code !== 'string' || !/^\d{4,8}$/.test(code.trim())) return false;
+    return ctx.notifs?.copyOtp ? ctx.notifs.copyOtp(code.trim()) === true : require('../../shared/otp.js').quietCopy(code.trim()) === true;
+  });
+  ipcMain.handle('useOtp', ({ sender, senderFrame }, id) => {
+    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return { ok: false, mode: 'refused' };
+    if (typeof id !== 'string' || !id || !ctx.notifs?.useOtp) return { ok: false, mode: 'refused' };
+    return ctx.notifs.useOtp(id);
+  });
+  const fromControl = ({ sender, senderFrame }) =>
+    senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  ipcMain.handle('qrPair', (event, route) => {
+    if (!ctx.qrPair || (route === 'embedded-tailnet' && !fromControl(event))) return { url: '' };
+    return ctx.qrPair(route);
+  });
+  ipcMain.handle('embeddedTailnet', (event, op) => {
+    const net = fromControl(event) ? ctx.embeddedTailnet : null;
+    if (!net) return { available: false, state: 'stopped' };
+    if (op === 'login') return net.start(true);
+    if (op === 'stop') return net.stop();
+    if (op === 'logout') return net.stop(true);
+    return net.view();
+  }); // Connection: the phone pairing QR code's link
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
   ipcMain.handle('deckApps', () => (ctx.deck ? ctx.deck.apps().catch(() => []) : [])); // the Deck page's app picker
   ipcMain.handle('deckPick', (_e, o) => (async () => { // the Deck page: a file, folder or script for a tile (its path stays here)
@@ -896,6 +1004,11 @@ function setupIpc(ctx) {
   ipcMain.handle('soundVolume', (_e, level) => require('../../shared/sound-local.js').volume('darwin', ctx.helper, level).catch(() => ({ volume: null })));
   ipcMain.handle('deckState', () => (ctx.deck ? ctx.deck.state().catch(() => ({})) : {})); // its sound, Bluetooth and display pickers
   ipcMain.handle('phoneListCameras', () => (ctx.phone && ctx.phone.bridge ? ctx.phone.bridge.listCameras() : [])); // Camera: the phone's cameras
+  const setNotifs = actions.setNotifs;
+  actions.setNotifs = (partial) => {
+    setNotifs(partial);
+    if (partial && partial.receive === true) void ctx.notifs.nativePermission.request();
+  };
   for (const [name, fn] of Object.entries(actions)) ipcMain.on(name, (_e, arg) => fn(arg));
   return actions;
 }

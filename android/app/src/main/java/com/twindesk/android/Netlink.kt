@@ -161,7 +161,6 @@ class Netlink(core: Core) : Feature(core) {
         synchronized(this) {
             peerCaps = null
             swapped = false
-            if (ticker == null) ticker = core.bg.scheduleWithFixedDelay({ tick() }, 1, 1, TimeUnit.SECONDS)
         }
         if (!onBle) return
         core.link.send(msg(Proto.T.NET_CAPS, "host" to direct.can(), "join" to direct.can(), "hotspot" to true))
@@ -217,6 +216,7 @@ class Netlink(core: Core) : Feature(core) {
     // asked for with Connect with Wi-Fi Direct; else the same Wi-Fi network. A group that's up
     // beside a session on the real network doesn't count.
     val via: String get() {
+        if (core.link.embedded) return "TwinDesk Network"
         if (core.link.wired) return "USB"
         if (core.link.ble) return "Bluetooth"
         val address = core.link.endpoint()?.first ?: core.host?.address
@@ -249,6 +249,7 @@ class Netlink(core: Core) : Feature(core) {
     }
 
     override fun onMessage(t: String, m: JSONObject): Boolean {
+        if (core.cableOnly && t.startsWith("net.")) return true
         if (t == Proto.T.FILE_CHUNK) { touch("files"); return false }
         when (t) {
             Proto.T.NET_CAPS -> synchronized(this) { peerCaps = m }
@@ -287,6 +288,7 @@ class Netlink(core: Core) : Feature(core) {
             if (t !in HOLD && !(held.isNotEmpty() && t.startsWith("file."))) return false
             if (!onBle || plan() == null) return false
             held.add(m)
+            updateTicker()
             if (held.size > 1) return true
         }
         need("files", FILES_IDLE_MS)
@@ -294,11 +296,12 @@ class Netlink(core: Core) : Feature(core) {
     }
 
     fun need(why: String, idleMs: Long = 0) {
-        if (!onBle) return
+        if (core.cableOnly || !onBle) return
         val fresh: Boolean
         synchronized(this) {
             fresh = !needs.containsKey(why)
             needs[why] = idleMs
+            updateTicker()
             lastUse[why] = System.currentTimeMillis()
             linger?.cancel(false)
         }
@@ -308,7 +311,7 @@ class Netlink(core: Core) : Feature(core) {
     fun wanted(why: String) = synchronized(this) { needs.containsKey(why) }
 
     fun release(why: String) {
-        synchronized(this) { if (needs.remove(why) == null) return }
+        synchronized(this) { if (needs.remove(why) == null) return; updateTicker() }
         core.link.send(msg(Proto.T.NET_RELEASE, "why" to why))
         maybeDown()
     }
@@ -342,6 +345,7 @@ class Netlink(core: Core) : Feature(core) {
     }
 
     private fun startHost() {
+        if (core.link.embedded) return
         ssid = "DIRECT-TD-" + Proto.randomHex(3)
         pass = Proto.randomHex(10)
         set("hosting", "")
@@ -359,6 +363,7 @@ class Netlink(core: Core) : Feature(core) {
     private fun sendJoin() = core.link.send(msg(Proto.T.NET_JOIN, "ssid" to ssid, "pass" to pass))
 
     private fun join(s: String, p: String) {
+        if (core.link.embedded) return
         ssid = s
         set("joining", "")
         armDeadline()
@@ -424,8 +429,20 @@ class Netlink(core: Core) : Feature(core) {
         for (m in list) core.link.send(m)
     }
 
+    private fun updateTicker() {
+        if (netTimerNeeded(held.isNotEmpty(), needs.values.any { it > 0 })) {
+            if (ticker == null) ticker = core.timers.scheduleWithFixedDelay({ tick() }, 1, 1, TimeUnit.SECONDS)
+        } else {
+            ticker?.cancel(false)
+            ticker = null
+        }
+    }
+
     private fun tick() {
-        if (held.isNotEmpty() && !onBle && core.link.connected) { deadline?.cancel(false); flush() }
+        synchronized(this) {
+            if (held.isNotEmpty() && !onBle && core.link.connected) { deadline?.cancel(false); flushLocked() }
+            updateTicker()
+        }
         val now = System.currentTimeMillis()
         val idle = synchronized(this) { needs.filter { (w, ms) -> ms > 0 && now - (lastUse[w] ?: now) > ms }.keys.toList() }
         for (w in idle) release(w)

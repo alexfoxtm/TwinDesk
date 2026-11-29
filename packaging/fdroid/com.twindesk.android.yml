@@ -1,3 +1,5 @@
+# Upstream reference only: this recipe builds upstream com.twindesk.android, not the fork's
+# io.github.alexfoxtm.twindesk.android. It must not be used to publish a fork release.
 # TwinDesk on F-Droid: the build recipe for fdroiddata (gitlab.com/fdroid/fdroiddata,
 # metadata/com.twindesk.android.yml). F-Droid builds the "fdroid" flavor from the tag and signs it
 # with its own key: the full build's features, no Google code scanner, no self-updater.

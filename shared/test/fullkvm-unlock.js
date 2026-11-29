@@ -341,6 +341,18 @@ async function host() {
   await assert.rejects(u.add('phone1'), /same network/);
   step('host: only on this network');
   link.emit('closed');
+  link.current = { deviceId: 'phone1', name: 'Pixel', os: 'android', transport: 'ip', address: '127.0.0.1', embeddedPeer: true };
+  link.emit('welcome');
+  toPhone.length = 0;
+  from({ t: 'unlock.hi', key: 'kid_alice1' });
+  await tick();
+  assert.ok(toPhone.some((m) => m.t === 'unlock.state' && m.on === false && m.off === 'Only on the same network or the USB cable'));
+  from({ t: 'unlock.want', key: 'kid_alice1' });
+  await tick();
+  assert.strictEqual(toPhone.pop().why, 'Only on the same network or the USB cable');
+  await assert.rejects(u.add('phone1'), /same network/);
+  step('host: embedded loopback is still remote');
+  link.emit('closed');
 
   // Windows: Add phone sends K to wrap and gives the service K and what the phone wrapped; an unlock
   // carries the wrapped K out and K back.

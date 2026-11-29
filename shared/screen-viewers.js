@@ -25,7 +25,7 @@ class ScreenViewers {
     this.extra = new Map(); // device id -> { s: Screen, link, fns: type -> [fn] }, made the first time it's opened
     // Each device's last screen.state, told to its own Monitor 2 as it opens: it's made (or comes back) long
     // after that device said it, and without it never asked a device to share ("Waiting for the other computer").
-    this.memory = new LinkMemory(hub.bus, ['screen.state']);
+    this.memory = new LinkMemory(hub.bus, ['screen.state'], id => hub.sessions.get(id));
     const moveTo = primaryLink.moveTo;
     primaryLink.moveTo = (next) => moveTo(next && this.showing(next) ? null : next);
   }

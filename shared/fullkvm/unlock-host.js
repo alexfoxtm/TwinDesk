@@ -36,6 +36,7 @@
 const crypto = require('crypto');
 const os = require('os');
 const U = require('./unlock.js');
+const { localRoute } = require('../local-net.js');
 const P = require('../protocol.js');
 let relayAddrs = new Set();
 try { relayAddrs = require('../relay.js').RelayHost.addrs || relayAddrs; } catch (_) { /* no relay here */ }
@@ -65,14 +66,14 @@ function unlockHost(o) {
   let direct;
   let send;
   let wire;
-  let path; // id → {transport, address}
+  let path; // id → current route properties
   if (o.hub) {
     const hub = o.hub;
     direct = () => (hub.peers() || []).filter((d) => d.connected).map((d) => ({ id: d.id, name: d.name || '', os: d.os, cls: P.isPhoneOs(d.os) ? 'phone' : 'computer' }));
     path = (id) => {
       const s = hub.sessions && hub.sessions.get(id);
       const d = (hub.peers() || []).find((x) => x.id === id) || {};
-      return { transport: (s && s.transport) || '', address: d.address || (s && s.ctx && s.ctx.address) || '' };
+      return { transport: s?.ctx?.transport || s?.transport, address: d.address || s?.ctx?.address, embeddedPeer: s?.ctx?.embeddedPeer, embedded: d.embedded };
     };
     send = (id, m) => hub.bus.send(id, m);
     wire = (heard, up, down) => {
@@ -85,7 +86,7 @@ function unlockHost(o) {
     const cur = () => { const c = link.current; return c && c.deviceId ? c : null; };
     let lastId = '';
     direct = () => { const c = cur(); return c ? [{ id: c.deviceId, name: c.name || '', os: c.os, cls: P.isPhoneOs(c.os) ? 'phone' : 'computer' }] : []; };
-    path = (id) => { const c = cur(); return c && c.deviceId === id ? { transport: c.transport || '', address: c.address || '' } : {}; };
+    path = (id) => { const c = cur(); return c && c.deviceId === id ? c : null; };
     send = (id, m) => { const c = cur(); if (!c || c.deviceId !== id) return false; link.send(m); return true; };
     wire = (heard, up, down) => {
       for (const t of TYPES) link.on(t, (m) => { const c = cur(); if (c) heard(t, m, c.deviceId); });
@@ -110,8 +111,7 @@ function unlockHost(o) {
   // This network, the USB cable or Bluetooth: never a tailnet, the internet or the relay.
   const local = (id) => {
     if (isVia(id)) return !!via.local(id);
-    const w = path(id) || {};
-    return w.transport === 'ble' || U.localAddress(w.address, relayAddrs);
+    return localRoute(path(id), relayAddrs);
   };
   const allowed = (id) => phones().some((p) => p.id === id);
   const OFF_NET = 'Only on the same network or the USB cable';

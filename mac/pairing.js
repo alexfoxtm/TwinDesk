@@ -6,6 +6,7 @@
 'use strict';
 
 const { EventEmitter } = require('events');
+const { PhonePreviews } = require('./phone-preview.js');
 const P = require('../shared/protocol.js');
 const { PairFails } = require('../shared/pairfail.js');
 const { reclaimDecision } = require('../shared/reclaim.js');
@@ -23,6 +24,7 @@ class Pairing extends EventEmitter {
     this.server = server;
     this.id = identity;
     this.paired = store.read('paired.json', []);
+    this.previews = new PhonePreviews(this);
     this.pending = null; // {ctx, id, name, commit, nm, nw, code, confirmed, allowed, timer}
     this.fails = new PairFails(); // failed pairings per address: a lockout after too many (#136)
     // Positive consent only: missing/unreadable/corrupt state cannot enable an automatic return.
@@ -127,6 +129,10 @@ class Pairing extends EventEmitter {
         this.fails.fail(ctx.address);
         return this.server.fail(ctx, P.E.BAD_MESSAGE, 'pair.start needs id and commit');
       }
+      const embedded = !!ctx.embeddedPeer;
+      if (embedded && (!P.isPhoneOs(msg.os) || !this.embeddedTailnet?.knows(msg.wired))) {
+        return this.server.fail(ctx, P.E.PAIR_REFUSED, 'Open a fresh embedded Tailscale pairing QR on this Mac');
+      }
       const nm = P.randomHex(16);
       this.pending = {
         ctx,
@@ -141,8 +147,9 @@ class Pairing extends EventEmitter {
         allowed: false,
         // A phone on the USB cable, with the nonce wired.js sent it through adb (wired.knows):
         // no code to compare, only Allow here.
-        wired: !!(this.isWired && this.isWired(msg.wired)),
-        qr: !!(this.isQr && this.isQr(msg.wired)), // the same, by Connection's QR code: on the network
+        wired: !embedded && !!(this.isWired && this.isWired(msg.wired)),
+        embeddedNonce: embedded ? msg.wired : null,
+        qr: embedded || !!(this.isQr && this.isQr(msg.wired)), // the same, by Connection's QR code: on the network
         timer: setTimeout(() => this._abort(P.E.PAIR_TIMEOUT, 'Pairing timed out'), P.PAIR_TIMEOUT_MS),
       };
       this.server.send(ctx, { t: P.T.PAIR_NONCE, nonce: nm, os: P.OS.MAC });
@@ -182,15 +189,22 @@ class Pairing extends EventEmitter {
   _maybeFinish() {
     const p = this.pending;
     if (!p || !p.confirmed || !p.allowed) return;
+    if (p.embeddedNonce && !this.embeddedTailnet?.knows(p.embeddedNonce)) {
+      return this._abort(P.E.PAIR_REFUSED, 'The embedded Tailscale pairing QR expired');
+    }
     const token = P.randomHex(32);
     const now = Date.now();
     this.paired = this.paired.filter((x) => x.id !== p.id);
-    this.paired.push({ id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now });
+    this.paired.push({
+      id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
+      ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
+    });
     this._save();
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC });
     console.log(`[pairing] paired with ${p.name} (${p.id})`);
-    if (p.qr && this.consumeQr) this.consumeQr();
+    if (p.embeddedNonce) this.embeddedTailnet.consume(p.embeddedNonce);
+    else if (p.qr && this.consumeQr) this.consumeQr();
     this._clear();
   }
 
@@ -199,7 +213,10 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
     }
     const e = this.paired.find((x) => x.id === msg.id);
-    if (!e || !P.tokenMatches(msg.token, e.tokenHash)) {
+    const newTailBinding = ctx.embeddedPeer && e?.tailNode == null &&
+      e?.os === P.OS.ANDROID && msg.os === P.OS.ANDROID;
+    if (!e || !P.tokenMatches(msg.token, e.tokenHash) ||
+        (ctx.embeddedPeer && ctx.embeddedPeer !== e.tailNode && !newTailBinding)) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
     }
     // A phone only says hello when someone asked for it (or to resume): it takes the session.
@@ -213,6 +230,10 @@ class Pairing extends EventEmitter {
     // whoever holds the session is let go. Else a computer waits while another device holds it.
     const takeover = msg.takeover === true || (this.expected && this.expected.id === e.id && Date.now() < this.expected.until);
     const held = this.server.current && this.server.current.authed && this.server.current.deviceId !== e.id ? this.server.current : null;
+    if (ctx.embeddedPeer && !takeover && (held || this.busy() ||
+        (this.server.phoneGrace && this.server.phoneGrace.id !== e.id))) {
+      return this.server.fail(ctx, P.E.BUSY, 'The Mac is in use by another device');
+    }
     if (phone || takeover) {
       this.expected = null;
       if (this.busy()) this.yieldTo();
@@ -257,17 +278,31 @@ class Pairing extends EventEmitter {
     if (Object.values(P.OS).includes(msg.os)) e.os = msg.os;
     e.lastSeen = Date.now();
     this._save();
-    ctx.fxWanted = msg.fx === 1;
-    ctx.fx2Wanted = msg.fx2 === 1; // fast files v2 (shared/fx2.js)
-    ctx.fxPlainWanted = msg.fxPlain === 1; // unencrypted file transfers allowed (shared/fastfile.js plainOffer)
-    ctx.ilWanted = msg.il && typeof msg.il === 'object' ? msg.il : null; // the input lane (shared/inputlane.js)
-    this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN }, {
+    if (!ctx.embeddedPeer && msg.netem === 1) ctx.netemRequested = true;
+    ctx.embeddedMediaWanted = !!ctx.embeddedPeer && e.os === P.OS.ANDROID && msg.em === 1;
+    ctx.fxWanted = !ctx.embeddedPeer && msg.fx === 1;
+    ctx.fx2Wanted = !ctx.embeddedPeer && msg.fx2 === 1; // fast files v2 (shared/fx2.js)
+    ctx.fxPlainWanted = !ctx.embeddedPeer && msg.fxPlain === 1; // unencrypted file transfers allowed (shared/fastfile.js plainOffer)
+    ctx.ilWanted = !ctx.embeddedPeer && msg.il && typeof msg.il === 'object' ? msg.il : null; // the input lane (shared/inputlane.js)
+    // A re-pair with the same install id gets a new token, and must opt in again.
+    ctx.photoBackupPair = P.sha256Hex('photo backup:' + e.tokenHash);
+    ctx.photoBackup = msg.pb === 1; // camera photo backup (shared/photobackup.js); missing: an older phone
+    if (e.os === P.OS.ANDROID && msg.pa === 1) ctx.appsPair = P.sha256Hex(`phone apps:${e.id}:${e.tokenHash}`);
+    this.previews.authorize(ctx, e);
+    this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN, cable: msg.cable }, {
       t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC,
+      ...(ctx.photoBackup && e.os === P.OS.ANDROID && this.photoBackupOn?.() === true ? { pb: 1 } : {}),
+      ...(ctx.appsPair ? { pa: 1 } : {}),
       rc: 1, // this single-session Mac accepts a paired Android's non-takeover return
       tail: require('../shared/tailnet.js').mine(), // its Tailscale addresses, for reconnecting away from this network (#161)
       lan: require('../shared/lanaddrs.js').mine(), lanPort: this.server.port, // its LAN addresses: a phone on Bluetooth moves to the Wi-Fi without discovery (#287)
       relay: require('../shared/relay.js').welcome() || null, // your own relay (shared/relay.js), for reconnecting away from this network; null: none
     }, gate);
+    // Embedded HELLO authenticates synchronously. Learn its witnessed node only after admission.
+    if (ctx.embeddedPeer && ctx.authed && e.tailNode == null && this.paired.includes(e)) {
+      e.tailNode = ctx.embeddedPeer;
+      this._save();
+    }
     this.emit('change');
   }
 

@@ -140,9 +140,65 @@ async function run(platform) {
   }
 }
 
+// A route can replay a current peer's policy only if that peer can revoke it on leave.
+async function runDeferredAdvertisement() {
+  const A = await node('A');
+  const B = await node('B');
+  const C = await node('C');
+  const N = { A, B, C };
+  const TRIANGLE = [['A', 'B'], ['A', 'C'], ['B', 'C']];
+  try {
+    const aRoute = A.hub.audioRoute();
+    const seen = [];
+    const bPolicies = [];
+    aRoute.on('t:' + T.AUDIO_POLICY, (msg, view) => seen.push([view.deviceId, msg.accept]));
+    B.hub.bus.on(T.AUDIO_POLICY, (m, from) => { if (from === A.id) bPolicies.push(m.accept); });
+
+    for (const [x, y] of TRIANGLE) await pair(N[x], N[y]);
+    await waitFor(() => TRIANGLE.every(([x, y]) => linked(N[x], N[y])), 'triangle linked');
+    A.hub.select(B.id);
+    assert.strictEqual(aRoute.targetId, B.id);
+    assert.ok(aRoute.send({ t: T.AUDIO_POLICY, accept: true }));
+    await waitFor(() => bPolicies.includes(true), 'B received A audio.policy accept:true');
+
+    let legacyArrived = false;
+    A.hub.bus.on(T.AUDIO_POLICY, (m, from) => {
+      if (from === C.id && m.accept === true && !m.meshLeave) legacyArrived = true;
+    });
+    C.hub.bus.send(A.id, { t: T.AUDIO_POLICY, accept: true });
+    await waitFor(() => legacyArrived, 'A received legacy acceptance from unselected C');
+    A.hub.select(C.id);
+    assert.ok(!seen.some(([id, value]) => id === C.id && value), 'legacy acceptance is not replayed');
+    A.hub.select(B.id);
+    assert.ok(aRoute.send({ t: T.AUDIO_POLICY, accept: true }));
+    await waitFor(() => bPolicies.at(-1) === true, 'B receives fresh acceptance');
+
+    C.hub.select(A.id);
+    assert.ok(C.hub.audioRoute().send({ t: T.AUDIO_POLICY, accept: true }));
+    await waitFor(() => aRoute.memory.get(C.id)?.messages.get(T.AUDIO_POLICY)?.meshLeave === true, 'A remembered C audio.policy');
+    A.hub.select(C.id);
+    assert.deepStrictEqual(seen.at(-1), [C.id, true], 'upgraded C accepts with no repeated announcement');
+    await waitFor(() => bPolicies.at(-1) === false, 'B receives audio.policy teardown');
+
+    A.hub.select(B.id);
+    const oldSession = A.hub.sessions.get(C.id);
+    const oldWs = oldSession.outbound();
+    oldWs.terminate();
+    await waitFor(() => !linked(A, C), 'C dropped');
+    await waitFor(() => linked(A, C), 'C reconnected on a new socket');
+    seen.length = 0;
+    A.hub.select(C.id);
+    assert.ok(!seen.some(([id, value]) => id === C.id && value), 'C inherits no stale audio policy');
+    console.log('passed: deferred audio policy requires revocation and rejects replaced sockets');
+  } finally {
+    close(A, B, C);
+  }
+}
+
 (async () => {
   await run('windows');
   await run('linux');
+  await runDeferredAdvertisement();
 })().catch((e) => {
   console.error(e);
   process.exit(1);

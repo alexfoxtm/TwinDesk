@@ -10,18 +10,28 @@
   const handlers = new Map(); // type -> [fn]
   let listening = false;
 
+  // Pages register inside build. On the Mac that build waits for an idle turn, so listen
+  // now and, on the Mac only, build before dispatch. ensureAllBuilt is unset on Windows,
+  // Linux and Multi-device, which already build before a message can arrive.
+  function dispatch(m) {
+    if (typeof UI.ensureAllBuilt === 'function') UI.ensureAllBuilt();
+    for (const f of handlers.get(m && m.t) || []) {
+      try { f(m); } catch (e) { console.error(`hub ${m && m.t}:`, e); }
+    }
+  }
+  function listen() {
+    if (listening || !UI.api || !UI.api.onHub) return;
+    listening = true;
+    UI.api.onHub(dispatch);
+  }
+
   // fn(msg) for each answer of this type from the phone.
   UI.hubOn = (t, fn) => {
     if (!handlers.has(t)) handlers.set(t, []);
     handlers.get(t).push(fn);
-    if (listening || !UI.api.onHub) return;
-    listening = true;
-    UI.api.onHub((m) => {
-      for (const f of handlers.get(m && m.t) || []) {
-        try { f(m); } catch (e) { console.error(`hub ${m.t}:`, e); }
-      }
-    });
+    listen();
   };
+  listen();
 
   // Ask the phone (only while that page's switch is on: phonehub.js checks).
   UI.hubAsk = (msg) => UI.api.hub({ do: 'send', msg });
@@ -76,6 +86,7 @@
   // with Connect with Wi-Fi Direct on either side; else the same network.
   UI.via = (s) => {
     const t = (text, vars) => window.I18n ? window.I18n.t(text, vars) : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
+    if (s?.client?.embedded === true || s?.client?.transport === 'embedded-tailnet') return t('TwinDesk Network');
     if (UI.onBle(s)) return t('Bluetooth');
     const n = (s && s.net) || {};
     // A group up beside a session on the real network is still that network: Ethernet when this

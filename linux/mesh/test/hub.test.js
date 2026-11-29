@@ -16,7 +16,7 @@ const Clip = require('../clip.js');
 const Notifs = require('../notifs.js');
 const { runTests } = require('./lib/run.js');
 const { loadTestCert } = require('./lib/testcert.js');
-const { HOST, close, waitFor, pair, pairPhone, helloPhone, hello, memoryStorage } = require('./lib/mesh.js');
+const { HOST, close, waitFor, pair, pairPhone, helloPhone, hello, rawConnect, memoryStorage } = require('./lib/mesh.js');
 const { FakeHelper, fakeNotificationFor } = require('./support/fake-net.js');
 
 // A computer: Server + Pairing (host side) + LinkManager (guest side) + Mesh + Hub.
@@ -699,7 +699,7 @@ test('(h2) the audio route gets the audio.policy a device sent before the route 
 
     const heardC = [];
     A.hub.bus.on('audio.policy', (m, from) => from === C.id && heardC.push(m));
-    C.hub.bus.send(A.id, { t: 'audio.policy', accept: true });
+    C.hub.bus.send(A.id, { t: 'audio.policy', accept: true, meshLeave: true });
     await waitFor(() => heardC.length === 1, 'A heard C (the route keeps it)');
     assert.strictEqual(route.send({ t: 'audio.policy', accept: true }), true);
     await waitFor(() => atB.length === 1, 'B gets our policy');

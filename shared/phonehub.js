@@ -13,6 +13,10 @@
 // tether: Internet over USB's options (tether.js: adb, cableSerial), when this computer has them.
 // shareSheet(paths, title): the system's Share for files here (the Mac's share menu, Windows' Share
 // through the helper); none on Linux. Photos' Copy and Share use the picture the viewer shows.
+// mediaAlert({photos, videos, name, current()}): this computer's notification for new camera photos
+// and videos on the phone (media.new: how many, nothing else). A computer that passes none has no
+// such option: its switch isn't shown, hub.policy never asks the phone for them, media.new is dropped.
+// current(): still that phone's session with Photos on (for the notification's click).
 //
 // Events: 'change' (view), 'data' (a reply for the window: forwarded as is), 'call' (call, before).
 'use strict';
@@ -20,10 +24,12 @@
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const P = require('./protocol.js');
+const { connectionOf } = require('./asked-send.js');
 
 const T = P.T;
 const WHAT = ['calls', 'messages', 'media', 'files'];
 const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os); // an iPhone answers Photos and Files; Calls and Messages it says it can't
+const sameConnection = (a, b) => a?.conn === b?.conn && a?.deviceId === b?.deviceId;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const picture = (v, max) => (typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= max ? v : '');
 
@@ -63,9 +69,10 @@ const PAIR_POLL_MS = 3000;
 class PhoneHub extends EventEmitter {
   // audioLimit: what this computer can't do with the calls' sound, said under its switch (Windows).
   // audioStore: the Microsoft Store's build, which has no calls' sound (Calls says so instead).
-  constructor({ server, getSettings, save, audio, audioLimit, audioStore, btSettings, send, choose, share, shareSheet, tether, phoneNet }) {
+  constructor({ server, getSettings, save, audio, audioLimit, audioStore, btSettings, send, choose, share, shareSheet, savePhotoAs, photoTempName = 'TwinDesk Photos', mediaAlert, tether, phoneNet }) {
     super();
-    Object.assign(this, { server, getSettings, save, makeAudio: audio || null, audioLimit: audioLimit || '', audioStore: !!audioStore, btSettings: btSettings || null, sendFiles: send || null, choose: choose || null, shareSheet: shareSheet || null });
+    Object.assign(this, { server, getSettings, save, makeAudio: audio || null, audioLimit: audioLimit || '', audioStore: !!audioStore, btSettings: btSettings || null, sendFiles: send || null, choose: choose || null, shareSheet: shareSheet || null, mediaAlert: mediaAlert || null });
+    this.photoTempName = photoTempName;
     this.pairTimer = null; // looking for the phone's pairing (watchPair)
     this.share = null;
     if (share) {
@@ -84,23 +91,40 @@ class PhoneHub extends EventEmitter {
       this.phoneNet.on('change', () => this.emit('change'));
     }
     this.state = null; // hub.state: the phone's permissions (null: no phone, or one too old to know these)
+    this.savePhotoAs = savePhotoAs;
+    this.photoPolicyRoute = null;
+    this.photoSavePeer = null;
     this.call = null; // {state: 'ringing'|'offhook', number, name, photo, dir, since}
     this.ended = null; // the call that just ended {..., missed, at}
     this.unread = 0; // texts that came in since the Messages page was last looked at
     this.audio = null;
     this.muted = false;
+    this.phoneSession = 0;
 
     server.on('client', (ctx) => isPhone(ctx) && this.started());
     server.on('closed', (ctx) => isPhone(ctx) && this.stopped());
-    const on = (t, fn) => server.on(`t:${t}`, (m, ctx) => isPhone(ctx) && fn(m));
-    on(T.HUB_STATE, (m) => {
+    if (savePhotoAs) {
+      const routeChanged = () => this.photoRouteChanged();
+      if (typeof server.route?.onState === 'function') server.route.onState(routeChanged);
+      else server.on('transport', routeChanged);
+    }
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && fn(m, ctx, ws));
+    on(T.HUB_STATE, (m, ctx, ws) => {
       const perm = (x) => (x && ['ok', 'partial', 'ask', 'none'].includes(x.perm) ? x.perm : 'ask');
       const missing = (x) => (x && Array.isArray(x.missing) ? x.missing.filter((s) => typeof s === 'string').slice(0, 8) : []);
       const bt = m.bt && typeof m.bt === 'object' ? m.bt : {};
+      const source = savePhotoAs && connectionOf(ctx, ws);
+      const route = source && this.photoConnection;
+      if (route && sameConnection(route, source)) {
+        if (m.media?.saveAs !== true || !['ok', 'partial'].includes(perm(m.media))) this.photoSavePeer = null;
+        else if (!sameConnection(route, this.photoSavePeer)) this.photoSavePeer = { ...route, key: crypto.randomUUID() };
+      }
       // The phone couldn't drop its old pairing and asks its person to forget this computer: this
       // computer forgets the phone too, or it keeps keys the phone no longer has and TwinDesk's own
       // Bluetooth LE link to it fails on them.
       if (bt.forget && !(this.state && this.state.bt.forget) && this.audio && this.audio.unpair) this.audio.unpair();
+      const phone = this.phone;
+      const currentRoute = !!phone && (ctx === phone || (ctx.deviceId === phone.deviceId && (!phone.ws || !ctx.ws || ctx.ws === phone.ws)));
       this.state = {
         calls: {
           perm: perm(m.calls), missing: missing(m.calls),
@@ -113,7 +137,12 @@ class PhoneHub extends EventEmitter {
           sims: m.messages && Array.isArray(m.messages.sims) ? m.messages.sims.filter((x) => x && Number.isInteger(x.id)).slice(0, 4).map((x) => ({ id: x.id, label: str(x.label, 40) })) : [], // texts' SIMs (two or more)
           mms: !!(m.messages && m.messages.mms), // sends pictures and group texts
         },
-        media: { perm: perm(m.media), remove: !!(m.media && m.media.remove) }, // remove: takes media.delete
+        media: {
+          perm: perm(m.media),
+          remove: !!(m.media && m.media.remove),
+          trash: !!(currentRoute && ctx.os === P.OS.ANDROID && m.media && m.media.remove && m.media.trash === true),
+          alerts: !!(m.media && m.media.alerts),
+        }, // remove: takes media.delete; trash: takes media.delete action:'trash' (Android 11+); alerts: can send media.new
         files: { perm: perm(m.files) },
         bt: {
           allowed: bt.allowed !== false, radio: bt.radio !== false, name: str(bt.name, 100), bonded: bt.bonded === true ? true : bt.bonded === false ? false : null,
@@ -137,7 +166,8 @@ class PhoneHub extends EventEmitter {
     on(T.CALL_STATE, (m) => this.onCall(m));
     on(T.SHARE_OFFER, (m) => { if (this.share) { this.share.onOffer(m); this.share.host(); } });
     on(T.SHARE_SET, (m) => this.share && this.share.act('serve', { on: !!m.serve })); // switched on the phone
-    for (const t of Object.keys(ANSWERS)) on(t, (m) => this.onAnswer(m));
+    for (const t of Object.keys(ANSWERS)) on(t, (m, ctx, ws) => this.onAnswer(m, ctx, ws));
+    server.on(`t:${T.MEDIA_NEW}`, (m, ctx) => this.onMediaNew(m, ctx));
   }
 
   get settings() {
@@ -152,7 +182,10 @@ class PhoneHub extends EventEmitter {
   // A phone's session started (or this was loaded while one is connected).
   started() {
     this.emit('unasked'); // a new connection does not keep the previous Save
+    ++this.phoneSession;
     this.state = null;
+    this.photoPolicyRoute = this.savePhotoAs ? this.photoConnection : null;
+    this.photoSavePeer = null;
     this.call = null;
     this.unread = 0;
     this.policy();
@@ -160,30 +193,48 @@ class PhoneHub extends EventEmitter {
     if (this.share) this.share.started();
     if (this.tether) this.tether.started();
     if (this.phoneNet) this.phoneNet.started();
+    this.emit('started');
     this.emit('change');
   }
 
   stopped() {
     this.emit('unasked'); // Stop: the Save's files may no longer arrive on this session
+    ++this.phoneSession;
     if (this.share) this.share.stopped();
     if (this.tether) this.tether.stopped();
     if (this.phoneNet) this.phoneNet.stopped();
     const had = this.call;
     this.state = null;
+    this.photoPolicyRoute = null;
+    this.photoSavePeer = null;
     this.call = null;
     this.applyAudio();
     if (had) this.emit('call', null, had);
+    this.emit('stopped');
     this.emit('change');
   }
 
   policy() {
     const s = this.settings;
-    this.server.sendToClient({ t: T.HUB_POLICY, calls: !!s.calls, messages: !!s.messages, media: !!s.media, files: !!s.files, bt: !!(this.makeAudio && s.calls && s.callAudio) }); // bt: be this computer's hands-free (none on a Mac)
+    this.server.sendToClient({
+      t: T.HUB_POLICY, calls: !!s.calls, messages: !!s.messages, media: !!s.media, files: !!s.files, bt: !!(this.makeAudio && s.calls && s.callAudio), // bt: be this computer's hands-free (none on a Mac)
+      ...(this.mediaAlert && s.media && s.mediaAlerts ? { mediaAlerts: true } : {}), // new camera photos and videos (media.new): only when switched on here
+    });
+  }
+
+  photoRouteChanged() {
+    const route = this.photoConnection;
+    if (sameConnection(route, this.photoPolicyRoute)) return;
+    this.photoSavePeer = null;
+    this.photoPolicyRoute = route;
+    // A resumed session may move sockets without a new client event or a transport change.
+    if (route) this.policy();
+    this.emit('change');
   }
 
   // ---- from the window ----
 
-  // {do: 'set', what, on} | {do: 'opt', callAudio?, btDevice?} | {do: 'ask', what} | {do: 'seen'}
+  // {do: 'set', what, on} | {do: 'opt', callAudio?, btDevice?, mediaAlerts?} | {do: 'ask', what} | {do: 'seen'}
   // | {do: 'send', msg} | {do: 'audio', a: 'here'|'phone'|'connect'|'check'|'settings'|'forget'} | {do: 'call', a, number?, on?}
   // | {do: 'upload', path, paths? (none: chosen here first)} | {do: 'share', a: 'mount'|'unmount'|'auto'|'serve'|'choose'|'default', on?}
   // | {do: 'copyImage', data} | {do: 'shareImage', data, name}: Photos' viewer, its picture (a data: URL)
@@ -200,8 +251,9 @@ class PhoneHub extends EventEmitter {
         return this.emit('change');
       case 'opt':
         if (typeof r.callAudio === 'boolean') s.callAudio = r.callAudio;
-        if (typeof r.callPause === 'boolean') s.callPause = r.callPause; // Calls › Pause what plays here (shared/callpause.js)
+        if (typeof r.callPause === 'boolean') s.callPause = r.callPause; // Calls › Pause media during calls
         if (typeof r.btDevice === 'string') this.btDevice(r.btDevice.slice(0, 400)); // Windows' device ids are long
+        if (typeof r.mediaAlerts === 'boolean' && this.mediaAlert) s.mediaAlerts = r.mediaAlerts;
         this.save();
         if (this.phone) this.policy();
         if (typeof r.btDevice === 'string' && this.audio) { this.audio.stop(); this.audio = null; }
@@ -216,8 +268,21 @@ class PhoneHub extends EventEmitter {
         if (!this.unread) return;
         this.unread = 0;
         return this.emit('change');
-      case 'send':
-        return this.ask(r.msg);
+      case 'send': {
+        const accepted = this.ask(r.msg);
+        // The Mac's hub IPC sends without a return value. Report a refused removal through its
+        // existing reply channel, scoped to the confirmation that produced it.
+        if (accepted === false && r.msg?.t === T.MEDIA_DELETE) {
+          const { deviceId, session } = r.msg.phone || {};
+          if (typeof deviceId === 'string' && Number.isSafeInteger(session) && Array.isArray(r.msg.ids)) {
+            this.emit('data', {
+              t: T.MEDIA_DELETE, ids: [], failed: Math.min(r.msg.ids.length, 300), confirm: 0,
+              phone: { deviceId, session }, ...(r.msg.action === 'trash' ? { action: 'trash' } : {}),
+            });
+          }
+        }
+        return accepted;
+      }
       case 'audio':
         return this.audioAct(String(r.a || ''));
       case 'call':
@@ -232,10 +297,30 @@ class PhoneHub extends EventEmitter {
         return this.copyImage(r.data);
       case 'shareImage':
         return this.shareImage(r.data, r.name);
+      case 'savePhotoAs': {
+        const peer = this.photoSaveRoute;
+        if (peer && peer.key === r.key && typeof r.id === 'string' && /^i\d{1,18}$/.test(r.id)) {
+          return this.savePhotoAs(r.id, r.name, peer, () => this.photoSaveRoute === peer);
+        }
+        return false;
+      }
       case 'openImage':
         return this.openImage(r.data, r.name, r.with === true);
       default:
     }
+  }
+
+  get photoConnection() {
+    const phone = this.phone;
+    if (!phone || phone.os !== P.OS.ANDROID) return null;
+    const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
+    return connectionOf(phone, socket);
+  }
+
+  get photoSaveRoute() {
+    const peer = this.photoSavePeer;
+    if (!peer || this.phone?.transport === 'ble' || !this.settings.media) return null;
+    return sameConnection(this.photoConnection, peer) ? peer : null;
   }
 
   // Photos: the picture on this computer's clipboard.
@@ -274,7 +359,7 @@ class PhoneHub extends EventEmitter {
   tempPhoto(data, name) {
     const fs = require('fs');
     const path = require('path');
-    const dir = path.join(require('os').tmpdir(), 'TwinDesk Photos');
+    const dir = path.join(require('os').tmpdir(), this.photoTempName);
     try {
       fs.mkdirSync(dir, { recursive: true });
       for (const f of fs.readdirSync(dir)) {
@@ -293,10 +378,14 @@ class PhoneHub extends EventEmitter {
 
   // What a page asks the phone for: only the fields each takes, only while that one is on.
   ask(m) {
-    if (!m || typeof m !== 'object' || !ASKS[m.t] || !this.settings[ASKS[m.t]] || !this.phone) return;
+    if (!m || typeof m !== 'object' || !ASKS[m.t] || !this.settings[ASKS[m.t]] || !this.phone) return false;
     const n = (v, max, d) => Math.max(1, Math.min(max, Number.isInteger(v) ? v : d));
     const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && /^[a-z]?\d{1,18}$/.test(x)).slice(0, 300) : []);
     const out = { t: m.t };
+    // Messages' requests name the phone and session they were made for: a delayed one is refused
+    // rather than sent to a phone that has since replaced it. A send must say which.
+    const carrier = m.t === T.SMS_SEND || m.t === T.SMS_THREADS || m.t === T.SMS_THREAD || m.t === T.SMS_PART;
+    if (carrier && (m.t === T.SMS_SEND || m.phone !== undefined) && !this.samePhone(m.phone)) return false;
     switch (m.t) {
       case T.CALL_DO: return this.callAct(str(m.a, 20), m);
       case T.CALL_LOG: out.n = n(m.n, 300, 100); break;
@@ -305,9 +394,14 @@ class PhoneHub extends EventEmitter {
       case T.SMS_THREAD: Object.assign(out, { id: str(m.id, 20), before: Number(m.before) || 0, n: n(m.n, 200, 50) }); break;
       case T.SMS_PART: out.id = str(m.id, 40); break;
       case T.SMS_SEND: {
+        const allowed = this.state?.messages; // an older phone app says nothing: as before
+        if (allowed && (!['ok', 'partial'].includes(allowed.perm) || (allowed.missing || []).includes('send'))) return false;
         Object.assign(out, { to: str(m.to, 60), body: str(m.body, 5000), ref: str(m.ref, 60), ...(Number.isInteger(m.sim) && m.sim >= 0 ? { sim: m.sim } : {}) });
-        // An MMS (phones that say messages.mms): a picture, and/or everyone in a group.
-        const addrs = Array.isArray(m.addrs) ? m.addrs.map((a) => str(a, 60).trim()).filter(Boolean).slice(0, 20) : [];
+        // An MMS (phones that say messages.mms): a picture, and/or everyone in a group. Everyone or
+        // nobody: an oversized group, or a member without an address, is refused, never cut down.
+        const raw = Array.isArray(m.addrs) ? m.addrs.map((a) => str(a, 60).trim()) : [];
+        if (raw.length > 20 || raw.some((a) => !a)) return false;
+        const addrs = [...new Set(raw)];
         if (addrs.length > 1) out.addrs = addrs;
         const image = picture(m.image, 6000000);
         if (image) out.image = image;
@@ -318,11 +412,23 @@ class PhoneHub extends EventEmitter {
       case T.MEDIA_THUMB: out.ids = ids(m.ids); break;
       case T.MEDIA_VIEW: out.id = str(m.id, 40); break;
       case T.MEDIA_SAVE: out.ids = ids(m.ids); break;
-      case T.MEDIA_DELETE:
-        if (!(this.state && this.state.media.remove)) return; // an older phone app
+      case T.MEDIA_DELETE: {
+        if (!(this.state && this.state.media.remove)) return false; // an older phone app
+        if (m.phone !== undefined && !this.samePhone(m.phone)) return false;
+        if (m.action !== undefined) {
+          // Scoped explicit Trash: never strip action or fall back to legacy permanent delete.
+          if (m.action !== 'trash' || !this.samePhone(m.phone)) return false;
+          if (!this.state.media.trash || !['ok', 'partial'].includes(this.state.media.perm)) return false;
+          if (!Array.isArray(m.ids) || !m.ids.length || m.ids.length > 300) return false;
+          if (!m.ids.every((x) => typeof x === 'string' && /^[iv]\d{1,18}$/.test(x))) return false;
+          out.ids = [...new Set(m.ids)];
+          out.action = 'trash';
+          break;
+        }
         out.ids = ids(m.ids);
-        if (!out.ids.length) return;
+        if (!out.ids.length) return false;
         break;
+      }
       case T.FS_LIST: {
         const p = phonePath(m.path);
         if (p == null) return;
@@ -353,6 +459,12 @@ class PhoneHub extends EventEmitter {
     // Windows and Linux keep their own short window and ignore the session.
     if (out.t === T.MEDIA_SAVE || out.t === T.FS_SAVE) this.emit('asked', this.phone);
     this.server.sendToClient(out);
+    return true;
+  }
+
+  // The phone and session a page's request was made for is still the one connected.
+  samePhone(p) {
+    return !!(p && typeof p === 'object' && this.phone && p.deviceId === (this.phone.deviceId || '') && p.session === this.phoneSession);
   }
 
   // Files from here into a folder on the phone: it's told where this batch goes, then the batch
@@ -430,11 +542,55 @@ class PhoneHub extends EventEmitter {
     this.emit('change');
   }
 
-  onAnswer(m) {
+  // New camera photos and videos on the phone: how many, to this computer's notification. Dropped
+  // unless it was switched on here with Photos on, the phone is allowed all its photos and says it does
+  // this, and it comes from the session connected now. Only the two counts are read.
+  onMediaNew(m, ctx) {
+    const s = this.settings;
+    const st = this.state && this.state.media;
+    const phone = this.phone;
+    if (!this.mediaAlert || !s.media || !s.mediaAlerts || !ctx || !phone) return;
+    // A mesh route creates a fresh view each time; its authenticated socket stays the same.
+    if (ctx !== phone && (!ctx.ws || ctx.ws !== phone.ws || ctx.deviceId !== phone.deviceId)) return;
+    if (!st || !st.alerts || st.perm !== 'ok') return; // with only chosen photos allowed, the phone can't see a new one
+    const count = (v) => (Number.isInteger(v) && v > 0 ? Math.min(v, 999) : 0);
+    const photos = count(m && m.photos);
+    const videos = count(m && m.videos);
+    if (!photos && !videos) return;
+    const generation = this.phoneSession, socket = ctx.ws, id = ctx.deviceId;
+    this.mediaAlert({ photos, videos, name: str(ctx.name, 100), current: () => {
+      const now = this.phone, media = this.state && this.state.media;
+      return !!now && generation === this.phoneSession && now.deviceId === id &&
+        (socket ? now.ws === socket : now === ctx) && !!this.settings.media && !!this.settings.mediaAlerts &&
+        !!media && media.alerts && media.perm === 'ok';
+    } });
+  }
+
+  onAnswer(m, ctx, ws) {
     if (!this.settings[ANSWERS[m.t]]) return;
+    if (ANSWERS[m.t] === 'media') {
+      const phone = this.phone;
+      if (!phone || !ctx || ctx.deviceId !== phone.deviceId) return;
+      const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
+      const current = connectionOf(phone, socket);
+      if (current ? !sameConnection(current, connectionOf(ctx, ws)) : ctx !== phone) return;
+      m = { ...m, phone: { deviceId: phone.deviceId, session: this.phoneSession } };
+    }
+    if (m.t === T.MEDIA_LIST && this.savePhotoAs) {
+      const peer = this.photoSaveRoute;
+      const source = connectionOf(ctx, ws);
+      m = { ...m, saveKey: peer && sameConnection(peer, source) ? peer.key : '' };
+    }
     if ('data' in m) m = { ...m, data: picture(m.data, 12e6) }; // pictures only (thumbnails, previews, MMS)
     if (m.t === T.SMS_NEW && m.msg && !m.msg.out) {
       this.unread++;
+      const phone = this.phone;
+      const same = !!phone && !!ctx && (ctx === phone || (ctx.deviceId === phone.deviceId && (!phone.ws || !ctx.ws || ctx.ws === phone.ws)));
+      const perm = this.state && this.state.messages;
+      const allowed = !perm || ['ok', 'partial'].includes(perm.perm);
+      if (same && allowed) {
+        this.emit('smsNew', { phoneId: phone.deviceId || '', session: this.phoneSession, msg: m.msg, summary: m.summary || null, thread: m.thread || '' });
+      }
       this.emit('change');
     }
     this.emit('data', m);
@@ -500,6 +656,10 @@ class PhoneHub extends EventEmitter {
   // pair them again. The phone hears first: over Bluetooth LE the session may go with the pairing.
   forget(fromPhone) {
     this.emit('unasked'); // Forget: drop the Save exception even when this computer has no call audio
+    if (this.photoSavePeer) {
+      this.photoSavePeer = null;
+      this.emit('change');
+    }
     if (!this.audio) return;
     if (!fromPhone && this.phone) this.server.sendToClient({ t: T.HUB_BT, address: this.audio.view.address || '', unpair: true });
     if (this.audio.unpair) this.audio.unpair();
@@ -530,7 +690,7 @@ class PhoneHub extends EventEmitter {
     const s = this.settings;
     return {
       calls: !!s.calls, messages: !!s.messages, media: !!s.media, files: !!s.files, callAudio: !!s.callAudio, callPause: !!s.callPause, btDevice: this.btDevice(),
-      connected: !!this.phone, name: this.phone ? this.phone.name : '',
+      connected: !!this.phone, name: this.phone ? this.phone.name : '', deviceId: this.phone?.deviceId || '', session: this.phoneSession,
       supported: !!this.state, // the phone app answered (an older one doesn't know these)
       perm: this.state, call: this.call, ended: this.ended, unread: this.unread, muted: this.muted,
       audio: this.audio ? this.audio.view : null, canAudio: !!this.makeAudio, audioLimit: this.audioLimit, audioStore: this.audioStore,
@@ -539,6 +699,8 @@ class PhoneHub extends EventEmitter {
       tether: this.tether ? this.tether.view : null, // Internet over USB (null: not on this computer)
       phoneNet: this.phoneNet ? this.phoneNet.view : null, // the phone's internet here (null: not on this computer)
       shareSheet: !!this.shareSheet, // Photos' Share (none on Linux)
+      mediaAlerts: !!s.mediaAlerts, canMediaAlerts: !!this.mediaAlert, // new camera photos and videos as a notification here (computers that have it)
+      ...(this.savePhotoAs ? { photoSaveKey: this.photoSaveRoute?.key || '' } : {}),
     };
   }
 }

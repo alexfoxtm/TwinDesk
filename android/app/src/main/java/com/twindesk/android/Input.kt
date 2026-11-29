@@ -20,6 +20,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -37,45 +38,84 @@ class InputService : AccessibilityService() {
 
     override fun onServiceConnected() {
         running = this
-        Core.get(this).input.changed()
-        Core.get(this).input.applySoftKeyboard()
+        val core = Core.get(this)
+        core.pointer.onInputServiceChanged()
+        core.input.changed()
+        core.input.applySoftKeyboard()
     }
 
-    // Keyboard › Hide the on-screen keyboard (#359): while a computer is connected, a tap in a text
-    // field leaves Android's keyboard closed, as with a physical keyboard. Android puts it back by
-    // itself when this service stops.
+    // While a computer is connected, Android keeps its on-screen keyboard closed when requested.
     fun softKeyboard(hide: Boolean) {
         runCatching { softKeyboardController.showMode = if (hide) SHOW_MODE_HIDDEN else SHOW_MODE_AUTO }
     }
 
     override fun onDestroy() {
         if (running === this) running = null
-        Core.get(this).input.changed()
+        val core = Core.get(this)
+        core.pointer.onInputServiceChanged(leaving = this)
+        core.input.changed()
         super.onDestroy()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (running === this) running = null
-        Core.get(this).input.changed()
+        val core = Core.get(this)
+        core.pointer.onInputServiceChanged(leaving = this)
+        core.input.changed()
         return super.onUnbind(intent)
     }
 
     // The app in front, for the computer: Enter in a chat app there sends the message (phone.send,
     // shared/phonechat.js). Said again after each connect (resend).
     @Volatile var activePackage: String = ""; private set
+    @Volatile private var multipleApps = true
+
+    private fun multipleApplications(pkg: String): Boolean = runCatching {
+        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.map { it.root?.packageName?.toString() }
+        apps.isEmpty() || apps.any { it.isNullOrEmpty() } || apps.toSet().size != 1 || apps.first() != pkg
+    }.getOrDefault(true)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val type = event?.eventType
+        val window = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val before = activePackage
+        try {
+            onWindowEvent(event)
+        } finally {
+            if (window) runCatching { Core.get(this).rezume.onWindow(activePackage != before) }
+        }
+    }
+
+    private fun onWindowEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            val multi = multipleApplications(activePackage)
+            if (multi != multipleApps) { multipleApps = multi; resend() }
+            return
+        }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: ""
-        if (pkg.isEmpty() || pkg == activePackage || pkg == "com.android.systemui") return
+        if (pkg == "com.android.systemui") {
+            if (runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull() != pkg) return
+            if (activePackage.isNotEmpty()) {
+                activePackage = ""
+                val core = Core.get(this)
+                multipleApps = true
+                if (core.link.connected) core.send(msg(Proto.T.PHONE_ACTIVE_APP, "pkg" to "", "multi" to true))
+            }
+            return
+        }
+        if (pkg.isEmpty()) return
+        val multi = multipleApplications(pkg)
+        if (pkg == activePackage && multi == multipleApps) return
         runCatching { Core.get(this).bank.front(pkg) } // a banking app: debugging off, TwinDesk exits (BankGuard.kt)
         activePackage = pkg
+        multipleApps = multi
         resend()
     }
 
     fun resend() {
         val core = Core.get(this)
-        if (activePackage.isNotEmpty() && core.link.connected) core.send(msg(Proto.T.PHONE_ACTIVE_APP, "pkg" to activePackage))
+        if (core.link.connected) core.send(msg(Proto.T.PHONE_ACTIVE_APP, "pkg" to activePackage, "multi" to multipleApps))
     }
     override fun onInterrupt() {}
 
@@ -196,7 +236,7 @@ class InputService : AccessibilityService() {
     }
 
     // The computer's Enter in a chat app (phone.send): the app's own Send button, found by its id
-    // (WhatsApp, Instagram) or, in that app only, a button named Send (Telegram and Messenger have no ids); else
+    // (WhatsApp, Instagram) or, in that app only, a button named Send (Telegram and Messenger have no ids we know); else
     // the keyboard's Enter action on the field (it sends where the app makes Enter send).
     // all: Enter sends in every app (the computer's Phone settings, #359): outside the chat apps a
     // multi-line field's Send, Post, Reply or Comment button, else the field's own Enter action

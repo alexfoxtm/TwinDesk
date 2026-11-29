@@ -16,8 +16,9 @@
 const fs = require('fs');
 const path = require('path');
 const { DropRoom, T } = require('./drop.js');
+const { ingressOf, outboundOf } = require('./hub-route.js');
 
-const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO];
+const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO, T.ACK];
 
 function dropHost(o) {
   const P = require('./protocol.js');
@@ -25,34 +26,98 @@ function dropHost(o) {
   let send;
   let isLeaf;
   let members;
+  let socket;
+  let identity;
+  let relayedIdentity = () => null;
+  let routesTo = () => false;
   const wire = [];
   if (o.hub) {
     const hub = o.hub;
     const sess = (id) => (hub.sessions && hub.sessions.get(id)) || null;
-    neighbors = () => (hub.bus.connectedIds ? hub.bus.connectedIds() : []);
-    send = (id, m) => hub.bus.send(id, m);
-    isLeaf = (id) => { const s = sess(id); return !!s && P.isPhoneOs(s.peerOs); };
-    members = () => (hub.peers({ indirect: true }) || []).map((d) => ({ id: d.id, name: d.name, os: d.os, online: !!d.connected || d.state === 'via' }));
+    const current = (id) => { const s = sess(id); return s?.connected && s.transport !== 'ble' && outboundOf(s) ? s : null; };
+    const known = (id) => hub.mesh?.known().find((d) => d.id === id && !hub.forgotten?.has(id));
+    const via = (id) => {
+      const direct = current(id);
+      if (direct) return direct;
+      const entry = known(id);
+      if (!entry || entry.direct) return null;
+      for (const hop of entry.via) {
+        const next = current(hop);
+        if (next && !P.isPhoneOs(next.peerOs)) return next;
+      }
+      return null;
+    };
+    routesTo = (peer, target) => via(target)?.id === peer;
+    neighbors = () => hub.bus.connectedIds().filter(current);
+    socket = (id) => outboundOf(via(id));
+    send = (id, m) => via(id)?.send(m) === true;
+    identity = (id) => { const s = current(id); return s ? { name: s.displayName(), os: s.peerOs } : null; };
+    relayedIdentity = (id, from) => {
+      const sender = current(from);
+      if (!sender) return null;
+      // A phone never claims another author. A live direct session also owns its own id.
+      if (P.isPhoneOs(sender.peerOs) || current(id)) return null;
+      const entry = known(id);
+      return entry && !entry.direct && entry.via.includes(from) ? { name: entry.name, os: entry.os } : null;
+    };
+    isLeaf = (id) => P.isPhoneOs(sess(id)?.peerOs || known(id)?.os);
+    members = () => hub.peers({ indirect: true })
+      .map((d) => ({ id: d.id, name: d.name, os: d.os, online: !!via(d.id) }));
     wire.push((room) => {
-      for (const t of TYPES) hub.bus.on(t, (m, from) => room.heard(t, m, from));
-      hub.bus.onPeer('welcome', (id) => room.up(id));
+      for (const t of TYPES) hub.bus.on(t, (m, from, connection, ws) => {
+        const s = current(from);
+        const ingress = ws || connection;
+        if (s && ingress && outboundOf(s) === ingress && ingressOf(s, ingress) === ingress) room.heard(t, m, from);
+      });
+      const seen = new Map();
+      hub.on('change', () => {
+        const peers = new Set(neighbors());
+        let updated = false;
+        for (const id of seen.keys()) if (!peers.has(id)) { seen.delete(id); updated = true; }
+        for (const id of peers) {
+          const ws = outboundOf(current(id));
+          if (seen.get(id) === ws) continue;
+          seen.set(id, ws);
+          room.up(id);
+          updated = true;
+        }
+        if (updated) room.rosterChanged();
+      });
     });
   } else {
     const link = o.link;
-    const cur = () => { const c = link.current; return c && c.deviceId ? c : null; };
+    const cur = () => {
+      const c = link.current;
+      return c?.deviceId && c.transport !== 'ble' && link.outbound(c) ? c : null;
+    };
     neighbors = () => (cur() ? [cur().deviceId] : []);
-    send = (id, m) => { const c = cur(); if (!c || c.deviceId !== id) return false; link.send(m); return true; };
-    isLeaf = (id) => { const c = cur(); return !!c && c.deviceId === id && P.isPhoneOs(c.os); };
+    socket = (id) => { const c = cur(); return c?.deviceId === id ? link.outbound(c) : null; };
+    send = (id, m) => { const c = cur(); return c?.deviceId === id && link.sendNow(m) === true; };
+    identity = (id) => { const c = cur(); return c?.deviceId === id ? { name: c.name, os: c.os } : null; };
+    isLeaf = (id) => P.isPhoneOs(identity(id)?.os);
     members = () => { const c = cur(); return c ? [{ id: c.deviceId, name: c.name, os: c.os, online: true }] : []; };
     wire.push((room) => {
-      for (const t of TYPES) link.on(t, (m) => { const c = cur(); if (c) room.heard(t, m, c.deviceId); });
-      link.on('welcome', () => { const c = cur(); if (c) room.up(c.deviceId); });
+      for (const t of TYPES) {
+        if (o.peerEvents) link.on(t, (m, ws) => {
+          const c = cur();
+          if (c && ws && link.outbound(c) === ws) room.heard(t, m, c.deviceId);
+        });
+        else link.on(`t:${t}`, (m, ctx, ws) => {
+          const c = cur();
+          if (c && c === ctx && ws && link.outbound(c) === ws) room.heard(t, m, c.deviceId);
+        });
+      }
+      for (const event of [o.peerEvents ? 'welcome' : 'client', 'transport', 'closed']) link.on(event, () => {
+        const c = cur();
+        if (c) room.up(c.deviceId);
+        room.rosterChanged();
+      });
     });
   }
 
   const room = new DropRoom({
     selfId: o.selfId, name: o.name, os: o.os, dir: o.dir, settings: o.settings, save: o.save,
-    neighbors, send, isLeaf, members,
+    neighbors, send, identity, relayedIdentity, routesTo, isLeaf, members,
     onChange: () => o.push(),
     onNew: (it) => {
       if (!o.notify) return;
@@ -76,15 +141,24 @@ function dropHost(o) {
     switch (a.do) {
       case 'view': return room.view();
       case 'send': return room.post({ to: a.to, text: a.text });
+      case 'retry': return room.retry(id);
       case 'files': {
+        const all = a.to === '*' || a.to === undefined;
+        const target = all ? null : socket(a.to);
+        const routes = all ? new Map(neighbors().map(id => [id, socket(id)])) : null;
+        const current = () => all
+          ? routes.size === neighbors().length && [...routes].every(([id, ws]) => socket(id) === ws)
+          : !!target && socket(a.to) === target;
+        if (!current()) return { ok: false, why: 'target' };
         let paths = Array.isArray(a.paths) ? a.paths.filter((p) => typeof p === 'string') : null;
         if (!paths) paths = o.pick ? await o.pick() : [];
         const out = { ok: true, sent: 0, big: [], bad: [] };
         for (const p of (paths || []).slice(0, 20)) {
+          if (!current()) return { ok: false, why: 'target' };
           const r = room.post({ to: a.to, file: { path: p } });
           if (r.ok) out.sent += 1;
           else if (r.why === 'big') out.big.push(path.basename(p));
-          else if (r.why === 'off') return r;
+          else if (r.why === 'off' || r.why === 'target') return r;
           else out.bad.push(path.basename(p));
         }
         out.ok = !out.big.length && !out.bad.length;
@@ -115,7 +189,7 @@ function dropHost(o) {
       case 'thumb': {
         const v = room.byId && room.byId.get(id);
         const p = room.filePath(id);
-        if (!p || !v || !v.file || !/^image\//.test(v.file.mime || '')) return '';
+        if (!p || !v || !v.file || !/^image\/(?:png|jpeg|gif|webp|bmp)$/.test(v.file.mime || '')) return '';
         try { return `data:${v.file.mime};base64,${fs.readFileSync(p).toString('base64')}`; } catch (_) { return ''; }
       }
       case 'set':
@@ -150,7 +224,12 @@ function electronParts(getWin) {
 // Everything at once: the host, the page's 'drop' call, and its state. Returns the host.
 function start(o, getWin) {
   const host = dropHost({ ...electronParts(getWin), ...o });
-  require('electron').ipcMain.handle('drop', (_e, a) => host.act(a));
+  require('electron').ipcMain.handle('drop', ({ sender, senderFrame }, a) => {
+    const win = getWin();
+    if (!win || win.isDestroyed() || sender !== win.webContents || !senderFrame
+      || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== o.controlURL) return null;
+    return host.act(a);
+  });
   require('electron').app.on('before-quit', () => host.flush());
   return host;
 }

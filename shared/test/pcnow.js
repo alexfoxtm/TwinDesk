@@ -27,6 +27,16 @@ media.now = { title: 'On & On', artist: 'Cartoon', album: '', app: 'Firefox', pl
 media.emit('change');
 assert.deepStrictEqual(sent.pop(), { t: P.T.PC_MEDIA, title: 'On & On', artist: 'Cartoon', album: '', app: 'Firefox', playing: true, art: '' }, 'the first one carries the artwork (none here)');
 
+media._set({ ...media.state(), position: 125, duration: 120, rate: 2 }, '');
+const timeline = sent.pop();
+assert.strictEqual(timeline.position, 120, 'elapsed time is capped at the track duration');
+assert.strictEqual(timeline.duration, 120, 'timing reaches the subscribed phone');
+assert.strictEqual(timeline.rate, 2, 'the reported rate reaches the phone');
+media._set({ ...media.state(), position: -1 }, '');
+const unavailable = sent.pop();
+assert.ok(!('position' in unavailable) && !('duration' in unavailable), 'invalid timing does not hide the track or report zero');
+assert.strictEqual(unavailable.title, 'On & On');
+
 const did = [];
 media.do = (a) => did.push(a);
 server.emit(`t:${P.T.PC_MEDIA_CTL}`, { a: 'prev' }, server.current);

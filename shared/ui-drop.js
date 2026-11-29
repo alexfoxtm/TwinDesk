@@ -17,6 +17,7 @@
   const ICON = {
     gear: GEAR,
     open: 'M11 3.5h5.5V9 M16.5 3.5 9 11 M14 12v4.5H3.5V6H8',
+    retry: 'M4 8a6 6 0 1 1 1 6 M4 4v4h4',
     save: 'M10 3v10 M5.5 8.5 10 13l4.5-4.5 M3.5 16.5h13',
     folder: 'M2.5 5.5h5l1.5 2h8.5v8.5h-15z',
     copy: 'M7 7h9.5v9.5H7z M13 7V3.5H3.5V13H7',
@@ -40,7 +41,7 @@
     title: tr('Drop'),
     icon: 'message',
     color: 'linear-gradient(#ffcc00, #ff9500)',
-    desc: tr('One conversation with all your devices: messages, links, pictures and files.'),
+    desc: tr('Share messages, links, pictures and files with connected devices.'),
     master: { get: (s) => !!(s.drop && s.drop.on), set: (v) => call({ do: 'set', on: v }) },
     badge: (s) => (s.drop && s.drop.on ? (s.drop.unread ? String(s.drop.unread) : 'on') : ''),
     build(body) {
@@ -59,7 +60,7 @@
         gear,
       ]);
       const bubbles = el('div', { class: 'hub-bubbles' });
-      const empty = el('div', { class: 'hub-conv-empty hint', text: tr('No messages yet. What you send here reaches every device, or the one you pick.') });
+      const empty = el('div', { class: 'hub-conv-empty hint', text: tr('No messages yet. Choose who can see your message.') });
       const scroll = el('div', { class: 'hub-conv-scroll' }, [empty, bubbles]);
       const note = el('div', { class: 'drop-note hint', hidden: true });
       const box = el('textarea', { class: 'hub-compose', rows: 1, placeholder: tr('Message'), attrs: { 'aria-label': tr('Message') } });
@@ -67,16 +68,22 @@
       const sent = (r) => {
         if (!r) return;
         if (r.why === 'off') say(tr('Drop is off.'));
+        else if (r.why === 'target') say(tr('Recipient unavailable'));
+        else if (r.why === 'read') say(tr('The attachment is no longer available.'));
         else if (r.big && r.big.length) say(tr('Too large for Drop (5 MB at most): {names}. Send it from File Sharing instead.', { names: r.big.join(', ') }));
         else if (r.bad && r.bad.length) say(tr('Couldn’t read {names}.', { names: r.bad.join(', ') }));
         else say('');
       };
       const send = async () => {
-        const text = box.value.trim();
+        const draft = box.value;
+        const text = draft.trim();
         if (!text) return;
-        box.value = '';
-        box.style.height = '';
-        sent(await call({ do: 'send', to, text }));
+        const result = await call({ do: 'send', to, text });
+        if (result?.ok && box.value === draft) {
+          box.value = '';
+          box.style.height = '';
+        }
+        sent(result);
       };
       box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
       box.oninput = () => { box.style.height = ''; box.style.height = `${Math.min(140, box.scrollHeight)}px`; };
@@ -141,12 +148,16 @@
           kids.push(el('div', { class: 'web-file' }, [UI.icon('doc'), el('div', { class: 'web-file-text' }, [el('div', { class: 'web-file-name', text: x.file.name }), el('div', { class: 'hub-status', text: bytes(x.file.size || 0) })])]));
         }
         if (x.text) kids.push(el('div', { class: 'hub-text', text: x.text }));
+        if (typeof x.delivered === 'boolean') {
+          kids.push(el('div', { class: 'hub-status', text: tr(x.delivered ? 'Delivered' : 'Awaiting receipt') }));
+        }
         const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(x.at), title: new Date(x.at).toLocaleString() })]);
         if (x.file) {
           acts.append(small('open', tr('Open'), () => call({ do: 'open', id: x.id })), small('save', tr('Save to Downloads'), () => call({ do: 'save', id: x.id })), small('folder', tr('Show in folder'), () => call({ do: 'reveal', id: x.id })));
         }
         if (x.text) acts.append(small('copy', tr('Copy'), () => { if (api().copyText) api().copyText(x.text); else navigator.clipboard.writeText(x.text).catch(() => {}); }));
         acts.append(small('del', tr('Delete for me'), () => call({ do: 'del', id: x.id })));
+        if (x.delivered === false) acts.append(small('retry', tr('Retry'), async () => sent(await call({ do: 'retry', id: x.id }))));
         if (x.mine) acts.append(small('delAll', tr('Delete for everyone'), () => call({ do: 'del', id: x.id, all: true })));
         kids.push(acts);
         const b = el('div', { class: `hub-bubble ${x.mine ? 'out' : 'in'}` }, kids);
@@ -158,8 +169,11 @@
         const v = view;
         if (!v) return;
         const online = v.members.filter((d) => d.online);
-        toSel.options([{ value: '*', label: tr('Everyone') }, ...online.map((d) => ({ value: d.id, label: d.name }))]);
-        if (to !== '*' && !online.some((d) => d.id === to)) to = '*';
+        const recipients = [{ value: '*', label: tr('Everyone') }, ...online.map((d) => ({ value: d.id, label: d.name }))];
+        if (to !== '*' && !online.some((d) => d.id === to)) {
+          recipients.push({ value: to, label: tr('Not connected') });
+        }
+        toSel.options(recipients);
         toSel.set(to);
         empty.hidden = v.items.length > 0;
         const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -194,7 +208,7 @@
         const d = s.drop;
         requestAnimationFrame(fit);
         if (!d || !d.on) return;
-        if (d.unread && document.hasFocus()) call({ do: 'read' });
+        if (d.unread && body.offsetParent && document.hasFocus()) call({ do: 'read' });
         if (d.rev === rev || asking) return;
         asking = true;
         const want = d.rev;

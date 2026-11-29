@@ -17,6 +17,8 @@ object Proto {
     const val DEVICE_STALE_MS = 10000L
     const val PING_MS = 1000L
     const val TIMEOUT_MS = 8000L // protocol.js: a busy or throttled computer can miss a ping or two
+    const val PING_MS_IDLE_PERF = 3000L // protocol.js: Prioritize performance, both ends idle
+    const val TIMEOUT_MS_IDLE_PERF = 10000L
     const val BLE_TIMEOUT_MS = 20000L // through Bluetooth, where one big message takes seconds
     const val PHONE_GRACE_MS = 30000L
     const val CLIP_MAX_BYTES = 256 * 1024
@@ -58,6 +60,8 @@ object Proto {
         const val CLIP_IMAGE_PART = "clip.image.part" // either way {id, i, data (base64)}
         const val NOTIF = "notif"
         const val NOTIF_POLICY = "notif.policy"
+        const val TASK_ALERT = "task.alert"
+        const val TASK_ALERT_POLICY = "task.alert.policy"
         const val FILE_OFFER = "file.offer"
         const val FILE_ACCEPT = "file.accept"
         const val FILE_REFUSE = "file.refuse"
@@ -135,12 +139,12 @@ object Proto {
         const val WOL_INFO = "wol.info"
         // Wi-Fi for a session through Bluetooth (Netlink.kt, shared/netlink.js)
         const val NET_CAPS = "net.caps"
+        const val NET_LAN = "net.lan" // Bluetooth LAN offer, ask or fallback Wi-Fi return
         const val NET_NEED = "net.need"
         const val NET_JOIN = "net.join"
         const val NET_JOINED = "net.joined"
         const val NET_RELEASE = "net.release"
         const val NET_HOTSPOT = "net.hotspot"
-        const val NET_LAN = "net.lan" // phone->computer: this phone's own Wi-Fi is back while it hosts a fallback link
         const val DRAG_START = "drag.start"
         // Calls, Messages and Media on the computer (Hub.kt, shared/phonehub.js)
         const val HUB_POLICY = "hub.policy"
@@ -164,7 +168,21 @@ object Proto {
         const val MEDIA_THUMB = "media.thumb"
         const val MEDIA_VIEW = "media.view"
         const val MEDIA_SAVE = "media.save"
+        const val MEDIA_SAVE_AS = "media.saveAs"
         const val MEDIA_DELETE = "media.delete"
+        const val MEDIA_NEW = "media.new" // phone->computer {photos, videos}: new camera photos and videos, how many (MediaAlerts.kt)
+        // Camera photo backup (PhotoBackup.kt). hello {pb:1}; bytes are backup.chunk, not a Save.
+        const val BACKUP_STATE = "backup.state"
+        const val BACKUP_SYNC = "backup.sync"
+        const val BACKUP_INV = "backup.inv"
+        const val BACKUP_TAKE = "backup.take"
+        const val BACKUP_ACCEPT = "backup.accept"
+        const val BACKUP_HAVE = "backup.have"
+        const val BACKUP_CHUNK = "backup.chunk"
+        const val BACKUP_END = "backup.end"
+        const val BACKUP_DONE = "backup.done"
+        const val BACKUP_REFUSE = "backup.refuse"
+        const val BACKUP_STOP = "backup.stop"
         const val FS_LIST = "fs.list"
         const val FS_DO = "fs.do"
         const val FS_DONE = "fs.done"

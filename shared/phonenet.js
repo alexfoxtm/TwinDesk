@@ -36,6 +36,7 @@ const T = { NET: P.T.PHONENET, STATE: P.T.PHONENET_STATE };
 const PORTS = [31480, 31481, 31482, 0]; // this computer's proxy: the same one each time when free (a crash leaves it set)
 const CONNECT_MS = 12_000;
 const STATES = ['off', 'on', 'error'];
+const embeddedRoute = (ctx) => !!ctx && (ctx.embeddedPeer || ctx.embedded || ctx.transport === 'embedded-tailnet');
 // Local addresses stay direct: Windows' Internet settings take wildcards, GNOME's CIDR ranges.
 const BYPASS = ['localhost', '127.0.0.1', '::1', '*.local', '10.*', '192.168.*', '172.16.*', '169.254.*'];
 const BYPASS_GNOME = ['localhost', '127.0.0.0/8', '::1', '*.local', '10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '169.254.0.0/16'];
@@ -194,6 +195,10 @@ class PhoneNet extends EventEmitter {
       if (this.sent || this.server || this.proxied) this._stop(this.enabled ? 'the phone went' : 'switched off');
       return;
     }
+    if (embeddedRoute(ctx)) {
+      if (this.sent || this.server || this.proxied) this._stop('the phone is on TwinDesk Network');
+      return this._err('The phone is on TwinDesk Network: its internet needs the same Wi-Fi or its hotspot');
+    }
     if (ctx.transport === 'ble') return this._err('The phone is connected through Bluetooth: its internet needs the same Wi-Fi or its hotspot');
     if (!this.sent) {
       this.token = crypto.randomBytes(32).toString('hex');
@@ -203,7 +208,7 @@ class PhoneNet extends EventEmitter {
     }
     if (this.phone.state === 'on' && this.phone.port && !this.busy && (!this.server || !this.proxied)) {
       this.busy = true;
-      this._start().catch((e) => this._err(e.message)).then(() => { this.busy = false; this.emit('change'); });
+      this._start(ctx, this.token).catch((e) => this._err(e.message)).then(() => { this.busy = false; this.emit('change'); });
     }
   }
 
@@ -214,11 +219,16 @@ class PhoneNet extends EventEmitter {
     this.emit('change');
   }
 
-  async _start() {
+  async _start(ctx, token) {
+    const current = () => this.enabled && this.token === token && this.hub.phone === ctx && !embeddedRoute(ctx) && ctx.transport !== 'ble';
     await this._listen();
-    if (!this.enabled || !this.hub.phone) return;
+    if (!current()) {
+      if (!this.sent || embeddedRoute(this.hub.phone)) this._stop('the phone route changed');
+      return;
+    }
     if (this.sysProxy && !this.proxied) {
       const saved = await this.sysProxy.set(this.port);
+      if (!current()) { await this.sysProxy.restore(saved); return; }
       if (this.stateFile) {
         try { fs.mkdirSync(path.dirname(this.stateFile), { recursive: true }); fs.writeFileSync(this.stateFile, JSON.stringify(saved)); } catch {}
       }
@@ -448,7 +458,7 @@ class PhoneNet extends EventEmitter {
   get view() {
     const ph = this.phone;
     return {
-      can: this.can, on: this.enabled,
+      can: this.can && !embeddedRoute(this.hub.phone), on: this.enabled,
       // 'off' | 'starting' | 'on' | 'error'
       state: !this.enabled || !this.can ? 'off' : this.error || ph.state === 'error' ? 'error' : this.server && ph.state === 'on' ? 'on' : 'starting',
       why: ph.state === 'error' ? ph.why : this.error,

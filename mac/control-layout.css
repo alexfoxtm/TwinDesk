@@ -1,0 +1,52 @@
+/* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
+/* Mac control window density, shared by Direct and Multi-device. */
+:root { --page-gutter: clamp(16px, 2.25vw, 24px); }
+
+#sidebar { width: 200px; }
+#sidebar:not(:has(.side-drag)) { padding-top: 38px; }
+.side-drag { height: 38px; }
+#sidebar .identity { gap: 9px; padding: 4px 6px 8px 4px; }
+#sidebar .app-mark { width: 42px; height: 42px; }
+#sidebar .app-name { font-size: 16px; white-space: nowrap; }
+#sidebar .mesh-pill { margin-left: 4px; padding-inline: 5px; vertical-align: 1px; }
+#sidebar :is(#phones, #pcs, #webdevs) { margin-top: 0; margin-bottom: 8px; }
+#sidebar .phone-tile { gap: 8px; padding: 4px 7px; }
+#sidebar :is(.phone-wall, .pc-wall):not(.ios-frame) { width: 20px; height: 36px; }
+#nav .nav-item { height: 28px; }
+#nav li.sep { margin-block: 5px; }
+#nav li.gap { height: 6px; }
+
+#pages { padding: 0 var(--page-gutter) 18px; }
+.banner { margin-inline: var(--page-gutter); }
+.page-head { gap: 12px; padding-block: 12px 10px; }
+.page-head h1 { font-size: 22px; }
+.card, .note { margin-bottom: 12px; }
+.card-title { margin-bottom: 5px; }
+.card > .row { gap: 10px; min-height: 36px; padding: 5px 12px; }
+.card > .row + .row::before { left: 12px; }
+.row .hint:empty { display: none; }
+
+#page-general .sections { gap: 14px; }
+#page-general .sec-nav { width: 150px; top: 66px; padding-top: 18px; }
+#page-general .sec-link { min-height: 27px; height: auto; padding: 4px 8px; white-space: normal; overflow-wrap: anywhere; }
+#page-general .row > .controls { gap: 6px; }
+#page-general .row .pill { margin-left: 0; }
+
+.device-page .page-body { padding-top: 14px; }
+.dv-hero { gap: 16px; padding: 14px 16px; }
+.dv-hero .device.phone.big:not(.ios-frame, .tablet) { width: 58px; height: 110px; }
+.dv-hero .device.phone.big:not(.ios-frame, .tablet)::after { left: 17px; right: 17px; }
+.dv-hero .device:is(.pc, .mac).big { width: 96px; height: 62px; }
+.dv-actions { gap: 6px; margin-top: 8px; }
+.dv-tile.small { padding: 8px 9px; }
+.dv-tile-label { white-space: normal; overflow-wrap: anywhere; }
+.dv-facts { gap: 4px 12px; min-width: 168px; }
+.hero { padding: 14px 16px 12px; }
+.hero-status { margin-top: 12px; padding-top: 8px; }
+
+@media (max-width: 900px) {
+  #page-general .row { flex-wrap: wrap; }
+  #page-general .row > .text { flex-basis: 145px; }
+  #page-general .row > .controls { flex-wrap: wrap; max-width: 100%; margin-left: auto; justify-content: flex-end; }
+  #page-general .row > .controls > * { max-width: 100%; }
+}

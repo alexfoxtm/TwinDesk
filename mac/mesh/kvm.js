@@ -986,10 +986,11 @@ class Kvm extends EventEmitter {
         if (m.t === P.T.K_UP && ev.b === 0) this.drop.release(); // a drag from the PC ends here
         break;
       case P.T.K_WHEEL: {
+        const speed = Number.isFinite(k.scrollSpeed) ? Math.max(0.25, Math.min(4, k.scrollSpeed)) : 1;
         const s = k.reverseScroll ? -1 : 1;
         const mode = m.mode === 'line' ? 'line' : 'pixel';
         if (!this.wheel || this.wheel.mode !== mode) this.wheel = Object.assign(new WheelScale(), { mode }); // Scrolling speed here (#315)
-        const w = this.wheel.scale(num(m.dx) * s, num(m.dy) * s, k.scrollSpeed);
+        const w = this.wheel.scale(num(m.dx) * s, num(m.dy) * s, speed);
         if (!w.dx && !w.dy) return; // less than a line so far: it adds up
         ev = { t: m.t, dx: w.dx, dy: w.dy, mode };
         break;

@@ -13,6 +13,7 @@ const { EventEmitter } = require('events');
 const { execFileSync } = require('child_process');
 const { Drive } = require('../drive.js');
 const { DriveLink } = require('../drive-link.js');
+const { create } = require('../drive-host.js');
 const P = require('../protocol.js');
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drivereconnect-'));
@@ -220,7 +221,110 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   deferring.onMessage({ t: P.T.DRIVE_UPDATE, entries: [], r: { e: 'e9', from: 5, to: 6 } });
   await sleep(50);
   assert.deepStrictEqual(mem.have, { e: 'e9', n: 6 }, 'one that follows on: moves on');
+
+  // Completing a later part can't make a deferred earlier part disappear.
+  fake.merge = async (entries) => Object.defineProperty([], 'deferred', { value: entries.length !== 0 });
+  deferring.onMessage({ t: P.T.DRIVE_INDEX, part: 0, entries: [{}], last: false });
+  await idle(deferring);
+  deferring.onMessage({ t: P.T.DRIVE_INDEX, part: 1, entries: [], last: true, upto: { e: 'e9', n: 9 } });
+  await idle(deferring);
+  assert.deepStrictEqual(mem.have, { e: 'e9', n: 6 }, 'a checkpoint covers every index part');
+
+  // An old merge resolving after a route change cannot poison the next checkpoint.
+  let completeOld;
+  fake.merge = () => new Promise((resolve) => { completeOld = resolve; });
+  deferring.onMessage({ t: P.T.DRIVE_INDEX, part: 0, entries: [], last: true, upto: { e: 'e9', n: 9 } });
+  deferring.kick();
+  fake.merge = async () => [];
+  deferring.onMessage({ t: P.T.DRIVE_INDEX, part: 0, entries: [], last: true, upto: { e: 'e9', n: 10 } });
+  completeOld(Object.defineProperty([], 'deferred', { value: true }));
+  await idle(deferring);
+  assert.deepStrictEqual(mem.have, { e: 'e9', n: 10 }, 'the checkpoint belongs to the replacement route');
   deferring.destroy();
+
+  // Direct mode reuses a link object when changing devices. Only the original peer gets its cursor.
+  const directMessages = [];
+  const events = new EventEmitter();
+  let peerId = 'first';
+  let peerConnected = true;
+  const direct = create({
+    settings: { drive: { on: false, folder: path.join(base, 'direct') } },
+    save() {}, me: 'direct', userData: base, trash: async () => {},
+    adapter: {
+      on: (t, fn) => events.on(t, fn),
+      onUp: (fn) => events.on('up', fn),
+      onDown: (fn) => events.on('down', fn),
+      onMoved() {},
+      send: (m) => directMessages.push(m),
+      session: () => peerConnected ? { host: true, token, transport: 'ip' } : null,
+      peerId: () => peerConnected ? peerId : null,
+      peerName: () => peerId,
+      setRequest() {},
+    },
+  });
+  await direct.setOn(true);
+  events.emit(P.T.DRIVE_HELLO, { t: P.T.DRIVE_HELLO, v: 1 });
+  events.emit(P.T.DRIVE_INDEX, { t: P.T.DRIVE_INDEX, entries: [], last: true, upto: { e: 'first-epoch', n: 5 } });
+  await sleep(100);
+  const switchPeer = (id) => {
+    peerConnected = false;
+    events.emit('down');
+    peerId = id;
+    peerConnected = true;
+    events.emit('up');
+    return directMessages.filter((m) => m.t === P.T.DRIVE_HELLO).at(-1);
+  };
+  assert.strictEqual(switchPeer('second').have, undefined);
+  assert.deepStrictEqual(switchPeer('first').have, { e: 'first-epoch', n: 5 });
+  await direct.stop();
+
+  // Stop can run during mkdir: the old start must not install a scan timer or replace the saved index.
+  const stopped = engine('stopped');
+  fs.mkdirSync(path.dirname(stopped.indexFile), { recursive: true });
+  fs.writeFileSync(stopped.indexFile, 'saved index');
+  const starting = stopped.start();
+  await stopped.stop();
+  await starting;
+  assert.strictEqual(stopped.state, 'off');
+  assert.strictEqual(stopped.scanTimer, null);
+  assert.strictEqual(fs.readFileSync(stopped.indexFile, 'utf8'), 'saved index');
+
+  // A hello while the selected folder is loading must wait; Stop retires that pending unit.
+  const coldFolder = path.join(base, 'cold-host');
+  const coldEvents = new EventEmitter();
+  const coldMessages = [];
+  let releaseFolder;
+  const folderReady = new Promise((resolve) => { releaseFolder = resolve; });
+  const mkdir = fs.promises.mkdir;
+  fs.promises.mkdir = async function (dir, ...args) {
+    if (dir === coldFolder) await folderReady;
+    return mkdir.call(this, dir, ...args);
+  };
+  const cold = create({
+    settings: { drive: { on: false, folder: coldFolder } },
+    save() {}, me: 'cold-host', userData: path.join(base, 'cold-host-state'), trash: async () => {},
+    adapter: {
+      on: (t, fn) => coldEvents.on(t, fn),
+      onUp: (fn) => coldEvents.on('up', fn), onDown: (fn) => coldEvents.on('down', fn), onMoved() {},
+      send: (m) => coldMessages.push(m),
+      session: () => ({ host: true, token, transport: 'ip' }),
+      peerId: () => 'cold-peer', peerName: () => 'cold-peer', setRequest() {},
+    },
+  });
+  try {
+    const opening = cold.setOn(true);
+    coldEvents.emit(P.T.DRIVE_HELLO, { t: P.T.DRIVE_HELLO, v: 1 });
+    assert.ok(!coldMessages.some((m) => m.t === P.T.DRIVE_HELLO), 'no hello before the folder has loaded');
+    await cold.stop();
+    releaseFolder();
+    await opening;
+    assert.strictEqual(cold.view().state, 'off');
+    assert.ok(!coldMessages.some((m) => m.t === P.T.DRIVE_HELLO), 'the stopped engine never starts its link');
+  } finally {
+    fs.promises.mkdir = mkdir;
+    releaseFolder();
+    await cold.stop();
+  }
 
   // ---- a link that keeps coming back waits before Drive says hello ----
   const flapMem = {};

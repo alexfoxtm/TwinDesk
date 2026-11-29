@@ -622,4 +622,5 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Use this {device} as a trackpad, keyboard, air mouse, presentation remote or gamepad for {name}.": "将此{device}用作 {name} 的触控板、键盘、空中鼠标、演示遥控器或游戏手柄。",
   "Laser": "激光笔",
   "Hold to point the laser": "按住以使用激光笔",
+  "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "无法捕捉 {name} 的屏幕。请检查 Mac 的锁定状态和屏幕录制设置。正在重试…",
 } };

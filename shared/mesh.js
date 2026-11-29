@@ -26,6 +26,13 @@ function plain(msg) {
   return out;
 }
 
+// Android exposes these fields for local thread assembly and its own Reply only.
+function relayItem(msg) {
+  if (msg.t !== P.T.NOTIF) return msg;
+  const { messagePeer, messageAt, messagePhone, replyVersion, ...relay } = msg;
+  return relay;
+}
+
 // Pool: fan-out, dedupe and relay of pooled items (clipboard, notifications).
 //
 //   new Pool({ name, selfId, peers, seenLimit, maxHops, start })
@@ -56,7 +63,7 @@ class Pool {
   publish(msg) {
     this._seq += 1;
     const peers = this._peers();
-    const stamped = Object.assign({}, plain(msg), {
+    const stamped = Object.assign({}, plain(relayItem(msg)), {
       o: this.selfId,
       s: this._seq,
       d: peers.map((p) => p.id),
@@ -67,18 +74,19 @@ class Pool {
     const sent = [];
     for (const p of peers) {
       if (p.pool === false) continue;
-      const ok = p.send(p.mesh ? stamped : plain(msg));
+      const ok = p.send(p.mesh ? stamped : plain(stamped));
       if (ok) sent.push(p.id);
     }
     return { msg: stamped, sent };
   }
 
   // Handle an item that arrived from peer fromId.
+  // opts.relay === false keeps the item local (still stamped and deduped, never relayed).
   // Returns { fresh, msg, relayed }:
   //   fresh    true when the feature must apply the item (first time we see it, not our own)
   //   msg      the stamped message (a legacy item gets its stamp here)
   //   relayed  ids of the peers the item was forwarded to
-  receive(fromId, msg) {
+  receive(fromId, msg, opts = {}) {
     this._stats.received += 1;
     const from = this._peers().find((p) => p.id === fromId);
     if (from && from.pool === false) {
@@ -105,18 +113,23 @@ class Pool {
     this._markSeen(m.o, m.s);
     this._stats.fresh += 1;
 
+    if (opts && opts.relay === false) {
+      return { fresh: true, msg: m, relayed: [] };
+    }
+
     // Relay. A peer is skipped when it is the sender, the origin, or one of the origin's direct
     // links (it got the item from the origin itself). A hop limit bounds the relay chain: an item
     // whose next hop would be above maxHops is not relayed any further.
     const relayed = [];
     const hops = (m.h || 0) + 1;
     if (hops <= this.maxHops) {
-      const out = Object.assign({}, m, { h: hops });
+      const relay = relayItem(m);
+      const out = Object.assign({}, relay, { h: hops });
       for (const p of this._peers()) {
         if (p.id === fromId || p.id === m.o || p.id === this.selfId) continue;
         if (p.pool === false) continue;
         if (m.d && m.d.includes(p.id)) continue;
-        const ok = p.send(p.mesh ? out : plain(m));
+        const ok = p.send(p.mesh ? out : plain(relay));
         if (ok) {
           relayed.push(p.id);
           this._stats.relayed += 1;

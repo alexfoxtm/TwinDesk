@@ -225,6 +225,14 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
   passed it on is let in too. Big answers go in pieces that wait for the link, so the link's pings
   keep going. For a code agent on the same computer, **tools/twindesk-mcp** (an MCP server) has the
   same tools through General › Local API, now in Multi-device too ([docs](docs/debug.md)).
+- Mac setup and General guide you to TwinDesk Fork’s privacy switches and show live grant status
+  when available. Android setup and General explain microphone access and open the right Settings
+  page when Android can no longer prompt for a needed grant.
+- **Keep phone screen off while using apps** (Mac, Mirroring, off by default): the
+  Android screen stays dark while Mac app windows are open. Opening an app from sleep may
+  briefly light the phone or require an unlock (#247, #284).
+- **Scroll speed here** (Mac, one-to-one and Multi-device): how fast a scroll from the
+  other device moves on this Mac, from 1× to 4× (#315).
 - **Internet over USB** (Connection page, Android, off until switched on): the phone on the cable
   uses this computer's internet, through a VPN on the phone and USB debugging, with nothing else to
   install. It comes back by itself when the phone is plugged in again; Stop in the phone's
@@ -331,6 +339,19 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
   [@OAK06](https://github.com/OAK06)).
 - **AirPlay:** no second advertiser when port 7000 is taken (#299 by [@alexfoxtm](https://github.com/alexfoxtm)).
 - **Logs:** why a session socket closed, on every computer (#327, #337, #340 by [@VISHVAJITH-REDDY](https://github.com/VISHVAJITH-REDDY)).
+- **Android app windows on Mac:** apps can open while the phone is asleep. Minimized app
+  windows pause painting unless recording, and refresh when restored (#247, #284).
+  Cancelled app launches release their capture, and a stopped window no longer asks to turn
+  off the phone screen.
+- **Multi-device on Mac:** plugging in a phone restores its screen before moving control
+  from Wi-Fi to USB. The desktop list refreshes when the active Space or displays change,
+  or when the Mac helper restarts.
+- **Windows:** a finger dragged on the phone's mirrored screen stays on the picture,
+  instead of the window panning away (#316).
+- **Multi-device:** choosing another computer keeps that computer's sound and
+  screen-sharing settings, instead of dropping them (#313).
+- **Phone pointer** (Android and Mac): the arrow on the phone no longer freezes when its
+  overlay stalls, and crossing the edge to or from the phone still delivers the move.
 - **Typing into a phone** from a French (AZERTY) or other non-US keyboard: letters, AltGr's @ and
   €, accents and Ctrl+A land as typed, and the numpad works (#260).
 - **Several Android phones** (Windows, Linux, Mac): a second phone no longer shows the first one's

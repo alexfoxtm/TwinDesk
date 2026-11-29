@@ -1,17 +1,32 @@
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val forkBuild = providers.fileContents(rootProject.layout.projectDirectory.file("../ios/ForkBuild.xcconfig"))
+    .asText.map { config ->
+        val assignment = Regex("(?m)^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$").find(config)
+        requireNotNull(assignment) { "Set a positive numeric build (1–9999) in ios/ForkBuild.xcconfig" }
+        assignment.groupValues[1].toInt()
+    }.get()
+
 android {
     namespace = "com.twindesk.android"
     compileSdk = 37
+    ndkVersion = "29.0.14206865"
     defaultConfig {
-        applicationId = "com.twindesk.android"
+        applicationId = "io.github.alexfoxtm.twindesk.android"
         minSdk = 29 // Android 10: wireless debugging needs 11, everything else works from 10
         targetSdk = 36
-        versionCode = 30300
+        // Keep the fork's update sequence above the last distributed versionCode (30201).
+        versionCode = 100_000 + forkBuild
         versionName = "3.3.0"
+        buildConfigField("int", "FORK_BUILD", forkBuild.toString())
+        buildConfigField("String", "NETEM_PEER", "\"\"")
+        buildConfigField("String", "NETEM_ADDRESS", "\"\"")
     }
     // Two builds of the same app (same id and signature, so one installs over the other):
     //   standard — what people download: no notification access, SMS or Accessibility service, which
@@ -51,8 +66,17 @@ android {
         getByName("fdroid").kotlin.srcDir("src/noshizuku/java")
     }
     buildTypes {
+        debug {
+            val peer = providers.gradleProperty("twNetemPeer").getOrElse("")
+            val address = providers.gradleProperty("twNetemAddress").getOrElse("")
+            require(peer.matches(Regex("[A-Za-z0-9._-]{0,64}")) && address.matches(Regex("[0-9.]{0,15}")))
+            buildConfigField("String", "NETEM_PEER", "\"$peer\"")
+            buildConfigField("String", "NETEM_ADDRESS", "\"$address\"")
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Sideloaded from GitHub releases: signed with this machine's debug key until a release key exists.
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -60,6 +84,7 @@ android {
     lint {
         checkReleaseBuilds = false
     }
+    testOptions.unitTests.isIncludeAndroidResources = true
     buildFeatures {
         compose = true
         buildConfig = true
@@ -68,6 +93,54 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+abstract class BuildEmbeddedNetwork : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val source: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val appShareLicense: RegularFileProperty
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val notices: DirectoryProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun buildNetwork() {
+        val script = source.file("build.sh").get().asFile
+        val output = libraries.get().asFile.parentFile
+        exec.exec {
+            environment("ANDROID_NDK_HOME", ndk.get().asFile.absolutePath)
+            workingDir(script.parentFile)
+            commandLine("bash", script.absolutePath, "android", output.absolutePath)
+        }
+        appShareLicense.get().asFile.copyTo(notices.file("AppShare-Apache-2.0.txt").get().asFile, overwrite = true)
+    }
+}
+
+val embeddedNetworkOutput = layout.buildDirectory.dir("generated/embeddedNetwork")
+val buildEmbeddedNetwork = tasks.register<BuildEmbeddedNetwork>("buildEmbeddedNetwork") {
+    source.set(rootProject.layout.projectDirectory.dir("../network"))
+    appShareLicense.set(rootProject.layout.projectDirectory.file("../licenses/Apache-2.0.txt"))
+    ndk.set(androidComponents.sdkComponents.ndkDirectory)
+    libraries.set(embeddedNetworkOutput.map { it.dir("jniLibs") })
+    notices.set(embeddedNetworkOutput.map { it.dir("assets") })
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEmbeddedNetwork, BuildEmbeddedNetwork::libraries)
+    variant.sources.assets?.addGeneratedSourceDirectory(buildEmbeddedNetwork, BuildEmbeddedNetwork::notices)
 }
 
 dependencies {
@@ -83,5 +156,7 @@ dependencies {
     // Scan QR code (pairing): Google's scanner, no camera permission. Not in the F-Droid build (proprietary).
     "standardImplementation"("com.google.android.gms:play-services-code-scanner:16.1.0")
     "fullImplementation"("com.google.android.gms:play-services-code-scanner:16.1.0")
-    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation("org.json:json:20231013")
+    testImplementation("org.robolectric:robolectric:4.16.1")
 }

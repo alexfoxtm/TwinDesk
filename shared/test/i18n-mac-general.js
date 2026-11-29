@@ -33,7 +33,10 @@ function render(locale) {
     styleRow: () => Object.assign(el('row'), { render() {} }),
     themeRow: () => Object.assign(el('row'), { render() {} }),
     accentRow: () => Object.assign(el('row'), { render() {} }),
-    sections: (cards) => Object.assign(el('sections', {}, cards), { spy() {} }),
+    sections: (cards) => {
+      assert.ok(cards.every(Boolean), 'section navigation needs a card for every entry');
+      return Object.assign(el('sections', {}, cards), { spy() {} });
+    },
   };
   const ids = { content: el('content'), pages: el('pages') };
   const context = { UI: ui, I18n: { locale, t }, window: {}, document: { body: el('body'), getElementById: (id) => ids[id] } };
@@ -47,6 +50,13 @@ function render(locale) {
     updates: { available: true, skipped: true, latest: '2.0', current: '1.2.3', download: { name: 'Allowed {name} $&.dmg' } } };
   general(s); about(s); ui.setup.render(s);
   const translated = (text) => t(text);
+  const proximityLock = nodes.find((n) => n.tag === 'row' && n.label === translated('Lock Mac when the phone disconnects'));
+  general({ ...s, app: {} });
+  assert.strictEqual(proximityLock.children[0].value, false);
+  proximityLock.children[0].change(true);
+  assert.deepStrictEqual(calls.at(-1), ['setProximityLock', true]);
+  general({ ...s, app: { proximityLock: true } });
+  assert.strictEqual(proximityLock.children[0].value, true);
   const selectors = nodes.filter((n) => n.tag === 'select' && n.options.some((o) => o.value === 'en')); // the language pickers (Advanced has the input protocol's)
   assert.strictEqual(selectors.length, 2, 'General and Setup both expose the language selector');
   for (const selector of selectors) {
@@ -58,6 +68,12 @@ function render(locale) {
   assert.ok(nodes.some((n) => n.label === translated('Screen Recording')));
   assert.strictEqual(nodes.filter((n) => n.tag === 'row' && n.label === t('mac.accessibility')).length, 2, 'both macOS permission lists use the contextual Accessibility label');
   assert.ok(nodes.some((n) => n.textContent === translated('Allowed by Accessibility')));
+  const setupPage = nodes.find((n) => n.class === 'setup-page');
+  assert.ok(setupPage.children.some((n) => n.textContent === translated('When System Settings opens, turn on the switch for TwinDesk Fork.')));
+  const restartHint = setupPage.children.find((n) => n.textContent === translated('If you’ve enabled access in System Settings and it still shows as missing, restart TwinDesk.'));
+  const [setupNetwork, generalNetwork] = nodes.filter((n) => n.tag === 'row' && n.label === translated('Local Network'));
+  assert.strictEqual(setupNetwork.hidden, true);
+  assert.strictEqual(generalNetwork.hidden, true);
   for (const [screen, expected] of [['denied', 'Not allowed'], ['unknown', 'Unknown'], ['granted', 'Allowed']]) {
     general({ ...s, permissions: { ...s.permissions, screen } });
     assert.ok(nodes.some((n) => n.textContent === translated(expected)), 'permission status is translated: ' + expected);
@@ -69,6 +85,14 @@ function render(locale) {
   general({ ...s, permissions: { ...s.permissions, screen: 'denied' } });
   screenButton.click();
   assert.deepStrictEqual(calls.at(-1), ['allowPermission', 'screen'], 'missing permission requests access');
+  const location = nodes.find((n) => n.tag === 'row' && n.label === translated('Location'));
+  general({ ...s, permissions: { ...s.permissions, location: 'notDetermined', locationPending: true } });
+  assert.strictEqual(location.children[0].className, 'pill muted');
+  assert.strictEqual(location.children[0].textContent, t('Waiting for {name}…', { name: 'macOS' }));
+  assert.strictEqual(location.children[1].disabled, true);
+  general({ ...s, permissions: { ...s.permissions, location: 'granted', locationPending: false } });
+  assert.strictEqual(location.children[0].className, 'pill good');
+  assert.strictEqual(location.children[1].disabled, false);
   assert.strictEqual(ui.setup.render(s), false, 'Setup closes after permissions are granted');
   const denied = { ...s, permissions: { screen: 'denied', accessibility: false, inputMonitoring: false } };
   assert.strictEqual(ui.setup.render(denied), true);
@@ -84,6 +108,25 @@ function render(locale) {
   const error = 'Native diagnostic {name} $&';
   about({ ...s, updates: { error } });
   assert.strictEqual(updateRow.hint, t('Couldn’t check: {error}', { error }));
+  const blocked = { ...s, discovery: { localNetwork: false, localNetworkWasBlocked: true } };
+  assert.strictEqual(ui.setup.render(blocked), true);
+  general(blocked);
+  assert.strictEqual(setupNetwork.hidden, false);
+  assert.strictEqual(generalNetwork.hidden, false);
+  assert.strictEqual(tabs.general.badge(blocked), '!');
+  generalNetwork.children[1].click();
+  assert.deepStrictEqual(calls.at(-1), ['allowPermission', 'localNetwork']);
+  const recovered = { ...blocked, discovery: { localNetwork: true, localNetworkWasBlocked: true } };
+  assert.strictEqual(ui.setup.render(recovered), false);
+  general(recovered);
+  assert.strictEqual(generalNetwork.children[0].className, 'pill good');
+  assert.strictEqual(tabs.general.badge(recovered), '');
+
+  ui.setup.render({ ...denied, permissions: { ...denied.permissions, inputMonitoring: null } });
+  const setupInput = nodes.find((n) => n.tag === 'row' && n.label === translated('Input Monitoring'));
+  assert.strictEqual(setupInput.children[0].textContent, translated('Unknown'));
+  assert.strictEqual(restartHint.hidden, false);
+  assert.strictEqual(ui.setup.render({ ...denied, ui: { setupDone: true } }), false);
   const allow = nodes.find((n) => n.label === translated('Allow'));
   allow.click();
   assert.ok(calls.some(([key, value]) => key === 'allowPermission' && value === 'screen'));

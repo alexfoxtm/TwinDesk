@@ -185,11 +185,13 @@ class Drive extends EventEmitter {
   async start() {
     if (this.state !== 'off') return;
     this.state = 'starting';
+    const epoch = this.epoch = newEpoch();
     await fsp.mkdir(this.folder, { recursive: true });
+    if (this.state !== 'starting' || this.epoch !== epoch) return;
     await fsp.mkdir(path.join(this.folder, TMP_DIR), { recursive: true }).catch(() => {});
+    if (this.state !== 'starting' || this.epoch !== epoch) return;
     this._clearTmp();
     this._load();
-    this.epoch = newEpoch();
     this.seq = 0;
     this.seqOf.clear();
     this.state = 'idle';
@@ -200,6 +202,12 @@ class Drive extends EventEmitter {
   }
 
   async stop() {
+    if (this.state === 'off') return;
+    if (this.state === 'starting') {
+      this.state = 'off'; // the index isn't loaded yet, so don't write it
+      this.emit('change');
+      return;
+    }
     clearInterval(this.scanTimer);
     clearTimeout(this.watchTimer);
     clearTimeout(this.retryTimer);
@@ -369,17 +377,18 @@ class Drive extends EventEmitter {
   // needed: [{p, h, s, m, entry}] — get each and hand it to adopt(). Their .deferred is true when
   // an entry was left for later (it changed here meanwhile, or is here but not scanned yet): only
   // the same entry again settles it, so the other side mustn't take this as having it all.
-  merge(remote, peerName = '') {
-    return this._run(() => this._merge(remote, peerName));
+  merge(remote, peerName = '', current = () => true) {
+    return this._run(() => this._merge(remote, peerName, current));
   }
 
-  async _merge(remote, peerName) {
-    if (this.state === 'off') return withDeferred([], true); // nothing merged
+  async _merge(remote, peerName, current) {
+    if (this.state === 'off' || !current()) return withDeferred([], true);
     await this._scan(); // what's here first, so a change made a moment ago counts
     const pulls = [];
     const changed = [];
     let deferred = false;
     for (const raw of Array.isArray(remote) ? remote : []) {
+      if (!current()) { deferred = true; break; }
       const R = cleanEntry(raw);
       if (!R) continue;
       if (!holdable(R.p, this.platform)) {
@@ -400,6 +409,7 @@ class Drive extends EventEmitter {
       if (c === 'gt') {
         if (R.d) {
           if (!L.d && !(await this._unchanged(L))) { deferred = true; continue; } // changed here meanwhile: the next scan makes it a conflict
+          if (!current()) { deferred = true; break; }
           if (!L.d) await this._trash(R.p);
           this.index.set(R.p, R);
           changed.push(R);
@@ -427,6 +437,7 @@ class Drive extends EventEmitter {
         changed.push(e);
       } else if (wins(R, L)) { // theirs wins: ours is kept beside it, then theirs comes
         if (!(await this._unchanged(L))) { deferred = true; continue; }
+        if (!current()) { deferred = true; break; }
         await this._keepAsConflict(R.p);
         pulls.push(this._pull(R, merge(L.v, R.v), null));
       }
@@ -506,21 +517,21 @@ class Drive extends EventEmitter {
   }
 
   // A download finished at tmp: checked and put in place (resolves true), or thrown away (false).
-  adopt(pull, tmp) {
-    return this._run(() => this._adopt(pull, tmp));
+  adopt(pull, tmp, current = () => true) {
+    return this._run(() => this._adopt(pull, tmp, current));
   }
 
-  async _adopt(pull, tmp) {
+  async _adopt(pull, tmp, current) {
     try {
-      return await this._place(pull, tmp);
+      return await this._place(pull, tmp, current);
     } finally {
       this.release(pull);
     }
   }
 
-  async _place(pull, tmp) {
+  async _place(pull, tmp, current) {
     const drop = () => fsp.rm(tmp, { force: true });
-    if (this.state === 'off') { await drop(); return false; }
+    if (this.state === 'off' || !current()) { await drop(); return false; }
     let h;
     try { h = await hashFile(tmp); } catch { await drop(); return false; }
     if (h !== pull.h) { await drop(); return false; }
@@ -534,6 +545,7 @@ class Drive extends EventEmitter {
     if (st && !pull.expect && !(L && L.d)) { await drop(); return false; } // a file appeared there meanwhile
     if (await this._caseClash(pull.p)) { await drop(); this.skipped.add(pull.p); return false; }
     await fsp.mkdir(path.dirname(abs), { recursive: true });
+    if (!current()) { await drop(); return false; }
     if (st && pull.expect) await this.trashFn(abs).catch(() => {}); // the old version to the Trash, as a deletion would
     await fsp.rename(tmp, abs);
     const m = pull.m ? new Date(pull.m) : new Date();

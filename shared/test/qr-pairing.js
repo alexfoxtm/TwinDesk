@@ -67,5 +67,82 @@ for (const [name, Pairing] of Object.entries(impls)) {
   pairing._onMessage(ctx, { t: P.T.PAIR_CANCEL });
 }
 
+
+// An embedded route has its own one-use QR and transport identity. Once paired,
+// the exact saved node can resume by an ordinary authenticated hello.
+for (const mode of ['direct', 'mesh']) {
+  const Pairing = mode === 'direct' ? impls.mac : require('../../mac/mesh/pairing.js').Pairing;
+  const sent = [];
+  const server = fakeServer(sent);
+  server.clients = new Map();
+  server.authenticate = (socket, who, _welcome, gate) => {
+    if (gate) {
+      const decision = gate();
+      if (decision === false) return server.fail(socket, P.E.RELEASED, 'The Mac disconnected');
+      if (decision?.ok === false) return server.fail(socket, decision.code, decision.message);
+    }
+    Object.assign(socket, who, { authed: true });
+    server.emit('client', socket);
+    server.accepted = who.deviceId;
+  };
+  const pairing = new Pairing(server, { macId: 'host-id', macName: 'Mac', fp: '00' },
+    { store: require('../../mac/store.js') });
+  let remoteNonce = 'embed-nonce';
+  pairing.isQr = (nonce) => nonce === 'lan-nonce';
+  pairing.isWired = pairing.isQr;
+  pairing.embeddedTailnet = {
+    knows: (nonce) => nonce === remoteNonce,
+    consume: () => { remoteNonce = null; },
+  };
+  const embedded = { ...ctx, embeddedPeer: 'node-phone' };
+  const nw = P.randomHex(16);
+  const start = { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'embedded-phone',
+    name: 'Phone', os: P.OS.ANDROID, commit: P.commitOf(nw) };
+  assert.throws(() => pairing._onMessage(embedded, { ...start, wired: 'lan-nonce' }), /fresh embedded Tailscale/);
+  pairing._onMessage(embedded, { ...start, wired: remoteNonce });
+  assert.strictEqual(pairing.pending.qr, true);
+  assert.strictEqual(pairing.pending.wired, false);
+  pairing._onMessage(embedded, { t: P.T.PAIR_REVEAL, nonce: nw });
+  pairing._onMessage(embedded, { t: P.T.PAIR_CONFIRM });
+  assert(!sent.some((m) => m.t === P.T.PAIR_OK), 'Tailnet eligibility alone does not pair');
+  pairing.respond(true);
+  const payload = sent.find((m) => m.t === P.T.PAIR_OK);
+  assert(payload);
+  assert.strictEqual(remoteNonce, null);
+  const hello = { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: start.id, token: payload.token,
+    os: P.OS.ANDROID, il: {}, fx: 1, fx2: 1 };
+  assert.throws(() => pairing._onMessage({ ...embedded, embeddedPeer: 'other-node' }, hello), /Not paired/);
+  pairing._onMessage(embedded, hello);
+  assert.strictEqual(server.accepted, start.id);
+  assert.strictEqual(embedded.fxWanted, false, 'the verified WSS tunnel does not advertise a second TCP path');
+  assert.strictEqual(embedded.ilWanted, null, 'the tunnel does not advertise a direct UDP lane');
+
+  const lanToken = P.randomHex(32);
+  const lanPair = { id: 'lan-phone', name: 'LAN Phone', os: P.OS.ANDROID, tokenHash: P.sha256Hex(lanToken) };
+  pairing.paired.push(lanPair);
+  const lanHello = { ...hello, id: lanPair.id, token: lanToken };
+  const remote = { ...ctx, embeddedPeer: 'node-lan-phone' };
+  assert.throws(() => pairing._onMessage(remote, { ...lanHello, token: P.randomHex(32) }), /Not paired/);
+  assert.strictEqual(lanPair.tailNode, undefined, 'a failed hello cannot claim the binding');
+  if (mode === 'direct') {
+    pairing.returnPhone = lanPair.id;
+    Object.assign(lanHello, { rc: 1, resume: '0' });
+    server.current = { authed: true, deviceId: 'another-phone' };
+    assert.throws(() => pairing._onMessage(remote, lanHello), /in use by another device/i);
+    assert.strictEqual(lanPair.tailNode, undefined, 'a busy Mac does not learn a binding');
+    server.current = null;
+  } else {
+    pairing._onMessage({ ...ctx }, lanHello);
+    Object.assign(lanHello, { rc: 1, resume: '0' });
+  }
+  pairing._onMessage(remote, lanHello);
+  assert.strictEqual(server.accepted, lanPair.id, 'the existing LAN token authenticates directly');
+  assert.strictEqual(lanPair.tailNode, remote.embeddedPeer);
+  assert.strictEqual(pairing.pending, null, 'reusing a pairing never starts the QR flow');
+  assert.throws(() => pairing._onMessage({ ...ctx, embeddedPeer: 'other-node' }, lanHello), /Not paired/);
+  server.emit('noreclaim', lanPair.id);
+  assert.throws(() => pairing._onMessage({ ...ctx, embeddedPeer: remote.embeddedPeer }, lanHello), /The Mac disconnected/);
+}
+
 console.log('qr-pairing: ok');
 process.exit(0);

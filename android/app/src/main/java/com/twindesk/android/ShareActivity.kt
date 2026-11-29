@@ -77,39 +77,30 @@ class ShareActivity : Activity() {
         // The share's read grant ends with this activity; the files are read later, when the
         // computer accepts them. Keep a grant of our own until the process ends.
         for (u in uris) runCatching { grantUriPermission(packageName, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        if (copy) return sendTo(core, uris, true, "", host.name)
-        pickComputer(core, host.name) { id, name -> sendTo(core, uris, false, id, name) }
-    }
-
-    // Multi-device: which computer, the connected one first (it passes the files on to another one,
-    // shared/files-relay.js). Asks the mesh for its computers (MeshMgr, as Overview does) for a moment;
-    // with no other computer, straight to the connected one.
-    private fun pickComputer(core: Core, hostName: String, go: (String, String) -> Unit) {
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-        core.mesh.look(true)
-        val started = System.currentTimeMillis()
-        val check = object : Runnable {
-            override fun run() {
-                val others = core.mesh.devices().filter { !it.self && it.online && it.os !in setOf("android", "ios", "ipados") }
-                if (core.mesh.view == null && System.currentTimeMillis() - started < 1200) { main.postDelayed(this, 100); return }
-                core.mesh.look(false)
-                if (others.isEmpty() || isFinishing) return go("", hostName)
-                val names = listOf(tr("{name} (connected)", "name" to hostName)) + others.map { it.name }
-                android.app.AlertDialog.Builder(this@ShareActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(tr("Send to"))
-                    .setItems(names.toTypedArray()) { _, i -> if (i == 0) go("", hostName) else go(others[i - 1].id, others[i - 1].name) }
-                    .setOnCancelListener { finish() }
-                    .show()
-            }
+        val destinations = if (copy) emptyList() else core.files.shareDestinations()
+        if (destinations.size <= 1) {
+            sendTo(core, uris, copy, host.name)
+            return
         }
-        main.post(check)
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(tr("Send to"))
+            .setItems(destinations.mapIndexed { index, destination ->
+                if (index == 0) tr("{name} (connected)", "name" to destination.name) else destination.name
+            }.toTypedArray()) { _, index ->
+                if (!isFinishing && !isDestroyed) {
+                    val destination = destinations[index]
+                    sendTo(core, uris, false, destination.name, destination)
+                }
+            }
+            .setOnCancelListener { finish() }
+            .show()
     }
 
-    private fun sendTo(core: Core, uris: List<Uri>, copy: Boolean, to: String, name: String) {
-        // Reading names and sizes may take a moment for big shares; the URIs stay readable for us.
+    private fun sendTo(core: Core, uris: List<Uri>, copy: Boolean, name: String, destination: Files.Destination? = null) {
+        // The chooser's route stays attached while a provider resolves names and sizes.
         core.bg.execute {
             val items = core.files.describe(uris)
-            val ok = if (copy) core.fclip.copy(items) else core.files.send(items, "send", to = to)
+            val ok = if (copy) core.fclip.copy(items) else core.files.send(items, "send", destination = destination)
             runOnUiThread {
                 toast(
                     when {
@@ -173,6 +164,11 @@ class AdbActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val core = Core.get(this)
+        if (core.cableOnly) {
+            Toast.makeText(applicationContext, tr("USB cable only"), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         if (core.adb.enable(true, byPerson = true)) {
             core.adb.sendState()
             Toast.makeText(applicationContext, tr("Wireless debugging is on"), Toast.LENGTH_SHORT).show()

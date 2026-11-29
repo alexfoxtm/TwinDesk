@@ -13,15 +13,28 @@ const P = require('../shared/protocol.js');
 const T = P.T;
 const CONNECT_WAIT_MS = 8000; // an invited phone that doesn't say hello by then isn't coming
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+const APPS_IDLE_MS = 4000;
+const APPS_DEADLINE_MS = 14000;
 const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os);
+// A routed message can explicitly name no authorized ingress. Its primary socket is not evidence.
+const socketOf = (ctx) => ctx && Object.hasOwn(ctx, 'conn') ? ctx.conn : ctx?.ws;
+const appVersion = (version) => typeof version === 'string' && /^[a-f0-9]{64}$/.test(version);
+const clearAppTimers = (session) => {
+  if (!session) return;
+  clearTimeout(session.timer);
+  clearTimeout(session.deadline);
+};
 
 class Phone extends EventEmitter {
   constructor({ server, raw, discovery, pairing }) {
     super();
     Object.assign(this, { server, raw, discovery, pairing });
     this.info = null; // phone.info
+    this.infoId = null;
     this.adb = null; // adb.state
     this.apps = []; // phone.apps
+    this.appsCache = null; // shown again only after the same authenticated pairing returns
+    this.appsSession = null;
     this.assets = 0; // bumps when the wallpaper or the app list changed (the window fetches them: assetsView)
     this.connecting = null; // {id, name, timer}
     this.message = '';
@@ -29,17 +42,30 @@ class Phone extends EventEmitter {
     this.wired = null; // wired.js: phones on a USB cable
 
     server.on('client', (ctx) => {
+      if (this.appsSession && this.appsSession.owner !== socketOf(server.current)) this._endApps();
       if (!isPhone(ctx)) return this._reset();
+      if (ctx.os === P.OS.IOS && this.infoId && this.infoId !== ctx.deviceId) this._reset();
       this._doneConnecting('');
-      if (ctx.os === P.OS.ANDROID) this.server.sendToClient({ t: T.PHONE_APPS_LIST });
+      if (ctx.os === P.OS.ANDROID) this._startApps(ctx);
       this.emit('change');
     });
-    server.on('closed', () => {
+    server.on('closed', (ctx) => {
+      if (this.appsSession && socketOf(ctx) === this.appsSession.owner) this._endApps();
       if (isPhone(server.current)) return;
       this._reset();
     });
-    const on = (t, fn) => server.on(`t:${t}`, (m, ctx) => isPhone(ctx) && fn(m, ctx));
-    on(T.PHONE_INFO, (m) => {
+    server.on('transport', () => {
+      const current = server.current;
+      if (current?.os === P.OS.ANDROID && this.appsSession && this.appsSession.owner !== socketOf(current)) {
+        this._startApps(current);
+      }
+    });
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && fn(m, ctx, ws));
+    on(T.PHONE_INFO, (m, ctx) => {
+      if (ctx.os === P.OS.IOS && (this.server.route
+        ? !ctx.conn || ctx.deviceId !== this.server.current?.deviceId
+        : ctx !== this.server.current)) return;
+      this.infoId = ctx.deviceId;
       const colors = Array.isArray(m.colors) ? m.colors.filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 3) : [];
       const wallpaper = typeof m.wallpaper === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(m.wallpaper) && m.wallpaper.length < 400000 ? m.wallpaper : (this.info && this.info.wallpaper) || '';
       const prev = this.info;
@@ -59,19 +85,95 @@ class Phone extends EventEmitter {
     on(T.ADB_STATE, (m) => {
       // full: the build with notification access; net: on a Wi-Fi network, without which Android keeps
       // wireless debugging off. Older apps said neither (they all had notification access).
-      this.adb = { devOptions: !!m.devOptions, wifi: !!m.wifi, canEnable: !!m.canEnable, address: str(m.address, 64), full: m.full !== false, port: Number(m.port) | 0, net: m.net !== false };
+      this.adb = { devOptions: !!m.devOptions, wifi: !!m.wifi, canEnable: !!m.canEnable, address: str(m.address, 64),
+        full: m.full !== false, port: Number(m.port) | 0, net: m.net !== false, keepWirelessTls: m.keepWirelessTls === true };
       this.emit('adb', this.adb);
       this.emit('change');
     });
-    on(T.PHONE_APPS, (m) => {
-      if (!Array.isArray(m.apps)) return;
+    on(T.SCREEN_POLICY, (m, ctx, ws) => {
+      const s = this._appsFor(ctx, ws || socketOf(ctx));
+      if (!s || s.requested) return;
+      s.waitingForFrame = m.accept === true;
+      clearTimeout(s.timer);
+      if (m.accept !== true) this._idleApps(s);
+    });
+    on(T.PHONE_APPS_READY, (_m, ctx, ws) => {
+      const s = this._appsFor(ctx, ws || socketOf(ctx));
+      if (!s?.waitingForFrame) return;
+      s.waitingForFrame = false;
+      this._requestApps(s);
+    });
+    on(T.PHONE_APPS, (m, ctx, ws) => {
+      const source = ws || socketOf(ctx);
+      const s = this._appsFor(ctx, source);
+      if (!source || source !== socketOf(this.server.current) || ctx.released || ctx.authed === false ||
+          (!s && (this.appsSession || (source.ctx || ctx).appsPair))) return;
+      const hasApps = Array.isArray(m.apps);
+      const unchanged = s && this.appsCache?.pair === s.pair && this.appsCache.version === m.version;
+      if (!hasApps && !unchanged) return;
+      if (s) {
+        clearAppTimers(s);
+        s.requested = true;
+        s.waitingForFrame = false;
+      }
+      if (!hasApps) return;
       this.apps = m.apps.slice(0, 2000).filter((a) => a && typeof a.id === 'string' && /^[\w.]{1,200}$/.test(a.id)).map((a) => ({
         id: a.id, name: str(a.name, 100) || a.id,
         icon: typeof a.icon === 'string' && a.icon.startsWith('data:image/png;base64,') && a.icon.length < 60000 ? a.icon : '',
       })).sort((a, b) => a.name.localeCompare(b.name));
+      if (s) this.appsCache = appVersion(m.version) ? { pair: s.pair, version: m.version, apps: this.apps } : null;
       this.assets++;
       this.emit('change');
     });
+  }
+
+  _endApps() {
+    clearAppTimers(this.appsSession);
+    this.appsSession = null;
+  }
+
+  _startApps(ctx) {
+    const owner = socketOf(ctx);
+    if (owner && owner !== socketOf(this.server.current)) return;
+    this._endApps();
+    const pair = (owner?.ctx || ctx).appsPair;
+    if (this.appsCache?.pair !== pair) this.appsCache = null;
+    if (!pair || !owner) return this.server.sendToClient({ t: T.PHONE_APPS_LIST });
+    const apps = this.appsCache?.apps || [];
+    if (this.apps !== apps) { this.apps = apps; this.assets++; }
+    const s = this.appsSession = { owner, pair, requested: false, waitingForFrame: false };
+    s.deadline = setTimeout(() => this._requestApps(s), APPS_DEADLINE_MS);
+    s.deadline.unref?.();
+    this._idleApps(s);
+  }
+
+  _appsFor(ctx, source = socketOf(ctx)) {
+    const s = this.appsSession;
+    if (!s || source !== s.owner || socketOf(this.server.current) !== s.owner ||
+        s.owner.readyState !== (s.owner.OPEN ?? 1) || s.owner.ctx?.released || ctx.released || ctx.authed === false) return null;
+    return s;
+  }
+
+  _idleApps(s) {
+    s.timer = setTimeout(() => this._requestApps(s), APPS_IDLE_MS);
+    s.timer.unref?.();
+  }
+
+  _requestApps(s) {
+    if (this._appsFor(this.server.current) !== s || s.requested) return;
+    clearAppTimers(s);
+    s.waitingForFrame = false;
+    const version = this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
+    s.requested = this.server.sendToClient({ t: T.PHONE_APPS_LIST, version }) === true;
+  }
+
+  // The bridge refreshes inventory after setup. It must use the same deadline and cache.
+  refreshApps() {
+    const s = this._appsFor(this.server.current);
+    if (!s) return this.server.sendToClient({ t: T.PHONE_APPS_LIST });
+    s.requested = false;
+    clearTimeout(s.timer);
+    if (!s.waitingForFrame) this._idleApps(s);
   }
 
   get connected() {
@@ -147,6 +249,7 @@ class Phone extends EventEmitter {
   _reset() {
     if (!this.info && !this.adb && !this.apps.length) return this.emit('change');
     this.info = null;
+    this.infoId = null;
     this.adb = null;
     this.apps = [];
     this.assets++;
@@ -155,7 +258,8 @@ class Phone extends EventEmitter {
 
   // Big things the state push leaves out (it goes out every second): fetched when `assets` bumps.
   assetsView() {
-    return { wallpaper: (this.info && this.info.wallpaper) || '', apps: this.apps };
+    return { deviceId: this.server.current?.deviceId || null, wallpaper: this.info?.wallpaper || '', apps: this.apps,
+      iosPreviews: this.pairing.previews?.list(true) || [] };
   }
 
   get view() {
@@ -172,6 +276,7 @@ class Phone extends EventEmitter {
       adb: this.adb,
       apps: this.apps.length,
       assets: this.assets,
+      iosPreviews: this.pairing.previews?.list() || [],
       bridge: this.bridge ? this.bridge.view : null,
     };
   }

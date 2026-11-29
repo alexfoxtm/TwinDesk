@@ -187,9 +187,9 @@ UI.tab({
     const which = UI.select([], (id) => id && api.hub({ do: 'opt', btDevice: id }));
     which.el.setAttribute('aria-label', tr('Which phone'));
     const statusRow = UI.row(tr('Bluetooth'), '', [which.el, retryBtn], { literal: true });
-    // What plays here: paused while a call rings or is under way, played again after (shared/callpause.js).
-    const pauseSw = UI.switch((v) => api.hub({ do: 'opt', callPause: v }), { label: tr('Pause what plays here during calls') });
-    const pauseRow = UI.row(tr('Pause what plays here during calls'), tr('Music and videos on {me} pause when a call comes in and play again when it ends'), [pauseSw]);
+    const pauseLabel = tr('Pause media during calls');
+    const pauseSw = UI.switch((v) => api.hub({ do: 'opt', callPause: v }), { label: pauseLabel });
+    const pauseRow = UI.row(pauseLabel, tr('Playback on this computer can resume when the call ends.'), [pauseSw]);
     const soundCard = UI.card(tr('Sound'), [audioRow, statusRow, pauseRow]);
 
     // Setting it up: the person pairs the two in the systems' own Bluetooth settings, over classic
@@ -308,9 +308,10 @@ UI.tab({
 
       // Sound
       // The calls' sound over Bluetooth where this computer can carry it; Pause what plays here
-      // everywhere (the Mac has no Bluetooth calls' sound, #293).
+      // everywhere (the Mac has no Bluetooth calls' sound, #293). The sound card still shows on a
+      // Mac session so the person can see why it is unavailable.
       const btSound = !!h.calls && !!h.canAudio;
-      soundCard.hidden = !h.calls;
+      soundCard.hidden = !h.calls || (!h.canAudio && !s.macId);
       audioRow.hidden = statusRow.hidden = !btSound;
       storeCard.hidden = !h.calls || !h.audioStore;
       if (!storeCard.hidden) storeRow.setHint(tr('Talking and listening on {me} over Bluetooth needs the TwinDesk installer from GitHub. Calls sound on {phone}', { phone: UI.phoneName(s), me: UI.fill('{me}') }));

@@ -14,7 +14,7 @@ const bus = {
   on: (t, fn) => { if (!on.has(t)) on.set(t, []); on.get(t).push(fn); },
   onPeer: (ev, fn) => { if (!peer.has(ev)) peer.set(ev, []); peer.get(ev).push(fn); },
 };
-const say = (from, m) => { for (const fn of on.get(m.t) || []) fn(m, from); };
+const say = (from, m, ws) => { for (const fn of on.get(m.t) || []) fn(m, from, ws); };
 const gone = (id) => { for (const fn of peer.get('closed') || []) fn(id); };
 
 const mem = new LinkMemory(bus, ['screen.state', 'papp.policy']);
@@ -48,4 +48,24 @@ bye.note('C', { t: 'audio.policy', accept: true }); // moved to C: B's are no lo
 assert.deepStrictEqual(bye.take('B'), []);
 bye.forget('C');
 assert.deepStrictEqual(bye.take('C'), [], 'its device went');
+// The same-id reconnection must announce fresh state on its exact active socket.
+{
+  const ws = { readyState: 1 };
+  const session = { id: 'exact', connected: true, hostUp: true, ctx: { authed: true, ws } };
+  const exact = new LinkMemory(bus, ['screen.state'], id => id === session.id ? session : null);
+  say('exact', { t: 'screen.state', on: true, ask: true }, ws);
+  assert.deepStrictEqual(exact.replay('exact'), [{ t: 'screen.state', on: true }]);
+  const replacement = { readyState: 1 };
+  session.ctx.ws = replacement;
+  assert.deepStrictEqual(exact.replay('exact'), [], 'the old socket grants no permission to the new one');
+  say('exact', { t: 'screen.state', on: true }, ws);
+  say('exact', { t: 'screen.state', on: true });
+  assert.deepStrictEqual(exact.replay('exact'), [], 'stale and unbound arrivals are refused');
+  say('exact', { t: 'screen.state', on: false }, replacement);
+  assert.deepStrictEqual(exact.replay('exact'), [{ t: 'screen.state', on: false }]);
+  gone('exact');
+  assert.deepStrictEqual(exact.replay('exact'), []);
+}
+bye.note('B', { t: 'chat.want', on: true });
+assert.deepStrictEqual(bye.take('B'), [{ t: 'chat.want', on: false }]);
 console.log('link-memory: ok');

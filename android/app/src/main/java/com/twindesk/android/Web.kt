@@ -13,27 +13,44 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import android.os.SystemClock
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import org.json.JSONObject
 
-class WebHost(ctx: Context, page: String, private val core: Core, private val onEvent: (String, JSONObject?) -> Unit = { _, _ -> }) {
+class WebHost internal constructor(ctx: Context, private val page: String, private val core: Core,
+    private val widgetPad: MacWidget.Touchpad? = null, private val onPageEvent: (String, JSONObject?) -> Unit = { _, _ -> }) {
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
-    private val queue = mutableListOf<JSONObject>()
+    private data class Delivery(val message: JSONObject, val embeddedRoute: Link.TrustedRoute?)
+    private data class EmbeddedOffer(val id: Int, val route: Link.TrustedRoute)
+    private val queue = mutableListOf<Delivery>()
+    private var offerId = 0
+    @Volatile private var embeddedOffer: EmbeddedOffer? = null
     private val videoDecoders by lazy {
         runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder } }
             .getOrDefault(emptyList())
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    val view: WebView = WebView(ctx).apply {
+    val view: WebView = object : WebView(ctx) {
+        override fun onCreateInputConnection(info: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
+            val connection = super.onCreateInputConnection(info)
+            if (page == "viewer.html") info.imeOptions = info.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            return connection
+        }
+    }.apply {
         settings.javaScriptEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = true
         settings.domStorageEnabled = false
+        if (page == "viewer.html") {
+            @Suppress("DEPRECATION")
+            settings.saveFormData = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
         setBackgroundColor(android.graphics.Color.BLACK)
         isFocusable = true
         isFocusableInTouchMode = true
@@ -51,6 +68,15 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
         loadUrl("file:///android_asset/web/$page")
     }
 
+    @Volatile private var widgetPadActive = false
+
+    internal fun allowWidgetInput(active: Boolean) { widgetPadActive = active }
+
+    internal fun sendRemote(message: JSONObject): Boolean {
+        val pad = widgetPad ?: return core.send(message)
+        return widgetPadActive && pad.current(core) && core.link.sendWidgetInput(pad.route, pad.routeRevision, message)
+    }
+
     private inner class Bridge {
         // The pages' text in the app's language (I18n.kt); vars: a JSON object for its {name} parts.
         @JavascriptInterface fun tr(text: String, vars: String): String {
@@ -59,14 +85,30 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
         }
 
         @JavascriptInterface fun send(json: String) {
-            runCatching { core.send(JSONObject(json)) }
+            runCatching {
+                val m = JSONObject(json)
+                if (widgetPad != null) {
+                    if (m.optString("t").startsWith("remote.")) sendRemote(m)
+                    return
+                }
+                val id = m.remove("_embeddedOffer")
+                if (id != null) {
+                    val offer = embeddedOffer
+                    if (offer != null && id == offer.id) core.link.sendFor(offer.route, m)
+                } else if (!core.link.embedded || m.optString("t") !in rtcReplies) {
+                    core.send(m)
+                }
+            }
         }
         // A pointer move or a wheel step (remote.js, viewer.js), many a second: written straight to the
         // socket (Link.sendMove), with no JSON string from the page and no JSONObject to parse and
         // write out again for each one. kind: 0 remote.mm {dx: a, dy: b, smooth}, 1 remote.wh {dx, dy},
         // 2 in.mm {x: a, y: b}.
         @JavascriptInterface fun move(kind: Int, a: Double, b: Double, smooth: Boolean) {
-            core.link.sendMove(kind, a, b, smooth)
+            val pad = widgetPad
+            if (pad == null) core.link.sendMove(kind, a, b, smooth)
+            else if (kind in 0..1 && widgetPadActive && pad.current(core))
+                core.link.sendMove(kind, a, b, smooth, pad.route, pad.routeRevision)
         }
         @JavascriptInterface fun ready() = main.post {
             ready = true
@@ -99,6 +141,15 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
             onEvent("videoMetrics", msg("videoMetrics", "generation" to generation, "session" to session,
                 "w" to w, "h" to h, "fps" to fps, "kbps" to kbps, "dropped" to dropped))
         }.let { }
+
+        @JavascriptInterface fun netemSample(generation: Int, session: Int, first: Boolean, fps: Int, kbps: Int, path: String) {
+            if (!BuildConfig.DEBUG || page != "viewer.html") return
+            main.post { core.screen.netemSample(this@WebHost, generation, session, first, fps, kbps, path) }
+        }
+        @JavascriptInterface fun netemStage(generation: Int, session: Int, kind: Int, relay: Boolean) {
+            if (!BuildConfig.DEBUG || page != "viewer.html") return
+            main.post { core.screen.netemStage(this@WebHost, generation, session, kind, relay) }
+        }
         @JavascriptInterface fun playing(w: Int, h: Int) = main.post { onEvent("playing", JSONObject().put("w", w).put("h", h)) }.let { }
         @JavascriptInterface fun haptic() = main.post { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }.let { }
         // A light tap (a gamepad or touchpad button going down).
@@ -113,7 +164,7 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
         @JavascriptInterface fun setLayout(json: String) = main.post { core.remote.setLayout(json) }.let { }
         // The gamepad's state, as a Bluetooth gamepad (BtPad: remote.html while a computer is connected to it).
         @JavascriptInterface fun pad(b: Int, lx: Double, ly: Double, rx: Double, ry: Double, lt: Double, rt: Double) {
-            if (core.btPadMade) core.btPad.pad(b, lx, ly, rx, ry, lt, rt)
+            if (widgetPad == null && core.btPadMade) core.btPad.pad(b, lx, ly, rx, ry, lt, rt)
         }
         // The phone's turning (remote.html's air mouse and presentation pointer): window.tdMotion while on.
         @JavascriptInterface fun motion(on: Boolean) = main.post {
@@ -124,10 +175,34 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
 
     private var motion: Motion? = null
 
-    // A message to the page (any thread).
-    fun post(m: JSONObject) = main.post { if (ready) deliver(m) else queue.add(m) }
+    private fun onEvent(event: String, data: JSONObject?) {
+        if (page == "viewer.html" && core.lockView.locked && (event == "videoMetrics" || event == "videoDetail" ||
+                (event == "videoState" && data?.optBoolean("playing") == true))) return
+        onPageEvent(event, data)
+    }
 
-    private fun deliver(m: JSONObject) {
+    // A message to the page (any thread).
+    fun post(m: JSONObject, embeddedRoute: Link.TrustedRoute? = null): Boolean {
+        val delivery = Delivery(m, embeddedRoute)
+        return main.post { if (ready) deliver(delivery) else queue.add(delivery) }
+    }
+
+    private fun deliver(delivery: Delivery) {
+        val (m, route) = delivery
+        if (route != null && !core.link.embeddedMediaReady(route)) return
+        when (m.optString("t")) {
+            "rtc.offer", "audio.offer" -> {
+                if (!core.cableMediaOk(m)) return
+                embeddedOffer = route?.let { EmbeddedOffer(++offerId, it) }
+                m.remove("_embeddedOffer")
+                embeddedOffer?.let { m.put("_embeddedOffer", it.id) }
+            }
+            "stream.stop", "audio.stop" -> embeddedOffer = null
+        }
+        if (page == "viewer.html" && core.lockView.locked) when (m.optString("t")) {
+            "opts" -> m.put("inputOn", false)
+            "viewer.input" -> m.put("on", false)
+        }
         view.evaluateJavascript("window.tdRecv && window.tdRecv(${m});", null)
     }
 
@@ -144,9 +219,14 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
         motion?.stop()
         motion = null
         ready = false
+        embeddedOffer = null
+        queue.clear()
         view.removeJavascriptInterface("TD")
         view.loadUrl("about:blank")
         view.destroy()
+    }
+    private companion object {
+        val rtcReplies = setOf("rtc.answer", "rtc.ice", "audio.answer", "audio.ice")
     }
 }
 
@@ -171,6 +251,9 @@ data class StreamDoctorSample(val width: Int, val height: Int, val fps: Int?, va
 // the viewer page while ViewerActivity is open (screen.policy tells the Mac to stream).
 class Screen(core: Core) : Feature(core) {
     @Volatile var state: JSONObject? = null; private set // the Mac's screen.state
+
+    @Volatile var videoUnavailable = false; private set
+
     @Volatile var inputOn = true; private set // the Mac's "Receive input" (stream.input)
     @Volatile var spaceNote = ""; private set // a desktop refusal, a switch in progress, or why remote control stays paused
     @Volatile var desktopPreviews = DesktopPreview.EMPTY
@@ -187,16 +270,51 @@ class Screen(core: Core) : Feature(core) {
     private var refreshFollowups = 0
     private var decodedCapture: Long? = null
     private val pendingTimer = Handler(Looper.getMainLooper())
+    private val viewerRetry = ViewerRetry(SystemClock::elapsedRealtime)
+    private var viewerSize: Pair<Int, Int>? = null
+    private var sharingRoute: Any? = null
     private val pendingTick = Runnable { onPendingClock() }
     @Volatile var viewing = false; private set
-    @Volatile var size: Pair<Int, Int>? = null; private set // the picture playing now
+    @Volatile var size: Pair<Int, Int>? = null; private set
+    @Volatile var decodedSize: Pair<Int, Int>? = null; private set
+    var viewScale = "fit"; private set
+    private val scalePresets = setOf("fit", "fill", "actual")
+    private val savedScale get() = core.store.prefsString("screen.viewScale", "fit").takeIf { it in scalePresets } ?: "fit"
     private var host: WebHost? = null
     private var lastInfo: JSONObject? = null
     private var videoGeneration = 0
     private var videoSession: Int? = null
     private var videoMarker: Any? = null
+    private var netemOfferAt: Long? = null
+    private var netemPresented = false
     @Volatile var videoPlaying = false; private set
+    private data class DoctorReading(val marker: Any, val sample: StreamDoctorSample)
+    @Volatile private var doctorReading: DoctorReading? = null
+    val lastDoctorSample: StreamDoctorSample?
+        get() {
+            if (core.lockView.locked) return null
+            return ownedDoctorSample()
+        }
+
+    private fun ownedDoctorSample() = doctorReading?.takeIf { core.link.ownsVideoSession(it.marker) }?.sample
+
+    val doctorSummary: String? get() = lastDoctorSample?.summary()
+
+    fun doctorLinkChanged() {
+        val reading = doctorReading ?: return
+        if (!core.link.ownsVideoSession(reading.marker)) clearDoctor()
+    }
+
+    private fun clearDoctor() { doctorReading = null }
+
     private var wantStart = false // the viewer opened before we knew whether the Mac shares
+    private var wantStartRoute: Link.TrustedRoute? = null
+    private data class EmbeddedViewer(
+        val viewer: WebHost,
+        val route: Link.TrustedRoute,
+        val welcomedAt: Long? = null,
+    )
+    private var embeddedViewer: EmbeddedViewer? = null
     private var startedByUs = false // we started the Mac's sharing: stop it when the viewer closes
     @Volatile var autoOpened = false; private set // the computer started sharing and opened the viewer: it closes when that stops
 
@@ -227,9 +345,13 @@ class Screen(core: Core) : Feature(core) {
 
     // ViewerActivity opened: stream to us, at our screen's size (the Mac sizes Extend to it).
     fun attach(h: WebHost, w: Int, hpx: Int) {
+        viewerRetry.cancel()
         host = h
+        viewerSize = w to hpx
         resetVideo()
         viewing = true
+        core.link.netemMark(core.link.sessionMarker(), "viewer_open")
+        viewScale = savedScale
         h.post(opts()) // first: the computer's name for the messages below
         lastInfo?.let { h.post(it) }
         state?.let { h.post(it) }
@@ -247,15 +369,93 @@ class Screen(core: Core) : Feature(core) {
     // The same viewer resized: update Extend's shape without restarting sharing or its controls.
     fun resize(h: WebHost, w: Int, hpx: Int) {
         if (host !== h || !viewing || w <= 0 || hpx <= 0) return
+        viewerSize = w to hpx
         if (core.link.ble) waitWifi = w to hpx
         else core.send(msg("screen.policy", "accept" to true, "width" to w, "height" to hpx))
     }
 
     private fun policy(w: Int, hpx: Int) {
-        core.send(msg("screen.policy", "accept" to true, "width" to w, "height" to hpx))
+        val route = core.link.currentTrustedRoute()
+        val peer = core.link.host
+        val viewer = host
+        if (route != null && core.link.isEmbeddedRoute(route)) {
+            if (viewer == null || core.lockView.locked) return
+            if (!core.link.embeddedMediaReady(route)) {
+                waitForEmbeddedMedia(viewer, route)
+                return
+            }
+            if (!acceptEmbeddedViewer(viewer, route, w, hpx)) return
+            startWhenKnown(route)
+            core.changed()
+            return
+        }
+        if (route != null && core.link.sendFor(route, acceptance(w, hpx))) {
+            if (viewer != null && peer != null && core.link.accepts(route)) viewerRetry.opened(viewer, peer, route)
+        }
         // Show the Mac's screen = the Mac starts sharing, in the mode used last.
         if (state == null) wantStart = true else startIfNeeded()
         core.changed()
+    }
+
+    private fun acceptEmbeddedViewer(viewer: WebHost, route: Link.TrustedRoute, w: Int, h: Int): Boolean {
+        val peer = core.link.host ?: return false
+        if (!core.link.sendFor(route, acceptance(w, h))) return false
+        if (core.link.accepts(route)) viewerRetry.opened(viewer, peer, route)
+        return true
+    }
+
+    private fun waitForEmbeddedMedia(viewer: WebHost, route: Link.TrustedRoute, welcomedAt: Long? = null) {
+        val pending = EmbeddedViewer(viewer, route, welcomedAt)
+        embeddedViewer = pending
+        pendingTimer.postDelayed({
+            if (embeddedViewer === pending && host === viewer && viewing &&
+                core.link.isEmbeddedRoute(route) && !core.link.embeddedMediaReady(route)) {
+                viewer.post(msg("viewer.unavailable", "reason" to tr("Screen sharing is unavailable on TwinDesk Network.")), route)
+            }
+        }, 8000)
+    }
+
+    internal fun onEmbeddedMediaReady(route: Link.TrustedRoute) {
+        val pending = embeddedViewer ?: return
+        if (pending.route.marker !== route.marker || pending.viewer !== host) return
+        embeddedViewer = null
+        val (w, h) = viewerSize ?: return
+        if (!viewing || core.lockView.locked || !core.link.embeddedMediaReady(route) ||
+            !acceptEmbeddedViewer(pending.viewer, route, w, h)) return
+        if (pending.welcomedAt != null) watchOffer(pending.viewer, route, pending.welcomedAt)
+        else startWhenKnown(route)
+        core.changed()
+    }
+
+    private fun startWhenKnown(route: Link.TrustedRoute) {
+        wantStartRoute = route
+        if (state == null) wantStart = true else startIfNeeded()
+    }
+
+    private fun acceptance(w: Int, h: Int) = msg("screen.policy", "accept" to true, "width" to w, "height" to h)
+
+    internal fun noteSharingRoute(m: JSONObject, route: Link.TrustedRoute?) {
+        if (route == null || !core.link.accepts(route)) return
+        val wasSharing = sharingRoute === route.marker
+        sharingRoute = if (m.optBoolean("on")) route.marker else null
+        if (sharingRoute == null) {
+            if (wasSharing) viewerRetry.cancel() else viewerRetry.stopRetries(route.marker)
+        }
+    }
+
+    private fun watchOffer(h: WebHost, route: Link.TrustedRoute, welcomedAt: Long) {
+        if (host !== h || !viewing || core.link.ble || core.host?.os != "mac" || !core.link.accepts(route)) return
+        viewerRetry.schedule({ after, task -> pendingTimer.postDelayed({ task() }, after) }, {
+            host === h && viewing && videoMarker !== route.marker && sharing && sharingRoute === route.marker &&
+                !core.lockView.locked && !core.link.ble && core.link.accepts(route)
+        }, welcomedAt) {
+            val (w, height) = viewerSize ?: return@schedule
+            // A repeated true can be only a resize to the Mac. Renew this viewer's policy
+            // without sending screen.ctl or turning host sharing back on.
+            if (core.link.sendFor(route, msg("screen.policy", "accept" to false))) {
+                core.link.sendFor(route, acceptance(w, height))
+            }
+        }
     }
 
     @Volatile private var waitWifi: Pair<Int, Int>? = null
@@ -263,19 +463,26 @@ class Screen(core: Core) : Feature(core) {
     // The session moved onto Wi-Fi (Core): the viewer that was waiting for it starts now.
     fun onWifi() {
         val (w, hpx) = waitWifi ?: return
+        val viewer = host
+        val route = core.link.currentTrustedRoute()
         waitWifi = null
-        if (viewing) core.bg.execute { policy(w, hpx) }
+        pendingTimer.post {
+            if (viewer != null && host === viewer && viewing && !core.link.ble && core.link.accepts(route)) policy(w, hpx)
+        }
     }
 
     private fun startIfNeeded() {
+        val route = wantStartRoute
         wantStart = false
-        if (!viewing || sharing || !remote) return
+        wantStartRoute = null
+        if (!viewing || sharing || !remote ||
+            (route != null && (core.lockView.locked || !core.link.embeddedMediaReady(route)))) return
         startedByUs = true
         // Opening again sends Mirror, and Mirror on the computer means the main screen.
         // A screen already picked stays that screen. Extend (no displayId) still starts on Mirror.
         val id = displayId
-        if (id.isNotEmpty() && displays.any { it.id == id }) control(share = true, displayId = id)
-        else control(share = true, mode = pickMode())
+        if (id.isNotEmpty() && displays.any { it.id == id }) controlOn(route, share = true, displayId = id)
+        else controlOn(route, share = true, mode = pickMode())
     }
 
     // Always Mirror to start with (the computer's screen as it is); Extend is a tap away in the viewer.
@@ -299,12 +506,16 @@ class Screen(core: Core) : Feature(core) {
 
     fun detach(h: WebHost) {
         if (host !== h) return
+        viewerRetry.cancel()
+        viewerSize = null
         previewSheet(false)
         host = null
         resetVideo(keepDoctor = true)
         viewing = false
         size = null
         wantStart = false
+        wantStartRoute = null
+        embeddedViewer = null
         waitWifi = null
         core.net.release("screen")
         if (core.link.connected) {
@@ -335,16 +546,47 @@ class Screen(core: Core) : Feature(core) {
     // pen: a stylus is a pen on the computer (its pressure, tilt, eraser), else a mouse; penFast: a
     // stroke's samples batched per event (Fast writing), else each its own, paced (every point lands).
     fun opts(): JSONObject = msg("opts", "sound" to core.store.flag("screen.sound", false), "pacing" to (core.store.flag("screen.smooth", false).let { if (it) "smooth" else "fast" }),
-        "inputOn" to pointerInput(), "name" to (core.host?.name ?: "the computer"), "touch" to (if (core.store.flag("screen.touchpad", true)) "pad" else "direct"),
+        "viewGestures" to (core.host?.os == "mac"), "inputOn" to pointerInput(), "viewScale" to savedScale, "name" to (core.host?.name ?: "the computer"), "touch" to (if (core.store.flag("screen.touchpad", true)) "pad" else "direct"),
         "speed" to core.remote.speed.toDouble(), "tap" to core.remote.tapClick, "pen" to core.store.flag("screen.pen", true),
         "penFast" to core.store.flag("screen.penFast", false))
 
     // The touchpad settings changed on the Remote page: an open viewer follows.
     fun repost() { host?.post(opts()) }
 
+    fun lockChanged(locked: Boolean) {
+        clearDoctor()
+        host?.post(msg("viewer.input", "on" to pointerInput()))
+        if (locked) endPreviewSession()
+        else {
+            previewEpoch++
+            core.changed()
+        }
+        videoGeneration++
+        videoPlaying = false
+        decodedSize = null
+        val session = videoSession
+        if (viewing && session != null && videoMarker != null && core.link.connected && core.link.sessionMarker() === videoMarker) host?.post(msg("viewer.probe", "session" to session, "viewerGeneration" to videoGeneration, "accept" to !locked))
+    }
+
     fun setOpt(key: String, on: Boolean) {
         core.store.setFlag(key, on)
         host?.post(opts())
+        core.changed()
+    }
+
+    // These controls affect only the currently open viewer, never a replacement host or its display.
+    fun setViewScale(h: WebHost, mode: String) {
+        if (host !== h || !viewing || core.host?.os != "mac" || mode !in scalePresets) return
+        if (core.lockView.locked) return
+        core.store.setPrefsString("screen.viewScale", mode)
+        viewScale = mode
+        h.post(msg("viewer.scale", "mode" to mode))
+        core.changed()
+    }
+
+    fun viewScaleChanged(h: WebHost, mode: String) {
+        if (host !== h || !viewing || core.host?.os != "mac" || (mode != "custom" && mode != savedScale) || mode == viewScale) return
+        viewScale = mode
         core.changed()
     }
 
@@ -353,18 +595,12 @@ class Screen(core: Core) : Feature(core) {
         videoGeneration++
         videoSession = null
         videoMarker = null
+        netemOfferAt = null
+        netemPresented = false
         videoPlaying = false
+        decodedSize = null
+        videoUnavailable = false
         decodedCapture = null
-    }
-
-    internal fun onOffer(m: JSONObject, route: Link.TrustedRoute?) {
-        // Link's socket can change while Core hands this message to the UI thread.
-        if (route == null || !core.link.accepts(route)) return
-        resetVideo()
-        videoSession = m.optInt("session", -1)
-        videoMarker = route.marker
-        host?.post(JSONObject(m.toString()).put("viewerGeneration", videoGeneration))
-        core.changed()
     }
 
     // The Displays & desktops sheet is open on this phone. The Mac captures only while
@@ -375,7 +611,8 @@ class Screen(core: Core) : Feature(core) {
     // epoch and clear the pictures. A locked or unknown Mac console is refused on the
     // Mac before a shot, and the clear that follows drops what this open stored.
     fun previewSheet(open: Boolean) {
-        val allowed = open && viewing && sharing && inputOn && remote && core.link.connected
+        val requested = open && !core.lockView.locked
+        val allowed = previewAllowed(requested)
         if (allowed == ask.wanted) return
         if (allowed) {
             previewSealed = false
@@ -388,6 +625,9 @@ class Screen(core: Core) : Feature(core) {
         }
         core.changed()
     }
+
+    private fun previewAllowed(open: Boolean): Boolean =
+        open && viewing && sharing && inputOn && remote && core.link.connected
 
     private fun endPreviewSession() {
         val cancel = ask.wanted
@@ -406,13 +646,51 @@ class Screen(core: Core) : Feature(core) {
         }
     }
 
+    override fun onWelcome(host: Host) {
+        val welcomedAt = SystemClock.elapsedRealtime()
+        resetVideo()
+        this.host?.post(msg("stream.stop"))
+        sessionEpoch++
+        endPreviewSession()
+        this.host?.post(opts())
+        // Disconnect already cleared this session, so the clear above changes nothing and
+        // does not ask again. The sheet can still be open on this new link. A later
+        // composition subscribes once more. A closed sheet sends nothing.
+        previewEpoch++
+        core.changed()
+        val session = previewSession
+        val viewer = this.host
+        val route = core.link.currentTrustedRoute()
+        pendingTimer.post {
+            decodedCapture = null
+            refreshFollowups = 0
+            cancelDesktopWait()
+            if (previewSession == session) desktopPreviews = DesktopPreview.empty(session)
+            // ViewerActivity can survive a dropped socket without another attach/resize.
+            // Reassert its acceptance on the new authenticated socket only.
+            val (w, h) = viewerSize ?: return@post
+            if (viewer == null || this.host !== viewer || !viewing || route == null ||
+                core.link.ble || core.lockView.locked || !core.link.accepts(route) ||
+                !viewerRetry.reconnect(viewer, host, route, welcomedAt)) return@post
+            if (core.link.isEmbeddedRoute(route) && !core.link.embeddedMediaReady(route)) {
+                waitForEmbeddedMedia(viewer, route, welcomedAt)
+            } else if (core.link.sendFor(route, acceptance(w, h))) {
+                watchOffer(viewer, route, welcomedAt)
+            }
+        }
+    }
+
     fun videoState(h: WebHost, generation: Int, session: Int, playing: Boolean, w: Int, height: Int) {
         if (host !== h || !viewing || videoGeneration != generation || videoSession != session ||
             !core.link.ownsVideoSession(videoMarker)) return
-        // The decoded frame of this capture: a desktop change waits for it (#264).
+        if (playing && decodedCapture != session.toLong() && w > 0 && height > 0 && !core.lockView.locked) {
+            core.link.appsViewerReady(videoMarker)
+        }
         if (playing) decodedCapture = session.toLong() else if (decodedCapture == session.toLong()) decodedCapture = null
-        if (videoPlaying != playing) {
+        val nextSize = if (playing && w > 0 && height > 0) w to height else null
+        if (videoPlaying != playing || decodedSize != nextSize) {
             videoPlaying = playing
+            decodedSize = nextSize
             core.changed()
         }
         if (!playing || pending == null) return
@@ -422,27 +700,57 @@ class Screen(core: Core) : Feature(core) {
         core.changed()
     }
 
-    fun videoDetail(h: WebHost, generation: Int, session: Int, height: Int) {
-        if (host !== h || !viewing || !sharing || !videoPlaying ||
-            core.host?.os !in listOf("mac", "win", "linux") ||
-            videoGeneration != generation || videoSession != session ||
-            height !in 0..2160 || !core.link.ownsVideoSession(videoMarker)) return
-        core.link.sendFor(videoMarker, msg("rtc.detail", "session" to session, "height" to height))
+    internal fun onOffer(m: JSONObject, route: Link.TrustedRoute?, fromEmbedded: Boolean = false) {
+        // Link's socket can change while Core hands this message to the UI thread.
+        if (route == null || !core.link.accepts(route) || !core.cableMediaOk(m)) return
+        viewerRetry.stopRetries(route.marker)
+        resetVideo()
+        videoSession = m.optInt("session", -1)
+        videoMarker = route.marker
+        val offer = JSONObject(m.toString()).put("viewerGeneration", videoGeneration)
+        offer.remove("_netemTurn")
+        core.link.netemRoute(route.marker)?.let {
+            netemOfferAt = SystemClock.elapsedRealtime()
+            offer.put("_netemTurn", it.turnUrl)
+            core.link.netemMark(route.marker, "native_offer", " viewing=${if (viewing && host != null) 1 else 0}")
+        }
+        host?.post(offer, route.takeIf { fromEmbedded })
+        core.changed()
     }
 
-    private data class DoctorReading(val marker: Any, val sample: StreamDoctorSample)
-    @Volatile private var doctorReading: DoctorReading? = null
-    val lastDoctorSample: StreamDoctorSample?
-        get() = doctorReading?.takeIf { core.link.ownsVideoSession(it.marker) }?.sample
-
-    val doctorSummary: String? get() = lastDoctorSample?.summary()
-
-    fun doctorLinkChanged() {
-        val reading = doctorReading ?: return
-        if (!core.link.ownsVideoSession(reading.marker)) clearDoctor()
+    internal fun onEmbeddedIce(m: JSONObject, route: Link.TrustedRoute?) {
+        if (route != null) host?.post(m, route)
     }
 
-    private fun clearDoctor() { doctorReading = null }
+    fun netemStage(h: WebHost, generation: Int, session: Int, kind: Int, relay: Boolean) {
+        if (host !== h || !viewing || core.lockView.locked || netemOfferAt == null ||
+            videoGeneration != generation || videoSession != session) return
+        val stage = when (kind) {
+            0 -> "viewer_offer"
+            1 -> "rtc_relay_candidate"
+            2 -> "rtc_connected"
+            3 -> "rtc_failed"
+            4 -> "rtc_setup_error"
+            5 -> "rtc_video_track"
+            else -> return
+        }
+        core.link.netemMark(videoMarker, stage, if (kind == 0) " test_turn=${if (relay) 1 else 0}" else "")
+    }
+
+    fun netemSample(h: WebHost, generation: Int, session: Int, first: Boolean, fps: Int, kbps: Int, path: String) {
+        val offerAt = netemOfferAt ?: return
+        if (host !== h || !viewing || !sharing || !videoPlaying || core.lockView.locked ||
+            videoGeneration != generation || videoSession != session) return
+        val elapsed = core.link.netemElapsed(videoMarker) ?: return
+        if (first) {
+            if (netemPresented) return
+            netemPresented = true
+            Log.i("TwinDeskNetem", "first_presented_ms=$elapsed offer_to_presented_ms=${SystemClock.elapsedRealtime() - offerAt}")
+        } else if (fps in -1..240 && kbps in -1..1_000_000 &&
+            path in listOf("unverified", "bypass", "proxy-turn-tcp")) {
+            Log.i("TwinDeskNetem", "receiver_fps=$fps receiver_kbps=$kbps media_path=$path")
+        }
+    }
 
     fun videoMetrics(h: WebHost, generation: Int, session: Int, width: Int, height: Int, fps: Int, kbps: Int, dropped: Long) {
         val marker = videoMarker ?: return
@@ -458,6 +766,14 @@ class Screen(core: Core) : Feature(core) {
         }
     }
 
+    fun videoDetail(h: WebHost, generation: Int, session: Int, height: Int) {
+        if (host !== h || !viewing || !sharing || !videoPlaying ||
+            core.host?.os !in listOf("mac", "win", "linux") ||
+            videoGeneration != generation || videoSession != session ||
+            height !in 0..2160 || !core.link.ownsVideoSession(videoMarker)) return
+        core.link.sendFor(videoMarker, msg("rtc.detail", "session" to session, "height" to height))
+    }
+
     fun playing(w: Int, h: Int) {
         size = w to h
         core.changed()
@@ -465,18 +781,26 @@ class Screen(core: Core) : Feature(core) {
 
     // Start/stop the Mac's sharing, or switch Mirror/Extend (when the Mac allows it).
     // displayId mirrors that real display and does not switch Extend/Mirror by itself.
-    fun control(share: Boolean? = null, mode: String? = null, close: Boolean = false, displayId: String? = null) {
+    fun control(share: Boolean? = null, mode: String? = null, close: Boolean = false, displayId: String? = null) =
+        controlOn(null, share, mode, close, displayId)
+
+    private fun controlOn(route: Link.TrustedRoute?, share: Boolean? = null, mode: String? = null, close: Boolean = false, displayId: String? = null) {
         val m = msg("screen.ctl")
         if (share != null) m.put("share", share)
         if (mode != null) m.put("mode", mode)
         if (close) m.put("close", true)
         if (displayId != null) m.put("displayId", displayId)
         if (share == false) {
+            wantStart = false
+            wantStartRoute = null
+            embeddedViewer = null
+            sharingRoute = null
+            viewerRetry.cancel()
             startedByUs = false
             resetVideo(keepDoctor = true)
             cancelDesktopWait()
         }
-        core.send(m)
+        if (route == null) core.send(m) else core.link.sendFor(route, m)
     }
 
     // Mirror one of the computer's real displays. Ownership matches Mirror: the viewer sets
@@ -750,53 +1074,52 @@ class Screen(core: Core) : Feature(core) {
         else -> tr("Couldn’t change the desktop")
     }
 
-    override fun onWelcome(host: Host) {
-        resetVideo()
-        this.host?.post(msg("stream.stop"))
-        // A new session: a desktop wait of the last one is dropped, its decoded frame forgotten (#264).
-        sessionEpoch++
-        endPreviewSession()
-        // Disconnect already cleared this session, so the clear above changes nothing and
-        // does not ask again. The sheet can still be open on this new link. A later
-        // composition subscribes once more. A closed sheet sends nothing.
-        previewEpoch++
-        core.changed()
-        val session = previewSession
-        pendingTimer.post {
-            decodedCapture = null
-            refreshFollowups = 0
-            cancelDesktopWait()
-            if (previewSession == session) desktopPreviews = DesktopPreview.empty(session)
-        }
-    }
+    override fun onClosed() = onLinkClosed(null, false)
 
-    override fun onClosed() {
+    internal fun stopViewerRecovery() { pendingTimer.post {
+        viewerRetry.cancel()
+        embeddedViewer = null
+    } }
+
+    internal fun forgetViewerRecovery(id: String) { pendingTimer.post { viewerRetry.forget(id) } }
+
+    internal fun onLinkClosed(peer: Host?, retain: Boolean) {
         Notify.cancelScreen(core.ctx)
         state = null
+        sharingRoute = null
+        viewerRetry.closed(peer, retain)
+        wantStart = false
+        wantStartRoute = null
+        embeddedViewer = null
         resetVideo()
         lastInfo = null
         startedByUs = false
         cancelDesktopWait()
-        endPreviewSession()
         stickyNote = false
         spaceNote = ""
-        host?.post(msg("stream.stop"))
+        endPreviewSession()
         host?.post(msg("viewer.input", "on" to false))
+        host?.post(msg("stream.stop"))
     }
 
     override fun onMessage(t: String, m: JSONObject): Boolean {
+        if (t == "screen.textFocus") {
+            if (viewing && inputOn && !core.lockView.presented && core.host?.os == "mac") keyboard(true)
+            return true
+        }
         when (t) {
             "screen.state" -> {
                 val was = state
                 state = m
+                val on = m.optBoolean("on")
+                if (!on) resetVideo(keepDoctor = true)
                 host?.post(msg("viewer.input", "on" to pointerInput()))
                 host?.post(m)
-                val on = m.optBoolean("on")
                 if (!on || !m.optBoolean("remote", true)) endPreviewSession()
                 else desktopPreviews = DesktopPreview.retain(desktopPreviews, desktopCatalog, previewSession)
                 // Off -> on, not asked for here: the person pressed Share Screen on the computer.
                 if (was != null && !was.optBoolean("on") && on && !viewing && !startedByUs) autoOpen()
-                if (!on) { resetVideo(keepDoctor = true); Notify.cancelScreen(core.ctx) }
+                if (!on) Notify.cancelScreen(core.ctx)
                 val hold = m.optString("spaceHold")
                 val dropped = dropWait(on)
                 if (!on) cancelDesktopWait()
@@ -851,7 +1174,12 @@ class Screen(core: Core) : Feature(core) {
                 }
             }
             "stream.info" -> { lastInfo = m; host?.post(m) }
-            "stream.stop" -> { resetVideo(keepDoctor = true); host?.post(m); core.changed() }
+            "stream.stop" -> {
+                resetVideo(keepDoctor = true)
+                videoUnavailable = m.optString("reason") == "capture-unavailable"
+                host?.post(m)
+                core.changed()
+            }
             "rtc.ice" -> host?.post(m)
             else -> return false
         }
@@ -878,9 +1206,13 @@ class MacSound(core: Core) : Feature(core) {
     private var host: WebHost? = null
     @Volatile var playing = false; private set
 
-    fun sendPolicy() {
-        core.send(msg("audio.policy", "accept" to core.sync.get("audio", "in")))
-        if (!core.sync.get("audio", "in")) stop()
+    fun sendPolicy() = sendPolicy(null)
+
+    internal fun sendPolicy(route: Link.TrustedRoute?) {
+        val accept = core.sync.get("audio", "in")
+        val policy = msg("audio.policy", "accept" to accept)
+        if (route == null) core.send(policy) else core.link.sendFor(route, policy)
+        if (!accept) stop()
     }
 
     override fun onWelcome(host: Host) = sendPolicy()
@@ -893,18 +1225,18 @@ class MacSound(core: Core) : Feature(core) {
         if (playing) { playing = false; core.changed() }
     }
 
-    override fun onMessage(t: String, m: JSONObject): Boolean {
+    internal fun onMessage(t: String, m: JSONObject, embeddedRoute: Link.TrustedRoute?): Boolean {
         if (!t.startsWith("audio.") || m.optString("dir") != "m2w") return false
         when (t) {
             "audio.offer" -> {
-                if (!core.sync.get("audio", "in")) return true
+                if (!core.sync.get("audio", "in") || !core.cableMediaOk(m)) return true
                 val h = host ?: WebHost(core.ctx, "audio.html", core).also { host = it }
-                h.post(m)
+                h.post(m, embeddedRoute)
                 playing = true
                 core.changed()
             }
             "audio.stop" -> stop()
-            else -> host?.post(m)
+            else -> host?.post(m, embeddedRoute)
         }
         return true
     }

@@ -175,11 +175,27 @@ struct RootView: View {
             .overlay { if dropping { DropOverlay(name: core.host?.name, connected: core.connected) } }
             .background(shortcuts)
             .modifier(Covers(ui: ui))
-            .sheet(isPresented: Binding(get: { _ = core.tick; return core.mirror.asking && core.pair == nil && ui.cover == nil },
-                                        set: { if !$0 && core.mirror.asking { core.mirror.decline() } })) {
-                MirrorAskSheet().environmentObject(core).presentationDetents([.large])
+            .sheet(item: Binding(get: { _ = core.tick; return core.pair == nil && ui.cover == nil ? core.mirror.prompt : nil },
+                                 set: { _ in })) { request in
+                MirrorAskSheet(request: request).environmentObject(core).environmentObject(ui).presentationDetents([.large])
             }
             .modifier(PairPrompts())
+            .sheet(item: Binding(get: {
+                _ = core.tick
+                return core.pair == nil && ui.cover == nil ? core.files.sharePrompt : nil
+            }, set: { value in
+                if value == nil, let prompt = core.files.sharePrompt { core.files.dismissShare(prompt.id) }
+            })) { request in
+                ShareDestinationSheet(request: request).environmentObject(core)
+            }
+            .alert(tr("Couldn’t send"), isPresented: Binding(get: {
+                _ = core.tick
+                return !core.files.shareError.isEmpty
+            }, set: { if !$0 { core.files.shareError = ""; core.changed() } })) {
+                Button(tr("Done"), role: .cancel) { core.files.shareError = ""; core.changed() }
+            } message: {
+                Text(core.files.shareError)
+            }
             .sheet(isPresented: $ui.searching) {
                 NavigationStack { SearchView(sheet: true) }.environmentObject(core).environmentObject(ui)
             }

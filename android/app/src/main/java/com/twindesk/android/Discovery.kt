@@ -12,8 +12,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkRequest
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.net.DatagramPacket
@@ -28,7 +35,7 @@ import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 // Screen off: two beacons per DEVICE_STALE_MS, so a computer keeps listing us while we're awake.
-private const val BEACON_SCREEN_OFF_MS = 5000L
+private const val TARGETS_TTL_MS = 30_000L
 // A packet's handling that takes this long is stuck: its stack goes to the log, and a new worker
 // takes the packets after it.
 private const val STUCK_MS = 5000L
@@ -61,13 +68,116 @@ class Discovery(
     // does), and other phones are listed and heard. Off: phones don't see this one at all.
     @Volatile var peerOn = false
     @Volatile var onPeerAsk: ((Found, JSONObject) -> Unit)? = null // another phone's peer.* (Peer.kt)
-    @Volatile var onHost: ((Found) -> Unit)? = null // every computer beacon, including one whose fields did not change
+    @Volatile var onHost: ((Found, Boolean) -> Unit)? = null // every computer beacon, including one whose fields did not change
+    @Volatile var onBeaconCycle: (() -> Unit)? = null
+    @Volatile var onRouteAvailable: (() -> Unit)? = null
+    @Volatile var onNetworkChange: (() -> Unit)? = null
     @Volatile var error = ""
     @Volatile private var sock: DatagramSocket? = null
     @Volatile private var running = false
     private var lock: WifiManager.MulticastLock? = null
     @Volatile private var screenOn = true
     private var screenWatch: BroadcastReceiver? = null
+    private val beaconSignal = Object()
+    private var beaconRevision = 0L
+    @Volatile private var connected = false
+    private val connectivity get() = ctx.getSystemService(ConnectivityManager::class.java)
+    private data class Targets(val addresses: Set<String>, val sampledAt: Long)
+    private val targetLock = Any()
+    private var cachedTargets: Targets? = null
+
+    private data class LanPath(val iface: String?, val addresses: Set<String>, val routes: Set<String>)
+    private val networkLock = Any()
+    private val lanNetworks = mutableSetOf<Network>()
+    private val networkPaths = mutableMapOf<Network, LanPath>()
+    private val internetNetworks = mutableSetOf<Network>()
+    private val networksWithDefaultRoute = mutableSetOf<Network>()
+    private val defaultRoutes = mutableSetOf<Network>()
+    private var announcedPaths = emptySet<LanPath>()
+    private var lastNetworkChange = -1000L
+    private val networkHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val announceNetwork = Runnable { synchronized(networkLock) { announceLanChange() } }
+
+    private val networkWatch = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            val lan = !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)))
+            synchronized(networkLock) {
+                if (!running) return
+                val changed = if (lan) lanNetworks.add(network) else lanNetworks.remove(network)
+                if (changed) announceLanChange()
+                if (caps.isUnderlyingInternet()) internetNetworks.add(network)
+                else internetNetworks.remove(network)
+                updateDefaultRoute(network)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            synchronized(networkLock) {
+                invalidateTargets()
+                internetNetworks.remove(network)
+                networksWithDefaultRoute.remove(network)
+                defaultRoutes.remove(network)
+                networkPaths.remove(network)
+                if (lanNetworks.remove(network)) announceLanChange()
+            }
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            synchronized(networkLock) {
+                if (!running) return
+                invalidateTargets()
+                if (properties.routes.any { it.isDefaultRoute }) networksWithDefaultRoute.add(network)
+                else networksWithDefaultRoute.remove(network)
+                updateDefaultRoute(network)
+                networkPaths[network] = LanPath(properties.interfaceName,
+                    properties.linkAddresses.map { it.toString() }.toSet(),
+                    properties.routes.map { it.toString() }.toSet())
+                if (network in lanNetworks) announceLanChange()
+            }
+        }
+    }
+
+    private fun updateDefaultRoute(network: Network) {
+        val hadRoute = defaultRoutes.isNotEmpty()
+        if (network in internetNetworks && network in networksWithDefaultRoute) defaultRoutes.add(network)
+        else defaultRoutes.remove(network)
+        if (!hadRoute && defaultRoutes.isNotEmpty() && network !in lanNetworks) onRouteAvailable?.invoke()
+    }
+
+    private fun invalidateTargets() {
+        synchronized(targetLock) { cachedTargets = null }
+    }
+
+    private fun announceLanChange() {
+        if (!running) return
+        val paths = lanNetworks.mapNotNullTo(mutableSetOf()) { networkPaths[it] }
+        networkHandler.removeCallbacks(announceNetwork)
+        if (paths == announcedPaths) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val remaining = lastNetworkChange + 1000L - now
+        if (remaining > 0) {
+            networkHandler.postDelayed(announceNetwork, remaining)
+            return
+        }
+        announcedPaths = paths
+        lastNetworkChange = now
+        signalBeacon()
+        onNetworkChange?.invoke()
+    }
+
+    fun sessionChanged(up: Boolean) {
+        if (up == connected) return
+        connected = up
+        signalBeacon()
+    }
+
+    private fun signalBeacon() = synchronized(beaconSignal) {
+        beaconRevision++
+        beaconSignal.notifyAll()
+    }
 
     // Each packet is handled on the worker, never on the thread reading the socket: a handler that
     // blocked (an invite's connect, a lock held elsewhere) stopped the reading, and every beacon,
@@ -96,7 +206,7 @@ class Discovery(
         }
     }
 
-    fun start() {
+    @Synchronized fun start() {
         if (running) return
         running = true
         // Some phones drop broadcast packets for apps without this (held only while the screen is on).
@@ -107,31 +217,63 @@ class Discovery(
             override fun onReceive(c: Context, i: Intent) {
                 screen(i.action == Intent.ACTION_SCREEN_ON)
                 // Back in every computer's list at once, and theirs in ours (off the main thread).
-                if (screenOn) thread(name = "td-wake", isDaemon = true) { beacon(); probe() }
+                signalBeacon()
+                if (screenOn) thread(name = "td-wake", isDaemon = true) { probe() }
             }
         }.also { ctx.registerReceiver(it, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }) }
+        runCatching {
+            val request = NetworkRequest.Builder()
+            if (Build.VERSION.SDK_INT >= 30) request.clearCapabilities()
+            else request.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            connectivity?.registerNetworkCallback(request.build(), networkWatch)
+        }
         thread(name = "td-discovery", isDaemon = true) { receiveLoop() }
-        thread(name = "td-beacon", isDaemon = true) {
-            while (running) {
-                beacon()
-                prune()
-                Thread.sleep(if (screenOn) Proto.BEACON_MS else BEACON_SCREEN_OFF_MS)
+        thread(name = "td-beacon", isDaemon = true) { runBeaconLoop() }
+    }
+
+    internal fun runBeaconLoop(wait: (Long) -> Unit = { beaconSignal.wait(it) }) {
+        while (running) {
+            val revision = synchronized(beaconSignal) { beaconRevision }
+            onBeaconCycle?.invoke()
+            beacon()
+            prune()
+            synchronized(beaconSignal) {
+                if (running && revision == beaconRevision) wait(beaconDelay(screenOn, connected, peerOn))
             }
         }
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
         running = false
+        signalBeacon()
+        runCatching { connectivity?.unregisterNetworkCallback(networkWatch) }
+        synchronized(networkLock) {
+            networkHandler.removeCallbacks(announceNetwork)
+            lanNetworks.clear()
+            networkPaths.clear()
+            internetNetworks.clear()
+            networksWithDefaultRoute.clear()
+            defaultRoutes.clear()
+            announcedPaths = emptySet()
+            lastNetworkChange = -1000L
+        }
         screenWatch?.let { runCatching { ctx.unregisterReceiver(it) } }
         screenWatch = null
         sock?.close()
         sock = null
-        runCatching { lock?.release() }
+        screen(false)
+        lock = null
     }
 
     @Synchronized private fun screen(on: Boolean) {
         screenOn = on
-        runCatching { if (on) lock?.acquire() else lock?.release() }
+        runCatching {
+            lock?.let {
+                val want = discoveryMulticastNeeded(running, on)
+                if (want && !it.isHeld) it.acquire()
+                if (!want && it.isHeld) it.release()
+            }
+        }
     }
 
     fun list(): List<Found> = found.values.sortedWith(compareByDescending<Found> { it.invited }.thenBy { it.name })
@@ -144,6 +286,7 @@ class Discovery(
     fun sendTo(m: JSONObject, address: String) = send(m, address)
 
     fun probe(address: String? = null) {
+        if (address == null) synchronized(targetLock) { cachedTargets = null }
         val m = JSONObject().put("t", Proto.T.PROBE).put("v", Proto.VERSION).put("id", self().getString("id"))
         if (address != null) send(m, address) else targets().forEach { send(m, it) }
     }
@@ -157,7 +300,11 @@ class Discovery(
         found[id]?.let { if (it.invited) { found[id] = it.copy(invited = false); onChange() } }
     }
 
-    private fun targets(): Set<String> {
+    private fun targets(): Set<String> = synchronized(targetLock) {
+        val now = SystemClock.elapsedRealtime()
+        // Hotspot interfaces may appear without a ConnectivityManager callback.
+        val ttl = if (connected) TARGETS_TTL_MS else 5_000L
+        cachedTargets?.let { if (now - it.sampledAt < ttl) return@synchronized it.addresses }
         val out = mutableSetOf("255.255.255.255")
         runCatching {
             for (ni in NetworkInterface.getNetworkInterfaces()) {
@@ -170,7 +317,8 @@ class Discovery(
         }
         // A computer on this phone's hotspot gets the hotspot's broadcast above. (Not /proc/net/arp:
         // Android 10 and later, all this app runs on, don't let apps read it.)
-        return out
+        cachedTargets = Targets(out, now)
+        out
     }
 
     private fun send(m: JSONObject, address: String, port: Int = Proto.DISCOVERY_PORT) {
@@ -253,7 +401,7 @@ class Discovery(
             rc = m.optInt("rc") == 1, // missing or any other value: this host cannot be reclaimed
         )
         found[id] = d
-        runCatching { onHost?.invoke(d) }
+        runCatching { onHost?.invoke(d, old == null || old.address != d.address || old.port != d.port || old.fp != d.fp || old.rc != d.rc) }
         if (t == Proto.T.INVITE) onInvite(d)
         if (old == null || old.name != d.name || old.address != d.address || old.invited != d.invited || old.rc != d.rc) onChange()
     }
@@ -266,3 +414,7 @@ class Discovery(
         if (changed) onChange()
     }
 }
+
+internal fun NetworkCapabilities.isUnderlyingInternet(): Boolean =
+    hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        !hasTransport(NetworkCapabilities.TRANSPORT_VPN)

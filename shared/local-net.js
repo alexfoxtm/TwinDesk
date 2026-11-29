@@ -22,4 +22,10 @@ function localAddress(addr, relayAddrs) {
   return /^fe[89ab][0-9a-f]:/.test(a) || /^f[cd][0-9a-f]{2}:/.test(a);
 }
 
-module.exports = { localAddress };
+// An embedded session has a loopback address even when its actual peer is far away.
+function localRoute(ctx, relayAddrs) {
+  return !!ctx && !ctx.embeddedPeer && !ctx.embedded && ctx.transport !== 'embedded-tailnet'
+    && (ctx.transport === 'ble' || localAddress(ctx.address, relayAddrs));
+}
+
+module.exports = { localAddress, localRoute };

@@ -16,8 +16,8 @@
   // Sidebar groups: no headings, one icon column, a small gap between groups: the device and
   // Connection, the phone's own things, screens, input, sharing, media; General below a line.
   // ORDER places each tab (the tab files' own order is the fallback), as in ../app.js.
-  const GROUP = { overview: 0, connection: 0, messages: 1, calls: 1, media: 1, papps: 1, mirror: 2, 'mac-pc': 2, 'pc-mac': 2, apps: 2, cursor: 3, keyboard: 3, remote: 3, clipboard: 4, notifications: 4, files: 4, pfiles: 4, mount: 4, audio: 5, camera: 5, rezume: 5, terminal: 5 };
-  const ORDER = { overview: 0, connection: 1, messages: 5, calls: 6, media: 7, papps: 8, mirror: 10, 'mac-pc': 11, 'pc-mac': 12, apps: 13, cursor: 20, keyboard: 21, remote: 22, clipboard: 40, notifications: 41, files: 42, pfiles: 43, mount: 44, audio: 60, camera: 61, rezume: 62, terminal: 63, multi: 95, debug: 96, general: 100, about: 110 };
+  const GROUP = { overview: 0, connection: 0, messages: 1, calls: 1, media: 1, papps: 1, mirror: 2, 'mac-pc': 2, 'pc-mac': 2, apps: 2, cursor: 3, keyboard: 3, remote: 3, activity: 4, clipboard: 4, notifications: 4, files: 4, pfiles: 4, mount: 4, audio: 5, camera: 5, rezume: 5, terminal: 5 };
+  const ORDER = { overview: 0, connection: 1, messages: 5, calls: 6, media: 7, papps: 8, mirror: 10, 'mac-pc': 11, 'pc-mac': 12, apps: 13, cursor: 20, keyboard: 21, remote: 22, activity: 39, clipboard: 40, notifications: 41, files: 42, pfiles: 43, mount: 44, audio: 60, camera: 61, rezume: 62, terminal: 63, multi: 95, debug: 96, general: 100, about: 110 };
   const orderOf = (d) => ORDER[UI.baseOf(d)] ?? d.order ?? 50; // a kind's own version of a page (variantOf): the page's place
   let lastGroup;
   let gap = null; // the gap before the current group (hidden with the group: renderSidebar)
@@ -207,12 +207,19 @@
 
   // A tile was clicked: a connected device becomes the selected one (hub.select) and its sections
   // open (the open one when it exists for it, else its first); a phone nearby connects.
-  let goAfter = null; // { id, kind, timer }: open the sections once the new selection reached this window
-
+  // A connect click opens that phone's section when it becomes selected. Its timer only
+  // forgets the click, so a phone that never answers does not jump to another device.
+  let goAfter = null; // { id, go, timer }: open the sections once the new selection reached this window
   function pick(t) {
     if (t.cable) return api.iosScreen(t.cable); // its screen through a USB cable of the mesh
     if (t.action === 'connect') {
-      connectWant = { id: t.id, until: Date.now() + 60000 };
+      const open = () => show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
+      goAfter = M.armConnectOpen(goAfter, t.id, {
+        open,
+        schedule: setTimeout,
+        cancel: clearTimeout,
+        drop: (armed) => { if (goAfter === armed) goAfter = null; },
+      });
       return api.connectPhone(t.id);
     }
     if (t.action !== 'select') return;
@@ -230,9 +237,6 @@
   // Every known device above the sections: paired phones (wallpaper, name, link) and computers (OS icon,
   // name, ping/transport), devices only another one reaches with a "via" line (not clickable).
   let phonesKey = '';
-  // A phone clicked to connect becomes the selected device once it's connected (#317), as a second
-  // click did: { id, until }, given up after a minute.
-  let connectWant = null;
   let assetsSeen = '';
   function renderPhones(s) {
     const ph = s.phone || { nearby: [] };
@@ -269,14 +273,6 @@
         : tile.state === 'connecting' ? t('Connecting…')
         : peer.state === 'waiting' ? t('Waiting for it to connect')
         : peer.state === 'identity_changed' ? t('Identity changed') : t('Not connected');
-    }
-    if (connectWant) {
-      const want = tiles.find((x) => x.id === connectWant.id && x.kind === 'phone');
-      if (Date.now() > connectWant.until) connectWant = null;
-      else if (want && want.action === 'select') {
-        connectWant = null;
-        setTimeout(() => pick(want), 0); // after this render: pick selects it and opens its sections
-      }
     }
     const key = JSON.stringify([tiles.map((tile) => [tile.id, tile.kind, tile.name, tile.os, tile.state, tile.selected, tile.action, tile.via, tile.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors]), colors, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
     if (key === phonesKey) {

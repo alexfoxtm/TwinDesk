@@ -25,11 +25,13 @@ class Peer extends EventEmitter {
     // … and v2 (shared/fx2.js): through the files engine, a utility process with its own server.
     this.fx2 = fx2Off() ? null : new Fx2({ tls: server.tls });
     if (this.fx2) {
-      // The engine starts on demand: a session, another computer nearby (main.js), a socket coming
-      // in or a hello going out; the welcome waits for its port when it isn't up yet (server.js).
+      // The engine starts when this session will pin it: the welcome waits for a peer that
+      // asked (server.js fx2Wait), or a hello we send. A TLS socket by itself does not.
+      // A phone that never gets the port would otherwise fork the process and stop it 30s
+      // later. It is held for the session only once that welcome included the port — an
+      // incoming transfer connects there, with no later notice (server.js).
       server.fx2Port = () => this.fx2.port;
       server.fx2Wait = (ms) => this.fx2.whenReady(ms);
-      server.https.on('secureConnection', () => this.fx2.warm());
       link.fx2Hello = () => { this.fx2.warm(); return this.fx2.client; };
     }
     this.fx = new FastFiles({ session: () => this._fxSession(), deliver: (m) => this.current && this._deliver(m, this.current), send: (m) => this.sendNow(m), fx2: this.fx2 });
@@ -55,7 +57,9 @@ class Peer extends EventEmitter {
     server.on('client', (ctx) => {
       if (!ctx.os) ctx.os = P.OS.WIN;
       ctx.role = 'guest';
-      if (this.fx2) this.fx2.need('host', true);
+      // ctx.fx2 is the port the welcome just promised. Zero: this client did not ask (a phone
+      // on the cable), so the process is not held for the session.
+      if (this.fx2) this.fx2.need('host', !!ctx.fx2);
       this.fx.reset();
       if (this.il && !ctx.ilOn) this.il.stop();
       this.emit('client', ctx);
@@ -69,7 +73,7 @@ class Peer extends EventEmitter {
     });
     server.on('rtt', (ctx) => this.emit('rtt', ctx));
     server.on('transport', (ctx) => this.emit('transport', ctx));
-    server.on('message', (msg, ctx, ws) => (ctx !== server.current || !this.fx.incoming(msg)) && this._deliver(msg, ctx, ws));
+    server.on('message', (msg, ctx, ws, bytes) => (ctx !== server.current || !this.fx.incoming(msg)) && this._deliver(msg, ctx, ws, bytes));
 
     link.on('welcome', (ctx) => {
       this.swapIn = P.newRoleSwapState(ctx.name);
@@ -148,35 +152,40 @@ class Peer extends EventEmitter {
   }
 
   send(ctx, msg) {
-    if (!ctx) return;
+    if (!ctx) return false;
     // Through Bluetooth, files wait for Wi-Fi (netlink.js); they come back through sendNow.
-    if (this.hold && ctx === this.current && this.hold(msg)) return;
-    this._send(ctx, msg);
+    if (this.hold && ctx === this.current && this.hold(msg)) return true;
+    return this._send(ctx, msg);
   }
 
   sendNow(msg) {
-    this._send(this.current, msg);
+    return this._send(this.current, msg);
   }
 
   _send(ctx, msg) {
-    if (!ctx) return;
+    if (!ctx) return false;
     if (msg.t === P.T.FILE_CHUNK && ctx === this.current) this.fx.sentChunk();
     if (ctx === this.link.ctx) {
-      for (const m of P.swapRole(msg, this.swapOut)) this.link.send(m);
-    } else {
-      this.server.send(ctx, msg);
+      let sent = false;
+      for (const m of P.swapRole(msg, this.swapOut)) sent = this.link.send(m) !== false || sent;
+      return sent;
     }
+    return this.server.send(ctx, msg);
   }
 
-  // The non-input socket this direct peer would send a Save to.
+  // The non-input socket this direct peer would send a Save or pointer update to.
   outbound(ctx) {
     if (!ctx || ctx !== this.current || !ctx.authed || ctx.released) return null;
-    if (ctx === this.link.ctx) return this.link.authed ? this.link.ws : null;
-    return this.server.socketFor(ctx);
+    if (ctx === this.link.ctx) {
+      const ws = this.link.authed ? this.link.ws : null;
+      return ws && ws.readyState === (ws.OPEN ?? 1) && ws.released !== true ? ws : null;
+    }
+    const ws = this.server.socketFor(ctx);
+    return ws && ws.readyState === (ws.OPEN ?? 1) && ws.released !== true ? ws : null;
   }
 
   sendToClient(msg) {
-    this.send(this.current, msg);
+    return this.send(this.current, msg);
   }
 
   // A message as if the peer had sent it (the phone bridge answers for the phone's input).
@@ -185,13 +194,13 @@ class Peer extends EventEmitter {
     if (c) this._deliver(msg, c);
   }
 
-  _deliver(msg, ctx, ws = null) {
+  _deliver(msg, ctx, ws = null, bytes) {
     if (this.listenerCount(`t:${msg.t}`) === 0 && !this.unknown.has(msg.t)) {
       this.unknown.add(msg.t);
       console.log(`[peer] no handler for "${msg.t}" (ignored)`);
     }
     if (this.tap) this.tap(msg);
-    this.emit(`t:${msg.t}`, msg, ctx, ws);
+    this.emit(`t:${msg.t}`, msg, ctx, ws, bytes);
     this.emit('message', msg, ctx);
   }
 }
