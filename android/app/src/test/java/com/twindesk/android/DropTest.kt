@@ -133,7 +133,7 @@ class DropTest {
         val oversized = JSONObject(incoming.toString()).put("id", "incoming-4")
             .put("file", JSONObject().put("name", "huge.bin").put("size", Drop.MAX_FILE + 1).put("data", ""))
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", oversized), current)
-        val valid = JSONObject(incoming.toString()).put("id", "incoming-5")
+        val valid = JSONObject(incoming.toString()).put("id", "incoming-5").put("from", "relayed-author")
         val pending = File(core.ctx.filesDir, "drop/room.json.tmp")
         pending.parentFile!!.mkdirs()
         pending.deleteRecursively()
@@ -158,7 +158,7 @@ class DropTest {
         waitUntil { replacement.frames.any { JSONObject(it).optString("t") == Drop.ACK } }
         val recovered = replacement.frames.map(::JSONObject).single { it.optString("t") == Drop.ACK }
         assertEquals("incoming-5", recovered.getString("id"))
-        assertEquals("mac-a", recovered.getString("to"))
+        assertEquals("relayed-author", recovered.getString("to"))
         assertEquals(2, core.drop.unread())
         core.drop.setOn(false)
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), current)

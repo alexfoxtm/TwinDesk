@@ -284,7 +284,7 @@ class Drop(core: Core) : Feature(core) {
             load()
             // The old route can close after retaining an item but before its receipt arrives.
             if (have.isNotEmpty()) {
-                acknowledge(items.filter { it.from == owner.route.id && it.id in have && it.id !in buried }, owner)
+                acknowledge(items.filter { it.id in have && it.id !in buried }, owner)
             }
             items.filter { it.from == me && !it.hid && (it.id !in have || (it.gone && it.id !in buried)) && it.at >= since }.takeLast(150)
         }
