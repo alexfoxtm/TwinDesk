@@ -293,7 +293,7 @@
       // scrcpy's 12-byte packets. Only to a phone whose phone.info caps has 'mirror.native'.
       PHONE_MIRROR_WANT: 'phone.mirror.want', // computer->phone {on, key (a secret for the stream), maxSize, bitrate (b/s), fps} | {on, sync: true} (a keyframe now)
       PHONE_MIRROR_STATE: 'phone.mirror.state', // phone->computer {on, waiting (for Start on the phone), error, w, h (the picture), sw, sh (the screen, for phone.in)}
-      // An iPhone on a Mac's cable, seen and used from another computer through that Mac (shared/ios-relay.js):
+      // An iPhone on a Mac's cable, seen and used from another computer through that Mac (shared/phone-relay.js):
       IOS_SCREEN_WANT: 'ios.screen.want', // viewer->Mac {on, id (its mesh id), key (a secret for the stream), pull (the viewer GETs it)} | {on, key, sync: true}
       IOS_SCREEN_STATE: 'ios.screen.state', // Mac->viewer {key, on, error}
       IOS_INPUT: 'ios.input', // viewer->Mac {id, key, op: touch {a, x, y} | scroll {x, y, hs, vs} | key {code, down} | button {b}} (x, y: 0…1 of the picture)
