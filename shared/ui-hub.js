@@ -86,6 +86,7 @@
   // with Connect with Wi-Fi Direct on either side; else the same network.
   UI.via = (s) => {
     const t = (text, vars) => window.I18n ? window.I18n.t(text, vars) : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
+    if (s?.client?.embedded === true || s?.client?.transport === 'embedded-tailnet') return t('TwinDesk Network');
     if (UI.onBle(s)) return t('Bluetooth');
     const n = (s && s.net) || {};
     // A group up beside a session on the real network is still that network: Ethernet when this

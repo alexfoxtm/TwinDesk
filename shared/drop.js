@@ -18,6 +18,7 @@
 //   drop.del  {id, from, at, to}                   deleted for everyone by its sender (a tombstone)
 //   drop.who  {} ← phone; {members: [{id, name, os, online}]} → phone: who it can send to (this computer
 //             first), on link up and whenever the phone asks (its Drop page opened)
+//   drop.ack  {id, to, by}                     an addressed item was retained by its recipient
 //   item: {id, from, name, os, at, to: '*' | device id, text?, file?: {name, size, mime, data (base64)}}
 // A phone (leaf) is sent only what it may see: to everyone, to it, or from it. Older apps ignore drop.*.
 //
@@ -38,7 +39,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
-const T = { HI: 'drop.hi', MSGS: 'drop.msgs', MSG: 'drop.msg', DEL: 'drop.del', WHO: 'drop.who' };
+const T = { HI: 'drop.hi', MSGS: 'drop.msgs', MSG: 'drop.msg', DEL: 'drop.del', WHO: 'drop.who', ACK: 'drop.ack' };
 const MAX_FILE = 5 * 1024 * 1024;
 const MAX_TEXT = 8000;
 const KEEP = 500;
@@ -137,14 +138,18 @@ class DropRoom extends EventEmitter {
   }
 
   flush() {
-    if (!this.items) return;
+    if (!this.items) return false;
     if (this.saveT) { clearTimeout(this.saveT); this.saveT = null; }
     try {
       fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
       const tmp = this.file + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify({ v: 1, k: this.k, read: this.readK, items: this.items }), { mode: 0o600 });
       fs.renameSync(tmp, this.file);
-    } catch (e) { console.warn('[drop] save: ' + e.message); }
+      return true;
+    } catch (e) {
+      console.warn('[drop] save: ' + e.message);
+      return false;
+    }
   }
 
   filePath(id) {
@@ -233,16 +238,17 @@ class DropRoom extends EventEmitter {
   heard(t, m, from) {
     if (!this.isOn || !m || typeof m !== 'object' || !from) return;
     this._load();
+    if (t === T.ACK) return this._acceptReceipt(m, from);
     if (t === T.HI) return this._answer(m, from);
     if (t === T.WHO) { if (this.isLeaf(from)) this._who(from); return; }
+    const receipts = new Set();
+    let any = false;
     if (t === T.MSGS) {
-      let any = false;
-      for (const raw of Array.isArray(m.items) ? m.items.slice(0, MAX_ANSWER) : []) any = this._take(raw, from) || any;
-      if (any) this.onChange();
-      return;
-    }
-    if (t === T.MSG) { if (this._take(m.item, from)) this.onChange(); return; }
-    if (t === T.DEL) { if (this._take({ ...m, gone: true }, from)) this.onChange(); }
+      for (const raw of Array.isArray(m.items) ? m.items.slice(0, MAX_ANSWER) : []) any = this._take(raw, from, receipts) || any;
+    } else if (t === T.MSG) any = this._take(m.item, from, receipts);
+    else if (t === T.DEL) any = this._take({ ...m, gone: true }, from, receipts);
+    this._acknowledge(receipts);
+    if (any) this.onChange();
   }
 
   _answer(m, from) {
@@ -264,8 +270,33 @@ class DropRoom extends EventEmitter {
     if (batch.length) this.send(from, { t: T.MSGS, items: batch });
   }
 
+  _acceptReceipt(m, from) {
+    if (!this.identity(from) || m.by !== from || typeof m.id !== 'string' || !ITEM_ID.test(m.id)) return;
+    const item = this.byId.get(m.id);
+    if (!item || item.gone || item.hid || item.from !== m.to || item.to !== from) return;
+    if (item.from !== this.self) {
+      // This hub only passes acknowledgements between the two phones of the original private item.
+      if (this.isLeaf(item.from) && this.isLeaf(from)) {
+        this.send(item.from, { t: T.ACK, id: item.id, to: item.from, by: from });
+      }
+      return;
+    }
+    if (item.delivered === true) return;
+    item.delivered = true;
+    this._save();
+    this.onChange();
+  }
+
+  _acknowledge(receipts) {
+    const retained = [...receipts].filter(item => item.to === this.self && !item.gone && !item.hid
+      && this.byId.get(item.id) === item && !Object.hasOwn(this.cfg.blocked, item.from)
+      && (!item.file || fs.existsSync(this.filePath(item.id))));
+    if (!retained.length || !this.flush()) return;
+    for (const item of retained) this.send(item.from, { t: T.ACK, id: item.id, to: item.from, by: this.self });
+  }
+
   // An item from a link: kept and passed on the first time. True when the room changed.
-  _take(raw, from) {
+  _take(raw, from, receipts) {
     const source = this.identity(from);
     if (!source || raw?.from !== from) return false;
     const it = clean(raw);
@@ -274,7 +305,23 @@ class DropRoom extends EventEmitter {
     it.os = str(source.os, 10);
     const old = this.byId.get(it.id);
     if (old) {
-      if (!it.gone || old.gone || old.from !== it.from || old.to !== it.to) return false;
+      if (old.gone || old.from !== it.from || old.to !== it.to) return false;
+      if (!it.gone) {
+        if (old.hid || old.at !== it.at || old.text !== it.text || !!old.file !== !!it.file) return false;
+        if (it.file) {
+          const keep = old.file;
+          if (keep.name !== it.file.name || keep.size !== it.file.size || keep.mime !== it.file.mime) return false;
+          try { if (!fs.readFileSync(this.filePath(old.id)).equals(it.data)) return false; }
+          catch { return false; }
+        }
+        if (old.to === this.self) receipts.add(old);
+        else if (old.to !== '*' && this.isLeaf(old.to)) {
+          // A phone's same-id retry can recover a missed relay or a missed receipt.
+          const wire = this._wire(old);
+          if (wire) this.send(old.to, { t: T.MSG, item: wire });
+        }
+        return false;
+      }
       this._bury(old);
       this._flood({ t: T.DEL, id: it.id, from: it.from, at: it.at, to: it.to }, from, it);
       this._save();
@@ -291,6 +338,7 @@ class DropRoom extends EventEmitter {
     // Passed on: the wire form again (the data still in hand).
     const w = it.gone ? { t: T.DEL, id: it.id, from: it.from, at: it.at, to: it.to } : { t: T.MSG, item: { ...this._strip(it), ...(it.file ? { file: { name: it.file.name, size: it.file.size, mime: it.file.mime, data: data.toString('base64') } } : {}) } };
     this._flood(w, from, it);
+    receipts.add(it);
     if (this._shown(it) && it.from !== this.self) this.onNew(this._public(it));
     return true;
   }
@@ -352,6 +400,17 @@ class DropRoom extends EventEmitter {
     this._flood({ t: T.MSG, item: w }, null, it);
     this.onChange();
     return { ok: true, id: it.id };
+  }
+
+  retry(id) {
+    if (!this.isOn) return { ok: false, why: 'off' };
+    this._load();
+    const item = this.byId.get(id);
+    if (!item || item.from !== this.self || item.to === '*' || item.gone || item.hid || item.delivered
+      || !this.neighbors().includes(item.to)) return { ok: false, why: 'target' };
+    const wire = this._wire(item);
+    if (!wire) return { ok: false, why: 'read' };
+    return this.send(item.to, { t: T.MSG, item: wire }) ? { ok: true } : { ok: false, why: 'target' };
   }
 
   // Delete for me (hidden here, never sent again) or for everyone (only the sender's own).
@@ -417,6 +476,7 @@ class DropRoom extends EventEmitter {
 
   _public(x) {
     const p = { id: x.id, from: x.from, name: x.name, os: x.os, at: x.at, to: x.to, mine: x.from === this.self };
+    if (p.mine && x.to !== '*') p.delivered = x.delivered === true;
     if (x.text) p.text = x.text;
     if (x.file) p.file = { name: x.file.name, size: x.file.size, mime: x.file.mime, image: /^image\/(?:png|jpe?g|gif|webp|bmp)$/.test(x.file.mime || '') };
     return p;

@@ -2617,4 +2617,8 @@
   "You can share up to 10 folders.": "You can share up to 10 folders.",
   "The folder or selected devices are no longer available.": "The folder or selected devices are no longer available.",
   "Couldn’t update shared folders. Try again.": "Couldn’t update shared folders. Try again.",
+  "Delivered": "Delivered",
+  "Awaiting receipt": "Awaiting receipt",
+  "Recipient unavailable": "Recipient unavailable",
+  "The attachment is no longer available.": "The attachment is no longer available.",
 });

@@ -1569,5 +1569,8 @@
   "one device": "um dispositivo",
   "{name}, only to you": "{name}, só para você",
   "Message all your devices": "Envie mensagens a todos os seus dispositivos",
-  "Couldn’t send": "Não foi possível enviar"
+  "Couldn’t send": "Não foi possível enviar",
+  "Delivered": "Entregue",
+  "Awaiting receipt": "Aguardando confirmação",
+  "Retry": "Tentar novamente"
 }

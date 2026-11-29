@@ -2616,4 +2616,8 @@
   "You can share up to 10 folders.": "Você pode compartilhar até 10 pastas.",
   "The folder or selected devices are no longer available.": "A pasta ou os dispositivos selecionados não estão mais disponíveis.",
   "Couldn’t update shared folders. Try again.": "Não foi possível atualizar as pastas compartilhadas. Tente novamente.",
+  "Delivered": "Entregue",
+  "Awaiting receipt": "Aguardando confirmação",
+  "Recipient unavailable": "Destinatário indisponível",
+  "The attachment is no longer available.": "O anexo não está mais disponível.",
 });

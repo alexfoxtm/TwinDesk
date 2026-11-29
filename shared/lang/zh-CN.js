@@ -2617,4 +2617,8 @@
   "You can share up to 10 folders.": "最多可以共享 10 个文件夹。",
   "The folder or selected devices are no longer available.": "此文件夹或选中的设备已不可用。",
   "Couldn’t update shared folders. Try again.": "无法更新共享文件夹。请重试。",
+  "Delivered": "已送达",
+  "Awaiting receipt": "等待送达确认",
+  "Recipient unavailable": "收件设备不可用",
+  "The attachment is no longer available.": "附件已不可用。",
 });

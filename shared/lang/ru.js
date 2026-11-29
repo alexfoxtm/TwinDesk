@@ -2616,4 +2616,8 @@
   "You can share up to 10 folders.": "Можно предоставить доступ к 10 папкам.",
   "The folder or selected devices are no longer available.": "Папка или выбранные устройства больше недоступны.",
   "Couldn’t update shared folders. Try again.": "Не удалось обновить общие папки. Повторите попытку.",
+  "Delivered": "Доставлено",
+  "Awaiting receipt": "Ожидается подтверждение",
+  "Recipient unavailable": "Получатель недоступен",
+  "The attachment is no longer available.": "Вложение больше недоступно.",
 });

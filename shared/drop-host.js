@@ -18,7 +18,7 @@ const path = require('path');
 const { DropRoom, T } = require('./drop.js');
 const { ingressOf, outboundOf } = require('./hub-route.js');
 
-const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO];
+const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO, T.ACK];
 
 function dropHost(o) {
   const P = require('./protocol.js');
@@ -111,6 +111,7 @@ function dropHost(o) {
     switch (a.do) {
       case 'view': return room.view();
       case 'send': return room.post({ to: a.to, text: a.text });
+      case 'retry': return room.retry(id);
       case 'files': {
         const all = a.to === '*' || a.to === undefined;
         const target = all ? null : socket(a.to);

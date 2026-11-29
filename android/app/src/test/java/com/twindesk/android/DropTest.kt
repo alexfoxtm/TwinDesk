@@ -49,6 +49,18 @@ class DropTest {
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), route)
         waitUntil { core.drop.view().size == 2 }
         assertEquals(1, core.drop.unread())
+        waitUntil { socket.frames.map(::JSONObject).any { it.optString("t") == Drop.ACK } }
+        val receipt = socket.frames.map(::JSONObject).single { it.optString("t") == Drop.ACK }
+        assertEquals("incoming-1", receipt.getString("id"))
+        assertEquals("mac-a", receipt.getString("to"))
+        assertEquals(core.store.deviceId, receipt.getString("by"))
+        val saved = JSONObject(File(core.ctx.filesDir, "drop/room.json").readText()).getJSONArray("items")
+        assertTrue((0 until saved.length()).any { saved.getJSONObject(it).optString("id") == "incoming-1" })
+
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), route)
+        waitUntil { socket.frames.map(::JSONObject).count { it.optString("t") == Drop.ACK } == 2 }
+        assertEquals(1, core.drop.unread())
+        assertEquals(2, core.drop.view().size)
 
         socket.frames.clear()
         core.drop.onMessage(Drop.HI, JSONObject().put("ids", JSONArray()), route)
@@ -67,6 +79,28 @@ class DropTest {
         val wireFile = socket.frames.map(::JSONObject).last { it.optString("t") == Drop.MSG }.getJSONObject("item").getJSONObject("file")
         assertEquals("Drop file bytes", String(android.util.Base64.decode(wireFile.getString("data"), android.util.Base64.DEFAULT)))
         source.delete()
+
+        core.drop.onMessage(Drop.WHO, JSONObject().put("members", JSONArray().put(
+            JSONObject().put("id", "mac-a").put("name", "Mac").put("os", "mac").put("online", true))), route)
+        assertTrue(core.drop.post("mac-a", "Targeted receipt test"))
+        val addressed = core.drop.view().single { it.text == "Targeted receipt test" }
+        assertFalse(addressed.delivered)
+        assertTrue(core.drop.retry(addressed.id))
+        waitUntil { socket.frames.map(::JSONObject).count { it.optString("t") == Drop.MSG && it.optJSONObject("item")?.optString("id") == addressed.id } == 2 }
+        assertEquals(1, core.drop.view().count { it.id == addressed.id })
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(incoming.toString()).put("id", "incoming-later")), route)
+        waitUntil { core.drop.view().any { it.id == "incoming-later" } }
+        assertEquals(1, core.drop.unread())
+        val ack = JSONObject().put("id", addressed.id).put("to", core.store.deviceId).put("by", "mac-a")
+        core.drop.onMessage(Drop.ACK, ack, route)
+        waitUntil { addressed.delivered }
+        assertFalse(core.drop.canRetry(addressed))
+        assertFalse(core.drop.retry(addressed.id))
+        assertEquals("A delivery receipt must not mark incoming messages as read", 1, core.drop.unread())
+        core.drop.view() // wait for the receipt transaction to finish saving
+        val reopened = Drop(core)
+        assertTrue(reopened.view().single { it.id == addressed.id }.delivered)
+        reopened.onClosed()
     }
 
     @Test fun retiredRoutesAndInvalidDestinationsNeverBroadcastOrWriteReceivedItems() = withCore { core ->
@@ -78,6 +112,11 @@ class DropTest {
         assertFalse(core.drop.post("unknown-target", "Never broadcast this either"))
         assertTrue(core.drop.view().isEmpty())
 
+        core.drop.onMessage(Drop.WHO, JSONObject().put("members", JSONArray().put(
+            JSONObject().put("id", "mac-a").put("name", "Mac").put("os", "mac").put("online", true))), route)
+        assertTrue(core.drop.post("mac-a", "Still awaiting receipt"))
+        val addressed = core.drop.view().single()
+
         val replacement = Socket()
         connect(core, replacement)
         core.drop.linkChanged()
@@ -86,15 +125,39 @@ class DropTest {
             .put("at", System.currentTimeMillis()).put("to", core.store.deviceId).put("text", "Late packet")
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), route)
         val current = requireNotNull(core.link.currentTrustedRoute())
+        val wrong = JSONObject().put("id", addressed.id).put("to", core.store.deviceId).put("by", "wrong-device")
+        core.drop.onMessage(Drop.ACK, wrong, current)
+        core.drop.onMessage(Drop.ACK, JSONObject(wrong.toString()).put("by", "mac-a"), route)
+        core.drop.onMessage(Drop.ACK, JSONObject(wrong.toString()).put("by", "mac-a").put("to", "someone-else"), current)
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(incoming.toString()).put("id", "incoming-3").put("to", "another-phone")), current)
         val oversized = JSONObject(incoming.toString()).put("id", "incoming-4")
             .put("file", JSONObject().put("name", "huge.bin").put("size", Drop.MAX_FILE + 1).put("data", ""))
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", oversized), current)
+        val valid = JSONObject(incoming.toString()).put("id", "incoming-5")
+        val pending = File(core.ctx.filesDir, "drop/room.json.tmp")
+        pending.parentFile!!.mkdirs()
+        pending.deleteRecursively()
+        assertTrue(pending.mkdir())
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", valid), current)
+        waitUntil { core.drop.view().any { it.id == "incoming-5" } }
+        assertTrue(replacement.frames.none { JSONObject(it).optString("t") == Drop.ACK })
+        assertTrue(pending.delete())
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(valid.toString()).put("text", "Changed duplicate")), current)
+        core.drop.block("blocked-mac", true, "Blocked")
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(valid.toString()).put("id", "incoming-6").put("from", "blocked-mac")), current)
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(valid.toString()).put("id", "incoming-7").put("to", "*")), current)
+        waitUntil { core.drop.view().any { it.id == "incoming-7" } }
+        Thread.sleep(100)
+        assertFalse(addressed.delivered)
+        assertFalse("A replacement session has no advertised recipient", core.drop.retry(addressed.id))
+        assertEquals(listOf(addressed.id, "incoming-5", "incoming-7").toSet(), core.drop.view().map { it.id }.toSet())
+        assertTrue(replacement.frames.none { JSONObject(it).optString("t") == Drop.ACK })
+        assertTrue(replacement.frames.none { JSONObject(it).optString("t") == Drop.MSG })
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", valid), current)
+        waitUntil { replacement.frames.map(::JSONObject).count { it.optString("t") == Drop.ACK } == 1 }
+        assertEquals(2, core.drop.unread())
         core.drop.setOn(false)
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), current)
-        Thread.sleep(100)
-        assertTrue(core.drop.view().isEmpty())
-        assertTrue(replacement.frames.none { JSONObject(it).optString("t") == Drop.MSG })
     }
 
     private fun connect(core: Core, socket: Socket) {
@@ -120,6 +183,7 @@ class DropTest {
         try { block(core) } finally {
             core.drop.onClosed()
             core.bg.shutdownNow()
+            core.bg.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)
             core.timers.shutdownNow()
             (Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService).shutdownNow()
             room.deleteRecursively()

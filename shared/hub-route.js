@@ -43,6 +43,8 @@ function ingressOf(s, sock) {
 function viewOf(s) {
   if (!s) return null;
   const c = s.hostUp ? s.ctx : null;
+  const outbound = outboundOf(s);
+  const embedded = !!c?.embeddedPeer && !s.linkUp && !!outbound && outbound === c.ws;
   const netemIce = c?.netemIce;
   return {
     deviceId: s.id,
@@ -56,12 +58,12 @@ function viewOf(s) {
     authed: true,
     ws: c ? c.ws : (s.link ? s.link.ws : null),
     ice: c ? c.ice : null,
-    ...(c?.embeddedPeer && !s.linkUp ? { embeddedPeer: true, embeddedIce: c.embeddedIce,
+    ...(embedded ? { embeddedPeer: true, embeddedIce: c.embeddedIce,
       embeddedMediaWanted: c.embeddedMediaWanted, openEmbeddedDav: c.openEmbeddedDav } : {}),
     ...(netemIce ? { netemIce } : {}),
     // Save binds this: the outbound socket. Route.deliver replaces it with the ingress socket
     // when a message names the one it arrived on. Not a protocol field.
-    conn: outboundOf(s),
+    conn: outbound,
     source: () => outboundOf(s),
   };
 }

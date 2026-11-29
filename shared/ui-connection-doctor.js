@@ -38,7 +38,7 @@ UI.connectionDoctor = (platform) => {
     const phone = s.phone?.connected;
     const phoneSelected = connected && !!peer.id && peer.id === phone?.id;
     if (connected) {
-      const transport = peer.transport === 'embedded-tailnet' ? t('TwinDesk Network') : phoneSelected && phone.usb ? t('USB cable')
+      const transport = peer.embedded === true || peer.transport === 'embedded-tailnet' ? t('TwinDesk Network') : phoneSelected && phone.usb ? t('USB cable')
         : UI.onBle(s) || s.net?.onGroup || s.net?.lan ? UI.via(s) : 'IP';
       const rtt = mac ? peer.rttMs : link.rtt;
       linkRow.setHint(Number.isFinite(rtt) && rtt >= 0 ? `${transport} · ${t('Round-trip time')} · ${rtt} ms` : transport);

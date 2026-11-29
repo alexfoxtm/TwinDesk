@@ -24,6 +24,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 class Drop(core: Core) : Feature(core) {
@@ -33,6 +34,7 @@ class Drop(core: Core) : Feature(core) {
         const val MSG = "drop.msg"
         const val DEL = "drop.del"
         const val WHO = "drop.who"
+        const val ACK = "drop.ack"
         const val MAX_FILE = 5 * 1024 * 1024
         const val MAX_TEXT = 8000
         private const val KEEP = 300
@@ -49,7 +51,8 @@ class Drop(core: Core) : Feature(core) {
         val image get() = mime.matches(Regex("^image/(png|jpe?g|gif|webp|bmp|heic)$"))
     }
     class Item(val id: String, val from: String, val name: String, val os: String, val at: Long, val to: String,
-               var text: String, var file: FileInfo?, var gone: Boolean, var hid: Boolean, val k: Long)
+               var text: String, var file: FileInfo?, var gone: Boolean, var hid: Boolean, val k: Long,
+               @Volatile var delivered: Boolean = false)
     class Member(val id: String, val name: String, val os: String, val online: Boolean)
 
     private val root = File(core.ctx.filesDir, "drop")
@@ -107,7 +110,7 @@ class Drop(core: Core) : Feature(core) {
                 val f = x.optJSONObject("file")
                 val it = Item(x.str("id", 64), x.str("from", 64), x.str("name", 64), x.str("os", 10), x.optLong("at"), x.str("to", 64).ifEmpty { "*" },
                     x.str("text", MAX_TEXT), f?.let { FileInfo(it.str("name", 200), it.optLong("size"), it.str("mime", 100)) },
-                    x.optBoolean("gone"), x.optBoolean("hid"), x.optLong("k"))
+                    x.optBoolean("gone"), x.optBoolean("hid"), x.optLong("k"), x.optBoolean("delivered"))
                 if (ITEM_ID.matches(it.id) && ID.matches(it.from) && (it.to == "*" || ID.matches(it.to)) &&
                 mine(it.to, it.from) && it.at > 0 && !byId.containsKey(it.id) &&
                 (it.file == null || (it.file!!.name == safeName(it.file!!.name) && it.file!!.size in 0..MAX_FILE.toLong()))) {
@@ -125,7 +128,7 @@ class Drop(core: Core) : Feature(core) {
         core.bg.schedule({ flush() }, 300, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
-    @Synchronized private fun flush() {
+    @Synchronized private fun flush(): Boolean {
         saving = false
         val a = JSONArray()
         for (x in items) a.put(JSONObject().put("id", x.id).put("from", x.from).put("name", x.name).put("os", x.os).put("at", x.at).put("to", x.to).put("k", x.k).apply {
@@ -133,14 +136,19 @@ class Drop(core: Core) : Feature(core) {
             x.file?.let { put("file", JSONObject().put("name", it.name).put("size", it.size).put("mime", it.mime)) }
             if (x.gone) put("gone", true)
             if (x.hid) put("hid", true)
+            if (x.delivered && x.from == me && x.to != "*") put("delivered", true)
         })
         val b = JSONObject(); blocked.forEach { (id, n) -> b.put(id, n) }
-        runCatching {
+        return runCatching {
             root.mkdirs()
             val tmp = File(root, "room.json.tmp")
-            tmp.writeText(JSONObject().put("v", 1).put("k", k).put("read", readK).put("on", onFlag).put("blocked", b).put("items", a).toString())
-            tmp.renameTo(roomFile)
-        }
+            tmp.outputStream().use { output ->
+                output.write(JSONObject().put("v", 1).put("k", k).put("read", readK).put("on", onFlag).put("blocked", b).put("items", a).toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            if (!tmp.renameTo(roomFile)) throw IOException("Could not save Drop history")
+            true
+        }.getOrDefault(false)
     }
 
     fun fileOf(x: Item): File? = x.file?.let { File(File(File(root, "files"), x.id), it.name) }
@@ -210,10 +218,28 @@ class Drop(core: Core) : Feature(core) {
     override fun onMessage(t: String, m: JSONObject): Boolean = onMessage(t, m, null)
 
     fun onMessage(t: String, m: JSONObject, incoming: Link.TrustedRoute?): Boolean {
-        if (t !in setOf(HI, MSGS, MSG, DEL, WHO)) return false
+        if (t !in setOf(HI, MSGS, MSG, DEL, WHO, ACK)) return false
         val owner = owner() ?: return true
         if (incoming == null || !owner.route.matches(incoming.marker, incoming.id, incoming.fp) || !current(owner)) return true
         when (t) {
+            ACK -> core.bg.execute {
+                val changed = synchronized(this) {
+                    if (!current(owner)) return@execute
+                    val id = m.opt("id") as? String ?: return@execute
+                    val to = m.opt("to") as? String ?: return@execute
+                    val by = m.opt("by") as? String ?: return@execute
+                    val item = byId[id] ?: return@execute
+                    if (!ITEM_ID.matches(id) || !ID.matches(by) || to != me || item.from != me || item.to == "*" ||
+                        item.to != by || item.gone || item.hid || item.delivered) return@execute
+                    item.delivered = true
+                    if (!flush()) {
+                        item.delivered = false
+                        return@execute
+                    }
+                    true
+                }
+                if (changed) core.changed()
+            }
             HI -> core.bg.execute { if (current(owner)) answer(m, owner) }
             WHO -> {
                 val a = m.optJSONArray("members") ?: return true
@@ -289,6 +315,12 @@ class Drop(core: Core) : Feature(core) {
 
     private fun safeName(n: String) = n.take(200).replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").replace(Regex("^\\.+"), "_").trim().ifEmpty { "file" }
 
+    // A receipt means the complete valid item is saved here. Reading it is independent.
+    @Synchronized private fun acknowledge(item: Item, owner: Owner) {
+        if (item.to != me || item.from == me || !shown(item) || !current(owner) || !flush()) return
+        send(owner, JSONObject().put("t", ACK).put("id", item.id).put("to", item.from).put("by", me))
+    }
+
     // An item from the computer: kept the first time, when this phone may see it. True when the room changed.
     private fun take(j: JSONObject, owner: Owner): Boolean {
         val id = j.opt("id") as? String ?: return false
@@ -301,16 +333,9 @@ class Drop(core: Core) : Feature(core) {
         synchronized(this) {
             if (!current(owner)) return false
             load()
-            val old = byId[id]
-            if (old != null) {
-                if (!gone || old.gone || old.from != from) return false
-                dropFile(old); old.text = ""; old.file = null; old.gone = true
-                save()
-                return true
-            }
-            if (from == me && !gone) return false // ours, gone from here: not back
             var info: FileInfo? = null
             var data: ByteArray? = null
+            if (j.has("file") && j.optJSONObject("file") == null) return false
             j.optJSONObject("file")?.let { f ->
                 val size = f.optLong("size", -1)
                 if (size < 0 || size > MAX_FILE) return false
@@ -323,10 +348,30 @@ class Drop(core: Core) : Feature(core) {
             }
             val text = j.str("text", MAX_TEXT)
             if (!gone && text.isEmpty() && info == null) return false
+            val old = byId[id]
+            if (old != null) {
+                if (old.from != from || old.to != to || old.at != at || old.gone || old.hid) return false
+                if (!gone) {
+                    val sameFile = if (info == null) old.file == null else {
+                        val f = old.file
+                        f != null && f.name == info!!.name && f.size == info!!.size && f.mime == info!!.mime &&
+                            runCatching { fileOf(old)?.readBytes()?.contentEquals(data!!) == true }.getOrDefault(false)
+                    }
+                    if (old.text == text && sameFile) acknowledge(old, owner)
+                    return false
+                }
+                dropFile(old); old.text = ""; old.file = null; old.gone = true
+                save()
+                return true
+            }
+            if (from == me && !gone) return false // ours, gone from here: not back
             fresh = Item(id, from, j.str("name", 64), j.str("os", 10), at, to, if (gone) "" else text, if (gone) null else info, gone, false, ++k)
-            if (info != null && !gone) runCatching { fileOf(fresh)!!.apply { parentFile?.mkdirs() }.writeBytes(data!!) }.onFailure { return false }
+            if (info != null && !gone) runCatching {
+                fileOf(fresh)!!.apply { parentFile?.mkdirs() }.outputStream().use { output -> output.write(data!!); output.fd.sync() }
+            }.onFailure { return false }
             insert(fresh)
             save()
+            acknowledge(fresh, owner)
         }
         if (current(owner) && shown(fresh) && fresh.from != me) announce(fresh)
         return true
@@ -372,6 +417,22 @@ class Drop(core: Core) : Feature(core) {
         }
         core.changed()
         core.bg.execute { sendItem(it, owner) }
+        return true
+    }
+
+    fun canRetry(item: Item): Boolean = synchronized(this) {
+        on && byId[item.id] === item && item.from == me && item.to != "*" && !item.gone && !item.hid &&
+            !item.delivered && destination(item.to)
+    }
+
+    fun retry(id: String): Boolean {
+        val owner = owner() ?: return false
+        val item = synchronized(this) { byId[id]?.takeIf { canRetry(it) && current(owner) } } ?: return false
+        core.bg.execute {
+            synchronized(this) {
+                if (canRetry(item) && current(owner)) sendItem(item, owner)
+            }
+        }
         return true
     }
 

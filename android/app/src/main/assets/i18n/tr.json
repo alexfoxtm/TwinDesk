@@ -1569,5 +1569,8 @@
   "one device": "bir cihaz",
   "{name}, only to you": "{name}, yalnızca size",
   "Message all your devices": "Tüm cihazlarınıza mesaj gönderin",
-  "Couldn’t send": "Gönderilemedi"
+  "Couldn’t send": "Gönderilemedi",
+  "Delivered": "Teslim edildi",
+  "Awaiting receipt": "Teslim onayı bekleniyor",
+  "Retry": "Yeniden dene"
 }

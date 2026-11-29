@@ -1569,5 +1569,8 @@
   "one device": "одно устройство",
   "{name}, only to you": "{name}, только вам",
   "Message all your devices": "Сообщение всем вашим устройствам",
-  "Couldn’t send": "Не удалось отправить"
+  "Couldn’t send": "Не удалось отправить",
+  "Delivered": "Доставлено",
+  "Awaiting receipt": "Ожидание подтверждения",
+  "Retry": "Повторить"
 }

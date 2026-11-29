@@ -56,7 +56,7 @@ function showsObservedPlatformState() {
   assert.equal(mac.hint('Screen Recording'), 'Allowed');
   assert.equal(mac.hint('Wireless debugging'), 'Ready');
   assert.equal(mac.hint('Screen sharing'), '2560 × 1440 · 30 fps · 8 Mb/s');
-  mac.card.update({ client: { ...peer, transport: 'embedded-tailnet' }, phone, files: {},
+  mac.card.update({ client: { ...peer, transport: 'ip', embedded: true }, phone, files: {},
     hub: { connected: true, deviceId: peer.id, messages: true, perm: { messages: { perm: 'ok' } } } });
   assert.match(mac.hint('Transport'), /^TwinDesk Network/, 'the witnessed embedded route is identified');
   assert.equal(mac.hint('Mirroring'), 'Ready', 'the selected phone has an observed ready ADB bridge');

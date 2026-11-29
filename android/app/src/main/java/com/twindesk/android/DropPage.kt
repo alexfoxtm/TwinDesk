@@ -35,6 +35,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -180,6 +182,11 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                         }
                     }
                     if (x.text.isNotEmpty()) SelectionContainer { Text(x.text, color = fg, fontSize = 15.sp) }
+                    if (out && x.to != "*") Text(
+                        if (x.delivered) tr("Delivered") else tr("Awaiting receipt"),
+                        color = fg.copy(alpha = 0.8f), fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                     if (open == x.id) FlowRow(Modifier.padding(top = 4.dp)) {
                         Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.at)), fontSize = 11.sp, color = fg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp))
                         if (x.file != null) {
@@ -187,6 +194,10 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                             IconBtn(DropIco.save, tr("Save to Downloads"), fg) { drop.save(x) }
                         } else IconBtn(DropIco.copy, tr("Copy"), fg) { clip.setText(AnnotatedString(x.text)); drop.note(tr("Copied")) }
                         IconBtn(DropIco.share, tr("Share"), fg) { drop.share(x) }
+                        if (out && x.to != "*" && !x.delivered) TextButton(
+                            onClick = { drop.retry(x.id) }, enabled = drop.canRetry(x),
+                            colors = ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.4f)),
+                        ) { Text(tr("Retry")) }
                         IconBtn(DropIco.del, tr("Delete for me"), fg) { drop.del(x.id, false); open = null }
                         if (out) IconBtn(DropIco.delAll, tr("Delete for everyone"), fg) { drop.del(x.id, true); open = null }
                     }

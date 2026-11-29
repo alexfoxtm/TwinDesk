@@ -2616,4 +2616,8 @@
   "You can share up to 10 folders.": "En fazla 10 klasör paylaşabilirsiniz.",
   "The folder or selected devices are no longer available.": "Klasör veya seçili cihazlar artık kullanılamıyor.",
   "Couldn’t update shared folders. Try again.": "Paylaşılan klasörler güncellenemedi. Tekrar deneyin.",
+  "Delivered": "Teslim edildi",
+  "Awaiting receipt": "Teslim onayı bekleniyor",
+  "Recipient unavailable": "Alıcıya ulaşılamıyor",
+  "The attachment is no longer available.": "Ek artık kullanılamıyor.",
 });
