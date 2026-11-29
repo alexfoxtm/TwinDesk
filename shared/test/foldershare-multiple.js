@@ -70,6 +70,7 @@ test('assigned virtual folders browse and edit through direct, USB and embedded 
     const list = await f.request('list');
     assert.equal(list.code, 200);
     assert.deepEqual(JSON.parse(list.body).items.map(x => x.name), ['Photos', 'Photos 2']);
+    assert.equal(JSON.parse((await f.request('stat', 'Photos 2')).body).name, 'Photos 2');
     assert.deepEqual(await f.request('file', 'Photos/one.txt'), { code: 200, body: 'first photo' });
     assert.deepEqual(await f.request('file', 'Photos 2/two.txt'), { code: 200, body: 'second photo' });
     assert.equal((await f.request('file', 'secret/private.txt')).code, 404);

@@ -530,7 +530,10 @@ class FolderShare extends EventEmitter {
       case 'GET stat': {
         const st = await fsp.stat(p).catch(() => null);
         if (!allowed()) return close();
-        return st ? done(200, JSON.stringify(entry(p, st))) : done(404);
+        if (!st) return done(404);
+        const item = entry(p, st);
+        if (capture.virtual && !parts.length) item.name = chosen.name;
+        return done(200, JSON.stringify(item));
       }
       case 'GET file':
       case 'HEAD file': {
