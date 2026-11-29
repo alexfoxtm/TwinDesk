@@ -164,6 +164,8 @@ test('stale socket and destination revocation cannot deliver or fall back to the
 
 function portable(t, platform) {
   const { portableFilesRelay } = require('../../shared/portable-files-relay.js');
+  const { NetLink } = require('../../shared/netlink.js');
+  const { Hub: PortableHub } = require(`../../${platform}/mesh/hub.js`);
   const FileRecv = require(`../../${platform}/filerecv.js`);
   const FileDrop = require(`../../${platform}/filedrop.js`);
   const { app } = require('electron');
@@ -192,8 +194,13 @@ function portable(t, platform) {
   const settings = { files: { acceptDrops: false } };
   const consent = { get: (id, feature, dir) => feature === 'files' && dir === 'in' && allow.has(id) };
   const relay = portableFilesRelay({ hub, settings: () => settings, consent, FileRecv, FileDrop, tmp: root });
+  const net = new NetLink({});
+  hub.filesRelay = relay;
+  hub.netTarget = phone.id;
+  hub.netTap = m => net.onMessage(m);
+  hub._busHandlers = new Map();
   relay.refresh();
-  const inbound = (s, m, ws = s.ctx.ws) => relay.receive(m, s, ws, ws);
+  const inbound = (s, m, ws = s.ctx.ws) => PortableHub.prototype._fromDevice.call(hub, s, m, ws);
   const messages = (s, type) => wires.filter(entry => entry.id === s.id && entry.m.t === type).map(entry => entry.m);
   t.after(async () => {
     relay.shutdown();
@@ -201,12 +208,12 @@ function portable(t, platform) {
     assert.deepEqual(fs.readdirSync(downloads), [], 'the targeted file does not land in local Downloads');
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { hub, relay, phone, target, allow, settings, inbound, messages };
+  return { hub, relay, net, phone, target, allow, settings, inbound, messages };
 }
 
 test('Windows and Linux relays advertise consented desktop routes and wait for final-recipient delivery', async t => {
   for (const platform of ['windows', 'linux']) {
-    const { hub, phone, target, inbound, messages } = portable(t, platform);
+    const { hub, net, phone, target, inbound, messages } = portable(t, platform);
     assert.deepEqual(messages(target, T.FILES_RELAY_READY), [{ t: T.FILES_RELAY_READY, ready: true }]);
     assert.deepEqual(messages(hub.selected, T.FILES_RELAY_READY), []);
     assert.equal(messages(phone, T.FILES_TARGETS).length, 0);
@@ -214,7 +221,10 @@ test('Windows and Linux relays advertise consented desktop routes and wait for f
     assert.deepEqual(messages(phone, T.FILES_TARGETS).at(-1).targets, [{ id: 'target', name: 'target' }]);
     assert.equal(inbound(phone, offer), true);
     assert.equal(messages(phone, T.FILE_ACCEPT).length, 1);
-    inbound(phone, { t: T.FILE_CHUNK, id: offer.id, seq: 0, data: content.toString('base64') });
+    const oldActivity = Date.now() - 21000;
+    net.needs.set('files', { idleMs: 20000, last: oldActivity });
+    assert.equal(inbound(phone, { t: T.FILE_CHUNK, id: offer.id, seq: 0, data: content.toString('base64') }), true);
+    assert.ok(net.needs.get('files').last > oldActivity, 'relay activity keeps the fallback link alive');
     inbound(phone, { t: T.FILE_END, id: offer.id, sha256: checksum });
     const forwarded = await until(() => messages(target, T.FILE_OFFER)[0]);
     assert.equal(forwarded.to, undefined);
