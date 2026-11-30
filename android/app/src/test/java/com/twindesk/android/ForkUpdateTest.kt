@@ -1,11 +1,20 @@
 package com.twindesk.android
 
+import android.content.Context
+import okhttp3.Request
+import okhttp3.WebSocket
+import okio.ByteString
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -20,18 +29,153 @@ class ForkUpdateTest {
         assertEquals(78, candidate.build)
         assertEquals(BuildConfig.VERSION_NAME, candidate.version)
         assertEquals(100078L, candidate.code)
+        assertEquals(1, candidate.window)
+        assertEquals(4, ForkUpdate.parseOffer(offer().put("window", 4),
+            "io.github.alexfoxtm.twindesk.android", 100077).window)
+
+        withClient { core, updater, socket ->
+            val route = requireNotNull(core.link.currentTrustedRoute())
+            begin(core, updater, socket, 4)
+            val first = requests(socket).single()
+            assertEquals(0L, first.getLong("offset"))
+            assertEquals(4, first.getInt("count"))
+            val timeout = updater.read("generation") as Long
+            for (index in 0..2) updater.onMessage("fork.update.chunk", chunk(index), route)
+            drain(updater)
+            assertEquals(1, requests(socket).size)
+            assertTrue("A valid middle chunk refreshes the timeout", (updater.read("generation") as Long) > timeout)
+            updater.onMessage("fork.update.chunk", chunk(3), route)
+            drain(updater)
+            val next = requests(socket).last()
+            assertEquals(2, requests(socket).size)
+            assertEquals(64L, next.getLong("offset"))
+            assertEquals(2, next.getInt("count"))
+            updater.onMessage("fork.update.chunk", chunk(4), route)
+            drain(updater)
+            assertEquals(2, requests(socket).size)
+            assertEquals(80L, updater.read("offset"))
+            val downloaded = updater.read("part") as java.io.File
+            assertArrayEquals(ByteArray(80) { (it / 16).toByte() }, downloaded.readBytes())
+            assertEquals("downloading", updater.stage)
+            updater.cancel()
+            drain(updater)
+            updater.onMessage("fork.update.chunk", chunk(5).put("done", true), route)
+            drain(updater)
+            assertEquals("", updater.stage)
+            assertFalse(downloaded.exists())
+            assertEquals(2, requests(socket).size)
+
+            socket.frames.clear()
+            begin(core, updater, socket, null)
+            assertFalse(requests(socket).single().has("count"))
+            updater.onMessage("fork.update.chunk", chunk(0), route)
+            drain(updater)
+            assertEquals(listOf(0L, 16L), requests(socket).map { it.getLong("offset") })
+            assertTrue(requests(socket).none { it.has("count") })
+        }
     }
 
     @Test fun staleWrongPackageAndMalformedOffersFailClosed() {
         val changes = listOf("package" to "another.app", "versionCode" to 100077, "version" to "3.1.0",
             "build" to 79, "size" to (257L * 1024 * 1024), "size" to 0,
             "sha256" to "invalid", "id" to "invalid", "chunk" to (512 * 1024 + 1),
-            "size" to 2.5, "available" to false)
+            "size" to 2.5, "available" to false, "window" to 0, "window" to 5,
+            "window" to 1.5, "window" to "4", "window" to JSONObject.NULL)
         for ((key, value) in changes) {
             try {
                 ForkUpdate.parseOffer(offer().put(key, value), "io.github.alexfoxtm.twindesk.android", 100077)
                 fail("accepted invalid $key")
             } catch (_: IllegalArgumentException) { }
+        }
+
+        withClient { core, updater, socket ->
+            val oldRoute = requireNotNull(core.link.currentTrustedRoute())
+            begin(core, updater, socket, 4)
+            updater.onMessage("fork.update.chunk", chunk(1), oldRoute)
+            drain(updater)
+            assertEquals("error", updater.stage)
+            assertEquals(0L, updater.read("offset"))
+            assertNull(updater.read("part"))
+            assertEquals(1, requests(socket).size)
+
+            socket.frames.clear()
+            begin(core, updater, socket, 4)
+            val replacement = Socket()
+            connect(core, replacement)
+            updater.onMessage("fork.update.chunk", chunk(0), oldRoute)
+            drain(updater)
+            assertEquals(0L, updater.read("offset"))
+            assertTrue(replacement.frames.isEmpty())
+            updater.onClosed()
+            drain(updater)
+            assertEquals("", updater.stage)
+            assertNull(updater.read("part"))
+        }
+    }
+
+    private class Socket : WebSocket {
+        val frames = CopyOnWriteArrayList<String>()
+        override fun request() = Request.Builder().url("wss://127.0.0.1").build()
+        override fun queueSize() = 0L
+        override fun send(text: String) = frames.add(text)
+        override fun send(bytes: ByteString) = false
+        override fun close(code: Int, reason: String?) = true
+        override fun cancel() {}
+    }
+
+    private fun requests(socket: Socket) = socket.frames.map(::JSONObject)
+        .filter { it.optString("t") == "fork.update.request" }
+
+    private fun chunk(index: Int) = JSONObject().put("id", "a".repeat(32)).put("offset", index * 16)
+        .put("data", Base64.getEncoder().encodeToString(ByteArray(16) { index.toByte() })).put("done", false)
+
+    private fun begin(core: Core, updater: ForkUpdate, socket: Socket, window: Int?) {
+        updater.checkNow()
+        drain(updater)
+        val check = socket.frames.map(::JSONObject).last { it.optString("t") == "fork.update.check" }
+        val build = BuildConfig.FORK_BUILD + 1
+        val available = offer().put("check", check.getString("check")).put("package", core.ctx.packageName)
+            .put("build", build).put("versionCode", 100000 + build).put("chunk", 16).put("size", 96)
+        if (window != null) available.put("window", window)
+        updater.onMessage("fork.update.offer", available, core.link.currentTrustedRoute())
+        drain(updater)
+        assertEquals("offered", updater.stage)
+        updater.download()
+        drain(updater)
+        assertEquals("downloading", updater.stage)
+    }
+
+    private fun connect(core: Core, socket: Socket) {
+        val host = Host("mac-a", "Mac", "mac", "192.0.2.1", 4321, "fp-a", "token", 0)
+        Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(core.link, host)
+        Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(core.link, socket)
+        Link::class.java.getDeclaredField("state").apply { isAccessible = true }.set(core.link, "connected")
+    }
+
+    private fun ForkUpdate.read(name: String) =
+        ForkUpdate::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this)
+
+    private fun drain(updater: ForkUpdate) {
+        (updater.read("io") as ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
+    }
+
+    private fun withClient(block: (Core, ForkUpdate, Socket) -> Unit) {
+        val context = RuntimeEnvironment.getApplication()
+        val core = Core::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context)
+        val updater = core.updates.fork
+        val socket = Socket()
+        try {
+            connect(core, socket)
+            drain(updater)
+            block(core, updater, socket)
+        } finally {
+            updater.onClosed()
+            drain(updater)
+            core.bg.shutdownNow()
+            core.bg.awaitTermination(2, TimeUnit.SECONDS)
+            core.timers.shutdownNow()
+            (Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService).shutdownNow()
+            (updater.read("io") as ExecutorService).shutdownNow()
         }
     }
 }

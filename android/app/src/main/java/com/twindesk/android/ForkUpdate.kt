@@ -2,6 +2,7 @@
 package com.twindesk.android
 
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -15,7 +16,7 @@ import java.util.concurrent.TimeUnit
 // They never enter Downloads or the generic received-files installer.
 class ForkUpdate(private val core: Core, private val install: (File, String) -> String?) {
     data class Offer(val id: String, val version: String, val build: Int, val code: Long,
-        val size: Long, val sha256: String, val chunk: Int)
+        val size: Long, val sha256: String, val chunk: Int, val window: Int = 1)
 
     @Volatile var offer: Offer? = null; private set
     @Volatile var stage = ""; private set
@@ -27,6 +28,8 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
     private var checkId = ""
     private var generation = 0L
     private var offset = 0L
+    private var remainingChunks = 0
+    private var progressNotifiedAt = 0L
     private var output: FileOutputStream? = null
     private var hash: MessageDigest? = null
     private var part: File? = null
@@ -147,6 +150,7 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
                     "fork.update.chunk" -> {
                         val candidate = offer ?: return@execute
                         if (stage != "downloading" || m.optString("id") != candidate.id) return@execute
+                        require(remainingChunks > 0)
                         val at = m.opt("offset") as? Number ?: throw IllegalArgumentException()
                         if (at.toLong() != offset || at.toDouble() != offset.toDouble()) throw IllegalArgumentException()
                         val encoded = m.optString("data")
@@ -157,6 +161,7 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
                         output?.write(bytes) ?: throw IllegalStateException()
                         hash?.update(bytes)
                         offset += bytes.size
+                        --remainingChunks
                         progress = offset.toFloat() / candidate.size
                         if (offset == candidate.size) {
                             output?.close(); output = null
@@ -167,17 +172,24 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
                             ready = file
                             stage = "ready"
                             ++generation
-                        } else request(candidate)
+                        } else if (remainingChunks == 0) request(candidate)
+                        else deadline()
                     }
                 }
             } catch (_: Exception) { fail() }
-            core.changed()
+            if (stage != "downloading" || SystemClock.elapsedRealtime() - progressNotifiedAt >= 250L) {
+                progressNotifiedAt = SystemClock.elapsedRealtime()
+                core.changed()
+            }
         }
         return true
     }
 
     private fun request(candidate: Offer) {
-        if (!core.link.sendFor(owner, msg("fork.update.request", "id" to candidate.id, "offset" to offset))) fail()
+        remainingChunks = minOf(candidate.window.toLong(), (candidate.size - offset + candidate.chunk - 1) / candidate.chunk).toInt()
+        val request = msg("fork.update.request", "id" to candidate.id, "offset" to offset)
+        if (candidate.window > 1) request.put("count", remainingChunks)
+        if (!core.link.sendFor(owner, request)) fail()
         else deadline()
     }
 
@@ -196,6 +208,8 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
         part?.delete(); part = null
         ready?.delete(); ready = null
         offset = 0
+        remainingChunks = 0
+        progressNotifiedAt = 0L
     }
 
     private fun fail() {
@@ -243,12 +257,13 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
             val code = integer("versionCode")
             val size = integer("size")
             val chunk = integer("chunk")
+            val window = if (m.has("window")) integer("window") else 1L
             require(m.opt("available") == true && m.optString("package") == packageName &&
                 id.matches(Regex("[a-f0-9]{32}")) && digest.matches(Regex("[a-f0-9]{64}")) &&
                 version == BuildConfig.VERSION_NAME && build in 1..9999 &&
                 code == 100000 + build && code > currentCode && size in 1..(256L * 1024 * 1024) &&
-                chunk in 1..(512L * 1024))
-            return Offer(id, version, build.toInt(), code, size, digest, chunk.toInt())
+                chunk in 1..(512L * 1024) && window in 1..4)
+            return Offer(id, version, build.toInt(), code, size, digest, chunk.toInt(), window.toInt())
         }
     }
 }

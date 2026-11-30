@@ -4,8 +4,14 @@
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const CHUNK = 512 * 1024;
+const WINDOW = 4;
+// Base64 plus bounded frame metadata; keep control messages flowing beside the APK.
+const FRAME_BYTES = Math.ceil(CHUNK / 3) * 4 + 256;
+const QUEUED_BYTES = WINDOW * FRAME_BYTES;
+const DRAIN_MS = 20000;
 const MAX_APK = 256 * 1024 * 1024;
 const PACKAGE = 'io.github.alexfoxtm.twindesk.android';
 const apkStamp = (stat) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -56,6 +62,16 @@ class ForkUpdate {
     } finally { await file.close(); }
   }
 
+  async writable(ctx, ws, offer) {
+    const until = Date.now() + DRAIN_MS;
+    while (this.current(ctx, ws) && this.sessions.get(ws) === offer && Date.now() < offer.until) {
+      if ((ws.bufferedAmount || 0) <= QUEUED_BYTES - FRAME_BYTES) return true;
+      if (Date.now() >= until) throw Error('busy');
+      await delay(10);
+    }
+    return false;
+  }
+
   async receive(m, ctx, ws) {
     if (!this.current(ctx, ws)) return;
     if (m.t === 'fork.update.check') {
@@ -71,31 +87,45 @@ class ForkUpdate {
       this.sessions.set(ws, offer);
       this.server.send(ctx, { t: 'fork.update.offer', check: m.check, available: true, id: offer.id,
         package: PACKAGE, version: this.version, build: meta.build, versionCode: meta.versionCode,
-        size: meta.size, sha256: meta.digest, chunk: CHUNK });
+        size: meta.size, sha256: meta.digest, chunk: CHUNK, window: WINDOW });
       return;
     }
     const offer = this.sessions.get(ws);
     if (!offer || m.id !== offer.id || Date.now() >= offer.until) return;
     if (m.t === 'fork.update.cancel') { this.sessions.delete(ws); return; }
-    if (m.t !== 'fork.update.request' || offer.busy || !Number.isSafeInteger(m.offset) ||
+    const count = m.count === undefined ? 1 : m.count;
+    if (m.t !== 'fork.update.request' || offer.busy ||
+        !Number.isInteger(count) || count < 1 || count > WINDOW || !Number.isSafeInteger(m.offset) ||
         m.offset !== offer.offset || m.offset < 0 || m.offset >= offer.size) return;
     offer.busy = true;
+    let file;
     try {
-      const file = await fs.promises.open(this.apkPath, 'r');
-      let result;
-      try {
+      file = await fs.promises.open(this.apkPath, 'r');
+      for (let index = 0; index < count && offer.offset < offer.size; index += 1) {
+        if (!await this.writable(ctx, ws, offer)) return;
         if (apkStamp(await file.stat()) !== offer.stamp) throw Error('changed');
-        const bytes = Buffer.alloc(Math.min(CHUNK, offer.size - m.offset));
-        result = await file.read(bytes, 0, bytes.length, m.offset);
+        const offset = offer.offset;
+        const bytes = Buffer.alloc(Math.min(CHUNK, offer.size - offset));
+        const result = await file.read(bytes, 0, bytes.length, offset);
         if (result.bytesRead !== bytes.length || apkStamp(await file.stat()) !== offer.stamp) throw Error('changed');
-      } finally { await file.close(); }
-      if (!this.current(ctx, ws) || this.sessions.get(ws) !== offer) return;
-      const offset = offer.offset;
-      offer.offset += result.bytesRead;
-      this.server.send(ctx, { t: 'fork.update.chunk', id: offer.id, offset, data: result.buffer.toString('base64'),
-        done: offer.offset === offer.size });
-      if (offer.offset === offer.size) this.sessions.delete(ws);
-    } finally { offer.busy = false; }
+        const next = offset + result.bytesRead;
+        if (index === count - 1 || next === offer.size) {
+          await file.close();
+          file = null;
+        }
+        if (!this.current(ctx, ws) || this.sessions.get(ws) !== offer || Date.now() >= offer.until) return;
+        offer.offset = next;
+        if (!this.server.send(ctx, { t: 'fork.update.chunk', id: offer.id, offset, data: result.buffer.toString('base64'),
+          done: next === offer.size })) {
+          if (this.sessions.get(ws) === offer) this.sessions.delete(ws);
+          return;
+        }
+        if (next === offer.size) this.sessions.delete(ws);
+      }
+    } finally {
+      try { if (file) await file.close(); }
+      finally { offer.busy = false; }
+    }
   }
 }
 
