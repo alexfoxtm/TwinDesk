@@ -153,6 +153,17 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     revived = read('TwinDesk.log');
     assert.ok(/distinct after a pending repeat/.test(revived), 'the new file has its first event');
     assert.ok(!/the line above/.test(revived), 'a recreated log does not open with a count of the previous file');
+    // The console is the first writer on the new file: two identical lines, then a different one.
+    // The first line is recorded once; the copy is a count, not a second write.
+    try { fs.unlinkSync(logPath); } catch (_) { /* reopen on the next console line */ }
+    console.log('repeat after reopen');
+    console.log('repeat after reopen');
+    console.log('different after reopen');
+    await wait(30);
+    revived = read('TwinDesk.log');
+    assert.strictEqual((revived.match(/repeat after reopen/g) || []).length, 1, revived);
+    assert.ok(/the line above 1 more time/.test(revived), revived);
+    assert.ok(/different after reopen/.test(revived));
     if (removed) {
       assert.ok(!/hello world/.test(revived), 'the deleted inode is not followed');
       assert.notStrictEqual(fs.statSync(logPath).ino, oldIno);

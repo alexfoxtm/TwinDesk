@@ -224,9 +224,12 @@ function start(app, opts = {}) {
       try { text = `${level === 'log' || level === 'info' ? '' : level.toUpperCase() + ' '}${util.format(...args)}`; } catch (_) { return; }
       // The same line over and over (a loop): written once, then counted; the count at 10, 100, 1000…
       // A new file (the log was removed or replaced) is not a repeat of the previous destination.
-      // Drop a pending count before comparing or flushing, or the new file starts with
-      // "the line above" and no line above it.
-      if (streamStale()) resetRepeat();
+      // Reopen before classifying. The first write used to clear `last` while it replaced the
+      // file, so the new file's first line was stored twice and never counted.
+      if (streamStale()) {
+        resetRepeat();
+        ensureStream();
+      }
       if (text === last) {
         if (!repeats) firstAt = stamp();
         repeats++;
