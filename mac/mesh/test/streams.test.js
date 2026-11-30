@@ -717,19 +717,21 @@ test('late and duplicate removals of a reused ID leave the unseen retirement fen
   for (const firstVisible of [true, false]) {
     const A = await node('A');
     try {
-      const { set, settings, displays, helper, nativeDisplays, screen, setCaptureSources } =
+      const { set, settings, displays, helper, nativeDisplays, screen, makeDisplay, setCaptureSources } =
         receiveFixture(A, { realDisplays: true });
       const target = displays.target();
-      const late = { ...screen.getPrimaryDisplay(), id: 101 };
+      const old = makeDisplay(101, 1280, 720, -1280, 0);
+      const late = makeDisplay(101, 1920, 1080, -1920, 0);
       const exact = { display_id: '1', id: 'screen:1:0' };
       const unnamed = { display_id: '', id: 'screen:unnamed:0' };
       const createInstances = [];
       const request = helper.request.bind(helper);
       helper.request = async (cmd, args) => {
         if (cmd === 'createDisplay') {
-          if (firstVisible && !createInstances.length) nativeDisplays.set(1, late);
+          if (firstVisible && !createInstances.length) nativeDisplays.set(1, old);
           createInstances.push(args.instance);
-          return { displayId: late.id, instance: args.instance };
+          return { displayId: late.id, instance: args.instance, bounds: { width: args.width, height: args.height },
+            pixelWidth: args.width, pixelHeight: args.height };
         }
         if (cmd === 'destroyDisplay') {
           nativeDisplays.delete(1); // Electron's removal callback can lag this inventory change.
@@ -739,19 +741,19 @@ test('late and duplicate removals of a reused ID leave the unseen retirement fen
       };
       displays._waitForDisplay = async () => {};
       settings.sharing.on = true;
-      const config = { slot: 1, width: 1280, height: 720 };
-      for (let i = 0; i < 2; i++) {
-        settings.virtuals = [config];
+      for (const panel of [old, late]) {
+        settings.virtuals = [{ slot: 1, ...panel.size }];
         await displays.applyVirtual();
         settings.virtuals = [];
         await displays.applyVirtual();
       }
       assert.notStrictEqual(createInstances[0], createInstances[1]);
-      assert.deepStrictEqual([...displays.retiringExtras].map((x) => x.instance), [createInstances[1]]);
-      for (let i = 0; i < 2; i++) screen.emit('display-removed', {}, late);
-      screen.emit('display-added', {}, late); // A stale add without inventory presence is also inconclusive.
+      const retiring = firstVisible ? [createInstances[1]] : createInstances;
+      assert.deepStrictEqual([...displays.retiringExtras].map((x) => x.instance), retiring);
+      for (let i = 0; i < 2; i++) screen.emit('display-removed', {}, old);
+      screen.emit('display-added', {}, old); // A stale add without inventory presence is also inconclusive.
       helper.emit('event', 'displayTerminated', { slot: 1, instance: createInstances[0], displayId: late.id });
-      assert.deepStrictEqual([...displays.retiringExtras].map((x) => x.instance), [createInstances[1]]);
+      assert.deepStrictEqual([...displays.retiringExtras].map((x) => x.instance), retiring);
       assert.strictEqual(displays.unnamedSourceFence(target), null);
       setCaptureSources(() => [unnamed, exact]);
       assert.strictEqual(await set.first._source(target), exact);
@@ -773,6 +775,70 @@ test('late and duplicate removals of a reused ID leave the unseen retirement fen
   }
 });
 
+test('a reused ID still showing the older allocation cannot publish or discharge its replacement', async () => {
+  for (const sameMode of [false, true]) {
+    const A = await node('A');
+    try {
+      const { set, settings, displays, helper, nativeDisplays, screen, makeDisplay, setCaptureSources } =
+        receiveFixture(A, { realDisplays: true });
+      const target = displays.target();
+      const exact = { display_id: String(target.id), id: 'screen:1:0' };
+      const unnamed = { display_id: '', id: 'screen:unnamed:0' };
+      const old = makeDisplay(101, 1280, 720, -1280, 0);
+      const next = sameMode ? { ...old } : makeDisplay(101, 1920, 1080, -1920, 0);
+      const request = helper.request.bind(helper);
+      let confirmReplacement;
+      helper.request = async (cmd, args) => {
+        if (cmd === 'destroyDisplay') return { displayId: old.id };
+        if (cmd !== 'createDisplay') return request(cmd, args);
+        const reply = { displayId: old.id, instance: args.instance, bounds: { width: args.width, height: args.height },
+          pixelWidth: args.width, pixelHeight: args.height };
+        if (args.name === 'replacement') return new Promise((resolve) => { confirmReplacement = () => resolve(reply); });
+        return reply;
+      };
+      settings.sharing.on = true;
+      settings.virtuals = [{ slot: 1, ...old.size }];
+      const initial = displays.applyVirtual();
+      await waitFor(() => displays.extras.get(1)?.cancelWait, 'the old allocation is awaiting enumeration');
+      settings.virtuals = [];
+      await displays.applyVirtual();
+      await initial;
+
+      settings.virtuals = [{ slot: 1, ...next.size, name: 'replacement' }];
+      const replacement = displays.applyVirtual();
+      await waitFor(() => confirmReplacement, 'the replacement create is pending');
+      nativeDisplays.set(1, old);
+      screen.emit('display-added', {}, old);
+      confirmReplacement();
+      await replacement;
+      assert.strictEqual(displays.extraDisplay(1), null, 'the existing inventory entry cannot publish the new slot');
+
+      settings.virtuals = [];
+      await displays.applyVirtual();
+      nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, old);
+      assert.strictEqual(displays.unnamedSourceFence(target), null, 'the older removal leaves the replacement fenced');
+      setCaptureSources(() => [exact]);
+      assert.strictEqual(await set.first._source(target), exact);
+      setCaptureSources(() => [unnamed]);
+      await assert.rejects(set.first._source(target), { code: 'UNVERIFIED_DISPLAY' });
+
+      nativeDisplays.set(1, next);
+      screen.emit('display-added', {}, next);
+      assert.strictEqual(displays.byId(next.id), null, 'a late replacement cannot enter the ordinary picker');
+      nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, next);
+      if (sameMode) {
+        assert.strictEqual(displays.unnamedSourceFence(target), null, 'identical modes cannot resolve the conflicting lifetimes');
+      } else {
+        assert.strictEqual(await set.first._source(target), unnamed);
+      }
+    } finally {
+      close(A);
+    }
+  }
+});
+
 test('a helper exit before the create reply permits only an exactly verified replacement', async () => {
   const A = await node('A');
   try {
@@ -780,25 +846,37 @@ test('a helper exit before the create reply permits only an exactly verified rep
       receiveFixture(A, { realDisplays: true });
     const target = displays.target();
     const oldProcess = helper.proc;
+    const extend = makeDisplay(9, 1920, 1080, 1512, 0);
     const replacement = makeDisplay(101, 1280, 720, -1280, 0);
     const unknown = makeDisplay(102, 1280, 720, 1512, 0);
     const request = helper.request.bind(helper);
     const creates = [];
+    let extendCreates = 0;
     let rejectCreate;
     helper.request = (cmd, args) => {
       if (cmd !== 'createDisplay') return request(cmd, args);
+      if (!args.slot) {
+        extendCreates++;
+        nativeDisplays.set(0, extend);
+        screen.emit('display-added', {}, extend);
+        return Promise.resolve({ displayId: extend.id });
+      }
       creates.push(args);
       if (helper.proc === oldProcess) return new Promise((_, reject) => { rejectCreate = reject; });
       return Promise.resolve({ displayId: replacement.id, instance: args.instance });
     };
     settings.sharing.on = true;
+    settings.virtual = { enabled: true, width: 1920, height: 1080 };
     settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
     const interrupted = displays.applyVirtual();
     await waitFor(() => rejectCreate, 'the old helper has a pending create');
+    assert.strictEqual(displays.virtualTarget()?.id, extend.id);
     helper.proc = null;
     rejectCreate(new Error('helper exited')); // MeshHelper rejects pending requests before emitting exit.
     helper.emit('exit', 1);
     await interrupted;
+    nativeDisplays.delete(0);
+    screen.emit('display-removed', {}, extend);
 
     nativeDisplays.set(2, unknown);
     screen.emit('display-added', {}, unknown);
@@ -817,20 +895,25 @@ test('a helper exit before the create reply permits only an exactly verified rep
     screen.emit('display-removed', {}, replacement); // The current inventory still contains the replacement.
     const extra = displays.extraDisplay(1);
     assert.strictEqual(extra?.extraInstance, creates[1].instance);
-    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id, replacement.id]);
+    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id, extend.id, replacement.id]);
+    assert.strictEqual(displays.virtualTarget()?.id, extend.id);
+    assert.strictEqual(displays.target()?.id, extend.id);
+    assert.strictEqual(extendCreates, 2, 'the second apply reuses the current helper’s Extend display');
     assert.strictEqual(displays.unnamedSourceFence(target), null);
 
     const exact = { display_id: String(target.id), id: 'screen:1:0' };
+    const exactExtend = { display_id: String(extend.id), id: 'screen:9:0' };
     const exactReplacement = { display_id: String(replacement.id), id: 'screen:101:0' };
-    setCaptureSources(() => [exact, exactReplacement]);
+    setCaptureSources(() => [exact, exactExtend, exactReplacement]);
     assert.strictEqual(await set.first._source(target), exact);
+    assert.strictEqual(await set.first._source(displays.virtualTarget()), exactExtend);
     assert.strictEqual(await set.first._source(extra), exactReplacement);
 
     settings.virtuals = [];
     await displays.applyVirtual();
     nativeDisplays.delete(2);
     screen.emit('display-removed', {}, unknown);
-    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id]);
+    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id, extend.id]);
     assert.strictEqual(displays.unnamedSourceFence(target), null, 'the old unknown allocation is still unresolved');
   } finally {
     close(A);
