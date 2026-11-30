@@ -304,20 +304,48 @@ function create({
     }
   }
 
-  // TwinDesk's profiles for the device in Xcode's folder: [{name, file, id, devices, certs, expires}].
-  async function scan(udid, work, signal) {
+  // The installer can name every directory it accepts. The Xcode folder stays first.
+  // The list is copied at the start of renew, before the lock wait.
+  const watched = { dirs: [profileDir] };
+  function useProfileDirs(dirs) {
+    const next = [];
+    const seen = new Set();
+    const add = (dir) => {
+      if (typeof dir !== 'string' || !dir) return;
+      const resolved = path.resolve(dir);
+      if (seen.has(resolved)) return;
+      seen.add(resolved);
+      next.push(dir);
+    };
+    add(profileDir);
+    for (const dir of Array.isArray(dirs) ? dirs : []) add(dir);
+    watched.dirs = next;
+  }
+
+  // TwinDesk's profiles for the device in one folder: [{name, file, id, devices, certs, expires}].
+  async function scanDir(dir, udid, work, signal) {
     let names;
-    try { names = await fs.readdir(profileDir); } catch (error) {
+    try { names = await fs.readdir(dir); } catch (error) {
       if (error.code === 'ENOENT') return [];
       throw error;
     }
     const found = [];
     for (const name of names.filter((n) => n.endsWith('.mobileprovision')).sort()) {
       signal.throwIfAborted();
-      const file = path.join(profileDir, name);
+      const file = path.join(dir, name);
       const facts = await inspect(file, work, signal);
       if (facts && facts.devices.includes(udid)) found.push({ name, file, ...facts });
     }
+    return found;
+  }
+
+  async function scan(udid, work, signal) {
+    return scanDir(profileDir, udid, work, signal);
+  }
+
+  async function scanEligible(dirs, udid, work, signal) {
+    const found = [];
+    for (const dir of dirs) found.push(...await scanDir(dir, udid, work, signal));
     return found;
   }
 
@@ -578,6 +606,8 @@ function create({
   }
 
   async function renew(signal = new AbortController().signal, { udid, renewWithin, baselineExpiry, minExpiry } = {}) {
+    const eligibleDirs = watched.dirs.slice();
+    const xcodeDir = path.resolve(profileDir);
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
     udid = udid.toUpperCase();
@@ -649,15 +679,23 @@ function create({
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
-      const current = await scan(udid, work, signal);
-      const have = earliestUsable(current, udid, now());
+      // Both supported directories, under the lock, before anything is moved. A set split
+      // across them is one floor: a later replacement may not be shorter.
+      const combined = await scanEligible(eligibleDirs, udid, work, signal);
+      const have = earliestUsable(combined, udid, now());
       const windowSec = Number(renewWithin);
+      const askedBaseline = Number(baselineExpiry);
+      const askedFloor = Number(minExpiry);
+      const baseline = Math.max(have, Number.isFinite(askedBaseline) && askedBaseline > 0 ? askedBaseline : 0);
+      const floor = Number.isFinite(askedFloor) && askedFloor > 0 ? askedFloor : 0;
+      const meetsFloor = (expiry) => expiry > 0 && expiry >= baseline && (floor === 0 || expiry >= floor);
       // The other owner may have finished while this one waited. Do not move a set that is already
       // valid beyond the same threshold the install used.
       if (windowSec > 0 && have && have * 1000 - now() > windowSec * 1000) {
         log('profiles are still valid beyond the renewal window');
         return { state: 'current', message: '' };
       }
+      const current = combined.filter((profile) => path.resolve(path.dirname(profile.file)) === xcodeDir);
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
       restoreNeeded = true;
       for (const p of current) await fs.rename(p.file, path.join(backup, p.name)); // same volume: atomic
@@ -670,8 +708,8 @@ function create({
         if (!await clearToBuild(signal, buildStart)) return null;
         // The last wait is the one just above. A competitor may have supplied a valid set
         // during it, after the cache was checked and moved aside.
-        const suppliedHave = earliestUsable(await scan(udid, work, signal), udid, now());
-        if (stillValid(suppliedHave)) return { supplied: true };
+        const suppliedHave = earliestUsable(await scanEligible(eligibleDirs, udid, work, signal), udid, now());
+        if (stillValid(suppliedHave) && meetsFloor(suppliedHave)) return { supplied: true, expiry: suppliedHave };
         let stdout = '';
         let stderr = '';
         let message = '';
@@ -723,6 +761,10 @@ function create({
         }
       }
       if (captured.supplied) {
+        // The competitor's files are already the directory contents. Drop the backup before
+        // returning, or the failure rollback puts the shorter set back on top of them.
+        restoreNeeded = false;
+        if (backup) await fs.rm(backup, { recursive: true, force: true });
         log('profiles are still valid beyond the renewal window');
         return { state: 'current', message: '' };
       }
@@ -731,18 +773,10 @@ function create({
       const outcome = classify(output, code);
       if (outcome.state !== 'current') return outcome;
       // Keep the previous set unless the replacement is complete: device, pinned certificate,
-      // iOS, entitlements, unexpired, and not earlier than the set that was moved aside.
-      // The installer also passes the complete set across both profile directories and the
-      // receipt floor. A shorter replacement must not dispose of the backup.
-      const fresh = await scan(udid, work, signal);
+      // iOS, entitlements, unexpired, and not earlier than the combined floor.
+      const fresh = await scanEligible(eligibleDirs, udid, work, signal);
       const replacement = earliestUsable(fresh, udid, now());
-      const previous = earliestUsable(current, udid, now());
-      const askedBaseline = Number(baselineExpiry);
-      const askedFloor = Number(minExpiry);
-      const baseline = Math.max(previous, Number.isFinite(askedBaseline) && askedBaseline > 0 ? askedBaseline : 0);
-      const floor = Number.isFinite(askedFloor) && askedFloor > 0 ? askedFloor : 0;
-      const good = replacement > 0 && replacement >= baseline && (floor === 0 || replacement >= floor);
-      if (!good) {
+      if (!meetsFloor(replacement)) {
         log('the new profiles don’t meet the device, identity, platform, or expiry checks');
         return { state: 'failed', message: FAILED };
       }
@@ -761,7 +795,7 @@ function create({
     }
   }
 
-  return { account, renew, scan, recover };
+  return { account, renew, scan, recover, useProfileDirs };
 }
 
 module.exports = { create, args, classify, transientToolchain, developmentIdentities, SIGN_IN, NO_CERT, NEW_CERT, FAILED, MANAGED, PROJECT, PROFILES, TEAM, IDENTITY, IDS };

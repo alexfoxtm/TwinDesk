@@ -329,6 +329,7 @@ function create({
           const renewOpts = { udid: target.udid, renewWithin: windowSec };
           if (before > 0) renewOpts.baselineExpiry = before;
           if (Number(minExpiry) > 0) renewOpts.minExpiry = Number(minExpiry);
+          if (typeof renewer.useProfileDirs === 'function') renewer.useProfileDirs(profileDirs);
           outcome = await renewer.renew(signal, renewOpts);
         } catch {
           signal.throwIfAborted();
@@ -348,11 +349,13 @@ function create({
         const scannedUsable = !!scanned && scannedMin * 1000 > Date.now();
         const aboveFloor = !(minExpiry > 0) || scannedMin >= minExpiry;
         const identityGuard = Array.isArray(renewal.identities) && renewal.identities.length > 0;
-        // A successful renewal may replace the validated set. An ordinary failure may use a
-        // complete set that was restored while this install waited, when there was no snapshot
-        // to keep and that set meets the receipt floor. A new identity is not an ordinary failure.
+        // A successful renewal may replace the validated set. account, managed, unavailable and
+        // failed may use a complete set restored while this install waited, when there was no
+        // snapshot to keep and that set meets the receipt floor. The renewal state stays as
+        // reported. A new identity or a cancelled install is not one of these outcomes.
         const adopt = scannedUsable && noDowngrade && meetsReceipt && renewal.state === 'current';
-        const adoptRestored = !cachedProfiles && scannedUsable && aboveFloor && !identityGuard && renewal.state === 'failed';
+        const restoredState = renewal.state === 'failed' || renewal.state === 'account' || renewal.state === 'managed' || renewal.state === 'unavailable';
+        const adoptRestored = !cachedProfiles && scannedUsable && aboveFloor && !identityGuard && restoredState;
         if (adopt || adoptRestored) {
           selectedProfiles = scanned;
           missing = null;
