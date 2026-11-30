@@ -42,6 +42,16 @@ function dir() {
 const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');
 const stamp = () => new Date().toISOString();
 
+function ensureFolder() {
+  if (!folder) return false;
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function openStream() {
   try {
     size = fs.statSync(file(0)).size;
@@ -49,6 +59,34 @@ function openStream() {
     size = 0;
   }
   fd = fs.openSync(file(0), 'a');
+}
+
+// Mole and other cleaners delete ~/Library/Logs/<app> while this process still holds TwinDesk.log.
+// The old descriptor keeps a deleted inode (nlink 0); writing there never recreates the path.
+// A replacement at the same path has a different inode, so the stale descriptor is closed first.
+function streamStale() {
+  if (fd === null) return true;
+  let openStat;
+  try { openStat = fs.fstatSync(fd); } catch (_) { return true; }
+  if (!openStat || openStat.nlink === 0) return true;
+  try {
+    const pathStat = fs.statSync(file(0));
+    if (openStat.ino && pathStat.ino && (openStat.dev !== pathStat.dev || String(openStat.ino) !== String(pathStat.ino))) return true;
+  } catch (_) {
+    return true;
+  }
+  return false;
+}
+
+function ensureStream() {
+  if (!folder || !streamStale()) return;
+  closeFd();
+  try {
+    if (!ensureFolder()) { fd = null; return; }
+    openStream();
+  } catch (_) {
+    fd = null;
+  }
 }
 
 function closeFd() {
@@ -60,6 +98,7 @@ function closeFd() {
 // TwinDesk.log -> .1.log -> .2.log; the oldest goes.
 function rotate() {
   closeFd(); // closed before the rename: Windows doesn't rename an open file
+  ensureFolder();
   for (let i = KEEP - 1; i > 0; i--) {
     try { fs.renameSync(file(i - 1), file(i)); } catch (_) { /* not there yet */ }
   }
@@ -71,6 +110,7 @@ function rotate() {
 }
 
 function write(line) {
+  ensureStream();
   if (fd === null) return;
   const bytes = Buffer.byteLength(line);
   if (size + bytes > maxBytes) rotate();
@@ -106,6 +146,7 @@ function watchPipe(stream) {
 // crash.log (what people send with a bug report) is kept to crashMax × 2 (crash.log, crash.1.log),
 // TwinDesk.log keeps the same line under its own cap.
 function crashLine(line) {
+  ensureFolder();
   const f = path.join(folder, 'crash.log');
   try {
     if (fs.statSync(f).size + Buffer.byteLength(line) > crashMax) fs.renameSync(f, path.join(folder, 'crash.1.log'));
@@ -220,6 +261,7 @@ function pct(sorted, p) {
 // a log full of measurements hid what happened). Before start() (no folder): the console.
 function statsLine(line) {
   if (!folder) return void console.log(line);
+  ensureFolder();
   const f = path.join(folder, 'link-stats.log');
   try {
     let n = 0;

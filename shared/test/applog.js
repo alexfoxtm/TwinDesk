@@ -115,6 +115,60 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     assert.ok(fs.statSync(path.join(dir, 'crash.1.log')).size <= 3000, 'crash.1.log capped');
     assert.ok(/crash number 59/.test(read('crash.log')), 'the newest is kept');
     assert.ok(!fs.existsSync(path.join(dir, 'crash.2.log')), 'two files at most');
+
+    // The log folder or TwinDesk.log can be deleted while this process still has it open.
+    // The next line has to create a new file; the unlinked inode is not written again.
+    const logPath = path.join(dir, 'TwinDesk.log');
+    const oldIno = fs.statSync(logPath).ino;
+    let removed = false;
+    try {
+      fs.unlinkSync(logPath);
+      removed = !fs.existsSync(logPath);
+    } catch (_) { /* Windows will not unlink an open file */ }
+    if (!removed) {
+      const orig = fs.fstatSync;
+      fs.fstatSync = function (fd, ...args) {
+        const st = orig.call(this, fd, ...args);
+        fs.fstatSync = orig;
+        return Object.assign({}, st, { nlink: 0 });
+      };
+    }
+    console.log('reopened after the log file was removed');
+    await wait(30);
+    let revived = read('TwinDesk.log');
+    assert.ok(/reopened after the log file was removed/.test(revived), 'the new file has the line');
+    if (removed) {
+      assert.ok(!/hello world/.test(revived), 'the deleted inode is not followed');
+      assert.notStrictEqual(fs.statSync(logPath).ino, oldIno);
+    }
+
+    let folderGone = false;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      folderGone = !fs.existsSync(dir);
+    } catch (_) { /* the open file can pin the directory on Windows */ }
+    if (!folderGone) {
+      const orig = fs.statSync;
+      fs.statSync = function (p, ...args) {
+        if (String(p) === logPath) {
+          fs.statSync = orig;
+          const error = new Error('ENOENT');
+          error.code = 'ENOENT';
+          throw error;
+        }
+        return orig.call(this, p, ...args);
+      };
+    }
+    console.log('reopened after the log folder was removed');
+    await wait(30);
+    assert.ok(fs.existsSync(dir), 'the log directory is created again');
+    revived = read('TwinDesk.log');
+    assert.ok(/reopened after the log folder was removed/.test(revived), revived.slice(-200));
+    if (folderGone) {
+      assert.ok(!/hello world/.test(revived), 'a deleted folder starts a new file');
+      process.emit('uncaughtException', new Error('after the folder went'));
+      assert.ok(/after the folder went/.test(read('crash.log')), 'crash.log is created in the new folder');
+    }
   } finally {
     process.stdout.write = realOut;
     process.stderr.write = realErr;
