@@ -578,9 +578,10 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     const unnamed = { display_id: '', id: 'screen:unnamed:0' };
     const exact = { display_id: '1', id: 'screen:1:0' };
     const request = helper.request.bind(helper);
+    const late = { ...screen.getPrimaryDisplay(), id: 101 };
     let finishCreate;
     helper.request = (cmd, args) => cmd === 'createDisplay'
-      ? new Promise((resolve) => { finishCreate = () => resolve(request(cmd, args)); })
+      ? new Promise((resolve) => { finishCreate = () => resolve({ displayId: late.id, instance: args.instance }); })
       : request(cmd, args);
     setCaptureSources(() => [unnamed]);
     assert.strictEqual(await st._source(target), unnamed, 'legacy single-display fallback');
@@ -592,7 +593,14 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     assert.strictEqual(await st._source(target), exact, 'exact display IDs work during a slot transition');
     finishCreate();
     await apply;
-    assert.strictEqual(displays.extraDisplay(1).id, 101);
+    assert.strictEqual(displays.extraDisplay(1), null, 'Electron missed the enumeration deadline');
+    setCaptureSources(() => [unnamed]);
+    await assert.rejects(st._source(target), { code: 'UNVERIFIED_DISPLAY' });
+    setCaptureSources(() => [unnamed, exact]);
+    assert.strictEqual(await st._source(target), exact, 'exact IDs still work after the deadline');
+    nativeDisplays.set(1, late);
+    screen.emit('display-added', {}, late);
+    assert.strictEqual(displays.extraDisplay(1).id, late.id);
 
     let finishDestroy;
     helper.request = (cmd, args) => cmd === 'destroyDisplay'

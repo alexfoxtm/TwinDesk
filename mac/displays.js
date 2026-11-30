@@ -407,11 +407,11 @@ class Displays extends EventEmitter {
     });
   }
 
-  // A blank capture-source ID is usable only if there is one unfiltered screen and no added
-  // display is arriving or leaving. The fence changes even if the topology then returns to one.
+  // A blank capture-source ID needs a single ordinary screen in both inventories.
+  // The native slot can outlast the wait for Electron to report it.
   unnamedSourceFence(target) {
-    if (target.extra || this.destroyingExtra || this.retiringExtras.size ||
-        [...this.extras.values()].some((x) => !x.ready)) return null;
+    if (target.extra || this.extras.size || this.destroyingExtra || this.retiringExtras.size ||
+        (this.virtualId !== null && this.virtualId !== target.id)) return null;
     const all = screen.getAllDisplays();
     return all.length === 1 && all[0].id === target.id && this._usable(all[0]) ? this.extraInstance : null;
   }
