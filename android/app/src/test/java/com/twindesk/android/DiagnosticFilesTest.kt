@@ -71,7 +71,8 @@ class DiagnosticFilesTest {
                 else -> error(method.name)
             }
         } as WebSocket
-        val host = Host("fixture-computer", "Fixture", "mac", "192.168.49.2", 47800, "fixture-pin", "fixture-token", 0)
+        val host = Host("fixture-computer", "Fixture", "mac", "192.168.49.2", 47800, "fixture-pin", "fixture-token", 0,
+            diagnosticOs = "mac")
         val lanSocket = socket(host.address)
         val usbSocket = socket("127.0.0.1")
         fun activate(w: WebSocket, usb: Boolean) {
@@ -95,6 +96,7 @@ class DiagnosticFilesTest {
             activate(lanSocket, false)
             assertTrue(core.debugLog.enabled)
             assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
+            field("diagnosticPair").set(link, host)
             val network = ShadowNetwork.newInstance(33)
             val manager = shadowOf(ctx.getSystemService(ConnectivityManager::class.java))
             val caps = ShadowNetworkCapabilities.newInstance()
@@ -144,6 +146,67 @@ class DiagnosticFilesTest {
         } finally {
             core.bg.shutdownNow()
             core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun welcomeKeepsRetiredPairsOutAndRequiresAnExplicitRoleForLogs() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val store = Store(ctx)
+        val link = Link(store, object : Link.Events {
+            override fun onChange() {}
+            override fun onWelcome(host: Host) {}
+            override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: WebSocket) {}
+            override fun onClosed(host: Host, code: String?) {}
+        })
+        fun field(name: String) = Link::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val welcome = Link::class.java.getDeclaredMethod("onWelcome", JSONObject::class.java).apply { isAccessible = true }
+        var cancelled = false
+        val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { _, method, _ ->
+            when (method.name) {
+                "hashCode" -> 1
+                "cancel" -> { cancelled = true; null }
+                else -> error(method.name)
+            }
+        } as WebSocket
+        val legacy = Host("fixture-computer", "Fixture", "mac", "192.168.49.2", 47800, "fixture-pin", "fixture-token", 0)
+        val host = legacy.copy(diagnosticOs = "mac")
+        fun start(h: Host, m: JSONObject) {
+            cancelled = false
+            field("state").set(link, "connecting")
+            field("mode").set(link, "session")
+            field("helloSent").set(link, true)
+            field("host").set(link, h)
+            field("ws").set(link, socket)
+            welcome.invoke(link, m)
+        }
+        fun packet(id: String = host.id, role: String = "mac") = msg(Proto.T.WELCOME, "macId" to id, "os" to role)
+        try {
+            store.putHost(legacy)
+            start(legacy, packet())
+            assertTrue(link.connected)
+            assertNull(field("diagnosticPair").get(link))
+            store.putHost(host)
+            start(host, packet(role = "win"))
+            assertTrue(link.connected)
+            assertNull(field("diagnosticPair").get(link))
+            start(host, packet(id = "another-computer"))
+            assertTrue(cancelled)
+            assertFalse(link.connected)
+            start(host, packet())
+            assertTrue(link.connected)
+            assertEquals(host, field("diagnosticPair").get(link))
+
+            val replacement = host.copy(token = "replacement-token")
+            store.putHost(replacement)
+            start(host, packet())
+            assertTrue(cancelled)
+            assertEquals(replacement.token, store.hosts().single().token)
+            store.forgetHost(host.id)
+            start(host, packet())
+            assertTrue(cancelled)
+            assertTrue(store.hosts().isEmpty())
+        } finally {
+            (field("exec").get(link) as java.util.concurrent.ExecutorService).shutdownNow()
         }
     }
 

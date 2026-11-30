@@ -685,7 +685,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     // skipNet: the network just failed to reach it (a stale address after the Wi-Fi went): Bluetooth first.
     private fun connect(h: Host, skipNet: Boolean, admit: (() -> Boolean)? = null): Boolean {
-        if (cableOnly || admit?.invoke() == false) return false
+        if (cableOnly || admit?.invoke() == false || store.savedPair(h) == null) return false
         resumeUntil = 0
         link.pairedNetemHost(h)?.let {
             triedNet = true
@@ -698,9 +698,12 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val seen = if (skipNet) null else discovery.found[h.id]?.takeIf { admit == null || it.fp == h.fp }
         val target = if (seen != null && admit != null) h.copy(address = seen.address, port = seen.port) else h
         if (admit == null && seen != null && (seen.address != h.address || seen.port != h.port)) {
-            h.address = seen.address
-            h.port = seen.port
-            store.putHost(h)
+            synchronized(store) {
+                val saved = store.savedPair(h) ?: return false
+                h.address = seen.address
+                h.port = seen.port
+                store.putHost(saved.copy(address = seen.address, port = seen.port))
+            }
         }
         // Not on this network but near: through Bluetooth (a PC's link to us first: blePipe).
         val viaBle = seen == null && bleOn && (serve.get(h.id) != null || ble.get(h.id) != null)
@@ -953,9 +956,14 @@ class Core private constructor(val ctx: Context) : Link.Events {
         // Paired through the cable: its network address once discovery has seen it.
         val seen = discovery.found[host.id]
         if (!link.embedded && host.address == "127.0.0.1" && seen != null) {
-            host.address = seen.address
-            host.port = seen.port
-            store.putHost(host)
+            synchronized(store) {
+                val saved = store.savedPair(host)
+                if (saved != null) {
+                    host.address = seen.address
+                    host.port = seen.port
+                    store.putHost(saved.copy(address = seen.address, port = seen.port))
+                }
+            }
         }
         for (f in features) runCatching { f.onWelcome(host) }.onFailure { Log.e("TwinDesk", "welcome", it) }
         updates.fork.onWelcome(host)

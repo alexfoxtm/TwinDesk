@@ -107,8 +107,7 @@ class DebugLog(private val core: Core) {
 
     private fun current(route: Link.TrustedRoute?): Boolean {
         val host = core.link.host ?: return false
-        return host.os in COMPUTER_OS && host.token.isNotEmpty() && core.link.acceptsDiagnostic(route) &&
-            core.store.hosts().any { it.id == host.id && it.fp == host.fp && it.token == host.token && it.os == host.os }
+        return host.token.isNotEmpty() && core.link.acceptsDiagnostic(route) && core.store.savedPair(host) != null
     }
 
     private fun answer(op: String, m: JSONObject): JSONObject = when (op) {
@@ -128,7 +127,6 @@ class DebugLog(private val core: Core) {
 
     private companion object {
         val REQUEST_ID = Regex("[A-Za-z0-9_-]{1,64}")
-        val COMPUTER_OS = setOf("mac", "linux", "win")
         const val REQUESTS_PER_SECOND = 8
         const val EVENT_INTERVAL_MS = 250L
     }
