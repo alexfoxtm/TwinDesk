@@ -30,6 +30,10 @@ let folder = '';
 let fd = null; // TwinDesk.log, written in order with crash()'s lines (a stream's end() is too late to rename on Windows)
 let size = 0;
 let started = false;
+let last = ''; // the previous console line; a count belongs to the file that holds it
+let repeats = 0; // the same line again since it was written
+let told = 0; // … of which the log already has a count
+let firstAt = '';
 let terminal = console.error.bind(console); // the console before start(): the terminal only
 let consoleDead = false; // its pipe is gone (no terminal when launched from the menu): nothing more goes out to it
 const crashes = new Map(); // kind + the first line of the stack -> how often it came back, and when it started
@@ -78,9 +82,18 @@ function streamStale() {
   return false;
 }
 
+// A pending "line above" belongs to the file that was just replaced. Every writer that reopens
+// TwinDesk.log, including a crash record that lands before the next console line, drops it.
+function resetRepeat() {
+  last = '';
+  repeats = told = 0;
+  firstAt = '';
+}
+
 function ensureStream() {
   if (!folder || !streamStale()) return;
   closeFd();
+  resetRepeat();
   try {
     if (!ensureFolder()) { fd = null; return; }
     openStream();
@@ -200,10 +213,6 @@ function start(app, opts = {}) {
   // own log (the journal, ~/.xsession-errors, which nothing caps), a second copy of TwinDesk.log.
   // #239: 52 GB of it during a reconnect loop. Only TwinDesk.log then.
   if (opts.quietConsole !== undefined ? opts.quietConsole : (app.isPackaged && process.platform === 'linux' && !(process.stdout && process.stdout.isTTY))) consoleDead = true;
-  let last = '';
-  let repeats = 0; // the same line again since it was written
-  let told = 0; // … of which the log already has a count
-  let firstAt = '';
   const flush = () => {
     if (repeats > told) write(`${stamp()} (the line above ${repeats} more time${repeats === 1 ? '' : 's'} since ${firstAt})\n`);
     repeats = told = 0;
@@ -217,10 +226,7 @@ function start(app, opts = {}) {
       // A new file (the log was removed or replaced) is not a repeat of the previous destination.
       // Drop a pending count before comparing or flushing, or the new file starts with
       // "the line above" and no line above it.
-      if (streamStale()) {
-        repeats = told = 0;
-        last = '';
-      }
+      if (streamStale()) resetRepeat();
       if (text === last) {
         if (!repeats) firstAt = stamp();
         repeats++;
