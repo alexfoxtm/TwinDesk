@@ -84,6 +84,34 @@ test('repeat and no echo', async () => {
   assert.deepEqual(texts(), ['A', 'A'], 'the same text copied again after an incoming clip is sent again');
 });
 
+test('Mesh retains a private watcher classification for the sampled text or picture', async () => {
+  for (const kind of ['text', 'picture']) {
+    const { clip, clipboard, helper, bus, settings, texts } = setup();
+    settings.clipboard.images = true;
+    clip.images.policy({ images: true }, 'peer');
+    clipboard.readImage = async () => picture();
+    const frames = [];
+    bus.send = (_id, msg) => { frames.push(msg); return true; };
+    let info = localInfo;
+    helper.request = async () => info;
+    const watchPrivate = () => clip.onLocalCopy({ ...info, initial: true, concealed: true });
+    if (kind === 'picture') watchPrivate();
+    clipboard.readText = async () => {
+      if (kind === 'text') watchPrivate(); // The watcher can report the sampled item during the data read.
+      return kind === 'text' ? 'synthetic private' : '';
+    };
+    await clip.sendIfChanged('instant');
+    assert.deepEqual(texts(), []);
+    assert.deepEqual(frames, [], `no ${kind} may be sent after its watcher classified it as private`);
+    assert.deepEqual(clip.history, []);
+    info = { ...localInfo, changeCount: 2 };
+    clip.onLocalCopy({ ...info, initial: true });
+    clipboard.readText = async () => 'new public text';
+    await clip.sendIfChanged('instant');
+    assert.deepEqual(texts(), ['new public text']);
+  }
+});
+
 test('stale read after incoming text', async () => {
   const { clip, clipboard, texts } = setup();
   clipboard.text = 'A';

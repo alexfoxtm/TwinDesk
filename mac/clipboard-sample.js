@@ -13,7 +13,8 @@ function clipboardInfo(helper, timeout) {
 function bindSample(clip, revision, info, remaining) {
   if (!Number.isInteger(info?.changeCount) || typeof info.remote !== 'boolean') return null;
   let current = true;
-  let concealed = info.concealed;
+  const watcherMarksPrivate = () => clip.watchedConcealedChangeCount === info.changeCount;
+  let concealed = watcherMarksPrivate() ? true : info.concealed;
   const sameItem = () => current && (clip.clipboardRevision === revision ||
     (clip.watchedChangeCount === info.changeCount && clip.remote === info.remote));
   async function confirm(allowed = sameItem, budget) {
@@ -28,7 +29,11 @@ function bindSample(clip, revision, info, remaining) {
   }
   return {
     info, sameItem, confirm,
-    get concealed() { return concealed; },
+    get concealed() {
+      // The watcher can classify this same sampled generation during an active read.
+      if (watcherMarksPrivate()) concealed = true;
+      return concealed;
+    },
     confirmStart: () => confirm(sameItem, remaining),
   };
 }

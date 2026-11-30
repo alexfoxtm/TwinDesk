@@ -243,6 +243,7 @@ class Clip extends EventEmitter {
   onLocalCopy(ev) {
     ++this.clipboardRevision;
     this.watchedChangeCount = ev?.changeCount;
+    if (ev?.concealed === true && Number.isInteger(ev.changeCount)) this.watchedConcealedChangeCount = ev.changeCount;
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
     if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');

@@ -112,6 +112,30 @@ test('Direct checks the sampled generation after PNG encoding and before its fir
   assert.equal(c.history.length, 1);
 });
 
+test('Direct retains a private watcher classification for the sampled text or picture', async () => {
+  for (const kind of ['text', 'picture']) {
+    const { c, helper, settings, sent, copies } = setup();
+    settings.clipboard.skipConcealed = true;
+    c.images.policy({ images: true });
+    let info = localInfo;
+    helper.request = async cmd => cmd === 'clipboardInfo' ? info : {};
+    const watchPrivate = () => helper.emit('event', 'clipboard', { ...info, initial: true, concealed: true });
+    if (kind === 'picture') watchPrivate();
+    read = async () => {
+      if (kind === 'text') watchPrivate(); // The watcher can report the sampled item during the data read.
+      return kind === 'text' ? 'synthetic private' : '';
+    };
+    await c.sendIfChanged('instant');
+    assert.deepEqual(sent, [], `no ${kind} may be sent after its watcher classified it as private`);
+    assert.deepEqual(c.history, []);
+    info = { ...localInfo, changeCount: 2 };
+    helper.emit('event', 'clipboard', { ...info, initial: true });
+    read = async () => 'new public text';
+    await c.sendIfChanged('instant');
+    assert.deepEqual(copies(), ['new public text']);
+  }
+});
+
 test('one watcher event during a receive still sends the local copy', async () => {
   for (const outcome of ['written', 'unchanged', 'failed']) {
     const { c, helper, copies } = setup();

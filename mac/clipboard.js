@@ -115,6 +115,7 @@ class Clipboard extends EventEmitter {
       if (name !== 'clipboard') return;
       ++this.clipboardRevision;
       this.watchedChangeCount = ev.changeCount;
+      if (ev.concealed === true && Number.isInteger(ev.changeCount)) this.watchedConcealedChangeCount = ev.changeCount;
       ++this.queueEpoch;
       ++this.queuePasteEpoch;
       this.concealed = !!ev.concealed;
