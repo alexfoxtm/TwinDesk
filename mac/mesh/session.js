@@ -25,6 +25,8 @@ class Session extends EventEmitter {
     this.name = '';
     this.link = null; // guest role: Link (link.js)
     this.ctx = null; // host role: authenticated server ctx
+    this._outboundSocket = null;
+    this.outboundEpoch = 0; // every actual outbound socket change, even while transport stays IP
     this.handlers = new Map();
     this.stateFns = [];
     this.unknown = new Set();
@@ -312,7 +314,10 @@ class Session extends EventEmitter {
   // msg: the guest link's welcome message, when that is what came up.
   _sync(msg) {
     const up = this.connected;
-    if (up !== this._up) this._transition(up, msg);
+    if (up !== this._up) {
+      this._trackOutbound();
+      this._transition(up, msg);
+    }
     this._changed();
   }
 
@@ -335,7 +340,16 @@ class Session extends EventEmitter {
   }
 
   _changed() {
+    this._trackOutbound();
     for (const fn of this.stateFns) fn();
+  }
+
+  _trackOutbound() {
+    const ws = this.outbound();
+    const socket = ws?.detached === true ? null : ws;
+    if (socket === this._outboundSocket) return;
+    this._outboundSocket = socket;
+    ++this.outboundEpoch;
   }
 }
 

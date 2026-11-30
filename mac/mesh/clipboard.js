@@ -85,6 +85,7 @@ class Clip extends EventEmitter {
       backlog: (id) => { const x = sess(id); return (x && x.bufferedAmount) || 0; },
       ble: (id) => { const x = sess(id); return !!x && x.transport === 'ble'; },
       socket: (id) => outboundOf(sess(id)),
+      socketEpoch: (id) => sess(id)?.outboundEpoch,
       peerName: (id) => { const e = this.mesh.get(id); return (e && e.name) || ''; },
       remember: (dir, item, from) => this._remember(dir, item, from),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
@@ -216,6 +217,7 @@ class Clip extends EventEmitter {
       if (!this.images.on || !this._takes(id)) peer.in.drop();
     }
     this.away.configure();
+    this.images.applySendConsent();
     const c = this.cfg;
     if (c.historySize < this.history.length) this.history.length = c.historySize;
     this._applyWatch();

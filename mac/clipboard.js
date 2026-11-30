@@ -135,6 +135,10 @@ class Clipboard extends EventEmitter {
   // Call after settings.clipboard changed (and once at start).
   applySettings() {
     const c = this.cfg;
+    if (!c.enabled || !c.send) {
+      ++this.readSequence;
+      this.images.cancelOutgoing();
+    }
     if (!c.enabled || !c.receive) ++this.receiveSequence;
     if (!this.images.accept) this.images.in.drop();
     if (!c.queueLatest) ++this.queuePasteEpoch;

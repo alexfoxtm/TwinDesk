@@ -403,9 +403,12 @@ class MeshClipImages extends ClipImages {
       if (!this.o.socket) return super.offerClipboard(concealed, png, guards);
       const targets = this.targets.map((id) => {
         const socket = this.o.socket(id);
-        const epoch = this._peer(id).outboundEpoch;
+        const socketEpoch = this.o.socketEpoch?.(id);
+        const peer = this._peer(id);
+        peer.sendAllowed = true;
+        const epoch = peer.outboundEpoch;
         return [id, () => !!socket && socket === this.o.socket(id) &&
-          epoch === this._peer(id).outboundEpoch && this._takes(id)];
+          socketEpoch === this.o.socketEpoch?.(id) && epoch === peer.outboundEpoch && this._takes(id)];
       });
       const owners = new Map(targets);
       return super.offerClipboard(concealed, png, {
@@ -426,7 +429,7 @@ class MeshClipImages extends ClipImages {
   _peer(id) {
     let p = this.peers.get(id);
     if (!p) {
-      p = { images: false, in: new ImageIn(), outboundEpoch: 0 };
+      p = { images: false, in: new ImageIn(), outboundEpoch: 0, sendAllowed: this._sendsTo(id) };
       p.out = new ImageOut({ send: (m) => this.o.send(id, m), backlog: () => this.o.backlog(id), open: () => this._takes(id) });
       this.peers.set(id, p);
     }
@@ -449,6 +452,13 @@ class MeshClipImages extends ClipImages {
   set peerImages(_) { /* per device here */ }
   policy(m, id) {
     if (id) this._peer(id).images = !!m && m.images === true;
+  }
+  applySendConsent() {
+    for (const [id, p] of this.peers) {
+      const allowed = this._sendsTo(id);
+      if (p.sendAllowed && !allowed) this.cancelPeerOutgoing(id);
+      p.sendAllowed = allowed;
+    }
   }
   reset(id) {
     const p = id && this.peers.get(id);
