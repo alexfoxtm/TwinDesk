@@ -145,6 +145,14 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     assert.ok(fs.existsSync(logPath), 'the first repeat recreates a removed log');
     revived = read('TwinDesk.log');
     assert.ok(/same line after the log was unlinked/.test(revived), 'the repeat history starts with the line itself');
+    console.log('pending repeat source');
+    console.log('pending repeat source');
+    try { fs.unlinkSync(logPath); } catch (_) { /* the next distinct line still has to recreate it */ }
+    console.log('distinct after a pending repeat');
+    await wait(30);
+    revived = read('TwinDesk.log');
+    assert.ok(/distinct after a pending repeat/.test(revived), 'the new file has its first event');
+    assert.ok(!/the line above/.test(revived), 'a recreated log does not open with a count of the previous file');
     if (removed) {
       assert.ok(!/hello world/.test(revived), 'the deleted inode is not followed');
       assert.notStrictEqual(fs.statSync(logPath).ino, oldIno);
