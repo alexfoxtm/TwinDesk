@@ -345,7 +345,7 @@ function renewerFixture(f, outcome) {
   } };
 }
 
-test('profile-only renewal runs within cfg.days or on Refresh now and never blocks valid cached profiles', async (t) => {
+test('profile-only renewal runs inside cfg.days and never blocks valid cached profiles', async (t) => {
   const f = await fixture(t);
   const signal = new AbortController().signal;
   const make = (outcome) => {
@@ -360,13 +360,15 @@ test('profile-only renewal runs within cfg.days or on Refresh now and never bloc
   assert.equal(receipt.expires, f.ends, 'blocked renewal keeps the valid cached profiles');
   assert.deepEqual(receipt.renewal, { state: 'managed', before: f.ends, after: f.ends });
   assert.equal(heard[0].message, 'renew in Xcode');
-  // Outside cfg.days: no renewal for an automatic run; Refresh now (force) always asks Xcode.
+  // Outside cfg.days: neither an automatic run nor Refresh now asks Xcode. The cached profiles install.
   ({ renewer, developer } = make({ state: 'current' }));
   receipt = await developer.install(target, signal, { renewWithin: 3600 });
   assert.deepEqual(renewer.calls, []);
   assert.equal(receipt.renewal, undefined);
-  await developer.install(target, signal, { renewWithin: 3600, force: true });
-  assert.equal(renewer.calls.length, 1);
+  receipt = await developer.install(target, signal, { renewWithin: 3600, force: true });
+  assert.deepEqual(renewer.calls, [], 'Refresh now keeps a cache that is valid beyond the threshold');
+  assert.equal(receipt.expires, f.ends);
+  assert.equal(receipt.renewal, undefined);
   // Xcode issued newer profiles: they are the ones embedded, and the scheduler's newer check passes.
   const later = f.ends + 5 * 86400;
   ({ renewer, developer } = make({ state: 'current', write: later }));
@@ -442,7 +444,7 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   sign._auto();
   await next();
   assert.deepEqual(installs.slice(4).map((i) => i.udid), [IPAD], 'cfg.retry 1 h; a device paused on its own is skipped');
-  // Refresh now: the selected device only, always asks Xcode first.
+  // Refresh now: the selected device only. force is passed; a cache beyond cfg.days is not renewed.
   await sign.installDeveloper(IPAD);
   assert.equal(installs.at(-1).force, true);
   assert.equal(installs.at(-1).requireNewer, false);
@@ -522,8 +524,10 @@ test('a blocked renewal never claims profiles stay in use when none are valid, a
     if (file === '/usr/bin/xcrun') assert.fail(`unexpected ${args.join(' ')}`);
     return f.exec(file, args, options);
   };
-  const result = await createRenewer({ exec, tmp, project: path.join(tmp, 'missing-project'), prefs, profileDir: f.profileDir, log: () => {} })
-    .renew(undefined, { udid: IPAD });
+  const result = await createRenewer({
+    exec, tmp, project: path.join(tmp, 'missing-project'), prefs, profileDir: f.profileDir, log: () => {},
+    processes: async () => [], waitMs: 0, sleep: async () => {},
+  }).renew(undefined, { udid: IPAD });
   assert.equal(result.state, 'failed');
   assert.ok(!calls.includes('/usr/bin/xcrun'));
   assert.deepEqual(await fs.readdir(tmp), []);
@@ -532,7 +536,7 @@ test('a blocked renewal never claims profiles stay in use when none are valid, a
 
 // A stand-in Mac for the renewer: Xcode's profile folder, prefs and identities, and an xcodebuild
 // whose behavior each case chooses.
-async function renewRig(t, xcodebuild) {
+async function renewRig(t, xcodebuild, opts = {}) {
   const f = await fixture(t);
   const renew = require('../ios-provision-profiles.js');
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ios-provision-rig-'));
@@ -559,7 +563,14 @@ async function renewRig(t, xcodebuild) {
     }
     return f.exec(file, args, options);
   };
-  r.renewer = r.renew.create({ exec: r.exec, tmp, prefs, profileDir: f.profileDir, log: (l) => r.logs.push(l) });
+  r.waits = [];
+  const userSleep = opts.sleep || (async () => {});
+  r.renewer = r.renew.create({
+    exec: r.exec, tmp, prefs, profileDir: f.profileDir, log: (l) => r.logs.push(l),
+    processes: opts.processes || (async () => []),
+    sleep: async (ms, signal) => { r.waits.push(ms); signal?.throwIfAborted(); await userSleep(ms, signal); },
+    now: opts.now || Date.now, waitMs: opts.waitMs ?? 0, pollMs: opts.pollMs ?? 1, retryWaitMs: opts.retryWaitMs ?? 0,
+  });
   r.names = async () => (await fs.readdir(f.profileDir)).sort();
   r.leftovers = async () => (await fs.readdir(f.temp)).filter((n) => n.startsWith('.twindesk-'));
   r.original = ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision', ...Object.keys(unrelated)].sort();
@@ -649,7 +660,8 @@ test('a backup that cannot be restored is kept and recovered by the next run; on
   assert.deepEqual(await r.names(), r.original);
   assert.deepEqual(await r.leftovers(), []);
 
-  // A live lock: no run. A lock left by a dead process: taken over.
+  // A live lock whose wait has already run out: no xcodebuild, and the other lock stays.
+  // A lock left by a dead process: taken over.
   const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
   await fs.mkdir(lock);
   await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
@@ -664,6 +676,190 @@ test('a backup that cannot be restored is kept and recovered by the next run; on
   // A malformed UDID never runs anything.
   assert.equal((await r.renewer.renew(new AbortController().signal, { udid: 'nope' })).state, 'failed');
   assert.equal(r.xcode.length, xcode + 1);
+});
+
+test('Refresh now re-signs a cache valid beyond cfg.days and renews only a short, missing, or expired one', async (t) => {
+  const f = await fixture(t);
+  const clock = Date.parse('2026-11-30T18:00:00Z');
+  t.mock.method(Date, 'now', () => clock);
+  const signal = new AbortController().signal;
+  const write = (seconds) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `${i}.mobileprovision`),
+    JSON.stringify({ ...p, ExpirationDate: new Date(seconds * 1000).toISOString() }))));
+  const calls = [];
+  const renewer = { async renew(_s, opts) { calls.push(opts); return { state: 'managed', message: 'renew in Xcode' }; } };
+  const developer = create({ exec: f.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir], renewer });
+  const signs = () => f.calls.filter((c) => c[0] === '/usr/bin/codesign' && c.includes('--sign')).length;
+  const far = Math.floor(clock / 1000) + 10 * 86400;
+  await write(far);
+  const before = signs();
+  let receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, force: true });
+  assert.deepEqual(calls, [], 'ten days out skips xcodebuild');
+  assert.equal(receipt.renewal, undefined);
+  assert.equal(receipt.expires, far);
+  assert.ok(signs() > before, 'the stored IPA is signed and installed from the cache');
+
+  const soon = Math.floor(clock / 1000) + 2 * 86400;
+  await write(soon);
+  receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, force: true });
+  assert.deepEqual(calls, [{ udid: IPAD }], 'two days is inside the default three');
+  assert.equal(receipt.expires, soon, 'the blocked renewal still installs the valid cache');
+  assert.equal(receipt.renewal.state, 'managed');
+
+  calls.length = 0;
+  await write(soon);
+  receipt = await developer.install(target, signal, { renewWithin: 86400, force: true });
+  assert.deepEqual(calls, [], 'the same cache is beyond a one-day threshold');
+  assert.equal(receipt.expires, soon);
+
+  const past = Math.floor(clock / 1000) - 3600;
+  await write(past);
+  await assert.rejects(developer.install(target, signal, { renewWithin: 86400, force: true }), (error) => {
+    assert.equal(error.kind, 'xcode');
+    assert.match(error.message, /expired/);
+    return true;
+  });
+  assert.equal(calls.length, 1, 'expired profiles are renewed');
+
+  await write(far);
+  await fs.rm(path.join(f.profileDir, '0.mobileprovision'));
+  await assert.rejects(developer.install(target, signal, { renewWithin: 3 * 86400, force: true }), (error) => error.kind === 'xcode');
+  assert.equal(calls.length, 2, 'a missing target is renewed');
+  assert.ok(!f.calls.some((c) => c[0] === '/usr/bin/xcrun' && c[1] === 'xcodebuild'), 'the stand-in renewer is not xcodebuild');
+});
+
+test('an exec failure keeps its command, status and stderr for the page and the log', async (t) => {
+  const f = await fixture(t);
+  const developer = create({
+    exec: async (file, args, options) => {
+      if (file === '/usr/bin/ditto') {
+        throw Object.assign(new Error('Command failed: /usr/bin/ditto -x -k app.ipa /tmp/out'), { code: 1, stderr: 'ditto: not a zip' });
+      }
+      return f.exec(file, args, options);
+    },
+    ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
+  });
+  await assert.rejects(developer.install(target, new AbortController().signal), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.cmd, /^\/usr\/bin\/ditto /);
+    assert.equal(error.stderr, 'ditto: not a zip');
+    return true;
+  });
+
+  const lines = [];
+  const link = Object.assign(new EventEmitter(), { send() {} });
+  let cfg = { on: false, mode: 'developer', localDevice: IPAD, auto: true, localInstalls: { [IPAD]: { expires: 1 } } };
+  const queue = [];
+  const page = {
+    bundled: () => true, list: async () => [], storedInfo: () => null,
+    install: async () => { const error = queue.shift(); if (error) throw error; return null; },
+  };
+  const sign = new IosSign({ link, developer: page, log: (line) => lines.push(line), cfg: () => cfg, setCfg: (x) => { cfg = { ...cfg, ...x }; } });
+  t.after(() => sign.close());
+  sign._look = () => {};
+  sign._release = () => {};
+  sign.devices = [{ ...target }];
+  cfg = { ...cfg, on: true };
+  queue.push(Object.assign(new Error('Command failed: /usr/bin/ditto -x -k /tmp/TwinDesk.ipa /tmp/out'), {
+    code: 1, cmd: '/usr/bin/ditto -x -k /tmp/TwinDesk.ipa /tmp/out', stderr: 'password=hunter2\nNo such file or directory',
+  }));
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  assert.equal(sign.view.last.error.message, 'ditto exited 1: No such file or directory');
+  assert.equal(sign.view.last.error.code, undefined, 'an exec status is not shown as an Apple error code');
+  let logged = lines.join('\n');
+  assert.match(logged, new RegExp(`manual refresh for ${IPAD} \\(manual\\): failed: ditto exited 1`));
+  assert.match(logged, /command: \/usr\/bin\/ditto -x -k \/tmp\/TwinDesk\.ipa \/tmp\/out; status: 1; stderr:/);
+  assert.match(logged, /No such file or directory/);
+  assert.doesNotMatch(logged, /hunter2/);
+  assert.doesNotMatch(logged, /Could not prepare or install TwinDesk/);
+
+  lines.length = 0;
+  queue.push(Object.assign(new Error("ENOENT: no such file or directory, scandir '/tmp/Provisioning Profiles'"), { code: 'ENOENT' }));
+  assert.equal(await sign.installDeveloper(IPAD, true), null);
+  assert.match(sign.view.last.error.message, /^ENOENT: no such file or directory/);
+  logged = lines.join('\n');
+  assert.match(logged, new RegExp(`automatic refresh for ${IPAD} \\(install receipt\\): failed: ENOENT`));
+  assert.match(logged, /command: \(none\); status: ENOENT; message:/);
+  assert.doesNotMatch(logged, /Could not prepare or install TwinDesk/);
+});
+
+test('renewal waits for a lock or another xcodebuild, retries one transient toolchain error, then installs the cache', async (t) => {
+  let seen = 0;
+  const busy = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: '** BUILD SUCCEEDED **', stderr: '' }; }, {
+    waitMs: 5000, pollMs: 5,
+    processes: async () => (seen++ < 2 ? ['/usr/bin/xcodebuild -project AppShare.xcodeproj build'] : []),
+  });
+  const kills = [];
+  const origKill = process.kill.bind(process);
+  t.mock.method(process, 'kill', (pid, signal) => {
+    kills.push(signal);
+    if (signal !== 0) throw new Error(`signal ${signal} would stop a process`);
+    return origKill(pid, signal);
+  });
+  const waited = await busy.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(waited.state, 'current');
+  assert.equal(busy.xcode.length, 1, 'xcodebuild starts only after the other one is gone');
+  assert.ok(busy.waits.length >= 2);
+  assert.ok(busy.logs.some((l) => /waiting for another xcodebuild/.test(l)));
+  assert.deepEqual(kills, [], 'a competing xcodebuild is not signalled');
+
+  const stuck = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, {
+    waitMs: 0, processes: async () => ['/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project Other.xcodeproj build'],
+  });
+  assert.equal((await stuck.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'failed');
+  assert.equal(stuck.xcode.length, 0);
+  assert.deepEqual(await stuck.names(), stuck.original, 'profiles are not moved while another build is running');
+  assert.ok(stuck.logs.some((l) => /another xcodebuild is still running/.test(l)));
+
+  let lockPath = '';
+  const locked = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: '** BUILD SUCCEEDED **', stderr: '' }; }, {
+    waitMs: 5000, pollMs: 5,
+    sleep: async () => { if (lockPath) await fs.rm(lockPath, { recursive: true, force: true }); },
+  });
+  lockPath = path.join(locked.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lockPath);
+  await fs.writeFile(path.join(lockPath, 'pid'), String(process.pid));
+  const afterLock = await locked.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(afterLock.state, 'current');
+  assert.equal(locked.xcode.length, 1);
+  assert.ok(locked.logs.some((l) => /waiting for the other renewal/.test(l)));
+  assert.deepEqual(kills.filter((signal) => signal !== 0), [], 'the lock holder is not killed');
+
+  let tries = 0;
+  const metal = 'Error Domain=IDESimulatorFoundation.DownloadsError Code=2 "Metal toolchain search path"';
+  const failed = await renewRig(t, async () => {
+    tries += 1;
+    throw Object.assign(new Error('Command failed: /usr/bin/xcrun xcodebuild'), { code: 70, stderr: `password=hunter2\n${metal}` });
+  }, { retryWaitMs: 25 });
+  const developer = create({ exec: failed.f.exec, ipa: failed.f.ipa, tmp: failed.f.temp, profileDirs: [failed.f.profileDir], renewer: failed.renewer });
+  const receipt = await developer.install(target, new AbortController().signal, { force: true, renewWithin: 3 * 86400 });
+  assert.equal(tries, 2, 'a transient toolchain error is tried once more');
+  assert.ok(failed.waits.includes(25));
+  assert.equal(receipt.expires, failed.f.ends, 'the restored cache is installed');
+  assert.equal(receipt.renewal.state, 'failed');
+  const detail = failed.logs.join('\n');
+  assert.match(detail, /command: \/usr\/bin\/xcrun xcodebuild /);
+  assert.match(detail, /status: 70/);
+  assert.match(detail, /Metal toolchain search path/);
+  assert.doesNotMatch(detail, /hunter2/);
+  assert.deepEqual(await failed.names(), failed.original);
+
+  let plain = 0;
+  const ordinary = await renewRig(t, async () => {
+    plain += 1;
+    throw Object.assign(new Error('Command failed'), { code: 2, stderr: 'error: No profiles for com.twindesk.ios were found' });
+  }, { retryWaitMs: 25 });
+  assert.equal((await ordinary.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'failed');
+  assert.equal(plain, 1, 'a Code=2 that is not the toolchain error is not retried');
+
+  let recovered = 0;
+  const again = await renewRig(t, async (rig) => {
+    recovered += 1;
+    if (recovered === 1) throw Object.assign(new Error('Command failed'), { code: 1, stderr: 'Metal toolchain search-path error Code=2' });
+    await rig.fresh();
+    return { stdout: '** BUILD SUCCEEDED **', stderr: '' };
+  }, { retryWaitMs: 10 });
+  assert.equal((await again.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current');
+  assert.equal(recovered, 2);
 });
 
 test('profileExpiry: the earliest valid TwinDesk profile for the exact device, read only and remembered until the profiles change', async (t) => {

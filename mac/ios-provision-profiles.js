@@ -46,6 +46,54 @@ function args(work, udid) {
     'CODE_SIGN_STYLE=Automatic', `DEVELOPMENT_TEAM=${TEAM}`, 'build'];
 }
 
+const LOG_TAIL = 1500;
+const WAIT_MS = 300000; // another TwinDesk renewal or xcodebuild; then the cached profiles are used
+const POLL_MS = 2000;
+const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulator download error
+
+function redact(text) {
+  return String(text ?? '')
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]')
+    .replace(/\b(password|passwd|token|secret|authorization|credential)\b(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
+}
+
+function clip(text) {
+  const s = redact(text).replace(/\s+$/g, '');
+  return s.length <= LOG_TAIL ? s : s.slice(-LOG_TAIL);
+}
+
+// xcodebuild's Metal toolchain search-path failure and IDESimulatorFoundation DownloadsError Code=2
+// show up while another build is downloading the toolchain. One later try is enough.
+function transientToolchain(output) {
+  const text = String(output || '');
+  if (!/(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text)) return false;
+  if (/IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text)) return true;
+  return /Metal toolchain/i.test(text) && /search[- ]?path/i.test(text);
+}
+
+function isXcodebuild(line) {
+  return /(?:^|\/)xcodebuild(?:\s|$)/.test(String(line || '').trim());
+}
+
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (typeof timer.unref === 'function') timer.unref();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 // What xcodebuild said, in one of: current | account | managed | unavailable | failed.
 function classify(output, code) {
   const text = String(output || '');
@@ -64,6 +112,7 @@ function developmentIdentities(list) {
 function create({
   exec = promisify(execFile), tmp = os.tmpdir(), project = PROJECT, prefs = XCODE_PREFS, profileDir = PROFILES,
   log = (line) => console.error(`ios-provision: ${line}`),
+  processes = null, sleep = delay, now = Date.now, waitMs = WAIT_MS, pollMs = POLL_MS, retryWaitMs = RETRY_MS,
 } = {}) {
   const run = async (signal, file, argv, timeout = 15000) => (await exec(file, argv, { signal, timeout, maxBuffer: 16 * 1024 * 1024 })).stdout;
 
@@ -152,6 +201,18 @@ function create({
     return ok;
   }
 
+  async function competing(signal) {
+    let lines = [];
+    try {
+      if (processes) lines = await processes(signal);
+      else lines = String(await run(signal, '/bin/ps', ['-ax', '-o', 'command=']) || '').split('\n');
+    } catch (error) {
+      signal?.throwIfAborted();
+      return [];
+    }
+    return (Array.isArray(lines) ? lines : []).map((line) => String(line).trim()).filter(isXcodebuild);
+  }
+
   async function renew(signal = new AbortController().signal, { udid } = {}) {
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
@@ -161,29 +222,59 @@ function create({
     try { before = await identities(signal); } catch { signal.throwIfAborted(); return { state: 'failed', message: NO_CERT }; }
     if (!pinnedIdentity(before)) return { state: 'failed', message: NO_CERT };
 
-    // One renewal at a time on this Mac (the app and the CLI); a lock left by a dead process is taken over.
+    // One renewal at a time on this Mac (the app and the CLI). A lock held by a live process is
+    // waited out, never deleted. A lock left by a dead process is taken over. A competing
+    // xcodebuild (another app's) is waited out too; it is not killed.
     const lock = path.join(path.dirname(profileDir), '.twindesk-profile-renew.lock');
     const take = async () => { await fs.mkdir(lock); await fs.writeFile(path.join(lock, 'pid'), String(process.pid)); };
-    try { await take(); } catch {
-      let alive = true;
+    const heldByOther = async () => {
       try {
         const pid = Number(await fs.readFile(path.join(lock, 'pid'), 'utf8'));
-        if (Number.isInteger(pid) && pid > 0) process.kill(pid, 0); else alive = false;
-      } catch (error) { alive = error.code === 'EPERM'; }
-      try {
-        if (alive) throw new Error('busy');
-        await fs.rm(lock, { recursive: true, force: true });
-        await take();
-      } catch {
-        signal.throwIfAborted();
-        log('another renewal is running');
-        return { state: 'failed', message: FAILED };
+        if (!Number.isInteger(pid) || pid <= 0) return false;
+        process.kill(pid, 0); // existence only; signal 0 does not stop the other process
+        return true;
+      } catch (error) {
+        return error.code === 'EPERM';
       }
-    }
+    };
     let work;
     let backup;
     let restoreNeeded = false;
+    let held = false;
     try {
+      const started = now();
+      let announced = false;
+      for (;;) {
+        signal.throwIfAborted();
+        try {
+          await take();
+          held = true;
+          break;
+        } catch {
+          if (!await heldByOther()) {
+            await fs.rm(lock, { recursive: true, force: true });
+            continue;
+          }
+          if (now() - started >= waitMs) {
+            log('another renewal is running');
+            return { state: 'failed', message: FAILED };
+          }
+          if (!announced) { log('waiting for the other renewal'); announced = true; }
+          await sleep(pollMs, signal);
+        }
+      }
+      const buildStart = now();
+      let toldBuild = false;
+      for (;;) {
+        signal.throwIfAborted();
+        if (!(await competing(signal)).length) break;
+        if (now() - buildStart >= waitMs) {
+          log('another xcodebuild is still running');
+          return { state: 'failed', message: FAILED };
+        }
+        if (!toldBuild) { log('waiting for another xcodebuild'); toldBuild = true; }
+        await sleep(pollMs, signal);
+      }
       if (!await recover()) return { state: 'failed', message: FAILED };
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
@@ -194,15 +285,33 @@ function create({
       for (const p of current) await fs.rename(p.file, path.join(backup, p.name)); // same volume: atomic
       if (current.length) log(`moved aside ${current.map((p) => `${p.id} ${p.name}`).join(', ')}`);
 
-      let output = '';
-      let code = 0;
-      try {
-        const r = await exec('/usr/bin/xcrun', args(path.join(work, 'project'), udid), { signal, timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
-        output = `${r.stdout || ''}\n${r.stderr || ''}`;
-      } catch (error) {
-        signal.throwIfAborted();
-        output = `${error.stdout || ''}\n${error.stderr || ''}\n${error.message || ''}`;
-        code = typeof error.code === 'number' ? error.code : 1;
+      const argv = args(path.join(work, 'project'), udid);
+      const commandLine = ['/usr/bin/xcrun', ...argv].join(' ');
+      const capture = async () => {
+        let stdout = '';
+        let stderr = '';
+        let message = '';
+        let code = 0;
+        try {
+          const r = await exec('/usr/bin/xcrun', argv, { signal, timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
+          stdout = String(r.stdout || '');
+          stderr = String(r.stderr || '');
+        } catch (error) {
+          signal.throwIfAborted();
+          stdout = String(error.stdout || '');
+          stderr = String(error.stderr || '');
+          message = String(error.message || '');
+          code = typeof error.code === 'number' ? error.code : 1;
+        }
+        const output = `${stdout}\n${stderr}\n${message}`;
+        if (code !== 0) log(`command: ${commandLine}; status: ${code}; stderr: ${clip(stderr || message || stdout)}`);
+        return { output, code };
+      };
+      let { output, code } = await capture();
+      if (code !== 0 && transientToolchain(output)) {
+        log('transient Metal toolchain or IDESimulatorFoundation download error; retrying once');
+        await sleep(retryWaitMs, signal);
+        ({ output, code } = await capture());
       }
       const added = developmentIdentities(await identities(signal)).filter((sha) => !developmentIdentities(before).includes(sha));
       if (added.length) {
@@ -232,11 +341,11 @@ function create({
     } finally {
       if (restoreNeeded && backup && !await restore(backup).catch(() => false)) log(`profiles kept in ${backup}`);
       if (work) await fs.rm(work, { recursive: true, force: true }).catch(() => {});
-      await fs.rm(lock, { recursive: true, force: true }).catch(() => {});
+      if (held) await fs.rm(lock, { recursive: true, force: true }).catch(() => {});
     }
   }
 
   return { account, renew, scan, recover };
 }
 
-module.exports = { create, args, classify, developmentIdentities, SIGN_IN, NO_CERT, NEW_CERT, FAILED, MANAGED, PROJECT, PROFILES, TEAM, IDENTITY, IDS };
+module.exports = { create, args, classify, transientToolchain, developmentIdentities, SIGN_IN, NO_CERT, NEW_CERT, FAILED, MANAGED, PROJECT, PROFILES, TEAM, IDENTITY, IDS };

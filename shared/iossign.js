@@ -66,6 +66,42 @@ const RELEASE_MS = 6 * 60 * 60 * 1000;
 const { compare } = require('./updates.js');
 const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+const LOG_TAIL = 1500;
+
+// The log and the page can show a command failure. They cannot show a password, token, or key that
+// a tool printed beside it, and they do not keep the rest of a long build log.
+function redactLog(text) {
+  return String(text ?? '')
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]')
+    .replace(/\b(password|passwd|token|secret|authorization|credential)\b(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
+}
+
+function logTail(text) {
+  const s = redactLog(text).replace(/\s+$/g, '');
+  return s.length <= LOG_TAIL ? s : s.slice(-LOG_TAIL);
+}
+
+// What Refresh now shows. An exec/fs error carries .code; its own message is the failure.
+function developerFailureMessage(error) {
+  if (!error) return 'Could not prepare or install TwinDesk';
+  if (error.code == null || error.code === '') return str(error.message, 250);
+  const stderr = redactLog(error.stderr || '').trim();
+  const line = stderr.split('\n').map((l) => l.trim()).find((l) => l && !/\[redacted\]|\[private key\]/.test(l));
+  const cmd = typeof error.cmd === 'string' ? error.cmd.trim() : '';
+  const bin = cmd ? path.basename(cmd.split(/\s+/)[0] || '') : '';
+  if (typeof error.code === 'number' && bin) return str(line ? `${bin} exited ${error.code}: ${line}` : `${bin} exited ${error.code}`, 250);
+  return str(redactLog(error.message || String(error.code)), 250);
+}
+
+// TwinDesk.log: the whole command, the exit or fs code, and the stderr or message. Not stdout.
+function developerFailureLog(error) {
+  if (!error || (error.code == null && !error.cmd && !error.stderr)) return '';
+  const cmd = redactLog(typeof error.cmd === 'string' ? error.cmd : '');
+  const status = error.code != null ? error.code : (error.signal || '');
+  const stderr = error.stderr != null && String(error.stderr) !== '' ? String(error.stderr) : '';
+  const body = logTail(stderr || error.message || '');
+  return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${body}`;
+}
 const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), valid: info.valid === true } : null);
 const b64 = (v, n) => (typeof v === 'string' && v.length <= n && /^[A-Za-z0-9+/]+=*$/.test(v) ? v : '');
 
@@ -897,7 +933,10 @@ class IosSign extends EventEmitter {
     const armed = automatic && !previous ? this._armed(udid) : null;
     if (!selected?.coreId || (automatic ? !(previous || armed) || c.auto === false || c.deviceAuto?.[udid] === false : udid !== this._udid())) return null;
     this.tried.set(`developer ${udid}`, Date.now());
-    const note = (what) => { if (automatic) this.log(`[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`); };
+    const note = (what) => {
+      const why = automatic ? (previous ? 'install receipt' : 'cached profiles') : 'manual';
+      this.log(`[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid} (${why}): ${what}`);
+    };
     note('started');
     const controller = new AbortController();
     const r = { from: 'developer', udid, automatic, step: 'start', seen: [], percent: 0, controller };
@@ -907,7 +946,8 @@ class IosSign extends EventEmitter {
     try {
       const done = await this.developer.install(selected, controller.signal, {
         minExpiry: previous?.expires || 0, requireNewer: automatic,
-        // Profiles are renewed (profile-only) when they run out within cfg.days, and always on Refresh now.
+        // Profiles are renewed when they are missing, expired, or inside cfg.days. Refresh now uses
+        // that same rule: a cache still valid beyond cfg.days is re-signed without xcodebuild.
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
         onRenewal: (renewal) => {
           if (this.run !== r || controller.signal.aborted) return;
@@ -931,8 +971,12 @@ class IosSign extends EventEmitter {
       return done;
     } catch (error) {
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
-        : { kind: error.kind || 'other', message: error.kind === 'device' || !error.code ? str(error.message, 250) : 'Could not prepare or install TwinDesk' };
+        : { kind: error.kind || 'other', message: error.kind === 'device' ? str(error.message, 250) : developerFailureMessage(error) };
       note(`failed: ${failed.message}`);
+      if (!controller.signal.aborted && error?.kind !== 'device') {
+        const detail = developerFailureLog(error);
+        if (detail) this.log(`[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid}: ${detail}`);
+      }
       this._end(failed);
       return null;
     }

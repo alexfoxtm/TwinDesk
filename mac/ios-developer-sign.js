@@ -74,9 +74,15 @@ function create({
 } = {}) {
   async function command(signal, file, args, timeout = 10000) {
     signal?.throwIfAborted();
-    const { stdout } = await exec(file, args, { signal, timeout, maxBuffer: 4 * 1024 * 1024 });
-    signal?.throwIfAborted();
-    return stdout;
+    try {
+      const { stdout } = await exec(file, args, { signal, timeout, maxBuffer: 4 * 1024 * 1024 });
+      signal?.throwIfAborted();
+      return stdout;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error && typeof error === 'object' && typeof error.cmd !== 'string') error.cmd = [file, ...args.map(String)].join(' ');
+      throw error;
+    }
   }
 
   async function core(signal, args, seconds = 8) {
@@ -271,10 +277,11 @@ function create({
     return expires;
   }
 
-  // renewWithin (seconds): profiles running out sooner are renewed through Xcode first (guarded,
-  // mac/ios-provision-profiles.js); force: Refresh now always asks. onRenewal({state, message,
-  // before, after}) hears the outcome; a blocked renewal still installs with valid cached profiles.
-  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force = false, onRenewal } = {}) {
+  // renewWithin (seconds): missing, expired, or sooner than this are renewed through Xcode first
+  // (guarded, mac/ios-provision-profiles.js). force is what Refresh now passes; it does not renew a
+  // cache that is still valid beyond renewWithin. onRenewal({state, message, before, after}) hears
+  // the outcome; a blocked renewal still installs with valid cached profiles.
+  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force: _force = false, onRenewal } = {}) {
     if (!selected || !UDID.test(selected.udid) || !CORE_ID.test(selected.coreId)) throw connectError(selected?.klass);
     const src = source();
     if (!src) throw new Error(NO_IPA);
@@ -296,7 +303,10 @@ function create({
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
       let renewal = null;
-      if (renewer && (force || !selectedProfiles || before * 1000 - Date.now() <= renewWithin * 1000)) {
+      const windowMs = (Number(renewWithin) > 0 ? Number(renewWithin) : 3 * 86400) * 1000;
+      // All three targets valid beyond the window: re-sign the stored IPA and do not run xcodebuild.
+      const needsRenew = !selectedProfiles || before * 1000 - Date.now() <= windowMs;
+      if (renewer && needsRenew) {
         let outcome;
         try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
           signal.throwIfAborted();
