@@ -228,6 +228,8 @@ if [ -n "$MAC_IDENTITY" ] && [ -n "$TEAM" ] && [ -f "$MAC_APP_PROFILE" ] && [ -f
   cp "$ROOT/mac-helper/.build/release/twindesk-camera" "$SYSEXT/Contents/MacOS/io.github.alexfoxtm.twindesk.camera"
   cp "$MAC_CAMERA_PROFILE" "$SYSEXT/Contents/embedded.provisionprofile"
   cp "$MAC_APP_PROFILE" dist/TwinDesk.app/Contents/embedded.provisionprofile
+  mkdir -p "$SYSEXT/Contents/Resources"
+  cp -R locales/camera/de.lproj locales/camera/es.lproj "$SYSEXT/Contents/Resources/"
   cat > "$SYSEXT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -83,6 +83,11 @@ try {
   const build = fs.readFileSync(path.join(ROOT, 'mac/build-app.sh'), 'utf8');
   assert.ok(build.includes('"$ROOT/shared/lang" "$STAGE/shared/"'), 'Mac packages include the shared catalogs');
   assert.match(build, /for locale in [^\n]+\bde es; do/, 'the bundle requires German and Spanish Electron locale packs');
+  assert.ok(build.includes('locales/camera/de.lproj locales/camera/es.lproj "$SYSEXT/Contents/Resources/"'), 'the camera extension packages both localized descriptions');
+  for (const lproj of ['de', 'es']) {
+    const descriptions = fs.readFileSync(path.join(ROOT, `mac/locales/camera/${lproj}.lproj/InfoPlist.strings`), 'utf8');
+    assert.match(descriptions, /"NSSystemExtensionUsageDescription" = ".+";/);
+  }
   for (const lproj of ['zh-Hans', 'ru', 'tr', 'pt-BR', 'de', 'es']) {
     assert.ok(build.includes(`locales/${lproj}.lproj`), `Mac packages include ${lproj} system permission descriptions`);
     assert.ok(build.includes(`<string>${lproj}</string>`), `Mac bundle lists the ${lproj} localization`);

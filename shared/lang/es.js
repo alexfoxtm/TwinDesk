@@ -556,7 +556,7 @@
   "Joining": "Uniéndose",
   "Joining {ssid}…": "Uniéndose a {ssid}…",
   "Keep on top": "Mantener encima",
-  "Wake and unlock the phone to open this app.": "Desbloquea el teléfono para abrir esta app.",
+  "Wake and unlock the phone to open this app.": "Activa la pantalla del teléfono y desbloquéalo para abrir esta app.",
   "Keep phone screen off while using apps": "Mantener la pantalla del teléfono apagada al usar apps",
   "Keep the display awake": "Mantener la pantalla activa",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "Mantiene el puntero en un equipo, aunque el ratón esté conectado a otro.",
