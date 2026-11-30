@@ -44,7 +44,6 @@ class Displays extends EventEmitter {
         if (screen.getAllDisplays().some((display) => display.id === d.id)) {
           for (const extra of [...this.extras.values(), ...this.retiringExtras]) {
             if (extra.id === d.id) extra.enumerated = true;
-            extra.existingIds?.delete(d.id);
           }
         }
       }
@@ -53,8 +52,10 @@ class Displays extends EventEmitter {
     screen.on('display-removed', (_event, d) => {
       if (d && !screen.getAllDisplays().some((display) => display.id === d.id)) {
         const slot = this._extraSlot(d.id);
-        for (const extra of this.retiringExtras) {
-          if (extra.id === d.id) extra.enumerated = true;
+        // An ID-only removal can be a delayed callback from an earlier allocation.
+        // Only presence in the inventory can establish that an instance was enumerated.
+        for (const extra of [...this.extras.values(), ...this.retiringExtras]) {
+          extra.existingIds?.delete(d.id);
         }
         const current = this.extras.get(slot);
         if (current?.enumerated) this._retireExtra(current);
@@ -103,9 +104,16 @@ class Displays extends EventEmitter {
     this.changeTimer = setTimeout(() => { this._reconcile(); this.emit('change'); }, 300);
   }
 
-  _usable(d) {
+  _usable(d, extra) {
+    // A guarded create reply and this Electron entry identify the replacement exactly.
+    // An unknown ID from an exited helper still fences unrelated IDs and anonymous sources.
+    const verified = extra?.ready && extra.process === this.helper.proc && this.guardedExtraInput();
     return d.id > 0 && d.size.width > 0 && d.size.height > 0 && !this.dead.has(d.id) &&
-      ![...this.retiringExtras].some((x) => x.id === d.id || (x.existingIds && !x.existingIds.has(d.id)));
+      ![...this.retiringExtras].some((x) => {
+        if (x.id === d.id) return true;
+        const uncertain = x.existingIds && !x.existingIds.has(d.id);
+        return uncertain && !(verified && x.destroyed && x.process !== extra.process);
+      });
   }
 
   _headless() {
@@ -327,9 +335,11 @@ class Displays extends EventEmitter {
     } catch (e) {
       if (x.destroyed || x.process !== this.helper.proc) return;
       console.error(`[displays] retiring virtual display ${x.slot}: ${e.message}`);
+      if (x.retirementRetryScheduled) return;
+      x.retirementRetryScheduled = true;
       this.retirementTimer ??= setTimeout(() => {
         this.retirementTimer = null;
-        if ([...this.retiringExtras].some((extra) => !extra.destroyed)) this.applyVirtual();
+        if ([...this.retiringExtras].some((extra) => !extra.destroyed && extra.process === this.helper.proc)) this.applyVirtual();
       }, RETRY_RETIREMENT_MS).unref();
     }
   }
@@ -456,9 +466,10 @@ class Displays extends EventEmitter {
   list() {
     const primary = screen.getPrimaryDisplay().id;
     const pending = [...this.extras.values()].find((x) => x.existingIds);
-    return screen.getAllDisplays().filter((d) => this._usable(d) && (!pending || pending.existingIds.has(d.id))).flatMap((d) => {
+    return screen.getAllDisplays().flatMap((d) => {
       const slot = this._extraSlot(d.id);
       const extra = this.extras.get(slot);
+      if (!this._usable(d, extra) || (pending && !pending.existingIds.has(d.id))) return [];
       if (extra && (!extra.ready || this._wantedExtra(slot) !== extra.config)) return [];
       return [{
         id: d.id,
