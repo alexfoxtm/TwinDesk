@@ -14,6 +14,7 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
+const { outboundOf } = require('../../shared/hub-route.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
 
@@ -80,6 +81,8 @@ class Clip extends EventEmitter {
       send: (id, m) => this.bus.send(id, m),
       backlog: (id) => { const x = sess(id); return (x && x.bufferedAmount) || 0; },
       ble: (id) => { const x = sess(id); return !!x && x.transport === 'ble'; },
+      socket: opts.session ? (id) => outboundOf(sess(id)) : undefined,
+      socketEpoch: (id) => sess(id)?.outboundEpoch,
       peerName: (id) => { const e = this.mesh.get(id); return (e && e.name) || ''; },
       remember: (dir, item, from) => this._remember(dir, item, from),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
@@ -194,6 +197,7 @@ class Clip extends EventEmitter {
   // Call after settings.clipboard changed.
   applySettings() {
     this.away.configure();
+    this.images.applySendConsent();
     const c = this.cfg;
     if (c.historySize < this.history.length) this.history.length = c.historySize;
     this._applyWatch();
@@ -378,7 +382,7 @@ class Clip extends EventEmitter {
     if (!valid()) return;
     const concealed = this.images.canSend && this.cfg.skipConcealed && (await this._isConcealed(why));
     if (!valid()) return;
-    const r = await this.images.offerClipboard(!!concealed);
+    const r = await this.images.offerClipboard(!!concealed, { valid });
     if (!valid()) return;
     if (r === 'sent') {
       this.lastSkip = '';

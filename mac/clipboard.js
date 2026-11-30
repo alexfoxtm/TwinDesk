@@ -115,6 +115,10 @@ class Clipboard extends EventEmitter {
   applySettings() {
     const c = this.cfg;
     ++this.queueEpoch;
+    if (!c.enabled || !c.send) {
+      ++this.readSequence;
+      this.images.cancelOutgoing();
+    }
     if (!this._queueEnabled()) this.queue.clear();
     this._watch(true);
     if (c.historySize < this.history.length) this.history.length = c.historySize;
@@ -244,7 +248,7 @@ class Clipboard extends EventEmitter {
       return this._skip(f.shortcuts ? `files aren’t sent by ⌘C: copy them with ${keysLabel(f.copyKeys, 'mac')}, paste with ${keysLabel(f.pasteKeys, 'mac')}`
         : 'files aren’t sent by ⌘C: turn on the shortcuts in Files');
     }
-    if (!text) return this._picture(why);
+    if (!text) return this._picture(why, valid);
     if (text === this.lastSent || text === this.lastReceived) return;
     if (c.skipConcealed) {
       // The watcher's flag may be stale for a request; ask the helper about the current item.
@@ -269,14 +273,15 @@ class Clipboard extends EventEmitter {
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(why) {
+  async _picture(why, valid) {
     if (!this.images.canSend) return;
     let concealed = false;
     if (this.cfg.skipConcealed) {
       const info = why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({}));
       concealed = !!info.concealed;
     }
-    const r = await this.images.offerClipboard(concealed);
+    if (!valid()) return;
+    const r = await this.images.offerClipboard(concealed, { valid });
     if (r === 'sent') {
       this.lastSkip = '';
       this.emit('change');
