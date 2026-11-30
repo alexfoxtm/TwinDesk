@@ -97,13 +97,17 @@ function clip(text) {
   return redact(text).replace(/\s+$/g, '');
 }
 
-// One later try: the Metal toolchain search-path failure (with or without a numeric code), or
-// IDESimulatorFoundation DownloadsError Code=2 while another build is downloading the toolchain.
-// An ordinary provisioning failure is not retried.
+// One later try: a Metal toolchain search-path failure on the same line (with or without a
+// numeric code), or IDESimulatorFoundation DownloadsError Code=2. A line that only says the
+// search path resolved does not count, and neither does an ordinary provisioning failure.
 function transientToolchain(output) {
   const text = String(output || '');
-  if (/Metal toolchain/i.test(text) && /search[- ]?path/i.test(text)) return true;
-  return /(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text) && /IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text);
+  if (/(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text) && /IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text)) return true;
+  return text.split(/\r?\n/).some((line) => {
+    if (!/metal toolchain/i.test(line) || !/search[- ]?paths?/i.test(line)) return false;
+    if (/\b(resolv\w+|succeed\w+|success(?:ful(?:ly)?)?)\b/i.test(line) && !/\b(error|fail)\b/i.test(line)) return false;
+    return /\b(error|fail(?:ed|ure)?)\b/i.test(line) || /code\s*=\s*\d+/i.test(line);
+  });
 }
 
 function xcodeName(token) {
