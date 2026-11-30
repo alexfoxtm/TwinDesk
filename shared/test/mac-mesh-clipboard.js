@@ -455,6 +455,7 @@ test('Universal Clipboard text and pictures go through the helper within the rea
     assert.equal(cmd, 'clipboardText');
     assert.equal(args.picture, true);
     assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
+    assert.equal(args.maxTextBytes, P.CLIP_MAX_BYTES);
     return { changeCount: 2, text: '', png: pngPicture.toString('base64') };
   };
   await clip.sendIfChanged('request');
@@ -468,6 +469,30 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   assert.deepEqual(texts(), ['from the iPhone'], 'nothing published when the read takes too long');
   assert.match(clip.lastSkip, /took too long/);
   assert.equal(frames.length, 2, 'nothing sent for the timed-out snapshot');
+});
+
+test('compact mesh snapshots respect the configured cap and never publish a skipped item', async () => {
+  const { clip, helper, clipboard, texts, settings } = setup();
+  Object.assign(settings.clipboard, { maxKB: 64, images: true });
+  clip.images.policy({ images: true }, 'peer');
+  clip.onLocalCopy({ remote: true, initial: true });
+  clipboard.readImage = async () => assert.fail('an omitted picture must not be read from Electron');
+  for (const [fields, concealed, skip] of [
+    [{ textBytes: 70000 }, false, /over 64 KB/],
+    [{ textBytes: 70000 }, true, /concealed item/],
+    [{ pictureTooLarge: true }, false, /over 10 MB/],
+  ]) {
+    helper.request = async (cmd, args) => {
+      if (cmd === 'clipboardInfo') return { changeCount: 1, concealed };
+      assert.equal(cmd, 'clipboardText');
+      assert.equal(args.maxTextBytes, 64 * 1024);
+      return { changeCount: 1, ...fields };
+    };
+    await clip.sendIfChanged('switch');
+    assert.match(clip.lastSkip, skip);
+  }
+  assert.deepEqual(texts(), []);
+  assert.deepEqual(clip.history, []);
 });
 
 test('a receive-only mesh Mac compares live and queued text only with explicit local metadata (#364)', async () => {

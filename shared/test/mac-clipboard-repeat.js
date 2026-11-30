@@ -424,6 +424,7 @@ test('local and Universal Clipboard pictures use the same direct transfer and du
     assert.equal(args.picture, true);
     assert.equal(args.checkFiles, true);
     assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
+    assert.equal(args.maxTextBytes, P.CLIP_MAX_BYTES);
     return { changeCount: 2, text: '', files: [], png: pngPicture.toString('base64') };
   };
   await c.sendIfChanged('switch');
@@ -440,6 +441,32 @@ test('a replaced Universal Clipboard picture does not reach the direct transfer'
     { changeCount: 2, text: '', files: [], png: pngPicture.toString('base64') };
   await c.sendIfChanged('switch');
   assert.deepEqual(pictures(), []);
+});
+
+test('direct compact snapshot skips preserve the file, size and concealment rules', async () => {
+  const { c, helper, settings, sent } = setup();
+  Object.assign(settings.clipboard, { maxKB: 16, skipConcealed: true });
+  c.remote = true;
+  c.images.policy({ images: true });
+  read = async () => assert.fail('an omitted payload must not trigger another clipboard read');
+  for (const [fields, concealed, skip] of [
+    [{ textBytes: 17000 }, false, /over 16 KB/],
+    [{ textBytes: 17000 }, true, /concealed item/],
+    [{ hasFiles: true, textBytes: 17000 }, false, /files aren’t sent/],
+    [{ pictureTooLarge: true }, true, /picture marked private/],
+    [{ pictureTooLarge: true }, false, /over 10 MB/],
+  ]) {
+    helper.request = async (cmd, args) => {
+      if (cmd === 'clipboardInfo') return { changeCount: 1, concealed };
+      assert.equal(cmd, 'clipboardText');
+      assert.equal(args.maxTextBytes, 16 * 1024);
+      return { changeCount: 1, ...fields };
+    };
+    await c.sendIfChanged('switch');
+    assert.match(c.lastSkip, skip);
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(c.history, []);
 });
 
 test('a direct read and picture transfer stay on the socket that started them', async (t) => {

@@ -428,6 +428,8 @@ func handle(_ line: String) {
     let count = NSPasteboard.general.changeCount
     let picture = msg["picture"] as? Bool == true
     let checkFiles = msg["checkFiles"] as? Bool == true
+    let protocolTextLimit = 256 * 1024 // shared/protocol.js
+    let maxTextBytes = min(protocolTextLimit, max(0, msg["maxTextBytes"] as? Int ?? protocolTextLimit))
     DispatchQueue.global(qos: .userInitiated).async {
       let pb = NSPasteboard.general
       func read(_ count: Int) -> [String: Any]? {
@@ -438,10 +440,38 @@ func handle(_ line: String) {
           ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
           : []
         guard pb.changeCount == count, now() < deadline else { return nil }
-        var item: [String: Any] = ["changeCount": count, "text": text, "files": urls.map { $0.path }]
+        let textBytes = text.utf8.count
+        var item: [String: Any] = ["changeCount": count]
+        if textBytes <= maxTextBytes {
+          item["text"] = text
+        } else {
+          item["textBytes"] = textBytes
+        }
+        var files: [String] = []
+        var fileBudget = protocolTextLimit
+        for url in urls {
+          let path = url.path
+          fileBudget -= path.utf8.count + 3 // quotes and comma in the JSON list
+          if fileBudget < 0 || textBytes > maxTextBytes {
+            // Clipboard sharing only needs to know that Files should handle this copy.
+            item["hasFiles"] = true
+            files.removeAll()
+            break
+          }
+          files.append(path)
+        }
+        item["files"] = files
         if picture && text.isEmpty && urls.isEmpty {
           // Match the Mac clipboard's PNG read: prefer its PNG and convert other NSImage formats.
-          if let png = TDClipboardImagePNG(pb, deadline), now() < deadline { item["png"] = png.base64EncodedString() }
+          if let png = TDClipboardImagePNG(pb, deadline) {
+            guard pb.changeCount == count, now() < deadline else { return nil }
+            if let fitted = fitClipboardPNG(png, deadline: deadline) {
+              guard pb.changeCount == count, now() < deadline else { return nil }
+              item["png"] = fitted.base64EncodedString()
+            } else {
+              item["pictureTooLarge"] = true
+            }
+          }
         }
         // A text, file list or picture from a replacement copy must never be mixed with this item.
         guard pb.changeCount == count, now() < deadline else { return nil }

@@ -375,6 +375,7 @@ class Clip extends EventEmitter {
       const deadline = process.hrtime.bigint() + BigInt(REMOTE_READ_TIMEOUT_MS) * 1000000n;
       remoteItem = await this.helper.request('clipboardText', {
         picture: true, deadlineNs: String(deadline),
+        maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
       }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
       if (!valid()) return;
       const remaining = Number(deadline - process.hrtime.bigint()) / 1e6;
@@ -387,9 +388,15 @@ class Clip extends EventEmitter {
     }
     const text = remoteItem ? String(remoteItem.text || '') : await this._readText();
     if (!valid()) return;
+    if (remoteItem?.textBytes > 0) {
+      if (c.skipConcealed && remoteInfo.concealed) return this._skip('skipped a password (concealed item)');
+      return this._skip(`skipped ${Math.round(remoteItem.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
+    }
     if (!text) {
       if (!remoteItem) return this._picture(why, valid);
       if (remoteItem.png) return this._picture(why, valid, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
+      if (remoteItem.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && remoteInfo.concealed
+        ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
     }
     const otp = require('../../shared/otp.js');

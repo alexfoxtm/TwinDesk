@@ -2,6 +2,36 @@
 // Watches NSPasteboard.changeCount (cheap) so main reads the text only when it changed, and tells
 // whether the item is marked concealed/transient by a password manager (nspasteboard.org types).
 import Cocoa
+import ImageIO
+import UniformTypeIdentifiers
+
+// Match the PNG byte limit in shared/protocol.js before sending it through the helper pipe.
+func fitClipboardPNG(_ png: Data, deadline: UInt64) -> Data? {
+  let limit = 10 * 1024 * 1024
+  if png.count <= limit { return png }
+  guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+        let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+        let width = info[kCGImagePropertyPixelWidth as String] as? Int,
+        let height = info[kCGImagePropertyPixelHeight as String] as? Int else { return nil }
+  var dimension = max(width, height)
+  var bytes = png.count
+  for _ in 0..<5 {
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
+    let scale = sqrt(Double(limit) / Double(bytes)) * 0.9
+    dimension = max(1, Int((Double(dimension) * scale).rounded()))
+    let options = [kCGImageSourceCreateThumbnailFromImageAlways as String: true,
+                   kCGImageSourceThumbnailMaxPixelSize as String: dimension] as [String: Any]
+    let data = NSMutableData()
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+          let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    bytes = data.length
+    if bytes > 0 && bytes <= limit { return data as Data }
+  }
+  return nil
+}
 
 final class PasteboardWatch {
   private var timer: Timer?
