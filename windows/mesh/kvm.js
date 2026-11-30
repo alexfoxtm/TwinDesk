@@ -511,22 +511,10 @@ class Kvm {
       case 'edge':
         this._onEdge(msg);
         break;
-      // Double-tap: cursor sharing off (everything
-      // home) and on again. In keyboard-only mode (Cursor off, "Switch the keyboard with the hotkey"
-      // on) it moves the keyboard over and back instead.
+      // Double-tap: cursor sharing off (everything home) and on again.
       case 'hotkey': {
         const k = this.cfg;
         if (!this.hub.bus.connectedIds().length) break; // nothing connected: the hotkey does nothing (no sharing to switch)
-        if (k.hotkeySwitch && !k.mouse && k.keyboard && this.linked) {
-          if (this.mode !== 'home') this.home();
-          else if (!this._canDrive()) {
-            if (this.connected && !k.driveOther) this._note('Mouse and keyboard to the other computer is off');
-          } else {
-            this.helper.send('capture', { on: true, mouse: false, keyboard: true });
-            this._take({}, this.hub.selectedId);
-          }
-          break;
-        }
         // Off (by the switch, the hotkey or the other computer) → on, mouse included: the
         // state the Cursor tab's one switch shows. On → off.
         if (this.onBle && this.linked && k.mouse) { // through Bluetooth: Over Bluetooth

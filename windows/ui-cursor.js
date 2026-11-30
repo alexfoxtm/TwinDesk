@@ -73,8 +73,13 @@ UI.tab({
     const map = KvmMapUI.create({ onMove: (side, along) => api.moveKvm({ side, along }), onIdentify: () => api.identifyDisplays() });
     const status = UI.inputStatus();
     const lock = UI.cursorLock();
+    // Hotkey (double-tap: cursor sharing on or off), here from the Keyboard page, in every edition.
+    const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => api.setKeys({ hotkey: v }));
+    const hotkeyRow = UI.row(t('Hotkey'), t('Double-tap to turn cursor sharing on or off'), [hotkey]);
+    const hotkeyCard = UI.card(t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
 
     body.append(
+      hotkeyCard,
       viaCard,
       pair.el,
       lock.el,
@@ -95,6 +100,7 @@ UI.tab({
           : t('For crowded Wi-Fi where the pointer stutters. Off: everything goes over Wi-Fi'));
       }
       const k = s.kvm;
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       pair.update(s);
       viaCard.hidden = !UI.peer(s).phone;
       const br = (s.phone || {}).bridge || {};

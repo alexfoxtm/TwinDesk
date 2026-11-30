@@ -26,6 +26,10 @@ UI.tab({
       },
     });
     const portals = CursorPortalsUI.create();
+    // Hotkey (double-tap: cursor sharing on or off), here from the Keyboard page, in every edition.
+    const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => api.setKeys({ hotkey: v }));
+    const hotkeyRow = UI.row(I18n.t('Hotkey'), I18n.t('Double-tap to turn cursor sharing on or off'), [hotkey]);
+    const hotkeyCard = UI.card(I18n.t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
 
     // The crossing map: both computers' monitors; drag the other one where it is on the desk.
     const map = KvmMapUI.create({ onMove: (side, along) => api.moveKvm({ side, along }), onIdentify: () => api.identifyDisplays() });
@@ -89,6 +93,7 @@ UI.tab({
     let speedRow = null;
     body.append(
       status,
+      hotkeyCard,
       viaCard,
       UI.pair(
         UI.dir('m2w', [peerRow(I18n.t('Use {me}’s mouse and keyboard on {name}'), I18n.t('Push the pointer past the edge'), [drive])]),
@@ -119,6 +124,7 @@ UI.tab({
         bleInputRow.setHint(bleInputOn ? I18n.t('On: the pointer and keys go over Bluetooth whenever the session has it, the rest over Wi-Fi. Needs it on both computers')
           : I18n.t('For crowded Wi-Fi where the pointer stutters. Off: everything goes over Wi-Fi'));
       }
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       const k = s.kvm;
       if (!k) return;
       emergencyKey.set((s.keys && s.keys.emergencyKeys) || 'Control+Alt+Command+Escape');
