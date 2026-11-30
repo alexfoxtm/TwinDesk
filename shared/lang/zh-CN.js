@@ -2808,5 +2808,8 @@
   "Delivered": "已送达",
   "Awaiting receipt": "等待送达确认",
   "Recipient unavailable": "收件设备不可用",
-  "The attachment is no longer available.": "附件已不可用。"
+  "The attachment is no longer available.": "附件已不可用。",
+  "Up to {count} added virtual displays": "最多可添加 {count} 个虚拟显示器",
+  "Add virtual display": "添加虚拟显示器",
+  "Appears while this Mac’s screen is shared": "共享此 Mac 的屏幕时显示"
 });

@@ -2808,5 +2808,8 @@
   "Delivered": "Delivered",
   "Awaiting receipt": "Awaiting receipt",
   "Recipient unavailable": "Recipient unavailable",
-  "The attachment is no longer available.": "The attachment is no longer available."
+  "The attachment is no longer available.": "The attachment is no longer available.",
+  "Up to {count} added virtual displays": "Up to {count} added virtual displays",
+  "Add virtual display": "Add virtual display",
+  "Appears while this Mac’s screen is shared": "Appears while this Mac’s screen is shared"
 });

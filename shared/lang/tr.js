@@ -2808,5 +2808,8 @@
   "Delivered": "Teslim edildi",
   "Awaiting receipt": "Teslim onayı bekleniyor",
   "Recipient unavailable": "Alıcıya ulaşılamıyor",
-  "The attachment is no longer available.": "Ek artık kullanılamıyor."
+  "The attachment is no longer available.": "Ek artık kullanılamıyor.",
+  "Up to {count} added virtual displays": "En fazla {count} ek sanal ekran",
+  "Add virtual display": "Sanal ekran ekle",
+  "Appears while this Mac’s screen is shared": "Bu Mac’in ekranı paylaşılırken görünür"
 });

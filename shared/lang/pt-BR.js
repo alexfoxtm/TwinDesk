@@ -2808,5 +2808,8 @@
   "Delivered": "Entregue",
   "Awaiting receipt": "Aguardando confirmação",
   "Recipient unavailable": "Destinatário indisponível",
-  "The attachment is no longer available.": "O anexo não está mais disponível."
+  "The attachment is no longer available.": "O anexo não está mais disponível.",
+  "Up to {count} added virtual displays": "Até {count} telas virtuais adicionais",
+  "Add virtual display": "Adicionar tela virtual",
+  "Appears while this Mac’s screen is shared": "Aparece enquanto a tela deste Mac é compartilhada"
 });

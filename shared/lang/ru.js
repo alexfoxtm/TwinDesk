@@ -2808,5 +2808,8 @@
   "Delivered": "Доставлено",
   "Awaiting receipt": "Ожидается подтверждение",
   "Recipient unavailable": "Получатель недоступен",
-  "The attachment is no longer available.": "Вложение больше недоступно."
+  "The attachment is no longer available.": "Вложение больше недоступно.",
+  "Up to {count} added virtual displays": "До {count} дополнительных виртуальных дисплеев",
+  "Add virtual display": "Добавить виртуальный дисплей",
+  "Appears while this Mac’s screen is shared": "Появляется во время трансляции экрана этого Mac"
 });
