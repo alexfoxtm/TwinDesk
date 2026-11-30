@@ -225,8 +225,9 @@ class Clipboard extends EventEmitter {
   // its picture (Clipboard › Pictures).
   async sendIfChanged(why) {
     const c = this.cfg;
-    if (!c.enabled || !c.send || !this.server.current) return;
-    if (!this.peerAccepts) return this._skip(`${this.server.current ? this.server.current.name : 'the other computer'} doesn’t take the clipboard`);
+    const ctx = this.server.current;
+    if (!c.enabled || !c.send || !ctx) return;
+    if (!this.peerAccepts) return this._skip(`${ctx.name} doesn’t take the clipboard`);
     // A Universal Clipboard copy from another Apple device: not read the moment it lands (that
     // fetches it from there, with macOS's "Pasting from …" dialog, #211); it goes on the switch.
     if (why === 'instant' && this.remote) return;
@@ -237,23 +238,26 @@ class Clipboard extends EventEmitter {
       return true;
     };
     if (defer()) return;
+    const ws = this.server.outbound(ctx);
+    const ownsSocket = () => this._outboundIs(ctx, ws);
+    if (!ownsSocket()) return;
     const sequence = ++this.readSequence;
-    const valid = () => sequence === this.readSequence && this.server.current && this.cfg.enabled && this.cfg.send && this.peerAccepts && !defer();
+    const valid = () => sequence === this.readSequence && ownsSocket() &&
+      this.cfg.enabled && this.cfg.send && this.peerAccepts && !defer();
     ++this.readsInFlight;
     try {
-      return await this._readAndSend(why, valid);
+      return await this._readAndSend(why, ctx, valid, ownsSocket);
     } finally {
       --this.readsInFlight;
     }
   }
 
   // The read itself, counted by sendIfChanged while it runs.
-  async _readAndSend(why, valid) {
+  async _readAndSend(why, ctx, valid, ownsSocket) {
     const c = this.cfg;
     // A Universal Clipboard item is fetched from the other device when it is read, which can take
     // seconds. The helper reads it off its main thread, so this process keeps answering the other
     // computer (a switch waits for kvm.accept) while it does (#364).
-    const ctx = this.server.current;
     let remoteItem;
     let remoteInfo;
     if (this.remote) {
@@ -262,12 +266,12 @@ class Clipboard extends EventEmitter {
       remoteItem = await this.helper.request('clipboardText', {
         picture: this.images.canSend, checkFiles: true, deadlineNs: String(deadline),
       }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
-      if (!valid() || ctx !== this.server.current) return;
+      if (!valid()) return;
       const remaining = Number(deadline - process.hrtime.bigint()) / 1e6;
       if (!remoteItem || remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
       if (remoteItem.changed) return;
       remoteInfo = await this.helper.request('clipboardInfo', {}, remaining).catch(() => null);
-      if (!valid() || ctx !== this.server.current) return;
+      if (!valid()) return;
       if (process.hrtime.bigint() >= deadline) return this._skip('the copy from another Apple device took too long to read');
       if (!remoteInfo || !Number.isInteger(remoteItem.changeCount) || remoteItem.changeCount !== remoteInfo.changeCount) return;
     }
@@ -287,8 +291,8 @@ class Clipboard extends EventEmitter {
         : 'files aren’t sent by ⌘C: turn on the shortcuts in Files');
     }
     if (!text) {
-      if (!remoteItem) return this._picture(why);
-      if (remoteItem.png) return this._picture(why, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
+      if (!remoteItem) return this._picture(why, valid, ownsSocket);
+      if (remoteItem.png) return this._picture(why, valid, ownsSocket, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
       return;
     }
     if (text === this.lastSent || text === this.lastReceived) return;
@@ -308,21 +312,23 @@ class Clipboard extends EventEmitter {
     this.lastSent = text;
     this.lastReceived = null;
     this.images.text();
-    this.server.sendToClient({ t: P.T.CLIP, text });
+    this.server.send(ctx, { t: P.T.CLIP, text });
     this._remember('out', text);
     this.lastSkip = '';
     this.emit('change');
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(why, remoteInfo, png) {
+  async _picture(why, valid, ownsSocket, remoteInfo, png) {
     if (!this.images.canSend) return;
     let concealed = false;
     if (this.cfg.skipConcealed) {
       const info = remoteInfo || (why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({})));
       concealed = !!info.concealed;
     }
-    const r = await this.images.offerClipboard(concealed, png);
+    if (!valid()) return;
+    const r = await this.images.offerClipboard(concealed, png, ownsSocket);
+    if (!ownsSocket()) return;
     if (r === 'sent') {
       this.lastSkip = '';
       this.emit('change');

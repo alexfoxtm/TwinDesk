@@ -61,12 +61,13 @@ test('main path: cross-source OTP detection, dedupe, verified Use code fill, and
   resetClip();
   const sentToPeer = [];
   const helperCalls = [];
-  const socket = {};
+  const socket = { readyState: 1 };
   const server = Object.assign(new EventEmitter(), {
-    current: { deviceId: 'phone-1', name: 'Fixture Phone', os: P.OS.ANDROID, ws: socket },
+    current: { deviceId: 'phone-1', name: 'Fixture Phone', os: P.OS.ANDROID, authed: true, ws: socket },
     outbound: () => socket,
     sendToClient: (m) => { sentToPeer.push(m); return true; },
   });
+  server.send = (ctx, m) => ctx === server.current && server.sendToClient(m);
   const helper = Object.assign(new EventEmitter(), {
     running: true,
     send() {},

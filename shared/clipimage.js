@@ -35,12 +35,12 @@ class ImageOut {
   // A PNG (Buffer) to the other side. True once every piece went; false when a newer copy took
   // its place, the session went or it is too big.
   // stamp {ts, o}: when and where it was copied (shared/clipsync.js Latest, Multi-device).
-  async send(png, { w, h, shot, stamp } = {}) {
+  async send(png, { w, h, shot, stamp, ownsSocket } = {}) {
     if (!isPng(png) || png.length > MAX) return false;
     const me = { id: crypto.randomBytes(8).toString('hex') };
     this.current = me;
     const parts = Math.ceil(png.length / PART);
-    const live = () => this.current === me && this.open();
+    const live = () => this.current === me && this.open() && (!ownsSocket || ownsSocket());
     const head = { t: T.CLIP_IMAGE, id: me.id, w: dim(w), h: dim(h), bytes: png.length, parts };
     if (shot) head.shot = true;
     if (stamp) Object.assign(head, { ts: stamp.ts, o: stamp.o });
@@ -241,21 +241,26 @@ class ClipImages {
 
   // The clipboard holds no text: its picture, if there is one and it's new, goes over. Returns
   // what happened: '' (nothing to do), 'sent', or why not (for the tab's note).
-  async offerClipboard(concealed, png) {
+  async offerClipboard(concealed, png, ownsSocket) {
     if (!this.canSend) return '';
     const img = png ? this.nativeImage.createFromBuffer(png) : await this._read();
-    if (img.isEmpty()) return '';
+    if ((ownsSocket && !ownsSocket()) || img.isEmpty()) return '';
     const sig = sigOf(img);
     if (sig === this.sig.sent || sig === this.sig.received) return '';
     this.sig.sent = sig;
     if (concealed) return 'skipped a picture marked private';
-    return this._send(img);
+    const sending = this._send(img, ownsSocket);
+    if (!ownsSocket) return sending;
+    const result = await sending;
+    // A transfer interrupted by socket replacement did not deliver this signature.
+    if (!result && !ownsSocket() && this.sig.sent === sig) this.sig.sent = '';
+    return result;
   }
 
-  async _send(img) {
+  async _send(img, ownsSocket) {
     const p = pngOf(img);
     if (!p) return 'skipped a picture over ' + Math.round(MAX / 1048576) + ' MB';
-    const ok = await this.out.send(p.png, { w: p.w, h: p.h });
+    const ok = await this.out.send(p.png, { w: p.w, h: p.h, ownsSocket });
     if (!ok) return '';
     this.o.remember('out', this._item(p, img, false));
     this.o.onChange();

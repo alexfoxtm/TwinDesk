@@ -41,7 +41,7 @@ function setup() {
   const c = new Clipboard(server, helper, () => settings);
   const copies = () => sent.filter(m => m.t === P.T.CLIP).map(m => m.text);
   const pictures = () => sent.filter(m => m.t === P.T.CLIP_IMAGE);
-  return { c, server, helper, settings, copies, pictures };
+  return { c, server, helper, settings, sent, copies, pictures };
 }
 
 test('repeat, reconnect and stale read after incoming text', async () => {
@@ -434,4 +434,38 @@ test('a replaced Universal Clipboard picture does not reach the direct transfer'
     { changeCount: 2, text: '', files: [], png: pngPicture.toString('base64') };
   await c.sendIfChanged('switch');
   assert.deepEqual(pictures(), []);
+});
+
+test('a direct read and picture transfer stay on the socket that started them', async (t) => {
+  for (const heldCommand of ['clipboardText', 'clipboardInfo']) {
+    await t.test(`socket changes during ${heldCommand}`, async () => {
+      const { c, server, helper, copies } = setup();
+      c.remote = true;
+      let finish;
+      helper.request = async (cmd) => {
+        if (cmd === heldCommand) await new Promise(resolve => { finish = resolve; });
+        return { changeCount: 1, text: 'remote snapshot' };
+      };
+      const outgoing = c.sendIfChanged('switch');
+      await tick();
+      server.current.ws = { readyState: 1 };
+      finish();
+      await outgoing;
+      assert.deepEqual(copies(), []);
+    });
+  }
+
+  await t.test('socket changes while a picture part waits for backpressure', async () => {
+    const { c, server, sent } = setup();
+    c.images.policy({ images: true });
+    server.current.ws.bufferedAmount = 600 * 1024;
+    const outgoing = c.sendIfChanged('switch');
+    await tick();
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE]);
+    server.current.ws = { readyState: 1 };
+    await outgoing;
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE], 'no parts escape to the replacement socket');
+    await c.sendIfChanged('switch');
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART], 'an interrupted picture can be requested anew');
+  });
 });
