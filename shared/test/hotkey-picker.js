@@ -241,6 +241,11 @@ function mouse(os, page) {
   render(state({ mesh: { autoJoin: true }, hotkey: 'AltLeft' }));
   assert.equal(card.hidden, false, `${page} picker stays in multi-device`);
   assert.equal(sel.value, 'AltLeft');
+
+  const early = state({ hotkey: 'ControlRight' });
+  early.kvm = null;
+  try { render(early); } catch { /* Linux and Windows still read kvm after painting the shortcut */ }
+  assert.equal(sel.value, 'ControlRight', `${page} shows the saved hotkey before sharing state arrives`);
 }
 
 keyboard('mac');

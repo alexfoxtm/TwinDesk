@@ -80,8 +80,7 @@ UI.tab({
     // A phone as the peer: how the pointer and keys reach it (settings.phone.input, the phone's own toggle too).
     const via = UI.segmented([{ value: 'adb', label: 'ADB' }, { value: 'phone', label: I18n.t('Accessibility') }], (v) => api.setPhone({ input: v, inputPicked: true }));
     const viaRow = UI.row(I18n.t('Through'), I18n.t('ADB: full control. Accessibility: TwinDesk on the phone taps and types itself, over Wi-Fi, Wi-Fi Direct or Bluetooth, no developer options'), [via.el]);
-    // Double-tap turns cursor sharing on or off. The choice stays here in Multi-device too;
-    // keyboard-only switching is not offered there.
+    // Hotkey (double-tap: cursor sharing on or off), here from the Keyboard page, in every edition.
     const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => api.setKeys({ hotkey: v }));
     const hotkeyRow = UI.row(I18n.t('Hotkey'), I18n.t('Double-tap to turn cursor sharing on or off'), [hotkey]);
     const hotkeyCard = UI.card(I18n.t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
@@ -119,9 +118,9 @@ UI.tab({
         bleInputRow.setHint(bleInputOn ? I18n.t('On: the pointer and keys go over Bluetooth whenever the session has it, the rest over Wi-Fi. Needs it on both computers')
           : I18n.t('For crowded Wi-Fi where the pointer stutters. Off: everything goes over Wi-Fi'));
       }
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       const k = s.kvm;
       if (!k) return;
-      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       const [kind, text] = UI.kvmStatus(s);
       status.className = `note ${kind}`;
       status.set(text);
