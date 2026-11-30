@@ -84,7 +84,7 @@ private func readSpacesLook(_ id: Any?) {
   }
 }
 
-let virtualDisplay = VirtualDisplay()
+let virtualDisplays = VirtualDisplays()
 let injector = Injector()
 let pasteboardWatch = PasteboardWatch()
 
@@ -353,13 +353,24 @@ func handle(_ line: String) {
     default: break
     }
     reply(id, ["granted": granted])
+  case "virtualDisplaySlots":
+#if MULTI
+    reply(id, ["maxSlot": VirtualDisplays.maxSlot, "guardedInput": true])
+#else
+    reply(id, ["maxSlot": 0])
+#endif
   case "createDisplay":
+    guard let slot = VirtualDisplays.slot(msg["slot"]) else { return replyError(id, "invalid display slot") }
+#if !MULTI
+    guard slot == 0 else { return replyError(id, "invalid display slot") }
+#endif
     let width = (msg["width"] as? NSNumber)?.intValue ?? 1920
     let height = (msg["height"] as? NSNumber)?.intValue ?? 1080
     let hiDPI = (msg["hiDPI"] as? Bool) ?? false
     let hz = (msg["hz"] as? NSNumber)?.doubleValue ?? 60
     let name = (msg["name"] as? String) ?? "TwinDesk"
-    virtualDisplay.create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name) { result in
+    let instance = msg["instance"] as? Int
+    virtualDisplays.at(slot).create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance) { result in
       switch result {
       case .success(let info): reply(id, info)
       case .failure(let err): replyError(id, err.message)
@@ -408,10 +419,21 @@ func handle(_ line: String) {
           let x = (b["x"] as? NSNumber)?.doubleValue, let y = (b["y"] as? NSNumber)?.doubleValue,
           let w = (b["width"] as? NSNumber)?.doubleValue, let h = (b["height"] as? NSNumber)?.doubleValue
     else { return replyError(id, "input needs ev and bounds") }
+    let bounds = CGRect(x: x, y: y, width: w, height: h)
+    if msg["virtualDisplay"] != nil {
+#if MULTI
+      guard msg["meshScreen"] is Int,
+            let target = msg["virtualDisplay"] as? [String: Any], let slot = VirtualDisplays.slot(target["slot"]), slot > 0,
+            let display = target["id"] as? UInt32, let instance = target["instance"] as? Int,
+            virtualDisplays.matches(slot, id: display, instance: instance), CGDisplayBounds(display) == bounds else { return }
+#else
+      return
+#endif
+    }
 #if MULTI
     if let epoch = msg["meshScreen"] as? Int, !Capture.shared.allowScreenInput(epoch: epoch) { return }
 #endif
-    injector.input(ev, bounds: CGRect(x: x, y: y, width: w, height: h))
+    injector.input(ev, bounds: bounds)
   case "releaseAll":
     DragIn.shared.cancel() // first: its button must not come up as a drop
     injector.releaseAll()
@@ -581,7 +603,25 @@ func handle(_ line: String) {
     DragIn.shared.written(drag: (msg["drag"] as? String) ?? "", index: (msg["index"] as? NSNumber)?.intValue ?? -1,
                           error: msg["error"] as? String)
   case "destroyDisplay":
-    virtualDisplay.destroy()
+    guard let slot = VirtualDisplays.slot(msg["slot"]) else { return replyError(id, "invalid display slot") }
+#if !MULTI
+    guard slot == 0 else { return replyError(id, "invalid display slot") }
+#else
+    if slot > 0, let value = msg["instance"] {
+      guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+            let instance = Int(exactly: number.doubleValue), instance > 0 else {
+        return replyError(id, "invalid display instance")
+      }
+      switch virtualDisplays.destroy(slot, instance: instance) {
+      case .success(let displayID):
+        if let displayID { return reply(id, ["displayId": Int(displayID)]) }
+        return reply(id, ["displayId": NSNull()])
+      case .failure(let error):
+        return replyError(id, error.message)
+      }
+    }
+#endif
+    virtualDisplays.destroy(slot)
     reply(id)
   case "bleStart":
     BlePeripheral.shared.start(info: Data(((msg["info"] as? String) ?? "{}").utf8))
@@ -634,7 +674,7 @@ DispatchQueue.global().async {
     SpaceOverview.shared.shutdown()
     Capture.shared.stopCapture(side: nil, offset: nil) // also shows the pointer again
     injector.releaseAll()
-    virtualDisplay.destroy()
+    virtualDisplays.destroyAll()
     exit(0)
   }
 }

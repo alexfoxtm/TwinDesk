@@ -14,6 +14,7 @@
 
 const { EventEmitter } = require('events');
 const S = require('../../shared/screen-mesh.js');
+const Spaces = require('../../shared/mac-spaces.js');
 const P = require('../../shared/protocol.js');
 const { IN_TYPES } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
@@ -63,7 +64,7 @@ class StreamSet extends EventEmitter {
     st.audioOk = () => st === this.active;
     st.on('change', () => {
       const input = this._syncScreenInput(st);
-      if (st.scopedScreen) st.syncScopedScreen(false, input);
+      if (st.scopedScreen || st.choice?.extra) st.syncScopedScreen(false, input);
       this.emit('change');
     });
     this.all.push(st);
@@ -89,23 +90,31 @@ class StreamSet extends EventEmitter {
     st.syncScopedScreen?.(selected !== null && selected !== st.peer.id, input);
   }
 
-  _syncScreenInput(st) {
-    if (!this.input) return false;
+  _screenInputMapping(st) {
     const c = st.peer.current;
     const ios = c?.os === P.OS.IOS;
     const epochRequired = ios && st.viewerUsesInputEpoch === true;
-    const allowed = !this.inputLocked && this.input.enabled() && (epochRequired || c?.deviceId === this.hub.selectedId);
+    const extra = !!st.choice?.extra;
+    const allowed = !this.inputLocked && this.input.enabled() && (extra
+      ? epochRequired && this.displays.guardedExtraInput()
+      : epochRequired || c?.deviceId === this.hub.selectedId);
     const target = allowed ? st.inputTarget() : null;
     const bounds = target?.bounds;
-    const mapping = bounds ? [target.id, bounds.x, bounds.y, bounds.width, bounds.height].join(':') : null;
+    const mapping = bounds ? [target.id, target.extraInstance, bounds.x, bounds.y, bounds.width, bounds.height].join(':') : null;
+    return { c, ios, epochRequired, allowed, target, mapping };
+  }
+
+  _syncScreenInput(st) {
+    if (!this.input) return false;
+    const { c, ios, epochRequired, allowed, target, mapping } = this._screenInputMapping(st);
     const old = st.inputGrant;
     if (!mapping || old?.socket !== c?.conn || old.session !== st.session || old.mapping !== mapping || old.epochRequired !== epochRequired) {
       if (this.inputOwner?.stream === st) this._releaseInput();
       st.inputGrant = mapping ? { socket: c.conn, session: st.session, mapping, inputEpoch: ++this.inputEpoch, epochRequired, target } : null;
     }
 
-    // An iPad that negotiated epochs can control its scoped stream. A legacy iPad keeps its
-    // selected-viewer input path, still checked against the live socket, capture and policy.
+    // Added slots need epochs so queued input cannot follow the same socket to a new slot.
+    // A selected legacy iPad keeps its input path for ordinary displays.
     const on = ios ? !!st.inputGrant : allowed;
     const msg = { t: P.T.STREAM_INPUT, on };
     if (ios) {
@@ -122,6 +131,22 @@ class StreamSet extends EventEmitter {
       if (st.peer.sendToClient(msg)) st.inputState = { socket: c.conn, key };
     }
     return !!st.inputGrant;
+  }
+
+  desktopSwitchGate({ id, source, ws }) {
+    const still = Spaces.meshGate(() => this.hub.sessions.get(id), source);
+    const st = this.byId.get(id);
+    if (!still || !st?.choice?.extra) return still;
+    const grant = st.inputGrant;
+    if (!ws || source.ws !== ws || grant?.socket !== ws || !grant.epochRequired) return null;
+
+    // Each negotiated epoch has its own grant object. A queued switch cannot inherit a new one.
+    const sameGrant = () => {
+      if (!still() || this.byId.get(id) !== st || st.inputGrant !== grant || !st.choice?.extra) return false;
+      const { c, epochRequired, mapping } = this._screenInputMapping(st);
+      return epochRequired && c.conn === ws && st.session === grant.session && mapping === grant.mapping;
+    };
+    return sameGrant() ? sameGrant : null;
   }
 
   _releaseInput() {
@@ -200,7 +225,9 @@ class StreamSet extends EventEmitter {
       displays: S.normalizeDisplays(this.displays.model()),
       targets: [...this.byId].filter(([id]) => (this.hub.sessions.get(id) || {}).connected).map(([id, st]) => {
         const c = st.choice;
-        return { id, name: this.hub.sessions.get(id).displayName(), mode: c ? c.mode : 'default', displayId: c && c.displayId ? String(c.displayId) : '', status: st.view.status, active: st === a };
+        const displayId = c?.extra ? this.displays.extraDisplay(c.extra)?.id : c?.displayId;
+        return { id, name: this.hub.sessions.get(id).displayName(), mode: c ? c.mode : 'default',
+          displayId: displayId == null ? '' : String(displayId), status: st.view.status, active: st === a };
       }),
     };
   }
@@ -219,17 +246,37 @@ class StreamSet extends EventEmitter {
       delete this.table[id];
       st.choice = null;
     } else {
+      const displayId = String(choice.displayId);
+      const extra = choice.displaySlot == null ? null : this.displays.extraDisplay?.(choice.displaySlot);
+      if (choice.displaySlot != null && (choice.mode !== 'mirror' || !extra ||
+          String(extra.id) !== displayId || extra.extraInstance !== choice.displayInstance)) {
+        return { ok: false, error: 'display' };
+      }
+      if (choice.mode === 'mirror' && !extra && this.displays.byId?.(displayId)?.extra) {
+        return { ok: false, error: 'display' };
+      }
+      // The stream table tracks the configured slot even while its current display is absent.
+      const tableDisplays = [...displays, ...(this.displays.wantedExtras?.() || []).map(({ slot }) => ({ id: `extra:${slot}` }))];
       const want = choice.mode === 'virtual' ? { mode: 'virtual', size: { w: 1920, h: 1080 } }
-        : choice.mode === 'mirror' ? { mode: 'mirror', displayId: String(choice.displayId) } : { mode: choice.mode };
-      const r = S.setChoice(this.table, id, want, ids, displays);
+        : choice.mode === 'mirror' ? { mode: 'mirror', displayId: extra ? `extra:${extra.extra}` : displayId } : { mode: choice.mode };
+      const r = S.setChoice(this.table, id, want, ids, tableDisplays);
       if (!r.ok) return r;
       this.table = r.table;
-      st.choice = choice.mode === 'mirror' ? { mode: 'mirror', displayId: Number(choice.displayId) } : { mode: choice.mode };
+      st.choice = choice.mode === 'mirror'
+        ? { mode: 'mirror', ...(extra ? { extra: extra.extra } : { displayId: Number(choice.displayId) }) }
+        : { mode: choice.mode };
     }
+    st.targetChanged?.(this.hub.selectedId !== null && this.hub.selectedId !== id);
     if (typeof st.noteViewIdentity === 'function') st.noteViewIdentity();
     st.restart('target choice');
     this.emit('change');
     return { ok: true };
+  }
+
+  removeExtra(slot) {
+    for (const [id, st] of this.byId) {
+      if (st.choice?.extra === slot) this.setTarget(id, { mode: 'none' });
+    }
   }
 
   // Every device's selection epoch, after the shared display changes.

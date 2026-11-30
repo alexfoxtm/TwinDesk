@@ -2812,5 +2812,8 @@
   "Keyboard switching": "Alternância do teclado",
   "Switch the keyboard with the mouse sharing shortcut": "Alternar o teclado com o atalho de compartilhamento do mouse",
   "Only while mouse sharing is off": "Somente quando o compartilhamento do mouse estiver desativado",
-  "Double-tap the shortcut to type on {device} and back": "Pressione o atalho duas vezes para digitar em {device} e voltar"
+  "Double-tap the shortcut to type on {device} and back": "Pressione o atalho duas vezes para digitar em {device} e voltar",
+  "Up to {count} added virtual displays": "Até {count} telas virtuais adicionais",
+  "Add virtual display": "Adicionar tela virtual",
+  "Appears while this Mac’s screen is shared": "Aparece enquanto a tela deste Mac é compartilhada"
 });

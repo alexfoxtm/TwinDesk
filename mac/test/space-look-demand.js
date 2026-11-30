@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const { test } = require('node:test');
 const vm = require('node:vm');
 const { SpaceLook, meshLookOptions } = require('../space-switch');
 
@@ -153,7 +154,7 @@ async function check() {
 async function checkMesh() {
   const main = require.resolve('../mesh/main.js');
   const source = fs.readFileSync(main, 'utf8');
-  const send = source.slice(source.indexOf('function sendScreenState()'), source.indexOf('function updateScreenInputOwner()'));
+  const send = source.slice(source.indexOf('function sendScreenState()'), source.indexOf('function displayPick('));
   const services = fs.readFileSync(require.resolve('../mesh/services.js'), 'utf8');
   const wiring = services.slice(services.indexOf('  const spaceLook ='), services.indexOf('  const desktopRefresh ='));
   const listeners = services.slice(services.indexOf("  displays.on('change'"), services.indexOf('  const exits ='));
@@ -164,19 +165,24 @@ async function checkMesh() {
   const input = { releaseAll() {}, enabled: () => true };
   const requests = [];
   helper.request = () => new Promise((resolve) => requests.push(resolve));
-  const sockets = [{}, {}];
-  let selected = { deviceId: 'phone-a', conn: sockets[0], ws: {} };
+  const phoneA = { deviceId: 'phone-a', conn: {} };
+  const phoneB = { deviceId: 'phone-b', conn: {} };
+  let selected = phoneA;
   const packets = [];
   // Route.current produces a new view object each time. conn is the outbound socket.
-  const server = {
-    get current() { return selected && { ...selected }; },
-    sendToClient: (msg) => packets.push({ peer: selected.deviceId, msg }),
+  const server = { get current() { return { ...selected }; } };
+  const hub = {
+    bus: {
+      connectedIds: () => [phoneA.deviceId, phoneB.deviceId],
+      send: (peer, msg) => packets.push({ peer, msg }),
+    },
+    sessions: new Map([[phoneA.deviceId, { peerOs: 'android' }], [phoneB.deviceId, { peerOs: 'android' }]]),
   };
   let viewA = null;
-  let viewB = { id: '1', generation: 2, session: 1 };
+  let viewB = null;
   const stream = { byId: new Map([
-    ['phone-a', { viewedDisplay: () => viewA }],
-    ['phone-b', { viewedDisplay: () => viewB }],
+    [phoneA.deviceId, { peer: { current: phoneA }, viewedDisplay: () => viewA }],
+    [phoneB.deviceId, { peer: { current: phoneB }, viewedDisplay: () => viewB }],
   ]), restart() {} };
   let sendState;
   let timer;
@@ -189,24 +195,23 @@ async function checkMesh() {
   });
   sendState = vm.runInNewContext(send + '\nsendScreenState;', {
     require: require('node:module').createRequire(main),
-    updateScreenInputOwner() {},
-    screenStateKey: '', previewShots: null,
-    displayMode: () => 'mirror', P: { T: { SCREEN_STATE: 'screen.state' } },
-    settings: { sharing: { on: true } }, peer: server,
+    screenStateKey: '', screenStateSockets: new Map(), previewShots: null, sharingBy: '',
+    displayMode: () => 'mirror', P: require('../../shared/protocol.js'),
+    settings: { sharing: { on: true } }, hub,
     svc: { stream, spaceLook, displays, input },
   });
   const flush = () => { const fn = timer; timer = null; if (fn) fn(); };
   const finish = async (value = look) => { requests.shift()(value); await new Promise(setImmediate); };
 
   sendState();
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 0, 'a periodic push does not poll while no viewer has a picture');
+  assert.equal(packets.length, 2);
   sendState();
-  assert.equal(spaceLook.pendingDemand, null, 'fresh route view wrappers keep the same demand');
-  await finish();
-  spaceLook.at = 0;
+  assert.equal(packets.length, 2, 'the same outbound sockets deduplicate an unchanged state');
+  phoneA.conn = {};
   sendState();
-  assert.equal(requests.length, 0, 'another phone’s live picture does not make this phone poll');
-  assert.equal(packets.at(-1).msg.spaces, false);
+  assert.equal(packets.length, 4, 'a new outbound socket receives the unchanged state');
+  assert.equal(packets.findLast((p) => p.peer === phoneA.deviceId).msg.spaces, false);
 
   // These lifecycle events must force a read even with no picture and inside the throttle.
   for (const fire of [() => displays.emit('change'), () => helper.emit('ready'), () => helper.emit('event', 'activeSpaceChanged')]) {
@@ -219,23 +224,30 @@ async function checkMesh() {
   }
 
   helper.emit('ready');
-  selected = { ...selected, conn: sockets[1] }; // host-side ws can stay the same
+  phoneA.conn = {};
   flush();
   assert.equal(requests.length, 0, 'an invalidation for the old outbound socket cannot run');
-  sendState();
-  assert.equal(requests.length, 1, 'the same device on a new outbound socket has fresh demand');
-  viewA = { id: '1', generation: 1, session: 1 };
-  sendState();
-  assert.ok(spaceLook.pendingDemand);
-  selected = { deviceId: 'phone-b', conn: {} };
+
+  helper.emit('event', 'activeSpaceChanged');
+  flush();
+  assert.equal(requests.length, 1, 'a new invalidation uses the replacement socket');
+  helper.emit('event', 'activeSpaceChanged');
+  flush();
+  assert.ok(spaceLook.pendingDemand, 'route view wrappers preserve the busy session identity');
+  selected = phoneB;
   await finish({ ...look, spans: true });
   assert.equal(requests.length, 0, 'neither the old read nor its queued demand can follow selection');
   assert.equal(spaceLook.current(), look);
+
+  selected = phoneA;
+  viewB = { id: '1', generation: 2, session: 1 };
+  spaceLook.at = 0;
   sendState();
-  assert.equal(requests.length, 1);
-  viewA = null;
+  assert.equal(requests.length, 1, 'an unselected live viewer can refresh the Mesh catalog');
+  viewA = { id: '1', generation: 1, session: 1 };
   await finish({ ...look, ax: true });
-  assert.equal(spaceLook.current().ax, true, 'the other phone’s stream change does not cancel the selected viewer’s read');
+  assert.equal(spaceLook.current().ax, true, 'another phone changing its view does not cancel the live viewer’s read');
+  selected = phoneB;
   helper.emit('event', 'activeSpaceChanged');
   flush();
   assert.equal(requests.length, 1);
@@ -244,7 +256,5 @@ async function checkMesh() {
   assert.equal(spaceLook.current().spans, undefined, 'the selected stream changing generation cancels its read');
 }
 
-check().then(checkMesh).then(() => console.log('space-look demand passed')).catch(err => {
-  console.error(err);
-  process.exitCode = 1;
-});
+test('Direct Space Look demand', check);
+test('Mesh Space Look demand', checkMesh);

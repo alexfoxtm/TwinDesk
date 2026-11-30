@@ -7,9 +7,12 @@
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const Module = require('module');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
 const P = require('../../../shared/protocol.js');
 const { StreamSet } = require('../streams.js');
 const { Input } = require('../../input.js');
+const { SpaceSwitch } = require('../../space-switch.js');
 const { node, close, waitFor, pairPhone, helloPhone, hello, rawConnect } = require('./lib/mesh.js');
 
 const T = P.T;
@@ -79,32 +82,98 @@ test('a stream per device, choices of their own, the single-stream API follows t
   }
 });
 
-function receiveFixture(A) {
+function receiveFixture(A, { realDisplays = false } = {}) {
+  const screen = new EventEmitter();
+  const nativeDisplays = new Map();
+  const slotIds = new Map();
+  const injected = [];
+  const displayCommands = [];
+  const makeDisplay = (id, width, height, x, y, scaleFactor = 1) => ({
+    id, label: `Display ${id}`, size: { width, height }, bounds: { x, y, width, height }, scaleFactor,
+  });
+  const primary = makeDisplay(1, 1512, 982, 0, 0, 2);
+  screen.getAllDisplays = () => [primary, ...nativeDisplays.values()];
+  screen.getPrimaryDisplay = () => primary;
+  const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
+  let displayRequest;
+  let nextContents = 0;
+  let probeReply = { maxSlot: 4, guardedInput: true };
+  let captureSources = () => screen.getAllDisplays().map(({ id }) => ({
+    display_id: String(id), id: `screen:${id}:0`,
+  }));
+  class CaptureWindow extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = Object.assign(new EventEmitter(), { id: ++nextContents });
+    }
+    isDestroyed() { return this.destroyed === true; }
+    destroy() {
+      this.destroyed = true;
+      this.emit('closed');
+    }
+    async loadFile() {}
+  }
+  const electron = {
+    screen, ipcMain, BrowserWindow: CaptureWindow, webContents: { fromFrame: (frame) => frame },
+    session: { defaultSession: { setDisplayMediaRequestHandler(fn) { displayRequest = fn; } } },
+    desktopCapturer: { getSources: async () => captureSources() },
+    systemPreferences: { getMediaAccessStatus: () => 'granted' },
+  };
   const load = Module._load;
-  Module._load = function (request, parent, isMain) {
-    if (request === 'electron') return {
-      ipcMain: Object.assign(new EventEmitter(), { handle() {} }),
-      session: { defaultSession: { setDisplayMediaRequestHandler() {} } },
-    };
+  const ipcPath = require.resolve('../ipc.js');  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return electron;
     if (request === '../audiohub.js') return {};
+    if (request === './store' && parent.filename === ipcPath) return { saveSettings() {} };
     return load.call(this, request, parent, isMain);
   };
-  let Stream;
-  try { ({ Stream } = require('../stream.js')); }
-  finally { Module._load = load; }
-  const settings = { sharing: { on: false, remote: true } };
+  let Stream, DirectDisplays, MeshDisplays, setupIpc;
+  try {
+    delete require.cache[require.resolve('../stream.js')];
+    ({ Stream } = require('../stream.js'));
+    if (realDisplays) {
+      delete require.cache[require.resolve('../displays.js')];
+      delete require.cache[require.resolve('../../displays.js')];
+      ({ Displays: DirectDisplays } = require('../../displays.js'));
+      ({ Displays: MeshDisplays } = require('../displays.js'));
+      delete require.cache[ipcPath];
+      ({ setupIpc } = require(ipcPath));
+    }
+  } finally { Module._load = load; }
+  const settings = { sharing: { on: false, remote: true }, virtual: { enabled: false } };
   const target = { id: 1, label: 'Built-in', primary: true, pixelWidth: 3024, pixelHeight: 1964,
     bounds: { x: 0, y: 0, width: 1512, height: 982 } };
   const left = { id: 2, label: 'Left', pixelWidth: 1920, pixelHeight: 1080,
     bounds: { x: -1920, y: 0, width: 1920, height: 1080 } };
   const extended = { id: 9, label: 'TwinDesk', virtual: true, pixelWidth: 1920, pixelHeight: 1080,
     bounds: { x: 1512, y: 0, width: 1920, height: 1080 } };
-  const displays = Object.assign(new EventEmitter(), {
+  const removeDisplay = (slot) => {
+    const d = nativeDisplays.get(slot);
+    nativeDisplays.delete(slot);
+    if (d) screen.emit('display-removed', {}, d);
+  };
+  const helper = Object.assign(new EventEmitter(), {
+    proc: {},
+    send: (op, data) => injected.push({ op, ...data }),
+    async request(command, args = {}) {
+      displayCommands.push([command, args.slot]);
+      if (command === 'virtualDisplaySlots') {
+        if (probeReply instanceof Error) throw probeReply;
+        return probeReply;
+      }
+      const { slot = 0, instance, width, height, hiDPI } = args;
+      if (command === 'destroyDisplay') return removeDisplay(slot);
+      const id = slotIds.get(slot) ?? 100 + slot;
+      const d = makeDisplay(id, width, height, slot * -2600, slot * 650, hiDPI ? 2 : 1);
+      nativeDisplays.set(slot, d);
+      screen.emit('display-added', {}, d);
+      return { displayId: id, instance };
+    },
+  });
+  const displays = realDisplays ? new MeshDisplays(helper, () => settings) : Object.assign(new EventEmitter(), {
     model: () => MODEL, target: () => target, list: () => [target, left, extended], setOverride() {},
   });
   const started = [];
-  const injected = [];
-  const helper = Object.assign(new EventEmitter(), { send: (op, data) => injected.push({ op, ...data }) });
+  const stopped = [];
   const input = new Input(new EventEmitter(), helper, displays, {
     listen: false, enabled: () => settings.streamInput !== false, swapKeys: () => false,
   });
@@ -112,17 +181,27 @@ function receiveFixture(A) {
     hub: A.hub, server: A.server, displays, input,
     make: (peer) => {
       const stream = new Stream(peer, displays, () => settings, { release() {}, loopback() {} });
-      stream._ensureWindow = async () => {};
-      stream._source = async () => ({ id: 'screen:1:0' });
+      if (!realDisplays) {
+        stream._ensureWindow = async () => {};
+        stream._source = async () => ({ id: 'screen:1:0' });
+      }
       stream._toWindow = (ch, m) => {
+        if (ch === 'stop') stopped.push(peer.id);
         if (ch !== 'start') return;
-        started.push([peer.id, m.session]);
-        stream._setStatus('live');
+        started.push([peer.id, m.session, m.sourceId]);
+        if (realDisplays) ipcMain.emit('capture:state', { sender: stream.win.webContents }, { session: m.session, status: 'live' });
+        else stream._setStatus('live');
       };
       return stream;
     },
   });
-  return { set, settings, started, injected, target, left, extended, helper };
+  setupIpc?.({ settings, displays, stream: set, pushState() {}, state: { connect: {}, permissions: {} } });
+  return { set, settings, started, stopped, injected, target, left, extended, helper, displays, ipcMain,
+    slotIds, removeDisplay, displayCommands, nativeDisplays, screen, makeDisplay,
+    makeDirectDisplays: () => new DirectDisplays(helper, () => settings),
+    setProbeReply: (reply) => { probeReply = reply; },
+    setCaptureSources: (lookup) => { captureSources = lookup; },
+    sourceFor: (frame) => new Promise((resolve) => displayRequest({ frame }, resolve)) };
 }
 
 async function ipadFixture(A) {
@@ -445,6 +524,792 @@ test('iPad stream input retires on policy, Stop, remap and socket replacement', 
     await fallback;
     assert.strictEqual(injected.length, countBeforeFallback, 'a fallback socket cannot use the new grant');
     await press();
+  } finally {
+    close(A);
+  }
+});
+
+async function attachIpad(A, slot) {
+  const name = `iPad ${slot}`;
+  const paired = await pairPhone(A, { name, os: P.OS.IOS });
+  paired.client.close();
+  const { client, reply } = await hello(A.port, { ...paired, name, os: P.OS.IOS });
+  assert.strictEqual(reply.t, T.WELCOME);
+  return { id: paired.id, client };
+}
+
+const extraChoice = (d) => ({ mode: 'mirror', displayId: d.id, displaySlot: d.extra, displayInstance: d.extraInstance });
+const grantFor = (client, st) => client.until((m) => m.t === T.STREAM_INPUT && m.on &&
+  Number.isSafeInteger(m.inputEpoch) && m.inputEpoch === st.inputGrant?.inputEpoch);
+const sendInput = (client, grant, t) => client.send({ t, x: 0.25, y: 0.75, session: grant.session, inputEpoch: grant.inputEpoch });
+
+test('added displays require a current guarded Mesh helper and never hide ambiguity from capture selection', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper, displayCommands, makeDirectDisplays, nativeDisplays,
+      screen, setProbeReply, setCaptureSources } = receiveFixture(A, { realDisplays: true });
+    const { viewerPick } = require('../../../shared/screen-pick.js');
+    settings.sharing.on = true;
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    const direct = makeDirectDisplays();
+    await direct.applyVirtual();
+    assert.deepStrictEqual(displayCommands, []);
+    assert.deepStrictEqual(direct.wantedExtras(), []);
+    assert.deepStrictEqual(direct.list().map((d) => d.id), [1]);
+    assert.strictEqual(viewerPick({ displayId: 101 }, direct.list()).ok, false);
+    const picked = viewerPick({ displayId: 1 }, direct.list());
+    settings.sharing.displayId = picked.displayId;
+    assert.strictEqual(direct.target().id, picked.displayId);
+
+    helper.proc = null;
+    await displays.applyVirtual();
+    assert.deepStrictEqual(displayCommands, []);
+    helper.proc = {};
+    setProbeReply(new Error('helper: virtualDisplaySlots timed out'));
+    await displays.applyVirtual();
+    assert.strictEqual(displays.extraDisplay(1), null);
+    setProbeReply({ maxSlot: 4 }); // Older binary advertised slots without a guarded capability.
+    await displays.applyVirtual();
+    await displays.applyVirtual();
+    assert.strictEqual(displays.extraDisplay(1), null);
+    assert.deepStrictEqual(displayCommands, Array.from({ length: 2 }, () => ['virtualDisplaySlots', undefined]));
+    helper.proc = {};
+    setProbeReply({ maxSlot: 4, guardedInput: true });
+
+    const st = set.first;
+    const target = displays.target();
+    const unnamed = { display_id: '', id: 'screen:unnamed:0' };
+    const exact = { display_id: '1', id: 'screen:1:0' };
+    const request = helper.request.bind(helper);
+    const late = { ...screen.getPrimaryDisplay(), id: 101 };
+    let finishCreate;
+    helper.request = (cmd, args) => cmd === 'createDisplay'
+      ? new Promise((resolve) => { finishCreate = () => resolve({ displayId: late.id, instance: args.instance }); })
+      : request(cmd, args);
+    setCaptureSources(() => [unnamed]);
+    assert.strictEqual(await st._source(target), unnamed, 'legacy single-display fallback');
+    const apply = displays.applyVirtual();
+    await waitFor(() => finishCreate, 'a slot is pending before it appears in Electron');
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    await assert.rejects(st._source(target), { code: 'UNVERIFIED_DISPLAY' });
+    setCaptureSources(() => [unnamed, exact]);
+    assert.strictEqual(await st._source(target), exact, 'exact display IDs work during a slot transition');
+    finishCreate();
+    await apply;
+    assert.strictEqual(displays.extraDisplay(1), null, 'Electron missed the enumeration deadline');
+    setCaptureSources(() => [unnamed]);
+    await assert.rejects(st._source(target), { code: 'UNVERIFIED_DISPLAY' });
+    setCaptureSources(() => [unnamed, exact]);
+    assert.strictEqual(await st._source(target), exact, 'exact IDs still work after the deadline');
+
+    let finishDestroy;
+    helper.request = (cmd, args) => cmd === 'destroyDisplay'
+      ? new Promise((resolve) => { finishDestroy = resolve; })
+      : request(cmd, args);
+    settings.virtuals = [];
+    const remove = displays.applyVirtual();
+    await waitFor(() => finishDestroy, 'the slot is retiring');
+    nativeDisplays.set(1, late);
+    screen.emit('display-added', {}, late);
+    assert.deepStrictEqual(displays.list().map((d) => d.id), [1]);
+    assert.strictEqual(await st._source(target), exact, 'the unaffected exact ID still works during retirement');
+    setCaptureSources(() => [unnamed]);
+    await assert.rejects(st._source(target), { code: 'UNVERIFIED_DISPLAY' });
+    finishDestroy();
+    await remove;
+    assert.strictEqual(displays.byId(late.id), null, 'native acknowledgment cannot promote a lingering slot');
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    nativeDisplays.delete(1);
+    screen.emit('display-removed', {}, late);
+    await waitFor(() => displays.unnamedSourceFence(target) != null, 'Electron reconciled the removal');
+    assert.strictEqual(await st._source(target), unnamed);
+  } finally {
+    close(A);
+  }
+});
+
+test('a destroy timeout keeps an unseen slot fenced through retry and helper relaunch', async () => {
+  const A = await node('A');
+  try {
+    const { settings, displays, helper, nativeDisplays, screen } = receiveFixture(A, { realDisplays: true });
+    const target = displays.target();
+    const late = { ...screen.getPrimaryDisplay(), id: 101 };
+    const show = () => {
+      nativeDisplays.set(1, late);
+      screen.emit('display-added', {}, late);
+    };
+    const removeFromInventory = () => {
+      nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, late);
+    };
+    const request = helper.request.bind(helper);
+    const creates = [];
+    const destroys = [];
+    helper.request = (cmd, args) => {
+      if (cmd === 'createDisplay') {
+        creates.push(args);
+        return Promise.resolve({ instance: args.instance, displayId: late.id });
+      }
+      if (cmd === 'destroyDisplay') return new Promise((resolve, reject) => {
+        destroys.push({ args, process: helper.proc, resolve, reject });
+      });
+      return request(cmd, args);
+    };
+    displays._waitForDisplay = async () => {}; // The preceding test exercises the real deadline.
+    settings.sharing.on = true;
+    const config = { slot: 1, width: 1280, height: 720 };
+    settings.virtuals = [config];
+    await displays.applyVirtual();
+    settings.virtuals = [];
+    const removal = displays.applyVirtual();
+    await waitFor(() => destroys.length === 1, 'first native destroy');
+    destroys[0].reject(new Error('helper: destroyDisplay timed out'));
+    await removal;
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    await waitFor(() => destroys.length === 2, 'automatic retry of native destroy', 3000);
+    assert.deepStrictEqual(destroys[0].args, { slot: 1, instance: creates[0].instance });
+    assert.deepStrictEqual(destroys[1].args, destroys[0].args);
+    assert.strictEqual(destroys[1].process, destroys[0].process);
+    destroys[1].reject(new Error('helper: destroyDisplay timed out'));
+    await displays.applying;
+    assert.strictEqual(displays.retirementTimer, null, 'no further automatic retry after the second timeout');
+    const retry = displays.applyVirtual();
+    await waitFor(() => destroys.length === 3, 'a new apply can retry native destroy');
+    assert.deepStrictEqual(destroys[2].args, destroys[0].args);
+    destroys[2].resolve({ displayId: late.id });
+    await retry;
+    assert.strictEqual(displays.unnamedSourceFence(target), null, 'an absent snapshot before a late add is inconclusive');
+    show();
+    assert.strictEqual(displays.byId(late.id), null, 'a late add after the acknowledgment is still quarantined');
+    removeFromInventory();
+    await waitFor(() => displays.unnamedSourceFence(target) != null, 'native and Electron retirement agree');
+
+    settings.virtuals = [config];
+    await displays.applyVirtual();
+    settings.virtuals = [];
+    const oldDestroy = displays.applyVirtual();
+    await waitFor(() => destroys.length === 4, 'destroy pending on the old helper');
+    helper.proc = null;
+    helper.emit('exit', 0);
+    helper.proc = {};
+    settings.virtuals = [config];
+    const relaunch = displays.applyVirtual();
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    show();
+    assert.strictEqual(displays.byId(late.id), null, 'helper exit leaves its late ID quarantined');
+    removeFromInventory();
+    destroys[3].resolve({ displayId: late.id });
+    await oldDestroy;
+    await relaunch;
+    assert.strictEqual(creates.length, 3);
+    assert.strictEqual(destroys.length, 4, 'the old request is never retried on the replacement helper');
+    screen.emit('display-removed', {}, late); // A delayed old removal arrives before the new add.
+    helper.emit('event', 'displayTerminated', creates[1]);
+    show();
+    assert.strictEqual(displays.extraDisplay(1)?.extraInstance, creates[2].instance);
+    assert.strictEqual(displays.target().id, target.id);
+  } finally {
+    close(A);
+  }
+});
+
+test('late and duplicate removals of a reused ID leave the unseen retirement fenced', async () => {
+  for (const firstVisible of [true, false]) {
+    const A = await node('A');
+    try {
+      const { set, settings, displays, helper, nativeDisplays, screen, makeDisplay, setCaptureSources } =
+        receiveFixture(A, { realDisplays: true });
+      const target = displays.target();
+      const old = makeDisplay(101, 1280, 720, -1280, 0);
+      const late = makeDisplay(101, 2560, 1440, -2560, 0);
+      const exact = { display_id: '1', id: 'screen:1:0' };
+      const unnamed = { display_id: '', id: 'screen:unnamed:0' };
+      const createInstances = [];
+      const request = helper.request.bind(helper);
+      helper.request = async (cmd, args) => {
+        if (cmd === 'createDisplay') {
+          if (firstVisible && !createInstances.length) nativeDisplays.set(1, old);
+          createInstances.push(args.instance);
+          return { displayId: late.id, instance: args.instance, bounds: { width: args.width, height: args.height },
+            pixelWidth: args.width, pixelHeight: args.height,
+            pixelModes: args.width === 1280 ? ['1280x720', '1920x1080'] : ['2560x1440'] };
+        }
+        if (cmd === 'destroyDisplay') {
+          nativeDisplays.delete(1); // Electron's removal callback can lag this inventory change.
+          return { displayId: late.id };
+        }
+        return request(cmd, args);
+      };
+      displays._waitForDisplay = async () => {};
+      settings.sharing.on = true;
+      for (const panel of [old, late]) {
+        settings.virtuals = [{ slot: 1, ...panel.size }];
+        await displays.applyVirtual();
+        settings.virtuals = [];
+        await displays.applyVirtual();
+      }
+      assert.notStrictEqual(createInstances[0], createInstances[1]);
+      const retiring = firstVisible ? [createInstances[1]] : createInstances;
+      assert.deepStrictEqual([...displays.retiringExtras].map((x) => x.instance), retiring);
+      for (let i = 0; i < 2; i++) screen.emit('display-removed', {}, old);
+      screen.emit('display-added', {}, old); // A stale add without inventory presence is also inconclusive.
+      helper.emit('event', 'displayTerminated', { slot: 1, instance: createInstances[0], displayId: late.id });
+      assert.deepStrictEqual([...displays.retiringExtras].map((x) => x.instance), retiring);
+      assert.strictEqual(displays.unnamedSourceFence(target), null);
+      setCaptureSources(() => [unnamed, exact]);
+      assert.strictEqual(await set.first._source(target), exact);
+      setCaptureSources(() => [unnamed]);
+      await assert.rejects(set.first._source(target), { code: 'UNVERIFIED_DISPLAY' });
+
+      nativeDisplays.set(1, late);
+      screen.emit('display-added', {}, late);
+      screen.emit('display-removed', {}, late); // A duplicate cannot override the current inventory.
+      assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id]);
+      assert.strictEqual(displays.unnamedSourceFence(target), null);
+      nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, late);
+      assert.strictEqual(displays.retiringExtras.size, 0);
+      assert.strictEqual(await set.first._source(target), unnamed);
+    } finally {
+      close(A);
+    }
+  }
+});
+
+test('a reused ID still showing the older allocation cannot publish or discharge its replacement', async () => {
+  for (const { width, height, scaled, afterReply } of [
+    { width: 2560, height: 1440 }, // Outside the older allocation's offered modes.
+    { width: 1280, height: 720 }, // Same default mode.
+    { width: 1920, height: 1080, scaled: true }, // The old panel changes mode while create is pending.
+    { width: 1920, height: 1080, scaled: true, afterReply: true }, // The old mode first arrives after the reply.
+  ]) {
+    const A = await node('A');
+    try {
+      const { set, settings, displays, helper, nativeDisplays, screen, makeDisplay, setCaptureSources } =
+        receiveFixture(A, { realDisplays: true });
+      const target = displays.target();
+      const exact = { display_id: String(target.id), id: 'screen:1:0' };
+      const unnamed = { display_id: '', id: 'screen:unnamed:0' };
+      const old = makeDisplay(101, 1280, 720, -1280, 0);
+      const next = makeDisplay(101, width, height, -width, 0);
+      const stale = scaled ? { ...next, label: old.label } : old;
+      const distinct = width === 2560;
+      const request = helper.request.bind(helper);
+      let confirmReplacement;
+      helper.request = async (cmd, args) => {
+        if (cmd === 'destroyDisplay') return { displayId: old.id };
+        if (cmd !== 'createDisplay') return request(cmd, args);
+        const reply = { displayId: old.id, instance: args.instance, bounds: { width: args.width, height: args.height },
+          pixelWidth: args.width, pixelHeight: args.height,
+          pixelModes: args.width === 1280 ? ['1280x720', '1920x1080'] : [`${args.width}x${args.height}`] };
+        if (args.name === 'replacement') return new Promise((resolve) => { confirmReplacement = () => resolve(reply); });
+        return reply;
+      };
+      settings.sharing.on = true;
+      settings.virtuals = [{ slot: 1, ...old.size }];
+      const initial = displays.applyVirtual();
+      await waitFor(() => displays.extras.get(1)?.cancelWait, 'the old allocation is awaiting enumeration');
+      settings.virtuals = [];
+      await displays.applyVirtual();
+      await initial;
+
+      settings.virtuals = [{ slot: 1, ...next.size, name: 'replacement' }];
+      const replacement = displays.applyVirtual();
+      await waitFor(() => confirmReplacement, 'the replacement create is pending');
+      if (afterReply) {
+        confirmReplacement();
+        await waitFor(() => displays.extras.get(1)?.cancelWait, 'the replacement reply arrived before Electron');
+        nativeDisplays.set(1, stale);
+        screen.emit('display-added', {}, stale);
+      } else {
+        nativeDisplays.set(1, old);
+        screen.emit('display-added', {}, old);
+        if (scaled) {
+          nativeDisplays.set(1, stale);
+          screen.emit('display-metrics-changed', {}, stale);
+        }
+        confirmReplacement();
+      }
+      await replacement;
+      assert.strictEqual(displays.extraDisplay(1), null, 'the existing inventory entry cannot publish the new slot');
+      assert.ok([...displays.retiringExtras][0].observedPixels.has(`${stale.size.width}x${stale.size.height}`));
+
+      settings.virtuals = [];
+      await displays.applyVirtual();
+      if (!afterReply) nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, stale);
+      assert.strictEqual(displays.unnamedSourceFence(target), null, 'the older removal leaves the replacement fenced');
+      setCaptureSources(() => [exact]);
+      assert.strictEqual(await set.first._source(target), exact);
+      setCaptureSources(() => [unnamed]);
+      await assert.rejects(set.first._source(target), { code: 'UNVERIFIED_DISPLAY' });
+
+      nativeDisplays.set(1, next);
+      screen.emit('display-added', {}, next);
+      screen.emit('display-removed', {}, stale); // A late old callback cannot supersede the inventory.
+      assert.strictEqual(displays.byId(next.id), null, 'a late replacement cannot enter the ordinary picker');
+      nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, next);
+      if (!distinct) {
+        assert.strictEqual(displays.unnamedSourceFence(target), null, 'overlapping modes cannot resolve the conflicting lifetimes');
+      } else {
+        assert.strictEqual(await set.first._source(target), unnamed);
+      }
+    } finally {
+      close(A);
+    }
+  }
+});
+
+test('a distinguishable replacement is selectable in either create reply order', async () => {
+  for (const beforeReply of [true, false]) {
+    const A = await node('A');
+    try {
+      const { settings, displays, helper, nativeDisplays, screen, makeDisplay } =
+        receiveFixture(A, { realDisplays: true });
+      const id = 101;
+      const replacement = makeDisplay(id, 2560, 1440, -2560, 0);
+      const request = helper.request.bind(helper);
+      let confirmReplacement, replacementInstance;
+      helper.request = async (cmd, args) => {
+        if (cmd === 'destroyDisplay') return { displayId: id };
+        if (cmd !== 'createDisplay') return request(cmd, args);
+        const { instance, width, height } = args;
+        const reply = { displayId: id, instance, bounds: { width, height }, pixelWidth: width, pixelHeight: height,
+          pixelModes: width === 1280 ? ['1280x720', '1920x1080'] : ['2560x1440'] };
+        if (width === 1280) return reply;
+        replacementInstance = instance;
+        return new Promise((resolve) => { confirmReplacement = () => resolve(reply); });
+      };
+      settings.sharing.on = true;
+      settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+      const initial = displays.applyVirtual();
+      await waitFor(() => displays.extras.get(1)?.cancelWait, 'the old allocation is awaiting enumeration');
+      settings.virtuals = [];
+      await displays.applyVirtual();
+      await initial;
+
+      settings.virtuals = [{ slot: 1, ...replacement.size }];
+      const apply = displays.applyVirtual();
+      await waitFor(() => confirmReplacement, 'the replacement create is pending');
+      if (!beforeReply) {
+        confirmReplacement();
+        await waitFor(() => displays.extras.get(1)?.cancelWait, 'the reply arrived before Electron');
+      }
+      nativeDisplays.set(1, replacement);
+      screen.emit('display-added', {}, replacement);
+      if (beforeReply) {
+        assert.strictEqual(displays.byId(id), null, 'the pending observation stays out of the picker');
+        confirmReplacement();
+      }
+      await apply;
+      assert.strictEqual(displays.extraDisplay(1)?.extraInstance, replacementInstance,
+        `the replacement is selectable when Electron arrives ${beforeReply ? 'before' : 'after'} the reply`);
+    } finally {
+      close(A);
+    }
+  }
+});
+
+test('a helper exit before the create reply permits only an exactly verified replacement', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper, nativeDisplays, screen, makeDisplay, setCaptureSources } =
+      receiveFixture(A, { realDisplays: true });
+    const target = displays.target();
+    const oldProcess = helper.proc;
+    const extend = makeDisplay(9, 1920, 1080, 1512, 0);
+    const replacement = makeDisplay(101, 1280, 720, -1280, 0);
+    const unknown = makeDisplay(102, 1280, 720, 1512, 0);
+    const request = helper.request.bind(helper);
+    const creates = [];
+    let extendCreates = 0;
+    let rejectCreate;
+    helper.request = (cmd, args) => {
+      if (cmd !== 'createDisplay') return request(cmd, args);
+      if (!args.slot) {
+        extendCreates++;
+        nativeDisplays.set(0, extend);
+        screen.emit('display-added', {}, extend);
+        return Promise.resolve({ displayId: extend.id });
+      }
+      creates.push(args);
+      if (helper.proc === oldProcess) return new Promise((_, reject) => { rejectCreate = reject; });
+      return Promise.resolve({ displayId: replacement.id, instance: args.instance });
+    };
+    settings.sharing.on = true;
+    settings.virtual = { enabled: true, width: 1920, height: 1080 };
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    const interrupted = displays.applyVirtual();
+    await waitFor(() => rejectCreate, 'the old helper has a pending create');
+    assert.strictEqual(displays.virtualTarget()?.id, extend.id);
+    helper.proc = null;
+    rejectCreate(new Error('helper exited')); // MeshHelper rejects pending requests before emitting exit.
+    helper.emit('exit', 1);
+    await interrupted;
+    nativeDisplays.delete(0);
+    screen.emit('display-removed', {}, extend);
+
+    nativeDisplays.set(2, unknown);
+    screen.emit('display-added', {}, unknown);
+    screen.emit('display-added', {}, screen.getPrimaryDisplay()); // Duplicate ordinary-display notification.
+    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id]);
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    helper.proc = {};
+    const recover = displays.applyVirtual();
+    await waitFor(() => creates.length === 2, 'the replacement helper is asked to recreate the slot');
+    assert.strictEqual(displays.extraDisplay(1), null, 'the helper reply alone cannot publish the slot');
+    nativeDisplays.set(1, replacement);
+    screen.emit('display-added', {}, replacement);
+    await recover;
+    await displays.applyVirtual();
+    helper.emit('event', 'displayTerminated', { ...creates[0], displayId: unknown.id });
+    screen.emit('display-removed', {}, replacement); // The current inventory still contains the replacement.
+    const extra = displays.extraDisplay(1);
+    assert.strictEqual(extra?.extraInstance, creates[1].instance);
+    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id, extend.id, replacement.id]);
+    assert.strictEqual(displays.virtualTarget()?.id, extend.id);
+    assert.strictEqual(displays.target()?.id, extend.id);
+    assert.strictEqual(extendCreates, 2, 'the second apply reuses the current helper’s Extend display');
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+
+    const exact = { display_id: String(target.id), id: 'screen:1:0' };
+    const exactExtend = { display_id: String(extend.id), id: 'screen:9:0' };
+    const exactReplacement = { display_id: String(replacement.id), id: 'screen:101:0' };
+    setCaptureSources(() => [exact, exactExtend, exactReplacement]);
+    assert.strictEqual(await set.first._source(target), exact);
+    assert.strictEqual(await set.first._source(displays.virtualTarget()), exactExtend);
+    assert.strictEqual(await set.first._source(extra), exactReplacement);
+
+    settings.virtuals = [];
+    await displays.applyVirtual();
+    nativeDisplays.delete(2);
+    screen.emit('display-removed', {}, unknown);
+    assert.deepStrictEqual(displays.list().map((d) => d.id), [target.id, extend.id]);
+    assert.strictEqual(displays.unnamedSourceFence(target), null, 'the old unknown allocation is still unresolved');
+  } finally {
+    close(A);
+  }
+});
+
+test('selected iPad keeps legacy input on Default, requires epochs across slots, and restores ordinary controls', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper, injected, ipcMain } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtual = { enabled: true, width: 1920, height: 1080 };
+    settings.virtuals = [1, 2].map((slot) => ({ slot, width: 1280, height: 720 }));
+    await displays.applyVirtual();
+    const { id, client } = await attachIpad(A, 1);
+    const st = set.byId.get(id);
+    assert.strictEqual(A.hub.selectedId, id);
+    accept(client, false);
+    await client.until((m) => m.t === T.STREAM_INPUT && m.on && !Object.hasOwn(m, 'inputEpoch'));
+    await displays.applying;
+    assert.strictEqual(st.scopedScreen, false);
+    assert.strictEqual(displays.override.width, 1366);
+
+    const unselected = await attachIpad(A, 2);
+    const unselectedStream = set.byId.get(unselected.id);
+    const [one, two] = [1, 2].map((slot) => displays.extraDisplay(slot));
+    set.setTarget(unselected.id, extraChoice(one));
+    set.setTarget(unselected.id, { mode: 'default' });
+    assert.strictEqual(unselectedStream.scopedScreen, true);
+    assert.strictEqual(displays.override.width, 1366, 'the other stream cannot release the selected stream’s override');
+
+    const legacyClick = () => client.send({ t: T.IN_DOWN, x: 0.5, y: 0.25 });
+    legacyClick();
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'legacy input applies on ordinary Extend');
+    assert.deepStrictEqual(injected.at(-1).bounds, displays.virtualBounds());
+    for (const extra of [one, two]) {
+      assert.strictEqual(set.setTarget(id, extraChoice(extra)).ok, true);
+      assert.strictEqual(displays.override, null, 'slot assignment releases the previous Extend override');
+      assert.strictEqual(injected.at(-1).op, 'releaseAll');
+      await waitFor(() => st.viewedDisplay()?.id === extra.id, 'legacy viewer receives the extra display');
+      assert.strictEqual(st.inputGrant, null);
+      const count = injected.length;
+      const delivered = new Promise((resolve) => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+      legacyClick();
+      await delivered;
+      assert.strictEqual(injected.length, count, 'old untagged input cannot follow this socket onto another slot');
+    }
+
+    accept(client);
+    const grant = await grantFor(client, st);
+    const helperProcess = helper.proc;
+    helper.proc = {};
+    const count = injected.length;
+    const delivered = new Promise((resolve) => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+    sendInput(client, grant, T.IN_DOWN);
+    await delivered;
+    assert.strictEqual(injected.length, count, 'epochs cannot authorize input against an unprobed helper');
+    helper.proc = helperProcess;
+    ipcMain.emit('removeVirtual', {}, 2);
+    await displays.applying;
+    assert.strictEqual(st.active, null);
+    assert.strictEqual(st.scopedScreen, true, 'removal retains per-device Off');
+    set.setTarget(id, { mode: 'default' });
+    assert.strictEqual(st.scopedScreen, false, 'explicit Default restores the selected viewer’s ordinary controls');
+    const restored = await grantFor(client, st);
+    assert.strictEqual(st.active.displayId, displays.virtualId);
+    assert.ok(restored.inputEpoch > grant.inputEpoch);
+  } finally {
+    close(A);
+  }
+});
+
+test('added-slot desktop switches stay bound to the authenticated viewer’s input grant through commit', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    await displays.applyVirtual();
+    const { id, client } = await attachIpad(A, 1);
+    const st = set.byId.get(id);
+    const extra = displays.extraDisplay(1);
+    assert.strictEqual(set.setTarget(id, extraChoice(extra)).ok, true);
+    accept(client, false);
+    await waitFor(() => st.viewedDisplay()?.id === extra.id, 'the view-only iPad has a live picture');
+    assert.strictEqual(st.inputGrant, null);
+
+    const services = readFileSync(require.resolve('../services.js'), 'utf8');
+    const wiring = services.slice(services.indexOf('  const spaces ='), services.indexOf('  const spaceLook ='));
+    runInNewContext(wiring, { SpaceSwitch, P, helper, stream: set, meshHub: A.hub, s: () => settings, kvm: null });
+
+    let holdArm = false;
+    let finishArm;
+    const calls = [];
+    helper.request = async (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === 'spacesLook') return { ax: true, composed: true, spans: false,
+        displays: [{ uuid: 'EXTRA', cgId: extra.id, current: '10', spaces: ['10', '11'] }] };
+      if (cmd === 'spacesSwitch') {
+        assert.strictEqual(args.displayId, extra.id);
+        const armed = { phase: 'armed', token: args.token };
+        return holdArm ? new Promise((resolve) => { finishArm = () => resolve(armed); }) : armed;
+      }
+      assert.ok(cmd === 'spacesAbort' || cmd === 'spacesCommit', cmd);
+    };
+    const switchDesktop = () => {
+      const start = client.inbox.length;
+      client.send({ t: T.SCREEN_SPACE, dir: 'next', displayId: String(extra.id) });
+      return client.until((m) => m.t === T.SCREEN_SPACE_RESULT && client.inbox.indexOf(m) >= start);
+    };
+
+    assert.strictEqual((await switchDesktop()).ok, false, 'a live view without input cannot switch');
+    assert.deepStrictEqual(calls, []);
+
+    accept(client);
+    const grant = await grantFor(client, st);
+    const committed = await switchDesktop();
+    assert.strictEqual(committed.ok, true, JSON.stringify({ committed, calls }));
+    assert.deepStrictEqual(calls.splice(0), ['spacesLook', 'spacesSwitch', 'spacesCommit']);
+
+    holdArm = true;
+    const pending = switchDesktop();
+    await waitFor(() => finishArm, 'the next switch is waiting for the helper');
+    helper.emit('event', 'screenInputLocal', { epoch: grant.inputEpoch });
+    const renewed = await grantFor(client, st);
+    assert.strictEqual(renewed.session, grant.session, 'the picture stayed on the same capture');
+    assert.ok(renewed.inputEpoch > grant.inputEpoch);
+    finishArm();
+    assert.strictEqual((await pending).why, 'stale');
+    assert.deepStrictEqual(calls, ['spacesLook', 'spacesSwitch', 'spacesAbort']);
+  } finally {
+    close(A);
+  }
+});
+
+test('four authenticated iPads receive and control the four added virtual displays independently', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, started, injected, sourceFor, ipcMain } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    for (let slot = 1; slot <= 5; slot++) {
+      ipcMain.emit('addVirtual', {}, { width: 640 + slot * 160, height: 480 + slot * 90 });
+    }
+    assert.deepStrictEqual(settings.virtuals.map(({ slot }) => slot), [1, 2, 3, 4], 'the renderer can configure exactly four slots');
+    settings.virtuals[1].hiDPI = true;
+    await displays.applying;
+
+    const viewers = [];
+    for (const { slot } of settings.virtuals) {
+      const { id, client } = await attachIpad(A, slot);
+      const st = set.byId.get(id);
+      const display = displays.extraDisplay(slot);
+      ipcMain.emit('setStreamTarget', {}, { id, choice: extraChoice(display) });
+      assert.deepStrictEqual(st.choice, { mode: 'mirror', extra: slot });
+      accept(client);
+      const grant = await grantFor(client, st);
+      viewers.push({ id, client, st, display, grant });
+      assert.ok(started.some(([peer, session, src]) => peer === id && grant.session === session && src === `screen:${display.id}:0`));
+      assert.strictEqual(st.viewedDisplay().id, display.id, 'Spaces uses the display being captured for this iPad');
+      assert.strictEqual((await sourceFor(st.win.webContents)).video.display_id, String(display.id));
+    }
+    assert.deepStrictEqual(await sourceFor({ id: -1 }), {}, 'an unregistered window cannot receive another stream');
+    assert.strictEqual(new Set(viewers.map(({ grant }) => grant.inputEpoch)).size, 4);
+    assert.strictEqual(A.hub.select(viewers.at(-1).id), true);
+    for (const { client, st, display, grant } of viewers) {
+      const count = injected.length;
+      sendInput(client, grant, T.IN_DOWN);
+      await waitFor(() => injected.length > count && injected.at(-1).ev?.t === T.IN_DOWN, 'exact-slot click');
+      assert.deepStrictEqual(injected.at(-1).bounds, display.bounds, 'point-space bounds, including the display origin');
+      assert.deepStrictEqual(injected.at(-1).ev, { t: T.IN_DOWN, x: 0.25, y: 0.75, b: 0 });
+      assert.deepStrictEqual(injected.at(-1).virtualDisplay, { slot: display.extra, id: display.id, instance: display.extraInstance });
+      assert.strictEqual(injected.at(-1).meshScreen, grant.inputEpoch);
+      sendInput(client, grant, T.IN_UP);
+      await waitFor(() => injected.at(-1).ev?.t === T.IN_UP, 'pointer release');
+      assert.strictEqual(st.session, grant.session);
+    }
+
+    const [first, ...otherViewers] = viewers;
+    for (const loseWindow of [
+      (win) => win.webContents.emit('render-process-gone', {}, { reason: 'crashed' }),
+      (win) => win.destroy(),
+    ]) {
+      sendInput(first.client, first.grant, T.IN_DOWN);
+      await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'hold input before window loss');
+      const win = first.st.win;
+      loseWindow(win);
+      assert.strictEqual(first.st.win, null);
+      assert.strictEqual(first.st.active, null);
+      assert.strictEqual(first.st.inputGrant, null);
+      assert.strictEqual(injected.at(-1).op, 'releaseAll', 'window loss releases held input synchronously');
+      assert.deepStrictEqual(await sourceFor(win.webContents), {});
+      const count = injected.length;
+      const delivered = new Promise((resolve) => first.st.peer.once(`t:${T.IN_DOWN}`, resolve));
+      sendInput(first.client, first.grant, T.IN_DOWN);
+      await delivered;
+      assert.strictEqual(injected.length, count, 'stale input is denied during the retry delay');
+      const fresh = await grantFor(first.client, first.st);
+      assert.ok(fresh.session > first.grant.session && fresh.inputEpoch > first.grant.inputEpoch);
+      assert.notStrictEqual(first.st.win, win);
+      first.grant = fresh;
+    }
+    first.client.send({ t: T.SCREEN_CTL, share: false, close: true });
+    await waitFor(() => first.st.active === null && first.st.inputGrant === null, 'the first iPad closes only its own stream');
+    for (const { st, grant } of otherViewers) {
+      assert.strictEqual(st.session, grant.session);
+      assert.strictEqual(st.inputGrant.inputEpoch, grant.inputEpoch);
+    }
+  } finally {
+    close(A);
+  }
+});
+
+test('slot retirement rejects stale grants and keeps a removed assignment off when an ID is reused', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper, injected, stopped, displayCommands, slotIds, removeDisplay, setProbeReply, ipcMain } =
+      receiveFixture(A, { realDisplays: true });
+    settings.virtuals = [1, 2].map((slot) => ({ slot, width: 1280, height: 720 }));
+    settings.sharing.on = true;
+    setProbeReply(new Error('unknown cmd virtualDisplaySlots'));
+    await displays.applyVirtual();
+    await displays.applyVirtual();
+    assert.deepStrictEqual(displayCommands, [['virtualDisplaySlots', undefined]]);
+    assert.strictEqual(displays.extraDisplay(1), null);
+    helper.proc = null;
+    helper.emit('exit');
+
+    helper.proc = {};
+    setProbeReply({ maxSlot: 4, guardedInput: true });
+    await displays.applyVirtual();
+    const { id, client } = await attachIpad(A, 1);
+    const st = set.byId.get(id);
+    const oldDisplay = displays.extraDisplay(1);
+    set.setTarget(id, extraChoice(oldDisplay));
+    accept(client);
+    const oldGrant = await grantFor(client, st);
+    const expectNoClick = async (grant) => {
+      const count = injected.length;
+      const delivered = new Promise((resolve) => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+      sendInput(client, grant, T.IN_DOWN);
+      await delivered;
+      assert.strictEqual(injected.length, count);
+    };
+
+    sendInput(client, oldGrant, T.IN_DOWN);
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'held input before native display disappears');
+    removeDisplay(1);
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    assert.strictEqual(st.viewedDisplay(), null);
+    await displays.applying;
+    const replacement = displays.extraDisplay(1);
+    assert.strictEqual(replacement.id, oldDisplay.id, 'the fixture reuses the native display ID');
+    assert.notStrictEqual(replacement.extraInstance, oldDisplay.extraInstance);
+    const newGrant = await grantFor(client, st);
+    assert.notStrictEqual(newGrant.inputEpoch, oldGrant.inputEpoch);
+    assert.notStrictEqual(newGrant.session, oldGrant.session);
+    assert.strictEqual(set.setTarget(id, extraChoice(oldDisplay)).ok, false, 'stale renderer choice');
+    assert.strictEqual(set.setTarget(id, { mode: 'mirror', displayId: replacement.id }).ok, false, 'an extra choice needs its instance');
+    helper.emit('event', 'displayTerminated', { slot: 1, instance: oldDisplay.extraInstance });
+    assert.strictEqual(displays.extraDisplay(1).extraInstance, replacement.extraInstance);
+    await expectNoClick(oldGrant);
+
+    settings.sharing.on = false;
+    set.stop('off');
+    await displays.applyVirtual();
+    assert.strictEqual(displays.extraDisplay(1), null);
+    assert.deepStrictEqual(st.choice, { mode: 'mirror', extra: 1 }, 'Share off preserves the configured slot');
+    await expectNoClick(newGrant);
+
+    slotIds.set(1, 119);
+    settings.sharing.on = true;
+    await displays.applyVirtual();
+    await set.restart('sharing on');
+    const restarted = await grantFor(client, st);
+    assert.strictEqual(st.active.displayId, 119, 'Share on follows the slot to its new native ID');
+    await expectNoClick(newGrant);
+
+    helper.proc = null;
+    helper.emit('exit');
+    assert.strictEqual(st.inputGrant, null);
+    assert.strictEqual(st.viewedDisplay(), null);
+    await expectNoClick(restarted);
+    removeDisplay(1);
+    removeDisplay(2);
+    helper.proc = {};
+    await displays.applyVirtual();
+    const recovered = await grantFor(client, st);
+    assert.notStrictEqual(recovered.inputEpoch, restarted.inputEpoch);
+    assert.strictEqual(st.active.displayId, 119);
+
+    const secondSlot = displays.extraDisplay(2);
+    const originalSource = st._source.bind(st);
+    let releaseSource;
+    st._source = (target) => new Promise((resolve) => { releaseSource = () => resolve(originalSource(target)); });
+    const stopCount = stopped.length;
+    set.setTarget(id, extraChoice(secondSlot));
+    assert.deepStrictEqual(stopped.slice(stopCount), [id], 'reassignment closes the old capture before source lookup');
+    assert.strictEqual(st.inputGrant, null, 'reassignment synchronously revokes the old grant');
+    await client.until((m) => m.t === T.STREAM_STOP);
+    await expectNoClick(recovered);
+    await waitFor(() => releaseSource, 'the new capture is waiting for its source');
+    releaseSource();
+    const moved = await grantFor(client, st);
+    assert.strictEqual(st.active.displayId, secondSlot.id);
+    st._source = originalSource;
+    set.setTarget(id, extraChoice(displays.extraDisplay(1)));
+    await grantFor(client, st);
+
+    settings.sharing.on = false;
+    set.stop('off');
+    await displays.applyVirtual();
+    ipcMain.emit('removeVirtual', {}, 1);
+    settings.virtuals.push({ slot: 1, width: 1920, height: 1080 });
+    slotIds.set(2, oldDisplay.id);
+    slotIds.set(1, 120);
+    settings.sharing.on = true;
+    await displays.applyVirtual();
+    await set.restart('sharing on');
+    assert.strictEqual(displays.extraDisplay(2).id, oldDisplay.id);
+    assert.strictEqual(st.choice.mode, 'none', 'reusing the slot number does not restore its deleted assignment');
+    assert.strictEqual(st.scopedScreen, true, 'the selected iPad retains scoped controls after removal');
+    assert.strictEqual(st.active, null);
+    assert.strictEqual(st.inputGrant, null);
+    await expectNoClick(moved);
   } finally {
     close(A);
   }

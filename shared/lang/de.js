@@ -2812,5 +2812,8 @@
   "Keyboard switching": "Tastatur umschalten",
   "Switch the keyboard with the mouse sharing shortcut": "Tastatur mit dem Kurzbefehl zur Mausfreigabe umschalten",
   "Only while mouse sharing is off": "Nur wenn die Mausfreigabe ausgeschaltet ist",
-  "Double-tap the shortcut to type on {device} and back": "Taste zweimal drücken, um die Tastatureingabe auf {device} umzuschalten. Erneut zweimal drücken, um zurückzuwechseln."
+  "Double-tap the shortcut to type on {device} and back": "Taste zweimal drücken, um die Tastatureingabe auf {device} umzuschalten. Erneut zweimal drücken, um zurückzuwechseln.",
+  "Up to {count} added virtual displays": "Bis zu {count} zusätzliche virtuelle Displays",
+  "Add virtual display": "Virtuelles Display hinzufügen",
+  "Appears while this Mac’s screen is shared": "Erscheint, solange der Bildschirm dieses Mac geteilt wird"
 });

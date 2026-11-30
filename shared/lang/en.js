@@ -2812,5 +2812,8 @@
   "Keyboard switching": "Keyboard switching",
   "Switch the keyboard with the mouse sharing shortcut": "Switch the keyboard with the mouse sharing shortcut",
   "Only while mouse sharing is off": "Only while mouse sharing is off",
-  "Double-tap the shortcut to type on {device} and back": "Double-tap the shortcut to type on {device} and back"
+  "Double-tap the shortcut to type on {device} and back": "Double-tap the shortcut to type on {device} and back",
+  "Up to {count} added virtual displays": "Up to {count} added virtual displays",
+  "Add virtual display": "Add virtual display",
+  "Appears while this Mac’s screen is shared": "Appears while this Mac’s screen is shared"
 });

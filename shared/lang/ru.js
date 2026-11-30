@@ -2812,5 +2812,8 @@
   "Keyboard switching": "Переключение клавиатуры",
   "Switch the keyboard with the mouse sharing shortcut": "Переключать клавиатуру сочетанием клавиш для общего доступа к мыши",
   "Only while mouse sharing is off": "Только когда общий доступ к мыши отключён",
-  "Double-tap the shortcut to type on {device} and back": "Дважды нажмите сочетание клавиш, чтобы печатать на {device} и вернуться обратно"
+  "Double-tap the shortcut to type on {device} and back": "Дважды нажмите сочетание клавиш, чтобы печатать на {device} и вернуться обратно",
+  "Up to {count} added virtual displays": "До {count} дополнительных виртуальных дисплеев",
+  "Add virtual display": "Добавить виртуальный дисплей",
+  "Appears while this Mac’s screen is shared": "Появляется во время трансляции экрана этого Mac"
 });

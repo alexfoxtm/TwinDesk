@@ -66,6 +66,7 @@ class Input {
     if (!target) return false;
     const route = { bounds: target.bounds };
     if (meshScreen) route.meshScreen = meshScreen;
+    if (target.extra) route.virtualDisplay = { slot: target.extra, id: target.id, instance: target.extraInstance };
     let ev;
     switch (msg.t) {
       case P.T.IN_MOVE:

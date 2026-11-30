@@ -2812,5 +2812,8 @@
   "Keyboard switching": "Klavye değiştirme",
   "Switch the keyboard with the mouse sharing shortcut": "Fare paylaşımı kısayoluyla klavyeyi değiştir",
   "Only while mouse sharing is off": "Yalnızca fare paylaşımı kapalıyken",
-  "Double-tap the shortcut to type on {device} and back": "{device} üzerinde yazmak ve geri dönmek için kısayola iki kez bas"
+  "Double-tap the shortcut to type on {device} and back": "{device} üzerinde yazmak ve geri dönmek için kısayola iki kez bas",
+  "Up to {count} added virtual displays": "En fazla {count} ek sanal ekran",
+  "Add virtual display": "Sanal ekran ekle",
+  "Appears while this Mac’s screen is shared": "Bu Mac’in ekranı paylaşılırken görünür"
 });

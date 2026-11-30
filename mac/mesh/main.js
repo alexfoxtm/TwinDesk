@@ -254,6 +254,8 @@ function publishState() {
         displays: displays.list(),
         targetId: target ? target.id : null,
         virtual: { ...settings.virtual, active: displays.virtualId !== null, error: displays.virtualError },
+        virtuals: displays.extrasView ? displays.extrasView() : [], // Add virtual display (displays.js)
+        virtualsMax: require('../displays.js').MAX_EXTRA,
       };
     }
     if (stream) {
@@ -341,8 +343,8 @@ function publishState() {
 
 // Tell the viewer what we share, so it can show Start / Extend / Mirror itself
 // (screen.state); only when something changed or the peer is new.
-let screenInputOwner = null;
 let screenStateKey = '';
+let screenStateSockets = new Map();
 let sharingBy = ''; // the device whose screen.ctl started our sharing ('' = this Mac's own menu): screen.state's by
 let previewShots = null;
 let previewPid = null; // the device whose Displays & desktops sheet asked for stills last (one at a time: one capture budget)
@@ -398,9 +400,9 @@ function onPreviewWant(m, pid, source, ws) {
 // To every connected device (each may watch this Mac's screen; the facade told the selected one only), once
 // per device and change.
 function sendScreenState() {
-  updateScreenInputOwner();
   if (!svc || !hub) {
     screenStateKey = '';
+    screenStateSockets.clear();
     if (previewShots) previewShots.kick();
     return;
   }
@@ -433,41 +435,32 @@ function sendScreenState() {
   const offer = Spaces.catalogOffer(svc.displays.list(), { remote: settings.sharing.remote !== false, held: !!(svc.displays.holds && svc.displays.holds.has('apps-open')), mesh: true });
   const spaceHold = Spaces.spaceHold(look);
   const per = [];
+  const sockets = new Map();
   for (const pid of ids) {
     const st = svc.stream && svc.stream.byId ? svc.stream.byId.get(pid) : null;
-    if (st?.scopedScreen) continue; // that device's own iOS picture; the others still get this Mac's state
     const session = hub.sessions.get(pid);
-    const ios = !!(session && session.peerOs === P.OS.IOS);
+    const ios = session?.peerOs === P.OS.IOS;
+    const extra = ios && st?.choice?.extra;
+    if (st?.scopedScreen && !extra) continue;
     const viewed = viewedBy.get(pid);
-    const m = { ...msg, spaces: Spaces.offerSpaces(look, viewed), input: ios ? !!st?.inputGrant : !!svc.input.enabled() };
+    const input = ios || st?.choice?.extra ? !!st?.inputGrant : !!svc.input.enabled();
+    const state = extra ? st.screenView(input) : msg;
+    const m = { ...state, spaces: Spaces.offerSpaces(look, viewed), input };
     const desktops = Spaces.desktopCatalog(look, viewed, offer.named, { offerDisplays: false });
     if (desktops) m.desktops = desktops;
     if (spaceHold) m.spaceHold = spaceHold;
     per.push([pid, m]);
+    sockets.set(pid, st?.peer?.current?.conn);
   }
   const key = JSON.stringify(per);
-  if (key === screenStateKey) {
+  if (key === screenStateKey && per.every(([pid]) => sockets.get(pid) === screenStateSockets.get(pid))) {
     if (previewShots) previewShots.kick();
     return;
   }
   screenStateKey = key;
+  screenStateSockets = sockets;
   for (const [pid, m] of per) hub.bus.send(pid, m);
   if (previewShots) previewShots.kick();
-}
-
-function updateScreenInputOwner() {
-  const c = peer && peer.current;
-  const scoped = c && svc && svc.stream.byId.get(c.deviceId)?.peer;
-  const socket = scoped && (scoped.current?.conn || scoped.current?.ws);
-  if (screenInputOwner && (screenInputOwner.peer !== scoped || screenInputOwner.socket !== socket)) {
-    const previous = screenInputOwner.peer.current;
-    if (previous && (previous.conn || previous.ws) === screenInputOwner.socket) {
-      screenInputOwner.peer.sendToClient({ t: P.T.STREAM_INPUT, on: false });
-    }
-    screenInputOwner = null;
-    screenStateKey = '';
-  }
-  if (scoped && socket) screenInputOwner = { peer: scoped, socket };
 }
 
 function displayPick(m) {
@@ -1337,9 +1330,9 @@ app.whenReady().then(() => {
   svc.apps.setSharing = (on, by) => actions.setSharing(on, by);
   hub.bus.on(P.T.SCREEN_CTL, (m, from, source, ws) => {
     const st = svc.stream.byId.get(from);
-    if (st?.scopedScreen) return;
     const session = hub.sessions.get(from);
     const ios = !!(session && session.peerOs === P.OS.IOS);
+    if (st?.scopedScreen || (ios && st?.choice?.extra)) return;
     // Injected messages have no socket: a computer still runs. An iPhone must be the live viewer on that socket.
     if (ios && (!st || !ws || session.inbound()?.ws !== ws || source?.ws !== ws ||
         st.peer.current?.conn !== ws || (m.share !== false && st.viewer !== true))) return;

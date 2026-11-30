@@ -2812,5 +2812,8 @@
   "Keyboard switching": "键盘切换",
   "Switch the keyboard with the mouse sharing shortcut": "使用鼠标共享快捷键切换键盘",
   "Only while mouse sharing is off": "仅在关闭鼠标共享时可用",
-  "Double-tap the shortcut to type on {device} and back": "按两次快捷键可切换到 {device} 输入，再按两次即可切回"
+  "Double-tap the shortcut to type on {device} and back": "按两次快捷键可切换到 {device} 输入，再按两次即可切回",
+  "Up to {count} added virtual displays": "最多可添加 {count} 个虚拟显示器",
+  "Add virtual display": "添加虚拟显示器",
+  "Appears while this Mac’s screen is shared": "共享此 Mac 的屏幕时显示"
 });
