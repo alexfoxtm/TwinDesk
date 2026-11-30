@@ -422,24 +422,29 @@ func handle(_ line: String) {
   case "clipboardText":
     // A Universal Clipboard item is fetched from the other device when it is first read, which can
     // take seconds: read it off the main thread so input and other requests go on meanwhile (#364).
+    let now = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }
+    let nativeLimit = now() + 3_000_000_000 // also bound requests from older callers
+    let deadline = min((msg["deadlineNs"] as? String).flatMap { UInt64($0) } ?? nativeLimit, nativeLimit)
     let count = NSPasteboard.general.changeCount
     let picture = msg["picture"] as? Bool == true
     let checkFiles = msg["checkFiles"] as? Bool == true
     DispatchQueue.global(qos: .userInitiated).async {
       let pb = NSPasteboard.general
       func read(_ count: Int) -> [String: Any]? {
-        guard pb.changeCount == count else { return nil }
+        guard pb.changeCount == count, now() < deadline else { return nil }
         let text = pb.string(forType: .string) ?? ""
+        guard pb.changeCount == count, now() < deadline else { return nil }
         let urls = checkFiles
           ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
           : []
+        guard pb.changeCount == count, now() < deadline else { return nil }
         var item: [String: Any] = ["changeCount": count, "text": text, "files": urls.map { $0.path }]
-        if picture && text.isEmpty && urls.isEmpty && pb.changeCount == count {
+        if picture && text.isEmpty && urls.isEmpty {
           // Match the Mac clipboard's PNG read: prefer its PNG and convert other NSImage formats.
-          if let png = TDClipboardImagePNG(pb) { item["png"] = png.base64EncodedString() }
+          if let png = TDClipboardImagePNG(pb, deadline), now() < deadline { item["png"] = png.base64EncodedString() }
         }
         // A text, file list or picture from a replacement copy must never be mixed with this item.
-        guard pb.changeCount == count else { return nil }
+        guard pb.changeCount == count, now() < deadline else { return nil }
         return item
       }
       reply(id, read(count) ?? read(pb.changeCount) ?? ["changed": true])

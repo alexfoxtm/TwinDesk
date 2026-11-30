@@ -390,7 +390,9 @@ test('local and Universal Clipboard pictures use the same direct transfer and du
   helper.request = async (cmd, args) => {
     if (cmd === 'clipboardInfo') return { changeCount: 2 };
     assert.equal(cmd, 'clipboardText');
-    assert.deepEqual(args, { picture: true, checkFiles: true });
+    assert.equal(args.picture, true);
+    assert.equal(args.checkFiles, true);
+    assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
     return { changeCount: 2, text: '', files: [], png: pngPicture.toString('base64') };
   };
   await c.sendIfChanged('switch');

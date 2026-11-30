@@ -435,7 +435,8 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   helper.request = async (cmd, args) => {
     if (cmd === 'clipboardInfo') return { changeCount: 2 };
     assert.equal(cmd, 'clipboardText');
-    assert.deepEqual(args, { picture: true });
+    assert.equal(args.picture, true);
+    assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
     return { changeCount: 2, text: '', png: pngPicture.toString('base64') };
   };
   await clip.sendIfChanged('request');

@@ -246,18 +246,18 @@ class Clipboard extends EventEmitter {
     let remoteItem;
     let remoteInfo;
     if (this.remote) {
-      const deadline = performance.now() + REMOTE_READ_TIMEOUT_MS;
+      // libuv's Darwin hrtime and the helper's CLOCK_MONOTONIC_RAW share a clock.
+      const deadline = process.hrtime.bigint() + BigInt(REMOTE_READ_TIMEOUT_MS) * 1000000n;
       remoteItem = await this.helper.request('clipboardText', {
-        picture: this.images.canSend, checkFiles: true,
+        picture: this.images.canSend, checkFiles: true, deadlineNs: String(deadline),
       }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
       if (!valid() || ctx !== this.server.current) return;
-      if (!remoteItem) return this._skip('the copy from another Apple device took too long to read');
+      const remaining = Number(deadline - process.hrtime.bigint()) / 1e6;
+      if (!remoteItem || remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
       if (remoteItem.changed) return;
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
       remoteInfo = await this.helper.request('clipboardInfo', {}, remaining).catch(() => null);
       if (!valid() || ctx !== this.server.current) return;
-      if (performance.now() >= deadline) return this._skip('the copy from another Apple device took too long to read');
+      if (process.hrtime.bigint() >= deadline) return this._skip('the copy from another Apple device took too long to read');
       if (!remoteInfo || !Number.isInteger(remoteItem.changeCount) || remoteItem.changeCount !== remoteInfo.changeCount) return;
     }
     const text = remoteItem ? String(remoteItem.text || '') : await readText();
