@@ -8,6 +8,9 @@
 'use strict';
 
 const { MeshDebug } = require('./meshdebug.js');
+const { randomBytes, createHash } = require('crypto');
+const { normalizeDebug, ANY_MAX } = require('./debug-settings.js');
+const { phoneDebug } = require('./phone-debug.js');
 const { DebugLocal } = require('./debuglocal.js');
 const applog = require('./applog.js');
 const Quiet = require('./quiet.js');
@@ -23,6 +26,7 @@ function debugSettings(settings) {
   const m = settings.mesh || (settings.mesh = {});
   const d = m.debug && typeof m.debug === 'object' ? m.debug : (m.debug = {});
   if (!Array.isArray(d.allow)) d.allow = [];
+  if (!Array.isArray(d.phoneAllow)) d.phoneAllow = [];
   if (!Number.isFinite(d.anyCommandUntil)) d.anyCommandUntil = 0;
   if (!d.verbose || typeof d.verbose !== 'object') d.verbose = { tags: [], until: 0 };
   return d;
@@ -157,10 +161,41 @@ function startDebug(opts) {
     return k.via.find((v) => { const vs = hub.sessions.get(v); return !!vs && vs.connected; }) || null;
   };
 
+  const phones = phoneDebug(hub, { verifyLan: opts.phoneLan });
+  const phoneGrant = (id) => {
+    const d = debugSettings(settings);
+    if (!d.allow.includes(id)) return null;
+    const grant = d.phoneAllow.find(g => g.id === id);
+    return grant && grant.pair === phones.pairIdentity(id) ? grant.epoch : null;
+  };
+  const revokePairs = (forgotten) => {
+    const d = debugSettings(settings);
+    const retired = new Set(d.phoneAllow.filter(g => g.id === forgotten ||
+      (hub.pairing && g.pair !== phones.pairIdentity(g.id))).map(g => g.id));
+    if (!retired.size) return;
+    d.phoneAllow = d.phoneAllow.filter(g => !retired.has(g.id));
+    d.allow = d.allow.filter(id => !retired.has(id));
+    phones.recheck();
+    save();
+  };
+  hub.bus.onPeer('forgotten', revokePairs);
+  hub.on('change', () => revokePairs());
+  revokePairs();
+  const isAndroid = (id) => {
+    const direct = hub.sessions.get(id);
+    if (direct && direct.connected) return direct.peerOs === P.OS.ANDROID;
+    return hub.mesh?.known().some((p) => p.id === id && p.os === P.OS.ANDROID) || false;
+  };
+
   const debug = new MeshDebug({
     bus: hub.bus,
     self: device.id,
     route,
+    phone: phones.tools,
+    phoneHop: phones.computerHop,
+    phoneRoute: phones.verifyLan,
+    phoneGrant,
+    isAndroid,
     nameOf,
     transportOf: (id) => { const s = hub.sessions.get(id); return s ? s.transport : 'ip'; },
     queued: (id) => { const s = hub.sessions.get(id); return s ? s.bufferedAmount || 0 : 0; },
@@ -176,23 +211,26 @@ function startDebug(opts) {
   const v = debugSettings(settings).verbose;
   if (v && v.until > Date.now() && Array.isArray(v.tags) && v.tags.length) applog.verbose(v.tags, v.until);
 
-  // The window's (and the Local API's) ask: a big answer is kept as a file in the log folder, beside that
-  // device's peer logs (peers/<name>-<id8>/), and the window gets its path, its text's end, or the picture.
-  const folderOf = (id) => {
-    const path = require('path');
-    const name = String(nameOf(id) || 'device').replace(/[^\w.-]+/g, '_').slice(0, 40) || 'device';
-    return path.join(applog.dir() || require('os').tmpdir(), 'peers', `${name}-${String(id).slice(0, 8)}`);
-  };
+  // The window's (and the Local API's) ask: a big answer is kept as a file in the log folder, in its own
+  // peer directory (peers/<name>-<id hash>/), and the window gets its path, its text's end, or the picture.
   const keep = (id, file, bin) => {
     const fs = require('fs');
     const path = require('path');
-    const dir = folderOf(id);
-    fs.mkdirSync(dir, { recursive: true });
-    const p = path.join(dir, file);
-    fs.writeFileSync(p, bin);
-    return p;
+    const root = path.resolve(applog.dir() || require('os').tmpdir(), 'peers');
+    const name = String(nameOf(id) || 'device').replace(/[^\w.-]+/g, '_').slice(0, 40) || 'device';
+    const hash = createHash('sha256').update(id).digest('hex');
+    const dir = path.resolve(root, `${name}-${hash}`);
+    const destination = path.resolve(dir, file);
+    if (path.dirname(dir) !== root || path.dirname(destination) !== dir) throw new Error('Invalid Debug log destination');
+    fs.mkdirSync(root, { recursive: true });
+    const realRoot = path.join(fs.realpathSync(path.dirname(root)), 'peers');
+    if (fs.realpathSync(root) !== realRoot) throw new Error('Invalid Debug peers directory');
+    try { fs.mkdirSync(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    if (fs.realpathSync(dir) !== path.join(realRoot, path.basename(dir))) throw new Error('Invalid Debug peer directory');
+    fs.writeFileSync(destination, bin, { flag: 'wx' });
+    return destination;
   };
-  const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23) + '-' + randomBytes(3).toString('hex');
   async function uiAsk(to, op, args = {}) {
     const id = to === 'self' ? device.id : to;
     try {
@@ -216,8 +254,19 @@ function startDebug(opts) {
   // Debug › This computer: {allow: [ids]} | {any: true | false} -> the next settings.mesh.debug.
   function next(o) {
     const d = { ...debugSettings(settings) };
-    if (o && Array.isArray(o.allow)) d.allow = o.allow;
-    if (o && typeof o.any === 'boolean') d.anyCommandUntil = o.any ? Date.now() + require('./debug-settings.js').ANY_MAX : 0;
+    if (o && Array.isArray(o.allow)) {
+      const allow = normalizeDebug({ allow: o.allow }).allow;
+      d.phoneAllow = d.phoneAllow.filter(g => allow.includes(g.id));
+      for (const id of allow) {
+        if (d.allow.includes(id)) continue;
+        const pair = phones.pairIdentity(id);
+        if (pair) d.phoneAllow.push({ id, pair, epoch: randomBytes(16).toString('hex') });
+      }
+      d.allow = allow;
+      // The platform assigns the normalized result synchronously after next() returns.
+      queueMicrotask(phones.recheck);
+    }
+    if (o && typeof o.any === 'boolean') d.anyCommandUntil = o.any ? Date.now() + ANY_MAX : 0;
     return d;
   }
 
@@ -322,7 +371,7 @@ function startDebug(opts) {
     },
     devices: async () => {
       const peers = hub.peers({ indirect: true });
-      const hellos = await Promise.all(peers.map((p) => (P.isPhoneOs && P.isPhoneOs(p.os) ? Promise.resolve({ error: 'phone' })
+      const hellos = await Promise.all(peers.map((p) => (p.os === P.OS.IOS ? Promise.resolve({ error: 'phone' })
         : debug.ask(p.id, 'hello').then((r) => r.data, (e) => ({ error: e.code || e.message })))));
       const me = await local.hello();
       return [

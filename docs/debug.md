@@ -24,9 +24,43 @@ one switch per paired computer (`mesh.debug.allow` in `multi.json`).
 - Every request served is one line in that device's log (`[debug] nitro asked status`); a command is
   written in full. The tab says *{name} debugged this computer in the last 2 minutes*, with a badge.
 
+## Android app diagnostic logs
+
+On the phone, open **General › Diagnostics › Share TwinDesk diagnostic logs**. The switch is on by
+default, matching upstream's automatic collection. TwinDesk keeps timestamped app lifecycle and
+computer connection events in its private storage. It keeps three files of at most 64 KiB each and
+serves at most one request at a time and eight requests per second.
+
+On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
+**Logs**. The phone answers its current authenticated, paired macOS owner. The live TCP flow
+must use on-link private IPv4 over verified Wi-Fi or Ethernet. Linux and Windows sessions, USB
+(ADB reverse), and LAN routes with unavailable or inconclusive interface evidence continue to
+carry ordinary features.
+Another Mac directly connected to the phone’s owner can request logs over a verified LAN link.
+Both Macs verify the live TCP flow on their side of that link. The owner must grant that requester
+access in its Debug settings. The grant is bound to the pairing and is removed when the owner
+forgets or replaces it. Android log sharing
+requires an explicit role recorded at pairing on each side. Pair again to establish the role
+for an older pairing or a mesh introduction, then grant access in Debug if using a relay. The mesh
+roster advertises direct peers only, so other computers cannot discover the phone through an
+additional desktop.
+
+Turning the switch off stops sharing and collection immediately. TwinDesk saves the setting before
+confirming it and offers a retry if the save fails. The files stay on the phone and
+resume rotating when sharing is turned back on. A computer keeps any copies it already fetched in
+its Debug log folder. The files contain fixed TwinDesk event names and timestamps. Requests can list
+these files or read a bounded range with a positive length or tail size. Android screenshots,
+commands and other device diagnostics are outside this feature.
+
+The phone sends ordered `phone.dbg.grant` messages on the verified socket. An enable creates a
+fresh grant identifier and Off sends a null grant. The paired computer includes the grant and
+operation in every `phone.dbg` request and validates them in each `phone.dbg.res`. The owner relays
+validated metadata and bounded base64 bytes with `dbg.phone.req` and `dbg.phone.res` after checking
+the requester's grant and primary socket again. Older clients keep their existing session features.
+
 ## Wire
 
-`shared/meshdebug.js`, on the hub's bus. New types; an older app or a phone ignores them.
+`shared/meshdebug.js`, on the hub's bus. An older app may ignore them. The paired computer answers Android log requests on the phone’s behalf.
 
 ```
 dbg.req {req, from, to, hops, op, args, bin? (put: a base64 piece of the file, at most 128 KB)}

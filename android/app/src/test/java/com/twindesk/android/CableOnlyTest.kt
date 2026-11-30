@@ -222,6 +222,7 @@ class CableOnlyTest {
         val host = Host("mac-lan", "Lan Mac", "mac", "192.0.2.10", 47800, "pin", "token", 0)
         try {
             assertFalse(core.store.flag(Core.CABLE_ONLY, false))
+            core.store.putHost(host)
             link.connect(host)
             drain(tasks)
             assertEquals("connecting", link.state)

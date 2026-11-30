@@ -2439,6 +2439,20 @@ private fun GeneralPage(core: Core, v: Int) {
             else -> ""
         })
     }
+    MacCard(tr("Diagnostics")) {
+        @Suppress("UNUSED_EXPRESSION") v
+        SwitchRow(
+            tr("Share TwinDesk diagnostic logs"),
+            tr("Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too."),
+            core.debugLog.enabled, first = true,
+        ) { core.debugLog.setEnabled(it) }
+        core.debugLog.failedSetting?.let { requested ->
+            val saveError = tr("Couldn’t save the diagnostic log setting")
+            MacRow(saveError, "") {
+                Secondary(tr("Try again")) { core.debugLog.setEnabled(requested) }
+            }
+        }
+    }
     if (core.hosts().isNotEmpty()) MacCard(tr("Paired computers")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         core.hosts().forEachIndexed { i, h ->

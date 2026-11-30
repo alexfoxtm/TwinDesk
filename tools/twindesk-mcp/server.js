@@ -133,10 +133,20 @@ const TOOLS = [
       required: ['device'],
     },
     run: async ({ device, file, tail, from, len, grep }) => {
-      const args = { file: file || 'TwinDesk.log' };
-      if (grep) args.grep = grep;
-      else if (from != null || len != null) Object.assign(args, { from: from || 0, len: len || 65536 });
-      else args.tail = tail || 65536;
+      const range = from !== undefined || len !== undefined;
+      if ((range && (tail !== undefined || grep !== undefined)) || (tail !== undefined && grep !== undefined)) {
+        throw new Error('Choose one log mode: range, tail, or grep');
+      }
+      if (file !== undefined && (typeof file !== 'string' || !file.trim())) throw new Error('Log filename must be nonempty');
+      if (grep !== undefined && (typeof grep !== 'string' || !grep)) throw new Error('Log search text must be nonempty');
+      if (from !== undefined && (!Number.isSafeInteger(from) || from < 0)) throw new Error('Log offset must be a nonnegative integer');
+      for (const value of [len, tail]) {
+        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new Error('Log length and tail must be positive integers');
+      }
+      const args = { file: file ?? 'TwinDesk.log' };
+      if (grep !== undefined) args.grep = grep;
+      else if (range) Object.assign(args, { from: from ?? 0, len: len ?? 65536 });
+      else args.tail = tail ?? 65536;
       const r = await ask(device, 'log', args);
       const body = r.bin ? Buffer.from(r.bin, 'base64').toString('utf8') : '';
       const d = r.data || {};

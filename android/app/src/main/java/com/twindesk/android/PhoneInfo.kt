@@ -82,6 +82,8 @@ class PhoneInfo(core: Core) : Feature(core) {
         }, Handler(Looper.getMainLooper()))
     }
 
+    private var lastInfoSocket: Any? = null
+
     override fun onWelcome(host: Host) {
         lastSent = ""
         // The Mac takes a peer that never says otherwise for an older viewer of its screen (and
@@ -133,13 +135,21 @@ class PhoneInfo(core: Core) : Feature(core) {
                 "release" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT, "battery" to battery, "charging" to charging,
                 "colors" to jsonArray(colors()), "display" to display(),
                 // This app's version and what it can do that older ones can't (the computer picks by them).
-                "app" to BuildConfig.VERSION_NAME, "caps" to jsonArray(listOf("mirror.native")),
+                "app" to BuildConfig.VERSION_NAME,
             )
-            val key = m.toString()
-            if (withWallpaper && !core.link.ble) wallpaperImage()?.let { m.put("wallpaper", it) } // too big for Bluetooth
-            if (!withWallpaper && key == lastSent) return@execute
-            lastSent = key
-            core.send(m)
+            val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
+            synchronized(this) {
+                val route = core.link.currentTrustedRoute()
+                m.put("caps", jsonArray(listOf("mirror.native")))
+                val key = m.toString()
+                if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return@execute
+                if (image != null && !core.link.ble) m.put("wallpaper", image)
+                val sent = core.send(m)
+                if (sent) {
+                    lastSent = key
+                    lastInfoSocket = route?.marker
+                }
+            }
         }
     }
 }

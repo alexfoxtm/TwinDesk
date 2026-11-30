@@ -10,6 +10,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.InetAddresses
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.RouteInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,6 +35,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
@@ -109,13 +113,16 @@ class Link(
     @Volatile internal var widgetRouteRevision = Any(); private set
     @Volatile private var ws: WebSocket? = null
         set(value) {
-            if (field !== value) widgetRouteRevision = Any()
+            if (field !== value) {
+                widgetRouteRevision = Any()
+            }
             field = value
         }
     private data class NetemDial(val route: NetemRoute, val socket: WebSocket, val started: Long) {
         val traceRemaining = java.util.concurrent.atomic.AtomicInteger(48)
     }
     @Volatile private var netemDial: NetemDial? = null
+    @Volatile private var diagnosticPair: Host? = null
     @Volatile private var appsReady = false
 
     internal fun appsViewerReady(marker: Any?) {
@@ -201,6 +208,7 @@ class Link(
     val hasBluetoothFallback get() = alt != null && altBle
     private var movedAt = 0L // when the session moved onto the network (dropAlt)
     private var pending: WebSocket? = null
+    private var pendingAttempt: Any? = null
     private data class LanHandoff(val owner: WebSocket, val socket: WebSocket, val host: Host, val admit: () -> Boolean)
     private val lanHandoff = AtomicReference<LanHandoff?>()
     private data class LanOffer(val addresses: List<String>, val port: Int)
@@ -216,6 +224,7 @@ class Link(
     private var helloTimer: ScheduledFuture<*>? = null
     // The next hello is a reclaim (shared/reclaim.js): rc:1 plus a resume string older hosts refuse.
     private var reclaimHello = false
+    private var reclaimDeadline = 0L
     // Read on this link's thread before opening, hello and welcome. Disconnect, Forget,
     // replacement or a background pause invalidates a queued automatic return.
     private var dialAdmit: (() -> Boolean)? = null
@@ -353,6 +362,7 @@ class Link(
         val viaBle = blePort > 0
         // Checked on the link thread, so a dial queued before the toggle still sees it.
         if (cableOnly() && !viaUsb) return@run
+        if (synchronized(store) { store.savedPair(h, hostsKey) } == null) return@run
         val wantReclaim = reclaim && !viaUsb && !viaBle
         val saved = pairedNetemHost(h)
         // A stale queued dial for the test peer must not fall through to an ordinary endpoint.
@@ -360,7 +370,7 @@ class Link(
         val testRoute = NetemRoute.configured?.takeIf { saved != null }
         if (admit != null && !admit()) return@run
         parting = false
-        if (ws != null && !embedded && host?.id == h.id && wired == viaUsb && ble == viaBle && reclaimHello == wantReclaim && (state == "connecting" || state == "connected")) return@run
+        if (ws != null && !embedded && host?.sameSavedPair(h) == true && wired == viaUsb && ble == viaBle && reclaimHello == wantReclaim && (state == "connecting" || state == "connected")) return@run
         closeSocket()
         dialAdmit = admit
         if (!wantReclaim && admit != null) denyCode = "local"
@@ -375,16 +385,18 @@ class Link(
             viaBle -> open("session", "127.0.0.1", blePort, h.fp)
             testRoute != null -> {
                 val start = SystemClock.elapsedRealtime()
-                open("session", testRoute.address, NetemRoute.CONTROL_PORT, h.fp)
+                open("session", testRoute.address, NetemRoute.CONTROL_PORT, h.fp, bindDiagnostic = false)
                 ws?.let { netemDial = NetemDial(testRoute, it, start) }
             }
             else -> open("session", h.address, h.port, h.fp, network = network)
         }
         if (wantReclaim) {
-            val candidate = ws
+            val bound = CONNECT_TIMEOUT_MS + Proto.TIMEOUT_MS
+            reclaimDeadline = SystemClock.elapsedRealtime() + bound
+            // closeSocket cancels this attempt's timer. A pre-open retry keeps its original deadline.
             helloTimer = exec.schedule({
-                if (ws === candidate && !helloSent && !connected) candidate?.cancel()
-            }, CONNECT_TIMEOUT_MS + Proto.TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                if (!helloSent && !connected) ws?.cancel()
+            }, bound, TimeUnit.MILLISECONDS)
         }
         setState("connecting", "")
     }
@@ -510,7 +522,8 @@ class Link(
     fun resume(discover: (String) -> Pair<String, Int>?) = run {
         if (cableOnly()) return@run
         val h = host ?: return@run
-        if (parting || !connected || !ble || resumeKey.isEmpty() || pending != null) return@run
+        if (parting || !connected || !ble || resumeKey.isEmpty() || pending != null ||
+            store.savedPair(h, hostsKey) == null) return@run
         val seen = discover(h.id)
         val now = SystemClock.elapsedRealtime()
         // A host that switched back to BLE first may have sent before our LAN socket closed.
@@ -526,10 +539,17 @@ class Link(
         val port = seen?.second ?: lanOffer?.port ?: hostLanPort.takeIf { it in 1..65535 } ?: return@run
         if (resumeTried[address]?.let { now - it < RESUME_BACKOFF_MS } == true) return@run
         resumeTried[address] = now
-        val w = socket("wss://$address:$port", h.fp)
-        pending = w
-        // Bound the entire attempt, including a TCP peer that never finishes TLS or the upgrade.
-        exec.schedule({ if (pending === w) { pending = null; w.cancel() } }, CONNECT_TIMEOUT_MS + Proto.TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        val attempt = Any()
+        pendingAttempt = attempt
+        pending = socket("wss://$address:$port", h.fp)
+        // Bound the entire attempt, including an unbound retry before TLS or upgrade.
+        exec.schedule({
+            if (pendingAttempt === attempt) {
+                val expired = pending
+                pending = null
+                expired?.cancel()
+            }
+        }, CONNECT_TIMEOUT_MS + Proto.TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun onLanOffer(m: JSONObject) {
@@ -642,6 +662,43 @@ class Link(
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
 
+    internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
+        val w = matches(route) ?: return false
+        // The ADB reverse endpoint cannot attest which transport owns its mapping.
+        if (wired || ble || embedded || cableOnly()) return false
+        val authenticated = diagnosticPair ?: return false
+        if (authenticated.diagnosticOs != "mac" || host?.sameSavedPair(authenticated) != true) return false
+        return diagnosticLan(dialNetwork[w], w.request().url.host)
+    }
+
+    private fun diagnosticLan(network: Network?, address: String): Boolean {
+        if (network == null) return false
+        val ip = runCatching { InetAddresses.parseNumericAddress(address) }.getOrNull() as? Inet4Address ?: return false
+        if (!ip.isSiteLocalAddress && !ip.isLinkLocalAddress) return false
+        val cm = context?.getSystemService(ConnectivityManager::class.java) ?: return false
+        return runCatching {
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            val lan = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            if (!lan || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+            val properties = cm.getLinkProperties(network) ?: return false
+            val matching = properties.routes.filter { it.matches(ip) }
+            val best = matching.maxOfOrNull { it.destination.prefixLength } ?: return false
+            if (properties.interfaceName.isNullOrBlank()) return false
+            // Older SDKs expose the assigned subnet and next hop but keep the route type private.
+            val hasSubnet = Build.VERSION.SDK_INT >= 33 || properties.linkAddresses.any {
+                val local = it.address as? Inet4Address ?: return@any false
+                val differingBits = ByteBuffer.wrap(local.address).int xor ByteBuffer.wrap(ip.address).int
+                Integer.numberOfLeadingZeros(differingBits) >= it.prefixLength
+            }
+            hasSubnet && matching.filter { it.destination.prefixLength == best }.all {
+                it.`interface` == properties.interfaceName && !it.isDefaultRoute && !it.hasGateway() &&
+                    (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST)
+            }
+        }.getOrDefault(false)
+    }
+
     // Only on the socket that is still this route. A retired socket, or a pair that has since
     // connected, gets nothing: the caller keeps the bytes for a later consenting socket of this pair.
     fun sendFor(route: TrustedRoute?, m: JSONObject): Boolean {
@@ -744,16 +801,17 @@ class Link(
     // ---- socket ----
 
     private fun open(m: String, address: String, port: Int, pinFp: String?, bridge: EmbeddedBridge? = null,
-                     network: Network? = null) {
+                     network: Network? = null, bindDiagnostic: Boolean = true) {
         mode = m
         nw = ""
         seenFp = pinFp.orEmpty()
         lastCode = null
-        ws = socket("wss://$address:$port", pinFp, bridge, network)
+        ws = socket("wss://$address:$port", pinFp, bridge, network, bindDiagnostic)
     }
 
     // Where each socket goes ("address", port), for the session's other HTTPS calls (Mirror.kt).
     private val endOf = java.util.concurrent.ConcurrentHashMap<WebSocket, Pair<String, Int>>()
+    private val dialNetwork = java.util.Collections.synchronizedMap(java.util.WeakHashMap<WebSocket, Network>())
 
     // The session's socket now: its address and port (127.0.0.1 through the cable or Bluetooth).
     fun endpoint(): Pair<String, Int>? = ws?.let { endOf[it] }
@@ -1139,8 +1197,18 @@ class Link(
     }
 
     // Self-signed certificates: the fingerprint is the identity (pinned once paired).
-    private fun socket(url: String, pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null): WebSocket {
-        val w = client(pinFp, bridge, network).newWebSocket(Request.Builder().url(url).build(), Listener())
+    private fun socket(url: String, pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null,
+                       bindDiagnostic: Boolean = true): WebSocket {
+        val request = Request.Builder().url(url).build()
+        val candidate = if (hostsKey != "hosts" || bridge != null || network != null || !bindDiagnostic) null else runCatching {
+            val cm = context?.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
+            cm.activeNetwork?.takeIf { cm.defaultProxy == null && diagnosticLan(it, request.url.host) }
+        }.getOrNull()
+        // Only record the Network passed to the actual socket factory. An ordinary fallback has no proof.
+        val bound = network ?: candidate
+        val fallback = if (candidate == null) null else ({ socket(url, pinFp, bindDiagnostic = false) })
+        val w = client(pinFp, bridge, bound).newWebSocket(request, Listener(fallback))
+        if (bound != null && bridge == null) dialNetwork[w] = bound
         if (bridge == null) Regex("^wss://([^:/]+):(\\d+)").find(url)?.let { endOf[w] = it.groupValues[1] to it.groupValues[2].toInt() }
         return w
     }
@@ -1187,16 +1255,37 @@ class Link(
         }
     }
 
-    private fun onPendingOpen(w: WebSocket) {
-        if (parting || cableOnly()) { pending = null; w.cancel(); return }
-        val h = host ?: return
+    private fun onPendingOpen(w: WebSocket): Unit = synchronized(store) {
+        val h = host
+        if (parting || cableOnly() || h == null || store.savedPair(h, hostsKey) == null) {
+            pending = null
+            w.cancel()
+            return@synchronized
+        }
         lastRxOf[w] = System.currentTimeMillis()
         w.send(msg(Proto.T.HELLO, "v" to Proto.VERSION, "id" to store.deviceId, "name" to store.deviceName, "os" to Proto.OS, "token" to h.token, "resume" to resumeKey).toString())
+        Unit
     }
 
     // welcome {resumed}: the computer sends on the new socket from now on; so do we.
-    private fun promote(w: WebSocket) {
+    private fun promote(w: WebSocket, welcome: JSONObject) {
         pending = null
+        val h = host
+        val address = endOf[w]
+        val admitted = synchronized(store) {
+            val saved = h?.let { store.savedPair(it, hostsKey) }
+            if (parting || saved == null) false else {
+                if (address != null && (saved.address != address.first || saved.port != address.second)) {
+                    store.putHost(saved.copy(address = address.first, port = address.second), hostsKey)
+                }
+                true
+            }
+        }
+        if (!admitted) { w.cancel(); return }
+        // A resume belongs to the authenticated session identified by its secret and pinned certificate.
+        // Older hosts send only resumed:true. If identity or role is supplied, it must agree.
+        if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
+            (welcome.has("os") && welcome.opt("os") != h?.diagnosticOs)) diagnosticPair = null
         lanOffer = null
         lanAskAfter = 0L
         resumeTried.clear()
@@ -1207,15 +1296,9 @@ class Link(
         lockTunnel.get()?.takeIf { it.marker === alt }?.cancel()
         ble = false
         movedAt = System.currentTimeMillis()
-        endOf[w]?.let { (address, port) ->
-            host?.let { h ->
-                if (h.address != address || h.port != port) {
-                    h.address = address
-                    h.port = port
-                    store.putHost(h, hostsKey)
-                }
-            }
-            Log.i("TwinDesk", "session moved to $address")
+        address?.let { (ip, port) ->
+            h?.let { it.address = ip; it.port = port }
+            Log.i("TwinDesk", "session moved to $ip")
         }
         events.onChange()
     }
@@ -1249,8 +1332,10 @@ class Link(
         return true
     }
 
-    private inner class Listener : WebSocketListener() {
+    private inner class Listener(private val fallback: (() -> WebSocket)? = null) : WebSocketListener() {
+        private var opened = false
         override fun onOpen(webSocket: WebSocket, response: Response) = run {
+            opened = true
             val move = lanHandoff.get()
             if (webSocket === ws) onOpen()
             else if (webSocket === pending) onPendingOpen(webSocket)
@@ -1262,7 +1347,7 @@ class Link(
                 lastRxOf[webSocket] = System.currentTimeMillis()
                 if (webSocket === pending) {
                     val m = runCatching { JSONObject(text) }.getOrNull()
-                    if (!parting && !cableOnly() && m?.optString("t") == Proto.T.WELCOME && m.optBoolean("resumed")) promote(webSocket)
+                    if (!parting && !cableOnly() && m?.optString("t") == Proto.T.WELCOME && m.optBoolean("resumed")) promote(webSocket, m)
                     else { pending = null; webSocket.cancel() }
                 } else if (webSocket === ws || webSocket === alt) onText(text, webSocket, receivedAt)
             }
@@ -1275,11 +1360,19 @@ class Link(
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = run { gone(webSocket, null) }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = run {
+            val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
+            if (fallback != null && (webSocket === pending || webSocket === ws) &&
+                !opened && !identity && response == null && !parting && !cableOnly() &&
+                (!reclaimHello || reclaimDeadline > SystemClock.elapsedRealtime()) &&
+                (mode == "pair" || host?.let { store.savedPair(it, hostsKey) } != null)) {
+                endOf.remove(webSocket)
+                if (webSocket === pending) pending = fallback() else ws = fallback()
+                return@run
+            }
             if (webSocket !== ws) return@run gone(webSocket, t.message)
             lastRxOf.remove(webSocket)
             lastPeerPingOf.remove(webSocket)
             if (state == "connected" && fallBack()) return@run
-            val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
             onClose(if (identity) "identity" else if (embedded) "embedded-unavailable" else t.message ?: "failed")
         }
     }
@@ -1315,7 +1408,7 @@ class Link(
         hello()
     }
 
-    private fun hello() {
+    private fun hello(): Unit = synchronized(store) {
         val h = host ?: return
         val allow = dialAdmit
         // Disconnect or a background pause invalidated this automatic dial. Do not send.
@@ -1325,8 +1418,19 @@ class Link(
             ws?.cancel()
             return
         }
-        if ((embedded && parting) || (allow != null && !allow())) {
+        if (parting || store.savedPair(h, hostsKey) == null) {
+            lastCode = "local"
+            ws?.cancel()
+            return
+        }
+        if (allow?.invoke() == false) {
             lastCode = denyCode
+            ws?.cancel()
+            return
+        }
+        if (reclaimDeadline != 0L && SystemClock.elapsedRealtime() >= reclaimDeadline) {
+            // Close as a transport failure so Core keeps the saved return intent.
+            message = tr("No answer")
             ws?.cancel()
             return
         }
@@ -1347,6 +1451,7 @@ class Link(
             put("cable", if (cableOnly()) 1 else 0)
         })
         helloSent = true
+        reclaimDeadline = 0L
         helloTimer?.cancel(false)
         helloTimer = exec.schedule({ if (state != "connected") { message = tr("No answer"); ws?.cancel() } }, if (ble) Proto.BLE_TIMEOUT_MS else Proto.TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
@@ -1381,7 +1486,7 @@ class Link(
             Proto.T.PAIR_NONCE -> return onNonce(m)
             Proto.T.PAIR_OK -> return onPairOk(m)
             Proto.T.PAIR_CANCEL -> return pairFailed(tr("Pairing was cancelled on the computer."))
-            Proto.T.WELCOME -> return onWelcome(m)
+            Proto.T.WELCOME -> { if (ingress === ws) onWelcome(m); return }
             Proto.T.ERROR -> return onError(m)
             Proto.T.NET_LAN -> {
                 if (ingress === ws && !parting && connected && ble && resumeKey.isNotEmpty()) onLanOffer(m)
@@ -1495,15 +1600,17 @@ class Link(
                     val address = if (savedAddress == "localhost" || savedAddress == "::1" ||
                         savedAddress.startsWith("127.") || savedAddress.startsWith("::ffff:127.")) "" else savedAddress
                     val port = if (address.isEmpty()) Proto.PORT else previous?.port ?: Proto.PORT
-                    (previous?.copy(name = name, address = address, port = port, token = token, embeddedNode = offer.node)
-                        ?: Host(id, name, "mac", "", Proto.PORT, offer.pin, token, System.currentTimeMillis(), embeddedNode = offer.node))
+                    (previous?.copy(name = name, address = address, port = port, token = token, embeddedNode = offer.node,
+                        diagnosticOs = "mac") ?: Host(id, name, "mac", "", Proto.PORT, offer.pin, token,
+                        System.currentTimeMillis(), embeddedNode = offer.node, diagnosticOs = "mac"))
                         .also { store.putHost(it, hostsKey, verifiedNode = offer.node) }
                 }
             } ?: return pairFailed(tr("The Mac didn’t match the pairing code."))
         } else {
             val address = if (p.wired || p.ble) "127.0.0.1" else p.address
             val port = if (p.wired || p.ble) Proto.PORT else p.port
-            Host(id, m.optString("macName").take(64).ifEmpty { p.name }, m.optString("os", "mac"), address, port, seenFp, token, System.currentTimeMillis())
+            Host(id, m.optString("macName").take(64).ifEmpty { p.name }, m.optString("os", "mac"),
+                address, port, seenFp, token, System.currentTimeMillis(), diagnosticOs = Host.diagnosticRole(m.opt("os")))
                 .also { store.putHost(it, hostsKey) }
         }
         pair = null
@@ -1516,7 +1623,7 @@ class Link(
     }
 
     private fun onWelcome(m: JSONObject) {
-        if (mode != "session" || state == "connected" || (embedded && !helloSent)) return
+        if (mode != "session" || state == "connected" || !helloSent) return
         helloTimer?.cancel(false)
         val h = host ?: return
         if (parting || (cableOnly() && !wired)) {
@@ -1544,9 +1651,9 @@ class Link(
                 return
             }
         }
-        // Reclaim must be the paired Mac we dialed. A welcome for anyone else is refused, and the
-        // pairing is kept (BAD_TOKEN is what forgets it).
-        if ((reclaimHello || dialAdmit != null || netemDial != null || embedded) && m.optString("macId") != h.id) {
+        // Some older hosts omit the ID. Only an exact, explicit ID can authorize diagnostics.
+        if ((m.has("macId") || reclaimHello || dialAdmit != null || netemDial != null || embedded) &&
+            m.opt("macId") != h.id) {
             lastCode = "reclaim"
             message = tr("{name} didn’t confirm this pairing. Use Connect to try again.", "name" to h.name)
             reclaimHello = false
@@ -1562,8 +1669,6 @@ class Link(
         hostLan = Lan.clean(m.optJSONArray("lan"))
         hostLanPort = m.optInt("lanPort", 0).takeIf { it in 1..65535 } ?: 0
         h.lastSeen = System.currentTimeMillis()
-        // Through the relay: this attempt's address is the local pipe, never the computer's to keep.
-        val kept = if (h.address == "127.0.0.1" && h.port in Relay.ports) store.hosts().find { it.id == h.id } else null
         val dial = embeddedDial
         val welcomed = if (dial != null) {
             val saved = synchronized(store) {
@@ -1583,12 +1688,19 @@ class Link(
             saved
         } else {
             synchronized(store) {
-                if (dialAdmit?.invoke() == false) {
-                    lastCode = denyCode
+                val saved = store.savedPair(h, hostsKey)
+                if (parting || saved == null || dialAdmit?.invoke() == false) {
+                    lastCode = if (saved == null || parting) "local" else denyCode
                     ws?.cancel()
                     return
                 }
-                store.putHost(if (kept != null) h.copy(address = kept.address, port = kept.port) else h, hostsKey)
+                // The relay address belongs to this attempt, not the saved computer.
+                val keepAddress = h.address == "127.0.0.1" && h.port in Relay.ports
+                store.putHost(if (keepAddress) h.copy(address = saved.address, port = saved.port) else h, hostsKey)
+                diagnosticPair = h.takeIf {
+                    it.diagnosticOs != null && it.os == it.diagnosticOs && m.opt("macId") == it.id &&
+                        m.opt("os") == it.diagnosticOs
+                }
             }
             h
         }
@@ -1839,7 +1951,9 @@ class Link(
             Proto.E.ASLEEP -> tr("{name} is asleep", "name" to (host?.name ?: tr("The computer")))
             else -> tr("Closed ({code})", "code" to code)
         }
-        if (!embedded && code == Proto.E.BAD_TOKEN) host?.let { store.forgetHostClearingCredentials(it.id, hostsKey) }
+        if (!embedded && code == Proto.E.BAD_TOKEN) synchronized(store) {
+            host?.takeIf { store.savedPair(it, hostsKey) != null }?.let { store.forgetHostClearingCredentials(it.id, hostsKey) }
+        }
     }
 
     private fun pairFailed(error: String) {
@@ -1860,6 +1974,7 @@ class Link(
         alt = null
         pending?.cancel()
         pending = null
+        pendingAttempt = null
         lastRxOf.clear()
         lastPeerPingOf.clear()
     }
@@ -1885,8 +2000,10 @@ class Link(
         quietSince = 0L
         helloTimer?.cancel(false)
         reclaimHello = false
+        reclaimDeadline = 0L
         dialAdmit = null
         helloSent = false
+        diagnosticPair = null
         ws = null
         lockTunnel.get()?.cancel()
         closeEmbedded()
@@ -1948,8 +2065,10 @@ class Link(
         cancelBeat()
         helloTimer?.cancel(false)
         reclaimHello = false
+        reclaimDeadline = 0L
         dialAdmit = null
         helloSent = false
+        diagnosticPair = null
         val w = ws
         ws = null
         lockTunnel.get()?.cancel()

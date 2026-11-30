@@ -109,6 +109,7 @@ class LinkManager extends EventEmitter {
       macId: grant.macId, macName: String(grant.macName || 'Device').slice(0, 64), address: addrs[0], port: grant.port,
       fp: P.normFingerprint(grant.fp), token: grant.token, os: Object.values(P.OS).includes(grant.os) ? grant.os : P.OS.WIN,
     };
+    p.diagnosticOs = null;
     if (!valid(p)) return '';
     const old = this.links.get(p.macId);
     if (old) {
@@ -117,11 +118,14 @@ class LinkManager extends EventEmitter {
         // kept for the next connect (else 'not paired' then, and the host forgotten here for good).
         if (old.pairing.token === p.token) return '';
         old.pairing.token = p.token;
+        old.pairing.diagnosticOs = null;
         old.store.save(old.pairing);
+        this.emit('change', old);
         return 'kept the new token of';
       }
       Object.assign(old.pairing, p);
       old.store.save(old.pairing);
+      this.emit('change', old);
       this.alts.set(p.macId, { addrs, port: p.port, i: 0 });
       if (this.started) old.poke();
       return 'updated';
@@ -276,7 +280,7 @@ class LinkManager extends EventEmitter {
 
   // A pairing succeeded (or a stored link's address changed): remember the entry.
   _save(link, p) {
-    const entry = { macId: p.macId, macName: p.macName, address: p.address, port: p.port, fp: p.fp, token: p.token, os: p.os };
+    const entry = { macId: p.macId, macName: p.macName, address: p.address, port: p.port, fp: p.fp, token: p.token, os: p.os, diagnosticOs: p.diagnosticOs };
     this.entries = this.entries.filter((e) => e.macId !== p.macId);
     this.entries.push(entry);
     this._write();

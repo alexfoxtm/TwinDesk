@@ -6,7 +6,7 @@
 // its computer left this network closes (here and there), nothing more taken from it or sent to it. The
 // sidebar gets no second tile
 // and a nearby phone keeps its click; the state push is never re-entered; what each phone-bridge needed
-// before is still needed; none of the phone log (held back) came with it.
+// before is still needed; diagnostic log access is separate from screen relay.
 // Run with: node --test shared/test/android-relay-routes.test.js
 'use strict';
 
@@ -294,16 +294,13 @@ test('each main.js: only direct phones are offered, the state push is guarded, a
   }
 });
 
-test('the phone log (held back) did not come with the screen', () => {
-  for (const f of ['phone-debug.js', path.join('test', 'phone-debug.test.js')]) assert.ok(!fs.existsSync(path.join(ROOT, 'shared', f)), f);
-  assert.ok(!fs.existsSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android', 'DebugLog.kt')));
+test('the Android screen relay stays independent of diagnostic log sharing', () => {
   const files = [
     ...['mac', 'linux', 'windows'].flatMap((os) => [[os, 'mesh', 'main.js'], [os, 'mesh', 'phone-bridge.js'], [os, 'phoneview.js']]),
-    ['shared', 'android-relay.js'], ['shared', 'phone-relay.js'], ['shared', 'protocol.js'], ['shared', 'sidebar-model.js'],
+    ['shared', 'android-relay.js'], ['shared', 'phone-relay.js'], ['shared', 'sidebar-model.js'],
   ];
   for (const f of files) assert.doesNotMatch(read(...f), /phone\.dbg|phone-debug|PHONE_DBG|debug\.log|DebugLog/, f.join('/'));
   assert.strictEqual(T.PHONE_SCREENS, 'phone.screens');
-  assert.ok(!Object.values(T).some((v) => /^phone\.dbg/.test(v)));
 });
 
 test('a window open from a computer that leaves this network closes: no more input, no more picture, adb let go', (t) => {

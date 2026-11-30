@@ -6,17 +6,23 @@
 'use strict';
 
 const ANY_MAX = 60 * 60 * 1000;
+const HEX = /^[0-9a-f]{64}$/;
+const EPOCH = /^[0-9a-f]{32}$/;
 const ID = /^[A-Za-z0-9._:-]{1,80}$/;
 
 function normalizeDebug(d) {
   d = d && typeof d === 'object' ? d : {};
   const allow = Array.isArray(d.allow) ? [...new Set(d.allow.filter((x) => typeof x === 'string' && ID.test(x)))].slice(0, 64) : [];
+  const phoneAllow = Array.isArray(d.phoneAllow) ? d.phoneAllow.filter(g => allow.includes(g?.id) &&
+    typeof g.pair === 'string' && HEX.test(g.pair) && typeof g.epoch === 'string' && EPOCH.test(g.epoch))
+    .slice(0, 64).map(({ id, pair, epoch }) => ({ id, pair, epoch })) : [];
   const any = Number(d.anyCommandUntil);
   const v = d.verbose && typeof d.verbose === 'object' ? d.verbose : {};
   const tags = Array.isArray(v.tags) ? v.tags.filter((t) => typeof t === 'string' && /^[a-z]{1,16}$/.test(t)).slice(0, 10) : [];
   const until = Number(v.until);
   return {
     allow,
+    phoneAllow,
     anyCommandUntil: Number.isFinite(any) && any > 0 ? any : 0,
     verbose: { tags, until: Number.isFinite(until) && until > 0 && tags.length ? until : 0 },
   };

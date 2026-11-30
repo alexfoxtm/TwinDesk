@@ -23,7 +23,11 @@ data class Host(
     var tail: List<String> = emptyList(), // its Tailscale addresses (Tailnet.kt)
     var relay: RelayInfo? = null, // its own relay, if it has one (Relay.kt)
     val embeddedNode: String? = null,
+    val diagnosticOs: String? = null,
 ) {
+    internal fun sameSavedPair(other: Host) =
+        id == other.id && fp == other.fp && token == other.token && os == other.os && diagnosticOs == other.diagnosticOs
+
     internal fun sameEmbeddedPair(other: Host) = os == "mac" && other.os == "mac" &&
         id == other.id && fp == other.fp && token == other.token && embeddedNode == other.embeddedNode
 
@@ -36,14 +40,21 @@ data class Host(
         .apply { if (tail.isNotEmpty()) put("tail", JSONArray(tail)) }
         .apply { relay?.let { put("relay", it.json()) } }
         .apply { embeddedNode?.let { put("embeddedNode", it) } }
+        .apply { diagnosticOs?.let { put("diagnosticOs", it) } }
 
     companion object {
+        internal fun diagnosticRole(os: Any?): String? = when (os) {
+            "mac", "linux", "win" -> os as String
+            else -> null
+        }
+
         fun from(o: JSONObject) = Host(
             o.getString("id"), o.optString("name", "Mac"), o.optString("os", "mac"), o.optString("address"),
             o.optInt("port", Proto.PORT), o.getString("fp"), o.getString("token"), o.optLong("lastSeen"),
             Tailnet.clean(o.optJSONArray("tail")),
             RelayInfo.from(o.optJSONObject("relay")),
             o.optString("embeddedNode").takeIf(stableNode::matches),
+            diagnosticRole(o.opt("diagnosticOs")),
         )
     }
 }
@@ -84,6 +95,9 @@ class Store(private val ctx: Context) {
     } catch (e: Exception) {
         emptyList()
     }
+
+    internal fun savedPair(host: Host, key: String = "hosts"): Host? =
+        hosts(key).firstOrNull(host::sameSavedPair)
 
     @Synchronized
     fun saveHosts(list: List<Host>, key: String = "hosts") {

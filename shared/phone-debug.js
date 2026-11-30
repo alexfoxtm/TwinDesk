@@ -1,0 +1,169 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+'use strict';
+
+const { randomBytes } = require('crypto');
+const { OS, T } = require('./protocol.js');
+const { localRoute, localSessionRoute } = require('./local-net.js');
+const { activeSocket } = require('./peerstate.js');
+const { ingressOf } = require('./hub-route.js');
+const { lanVerifier } = require('./phone-debug-lan.js');
+const { digest, guestPair } = require('./debug-pair.js');
+
+const OPS = ['hello', 'files', 'log'];
+const MAX_BYTES = 64 * 1024;
+const NAMES = new Set(['TwinDesk.log', 'TwinDesk.log.1', 'TwinDesk.log.2']);
+const GRANT = /^[0-9a-f]{32}$/;
+const err = (code) => Object.assign(new Error(code), { code });
+const bounded = (n, min = 0, max = MAX_BYTES) => Number.isInteger(n) && n >= min && n <= max;
+
+function fileList(files) {
+  if (!Array.isArray(files) || files.length > 3) return null;
+  const names = new Set();
+  const result = [];
+  for (const f of files) {
+    if (typeof f?.name !== 'string' || !NAMES.has(f.name) || !bounded(f.size, 1) || names.has(f.name)) return null;
+    names.add(f.name);
+    result.push({ name: f.name, size: f.size });
+  }
+  return result;
+}
+
+function decoded(bin, max) {
+  if (typeof bin !== 'string' || bin.length > Math.ceil(max / 3) * 4) return null;
+  const bytes = Buffer.from(bin, 'base64');
+  return bytes.length <= max && bytes.toString('base64') === bin ? bytes : null;
+}
+
+function phoneDebug(hub, { verifyLan = lanVerifier() } = {}) {
+  const tenures = new Map();
+  const pending = new Map();
+
+  function primary(id) {
+    const session = hub.sessions.get(id);
+    const ws = activeSocket(session);
+    if (!ws || ingressOf(session, ws) !== ws) {
+      tenures.delete(id);
+      return null;
+    }
+    const prev = tenures.get(id);
+    if (prev?.ws === ws) return prev;
+    const next = { ws, consent: null };
+    tenures.set(id, next);
+    return next;
+  }
+
+  function pairs(id) {
+    const host = hub.pairing?.diagnosticPair(id);
+    const guest = hub.links?.get(id)?.pairing;
+    return { host, guest };
+  }
+
+  // A Debug approval follows the same pair over a disconnect, with either authenticated direction.
+  function pairIdentity(id) {
+    const { host, guest } = pairs(id);
+    const inbound = host?.os === OS.MAC ? host.identity : null;
+    const outbound = guest?.diagnosticOs === OS.MAC ? guestPair(guest) : null;
+    return inbound || outbound ? digest([inbound, outbound]) : null;
+  }
+
+  function authenticatedPhone(id) {
+    const s = hub.sessions.get(id);
+    const ctx = s?.ctx;
+    const tenure = primary(id);
+    const pair = hub.pairing?.diagnosticPair(id);
+    if (!tenure || ctx?.ws !== tenure.ws || ctx.os !== OS.ANDROID || ctx.authed !== true || ctx.expectedClose ||
+        hub.server?.clients.get(id) !== ctx || ctx.transport === 'ble' || !localRoute(ctx) ||
+        pair?.os !== OS.ANDROID || !pair.identity || ctx.diagnosticPair !== pair.identity) return null;
+    return tenure;
+  }
+
+  function computerHop(id) {
+    if (!id) return null;
+    const s = hub.sessions.get(id);
+    if (!s || s.peerOs !== OS.MAC || s.transport === 'ble' || !localSessionRoute(s)) return null;
+    const tenure = primary(id);
+    if (!tenure) return null;
+    const { host, guest } = pairs(id);
+    if (s.ctx?.ws === tenure.ws) {
+      if (s.ctx.expectedClose || hub.server?.clients.get(id) !== s.ctx || host?.os !== s.peerOs ||
+          !host.identity || s.ctx.diagnosticPair !== host.identity) return null;
+    } else if (s.link?.ws !== tenure.ws || guest?.diagnosticOs !== s.peerOs ||
+        !s.link.diagnosticPair || s.link.diagnosticPair !== guestPair(guest)) return null;
+    return tenure;
+  }
+
+  function recheck() {
+    for (const id of tenures.keys()) primary(id);
+    for (const p of pending.values()) if (!p.current()) p.done(err('unreachable'));
+  }
+
+  hub.on('change', recheck);
+  for (const event of ['closed', 'forgotten']) hub.bus.onPeer(event, id => {
+    tenures.delete(id);
+    recheck();
+  });
+  hub.bus.on(T.PHONE_DBG_GRANT, (m, id, source, socket) => {
+    const tenure = authenticatedPhone(id);
+    if (!tenure || tenure.ws !== (socket || source) ||
+        (m.grant !== null && (typeof m.grant !== 'string' || m.grant.length !== 32 || !GRANT.test(m.grant)))) return;
+    if (tenure.consent === m.grant) return;
+    tenure.consent = m.grant;
+    recheck();
+  });
+
+  hub.bus.on(T.PHONE_DBG_RES, (m, id, source, socket) => {
+    const p = m && pending.get(m.req);
+    if (!p || p.id !== id || p.ws !== (socket || source) || m.grant !== p.grant || m.op !== p.op) return;
+    if (!p.current()) return p.done(err('unreachable'));
+    if (m.error !== undefined) return p.done(err('log unavailable'));
+    p.done(null, m);
+  });
+
+  function tools(id) {
+    const tenure = authenticatedPhone(id);
+    const grant = tenure?.consent;
+    if (!grant) return null;
+    const current = () => authenticatedPhone(id) === tenure && tenure.consent === grant;
+    const ask = async (msg, guard) => {
+      if (!current() || !guard.current()) throw err('not allowed');
+      const proof = await guard.prove();
+      if (!proof?.()) throw err('unreachable');
+      if ([...pending.values()].some((p) => p.id === id)) throw err('busy');
+      return new Promise((resolve, reject) => {
+        const req = randomBytes(16).toString('hex');
+        const done = (error, result) => {
+          if (!pending.delete(req)) return;
+          clearTimeout(timer);
+          if (error) reject(error); else resolve(result);
+        };
+        const timer = setTimeout(() => done(err('timeout')), 5000);
+        timer.unref();
+        pending.set(req, { id, ws: tenure.ws, grant, op: msg.op, current: proof, done });
+        if (!hub.bus.send(id, { t: T.PHONE_DBG, req, grant, ...msg })) done(err('unreachable'));
+      });
+    };
+
+    return {
+      current,
+      tenure,
+      async files(guard) {
+        const r = await ask({ op: 'files' }, guard);
+        const list = fileList(r.files);
+        if (!list) throw err('log unavailable');
+        return list;
+      },
+      async read(name, from, len, guard) {
+        if (!NAMES.has(name) || !bounded(from) || !bounded(len, 1)) throw err('log unavailable');
+        const r = await ask({ op: 'read', name, from, len }, guard);
+        const bytes = decoded(r.data, len);
+        if (r.name !== name || r.from !== from || r.len !== len || !bounded(r.size, from + len) ||
+            !bytes || bytes.length !== len) throw err('log unavailable');
+        return bytes;
+      },
+    };
+  }
+
+  return { tools, computerHop, verifyLan, pairIdentity, recheck };
+}
+
+module.exports = { phoneDebug, OPS, MAX_BYTES, NAMES, bounded, decoded, fileList };
