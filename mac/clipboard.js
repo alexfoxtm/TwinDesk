@@ -99,7 +99,7 @@ class Clipboard extends EventEmitter {
       ++this.queueEpoch;
       this.concealed = !!ev.concealed;
       this.remote = !!ev.remote;
-      if (!this.server.current && !ev.initial && !ev.remote) return this._queueNow(); // nobody to send it to: queued
+      if (!this.server.current && !ev.initial && !ev.remote) return this._queueNow(ev.changeCount); // nobody to send it to: queued
       // Instant mode sends new copies only, not what was already on the clipboard when it began.
       if (this.cfg.mode === 'instant' && !ev.initial) this.sendIfChanged('instant');
     });
@@ -329,15 +329,27 @@ class Clipboard extends EventEmitter {
     return !!(ctx && ctx === this.server.current && ws && ws.readyState === 1 && this.server.outbound(ctx) === ws);
   }
 
-  async _queueNow() {
-    this.checkQueuePair();
-    if (!this.queueOwner || !this._queueEnabled() || this.server.current || this.remote || (this.concealed && this.cfg.skipConcealed)) return;
+  async _queueNow(changeCount) {
     const epoch = this.queueEpoch;
+    const skipConcealed = !!this.cfg.skipConcealed;
+    const valid = () => {
+      this.checkQueuePair();
+      return epoch === this.queueEpoch && this.queueOwner && this._queueEnabled() && !this.server.current &&
+        !this.remote && !!this.cfg.skipConcealed === skipConcealed && (!skipConcealed || !this.concealed);
+    };
+    if (!Number.isSafeInteger(changeCount) || !valid()) return;
+    const allowedItem = (info) => info?.changeCount === changeCount && info.remote === false &&
+      (!skipConcealed || info.concealed === false);
+    // The watcher can lag a replacement. Check the actual item before asking Electron for text
+    // (which can fetch Universal Clipboard data), then check it again before keeping the copy.
+    const before = await this.helper.request('clipboardInfo').catch(() => null);
+    if (!valid() || !allowedItem(before)) return;
     const text = await readText().catch(() => '');
-    this.checkQueuePair();
+    if (!valid() || !text) return;
+    const after = await this.helper.request('clipboardInfo').catch(() => null);
+    if (!valid() || !allowedItem(after)) return;
     const otp = require('../shared/otp.js');
-    if (epoch !== this.queueEpoch || !this._queueEnabled() || this.server.current || this.remote ||
-        (this.concealed && this.cfg.skipConcealed) || !text || otp.isQuiet(text)) return;
+    if (otp.isQuiet(text)) return;
     otp.noteClipboardText(text);
     if (this.queue.add(text, this.cfg.maxKB)) this.emit('change');
   }

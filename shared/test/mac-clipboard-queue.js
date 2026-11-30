@@ -17,13 +17,18 @@ const { Clipboard } = require('../../mac/clipboard');
   const server = new EventEmitter();
   const helper = new EventEmitter();
   const paired = new Map([['a', {}], ['b', {}]]);
-  const cfg = { enabled: true, send: true, receive: true, queue: true, queueLatest: true, maxKB: 256, historySize: 0 };
+  const cfg = { enabled: true, send: true, receive: true, queue: true, queueLatest: true, skipConcealed: true, maxKB: 256, historySize: 0 };
   const sent = [];
   server.current = null;
   server.sendToClient = () => {};
   server.send = (peer, msg) => sent.push([peer.deviceId, msg.items[0].text]);
   server.outbound = (peer) => peer.ws;
   helper.send = () => {};
+  let metadata = { changeCount: 1, remote: false, concealed: false };
+  helper.request = async (cmd) => {
+    assert.equal(cmd, 'clipboardInfo');
+    return metadata;
+  };
   const clip = new Clipboard(server, helper, () => ({ clipboard: cfg }), (peer) => paired.get(peer.deviceId));
   Module._load = load;
   const welcome = (id) => {
@@ -41,7 +46,8 @@ const { Clipboard } = require('../../mac/clipboard');
 
   welcome('a');
   close();
-  await clip._queueNow();
+  helper.emit('event', 'clipboard', metadata);
+  await new Promise(setImmediate);
   const owner = welcome('a');
   policy(owner, { readyState: 1 });
   assert.deepEqual(sent, [], 'policy on a retired socket cannot authorize this one');
@@ -50,7 +56,7 @@ const { Clipboard } = require('../../mac/clipboard');
 
   close();
   read = () => 'another sample';
-  await clip._queueNow();
+  await clip._queueNow(metadata.changeCount);
   const other = welcome('b');
   policy(other);
   assert.equal(sent.length, 1, 'switching to another pair discards the queue');
@@ -63,5 +69,17 @@ const { Clipboard } = require('../../mac/clipboard');
   done('');
   await paste;
   assert.deepEqual(writes, [], 'the old queue cannot paste after a switch');
+
+  close();
+  const atRead = new Promise((resolve) => {
+    read = () => new Promise((finish) => { done = finish; resolve(); });
+  });
+  const pending = clip._queueNow(metadata.changeCount);
+  await atRead;
+  metadata = { changeCount: 2, remote: false, concealed: true };
+  done('synthetic replacement');
+  await pending;
+  policy(welcome('a'));
+  assert.equal(sent.length, 1, 'a concealed replacement ahead of its watcher event is never queued');
   console.log('mac-clipboard-queue: ok');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
