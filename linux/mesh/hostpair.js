@@ -8,6 +8,7 @@
 
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const { hostPair } = require('../../shared/debug-pair.js');
 const { PairFails } = require('../../shared/pairfail.js');
 
 const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
@@ -25,6 +26,11 @@ class Pairing extends EventEmitter {
     this.fails = new PairFails(); // failed pairings per address: a lockout after too many (#136)
     server.on('preauth', (ctx, msg) => this._onMessage(ctx, msg));
     server.on('closed', (ctx) => this._onClosed(ctx));
+  }
+
+  diagnosticPair(id) {
+    const p = this.paired.find(x => x.id === id);
+    return p ? { identity: hostPair(p), os: p.pairedOs || p.os || P.OS.WIN } : null;
   }
 
   list() {
@@ -144,7 +150,7 @@ class Pairing extends EventEmitter {
     const token = P.randomHex(32);
     const now = Date.now();
     this.paired = this.paired.filter((x) => x.id !== p.id);
-    this.paired.push({ id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now });
+    this.paired.push({ id: p.id, name: p.name, os: p.os, pairedOs: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now });
     this._save();
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.id, macName: this.id.name, os: P.OS.LINUX });
@@ -167,6 +173,7 @@ class Pairing extends EventEmitter {
     const oldHashes = prev ? [prev.tokenHash].concat(prev.oldHashes || []).filter((h) => typeof h === 'string').slice(0, 2) : [];
     const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
     this.paired = this.paired.filter((x) => x.id !== id);
+    entry.pairedOs = entry.os;
     this.paired.push(entry);
     this._save();
     console.log(`[pairing] granted ${entry.name} (${id}) through an introduction`);
@@ -183,6 +190,9 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this computer');
     }
     if (typeof msg.name === 'string' && msg.name && msg.name !== e.name) e.name = msg.name.slice(0, 64);
+    // Keep the paired role for diagnostic authorization while preserving general hello metadata.
+    e.pairedOs ||= e.os || P.OS.WIN;
+    ctx.diagnosticPair = P.tokenMatches(msg.token, e.tokenHash) && msg.os === e.pairedOs ? hostPair(e) : null;
     if (Object.values(P.OS).includes(msg.os)) e.os = msg.os;
     e.lastSeen = Date.now();
     this._save();

@@ -781,14 +781,14 @@ class Core private constructor(val ctx: Context) : Link.Events {
             wiredNonce = nonce
             invite?.let { discovery.clearInvite(it.id) }
             invite = null
-            link.startPairing("127.0.0.1", port, name.ifEmpty { "Computer" }, nonce)
+            link.startPairing("127.0.0.1", port, name.ifEmpty { "Computer" }, nonce, usbHost = id)
             return
         }
         Log.i("TwinDesk", "USB: connecting to ${h.name} through the cable")
         stopReturn()
         resumeUntil = 0
         wiredNonce = nonce
-        link.connect(h, port)
+        link.connect(h, port, usbNonce = nonce)
     }
     @Volatile private var wiredNonce = ""
 
@@ -976,6 +976,11 @@ class Core private constructor(val ctx: Context) : Link.Events {
     override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) {
         val fromEmbedded = link.isEmbeddedSource(source)
         val t = m.optString("t")
+        if (t == Proto.T.PHONE_DBG_USB) {
+            if (link.acceptsPostedMessage(source, fromEmbedded, m) &&
+                link.acknowledgeDiagnosticUsb(route, m.opt("nonce") as? String ?: "")) debugLog.routeChanged()
+            return
+        }
         if (t == Proto.T.PHONE_DBG) {
             if (link.acceptsPostedMessage(source, fromEmbedded, m)) debugLog.onRequest(route, m)
             return

@@ -1,12 +1,20 @@
 package com.twindesk.android
 
 import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.IpPrefix
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.RouteInfo
 import okhttp3.Request
 import okhttp3.WebSocket
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -15,8 +23,12 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
+import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -43,41 +55,118 @@ class DiagnosticFilesTest {
         val ctx = RuntimeEnvironment.getApplication()
         val core = Core::class.java.getDeclaredConstructor(Context::class.java)
             .apply { isAccessible = true }.newInstance(ctx)
-        try {
-            val host = Host("fixture-computer", "Fixture", "mac", "127.0.0.1", 47800, "fixture-pin", "fixture-token", 0)
-            val replies = LinkedBlockingQueue<JSONObject>()
-            val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { self, method, args ->
-                when (method.name) {
-                    "hashCode" -> System.identityHashCode(self)
-                    "equals" -> self === args[0]
-                    "request" -> Request.Builder().url("wss://127.0.0.1:47800").build()
-                    "send" -> {
-                        val message = JSONObject(args[0] as String)
-                        if (message.optString("t") == Proto.T.PHONE_DBG_RES) replies.add(message)
-                        true
-                    }
-                    else -> error(method.name)
+        val link = core.link
+        fun field(name: String) = Link::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val messages = LinkedBlockingQueue<JSONObject>()
+        fun socket(ip: String) = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { self, method, args ->
+            when (method.name) {
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self === args[0]
+                "request" -> Request.Builder().url("wss://$ip:47800").build()
+                "send" -> {
+                    val message = JSONObject(args[0] as String)
+                    if (message.optString("t") in setOf(Proto.T.PHONE_DBG_RES, Proto.T.PHONE_DBG_GRANT)) messages.add(message)
+                    true
                 }
-            } as WebSocket
-            core.store.putHost(host)
-            for ((field, value) in mapOf("host" to host, "ws" to socket, "state" to "connected", "wired" to true)) {
-                Link::class.java.getDeclaredField(field).apply { isAccessible = true }.set(core.link, value)
+                else -> error(method.name)
             }
-            val route = core.link.currentTrustedRoute()
-            val request = msg(Proto.T.PHONE_DBG, "req" to "fixture-list", "op" to "files")
+        } as WebSocket
+        val host = Host("fixture-computer", "Fixture", "mac", "192.168.49.2", 47800, "fixture-pin", "fixture-token", 0)
+        val lanSocket = socket(host.address)
+        val usbSocket = socket("127.0.0.1")
+        fun activate(w: WebSocket, usb: Boolean) {
+            field("host").set(link, host)
+            field("state").set(link, "connected")
+            field("wired").set(link, usb)
+            Link::class.java.declaredMethods.single { it.name == "setWs" }.apply { isAccessible = true }.invoke(link, w)
+        }
+        fun incoming(w: WebSocket, m: JSONObject) = core.onMessage(m, link.currentTrustedRoute(), w)
+        fun take(type: String): JSONObject {
+            val m = checkNotNull(messages.poll(5, TimeUnit.SECONDS))
+            assertEquals(type, m.getString("t"))
+            return m
+        }
+        fun read(w: WebSocket, grant: String) =
+            incoming(w, msg(Proto.T.PHONE_DBG, "req" to "fixture-list", "grant" to grant, "op" to "files"))
+
+        val usbState = "android.hardware.usb.action.USB_STATE"
+        try {
+            core.store.putHost(host)
+            activate(lanSocket, false)
             assertTrue(core.debugLog.enabled)
-            core.onMessage(request, route, socket)
-            val reply = checkNotNull(replies.poll(5, TimeUnit.SECONDS))
-            assertEquals("fixture-list", reply.getString("req"))
-            assertFalse(reply.has("error"))
+            assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
+            val network = ShadowNetwork.newInstance(33)
+            val manager = shadowOf(ctx.getSystemService(ConnectivityManager::class.java))
+            val caps = ShadowNetworkCapabilities.newInstance()
+            shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            manager.setNetworkCapabilities(network, caps)
+            val properties = LinkProperties().apply { interfaceName = "wlan-fixture" }
+            val route = RouteInfo::class.java.getConstructor(IpPrefix::class.java, InetAddress::class.java, String::class.java)
+                .newInstance(IpPrefix(InetAddress.getByName("192.168.49.0"), 24), null, properties.interfaceName)
+            LinkProperties::class.java.getMethod("addRoute", RouteInfo::class.java).invoke(properties, route)
+            manager.setLinkProperties(network, properties)
+            @Suppress("UNCHECKED_CAST")
+            (field("dialNetwork").get(link) as MutableMap<WebSocket, Network>)[lanSocket] = network
+            core.debugLog.routeChanged()
+            val lanGrant = take(Proto.T.PHONE_DBG_GRANT).getString("grant")
+            read(lanSocket, lanGrant)
+            assertFalse(take(Proto.T.PHONE_DBG_RES).has("error"))
+
+            activate(usbSocket, true)
+            assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
+            val usb = Intent(usbState).putExtra("connected", true).putExtra("configured", true).putExtra("adb", true)
+            @Suppress("DEPRECATION")
+            ctx.sendStickyBroadcast(usb)
+            val nonce = "0123456789abcdef"
+            Link::class.java.getDeclaredMethod("registerDiagnosticUsb", String::class.java, String::class.java)
+                .apply { isAccessible = true }.invoke(link, host.id, nonce)
+            incoming(usbSocket, msg(Proto.T.PHONE_DBG_USB, "nonce" to "wrong"))
+            assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
+            incoming(usbSocket, msg(Proto.T.PHONE_DBG_USB, "nonce" to nonce))
+            val usbGrant = take(Proto.T.PHONE_DBG_GRANT).getString("grant")
+            assertTrue(link.acceptsDiagnostic(link.currentTrustedRoute()))
+            read(usbSocket, usbGrant)
+            assertEquals(usbGrant, take(Proto.T.PHONE_DBG_RES).getString("grant"))
 
             core.debugLog.setEnabled(false)
+            assertTrue(take(Proto.T.PHONE_DBG_GRANT).isNull("grant"))
             assertFalse(core.store.flag("diagnosticLog", true))
-            core.onMessage(request, route, socket)
-            assertNull(replies.poll(200, TimeUnit.MILLISECONDS))
+            core.debugLog.setEnabled(true)
+            val renewed = take(Proto.T.PHONE_DBG_GRANT).getString("grant")
+            assertNotEquals(usbGrant, renewed)
+            read(usbSocket, usbGrant)
+            assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+            read(usbSocket, renewed)
+            assertEquals(renewed, take(Proto.T.PHONE_DBG_RES).getString("grant"))
+
+            @Suppress("DEPRECATION")
+            ctx.sendStickyBroadcast(Intent(usbState).putExtra("connected", false))
+            assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
         } finally {
             core.bg.shutdownNow()
             core.timers.shutdownNow()
         }
+    }
+
+    @Test fun failedPreferenceCommitKeepsSharingRevokedAndAllowsRetry() {
+        lateinit var gate: DiagnosticConsent
+        var canSave = false
+        var persisted = true
+        val advertised = mutableListOf<String?>()
+        gate = DiagnosticConsent(true) { wanted ->
+            assertNull(gate.grant)
+            assertNull(advertised.last())
+            if (canSave) persisted = wanted
+            canSave
+        }
+        gate.set(false) { advertised.add(gate.grant) }
+        assertEquals(false, gate.failedSetting)
+        assertTrue(persisted)
+        canSave = true
+        gate.set(false) { advertised.add(gate.grant) }
+        assertFalse(persisted)
+        assertNull(gate.failedSetting)
+        assertNull(gate.grant)
     }
 }

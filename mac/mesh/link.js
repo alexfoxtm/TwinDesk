@@ -17,6 +17,7 @@ const Tailnet = require('../../shared/tailnet.js'); // away from its network: it
 const Quiet = require('../../shared/quiet.js'); // idle sessions stop pinging every second (#143)
 const { linkLane, peerIp } = require('../../shared/inputlane.js');
 
+const { guestPair } = require('../../shared/debug-pair.js');
 const T = P.T;
 // A host without `os` is an older Mac.
 const osOf = (o) => (Object.values(P.OS).includes(o) ? o : P.OS.MAC);
@@ -238,6 +239,8 @@ class Link extends EventEmitter {
 
   _hello() {
     const p = this.pairing;
+    this.diagnosticPair = null;
+    this._diagnosticHello = guestPair(p);
     this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.device.id, name: this.device.name, os: P.OS.MAC, token: p.token, mesh: 1, fx: 1, ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...this._ilHello(), ...(this.takeover ? { takeover: true } : {}) });
     this.timers.hello = setTimeout(() => {
       this.lastError = 'No answer';
@@ -299,6 +302,7 @@ class Link extends EventEmitter {
       port: ps.port,
       fp: this.seenFp,
       token: msg.token,
+      pairedOs: osOf(msg.os),
       os: osOf(msg.os),
     };
     this.store.save(this.pairing);
@@ -315,8 +319,12 @@ class Link extends EventEmitter {
     this.attempt = 0;
     const tail = Tailnet.clean(msg.tail); // its Tailscale addresses (none: older, or not on it)
     if (!Tailnet.same(tail, this.pairing.tail) && (tail.length || this.pairing.tail)) { this.pairing.tail = tail; this.store.save(this.pairing); }
+    const pairedOs = this.pairing.pairedOs || osOf(this.pairing.os);
     const os = osOf(msg.os || this.pairing.os);
-    if ((typeof msg.macName === 'string' && msg.macName && msg.macName !== this.pairing.macName) || os !== this.pairing.os) {
+    this.diagnosticPair = os === pairedOs ? this._diagnosticHello : null;
+    const storeRole = this.pairing.pairedOs !== pairedOs;
+    this.pairing.pairedOs = pairedOs;
+    if (storeRole || (typeof msg.macName === 'string' && msg.macName && msg.macName !== this.pairing.macName) || os !== this.pairing.os) {
       if (typeof msg.macName === 'string' && msg.macName) this.pairing.macName = msg.macName.slice(0, 64);
       this.pairing.os = os;
       this.store.save(this.pairing);

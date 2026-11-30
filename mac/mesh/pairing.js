@@ -8,6 +8,7 @@
 const { EventEmitter } = require('events');
 const { PhonePreviews } = require('../phone-preview.js');
 const P = require('../../shared/protocol.js');
+const { hostPair } = require('../../shared/debug-pair.js');
 const { PairFails } = require('../../shared/pairfail.js');
 const store = require('./store');
 
@@ -35,6 +36,11 @@ class Pairing extends EventEmitter {
       if (ctx.os === P.OS.ANDROID) this._setReturn(ctx.deviceId, true);
     });
     server.on('noreclaim', (id) => this._setReturn(id, false));
+  }
+
+  diagnosticPair(id) {
+    const p = this.paired.find(x => x.id === id);
+    return p ? { identity: hostPair(p), os: p.pairedOs || p.os || P.OS.WIN } : null;
   }
 
   list() {
@@ -80,6 +86,7 @@ class Pairing extends EventEmitter {
     const oldHashes = prev ? [prev.tokenHash].concat(prev.oldHashes || []).filter((h) => typeof h === 'string').slice(0, 2) : [];
     const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
     this.paired = this.paired.filter((x) => x.id !== id);
+    entry.pairedOs = entry.os;
     this.paired.push(entry);
     this._save();
     console.log(`[pairing] introduced ${entry.name} (${id}) by the mesh`);
@@ -204,7 +211,7 @@ class Pairing extends EventEmitter {
     this._setReturn(p.id, false);
     this.paired = this.paired.filter((x) => x.id !== p.id);
     this.paired.push({
-      id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
+      id: p.id, name: p.name, os: p.os, pairedOs: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
@@ -238,6 +245,9 @@ class Pairing extends EventEmitter {
       ctx.returnBase = this.server.clients.get(e.id);
     }
     if (typeof msg.name === 'string' && msg.name && msg.name !== e.name) e.name = msg.name.slice(0, 64);
+    // Keep the paired role for diagnostic authorization while preserving general hello metadata.
+    e.pairedOs ||= e.os || P.OS.WIN;
+    ctx.diagnosticPair = P.tokenMatches(msg.token, e.tokenHash) && msg.os === e.pairedOs ? hostPair(e) : null;
     if (Object.values(P.OS).includes(msg.os)) e.os = msg.os;
     e.lastSeen = Date.now();
     this._save();

@@ -6,11 +6,16 @@
 package com.twindesk.android
 
 import android.app.AlarmManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.InetAddresses
+import android.net.IpPrefix
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.RouteInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -111,7 +116,10 @@ class Link(
     @Volatile internal var widgetRouteRevision = Any(); private set
     @Volatile private var ws: WebSocket? = null
         set(value) {
-            if (field !== value) widgetRouteRevision = Any()
+            if (field !== value) {
+                widgetRouteRevision = Any()
+                diagnosticUsb = null
+            }
             field = value
         }
     private data class NetemDial(val route: NetemRoute, val socket: WebSocket, val started: Long) {
@@ -350,7 +358,7 @@ class Link(
     // admit: an explicitly fenced dial. Checked here, on the link thread, before this dial can replace a socket,
     // and again in hello(). The generation Core captured is already stale if Disconnect ran first.
     fun connect(h: Host, usbPort: Int = 0, blePort: Int = 0, reclaim: Boolean = false,
-                network: Network? = null, admit: (() -> Boolean)? = null) = run {
+                network: Network? = null, usbNonce: String = "", admit: (() -> Boolean)? = null) = run {
         val viaUsb = usbPort > 0
         val viaBle = blePort > 0
         // Checked on the link thread, so a dial queued before the toggle still sees it.
@@ -373,7 +381,10 @@ class Link(
         wired = viaUsb
         ble = viaBle
         when {
-            viaUsb -> open("session", "127.0.0.1", usbPort, h.fp)
+            viaUsb -> {
+                open("session", "127.0.0.1", usbPort, h.fp)
+                registerDiagnosticUsb(h.id, usbNonce)
+            }
             viaBle -> open("session", "127.0.0.1", blePort, h.fp)
             testRoute != null -> {
                 val start = SystemClock.elapsedRealtime()
@@ -581,7 +592,7 @@ class Link(
     // the request is from the phone on its cable, and the code is confirmed here without asking
     // (only the computer the phone allowed USB debugging for could have sent the nonce).
     // qr: the nonce came in the computer's QR code instead: the same, over the network.
-    fun startPairing(address: String, port: Int, name: String, nonce: String = "", viaBle: Boolean = false, qr: Boolean = false) = run {
+    fun startPairing(address: String, port: Int, name: String, nonce: String = "", viaBle: Boolean = false, qr: Boolean = false, usbHost: String = "") = run {
         val cablePair = nonce.isNotEmpty() && !qr && !viaBle
         if (cableOnly() && !cablePair) return@run
         parting = false // this is a newly requested pairing, after Core revoked the old return intent
@@ -592,6 +603,7 @@ class Link(
         pairNonce = nonce
         pair = PairState("connecting", address, port, name, wired = nonce.isNotEmpty() && !qr, ble = viaBle, qr = qr)
         open("pair", address, port, null)
+        if (cablePair) registerDiagnosticUsb(usbHost, nonce)
         events.onChange()
     }
 
@@ -644,24 +656,87 @@ class Link(
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
 
+    private class DiagnosticUsb(val socket: WebSocket, val id: String, val nonce: String) {
+        @Volatile var tenure: Any? = null
+    }
+    @Volatile private var diagnosticUsb: DiagnosticUsb? = null
+    private val usbFilter = IntentFilter("android.hardware.usb.action.USB_STATE")
+    private val observeUsb by lazy {
+        val ctx = context ?: return@lazy false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!activeUsb(intent)) {
+                    diagnosticUsb = null
+                    run { events.onChange() }
+                }
+            }
+        }
+        runCatching {
+            // USB_STATE is a protected platform broadcast. The OS supplies its sticky state.
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, usbFilter, Context.RECEIVER_EXPORTED)
+            else ctx.registerReceiver(receiver, usbFilter)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun activeUsb(intent: Intent?): Boolean =
+        intent?.getBooleanExtra("connected", false) == true &&
+            intent.getBooleanExtra("configured", false) && intent.getBooleanExtra("adb", false)
+
+    private fun liveUsb(): Boolean = runCatching {
+        val ctx = context ?: return false
+        activeUsb(ctx.registerReceiver(null, usbFilter))
+    }.getOrDefault(false)
+
+    private fun registerDiagnosticUsb(id: String, nonce: String) {
+        val w = ws ?: return
+        if (id.isNotEmpty() && Regex("[0-9a-f]{16}").matches(nonce) && observeUsb && liveUsb())
+            diagnosticUsb = DiagnosticUsb(w, id, nonce)
+    }
+
+    internal fun acknowledgeDiagnosticUsb(route: TrustedRoute?, nonce: String): Boolean {
+        val w = matches(route) ?: return false
+        val proof = diagnosticUsb ?: return false
+        if (!wired || proof.socket !== w || proof.id != route?.id || proof.nonce != nonce || !liveUsb()) return false
+        proof.tenure = widgetRouteRevision
+        return true
+    }
+
     internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
         val w = matches(route) ?: return false
         if (ble || embedded || (cableOnly() && !wired)) return false
-        val address = w.request().url.host
-        if (wired) return address == "127.0.0.1" && w.request().url.port !in Relay.ports
+        val endpoint = w.request().url
+        if (wired) {
+            val proof = diagnosticUsb ?: return false
+            return proof.socket === w && proof.id == route?.id && proof.tenure === widgetRouteRevision &&
+                endpoint.host == "127.0.0.1" && endpoint.port !in Relay.ports && liveUsb()
+        }
+        return diagnosticLan(dialNetwork[w], endpoint.host)
+    }
+
+    private fun diagnosticLan(network: Network?, address: String): Boolean {
+        if (network == null) return false
         val ip = runCatching { InetAddresses.parseNumericAddress(address) }.getOrNull() as? Inet4Address ?: return false
         if (!ip.isSiteLocalAddress && !ip.isLinkLocalAddress) return false
         val cm = context?.getSystemService(ConnectivityManager::class.java) ?: return false
         return runCatching {
-            val network = dialNetwork[w] ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
             val lan = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB))
-            if (!lan || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
-            cm.getLinkProperties(network)?.routes?.any {
-                !it.isDefaultRoute && !it.hasGateway() && it.matches(ip)
-            } == true
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            if (!lan || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+            val properties = cm.getLinkProperties(network) ?: return false
+            val matching = properties.routes.filter { it.matches(ip) }
+            val best = matching.maxOfOrNull { it.destination.prefixLength } ?: return false
+            if (properties.interfaceName.isNullOrBlank()) return false
+            // Older SDKs expose the assigned subnet and next hop but keep the route type private.
+            val hasSubnet = Build.VERSION.SDK_INT >= 33 || properties.linkAddresses.any {
+                it.address is Inet4Address && IpPrefix(it.address, it.prefixLength).contains(ip)
+            }
+            hasSubnet && matching.filter { it.destination.prefixLength == best }.all {
+                it.`interface` == properties.interfaceName && !it.isDefaultRoute && !it.hasGateway() &&
+                    (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST)
+            }
         }.getOrDefault(false)
     }
 
@@ -1163,13 +1238,18 @@ class Link(
     }
 
     // Self-signed certificates: the fingerprint is the identity (pinned once paired).
-    private fun socket(url: String, pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null): WebSocket {
-        val physical = if (bridge != null) null else network ?: runCatching {
-            val cm = context?.getSystemService(ConnectivityManager::class.java)
-            cm?.activeNetwork?.takeIf { cm.defaultProxy == null }
+    private fun socket(url: String, pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null,
+                       bindDiagnostic: Boolean = true): WebSocket {
+        val request = Request.Builder().url(url).build()
+        val candidate = if (hostsKey != "hosts" || bridge != null || network != null || !bindDiagnostic) null else runCatching {
+            val cm = context?.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
+            cm.activeNetwork?.takeIf { cm.defaultProxy == null && diagnosticLan(it, request.url.host) }
         }.getOrNull()
-        val w = client(pinFp, bridge, network).newWebSocket(Request.Builder().url(url).build(), Listener())
-        if (physical != null) dialNetwork[w] = physical
+        // Only record the Network passed to the actual socket factory. An ordinary fallback has no proof.
+        val bound = network ?: candidate
+        val fallback = if (candidate == null) null else ({ socket(url, pinFp, bindDiagnostic = false) })
+        val w = client(pinFp, bridge, bound).newWebSocket(request, Listener(fallback))
+        if (bound != null && bridge == null) dialNetwork[w] = bound
         if (bridge == null) Regex("^wss://([^:/]+):(\\d+)").find(url)?.let { endOf[w] = it.groupValues[1] to it.groupValues[2].toInt() }
         return w
     }
@@ -1278,8 +1358,10 @@ class Link(
         return true
     }
 
-    private inner class Listener : WebSocketListener() {
+    private inner class Listener(private val fallback: (() -> WebSocket)? = null) : WebSocketListener() {
+        private var opened = false
         override fun onOpen(webSocket: WebSocket, response: Response) = run {
+            opened = true
             val move = lanHandoff.get()
             if (webSocket === ws) onOpen()
             else if (webSocket === pending) onPendingOpen(webSocket)
@@ -1304,11 +1386,18 @@ class Link(
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = run { gone(webSocket, null) }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = run {
+            val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
+            if (fallback != null && !opened && !identity && response == null && !parting && !cableOnly()) {
+                if (webSocket === pending || webSocket === ws) {
+                    endOf.remove(webSocket)
+                    if (webSocket === pending) pending = fallback() else ws = fallback()
+                    return@run
+                }
+            }
             if (webSocket !== ws) return@run gone(webSocket, t.message)
             lastRxOf.remove(webSocket)
             lastPeerPingOf.remove(webSocket)
             if (state == "connected" && fallBack()) return@run
-            val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
             onClose(if (identity) "identity" else if (embedded) "embedded-unavailable" else t.message ?: "failed")
         }
     }

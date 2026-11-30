@@ -2,161 +2,259 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { EventEmitter } = require('node:events');
-const { MeshDebug } = require('../meshdebug.js');
-const { phoneDebug } = require('../phone-debug.js');
-const { OS, T } = require('../protocol.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Mesh } = require('../mesh.js');
+const { Heard } = require('../peerstate.js');
+const { startDebug } = require('../debug-start.js');
+const { hostPair } = require('../debug-pair.js');
+const { lanSocket, physicalInterface } = require('../phone-debug-lan.js');
+const { OS, T, sha256Hex } = require('../protocol.js');
+const applog = require('../applog.js');
 
 const LOG = Buffer.from('1000 APP_STARTED\n2000 COMPUTER_CONNECTED\n');
+const FILE = 'TwinDesk.log';
+const PHONE = '../test/phone';
+const GRANT = 'a'.repeat(32);
+const NEXT_GRANT = 'b'.repeat(32);
+const CABLE = '0123456789abcdef';
+const IFACES = { en0: [{ family: 'IPv4', address: '192.168.1.10', netmask: '255.255.255.0' }] };
 
-function node(id, deliver) {
-  const events = new EventEmitter();
-  const sessions = new Map();
-  const allowed = [];
-  let revision = 0;
-  const routes = new Map();
+function desktop(id, platform, deliver) {
+  const { Session } = require(`../../${platform}/mesh/session.js`);
+  const { Hub } = require(`../../${platform}/mesh/hub.js`);
+  const device = { id, name: id };
   const pairs = new Map();
-  const hub = {
-    sessions,
-    server: { clients: new Map() },
-    pairing: { list: () => [...pairs].map(([id, os]) => ({ id, os })) },
-    bus: {
-      on: (type, fn) => events.on(type, fn),
-      onPeer: (type, fn) => events.on(type, fn),
-      send: (to, message) => deliver(id, to, message),
+  const server = { clients: new Map(), send: (p, m) => deliver(id, p.deviceId, m) };
+  const hub = Object.assign(Object.create(Hub.prototype), {
+    device, server, sessions: new Map(), routes: [], forgotten: new Set(),
+    links: { get: () => null, list: () => [] },
+    pairing: {
+      list: () => [...pairs.values()],
+      diagnosticPair: peer => {
+        const p = pairs.get(peer);
+        return p ? { identity: hostPair(p), os: p.pairedOs } : null;
+      },
     },
-  };
-  const phone = phoneDebug(hub, {
-    cableKnows: (nonce) => nonce === 'fixture-cable',
-    interfaces: () => ({ en0: [{ family: 'IPv4', address: '192.168.1.10', netmask: '255.255.255.0' }] }),
+    mesh: new Mesh({ selfId: id }), heard: new Heard(),
+    _peerHandlers: new Map(), _busHandlers: new Map(),
   });
-  const debug = new MeshDebug({
-    bus: hub.bus, self: id, phone: phone.tools, phoneHop: phone.computerSocket,
-    isAndroid: (target) => target === 'phone', route: (target) => routes.get(target),
-    allowed: () => allowed, phonePermissionRevision: () => revision, log: () => {},
-  }).start();
-
+  hub.sessions.list = () => [...hub.sessions.values()];
+  hub.bus = hub._makeBus();
+  let plugged = true;
+  const settings = { mesh: {} };
+  let saves = 0;
+  const service = startDebug({ app: { getVersion: () => 'fixture' }, hub, device, settings,
+    save: () => { saves++; },
+    cableKnows: nonce => plugged && nonce === CABLE,
+    phoneLan: ws => lanSocket(ws, () => IFACES, socket => socket.fixtureInterface),
+  });
   function connect(peer, os) {
-    const ws = { readyState: 1, _socket: { remoteAddress: '192.168.1.20', localAddress: '192.168.1.10' } };
-    const ctx = { authed: true, os, ws, address: '192.168.1.20' };
-    pairs.set(peer, os);
-    hub.server.clients.set(peer, ctx);
-    sessions.set(peer, { connected: true, hostUp: true, peerOs: os, ctx, outbound: () => ctx.ws });
-    routes.set(peer, peer);
+    const ws = { readyState: 1, bufferedAmount: 0, _socket: {
+      remoteAddress: '192.168.1.20', localAddress: '192.168.1.10', fixtureInterface: 'en0',
+    } };
+    const pair = pairs.get(peer) || { id: peer, os, pairedOs: os, tokenHash: sha256Hex('fixture-' + peer) };
+    pairs.set(peer, pair);
+    const ctx = { authed: true, os, ws, address: ws._socket.remoteAddress,
+      deviceId: peer, name: peer, mesh: true, diagnosticPair: hostPair(pair) };
+    server.clients.set(peer, ctx);
+    const session = new Session(peer, { server });
+    session.setCtx(ctx);
+    hub.sessions.set(peer, session);
+    session.tap((m, source) => hub._fromDevice(session, m, source));
+    hub.mesh.addPeer({ id: peer, name: peer, os, mesh: true, send: m => session.send(m) });
+    hub.emit('change');
     return ws;
   }
-  function receive(peer, message, ws = sessions.get(peer)?.outbound()) {
-    // Mac bus handlers get the authenticated ctx, then the exact ingress socket.
-    // Linux and Windows pass the same socket as the third argument.
-    if (id === 'C') events.emit(message.t, message, peer, sessions.get(peer)?.ctx, ws);
-    else events.emit(message.t, message, peer, ws);
+  function receive(peer, msg, ws) {
+    const s = hub.sessions.get(peer);
+    s.fromHost(msg, s.ctx, ws || s.ctx.ws);
   }
-  const revoke = () => { allowed.pop(); revision++; };
-  return { debug, connect, receive, routes, allowed, revoke, pairs, phone };
+  const allow = (...ids) => { settings.mesh.debug = service.next({ allow: ids }); };
+  const forget = id => {
+    hub._peerEvent('forgotten', id);
+    pairs.delete(id);
+    hub.emit('change');
+  };
+  return { hub, service, connect, receive, allow, forget, pairs, get saves() { return saves; },
+    unplug: () => { plugged = false; } };
 }
 
-test('Android logs cross the authorized mesh hops and stop when a grant or socket retires', async () => {
-  const requests = [];
+function setup() {
+  let intercept = m => m;
+  let answer;
+  const traffic = [];
   const nodes = {};
-  let handlePhone;
-  function deliver(from, to, m) {
-    if (to === 'phone') {
-      requests.push(m);
-      if (handlePhone) handlePhone(m);
-    } else {
-      assert.ok(nodes[to]);
-      nodes[to].receive(from, m);
+  const deliver = (from, to, msg) => {
+    traffic.push({ from, to, msg });
+    if (to === PHONE) answer?.(msg);
+    else {
+      const m = intercept(msg);
+      if (m) nodes[to].receive(from, m);
     }
     return true;
-  }
-  for (const id of ['A', 'B', 'C']) nodes[id] = node(id, deliver);
-  const { A, B, C } = nodes;
-  A.connect('B', OS.LINUX);
-  B.connect('A', OS.WIN);
-  B.connect('C', OS.MAC);
-  C.connect('B', OS.LINUX);
-  const oldSocket = C.connect('phone', OS.ANDROID);
-  A.routes.set('phone', 'B');
-  B.routes.set('phone', 'C');
-  C.allowed.push('A');
-  const cap = { t: T.PHONE_INFO, caps: ['mirror.native', 'debug.log.safe'] };
-  C.receive('phone', { t: T.PHONE_INFO, caps: ['mirror.native', 'debug.log'] });
-  assert.equal(C.phone.tools('phone'), null, 'upstream raw log capability is insufficient');
-  C.receive('phone', cap);
-  oldSocket._socket.remoteAddress = '192.168.8.20';
-  assert.equal(C.phone.tools('phone'), null, 'private router addresses alone do not prove local access');
-  oldSocket._socket.remoteAddress = '127.0.0.1';
-  oldSocket._socket.localAddress = '127.0.0.1';
-  assert.equal(C.phone.tools('phone'), null, 'loopback also needs live USB evidence');
-  C.receive('phone', { t: 'phone.wired', nonce: 'fixture-cable' }, { readyState: 1 });
-  assert.equal(C.phone.tools('phone'), null, 'another socket cannot supply USB evidence');
-  C.receive('phone', { t: 'phone.wired', nonce: 'fixture-cable' });
-  assert.ok(C.phone.tools('phone'));
-  oldSocket._socket.remoteAddress = '192.168.1.20';
-  oldSocket._socket.localAddress = '192.168.1.10';
-  const args = { file: 'TwinDesk.log', grep: 'COMPUTER' };
-  assert.equal((await A.debug.ask('phone', 'hello')).data.allowed, false);
-  await assert.rejects(A.debug.ask('phone', 'log', args), { code: 'not allowed' });
-  assert.equal(requests.length, 0);
-
-  C.allowed.push('B');
-  handlePhone = (m) => {
-    const answer = m.op === 'files' ? { files: [{ name: args.file, size: LOG.length }] }
-      : { size: LOG.length, data: LOG.subarray(m.from, m.from + m.len).toString('base64') };
-    C.receive('phone', { t: T.PHONE_DBG_RES, req: m.req, ...answer });
   };
-  assert.deepEqual((await A.debug.ask('phone', 'hello')).data.ops, ['hello', 'files', 'log']);
-  assert.equal((await A.debug.ask('phone', 'log', args)).bin.toString(), '2000 COMPUTER_CONNECTED\n');
-  await assert.rejects(A.debug.ask('phone', 'shot'), { code: 'unknown op' });
+  nodes.A = desktop('A', 'mac', deliver);
+  nodes.B = desktop('B', 'windows', deliver);
+  nodes.C = desktop('C', 'linux', deliver);
+  const { A, B, C } = nodes;
+  A.connect('B', OS.WIN);
+  B.connect('A', OS.MAC);
+  B.connect('C', OS.LINUX);
+  const requesterSocket = C.connect('B', OS.WIN);
+  const phoneSocket = C.connect(PHONE, OS.ANDROID);
+  C.connect('other', OS.MAC);
+  for (const [id, node] of Object.entries(nodes)) {
+    for (const peer of node.hub.mesh.peers()) nodes[peer.id]?.receive(id, node.hub.mesh.rosterMessage());
+  }
+  const grant = (value, ws) => C.receive(PHONE, { t: T.PHONE_DBG_GRANT, grant: value }, ws);
+  const respond = (m, fields) => C.receive(PHONE, { t: T.PHONE_DBG_RES, req: m.req, grant: m.grant, op: m.op, ...fields });
+  const good = (m) => {
+    if (m.t !== T.PHONE_DBG) return;
+    if (m.op === 'files') respond(m, { files: [{ name: FILE, size: LOG.length }] });
+    else respond(m, { size: LOG.length, data: LOG.subarray(m.from, m.from + m.len).toString('base64') });
+  };
+  answer = good;
+  return { ...nodes, traffic, requesterSocket, phoneSocket, grant, respond, good,
+    answerWith: fn => { answer = fn; }, interceptWith: fn => { intercept = fn; } };
+}
 
-  handlePhone = null;
-  const pending = C.debug.ask('phone', 'files');
-  const request = requests.at(-1);
-  C.receive('phone', { t: T.PHONE_INFO, caps: ['mirror.native'] });
-  C.receive('phone', cap);
-  C.receive('phone', { t: T.PHONE_DBG_RES, req: request.req, files: [] });
+test('production rosters expose the one-owner relay, backed by LAN or verified USB and a current paired grant', async () => {
+  const x = setup();
+  const { A, B, C, phoneSocket, grant, traffic } = x;
+  const ask = (node, op, args) => node.service.debug.ask(PHONE, op, args);
+  assert.deepEqual(A.hub.mesh.known().map(p => p.id), ['B', 'C']);
+  assert.deepEqual(B.hub.mesh.known().find(p => p.id === PHONE).via, ['C']);
+  await assert.rejects(ask(A, 'log', { file: FILE }), { code: 'unreachable' });
+  C.receive(PHONE, { t: T.PHONE_INFO, caps: ['mirror.native', 'debug.log.safe', 'debug.log'] });
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  grant(GRANT);
+  assert.equal((await ask(B, 'hello')).data.allowed, false);
+  await assert.rejects(ask(B, 'files'), { code: 'not allowed' });
+  assert.equal(traffic.filter(x => x.msg.t === T.PHONE_DBG).length, 0);
+  C.allow('B', 'other');
+  assert.equal((await ask(B, 'hello')).data.allowed, true);
+  assert.equal((await ask(B, 'log', { file: FILE, grep: 'COMPUTER' })).bin.toString(), '2000 COMPUTER_CONNECTED\n');
+  await assert.rejects(ask(B, 'shot'), { code: 'unknown op' });
+
+  // The Linux route query affirms both hardware and the route for the actual endpoint tuple.
+  const endpoints = { localAddress: '192.168.1.10', remoteAddress: '192.168.1.20', localPort: 40370, remotePort: 47800 };
+  const resolve = dev => (bin, args) => {
+    assert.equal(bin, 'ip');
+    assert.deepEqual(args.slice(-6), ['ipproto', 'tcp', 'sport', '40370', 'dport', '47800']);
+    return JSON.stringify([{ dev }]);
+  };
+  assert.equal(physicalInterface('linux', endpoints, resolve('wlan0'), () => '/sys/devices/pci0000:00/0000:00:14.3', () => '1'), 'wlan0');
+  assert.equal(physicalInterface('linux', endpoints, resolve('wg0'), () => '/sys/devices/virtual/net/wg0', () => '1'), null);
+  assert.equal(physicalInterface('darwin', endpoints, (bin) => bin === '/sbin/route'
+    ? 'interface: en0\nflags: <UP,HOST,LLINFO>\n' : 'Hardware Port: Wi-Fi\nDevice: en0\n'), 'en0');
+
+  phoneSocket._socket.fixtureInterface = 'wg0';
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  Object.assign(phoneSocket._socket, { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' });
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  C.receive(PHONE, { t: 'phone.wired', nonce: CABLE }, { readyState: 1 });
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  C.receive(PHONE, { t: 'phone.wired', nonce: CABLE });
+  assert.equal(traffic.at(-1).msg.t, T.PHONE_DBG_USB);
+  assert.equal((await ask(B, 'files')).data[0].name, FILE);
+  C.unplug();
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+
+  // Direct diagnostic copies use a hash of the whole peer ID, even when roster IDs contain slashes.
+  Object.assign(phoneSocket._socket, { remoteAddress: '192.168.1.20', localAddress: '192.168.1.10', fixtureInterface: 'en0' });
+  const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || require('os').tmpdir(), 'phone-debug-test-'));
+  const original = applog.dir;
+  applog.dir = () => tmp;
+  try {
+    const copied = await C.service.ask(PHONE, 'log', { file: FILE, tail: 1048576 });
+    assert.equal(copied.ok, true, copied.error);
+    assert.match(path.basename(path.dirname(copied.path)), new RegExp(sha256Hex(PHONE) + '$'));
+    assert.equal(path.dirname(path.dirname(copied.path)), path.join(tmp, 'peers'));
+    assert.deepEqual(fs.readFileSync(copied.path), LOG);
+  } finally {
+    applog.dir = original;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('phone log validation and queued sends reject malformed or retired grants, pairs and socket tenures', async () => {
+  const x = setup();
+  const { B, C, grant, traffic, respond, good, requesterSocket } = x;
+  const ask = (op, args) => B.service.debug.ask(PHONE, op, args);
+  grant(GRANT);
+  C.allow('B', 'other');
+  for (const mutate of [
+    m => ({ ...m, op: 'hello' }),
+    m => ({ ...m, from: 'other' }),
+    m => ({ ...m, bin: 'AB==' }), // incorrect pad bits
+    m => ({ ...m, bin: Buffer.alloc(3).toString('base64') }),
+    m => ({ ...m, data: { ...m.data, from: 0 } }),
+    m => ({ ...m, data: { ...m.data, file: '../TwinDesk.log' } }),
+  ]) {
+    x.interceptWith(m => m.t === 'dbg.phone.res' ? mutate(m) : m);
+    await assert.rejects(ask('log', { file: FILE, from: 1, len: 2 }), { code: 'log unavailable' });
+  }
+  x.interceptWith(m => m.t === 'dbg.phone.res' ? { ...m, bin: 'AA==', data: [{ name: FILE, size: 65_537 }] } : m);
+  await assert.rejects(ask('files'), { code: 'log unavailable' });
+  x.interceptWith(m => m);
+  x.answerWith(m => respond(m, { files: [{ name: FILE, size: LOG.length, path: '/fixture' }] }));
+  assert.deepEqual((await ask('files')).data, [{ name: FILE, size: LOG.length }]);
+
+  let release;
+  function hold(wanted) {
+    return new Promise(resolve => x.answerWith(m => {
+      if (m.op === wanted) { release = () => good(m); resolve(); }
+      else good(m);
+    }));
+  }
+  let admitted = hold('read');
+  let pending = ask('log', { file: FILE });
+  await admitted;
+  C.allow('B');
+  release();
+  assert.deepEqual((await pending).bin, LOG, 'an unrelated grant does not cancel this requester');
+
+  admitted = hold('read');
+  pending = ask('log', { file: FILE });
+  await admitted;
+  grant(NEXT_GRANT);
+  release();
   await assert.rejects(pending, { code: 'unreachable' });
 
-  let readStarted;
-  const holdRead = () => new Promise((resolve) => {
-    readStarted = resolve;
-    handlePhone = (m) => {
-      if (m.op === 'read') readStarted(m);
-      else C.receive('phone', { t: T.PHONE_DBG_RES, req: m.req, files: [{ name: args.file, size: LOG.length }] });
-    };
-  });
-  const answer = (m, socket, data = LOG) => {
-    C.receive('phone', { t: T.PHONE_DBG_RES, req: m.req, size: LOG.length, data: data.toString('base64') }, socket);
-  };
+  admitted = hold('read');
+  pending = ask('log', { file: FILE });
+  await admitted;
+  C.forget('B');
+  C.connect('B', OS.WIN);
+  release();
+  B.hub._peerEvent('closed', 'C');
+  await assert.rejects(pending, { code: 'unreachable' });
+  assert.ok(C.saves);
+  assert.equal((await ask('hello')).data.allowed, false);
 
-  let started = holdRead();
-  const overrun = C.debug.ask('phone', 'log', args);
-  answer(await started, oldSocket, Buffer.alloc(LOG.length + 1));
-  await assert.rejects(overrun, { code: 'log unavailable' });
+  C.allow('B');
+  const pair = C.pairs.get('B');
+  pair.tokenHash = sha256Hex('fixture-replacement');
+  C.hub.emit('change');
+  C.connect('B', OS.WIN);
+  assert.equal((await ask('hello')).data.allowed, false);
 
-  started = holdRead();
-  const revoking = A.debug.ask('phone', 'log', args);
-  const revokedRead = await started;
-  C.revoke();
-  C.allowed.push('B');
-  answer(revokedRead, oldSocket);
-  await assert.rejects(revoking, { code: 'unreachable' });
-
-  started = holdRead();
-  const replacing = C.debug.ask('phone', 'log', args);
-  const readOnOld = await started;
-  const newSocket = C.connect('phone', OS.ANDROID);
-  C.receive('phone', cap, oldSocket);
-  assert.equal(C.phone.tools('phone'), null, 'a retired socket cannot grant sharing to its replacement');
-  C.receive('phone', cap, newSocket);
-  answer(readOnOld, newSocket);
-  answer(readOnOld, oldSocket);
-  await assert.rejects(replacing, { code: 'unreachable' });
-
-  started = holdRead();
-  const forgetting = C.debug.ask('phone', 'log', args);
-  const forgottenRead = await started;
-  C.pairs.delete('phone');
-  answer(forgottenRead, newSocket);
-  await assert.rejects(forgetting, { code: 'unreachable' });
+  C.allow('B');
+  x.answerWith(good);
+  const ctx = C.hub.sessions.get('B').ctx;
+  ctx.ws.bufferedAmount = 1024 * 1024;
+  const before = traffic.length;
+  pending = ask('files');
+  await new Promise(resolve => setImmediate(resolve));
+  const primary = ctx.ws;
+  ctx.ws = { ...requesterSocket };
+  C.hub.emit('change');
+  ctx.ws = primary;
+  C.hub.emit('change');
+  primary.bufferedAmount = 0;
+  await new Promise(resolve => setTimeout(resolve, 75));
+  assert.equal(traffic.slice(before).some(({ msg }) => msg.t === 'dbg.phone.res'), false);
+  B.hub._peerEvent('closed', 'C');
+  await assert.rejects(pending, { code: 'unreachable' });
 });

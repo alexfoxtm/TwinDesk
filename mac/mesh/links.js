@@ -33,6 +33,7 @@ function fromStored(e) {
     macId,
     macName: e.macName || e.name || '',
     os: e.os,
+    pairedOs: e.pairedOs,
     address: e.address,
     port: e.port,
     fp: e.fp,
@@ -122,6 +123,7 @@ class LinkManager extends EventEmitter {
     if (this.closed || !g) return false;
     const entry = fromStored({ ...g, fp: P.normFingerprint(g.fp), lastSeen: Date.now() });
     if (!valid(entry) || entry.macId === this.device.id) return false;
+    entry.pairedOs = entry.os;
     const have = this.links.get(entry.macId);
     if (have) {
       // Already a link: the host made this token for us and may no longer take the one we have. Kept
@@ -129,6 +131,7 @@ class LinkManager extends EventEmitter {
       if (have.pairing && have.pairing.token !== entry.token) {
         have.pairing.token = entry.token;
         this._save(have, have.pairing);
+        this.emit('change', have);
         console.log(`[autojoin] kept the new token of ${entry.macName || entry.macId}`);
       }
       return false;
@@ -267,7 +270,7 @@ class LinkManager extends EventEmitter {
   // A pairing succeeded (or a stored link's address changed): remember the entry.
   _save(link, p) {
     const entry = {
-      macId: p.macId, macName: p.macName, os: p.os, address: p.address, port: p.port, fp: p.fp, token: p.token, lastSeen: Date.now(),
+      macId: p.macId, macName: p.macName, os: p.os, pairedOs: p.pairedOs, address: p.address, port: p.port, fp: p.fp, token: p.token, lastSeen: Date.now(),
     };
     this.entries = this.entries.filter((e) => e.macId !== p.macId);
     this.entries.push(entry);

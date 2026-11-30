@@ -267,8 +267,10 @@
       PAPP_SIZE: 'papp.size', // M->W {wid, w, h} physical px
       PAPP_RETURN: 'papp.return', // M->W {wid}: a window moved here (papp.windows moved: true) goes back, dragged past the edge home
       // A phone (os 'android') as the peer
-      PHONE_DBG: 'phone.dbg', // {req, op: 'files' | 'read', name?, from?, len?}
-      PHONE_DBG_RES: 'phone.dbg.res', // {req, files? | size?, data? | error?}
+      PHONE_DBG_GRANT: 'phone.dbg.grant', // {grant: string | null}, ordered on the current socket
+      PHONE_DBG_USB: 'phone.dbg.usb', // {nonce}, acknowledgement on the verified ADB socket
+      PHONE_DBG: 'phone.dbg', // {req, grant, op: 'files' | 'read', name?, from?, len?}
+      PHONE_DBG_RES: 'phone.dbg.res', // {req, grant, op, files? | size?, data? | error?}
       PHONE_INFO: 'phone.info', // phone->Mac {model, maker, sdk, release, battery?, charging?, colors: ['#rrggbb'], wallpaper?: data URL (small JPEG), app? (versionName), caps?: ['mirror.native', …] (what it can do without wireless debugging; an older app sends none)}
       PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone {version?}
       PHONE_APPS: 'phone.apps', // phone->Mac {version?, apps?}; only version is needed on a match

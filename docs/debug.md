@@ -33,21 +33,26 @@ serves at most one request at a time and eight requests per second.
 
 On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
 **Logs**. The phone answers only its current authenticated paired computer on the local network or
-USB. LAN access requires an on-link private IPv4 route. USB requires a live cable nonce. Other computers use the existing Debug permission on that computer. For a relayed mesh
-request, both the requester and the forwarding computer need permission. This uses the mesh's
-direct computer links and excludes Bluetooth, Tailscale and TwinDesk Network routes.
+USB. LAN access requires an on-link private IPv4 route through Wi-Fi or Ethernet on the active
+socket. USB requires an active, configured ADB cable and confirmation on the same socket.
+Computers directly connected to the phone’s owner can ask the owner to relay the logs over a
+verified LAN link. The owner must grant that requester access in its Debug settings. The grant is
+bound to the pairing and is removed when the owner forgets or replaces it. An older Debug
+approval can be renewed by turning it off and back on. The mesh roster advertises direct peers
+only, so other computers cannot discover the phone through an additional desktop.
 
-Turning the switch off stops sharing and collection immediately. The files stay on the phone and
+Turning the switch off stops sharing and collection immediately. TwinDesk saves the setting before
+confirming it and offers a retry if the save fails. The files stay on the phone and
 resume rotating when sharing is turned back on. A computer keeps any copies it already fetched in
 its Debug log folder. The files contain fixed TwinDesk event names and timestamps. Requests can list
 these files or read a bounded range. Android screenshots, commands and other device diagnostics
 are outside this feature.
 
-The active phone advertises `debug.log.safe` in `phone.info`. The paired computer asks with
-`phone.dbg {req, op: 'files'}` or `phone.dbg {req, op: 'read', name, from, len}`. The phone
-answers on that exact socket with `phone.dbg.res {req, files}`, `{req, size, data}` (base64 for
-the range) or `{req, error}`. Desktops use `dbg.phone.req` and `dbg.phone.res` on the mesh so
-every hop checks the phone-log route. Older Android and desktop clients keep their existing features.
+The phone sends ordered `phone.dbg.grant` messages on the verified socket. An enable creates a
+fresh grant identifier and Off sends a null grant. The paired computer includes the grant and
+operation in every `phone.dbg` request and validates them in each `phone.dbg.res`. The owner relays
+validated metadata and bounded base64 bytes with `dbg.phone.req` and `dbg.phone.res` after checking
+the requester's grant and primary socket again. Older clients keep their existing session features.
 
 ## Wire
 
