@@ -148,9 +148,9 @@ class Clip extends EventEmitter {
     ++this.receiving;
     try {
       // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
-      const remote = this._remoteFlagCurrent() ? this.remote : await this._remoteFromHelper();
+      const mayBeRemote = this._anySend() ? this.remote : await this._mayBeRemote();
       if (sequence !== this.receiveSequence || !allowed()) return;
-      const current = remote ? null : await this._readText().catch(() => '');
+      const current = mayBeRemote ? null : await this._readText().catch(() => '');
       if (sequence !== this.receiveSequence || !allowed()) return;
       if (current !== text) {
         require('../../shared/otp.js').invalidateQuietCopy();
@@ -239,15 +239,11 @@ class Clip extends EventEmitter {
     return String((await this.clipboard.readText()) || '');
   }
 
-  // Whether the current item came from another Apple device (Universal Clipboard). The watcher's
-  // flag is only kept while this Mac sends (_applyWatch); otherwise the helper is asked (#364).
-  _remoteFlagCurrent() {
-    return this._anySend() || !this.helper || !this.helper.running;
-  }
-
-  async _remoteFromHelper() {
-    const info = await this.helper.request('clipboardInfo').catch(() => ({}));
-    return !!(info && info.remote);
+  // While not sending, only explicit local metadata makes a comparison safe (#364).
+  async _mayBeRemote() {
+    if (!this.helper?.running) return true;
+    const info = await this.helper.request('clipboardInfo').catch(() => null);
+    return info?.remote !== false;
   }
 
   // item: the text, or a picture (shared/clipimage.js).
@@ -309,9 +305,9 @@ class Clip extends EventEmitter {
     const text = m.text;
     ++this.receiving;
     try {
-      const remote = this._remoteFlagCurrent() ? this.remote : await this._remoteFromHelper();
+      const mayBeRemote = this._anySend() ? this.remote : await this._mayBeRemote();
       if (!valid()) return;
-      const write = remote || (await this._readText()) !== text;
+      const write = mayBeRemote || (await this._readText()) !== text;
       if (!valid()) return;
       this.images.text(); // a picture still on its way either way is out of date
       if (write) {

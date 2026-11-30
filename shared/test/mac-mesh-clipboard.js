@@ -470,16 +470,24 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   assert.equal(frames.length, 2, 'nothing sent for the timed-out snapshot');
 });
 
-test('a Mac that only receives asks the helper before reading the clipboard (#364)', async () => {
-  const { clip, clipboard, helper, settings } = setup();
-  settings.clipboard.send = false;
-  clipboard.text = 'on the clipboard';
-  let reads = 0;
-  clip._readText = async () => { reads += 1; return clipboard.text; };
-  helper.request = async (cmd) => (cmd === 'clipboardInfo' ? { remote: true } : {});
-  await clip._onClip({ t: P.T.CLIP, text: 'incoming' }, 'peer');
-  assert.equal(clipboard.text, 'incoming');
-  await clip.away.applyLatest('queued', () => true);
-  assert.equal(clipboard.text, 'queued');
-  assert.equal(reads, 0, 'neither a live nor queued paste reads a remote item to compare');
+test('a receive-only mesh Mac compares live and queued text only with explicit local metadata (#364)', async () => {
+  for (const status of ['local', 'remote', 'missing', 'failed', 'stopped']) {
+    const { clip, clipboard, helper, settings } = setup();
+    settings.clipboard.send = false;
+    clipboard.text = 'on the clipboard';
+    let reads = 0;
+    clip._readText = async () => { reads += 1; return clipboard.text; };
+    helper.running = status !== 'stopped';
+    helper.request = async (cmd) => {
+      assert.equal(cmd, 'clipboardInfo');
+      assert(helper.running);
+      if (status === 'failed') throw new Error('fixture helper unavailable');
+      return status === 'missing' ? {} : { remote: status === 'remote' };
+    };
+    await clip._onClip({ t: P.T.CLIP, text: 'incoming' }, 'peer');
+    assert.equal(clipboard.text, 'incoming');
+    await clip.away.applyLatest('queued', () => true);
+    assert.equal(clipboard.text, 'queued');
+    assert.equal(reads, status === 'local' ? 2 : 0, status);
+  }
 });

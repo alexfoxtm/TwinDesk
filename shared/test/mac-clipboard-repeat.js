@@ -367,18 +367,24 @@ test('a Universal Clipboard copy is read by the helper on a switch, and a slow r
   assert.match(c.lastSkip, /took too long/);
 });
 
-test('a Mac that only receives asks the helper before reading the clipboard (#364)', async () => {
-  const { c, helper, settings, paste } = queueSetup();
-  settings.clipboard.send = false;
-  text = 'on the clipboard';
-  let reads = 0;
-  read = async () => { reads++; return text; };
-  helper.request = async (cmd) => (cmd === 'clipboardInfo' ? { remote: true } : {});
-  await c._onClip({ text: 'incoming' });
-  assert.equal(text, 'incoming');
-  await paste();
-  assert.equal(text, 'queued');
-  assert.equal(reads, 0, 'neither a live nor queued paste reads a remote item to compare');
+test('a receive-only Mac compares live and queued text only with explicit local metadata (#364)', async () => {
+  for (const status of ['local', 'remote', 'missing', 'failed']) {
+    const { c, helper, settings, paste } = queueSetup();
+    settings.clipboard.send = false;
+    text = 'on the clipboard';
+    let reads = 0;
+    read = async () => { reads++; return text; };
+    helper.request = async (cmd) => {
+      assert.equal(cmd, 'clipboardInfo');
+      if (status === 'failed') throw new Error('fixture helper unavailable');
+      return status === 'missing' ? {} : { remote: status === 'remote' };
+    };
+    await c._onClip({ text: 'incoming' });
+    assert.equal(text, 'incoming');
+    await paste();
+    assert.equal(text, 'queued');
+    assert.equal(reads, status === 'local' ? 2 : 0, status);
+  }
 });
 
 test('a pending direct live paste only writes while its source and Receive are current', async () => {

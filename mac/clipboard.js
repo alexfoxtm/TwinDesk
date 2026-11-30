@@ -184,9 +184,9 @@ class Clipboard extends EventEmitter {
     try {
       // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
       // The watcher's flag is only kept while this Mac sends (_watch); otherwise ask the helper (#364).
-      const remote = c.send ? this.remote : await this._remoteForReceive();
+      const mayBeRemote = c.send ? this.remote : await this._mayBeRemote();
       if (!valid()) return;
-      const write = remote || (await readText()) !== text;
+      const write = mayBeRemote || (await readText()) !== text;
       if (!valid()) return;
       if (write) {
         require('../shared/otp.js').invalidateQuietCopy();
@@ -208,9 +208,9 @@ class Clipboard extends EventEmitter {
     }
   }
 
-  async _remoteForReceive() {
-    const info = await this.helper.request('clipboardInfo').catch(() => ({}));
-    return !!info.remote;
+  async _mayBeRemote() {
+    const info = await this.helper.request('clipboardInfo').catch(() => null);
+    return info?.remote !== false;
   }
 
   _endReceive() {
@@ -419,9 +419,9 @@ class Clipboard extends EventEmitter {
       const sequence = ++this.receiveSequence;
       ++this.receiving;
       try {
-        const remote = this.cfg.send ? this.remote : await this._remoteForReceive();
+        const mayBeRemote = this.cfg.send ? this.remote : await this._mayBeRemote();
         if (sequence !== this.receiveSequence || epoch !== this.queueEpoch || !allowed() || !this.cfg.queueLatest) return;
-        const same = !remote && (await readText().catch(() => '')) === last;
+        const same = !mayBeRemote && (await readText().catch(() => '')) === last;
         if (sequence !== this.receiveSequence || epoch !== this.queueEpoch || !allowed() || !this.cfg.queueLatest) return;
         if (!same) {
           require('../shared/otp.js').invalidateQuietCopy();
