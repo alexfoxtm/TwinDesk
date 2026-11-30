@@ -11,6 +11,20 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 (unreleased)
 
+### Fork build 094
+
+- **Multi-device Android screen:** open a paired Android phone from a second computer on the local
+  mesh through the computer connected to the phone over LAN or USB. The last viewer releases the
+  bridge after a short idle period. A viewer closes if its route leaves the local mesh.
+- **Multi-device:** a failing message handler no longer interrupts the other handlers.
+- **Mac:** Fn keys, navigation keys and the numeric keypad carry their native flags when sent from
+  another device. The Share screen map follows the selected Extend or Mirror mode for default targets.
+- **Clipboard on Mac:** the settings page explains how to turn off Handoff if a copy stalls a switch.
+- **Shared folders:** an offer can be accepted with Drive off. File-manager Share also reaches
+  TwinDesk when it is already running.
+- **ReZume:** the computer that turns it on second learns that the other computer already has it on.
+- **Linux packages:** CI builds the iPhone USB control helper alongside the other helpers.
+
 ### New
 - **iPhone over USB** (iOS 27 and later, Developer Mode): an iPhone on a computer's cable, its screen
   and real touches, buttons and keys through the cable, on the Mac, Windows and Linux; and from any
