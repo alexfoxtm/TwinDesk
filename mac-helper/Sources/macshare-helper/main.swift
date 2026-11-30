@@ -345,9 +345,16 @@ func handle(_ line: String) {
     }
     reply(id, ["granted": granted])
   case "virtualDisplaySlots":
-    reply(id, ["maxSlot": VirtualDisplays.maxSlot])
+#if MULTI
+    reply(id, ["maxSlot": VirtualDisplays.maxSlot, "guardedInput": true])
+#else
+    reply(id, ["maxSlot": 0])
+#endif
   case "createDisplay":
     guard let slot = VirtualDisplays.slot(msg["slot"]) else { return replyError(id, "invalid display slot") }
+#if !MULTI
+    guard slot == 0 else { return replyError(id, "invalid display slot") }
+#endif
     let width = (msg["width"] as? NSNumber)?.intValue ?? 1920
     let height = (msg["height"] as? NSNumber)?.intValue ?? 1080
     let hiDPI = (msg["hiDPI"] as? Bool) ?? false
@@ -404,10 +411,15 @@ func handle(_ line: String) {
           let w = (b["width"] as? NSNumber)?.doubleValue, let h = (b["height"] as? NSNumber)?.doubleValue
     else { return replyError(id, "input needs ev and bounds") }
     let bounds = CGRect(x: x, y: y, width: w, height: h)
-    if let value = msg["virtualDisplay"] {
-      guard let target = value as? [String: Any], let slot = VirtualDisplays.slot(target["slot"]), slot > 0,
+    if msg["virtualDisplay"] != nil {
+#if MULTI
+      guard msg["meshScreen"] is Int,
+            let target = msg["virtualDisplay"] as? [String: Any], let slot = VirtualDisplays.slot(target["slot"]), slot > 0,
             let display = target["id"] as? UInt32, let instance = target["instance"] as? Int,
             virtualDisplays.matches(slot, id: display, instance: instance), CGDisplayBounds(display) == bounds else { return }
+#else
+      return
+#endif
     }
 #if MULTI
     if let epoch = msg["meshScreen"] as? Int, !Capture.shared.allowScreenInput(epoch: epoch) { return }
@@ -523,6 +535,9 @@ func handle(_ line: String) {
                           error: msg["error"] as? String)
   case "destroyDisplay":
     guard let slot = VirtualDisplays.slot(msg["slot"]) else { return replyError(id, "invalid display slot") }
+#if !MULTI
+    guard slot == 0 else { return replyError(id, "invalid display slot") }
+#endif
     virtualDisplays.destroy(slot)
     reply(id)
   case "bleStart":

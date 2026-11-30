@@ -5,6 +5,10 @@
 const { Displays } = require('../displays');
 
 class MeshDisplays extends Displays {
+  constructor(helper, getSettings) {
+    super(helper, getSettings, { mesh: true });
+  }
+
   byId(id) {
     return this.list().find((d) => d.id === Number(id)) || null;
   }

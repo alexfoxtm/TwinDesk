@@ -18,10 +18,11 @@ const MAX_EXTRA = 4; // added virtual displays (slots 1…4); each one shared is
 const extraKey = (v, hz) => JSON.stringify([v.width, v.height, !!v.hiDPI, v.name || '', hz]);
 
 class Displays extends EventEmitter {
-  constructor(helper, getSettings) {
+  constructor(helper, getSettings, { mesh = false } = {}) {
     super();
     this.helper = helper;
     this.getSettings = getSettings;
+    this.mesh = mesh;
     this.virtualId = null; // CGDirectDisplayID of our virtual display, when it exists
     this.extras = new Map(); // slot -> the current native instance
     this.extraInstance = 0;
@@ -106,6 +107,7 @@ class Displays extends EventEmitter {
 
   // The added virtual displays as settings say (settings.virtuals), cleaned.
   wantedExtras() {
+    if (!this.mesh) return [];
     const list = Array.isArray(this.getSettings().virtuals) ? this.getSettings().virtuals : [];
     const slots = new Map();
     for (const v of list) {
@@ -245,7 +247,8 @@ class Displays extends EventEmitter {
         this._changed();
       }
     };
-    this.applying = (this.applying || Promise.resolve()).then(run).then(() => this._applyExtras());
+    this.applying = (this.applying || Promise.resolve()).then(run);
+    if (this.mesh) this.applying = this.applying.then(() => this._applyExtras());
     return this.applying;
   }
 
@@ -255,8 +258,27 @@ class Displays extends EventEmitter {
 
   _retireExtra(slot, x) {
     this.extras.delete(slot);
+    this.extraInstance++;
     if (x.id != null && screen.getAllDisplays().some((d) => d.id === x.id)) this.retiringExtras.add(x.id);
     this.emit('change'); // revoke the stream and its input before asking the helper to destroy the display
+  }
+
+  guardedExtraInput() {
+    return !!this.helper.proc && this.extraSupport?.process === this.helper.proc && this.extraSupport.guarded;
+  }
+
+  async _probeExtraSupport() {
+    const process = this.helper.proc;
+    if (!process || this.extraSupport?.process === process) return;
+    let guarded = false;
+    try {
+      const reply = await this.helper.request('virtualDisplaySlots');
+      guarded = reply.maxSlot >= MAX_EXTRA && reply.guardedInput === true;
+    } catch (error) {
+      // An old helper's reply is definitive. A timeout or outage can recover on the next apply.
+      if (error.message !== 'unknown cmd virtualDisplaySlots') return;
+    }
+    if (this.helper.proc === process) this.extraSupport = { process, guarded };
   }
 
   // Run in the slot-0 queue. Recheck the live settings after each asynchronous helper reply.
@@ -270,11 +292,10 @@ class Displays extends EventEmitter {
     }
     if (!this.getSettings().sharing.on || !this.wantedExtras().length) return;
     // Older helpers would interpret a nonzero slot as slot 0. Probe before sending any slot commands.
-    this.extraSupport ??= this.helper.request('virtualDisplaySlots').then((r) => r.maxSlot >= MAX_EXTRA, () => false);
-    if (!await this.extraSupport) return;
+    await this._probeExtraSupport();
     for (const { slot } of this.wantedExtras()) {
       const v = this._wantedExtra(slot);
-      if (!v || this.extras.has(slot) || !this.extraSupport) continue;
+      if (!v || this.extras.has(slot) || !this.guardedExtraInput()) continue;
       const hz = this.getSettings().virtual.hz || 60;
       // Electron can see the new screen before the helper finishes selecting its mode.
       // Hold newly enumerated IDs until the helper identifies which one it created.
@@ -377,6 +398,14 @@ class Displays extends EventEmitter {
         hz: d.displayFrequency || 60,
       }];
     });
+  }
+
+  // A blank capture-source ID is usable only if there is one unfiltered screen and no added
+  // display is arriving or leaving. The fence changes even if the topology then returns to one.
+  unnamedSourceFence(target) {
+    if (target.extra || this.retiringExtras.size || [...this.extras.values()].some((x) => !x.ready)) return null;
+    const all = screen.getAllDisplays();
+    return all.length === 1 && all[0].id === target.id && this._usable(all[0]) ? this.extraInstance : null;
   }
 
   // The display to share right now (an entry of list()), or null.
