@@ -546,21 +546,22 @@ test('the Mesh away queue samples only a stable local item through helper downti
   assert.deepEqual(sent.map(item => item.text), [text]);
 });
 
-test('a metadata-only Handoff baseline allows the first new local copy into Mesh Recent', async () => {
+test('a watcher-confirmed Handoff baseline allows the first new local copy into Mesh Recent', async () => {
   const { clip, clipboard, bus, helper } = setup();
   clip.away.destroy();
   clip.away.welcome('peer');
   bus.setIds([]);
-  let info = { ...localInfo, changeCount: 10, remote: true };
+  clip.onLocalCopy({ ...localInfo, changeCount: 10, remote: true, initial: true });
+  let info = { ...localInfo, changeCount: 10 };
   let remoteReads = 0;
   helper.request = async () => info;
   clipboard.readText = () => { ++remoteReads; return 'synthetic remote text'; };
   await clip.away._look();
+  assert.equal(clip.away.seen, '', 'the watcher classification supplies a baseline without text');
   assert.equal(clip.away.size, 0);
   helper.running = false;
   await clip.away._look();
   helper.running = true;
-  info = { ...localInfo, changeCount: 10 };
   await clip.away._look();
   assert.equal(remoteReads, 0, 'the same Handoff generation is never read as local');
   info = { ...localInfo, changeCount: 11 };

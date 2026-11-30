@@ -84,6 +84,7 @@ class Clip extends EventEmitter {
       send: (id, m) => this.bus.send(id, m),
       backlog: (id) => { const x = sess(id); return (x && x.bufferedAmount) || 0; },
       ble: (id) => { const x = sess(id); return !!x && x.transport === 'ble'; },
+      socket: (id) => outboundOf(sess(id)),
       peerName: (id) => { const e = this.mesh.get(id); return (e && e.name) || ''; },
       remember: (dir, item, from) => this._remember(dir, item, from),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
@@ -139,6 +140,7 @@ class Clip extends EventEmitter {
       this._applyWatch();
       this._changed();
     });
+    bus.onPeer('transport', (id) => this.images.cancelPeerOutgoing(id));
     this.away.applyLatest = (text, allowed) => this._applyQueuedText(text, allowed);
     if (this.helper) {
       this.helper.on('event', (name, ev) => {
@@ -242,6 +244,7 @@ class Clip extends EventEmitter {
     ++this.clipboardRevision;
     this.watchedChangeCount = ev?.changeCount;
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
+    if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
   }
 
@@ -262,16 +265,16 @@ class Clip extends EventEmitter {
     const info = await clipboardInfo(this.helper);
     const sample = bindSample(this, revision, info);
     if (!valid() || !sample?.sameItem()) return;
-    if (info.remote) {
+    // A marker disappearing on the same generation doesn't make it a new local copy.
+    if (info.remote || info.changeCount === this.awayRemoteChangeCount ||
+        info.changeCount === this.watchedRemoteChangeCount) {
       this.awayRemoteChangeCount = info.changeCount;
       return { remote: true };
     }
-    // A marker disappearing on the same generation doesn't make it a new local copy.
-    if (info.changeCount === this.awayRemoteChangeCount) return;
-    if (this.remote && (!Number.isInteger(this.watchedChangeCount) || info.changeCount === this.watchedChangeCount)) return;
+    if (this.remote && !Number.isInteger(this.watchedChangeCount)) return;
     const text = await this._readText();
     if (!await sample.confirm(valid)) return;
-    return { text, concealed: info.concealed !== false };
+    return { text, concealed: sample.concealed !== false };
   }
 
   // While not sending, only explicit local metadata makes a comparison safe (#364).
@@ -411,20 +414,21 @@ class Clip extends EventEmitter {
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
     const { sample, item } = read;
     const { info, sameItem } = sample;
-    if (!sameItem() || (c.skipConcealed && typeof info.concealed !== 'boolean')) return;
+    if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
     const text = item ? String(item.text || '') : await this._readText();
     if (!valid()) return;
     if (!item && !await sample.confirm(valid)) return;
     if (item?.textBytes > 0) {
-      if (c.skipConcealed && info.concealed) return this._skip('skipped a password (concealed item)');
+      if (this.cfg.skipConcealed && sample.concealed === true) return this._skip('skipped a password (concealed item)');
       return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (!text) {
       const guards = { sameItem, changeCount: info.changeCount,
-        validateRead: () => sample.confirm(valid), validateSend: () => sample.confirm() };
-      if (!item) return this._picture(info, guards);
-      if (item.png) return this._picture(info, guards, Buffer.from(item.png, 'base64'));
-      if (item.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && info.concealed
+        validateRead: () => sample.confirm(valid), validateStart: async () => await sample.confirmStart() && !this.receiving,
+        validateSend: sample.confirm, concealment: () => sample.concealed };
+      if (!item) return this._picture(guards);
+      if (item.png) return this._picture(guards, Buffer.from(item.png, 'base64'));
+      if (item.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
     }
@@ -432,7 +436,8 @@ class Clip extends EventEmitter {
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     otp.noteClipboardText(text);
     if (text === this.lastSync.sent || text === this.lastSync.received) return;
-    if (c.skipConcealed && info.concealed) {
+    if (this.cfg.skipConcealed && sample.concealed !== false) {
+      if (sample.concealed !== true) return;
       this.lastSync.sent = text; // don't retry this item
       return this._skip('skipped a password (concealed item)');
     }
@@ -455,8 +460,8 @@ class Clip extends EventEmitter {
 
   // No text on the clipboard: its picture, if any, to the devices that take pictures.
   // Nobody takes it: offerClipboard() logs why it stays here.
-  async _picture(info, guards, png) {
-    const r = await this.images.offerClipboard(this.cfg.skipConcealed && info.concealed, png, guards);
+  async _picture(guards, png) {
+    const r = await this.images.offerClipboard(false, png, guards);
     if (!guards.sameItem()) return;
     if (r === 'sent') {
       this.lastSkip = '';

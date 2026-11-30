@@ -10,19 +10,26 @@ function clipboardInfo(helper, timeout) {
 
 // Metadata requests can get ahead of the watcher. Its next event may describe the item
 // already read. A different observation (including one without usable metadata) revokes it.
-function bindSample(clip, revision, info) {
+function bindSample(clip, revision, info, remaining) {
   if (!Number.isInteger(info?.changeCount) || typeof info.remote !== 'boolean') return null;
   let current = true;
+  let concealed = info.concealed;
   const sameItem = () => current && (clip.clipboardRevision === revision ||
     (clip.watchedChangeCount === info.changeCount && clip.remote === info.remote));
+  async function confirm(allowed = sameItem, budget) {
+    if (!allowed() || !sameItem()) return false;
+    const timeout = budget?.();
+    if (timeout <= 0) return false;
+    const now = await clipboardInfo(clip.helper, timeout);
+    if (budget?.() <= 0 || now?.changeCount !== info.changeCount || now.remote !== info.remote) current = false;
+    // Once a helper reply marks this generation private, a later reply cannot clear it.
+    else if (concealed !== true) concealed = now.concealed;
+    return allowed() && sameItem();
+  }
   return {
-    info, sameItem,
-    async confirm(allowed = sameItem) {
-      if (!allowed() || !sameItem()) return false;
-      const now = await clipboardInfo(clip.helper);
-      if (now?.changeCount !== info.changeCount || now.remote !== info.remote) current = false;
-      return allowed() && sameItem();
-    },
+    info, sameItem, confirm,
+    get concealed() { return concealed; },
+    confirmStart: () => confirm(sameItem, remaining),
   };
 }
 
@@ -53,7 +60,7 @@ async function readSample(clip, why, allowed, options) {
   const info = await clipboardInfo(clip.helper, remaining());
   if (!allowed()) return;
   if (remaining() <= 0) return { timedOut: true };
-  const sample = bindSample(clip, revision, info);
+  const sample = bindSample(clip, revision, info, remaining);
   if (!sample?.sameItem() || item.changeCount !== info.changeCount) return;
   return { sample, item };
 }

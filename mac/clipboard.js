@@ -282,7 +282,7 @@ class Clipboard extends EventEmitter {
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
     const { sample, item } = read;
     const { info, sameItem } = sample;
-    if (!sameItem() || (c.skipConcealed && typeof info.concealed !== 'boolean')) return;
+    if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
     const text = item ? String(item.text || '') : await readText();
     if (!valid()) return;
     if (!item && !await sample.confirm(valid)) return;
@@ -301,20 +301,23 @@ class Clipboard extends EventEmitter {
         : 'files aren’t sent by ⌘C: turn on the shortcuts in Files');
     }
     if (item?.textBytes > 0) {
-      if (c.skipConcealed && info.concealed) return this._skip('skipped a password (concealed item)');
+      if (this.cfg.skipConcealed && sample.concealed === true) return this._skip('skipped a password (concealed item)');
       return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (!text) {
-      const guards = { ownsSocket, sameItem, changeCount: info.changeCount, validateRead: () => sample.confirm(valid),
-        validateSend: () => sample.confirm(() => ownsSocket() && sameItem()) };
-      if (!item) return this._picture(info, guards);
-      if (item.png) return this._picture(info, guards, Buffer.from(item.png, 'base64'));
-      if (item.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && info.concealed
+      const guards = { ownsSocket: () => ownsSocket() && this.peerAccepts, sameItem,
+        changeCount: info.changeCount, validateRead: () => sample.confirm(valid),
+        validateStart: async () => await sample.confirmStart() && !this.receiving,
+        validateSend: sample.confirm, concealment: () => sample.concealed };
+      if (!item) return this._picture(guards);
+      if (item.png) return this._picture(guards, Buffer.from(item.png, 'base64'));
+      if (item.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
     }
     if (text === this.lastSent || text === this.lastReceived) return;
-    if (c.skipConcealed && info.concealed) {
+    if (this.cfg.skipConcealed && sample.concealed !== false) {
+      if (sample.concealed !== true) return;
       this.lastSent = text; // don't retry this item
       return this._skip('skipped a password (concealed item)');
     }
@@ -332,9 +335,9 @@ class Clipboard extends EventEmitter {
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(info, guards, png) {
+  async _picture(guards, png) {
     if (!this.images.canSend) return;
-    const r = await this.images.offerClipboard(this.cfg.skipConcealed && info.concealed, png, guards);
+    const r = await this.images.offerClipboard(false, png, guards);
     if (!guards.sameItem() || !guards.ownsSocket()) return;
     if (r === 'sent') {
       this.lastSkip = '';

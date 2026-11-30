@@ -89,6 +89,29 @@ test('pending text does not echo after a picture replaces it', async () => {
   assert.deepEqual(copies(), ['old']);
 });
 
+test('Direct checks the sampled generation after PNG encoding and before its first frame', async () => {
+  const { c, helper, sent } = setup();
+  c.images.policy({ images: true });
+  let info = localInfo;
+  helper.request = async (cmd) => cmd === 'clipboardInfo' ? info : {};
+  const encode = picture.toPNG;
+  try {
+    picture.toPNG = () => {
+      info = { ...localInfo, changeCount: 2, remote: true };
+      return encode();
+    };
+    await c.sendIfChanged('switch');
+  } finally {
+    picture.toPNG = encode;
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(c.history, []);
+  info = { ...localInfo, changeCount: 3 };
+  await c.sendIfChanged('switch');
+  assert.deepEqual(sent.map((m) => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART]);
+  assert.equal(c.history.length, 1);
+});
+
 test('one watcher event during a receive still sends the local copy', async () => {
   for (const outcome of ['written', 'unchanged', 'failed']) {
     const { c, helper, copies } = setup();
