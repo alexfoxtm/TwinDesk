@@ -218,7 +218,7 @@ test('a phone echo does not cancel a receive holding back a local read', async (
   read = () => new Promise(resolve => { release = resolve; });
   const incoming = c._onClip({ text: 'remote' });
   await c.sendIfChanged('request');
-  assert.equal(c.pending, 'request');
+  assert.equal(c.pending?.why, 'request');
   read = async () => text;
   await c._onClip({ text: 'A' });
   release('A');
@@ -391,7 +391,7 @@ test('a pending direct live paste only writes while its source and Receive are c
   const { c, server, helper, settings } = setup();
   const ctx = server.current;
   settings.clipboard.send = false;
-  for (const change of ['none', 'Receive off', 'socket replaced', 'bridge socket closed']) {
+  for (const change of ['settings refresh', 'Receive off', 'Receive regranted', 'socket replaced', 'bridge socket closed']) {
     text = 'local';
     settings.clipboard.receive = true;
     const ws = ctx.ws = { readyState: 1 };
@@ -399,11 +399,16 @@ test('a pending direct live paste only writes while its source and Receive are c
     helper.request = () => new Promise(resolve => { finish = resolve; });
     const incoming = c._onClip({ text: 'sample' }, ctx, change === 'bridge socket closed' ? null : ws);
     if (change === 'Receive off') settings.clipboard.receive = false;
+    if (change === 'settings refresh') c.applySettings();
+    if (change === 'Receive regranted') {
+      settings.clipboard.receive = false; c.applySettings();
+      settings.clipboard.receive = true; c.applySettings();
+    }
     if (change === 'socket replaced') ctx.ws = { readyState: 1 };
     if (change === 'bridge socket closed') ws.readyState = 3;
     finish({ remote: true });
     await incoming;
-    assert.equal(text, change === 'none' ? 'sample' : 'local', change);
+    assert.equal(text, change === 'settings refresh' ? 'sample' : 'local', change);
   }
 });
 
@@ -481,23 +486,32 @@ test('a direct read and picture transfer stay on the socket that started them', 
       };
       const outgoing = c.sendIfChanged('switch');
       await tick();
+      const first = server.current.ws;
       server.current.ws = { readyState: 1 };
+      server.emit('transport', server.current);
+      server.current.ws = first;
+      server.emit('transport', server.current);
       finish();
       await outgoing;
       assert.deepEqual(copies(), []);
     });
   }
 
-  await t.test('socket changes while a picture part waits for backpressure', async () => {
+  await t.test('socket changes and falls back while a picture part waits for backpressure', async () => {
     const { c, server, sent } = setup();
     c.images.policy({ images: true });
-    server.current.ws.bufferedAmount = 600 * 1024;
+    const first = server.current.ws;
+    first.bufferedAmount = 600 * 1024;
     const outgoing = c.sendIfChanged('switch');
     await tick();
     assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE]);
     server.current.ws = { readyState: 1 };
+    server.emit('transport', server.current);
+    server.current.ws = first;
+    first.bufferedAmount = 0;
+    server.emit('transport', server.current);
     await outgoing;
-    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE], 'no parts escape to the replacement socket');
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE], 'no parts are sent after the outbound socket changed');
     await c.sendIfChanged('switch');
     assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART], 'an interrupted picture can be requested anew');
   });

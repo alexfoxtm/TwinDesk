@@ -68,7 +68,8 @@ function itemsOf(m) {
 // clipboard, onChange); concealed(): the clipboard holds a password now.
 class MeshClipQueue {
   constructor(clip, { concealed = async () => false, nameOf = (id) => id,
-    activePair = (id) => id, knownPair = () => true, currentSocket = () => null, changed = () => clip.onChange() } = {}) {
+    activePair = (id) => id, knownPair = () => true, currentSocket = () => null,
+    takes = () => clip.cfg.enabled && clip.cfg.receive, changed = () => clip.onChange() } = {}) {
     this.clip = clip;
     this.concealed = concealed;
     this.nameOf = nameOf;
@@ -77,6 +78,7 @@ class MeshClipQueue {
     this.activePair = activePair;
     this.knownPair = knownPair;
     this.currentSocket = currentSocket;
+    this.takes = takes;
     this.known = new Map();
     this.epoch = 0;
     this.pasteEpoch = 0;
@@ -115,7 +117,8 @@ class MeshClipQueue {
 
   configure() {
     ++this.epoch;
-    ++this.pasteEpoch;
+    // The Mac's async paste checks its own sender consent when settings change.
+    if (!this.applyLatest) ++this.pasteEpoch;
     if (!this.applies()) {
       this.queues.clear();
       this.seen = null;
@@ -165,7 +168,7 @@ class MeshClipQueue {
   async receive(m, from) {
     const clip = this.clip;
     const socket = this.currentSocket(from);
-    const allowed = () => clip.cfg.enabled && clip.cfg.receive && socket === this.currentSocket(from);
+    const allowed = () => this.takes(from) && socket === this.currentSocket(from);
     if (!allowed()) return;
     const items = itemsOf(m);
     if (!items.length) return;

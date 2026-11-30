@@ -52,11 +52,15 @@ final class PasteboardWatch {
 
   static func info() -> [String: Any] {
     let pb = NSPasteboard.general
-    let types = Set((pb.types ?? []).map { $0.rawValue })
+    let before = pb.changeCount
+    let markers = pb.types
+    let after = pb.changeCount
+    guard before == after, let markers else { return ["changeCount": after] }
+    let types = Set(markers.map { $0.rawValue })
     // remote: an item from another Apple device (Universal Clipboard). Its data is fetched from
     // that device when it is first read, behind macOS's "Pasting from …" dialog (#211), so TwinDesk
     // doesn't read it on its own. Reading the types fetches nothing.
-    return ["changeCount": pb.changeCount, "concealed": !types.isDisjoint(with: privateTypes),
+    return ["changeCount": after, "concealed": !types.isDisjoint(with: privateTypes),
             "remote": types.contains("com.apple.is-remote-clipboard")]
   }
 
@@ -87,8 +91,9 @@ final class PasteboardWatch {
     let count = NSPasteboard.general.changeCount
     defer { seenCount = count }
     guard count != lastCount, count == seenCount || lastCount == -1 else { return }
-    lastCount = count
     var ev = PasteboardWatch.info()
+    guard ev["changeCount"] as? Int == count, ev["remote"] is Bool else { return }
+    lastCount = count
     ev["event"] = "clipboard"
     ev["initial"] = first // the item that was there when watching started (not a new copy)
     first = false

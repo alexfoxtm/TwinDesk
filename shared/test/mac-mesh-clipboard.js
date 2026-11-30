@@ -152,7 +152,7 @@ test('a device coming back during a local read can take the copy, but its old so
 });
 
 test('a held mesh paste rechecks sender and relay origin consent before writing', async () => {
-  for (const revoked of [null, 'peer', 'origin']) {
+  for (const revoked of ['unrelated', 'peer', 'origin']) {
     const { clip, clipboard, helper, session } = setup();
     clip.consent = { get: (_id, _what, dir) => dir === 'in' };
     let finish;
@@ -161,9 +161,12 @@ test('a held mesh paste rechecks sender and relay origin consent before writing'
       t: P.T.CLIP, text: 'relayed', o: 'origin', s: 1, d: ['mac'], h: 0, ts: Date.now(),
     }, 'peer', session.ctx, session.ctx.ws);
     clip.consent.get = (id, _what, dir) => dir === 'in' && id !== revoked;
+    clip.applySettings();
+    clip.consent.get = (_id, _what, dir) => dir === 'in';
+    clip.applySettings();
     finish({ remote: true });
     await incoming;
-    assert.deepEqual(clipboard.writes, revoked ? [] : ['relayed']);
+    assert.deepEqual(clipboard.writes, revoked === 'unrelated' ? ['relayed'] : [], revoked);
   }
 });
 
@@ -353,7 +356,7 @@ test('a phone echo does not overwrite a local copy waiting on the helper', async
   const outgoing = clip.sendIfChanged('request');
   await tick();
   await clip._onClip({ text: 'A' }, 'peer');
-  release({});
+  release({ concealed: false });
   await outgoing;
   assert.deepEqual(texts(), ['A', 'B']);
   assert.equal(clipboard.text, 'B');
@@ -438,9 +441,13 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   const asked = [];
   helper.request = async (cmd) => {
     asked.push(cmd);
-    return cmd === 'clipboardText' ? { changeCount: 1, text: 'from the iPhone' } : { changeCount: 1 };
+    return cmd === 'clipboardText' ? { changeCount: 1, text: 'from the iPhone' } : { changeCount: 1, concealed: false };
   };
   clip.onLocalCopy({ remote: true, initial: true });
+  helper.running = false;
+  await clip.sendIfChanged('request');
+  assert.deepEqual(asked, [], 'a stopped helper leaves the remote copy untouched');
+  helper.running = true;
   await clip.sendIfChanged('request');
   assert.deepEqual(texts(), ['from the iPhone']);
   assert.deepEqual(asked, ['clipboardText', 'clipboardInfo'], 'read through the helper only');
@@ -451,7 +458,7 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   clip.images.policy({ images: true }, 'peer');
   clipboard.readImage = async () => assert.fail('read a Universal Clipboard picture in the main process');
   helper.request = async (cmd, args) => {
-    if (cmd === 'clipboardInfo') return { changeCount: 2 };
+    if (cmd === 'clipboardInfo') return { changeCount: 2, concealed: false };
     assert.equal(cmd, 'clipboardText');
     assert.equal(args.picture, true);
     assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
