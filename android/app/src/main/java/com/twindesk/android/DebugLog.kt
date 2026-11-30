@@ -11,7 +11,8 @@ import java.io.RandomAccessFile
 /** Only writes fixed app events. No logcat, exception text, peer properties or message data. */
 class DebugLog(private val core: Core) {
     enum class Event {
-        APP_STARTED, SHARING_ENABLED, COMPUTER_CONNECTED, COMPUTER_DISCONNECTED, CONNECTION_LOST, PAIR_REVOKED,
+        APP_STARTED, SHARING_ENABLED, COMPUTER_CONNECTED, COMPUTER_DISCONNECTED, CONNECTION_LOST,
+        SESSION_REPLACED, PAIR_REVOKED,
     }
 
     private val files = DiagnosticFiles(File(core.ctx.noBackupFilesDir, "diagnostics"))

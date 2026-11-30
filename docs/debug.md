@@ -46,8 +46,8 @@ are outside this feature.
 The active phone advertises `debug.log.safe` in `phone.info`. The paired computer asks with
 `phone.dbg {req, op: 'files'}` or `phone.dbg {req, op: 'read', name, from, len}`. The phone
 answers on that exact socket with `phone.dbg.res {req, files}`, `{req, size, data}` (base64 for
-the range) or `{req, error}`. Desktops use `dbg.req` / `dbg.res` with `phoneLog: true` on
-the mesh. Older Android clients can still use their existing features.
+the range) or `{req, error}`. Desktops use `dbg.phone.req` and `dbg.phone.res` on the mesh so
+every hop checks the phone-log route. Older Android and desktop clients keep their existing features.
 
 ## Wire
 

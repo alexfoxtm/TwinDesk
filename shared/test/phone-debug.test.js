@@ -27,6 +27,7 @@ function node(id, deliver) {
     },
   };
   const phone = phoneDebug(hub, {
+    cableKnows: (nonce) => nonce === 'fixture-cable',
     interfaces: () => ({ en0: [{ family: 'IPv4', address: '192.168.1.10', netmask: '255.255.255.0' }] }),
   });
   const debug = new MeshDebug({
@@ -84,7 +85,15 @@ test('Android logs cross the authorized mesh hops and stop when a grant or socke
   C.receive('phone', cap);
   oldSocket._socket.remoteAddress = '192.168.8.20';
   assert.equal(C.phone.tools('phone'), null, 'private router addresses alone do not prove local access');
+  oldSocket._socket.remoteAddress = '127.0.0.1';
+  oldSocket._socket.localAddress = '127.0.0.1';
+  assert.equal(C.phone.tools('phone'), null, 'loopback also needs live USB evidence');
+  C.receive('phone', { t: 'phone.wired', nonce: 'fixture-cable' }, { readyState: 1 });
+  assert.equal(C.phone.tools('phone'), null, 'another socket cannot supply USB evidence');
+  C.receive('phone', { t: 'phone.wired', nonce: 'fixture-cable' });
+  assert.ok(C.phone.tools('phone'));
   oldSocket._socket.remoteAddress = '192.168.1.20';
+  oldSocket._socket.localAddress = '192.168.1.10';
   const args = { file: 'TwinDesk.log', grep: 'COMPUTER' };
   assert.equal((await A.debug.ask('phone', 'hello')).data.allowed, false);
   await assert.rejects(A.debug.ask('phone', 'log', args), { code: 'not allowed' });

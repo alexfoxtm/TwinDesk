@@ -51,6 +51,8 @@ UI.tab({
       bluetooth: I18n.t('Connected through Bluetooth: too slow for this'),
       'any command is off': I18n.t('Allow any command is off on that device'),
       timeout: I18n.t('It took too long'),
+      busy: I18n.t('Try again'),
+      'log unavailable': I18n.t('It didn’t work'),
     }[e] || e || I18n.t('It didn’t work'));
 
     // ---- This computer ----

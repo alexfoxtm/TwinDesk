@@ -48,6 +48,9 @@ const OUT_MAX = 16 * 1024 * 1024; // an answer's bytes, at most
 const OPS = ['hello', 'status', 'verbose', 'files', 'log', 'shot', 'diag', 'run', 'restart', 'put', 'update'];
 const COMMAND = new Set(['run', 'put', 'update']); // only while Allow any command is on there
 const BIN_IN = Math.ceil(PIECE / 3) * 4; // a put's piece, as base64
+// An older relay must ignore these, since every hop has to enforce the phone log's LAN policy.
+const PHONE_REQ = 'dbg.phone.req';
+const PHONE_RES = 'dbg.phone.res';
 const BIG = new Set(['log', 'shot']); // their answers may be big: not through Bluetooth beyond BLE_MAX
 
 class MeshDebug {
@@ -89,8 +92,8 @@ class MeshDebug {
   }
 
   start() {
-    this.bus.on('dbg.req', (m, from, source, ws) => this._onReq(m, from, ws || source));
-    this.bus.on('dbg.res', (m, from, source, ws) => this._onRes(m, from, ws || source));
+    for (const t of ['dbg.req', PHONE_REQ]) this.bus.on(t, (m, from, source, ws) => this._onReq(m, from, ws || source));
+    for (const t of ['dbg.res', PHONE_RES]) this.bus.on(t, (m, from, source, ws) => this._onRes(m, from, ws || source));
     return this;
   }
 
@@ -133,7 +136,7 @@ class MeshDebug {
       for (const t of [p.first, p.all]) if (t.unref) t.unref();
       this.pending.set(req, p);
       if (bin && this.transportOf(hop) === 'ble') return done(err('bluetooth'));
-      const msg = { t: 'dbg.req', req, from: this.self, to, hops: 0, op, args: clean(args), ...(phoneLog ? { phoneLog: true } : {}), ...(bin ? { bin: bin.toString('base64') } : {}) };
+      const msg = { t: phoneLog ? PHONE_REQ : 'dbg.req', req, from: this.self, to, hops: 0, op, args: clean(args), ...(bin ? { bin: bin.toString('base64') } : {}) };
       if (!bin) {
         if (!this.bus.send(hop, msg)) done(err('unreachable'));
         return;
@@ -153,7 +156,7 @@ class MeshDebug {
     if (m.to !== this.self) return this._pass(m, sender, true, socket);
     const p = this.pending.get(m.req);
     if (!p || m.from !== p.to) return; // not ours, or late
-    if ((m.phoneLog === true) !== !!p.socket) return;
+    if ((m.t === PHONE_RES) !== !!p.socket) return;
     if (p.socket && (p.hop !== sender || socket !== p.socket || this.phoneHop(sender) !== socket ||
         !phoneAnswer(m))) return;
     p.got = true;
@@ -173,14 +176,14 @@ class MeshDebug {
 
   _onReq(m, sender, socket) {
     if (!m || typeof m !== 'object' || typeof m.req !== 'string' || typeof m.from !== 'string' || typeof m.to !== 'string') return;
-    if (m.phoneLog === true && (!socket || this.phoneHop(sender) !== socket || m.to === this.self ||
+    if (m.t === PHONE_REQ && (!socket || this.phoneHop(sender) !== socket || m.to === this.self ||
         !PHONE_OPS.includes(m.op) || m.bin !== undefined || m.req.length > 64 || !Number.isInteger(m.hops) || m.hops < 0 || m.hops > MAX_HOPS ||
         (m.hops === 0 && m.from !== sender))) return;
     const key = `${m.from}:${m.req}`;
     if (this.seen.has(key)) return;
     remember(this.seen, key);
     if (m.to === this.self) return this._serve(m, sender);
-    if (m.phoneLog === true && this.isAndroid(m.to)) {
+    if (m.t === PHONE_REQ && this.isAndroid(m.to)) {
       const phone = this.phone(m.to);
       if (phone || this.route(m.to) === m.to) return this._servePhone(m, sender, socket, phone);
     }
@@ -195,7 +198,7 @@ class MeshDebug {
     if (answer) {
       const b = this.back.get(key);
       if (!b || this.now() - b.at > BACK_MS) return;
-      if ((m.phoneLog === true) !== !!b.phone) return;
+      if ((m.t === PHONE_RES) !== !!b.phone) return;
       if (b.phone) {
         if (sender !== b.phone.next || socket !== b.phone.out || this.phoneHop(sender) !== socket || !phoneAnswer(m)) return;
         guard = () => this.phoneHop(b.id) === b.phone.in && this.phoneHop(sender) === socket;
@@ -206,11 +209,11 @@ class MeshDebug {
       const hops = Number(m.hops) || 0;
       if (hops >= MAX_HOPS) return;
       next = this.route(m.to);
-      const phoneLog = m.phoneLog === true;
+      const phoneLog = m.t === PHONE_REQ;
       const out = phoneLog ? this.phoneHop(next) : null;
       if (!next || next === sender || (phoneLog && !out)) {
-        return this._sendTo(sender, { t: 'dbg.res', req: m.req, from: m.to, to: m.from, part: 0, more: false,
-          error: 'unreachable', ...(phoneLog ? { phoneLog: true } : {}),
+        return this._sendTo(sender, { t: phoneLog ? PHONE_RES : 'dbg.res', req: m.req, from: m.to, to: m.from,
+          part: 0, more: false, error: 'unreachable',
         }, phoneLog ? () => this.phoneHop(sender) === socket : undefined);
       }
       if (phoneLog) guard = () => this.phoneHop(sender) === socket && this.phoneHop(next) === out;
@@ -267,7 +270,7 @@ class MeshDebug {
     const permission = this.phonePermissionRevision();
     const permitted = () => sameHop() && this.phonePermissionRevision() === permission && this._letIn(m, sender);
     const reply = (data, current = sameHop) => this._sendTo(sender, {
-      t: 'dbg.res', req: m.req, from: m.to, to: m.from, part: 0, more: false, phoneLog: true, ...data,
+      t: PHONE_RES, req: m.req, from: m.to, to: m.from, part: 0, more: false, ...data,
     }, current);
     if (!phone) return reply({ error: 'unreachable' });
     const entry = { at: this.now(), from: m.from, op: m.op, ok: false, error: '' };

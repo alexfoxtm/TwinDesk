@@ -1049,7 +1049,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     private fun onLinkClosed(host: Host, code: String?, embedded: Boolean) {
         debugLog.record(when (code) {
-            Proto.E.BAD_TOKEN, Proto.E.REPLACED, Proto.E.RELEASED -> DebugLog.Event.PAIR_REVOKED
+            Proto.E.BAD_TOKEN -> DebugLog.Event.PAIR_REVOKED
+            Proto.E.REPLACED -> DebugLog.Event.SESSION_REPLACED
             null -> DebugLog.Event.CONNECTION_LOST
             else -> DebugLog.Event.COMPUTER_DISCONNECTED
         })
