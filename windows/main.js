@@ -280,6 +280,11 @@ function start() {
   awake = require('../shared/keepawake.js').keepAwake(() => settings.app.keepAwake !== false && link && link.status.state === 'connected' && !(link.current && P.isPhoneOs(link.current.os)));
   link.setPlain(settings.files.plain === true); // Files › Encrypt file transfers
   if (settings.drive.on || (settings.drive.folders || []).length) loadDrive(); // Drive, or shared folders
+  require('../shared/drive-wake.js').driveWake((t, fn) => link.on(t, (m) => {
+    const c = link.current;
+    if (!link.authed || !c || !c.deviceId || P.isPhoneOs(c.os)) return; // authenticated computer; the socket is not the peer id
+    fn(m, c.deviceId);
+  }), () => drive, loadDrive); // an authenticated computer's shared folder offered here
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   drop = require('../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.WIN, settings: () => settings, save: saveSettings, push: pushState, link, peerEvents: true,
     controlURL: require('node:url').pathToFileURL(path.join(__dirname, 'app.html')).href }, () => mainWin);
@@ -520,7 +525,7 @@ function start() {
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
     scanDocument: () => !!phonePhoto && phonePhoto.scan(),
     loadDrive,
-    getDrive: () => drive,
+    getDrive: () => drive, folders: () => folders,
     history: (r) => historyKeeper && historyKeeper.act(r),
     deck: () => loadDeck(),
     get fileRecv() { return fileRecv; },
@@ -1319,6 +1324,7 @@ function loadDrive() {
       session: () => link._fxSession(),
       peerId: () => link.snapshot().session?.id,
       peerName: () => peerName(),
+      isComputer: () => { const c = link.current; return !!(link.authed && c && !P.isPhoneOs(c.os)); },
       setRequest: (fn) => { link.drive = fn; },
     },
     onChange: pushState,

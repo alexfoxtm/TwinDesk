@@ -948,12 +948,17 @@ app.whenReady().then(() => {
       session: () => peer._fxSession(),
       peerId: () => peer.current?.deviceId,
       peerName: () => (peer.current && peer.current.name) || '',
+      isComputer: () => { const c = peer.current; return !!(c && c.authed === true && c.released !== true && !P.isPhoneOs(c.os)); },
       setRequest: (fn) => { peer.drive = fn; },
     },
     onChange: pushState,
   }));
   svc.getDrive = () => svc.drive || null;
   if (settings.drive.on || (settings.drive.folders || []).length) svc.loadDrive(); // Drive, or shared folders
+  require('../shared/drive-wake.js').driveWake((t, fn) => peer.on(`t:${t}`, (m, ctx) => {
+    if (!ctx || ctx !== peer.current || ctx.authed !== true || ctx.released === true || !ctx.deviceId || P.isPhoneOs(ctx.os)) return;
+    fn(m, ctx.deviceId);
+  }), () => svc.drive, svc.loadDrive); // an authenticated computer's shared folder offered here
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   // Biometric unlock from this Mac (shared/unlock-client.js): Touch ID unlocks the partner when it allows computers.
   unlocker = require('../shared/unlock-client.js').unlockClient({
