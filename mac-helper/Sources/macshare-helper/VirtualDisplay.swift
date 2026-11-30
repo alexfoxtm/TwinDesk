@@ -97,6 +97,14 @@ final class VirtualDisplay {
         "pixelHeight": mode?.pixelHeight ?? ph,
       ]
       info["instance"] = instance
+      if self.slot > 0 {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        if let available = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode], !available.isEmpty {
+          let offeredPixels = modes.map { "\($0.width)x\($0.height)" }
+          let availablePixels = available.map { "\($0.pixelWidth)x\($0.pixelHeight)" }
+          info["pixelModes"] = Set(offeredPixels + availablePixels).sorted()
+        }
+      }
       done(.success(info))
     }
   }

@@ -721,7 +721,7 @@ test('late and duplicate removals of a reused ID leave the unseen retirement fen
         receiveFixture(A, { realDisplays: true });
       const target = displays.target();
       const old = makeDisplay(101, 1280, 720, -1280, 0);
-      const late = makeDisplay(101, 1920, 1080, -1920, 0);
+      const late = makeDisplay(101, 2560, 1440, -2560, 0);
       const exact = { display_id: '1', id: 'screen:1:0' };
       const unnamed = { display_id: '', id: 'screen:unnamed:0' };
       const createInstances = [];
@@ -731,7 +731,8 @@ test('late and duplicate removals of a reused ID leave the unseen retirement fen
           if (firstVisible && !createInstances.length) nativeDisplays.set(1, old);
           createInstances.push(args.instance);
           return { displayId: late.id, instance: args.instance, bounds: { width: args.width, height: args.height },
-            pixelWidth: args.width, pixelHeight: args.height };
+            pixelWidth: args.width, pixelHeight: args.height,
+            pixelModes: args.width === 1280 ? ['1280x720', '1920x1080'] : ['2560x1440'] };
         }
         if (cmd === 'destroyDisplay') {
           nativeDisplays.delete(1); // Electron's removal callback can lag this inventory change.
@@ -776,7 +777,12 @@ test('late and duplicate removals of a reused ID leave the unseen retirement fen
 });
 
 test('a reused ID still showing the older allocation cannot publish or discharge its replacement', async () => {
-  for (const sameMode of [false, true]) {
+  for (const { width, height, scaled, afterReply } of [
+    { width: 2560, height: 1440 }, // Outside the older allocation's offered modes.
+    { width: 1280, height: 720 }, // Same default mode.
+    { width: 1920, height: 1080, scaled: true }, // The old panel changes mode while create is pending.
+    { width: 1920, height: 1080, scaled: true, afterReply: true }, // The old mode first arrives after the reply.
+  ]) {
     const A = await node('A');
     try {
       const { set, settings, displays, helper, nativeDisplays, screen, makeDisplay, setCaptureSources } =
@@ -785,14 +791,17 @@ test('a reused ID still showing the older allocation cannot publish or discharge
       const exact = { display_id: String(target.id), id: 'screen:1:0' };
       const unnamed = { display_id: '', id: 'screen:unnamed:0' };
       const old = makeDisplay(101, 1280, 720, -1280, 0);
-      const next = sameMode ? { ...old } : makeDisplay(101, 1920, 1080, -1920, 0);
+      const next = makeDisplay(101, width, height, -width, 0);
+      const stale = scaled ? { ...next, label: old.label } : old;
+      const distinct = width === 2560;
       const request = helper.request.bind(helper);
       let confirmReplacement;
       helper.request = async (cmd, args) => {
         if (cmd === 'destroyDisplay') return { displayId: old.id };
         if (cmd !== 'createDisplay') return request(cmd, args);
         const reply = { displayId: old.id, instance: args.instance, bounds: { width: args.width, height: args.height },
-          pixelWidth: args.width, pixelHeight: args.height };
+          pixelWidth: args.width, pixelHeight: args.height,
+          pixelModes: args.width === 1280 ? ['1280x720', '1920x1080'] : [`${args.width}x${args.height}`] };
         if (args.name === 'replacement') return new Promise((resolve) => { confirmReplacement = () => resolve(reply); });
         return reply;
       };
@@ -807,16 +816,28 @@ test('a reused ID still showing the older allocation cannot publish or discharge
       settings.virtuals = [{ slot: 1, ...next.size, name: 'replacement' }];
       const replacement = displays.applyVirtual();
       await waitFor(() => confirmReplacement, 'the replacement create is pending');
-      nativeDisplays.set(1, old);
-      screen.emit('display-added', {}, old);
-      confirmReplacement();
+      if (afterReply) {
+        confirmReplacement();
+        await waitFor(() => displays.extras.get(1)?.cancelWait, 'the replacement reply arrived before Electron');
+        nativeDisplays.set(1, stale);
+        screen.emit('display-added', {}, stale);
+      } else {
+        nativeDisplays.set(1, old);
+        screen.emit('display-added', {}, old);
+        if (scaled) {
+          nativeDisplays.set(1, stale);
+          screen.emit('display-metrics-changed', {}, stale);
+        }
+        confirmReplacement();
+      }
       await replacement;
       assert.strictEqual(displays.extraDisplay(1), null, 'the existing inventory entry cannot publish the new slot');
+      assert.ok([...displays.retiringExtras][0].observedPixels.has(`${stale.size.width}x${stale.size.height}`));
 
       settings.virtuals = [];
       await displays.applyVirtual();
-      nativeDisplays.delete(1);
-      screen.emit('display-removed', {}, old);
+      if (!afterReply) nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, stale);
       assert.strictEqual(displays.unnamedSourceFence(target), null, 'the older removal leaves the replacement fenced');
       setCaptureSources(() => [exact]);
       assert.strictEqual(await set.first._source(target), exact);
@@ -825,11 +846,12 @@ test('a reused ID still showing the older allocation cannot publish or discharge
 
       nativeDisplays.set(1, next);
       screen.emit('display-added', {}, next);
+      screen.emit('display-removed', {}, stale); // A late old callback cannot supersede the inventory.
       assert.strictEqual(displays.byId(next.id), null, 'a late replacement cannot enter the ordinary picker');
       nativeDisplays.delete(1);
       screen.emit('display-removed', {}, next);
-      if (sameMode) {
-        assert.strictEqual(displays.unnamedSourceFence(target), null, 'identical modes cannot resolve the conflicting lifetimes');
+      if (!distinct) {
+        assert.strictEqual(displays.unnamedSourceFence(target), null, 'overlapping modes cannot resolve the conflicting lifetimes');
       } else {
         assert.strictEqual(await set.first._source(target), unnamed);
       }

@@ -19,8 +19,7 @@ const MAX_EXTRA = 4; // added virtual displays (slots 1…4); each one shared is
 const extraKey = (v, hz) => JSON.stringify([v.width, v.height, !!v.hiDPI, v.name || '', hz]);
 const displayMode = (...dimensions) => dimensions.every((n) => Number.isFinite(n) && n > 0)
   ? dimensions.join('x') : null;
-const electronMode = (d) => displayMode(d.size.width, d.size.height,
-  Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor));
+const electronPixels = (d) => [Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor)];
 
 class Displays extends EventEmitter {
   constructor(helper, getSettings, { mesh = false } = {}) {
@@ -46,10 +45,7 @@ class Displays extends EventEmitter {
     screen.on('display-added', (_event, d) => {
       if (d) {
         this.dead.delete(d.id);
-        const listed = screen.getAllDisplays().find((display) => display.id === d.id);
-        for (const extra of [...this.retiringExtras, ...this.extras.values()]) {
-          if (extra.id === d.id) this._observeExtra(extra, listed);
-        }
+        this._observeExtraDisplay(screen.getAllDisplays().find((display) => display.id === d.id));
       }
       this._changed();
     });
@@ -67,7 +63,10 @@ class Displays extends EventEmitter {
       }
       this._changed();
     });
-    screen.on('display-metrics-changed', () => this._changed());
+    screen.on('display-metrics-changed', (_event, d) => {
+      if (d) this._observeExtraDisplay(screen.getAllDisplays().find((display) => display.id === d.id));
+      this._changed();
+    });
     helper.on('event', (name, msg) => {
       if (name === 'displayTerminated' && msg && msg.slot > 0) {
         const current = this.extras.get(msg.slot);
@@ -293,12 +292,10 @@ class Displays extends EventEmitter {
   }
 
   _trackRetirement(x) {
-    const listed = screen.getAllDisplays().find((d) => d.id === x.id);
-    this._observeExtra(x, listed);
-    if (listed && x.enumerated) x.lastMode = electronMode(listed);
     this.extras.delete(x.slot);
     this.extraInstance++;
     this.retiringExtras.add(x);
+    this._observeExtraDisplay(screen.getAllDisplays().find((d) => d.id === x.id));
     x.cancelWait?.();
   }
 
@@ -316,47 +313,57 @@ class Displays extends EventEmitter {
     }
   }
 
-  _observeExtra(x, display) {
-    if (!display || x.enumerated) return;
-    if (x.replacementMode !== undefined) {
-      if (!x.replacementMode || electronMode(display) !== x.replacementMode) return;
-      for (const retired of this.retiringExtras) {
-        if (retired.id === x.id && retired.instance < x.instance && retired.destroyed) {
-          this.retiringExtras.delete(retired);
-        }
+  _observeExtraDisplay(display) {
+    if (!display) return;
+    const extra = this.extras.get(this._extraSlot(display.id));
+    const allocations = [...this.retiringExtras].filter((x) => x.id === display.id);
+    if (extra) allocations.push(extra);
+    allocations.sort((a, b) => b.instance - a.instance);
+    const [width, height] = electronPixels(display);
+    const pixels = displayMode(width, height);
+    for (const x of allocations) {
+      if (!x.enumerated && x.predecessors.length) {
+        // A mode change on an older allocation can match the new create reply. Only
+        // an observation outside every predecessor's possible modes proves reuse.
+        if (!pixels || displayMode(display.size.width, display.size.height, width, height) !== x.mode ||
+            x.predecessors.some((old) =>
+          !old.destroyed || !old.pixelModes || old.pixelModes.has(pixels) || old.observedPixels?.has(pixels))) continue;
+        for (const old of x.predecessors) this.retiringExtras.delete(old);
+        x.predecessors = [];
       }
+      x.enumerated = true;
+      if (pixels && this.retiringExtras.has(x)) (x.observedPixels ??= new Set()).add(pixels);
+      return; // An observation can belong to only one allocation.
     }
-    x.enumerated = true;
   }
 
   _identifyExtra(x, id, reply) {
     if (x.id !== null || !Number.isSafeInteger(id) || id <= 0) return;
     x.mode = displayMode(reply?.bounds?.width, reply?.bounds?.height, reply?.pixelWidth, reply?.pixelHeight);
-    const prior = [...this.retiringExtras].filter((retired) => retired.id === id && retired.instance < x.instance);
-    // Electron can still list an older allocation. The helper confirms the new allocation,
-    // but its inventory entry is distinguishable only if its mode differs from the old ones.
-    if (prior.length) {
-      x.replacementMode = prior.every((retired) => retired.mode && retired.mode !== x.mode &&
-        retired.lastMode !== x.mode) ? x.mode : null;
-    }
+    x.pixelModes = Array.isArray(reply?.pixelModes) && reply.pixelModes.length ? new Set(reply.pixelModes) : null;
+    const confirmedPixels = displayMode(reply?.pixelWidth, reply?.pixelHeight);
+    if (confirmedPixels) x.pixelModes?.add(confirmedPixels);
+    const prior = [...this.retiringExtras].filter((old) => old.id === id && old.instance < x.instance);
+    // A predecessor can disappear while its unresolved replacement is still fenced.
+    x.predecessors = [...new Set(prior.flatMap((old) => [old, ...old.predecessors]))];
     x.id = id;
     x.existingIds = null;
     x.enumerated = false;
-    this._observeExtra(x, screen.getAllDisplays().find((d) => d.id === id));
+    this._observeExtraDisplay(screen.getAllDisplays().find((d) => d.id === id));
   }
 
   _reconcileRetirements() {
     if (!this.retiringExtras.size && !this.extras.size) return false;
     const inventory = new Map(screen.getAllDisplays().map((d) => [d.id, d]));
-    const allocations = [...this.retiringExtras, ...this.extras.values()];
-    for (const x of allocations) {
-      this._observeExtra(x, inventory.get(x.id));
+    for (const id of new Set([...this.retiringExtras, ...this.extras.values()].map((x) => x.id))) {
+      this._observeExtraDisplay(inventory.get(id));
     }
-    const pending = allocations.find((x) => x.existingIds && !x.destroyed && x.process === this.helper.proc);
+    const pending = [...this.extras.values(), ...this.retiringExtras]
+      .some((x) => x.existingIds && !x.destroyed && x.process === this.helper.proc);
     let released = false;
     for (const x of this.retiringExtras) {
       // A create that has yet to identify its display can still return this ID.
-      if (x.id !== null && pending && !pending.existingIds.has(x.id)) continue;
+      if (x.id !== null && pending) continue;
       // If the display never appeared, an empty inventory can still be followed by a late add.
       if (x.destroyed && !inventory.has(x.id) && (x.enumerated || (x.id === null && !x.existingIds))) {
         this.retiringExtras.delete(x);
@@ -440,7 +447,7 @@ class Displays extends EventEmitter {
         }
         this.dead.delete(x.id);
         await this._waitForDisplay(x.id, x);
-        this._observeExtra(x, screen.getAllDisplays().find((d) => d.id === x.id));
+        this._observeExtraDisplay(screen.getAllDisplays().find((d) => d.id === x.id));
         if (x.process !== this.helper.proc || this.extras.get(slot) !== x) continue;
         if (this._wantedExtra(slot) !== v || x.key !== extraKey(v, this.getSettings().virtual.hz || 60)) {
           this._retireExtra(x);
@@ -511,7 +518,7 @@ class Displays extends EventEmitter {
       const slot = this._extraSlot(d.id);
       const extra = this.extras.get(slot);
       if (!this._usable(d, extra) || (pending && !pending.existingIds.has(d.id))) return [];
-      if (extra && (!extra.ready || (extra.replacementMode !== undefined && !extra.enumerated) ||
+      if (extra && (!extra.ready || (extra.predecessors.length && !extra.enumerated) ||
           this._wantedExtra(slot) !== extra.config)) return [];
       return [{
         id: d.id,
