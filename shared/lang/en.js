@@ -2808,5 +2808,9 @@
   "Delivered": "Delivered",
   "Awaiting receipt": "Awaiting receipt",
   "Recipient unavailable": "Recipient unavailable",
-  "The attachment is no longer available.": "The attachment is no longer available."
+  "The attachment is no longer available.": "The attachment is no longer available.",
+  "Keyboard switching": "Keyboard switching",
+  "Switch the keyboard with the mouse sharing shortcut": "Switch the keyboard with the mouse sharing shortcut",
+  "Only while mouse sharing is off": "Only while mouse sharing is off",
+  "Double-tap the shortcut to type on {device} and back": "Double-tap the shortcut to type on {device} and back"
 });

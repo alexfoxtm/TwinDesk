@@ -2808,5 +2808,9 @@
   "Delivered": "Доставлено",
   "Awaiting receipt": "Ожидается подтверждение",
   "Recipient unavailable": "Получатель недоступен",
-  "The attachment is no longer available.": "Вложение больше недоступно."
+  "The attachment is no longer available.": "Вложение больше недоступно.",
+  "Keyboard switching": "Переключение клавиатуры",
+  "Switch the keyboard with the mouse sharing shortcut": "Переключать клавиатуру сочетанием клавиш для общего доступа к мыши",
+  "Only while mouse sharing is off": "Только когда общий доступ к мыши отключён",
+  "Double-tap the shortcut to type on {device} and back": "Дважды нажмите сочетание клавиш, чтобы печатать на {device} и вернуться обратно"
 });

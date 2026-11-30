@@ -2809,4 +2809,8 @@
   "Awaiting receipt": "Esperando confirmación de recepción",
   "Recipient unavailable": "Destinatario no disponible",
   "The attachment is no longer available.": "El archivo adjunto ya no está disponible.",
+  "Keyboard switching": "Cambio de teclado",
+  "Switch the keyboard with the mouse sharing shortcut": "Cambiar el teclado con el atajo para compartir el ratón",
+  "Only while mouse sharing is off": "Solo se puede usar cuando no se comparte el ratón",
+  "Double-tap the shortcut to type on {device} and back": "Pulsa la tecla dos veces para escribir en {device}. Púlsala dos veces de nuevo para volver."
 });

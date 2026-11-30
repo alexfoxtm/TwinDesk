@@ -2808,5 +2808,9 @@
   "Delivered": "Entregue",
   "Awaiting receipt": "Aguardando confirmação",
   "Recipient unavailable": "Destinatário indisponível",
-  "The attachment is no longer available.": "O anexo não está mais disponível."
+  "The attachment is no longer available.": "O anexo não está mais disponível.",
+  "Keyboard switching": "Alternância do teclado",
+  "Switch the keyboard with the mouse sharing shortcut": "Alternar o teclado com o atalho de compartilhamento do mouse",
+  "Only while mouse sharing is off": "Somente quando o compartilhamento do mouse estiver desativado",
+  "Double-tap the shortcut to type on {device} and back": "Pressione o atalho duas vezes para digitar em {device} e voltar"
 });

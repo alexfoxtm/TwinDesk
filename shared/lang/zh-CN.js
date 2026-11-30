@@ -2808,5 +2808,9 @@
   "Delivered": "已送达",
   "Awaiting receipt": "等待送达确认",
   "Recipient unavailable": "收件设备不可用",
-  "The attachment is no longer available.": "附件已不可用。"
+  "The attachment is no longer available.": "附件已不可用。",
+  "Keyboard switching": "键盘切换",
+  "Switch the keyboard with the mouse sharing shortcut": "使用鼠标共享快捷键切换键盘",
+  "Only while mouse sharing is off": "仅在关闭鼠标共享时可用",
+  "Double-tap the shortcut to type on {device} and back": "按两次快捷键可切换到 {device} 输入，再按两次即可切回"
 });

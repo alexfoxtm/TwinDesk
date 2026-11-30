@@ -2809,4 +2809,8 @@
   "Awaiting receipt": "Warte auf Empfangsbestätigung",
   "Recipient unavailable": "Empfänger nicht verfügbar",
   "The attachment is no longer available.": "Der Anhang ist nicht mehr verfügbar.",
+  "Keyboard switching": "Tastatur umschalten",
+  "Switch the keyboard with the mouse sharing shortcut": "Tastatur mit dem Kurzbefehl zur Mausfreigabe umschalten",
+  "Only while mouse sharing is off": "Nur wenn die Mausfreigabe ausgeschaltet ist",
+  "Double-tap the shortcut to type on {device} and back": "Taste zweimal drücken, um die Tastatureingabe auf {device} umzuschalten. Erneut zweimal drücken, um zurückzuwechseln."
 });

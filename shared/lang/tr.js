@@ -2808,5 +2808,9 @@
   "Delivered": "Teslim edildi",
   "Awaiting receipt": "Teslim onayı bekleniyor",
   "Recipient unavailable": "Alıcıya ulaşılamıyor",
-  "The attachment is no longer available.": "Ek artık kullanılamıyor."
+  "The attachment is no longer available.": "Ek artık kullanılamıyor.",
+  "Keyboard switching": "Klavye değiştirme",
+  "Switch the keyboard with the mouse sharing shortcut": "Fare paylaşımı kısayoluyla klavyeyi değiştir",
+  "Only while mouse sharing is off": "Yalnızca fare paylaşımı kapalıyken",
+  "Double-tap the shortcut to type on {device} and back": "{device} üzerinde yazmak ve geri dönmek için kısayola iki kez bas"
 });
