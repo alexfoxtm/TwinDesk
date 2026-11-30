@@ -120,7 +120,8 @@ class DebugLog(private val core: Core) {
             val from = m.opt("from") as? Int ?: error("from")
             val len = m.opt("len") as? Int ?: error("len")
             val (size, bytes) = files.read(name, from, len)
-            JSONObject().put("size", size).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            JSONObject().put("name", name).put("from", from).put("len", bytes.size)
+                .put("size", size).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
         }
         else -> JSONObject().put("error", "unknown op")
     }

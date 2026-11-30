@@ -133,6 +133,7 @@ const TOOLS = [
       required: ['device'],
     },
     run: async ({ device, file, tail, from, len, grep }) => {
+      if (len === 0 || tail === 0) throw new Error('Log length and tail must be positive');
       const args = { file: file || 'TwinDesk.log' };
       if (grep) args.grep = grep;
       else if (from != null || len != null) Object.assign(args, { from: from || 0, len: len || 65536 });

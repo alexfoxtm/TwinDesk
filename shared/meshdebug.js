@@ -480,6 +480,8 @@ function phoneArgs(op, input, normalize = false) {
   if (op !== 'log') return {};
   const { file, from, len, tail, grep } = input || {};
   if (typeof file !== 'string' || !PHONE_NAMES.has(file)) return null;
+  if ((tail !== undefined || grep !== undefined) && (from !== undefined || len !== undefined) ||
+      tail !== undefined && grep !== undefined) return null;
   const args = { file };
   if (grep !== undefined) {
     if (typeof grep !== 'string' || !grep || (!normalize && grep.length > 200)) return null;
@@ -487,7 +489,8 @@ function phoneArgs(op, input, normalize = false) {
   }
   for (const [key, value] of [['from', from], ['len', len], ['tail', tail]]) {
     if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || value < 0 || (!normalize && value > PHONE_BYTES)) return null;
+    const min = key === 'from' ? 0 : 1;
+    if (!Number.isSafeInteger(value) || value < min || (!normalize && value > PHONE_BYTES)) return null;
     args[key] = Math.min(PHONE_BYTES, value);
   }
   return args;
@@ -495,12 +498,12 @@ function phoneArgs(op, input, normalize = false) {
 
 function phoneRange(size, args) {
   if (args.grep) return { from: 0, len: size };
-  if (args.tail) {
+  if (args.tail !== undefined) {
     const len = Math.min(size, args.tail);
     return { from: size - len, len };
   }
   const from = Math.min(size, args.from || 0);
-  return { from, len: Math.min(size - from, args.len || size) };
+  return { from, len: Math.min(size - from, args.len ?? size) };
 }
 
 function phoneAnswer(m, args) {

@@ -32,9 +32,10 @@ computer connection events in its private storage. It keeps three files of at mo
 serves at most one request at a time and eight requests per second.
 
 On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
-**Logs**. The phone answers only its current authenticated paired computer on the local network or
-USB. LAN access requires an on-link private IPv4 route through Wi-Fi or Ethernet on the active
-socket. USB requires an active, configured ADB cable and confirmation on the same socket.
+**Logs**. The phone answers only its current authenticated paired computer on the local network.
+LAN access requires on-link private IPv4 through Wi-Fi or Ethernet on the active socket. USB
+sessions continue to carry other features. Android log reads require proof of the socket’s
+transport, which the current ADB reverse mapping cannot provide.
 Computers directly connected to the phone’s owner can ask the owner to relay the logs over a
 verified LAN link. The owner must grant that requester access in its Debug settings. The grant is
 bound to the pairing and is removed when the owner forgets or replaces it. An older Debug

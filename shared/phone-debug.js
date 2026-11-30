@@ -16,8 +16,6 @@ const GRANT = /^[0-9a-f]{32}$/;
 const DESKTOPS = new Set([OS.MAC, OS.WIN, OS.LINUX]);
 const err = (code) => Object.assign(new Error(code), { code });
 const bounded = (n, min = 0, max = MAX_BYTES) => Number.isInteger(n) && n >= min && n <= max;
-const loopback = (ip) => ip === '::1' || String(ip || '').replace(/^::ffff:/i, '').startsWith('127.');
-const usbSocket = (ws) => loopback(ws._socket?.remoteAddress) && loopback(ws._socket?.localAddress);
 
 function fileList(files) {
   if (!Array.isArray(files) || files.length > 3) return null;
@@ -37,7 +35,7 @@ function decoded(bin, max) {
   return bytes.length <= max && bytes.toString('base64') === bin ? bytes : null;
 }
 
-function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
+function phoneDebug(hub, { isLan = lanSocket } = {}) {
   const tenures = new Map();
   const pending = new Map();
 
@@ -50,7 +48,7 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
     }
     const prev = tenures.get(id);
     if (prev?.ws === ws) return prev;
-    const next = { ws, consent: null, cable: null };
+    const next = { ws, consent: null };
     tenures.set(id, next);
     return next;
   }
@@ -83,7 +81,6 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
   function phoneSocket(id, physical = true) {
     const tenure = authenticatedPhone(id);
     if (!tenure) return null;
-    if (usbSocket(tenure.ws)) return tenure.cable && cableKnows(tenure.cable) ? tenure : null;
     return !physical || isLan(tenure.ws) ? tenure : null;
   }
 
@@ -111,12 +108,6 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
   for (const event of ['closed', 'forgotten']) hub.bus.onPeer(event, id => {
     tenures.delete(id);
     recheck();
-  });
-  hub.bus.on('phone.wired', (m, id, source, socket) => {
-    const tenure = authenticatedPhone(id);
-    if (!tenure || tenure.ws !== (socket || source) || !usbSocket(tenure.ws) || !cableKnows(m.nonce)) return;
-    tenure.cable = m.nonce;
-    hub.bus.send(id, { t: T.PHONE_DBG_USB, nonce: m.nonce });
   });
   hub.bus.on(T.PHONE_DBG_GRANT, (m, id, source, socket) => {
     const tenure = authenticatedPhone(id);
@@ -167,7 +158,8 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
         if (!NAMES.has(name) || !bounded(from) || !bounded(len, 1)) throw err('log unavailable');
         const r = await ask({ op: 'read', name, from, len }, permitted);
         const bytes = decoded(r.data, len);
-        if (!bounded(r.size, from) || !bytes || bytes.length !== Math.min(len, r.size - from)) throw err('log unavailable');
+        if (r.name !== name || r.from !== from || r.len !== len || !bounded(r.size, from + len) ||
+            !bytes || bytes.length !== len) throw err('log unavailable');
         return bytes;
       },
     };

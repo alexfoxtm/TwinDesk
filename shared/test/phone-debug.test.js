@@ -42,12 +42,10 @@ function desktop(id, platform, deliver) {
   });
   hub.sessions.list = () => [...hub.sessions.values()];
   hub.bus = hub._makeBus();
-  let plugged = true;
   const settings = { mesh: {} };
   let saves = 0;
   const service = startDebug({ app: { getVersion: () => 'fixture' }, hub, device, settings,
     save: () => { saves++; },
-    cableKnows: nonce => plugged && nonce === CABLE,
     phoneLan: ws => lanSocket(ws, () => IFACES, socket => socket.fixtureInterface),
   });
   function connect(peer, os) {
@@ -77,8 +75,7 @@ function desktop(id, platform, deliver) {
     pairs.delete(id);
     hub.emit('change');
   };
-  return { hub, service, connect, receive, allow, forget, pairs, get saves() { return saves; },
-    unplug: () => { plugged = false; } };
+  return { hub, service, connect, receive, allow, forget, pairs, get saves() { return saves; } };
 }
 
 function setup() {
@@ -113,14 +110,15 @@ function setup() {
   const good = (m) => {
     if (m.t !== T.PHONE_DBG) return;
     if (m.op === 'files') respond(m, { files: [{ name: FILE, size: LOG.length }] });
-    else respond(m, { size: LOG.length, data: LOG.subarray(m.from, m.from + m.len).toString('base64') });
+    else respond(m, { name: m.name, from: m.from, len: m.len, size: LOG.length,
+      data: LOG.subarray(m.from, m.from + m.len).toString('base64') });
   };
   answer = good;
   return { ...nodes, traffic, requesterSocket, phoneSocket, grant, respond, good,
     answerWith: fn => { answer = fn; }, interceptWith: fn => { intercept = fn; } };
 }
 
-test('production rosters expose the one-owner relay, backed by LAN or verified USB and a current paired grant', async () => {
+test('production rosters expose the one-owner relay, backed by verified LAN and a current paired grant', async () => {
   const x = setup();
   const { A, B, C, phoneSocket, grant, traffic } = x;
   const ask = (node, op, args) => node.service.debug.ask(PHONE, op, args);
@@ -157,9 +155,7 @@ test('production rosters expose the one-owner relay, backed by LAN or verified U
   C.receive(PHONE, { t: 'phone.wired', nonce: CABLE }, { readyState: 1 });
   await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
   C.receive(PHONE, { t: 'phone.wired', nonce: CABLE });
-  assert.equal(traffic.at(-1).msg.t, T.PHONE_DBG_USB);
-  assert.equal((await ask(B, 'files')).data[0].name, FILE);
-  C.unplug();
+  assert.equal(C.hub.sessions.get(PHONE).connected, true);
   await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
 
   // Direct diagnostic copies use a hash of the whole peer ID, even when roster IDs contain slashes.
@@ -219,6 +215,14 @@ test('phone log validation and queued sends reject malformed or retired grants, 
   x.interceptWith(m => m.t === 'dbg.phone.res' ? { ...m, bin: 'AA==', data: [{ name: FILE, size: 65_537 }] } : m);
   await assert.rejects(ask('files'), { code: 'log unavailable' });
   x.interceptWith(m => m);
+  const beforeRange = traffic.length;
+  await assert.rejects(ask('log', { file: FILE, from: 1, len: 0 }), { code: 'log unavailable' });
+  await assert.rejects(ask('log', { file: FILE, tail: 0 }), { code: 'log unavailable' });
+  assert.equal(traffic.length, beforeRange);
+  x.answerWith(m => m.op === 'read'
+    ? respond(m, { name: 'TwinDesk.log.1', from: m.from + 1, len: m.len, size: LOG.length, data: 'MDA=' })
+    : good(m));
+  await assert.rejects(ask('log', { file: FILE, from: 1, len: 2 }), { code: 'log unavailable' });
   await assert.rejects(ask('log', { file: FILE + '\n' }), { code: 'log unavailable' });
   x.answerWith(m => respond(m, { files: [{ name: FILE, size: LOG.length, path: '/fixture' }] }));
   assert.deepEqual((await ask('files')).data, [{ name: FILE, size: LOG.length }]);
