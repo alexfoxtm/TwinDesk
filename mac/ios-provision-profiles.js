@@ -55,15 +55,19 @@ const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulat
 // The detailed renewal record keeps the whole sanitized failure. Secrets are removed first,
 // with the same sanitizer the signing page and log use.
 function clip(text) {
-  return redact(text).replace(/\s+$/g, '');
+  return redact(text);
 }
 
 // One exclusive lock, owned by this process. macOS open(O_EXLOCK|O_NONBLOCK) is released by the
-// kernel when that fd closes, including when the process exits during initialization. The old
-// directory and hold file are metadata. They are recovered only while this lock is held, so a
-// replacement owner cannot be removed, and the canonical path is never renamed aside and back.
+// kernel when that fd closes, including when the process exits during initialization. The same
+// gate file stays in place: unlinking it would let a waiter lock the old inode while another
+// caller locked a new file. While the gate is held, the legacy directory is published too, so a
+// build that only knows that directory sees a live owner. A volume without flock uses the legacy
+// directory on its own.
 const GATE_NAME = '.twindesk-profile-renew.lock.gate';
 const LEGACY_NAME = '.twindesk-profile-renew.lock';
+const GATE_OWNER = 'gate';
+const LEGACY_INIT_MS = 5000;
 const O_EXLOCK = 0x20; // <sys/fcntl.h> on macOS; Node does not publish it
 
 function gateFlags() {
@@ -79,15 +83,18 @@ function gateHeld(error) {
   return error && (error.code === 'EAGAIN' || error.code === 'EWOULDBLOCK');
 }
 
+function unsupportedLock(error) {
+  return error && (error.code === 'ENOTSUP' || error.code === 'EOPNOTSUPP' || error.code === 'ENOTTY');
+}
+
 function tryRenewalGate(profileDir) {
-  if (process.platform !== 'darwin') {
-    throw Object.assign(new Error('the renewal lock requires macOS'), { code: 'ENOTSUP' });
-  }
   const file = renewalPaths(profileDir).gate;
+  if (process.platform !== 'darwin') return { unsupported: true, file };
   try {
     return { fd: fsSync.openSync(file, gateFlags(), 0o600), file };
   } catch (error) {
     if (gateHeld(error)) return null;
+    if (unsupportedLock(error)) return { unsupported: true, file };
     throw error;
   }
 }
@@ -97,17 +104,6 @@ function releaseRenewalGate(gate) {
   const fd = gate.fd;
   gate.fd = null;
   try { fsSync.closeSync(fd); } catch { /* already closed */ }
-  try {
-    const again = fsSync.openSync(gate.file, gateFlags(), 0o600);
-    try { fsSync.unlinkSync(gate.file); } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    } finally {
-      try { fsSync.closeSync(again); } catch { /* closed */ }
-    }
-  } catch (error) {
-    if (gateHeld(error) || error.code === 'ENOENT') return;
-    throw error;
-  }
 }
 
 function pidOf(text) {
@@ -124,51 +120,101 @@ function processAlive(pid) {
   }
 }
 
-// Legacy metadata, read only while the OS lock is held. A live pid is the previous owner.
-// A directory with no live pid, including one left before its pid file was written, is stale.
-// A regular file at the lock path is left untouched.
-function legacyState(paths) {
-  let hold = 'absent';
-  try {
-    const pid = pidOf(fsSync.readFileSync(paths.hold, 'utf8'));
-    hold = pid && processAlive(pid) ? 'live' : 'stale';
-  } catch (error) {
-    if (error.code !== 'ENOENT') return { kind: 'error', error };
+function readLegacyPid(paths) {
+  try { return pidOf(fsSync.readFileSync(path.join(paths.legacy, 'pid'), 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
   }
-  let dir = 'absent';
-  try {
-    const st = fsSync.lstatSync(paths.legacy);
-    if (st.isSymbolicLink()) {
-      return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
-    }
-    if (!st.isDirectory()) dir = 'file';
-    else {
-      let pid = 0;
-      try { pid = pidOf(fsSync.readFileSync(path.join(paths.legacy, 'pid'), 'utf8')); } catch (error) {
-        if (error.code !== 'ENOENT') return { kind: 'error', error };
-      }
-      dir = pid && processAlive(pid) ? 'live' : 'stale';
-    }
-  } catch (error) {
-    if (error.code !== 'ENOENT') return { kind: 'error', error };
-  }
-  if (hold === 'live' || dir === 'live') return { kind: 'live', hold, dir };
-  return { kind: 'clear', hold, dir };
 }
 
-function removeStaleLegacy(paths, state) {
-  if (state.hold === 'stale') {
-    try { fsSync.unlinkSync(paths.hold); } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
+function legacyMarked(paths) {
+  try { return fsSync.readFileSync(path.join(paths.legacy, 'owner'), 'utf8').trim() === GATE_OWNER; }
+  catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
   }
-  if (state.dir !== 'stale') return;
+}
+
+// The legacy directory is what an older caller excludes on. A marked directory belongs to a gate
+// owner. An unmarked directory with no pid yet may still be publishing it; only an old one is
+// abandoned. A regular file at the path is left untouched. Age uses the file clock, not the
+// renewal deadline clock.
+function legacyState(paths) {
   let st;
-  try { st = fsSync.lstatSync(paths.legacy); } catch (error) {
+  try { st = fsSync.lstatSync(paths.legacy); }
+  catch (error) {
+    if (error.code === 'ENOENT') return { kind: 'absent' };
+    return { kind: 'error', error };
+  }
+  if (st.isSymbolicLink()) {
+    return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
+  }
+  if (!st.isDirectory()) return { kind: 'file' };
+  let pid = 0;
+  let marked = false;
+  try {
+    pid = readLegacyPid(paths);
+    marked = legacyMarked(paths);
+  } catch (error) {
+    return { kind: 'error', error };
+  }
+  const alive = !!(pid && processAlive(pid));
+  if (marked) return { kind: 'marked', pid, alive };
+  if (alive) return { kind: 'live', pid };
+  if (!pid && Date.now() - st.mtimeMs < LEGACY_INIT_MS) return { kind: 'live', pid: 0, initializing: true };
+  return { kind: 'stale', pid };
+}
+
+function legacyDisposition(state, gateHeldNow) {
+  if (state.kind === 'absent') return 'clear';
+  if (state.kind === 'file' || state.kind === 'error') return state.kind;
+  if (state.kind === 'marked') return gateHeldNow || !state.alive ? 'stale' : 'live';
+  if (state.kind === 'live') return 'live';
+  return 'stale';
+}
+
+function removeStaleLegacy(paths) {
+  let st;
+  try { st = fsSync.lstatSync(paths.legacy); }
+  catch (error) {
     if (error.code === 'ENOENT') return;
     throw error;
   }
   if (st.isSymbolicLink() || !st.isDirectory()) return;
+  fsSync.rmSync(paths.legacy, { recursive: true, force: true });
+  try { fsSync.unlinkSync(paths.hold); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+function publishLegacy(paths, mode) {
+  fsSync.mkdirSync(paths.legacy);
+  try {
+    fsSync.writeFileSync(path.join(paths.legacy, 'pid'), String(process.pid));
+    if (mode === 'gate') fsSync.writeFileSync(path.join(paths.legacy, 'owner'), `${GATE_OWNER}\n`);
+  } catch (error) {
+    try { fsSync.rmSync(paths.legacy, { recursive: true, force: true }); } catch { /* the caller reports the original error */ }
+    throw error;
+  }
+}
+
+function releaseOwnedLegacy(paths, mode) {
+  let pid = '';
+  try { pid = fsSync.readFileSync(path.join(paths.legacy, 'pid'), 'utf8').trim(); }
+  catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (pid !== String(process.pid)) return;
+  let owner = '';
+  try { owner = fsSync.readFileSync(path.join(paths.legacy, 'owner'), 'utf8').trim(); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (mode === 'gate' && owner !== GATE_OWNER) return;
+  if (mode === 'legacy' && owner !== '') return;
   fsSync.rmSync(paths.legacy, { recursive: true, force: true });
 }
 
@@ -177,7 +223,8 @@ function removeStaleLegacy(paths, state) {
 // "Unable to resolve" is a failure. Code=0, and a line that only says the path resolved, are not.
 function transientToolchain(output) {
   return String(output || '').split(/\r?\n/).some((line) => {
-    if (/IDESimulatorFoundation/i.test(line) && /DownloadsError/i.test(line) && /(?:\bCode\s*=\s*2\b|\berror\s+2\b)/i.test(line)) return true;
+    const simulator = /IDESimulatorFoundation(?:\.\S*)?\s*DownloadsError\s+Code\s*=\s*(\d+)\b/i.exec(line);
+    if (simulator) return Number(simulator[1]) === 2;
     if (!/metal toolchain/i.test(line) || !/search[- ]?paths?/i.test(line)) return false;
     if (/\bcode\s*=\s*0\b/i.test(line)) return false;
     const failure = /\b(?:error|fail(?:ed|ure|ing)?|unable|cannot|can't|could\s+not|(?:did\s+not|not)\s+resolv\w*)\b/i.test(line);
@@ -187,7 +234,7 @@ function transientToolchain(output) {
 }
 
 function xcodeName(token) {
-  return path.basename(token).replace(/\.exe$/i, '') === 'xcodebuild';
+  return path.basename(token) === 'xcodebuild';
 }
 
 // "Xcode - Release Candidate.app" is one path: the word after the hyphen is not a flag, and a
@@ -369,17 +416,38 @@ function create({
     return found;
   }
 
-  async function sameContent(left, right) {
-    try {
-      const [a, b] = await Promise.all([fs.readFile(left), fs.readFile(right)]);
-      return a.equals(b);
-    } catch {
-      return false;
+  async function isRegular(file) {
+    try { return (await fs.lstat(file)).isFile(); }
+    catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
     }
   }
 
-  // The occupant is kept outside the backup. A later recover must not treat it as another copy
-  // of the profile, and deleting a finished backup must not delete it.
+  // Same bytes count only when both paths are regular files. A symlink, even to those bytes,
+  // is not the profile the installer can select and must not cause the regular copy to be deleted.
+  async function sameRegular(left, right) {
+    if (!await isRegular(left) || !await isRegular(right)) return false;
+    const [a, b] = await Promise.all([fs.readFile(left), fs.readFile(right)]);
+    return a.equals(b);
+  }
+
+  async function freeProvisionName(dir, name) {
+    const ext = '.mobileprovision';
+    const stem = name.endsWith(ext) ? name.slice(0, -ext.length) : name;
+    for (let i = 1; i < 10000; i++) {
+      const candidate = path.join(dir, `${stem}.twindesk-kept-${i}${ext}`);
+      try { await fs.lstat(candidate); }
+      catch (error) {
+        if (error.code === 'ENOENT') return candidate;
+        throw error;
+      }
+    }
+    throw Object.assign(new Error('could not place the backed-up profile'), { code: 'EEXIST' });
+  }
+
+  // A failed attempt parks the file it wrote and puts the backup back at the original name.
+  // The parked file is outside every directory the installer scans.
   async function parkConflict(target, name) {
     const dir = path.join(path.dirname(profileDir), '.twindesk-profile-conflict');
     await fs.mkdir(dir, { recursive: true });
@@ -388,72 +456,81 @@ function create({
     return parked;
   }
 
-  // Moves each backed-up profile back. A same-name file that is already the backup is left in
-  // place. When replace is set, a different file is parked aside and the backup is linked back.
-  // Otherwise the file already on disk stays, and only a missing name is filled in. A backup
-  // that still cannot be restored stays where it is.
+  // Moves each regular backed-up profile back. An identical regular file is a duplicate.
+  // Without replace, a different file or a symlink keeps its name and the backup is linked
+  // beside it, so another device's profile and a noncolliding split file are not deleted.
+  // With replace, the name is given back to the backup. A backup that cannot be restored stays.
   async function restore(backup, { replace = true } = {}) {
     let names = [];
     try { names = await fs.readdir(backup); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
     let ok = true;
     for (const name of names.filter((n) => n.endsWith('.mobileprovision'))) {
       const source = path.join(backup, name);
+      let sourceStat;
+      try { sourceStat = await fs.lstat(source); }
+      catch (error) {
+        if (error.code === 'ENOENT') continue;
+        ok = false;
+        log(`could not restore ${name}: ${redact(error.code || error.message)}; kept in ${backup}`);
+        continue;
+      }
+      if (!sourceStat.isFile()) continue;
       const target = path.join(profileDir, name);
       try {
-        await fs.link(source, target); // never replaces an existing file
-        await fs.rm(source);
-      } catch (error) {
-        if (error.code !== 'EEXIST') {
-          ok = false;
-          log(`could not restore ${name}: ${redact(error.code || error.message)}; kept in ${backup}`);
+        let occupied = true;
+        try { await fs.lstat(target); }
+        catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+          occupied = false;
+        }
+        if (!occupied) {
+          await fs.link(source, target);
+          await fs.rm(source);
           continue;
         }
-        if (await sameContent(source, target)) {
-          await fs.rm(source).catch(() => {});
+        if (await sameRegular(source, target)) {
+          await fs.rm(source);
           continue;
         }
         if (!replace) {
-          await fs.rm(source).catch(() => { ok = false; });
+          await fs.link(source, await freeProvisionName(profileDir, name));
+          await fs.rm(source);
           continue;
         }
-        try {
-          const parked = await parkConflict(target, name);
-          await fs.link(source, target);
-          await fs.rm(source);
-          log(`kept the existing ${name} separately at ${parked}`);
-        } catch (swapError) {
-          ok = false;
-          log(`could not restore ${name} over the existing file: ${redact(swapError.code || swapError.message)}; kept in ${backup}`);
-        }
+        const parked = await parkConflict(target, name);
+        await fs.link(source, target);
+        await fs.rm(source);
+        log(`kept the existing ${name} separately at ${parked}`);
+      } catch (error) {
+        ok = false;
+        log(`could not restore ${name}: ${redact(error.code || error.message)}; kept in ${backup}`);
       }
     }
-    if (ok) await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
+    if (ok) {
+      const left = await fs.readdir(backup).catch(() => null);
+      let pending = false;
+      for (const name of left || []) {
+        if (!name.endsWith('.mobileprovision')) continue;
+        if (await isRegular(path.join(backup, name))) pending = true;
+      }
+      if (left && !pending) await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
+    }
     return ok;
   }
 
-  // Interrupted backups are compared with the active files in every supported directory before
-  // any name is parked. The complete set with the later minimum expiry stays on disk.
-  async function recover(udid, work, signal, dirs) {
+  // Every interrupted backup is restored. Nothing is deleted because this device's score is
+  // lower, or because the backup only covers another device. A colliding name stays, and the
+  // backup is linked beside it. The installer chooses the latest valid profile per bundle id.
+  async function recover(_udid, _work, signal) {
     const parent = path.dirname(profileDir);
     let names = [];
     try { names = await fs.readdir(parent); } catch { return true; }
-    const backups = names.filter((name) => name.startsWith(BACKUP_PREFIX)).sort();
-    if (!backups.length) return true;
-    let active = await scanEligible(dirs, udid, work, signal);
-    for (const name of backups) {
+    let ok = true;
+    for (const name of names.filter((entry) => entry.startsWith(BACKUP_PREFIX)).sort()) {
       signal.throwIfAborted();
-      const backup = path.join(parent, name);
-      const backed = await scanDir(backup, udid, work, signal);
-      const activeExpiry = earliestUsable(active, udid, now());
-      const backupExpiry = earliestUsable(backed, udid, now());
-      if (activeExpiry > 0 && backupExpiry <= activeExpiry) {
-        await fs.rm(backup, { recursive: true, force: true });
-        continue;
-      }
-      if (!await restore(backup, { replace: backupExpiry > activeExpiry })) return false;
-      active = await scanEligible(dirs, udid, work, signal);
+      ok = await restore(path.join(parent, name), { replace: false }) && ok;
     }
-    return true;
+    return ok;
   }
 
   function usable(profile, udid, at) {
@@ -486,32 +563,50 @@ function create({
       .map((line) => ({ line, commandLine: true }));
   }
 
-  // True when no xcodebuild is running. An inventory failure is not "idle": wait out the budget,
-  // then refuse to launch. The executable field is matched, so a tool whose argument ends in
-  // xcodebuild does not count.
+  // True when no xcodebuild is running. The executable basename is matched exactly, so a
+  // different program whose name only begins with xcodebuild does not count. One inventory
+  // failure is retried; a second is reported and does not use up the wait. After any wait,
+  // a deadline that has passed does not launch, even if the list is then idle.
   async function clearToBuild(signal, budgetStart) {
     let told = false;
+    let inventoryFailures = 0;
+    let waited = false;
+    const past = () => now() - budgetStart >= waitMs;
     for (;;) {
       signal.throwIfAborted();
+      if (waited && past()) {
+        log('the renewal wait ended before a build could start');
+        return false;
+      }
       let commands;
       try {
         commands = await processList(signal);
       } catch (error) {
         signal.throwIfAborted();
-        if (now() - budgetStart >= waitMs) {
-          log(`could not list processes before xcodebuild: ${redact(error.code || error.message)}`);
+        inventoryFailures += 1;
+        const detail = redact(error.code || error.message);
+        const remaining = waitMs - (now() - budgetStart);
+        if (inventoryFailures > 1 || !(remaining > 0)) {
+          log(`could not list processes before xcodebuild: ${detail}`);
           return false;
         }
-        await sleep(pollMs, signal);
+        await sleep(Math.min(pollMs, remaining), signal);
+        waited = true;
         continue;
       }
+      if (waited && past()) {
+        log('the renewal wait ended before a build could start');
+        return false;
+      }
       if (!commands.some((entry) => isXcodebuild(entry))) return true;
-      if (now() - budgetStart >= waitMs) {
+      const remaining = waitMs - (now() - budgetStart);
+      if (!(remaining > 0)) {
         log('another xcodebuild is still running');
         return false;
       }
       if (!told) { log('waiting for another xcodebuild'); told = true; }
-      await sleep(pollMs, signal);
+      await sleep(Math.min(pollMs, remaining), signal);
+      waited = true;
     }
   }
 
@@ -527,79 +622,112 @@ function create({
     if (!pinnedIdentity(before)) return { state: 'failed', message: NO_CERT };
 
     // One renewal at a time on this Mac (the app and the CLI). The OS lock is released when this
-    // process closes it or exits, including a crash before any pid is written. A live legacy pid
-    // is waited out and its directory is never removed. Dead legacy metadata is removed only while
-    // the OS lock is held. The deadline is checked before every retry, and each sleep stops at
-    // the time still left. A missing parent or another filesystem error fails once. A competing
-    // xcodebuild is waited out too; it is not killed.
+    // process closes it or exits, including a crash before any pid is written. The legacy
+    // directory is published for that whole hold and removed on the way out. A live legacy pid
+    // is waited out and its directory is never removed. A directory that has not published a pid
+    // is left alone until it is older than the init window. The deadline is checked before every
+    // later acquire, and each sleep stops at the time still left. A missing parent or another
+    // filesystem error fails once. A competing xcodebuild is waited out only when a build is
+    // still required; it is not killed, and it is not started after the deadline.
     const paths = renewalPaths(profileDir);
     let work;
     let backup;
     let restoreNeeded = false;
     let gate = null;
-    const releaseGate = () => {
+    let legacyMode = '';
+    let buildStart = 0;
+    const releaseAll = () => {
+      if (legacyMode) {
+        const mode = legacyMode;
+        legacyMode = '';
+        try { releaseOwnedLegacy(paths, mode); }
+        catch (error) {
+          log(`could not release the renewal lock: ${redact(error.code || error.message)}`);
+        }
+      }
       if (!gate) return;
       const held = gate;
       gate = null;
-      try { releaseRenewalGate(held); } catch (error) {
+      try { releaseRenewalGate(held); }
+      catch (error) {
         log(`could not release the renewal lock: ${redact(error.code || error.message)}`);
       }
     };
     try {
       const started = now();
       let announced = false;
-      const left = () => waitMs - (now() - started);
-      const waitForOwner = async () => {
-        if (left() <= 0) {
-          log('another renewal is running');
-          return false;
-        }
+      let waited = false;
+      const past = () => now() - started >= waitMs;
+      const busyResult = () => {
+        log('another renewal is running');
+        return { state: 'failed', message: FAILED };
+      };
+      const pauseForOwner = async () => {
+        const remaining = waitMs - (now() - started);
+        if (!(remaining > 0)) return false;
         if (!announced) { log('waiting for the other renewal'); announced = true; }
-        const pause = Math.min(pollMs, left());
-        if (!(pause > 0)) {
-          log('another renewal is running');
-          return false;
-        }
-        await sleep(pause, signal);
-        if (left() <= 0) {
-          log('another renewal is running');
-          return false;
-        }
+        await sleep(Math.min(pollMs, remaining), signal);
+        waited = true;
         return true;
       };
       for (;;) {
         signal.throwIfAborted();
-        if (!gate) {
-          try {
-            gate = tryRenewalGate(profileDir);
-          } catch (error) {
-            signal.throwIfAborted();
-            log(`could not create the renewal lock: ${redact(error.code || error.message)}`);
-            return { state: 'failed', message: FAILED };
-          }
-          if (!gate) {
-            if (!await waitForOwner()) return { state: 'failed', message: FAILED };
-            continue;
-          }
+        if (waited && past()) return busyResult();
+        let opened = null;
+        try {
+          opened = tryRenewalGate(profileDir);
+        } catch (error) {
+          signal.throwIfAborted();
+          log(`could not create the renewal lock: ${redact(error.code || error.message)}`);
+          return { state: 'failed', message: FAILED };
         }
+        const unsupported = !!(opened && opened.unsupported);
+        if (!opened) {
+          if (!await pauseForOwner()) return busyResult();
+          continue;
+        }
+        if (!unsupported) gate = opened;
         const legacy = legacyState(paths);
         if (legacy.kind === 'error') {
           log(`could not read the renewal lock: ${redact(legacy.error.code || legacy.error.message)}`);
           return { state: 'failed', message: FAILED };
         }
-        if (legacy.kind === 'live') {
-          releaseGate();
-          if (!await waitForOwner()) return { state: 'failed', message: FAILED };
+        if (legacy.kind === 'file') {
+          log('could not create the renewal lock: EEXIST');
+          return { state: 'failed', message: FAILED };
+        }
+        if (legacyDisposition(legacy, !unsupported) === 'live') {
+          if (gate) {
+            const held = gate;
+            gate = null;
+            try { releaseRenewalGate(held); } catch { /* the next attempt opens it again */ }
+          }
+          if (!await pauseForOwner()) return busyResult();
           continue;
         }
-        try { removeStaleLegacy(paths, legacy); } catch (error) {
+        try {
+          if (legacyDisposition(legacy, !unsupported) === 'stale') removeStaleLegacy(paths);
+          legacyMode = unsupported ? 'legacy' : 'gate';
+          publishLegacy(paths, legacyMode);
+        } catch (error) {
+          if (legacyMode) {
+            try { releaseOwnedLegacy(paths, legacyMode); } catch { /* publish already removed a partial directory */ }
+            legacyMode = '';
+          }
+          if (error.code === 'EEXIST') {
+            if (gate) {
+              const held = gate;
+              gate = null;
+              try { releaseRenewalGate(held); } catch { /* retried below */ }
+            }
+            if (!await pauseForOwner()) return busyResult();
+            continue;
+          }
           log(`could not create the renewal lock: ${redact(error.code || error.message)}`);
           return { state: 'failed', message: FAILED };
         }
         break;
       }
-      const buildStart = now();
-      if (!await clearToBuild(signal, buildStart)) return { state: 'failed', message: FAILED };
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
@@ -614,12 +742,14 @@ function create({
       const baseline = Math.max(have, Number.isFinite(askedBaseline) && askedBaseline > 0 ? askedBaseline : 0);
       const floor = Number.isFinite(askedFloor) && askedFloor > 0 ? askedFloor : 0;
       const meetsFloor = (expiry) => expiry > 0 && expiry >= baseline && (floor === 0 || expiry >= floor);
-      // The other owner may have finished while this one waited. Do not move a set that is already
-      // valid beyond the same threshold the install used.
+      // A cache that is already valid is signed from disk. It does not wait on xcodebuild or
+      // on a process list, and it does not launch one.
       if (windowSec > 0 && have && have * 1000 - now() > windowSec * 1000) {
         log('profiles are still valid beyond the renewal window');
         return { state: 'current', message: '' };
       }
+      buildStart = now();
+      if (!await clearToBuild(signal, buildStart)) return { state: 'failed', message: FAILED };
       const current = combined.filter((profile) => path.resolve(path.dirname(profile.file)) === xcodeDir);
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
       restoreNeeded = true;
@@ -686,10 +816,11 @@ function create({
         }
       }
       if (captured.supplied) {
-        // The competitor's files are already the directory contents. Drop the backup before
-        // returning, or the failure rollback puts the shorter set back on top of them.
+        // The competitor's files stay where they are. Put back any backed-up profile whose
+        // name is free, and keep a different file beside the new one, so another device's
+        // coverage is not deleted and the newer set is not replaced.
+        if (backup && !await restore(backup, { replace: false })) log(`profiles kept in ${backup}`);
         restoreNeeded = false;
-        if (backup) await fs.rm(backup, { recursive: true, force: true });
         log('profiles are still valid beyond the renewal window');
         return { state: 'current', message: '' };
       }
@@ -716,7 +847,7 @@ function create({
     } finally {
       if (restoreNeeded && backup && !await restore(backup).catch(() => false)) log(`profiles kept in ${backup}`);
       if (work) await fs.rm(work, { recursive: true, force: true }).catch(() => {});
-      releaseGate();
+      releaseAll();
     }
   }
 

@@ -82,8 +82,9 @@ function streamStale() {
   return false;
 }
 
-// A pending "line above" belongs to the file that was just replaced. Every writer that reopens
-// TwinDesk.log, including a crash record that lands before the next console line, drops it.
+// A pending "line above" belongs to the file that was just replaced. Reset when that descriptor
+// closes or a new one opens. A log that cannot be opened leaves the count alone, so the terminal
+// still suppresses a looping line.
 function resetRepeat() {
   last = '';
   repeats = told = 0;
@@ -92,11 +93,15 @@ function resetRepeat() {
 
 function ensureStream() {
   if (!folder || !streamStale()) return;
-  closeFd();
-  resetRepeat();
+  const hadDescriptor = fd !== null;
+  if (hadDescriptor) {
+    closeFd();
+    resetRepeat();
+  }
   try {
-    if (!ensureFolder()) { fd = null; return; }
+    if (!ensureFolder()) return;
     openStream();
+    if (!hadDescriptor) resetRepeat();
   } catch (_) {
     fd = null;
   }
@@ -225,11 +230,9 @@ function start(app, opts = {}) {
       // The same line over and over (a loop): written once, then counted; the count at 10, 100, 1000…
       // A new file (the log was removed or replaced) is not a repeat of the previous destination.
       // Reopen before classifying. The first write used to clear `last` while it replaced the
-      // file, so the new file's first line was stored twice and never counted.
-      if (streamStale()) {
-        resetRepeat();
-        ensureStream();
-      }
+      // file, so the new file's first line was stored twice and never counted. Opening is what
+      // clears it; a failed open does not, or the terminal would print the loop again.
+      if (streamStale()) ensureStream();
       if (text === last) {
         if (!repeats) firstAt = stamp();
         repeats++;

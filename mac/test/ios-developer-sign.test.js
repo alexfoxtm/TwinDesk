@@ -532,7 +532,7 @@ test('a blocked renewal never claims profiles stay in use when none are valid, a
   assert.equal(result.state, 'failed');
   assert.ok(!calls.includes('/usr/bin/xcrun'));
   assert.deepEqual(await fs.readdir(tmp), []);
-  assert.ok(!(await fs.readdir(f.temp)).some((n) => n.startsWith('.twindesk-')), 'no backup or lock left');
+  assert.deepEqual((await fs.readdir(f.temp)).filter((n) => n.startsWith('.twindesk-') && n !== '.twindesk-profile-renew.lock.gate'), [], 'no backup or legacy lock left');
 });
 
 // A stand-in Mac for the renewer: Xcode's profile folder, prefs and identities, and an xcodebuild
@@ -573,7 +573,7 @@ async function renewRig(t, xcodebuild, opts = {}) {
     now: opts.now || Date.now, waitMs: opts.waitMs ?? 0, pollMs: opts.pollMs ?? 1, retryWaitMs: opts.retryWaitMs ?? 0,
   });
   r.names = async () => (await fs.readdir(f.profileDir)).sort();
-  r.leftovers = async () => (await fs.readdir(f.temp)).filter((n) => n.startsWith('.twindesk-'));
+  r.leftovers = async () => (await fs.readdir(f.temp)).filter((n) => n.startsWith('.twindesk-') && n !== '.twindesk-profile-renew.lock.gate');
   r.original = ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision', ...Object.keys(unrelated)].sort();
   return r;
 }
@@ -1239,9 +1239,11 @@ test('an abandoned lock directory is recovered, and a missing parent fails once'
   const r = await renewRig(t, async () => ({ stdout: 'ok' }), { waitMs: 0 });
   const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
   await fs.mkdir(lock);
+  const abandoned = new Date(Date.now() - 10000);
+  await fs.utimes(lock, abandoned, abandoned);
   await fs.writeFile(`${lock}.hold`, '999999:dead\n');
   await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  assert.equal(r.xcode.length, 1, 'a directory left before its pid was published does not block the next renewal');
+  assert.equal(r.xcode.length, 1, 'a directory left before its pid was published does not block once it is old');
   assert.equal(await fs.stat(lock).then(() => true, () => false), false);
   assert.equal(await fs.stat(`${lock}.hold`).then(() => true, () => false), false);
   assert.deepEqual(await r.names(), r.original);
@@ -1341,6 +1343,7 @@ test('a competing build, a bad process list, and a fresh cache after the wait do
     .install(target, new AbortController().signal, { force: true });
   assert.equal(result.expires, supplied.f.ends + 6 * 86400);
   assert.equal(supplied.xcode.length, 0);
+  assert.equal(await fs.readFile(path.join(supplied.f.profileDir, '0.mobileprovision'), 'utf8'), JSON.stringify(supplied.f.profiles[0]), 'the moved profile is restored beside the supplied set');
 });
 
 test('a Release Candidate xcodebuild is the executable, whether comm= or a command line', async (t) => {
@@ -1394,7 +1397,15 @@ test('identity is checked after each attempt, and a Metal search-path failure wi
     throw Object.assign(new Error('fixture account failure'), { code: 70, stderr: split });
   });
   await beside.renewer.renew(new AbortController().signal, { udid: IPAD });
-  assert.deepEqual({ unable: unable.xcode.length, beside: beside.xcode.length }, { unable: 2, beside: 1 });
+  const joined = [
+    'IDESimulatorFoundation DownloadsError Code=0 "informational simulator download"',
+    'The account could not be used Code=2',
+  ].join(' ');
+  const sameLine = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture account failure'), { code: 70, stderr: joined });
+  });
+  await sameLine.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.deepEqual({ unable: unable.xcode.length, beside: beside.xcode.length, sameLine: sameLine.xcode.length }, { unable: 2, beside: 1, sameLine: 1 });
 
   const blocked = await renewRig(t, async (rig) => {
     rig.f.valid += `\n  2) ${'A'.repeat(40)} "Apple Development: Test fixture (NEWCERT123)"`;
@@ -1597,7 +1608,225 @@ test('a standalone serialized diagnostic is masked, and a harmless one is copied
   const provision = standalone.logs.join('\n');
   assert.deepEqual(seen, [false, true].map((automatic) => ({ automatic, ui: false, log: false, reason: true })));
   assert.equal(renewLog.includes(harmless), true);
+  const exact = `${harmless}\n`;
+  const trailing = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture spawn failed'), { code: 65, stderr: exact });
+  });
+  await trailing.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(trailing.logs.join('\n').includes(exact), true, 'the detailed record keeps the final newline');
   assert.equal(renewLog.includes('9007199254740992'), false);
   assert.equal(provision.includes(marker), false);
   assert.equal(provision.includes('profiles missing'), true);
+});
+
+test('recovery keeps another device and a profile that completes a later set', async (t) => {
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); });
+  const later = r.f.ends + 86400;
+  const stamp = (seconds) => new Date(seconds * 1000).toISOString();
+  await fs.writeFile(path.join(r.f.profileDir, '0.mobileprovision'), JSON.stringify({ ...r.f.profiles[0], ExpirationDate: stamp(later) }));
+  await fs.writeFile(path.join(r.f.profileDir, '1.mobileprovision'), JSON.stringify({ ...r.f.profiles[1], ExpirationDate: stamp(later) }));
+  const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
+  await fs.writeFile(path.join(backup, 'newer-2.mobileprovision'), JSON.stringify({ ...r.f.profiles[2], ExpirationDate: stamp(later) }));
+  for (let i = 0; i < 3; i++) {
+    await fs.writeFile(path.join(backup, `phone-${i}.mobileprovision`), JSON.stringify({
+      ...r.f.profiles[i], ProvisionedDevices: [IPHONE], ExpirationDate: stamp(later),
+    }));
+  }
+  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
+  const developer = create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir] });
+  assert.equal(result.state, 'current');
+  assert.equal(r.xcode.length, 0);
+  assert.equal(await developer.profileExpiry(IPAD), later);
+  assert.equal(await developer.profileExpiry(IPHONE), later);
+});
+
+test('a symlink at the profile name does not delete the regular backup', async (t) => {
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); });
+  const targetFile = path.join(r.f.profileDir, '2.mobileprovision');
+  const bytes = await fs.readFile(targetFile);
+  const outside = path.join(r.f.temp, 'linked-2.mobileprovision');
+  await fs.writeFile(outside, bytes);
+  await fs.rm(targetFile);
+  await fs.symlink(outside, targetFile);
+  const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
+  await fs.writeFile(path.join(backup, '2.mobileprovision'), bytes);
+  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
+  const developer = create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir] });
+  const names = await fs.readdir(r.f.profileDir);
+  let regular = false;
+  for (const name of names) {
+    const full = path.join(r.f.profileDir, name);
+    const st = await fs.lstat(full);
+    if (st.isFile() && name.endsWith('.mobileprovision') && (await fs.readFile(full)).equals(bytes)) regular = true;
+  }
+  assert.equal(result.state, 'current');
+  assert.equal(r.xcode.length, 0);
+  assert.equal(regular, true);
+  assert.equal(await developer.profileExpiry(IPAD), r.f.ends);
+});
+
+test('a legacy directory that has not published its pid is not removed', async (t) => {
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, { waitMs: 0 });
+  const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'failed');
+  assert.equal(r.xcode.length, 0);
+  assert.equal((await fs.lstat(lock)).isDirectory(), true);
+});
+
+test('the gate file keeps its inode and the legacy directory names the holder', async (t) => {
+  let seen;
+  const r = await renewRig(t, async (rig) => {
+    const lock = path.join(rig.f.temp, '.twindesk-profile-renew.lock');
+    const gate = path.join(rig.f.temp, '.twindesk-profile-renew.lock.gate');
+    seen = {
+      pid: (await fs.readFile(path.join(lock, 'pid'), 'utf8')).trim(),
+      owner: (await fs.readFile(path.join(lock, 'owner'), 'utf8')).trim(),
+      ino: (await fs.stat(gate)).ino,
+    };
+    await rig.fresh();
+    return { stdout: 'ok' };
+  });
+  const first = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const gate = path.join(r.f.temp, '.twindesk-profile-renew.lock.gate');
+  const after = await fs.stat(gate);
+  const second = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const again = await fs.stat(gate);
+  assert.equal(first.state, 'current');
+  assert.equal(second.state, 'current');
+  assert.equal(seen.pid, String(process.pid));
+  assert.equal(seen.owner, 'gate');
+  assert.equal(String(after.ino), String(seen.ino));
+  assert.equal(String(again.ino), String(seen.ino));
+  assert.equal(await fs.stat(path.join(r.f.temp, '.twindesk-profile-renew.lock')).then(() => true, () => false), false);
+});
+
+test('a volume without flock renews through the legacy directory', async (t) => {
+  const fsSync = require('node:fs');
+  const realOpen = fsSync.openSync;
+  t.mock.method(fsSync, 'openSync', (file, ...args) => {
+    if (String(file).endsWith('.twindesk-profile-renew.lock.gate')) {
+      throw Object.assign(new Error('fixture volume'), { code: 'ENOTSUP' });
+    }
+    return realOpen.call(fsSync, file, ...args);
+  });
+  const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: 'ok' }; });
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'current');
+  assert.equal(r.xcode.length, 1);
+  assert.equal(await fs.stat(path.join(r.f.temp, '.twindesk-profile-renew.lock')).then(() => true, () => false), false);
+  const blocked = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, { waitMs: 0 });
+  const lock = path.join(blocked.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
+  const denied = await blocked.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(denied.state, 'failed');
+  assert.equal(blocked.xcode.length, 0);
+  assert.equal((await fs.readFile(path.join(lock, 'pid'), 'utf8')).trim(), String(process.pid));
+});
+
+test('xcodebuild.exe does not count as xcodebuild', async (t) => {
+  const rig = await renewRig(t, async (r) => { await r.fresh(); return { stdout: 'ok' }; }, {
+    waitMs: 0,
+    processes: async () => ['/tmp/xcodebuild.exe'],
+  });
+  const outcome = await rig.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'current');
+  assert.equal(rig.xcode.length, 1);
+});
+
+test('a process wait is capped to the budget and does not build after it', async (t) => {
+  let clock = 0;
+  const sleeps = [];
+  const late = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, {
+    waitMs: 10, pollMs: 1000, now: () => clock,
+    sleep: async (ms) => { sleeps.push(ms); clock = 11; },
+    processes: async () => (clock >= 11 ? [] : ['/usr/bin/xcodebuild']),
+  });
+  const outcome = await late.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'failed');
+  assert.equal(late.xcode.length, 0);
+  assert.deepEqual(sleeps, [10]);
+  assert.equal(late.logs.some((line) => /wait ended before a build could start/.test(line)), true);
+});
+
+test('a process list that keeps failing does not wait out the budget', async (t) => {
+  let polls = 0;
+  const sleeps = [];
+  const blind = await renewRig(t, async () => ({ stdout: 'ok' }), {
+    waitMs: 300000, pollMs: 2000,
+    sleep: async (ms) => { sleeps.push(ms); },
+    processes: async () => { polls += 1; throw Object.assign(new Error('fixture ps failure'), { code: 'EIO' }); },
+  });
+  const outcome = await blind.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'failed');
+  assert.equal(blind.xcode.length, 0);
+  assert.equal(polls, 2);
+  assert.deepEqual(sleeps, [2000]);
+  assert.equal(blind.logs.some((line) => /could not list processes before xcodebuild: EIO/.test(line)), true);
+  assert.deepEqual(await blind.names(), blind.original);
+});
+
+test('a cache that is still valid does not wait on the process list', async (t) => {
+  let polls = 0;
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, {
+    waitMs: 300000,
+    processes: async () => { polls += 1; return ['/usr/bin/xcodebuild']; },
+    sleep: async () => { throw new Error('should not wait'); },
+  });
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
+  assert.equal(outcome.state, 'current');
+  assert.equal(polls, 0);
+  assert.equal(r.xcode.length, 0);
+});
+
+test('device inventory and lock-state failures keep the connect hint and the command detail', async (t) => {
+  const f = await fixture(t);
+  const realExec = f.exec;
+  const fail = (action) => create({
+    exec: async (file, args, options) => {
+      const seen = args.slice(1, 4).join(' ');
+      if (file === '/usr/bin/xcrun' && (action === 'list devices' ? seen.startsWith('list devices') : seen === action)) {
+        throw Object.assign(new Error('Command failed'), {
+          code: 1,
+          cmd: [file, ...args.map(String)].join(' '),
+          stderr: 'synthetic device unavailable\n',
+        });
+      }
+      return realExec(file, args, options);
+    },
+    ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
+  });
+  for (const action of ['list devices', 'device info lockState']) {
+    const developer = fail(action);
+    await assert.rejects(developer.install(target, new AbortController().signal), (error) => {
+      assert.equal(error.kind, 'device');
+      assert.equal(error.code, 1);
+      assert.match(String(error.stderr), /synthetic device unavailable/);
+      return true;
+    });
+    const page = refreshPage(t, developer);
+    await page.run();
+    assert.equal(page.sign.view.devices[0].result.error.kind, 'device');
+    const logs = page.lines.join('\n');
+    assert.match(logs, /status: 1/);
+    assert.match(logs, /synthetic device unavailable/);
+  }
+});
+
+test('manual and automatic logs keep the complete sanitized stderr', async (t) => {
+  const stderr = '{\n  "id": 9007199254740993,\n  "note": "ready"\n}\n';
+  for (const automatic of [false, true]) {
+    const page = refreshPage(t, {
+      bundled: () => true,
+      install: async () => {
+        throw Object.assign(new Error('fixture archive failure'), {
+          code: 1, cmd: '/usr/bin/ditto archive out', stderr,
+        });
+      },
+    }, { automatic });
+    await page.run();
+    assert.equal(page.lines.join('\n').includes(stderr), true);
+  }
 });

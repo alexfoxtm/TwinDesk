@@ -68,4 +68,25 @@ const array = JSON.stringify([{ token: marker, id: kept }]);
 const arrayOut = hidden(array);
 assert.equal(arrayOut.includes(kept), true, arrayOut);
 
+const encodedKey = `{"pass\\u0077ord":"${marker}","reason":"a\\/b"}`;
+const encodedOut = hidden(encodedKey);
+assert.equal(encodedOut.includes('a\\/b'), true, encodedOut);
+
+const inner = `{"password":"${marker}","reason":"a\\/b"}`;
+const prefixed = JSON.stringify({ detail: `see ${inner} tail` });
+const prefixedOut = hidden(prefixed);
+assert.equal(prefixedOut.includes(marker), false, prefixedOut);
+assert.equal(prefixedOut.includes('a\\\\/b'), true, prefixedOut);
+assert.equal(prefixedOut.includes('tail'), true, prefixedOut);
+
+const truncated = `-----BEGIN PRIVATE KEY-----\n${marker}\nnot the end`;
+assert.equal(redactDiagnostics(truncated).includes(marker), false);
+assert.equal(redactDiagnostics(`-----BEGIN PRIVATE KEY-----\n${marker}\n-----END PRIVATE KEY-----\nkept`).includes('kept'), true);
+
+const harmlessEscape = '{"note":"caf\\u00e9"}';
+assert.equal(redactDiagnostics(harmlessEscape), harmlessEscape);
+
+const messy = `${'{'.repeat(200000)} password=${marker}`;
+assert.equal(hidden(messy).includes(marker), false);
+
 console.log('redact-diagnostics: ok');

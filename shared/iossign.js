@@ -79,7 +79,7 @@ function publicLine(text) {
 // The page stays a short line. The detailed record keeps the whole sanitized failure, including
 // a diagnostic that is neither at the start nor at the end.
 function logTail(text) {
-  return redactLog(text).replace(/\s+$/g, '');
+  return redactLog(text);
 }
 
 function hasCommandMeta(error) {

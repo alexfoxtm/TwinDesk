@@ -9,6 +9,12 @@
 
 const SENSITIVE_KEY = /password|passwd|token|secret|authorization|credential/i;
 const KEY_PATTERN = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)/gi;
+const UNICODE_ESCAPE = /\\u[0-9a-fA-F]{4}/;
+// A diagnostic at the exec buffer is not walked bracket by bracket. The textual pass still runs.
+const STRUCTURED_LIMIT = 1024 * 1024;
+const SCAN_BUDGET = 1024 * 1024;
+const SCAN_WINDOW = 64 * 1024;
+let scanLeft = SCAN_BUDGET;
 
 function consumeQuoted(text, start, quote) {
   let i = start + 1;
@@ -27,7 +33,10 @@ function consumeJson(text, start) {
   if (open !== '{' && open !== '[') return -1;
   let depth = 0;
   let quote = '';
-  for (let i = start; i < text.length; i++) {
+  const stop = Math.min(text.length, start + SCAN_WINDOW);
+  for (let i = start; i < stop; i++) {
+    if (scanLeft <= 0) return -1;
+    scanLeft -= 1;
     const c = text[i];
     if (quote) {
       if (c === '\\') { i += 1; continue; }
@@ -77,7 +86,6 @@ function redactTextual(text) {
 }
 
 const MAX_DEPTH = 8;
-const SECRET_KEY = /"(?:\\.|[^"\\])*(?:password|passwd|token|secret|authorization|credential)(?:\\.|[^"\\])*"\s*:/i;
 
 function endOfJsonString(text, start) {
   if (text[start] !== '"') return -1;
@@ -104,8 +112,80 @@ function skipValue(text, start) {
   return literal ? { end: literal.end } : null;
 }
 
-function containsSensitive(text) {
-  return SECRET_KEY.test(text);
+// A raw key, or a key whose letters are written with \\u escapes. The value stays out of this test.
+function sensitiveSubtree(slice) {
+  const keyPattern = /"((?:\\.|[^"\\])*)"\s*:/g;
+  for (const match of String(slice).matchAll(keyPattern)) {
+    try {
+      const name = JSON.parse(`"${match[1]}"`);
+      if (typeof name === 'string' && SENSITIVE_KEY.test(name)) return true;
+    } catch { /* a broken key is not classified as a credential */ }
+  }
+  return false;
+}
+
+// Map a decoded string index back into the original JSON string literal, escapes included.
+function rawOffset(raw, decodedIndex) {
+  let i = 1;
+  let d = 0;
+  while (i < raw.length && d < decodedIndex) {
+    if (raw[i] === '\\' && i + 1 < raw.length) {
+      i += raw[i + 1] === 'u' ? 6 : 2;
+      d += 1;
+    } else {
+      i += 1;
+      d += 1;
+    }
+  }
+  return i;
+}
+
+// Replace masked spans inside the original literal so an unrelated \\/ stays \\/.
+function spliceJsonString(raw, decoded, redacted) {
+  if (decoded === redacted) return raw;
+  const tokens = ['[redacted]', '[private key]'];
+  const parts = [];
+  let i = 0;
+  while (i < redacted.length) {
+    let next = -1;
+    let token = '';
+    for (const candidate of tokens) {
+      const at = redacted.indexOf(candidate, i);
+      if (at !== -1 && (next === -1 || at < next)) { next = at; token = candidate; }
+    }
+    if (next === -1) {
+      parts.push(redacted.slice(i));
+      break;
+    }
+    if (next > i) parts.push(redacted.slice(i, next));
+    parts.push({ token });
+    i = next + token.length;
+  }
+  let decodedAt = 0;
+  let out = raw[0] || '"';
+  for (let p = 0; p < parts.length; p++) {
+    const part = parts[p];
+    if (typeof part === 'string') {
+      if (!decoded.startsWith(part, decodedAt)) return JSON.stringify(redacted);
+      out += raw.slice(rawOffset(raw, decodedAt), rawOffset(raw, decodedAt + part.length));
+      decodedAt += part.length;
+      continue;
+    }
+    const next = parts[p + 1];
+    let end = decoded.length;
+    if (typeof next === 'string') {
+      if (next === '') end = decodedAt;
+      else {
+        const at = decoded.indexOf(next, decodedAt);
+        if (at < 0) return JSON.stringify(redacted);
+        end = at;
+      }
+    }
+    out += part.token;
+    decodedAt = end;
+  }
+  if (decodedAt !== decoded.length) return JSON.stringify(redacted);
+  return out + (raw.at(-1) === '"' ? '"' : '');
 }
 
 function whitespace(text, start) {
@@ -113,8 +193,8 @@ function whitespace(text, start) {
   return match ? match[0] : '';
 }
 
-// A JSON string that itself holds a diagnostic. The original bytes stay when the decoded text
-// has nothing to mask; otherwise only the redacted decoding is written back.
+// A JSON string that itself holds a diagnostic, including one that follows other words.
+// Unchanged text keeps the original escapes. A masked span is written into that literal.
 function redactString(text, start, depth) {
   const end = endOfJsonString(text, start);
   if (end < 0) return null;
@@ -122,18 +202,15 @@ function redactString(text, start, depth) {
   let decoded;
   try { decoded = JSON.parse(raw); } catch { return null; }
   if (typeof decoded !== 'string') return null;
-  const trimmed = decoded.trim();
-  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[' && trimmed[0] !== '"')) {
-    return { end, out: raw, changed: false };
-  }
   if (depth >= MAX_DEPTH) {
-    return containsSensitive(decoded) || containsSensitive(raw)
+    return sensitiveSubtree(decoded) || sensitiveSubtree(raw)
       ? { end, out: '[redacted]', changed: true }
       : { end, out: raw, changed: false };
   }
   const inner = redactDocument(decoded, depth + 1);
   if (inner === decoded) return { end, out: raw, changed: false };
-  return { end, out: JSON.stringify(inner), changed: true };
+  const next = spliceJsonString(raw, decoded, inner);
+  return { end, out: next, changed: next !== raw };
 }
 
 function redactContainer(text, start, depth, open, close) {
@@ -141,7 +218,7 @@ function redactContainer(text, start, depth, open, close) {
   if (end < 0) return null;
   const slice = text.slice(start, end);
   if (depth >= MAX_DEPTH) {
-    return containsSensitive(slice)
+    return sensitiveSubtree(slice)
       ? { end, out: '[redacted]', changed: true }
       : { end, out: slice, changed: false };
   }
@@ -214,6 +291,7 @@ function redactJsonValue(text, start, depth) {
 function redactEmbedded(text, depth) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
+    if (scanLeft <= 0) return out + text.slice(i);
     const c = text[i];
     if (c !== '{' && c !== '[' && c !== '"') { out += c; continue; }
     const parsed = c === '"' ? redactString(text, i, depth) : redactJsonValue(text, i, depth);
@@ -224,9 +302,13 @@ function redactEmbedded(text, depth) {
   return out;
 }
 
+function mustInspect(text) {
+  return mentionsSecret(text) || UNICODE_ESCAPE.test(text);
+}
+
 function redactDocument(text, depth) {
-  if (!mentionsSecret(text)) return text;
-  return redactTextual(redactEmbedded(text, depth));
+  if (!mustInspect(text)) return text;
+  return redactTextual(scanLeft > 0 ? redactEmbedded(text, depth) : text);
 }
 
 // A standalone JSON string is a record, not a sentence. Decode it before a page line or a log
@@ -247,14 +329,20 @@ function standaloneString(text) {
 
 function redactDiagnostics(text) {
   const stripped = String(text ?? '')
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]');
-  const decoded = standaloneString(stripped);
-  if (decoded !== null) {
-    const redacted = redactDocument(decoded, 0);
-    if (redacted !== decoded) return redacted;
-    return stripped;
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, '[private key]');
+  const previous = scanLeft;
+  scanLeft = stripped.length > STRUCTURED_LIMIT ? 0 : SCAN_BUDGET;
+  try {
+    const decoded = standaloneString(stripped);
+    if (decoded !== null) {
+      const redacted = redactDocument(decoded, 0);
+      if (redacted !== decoded) return redacted;
+      return stripped;
+    }
+    return redactDocument(stripped, 0);
+  } finally {
+    scanLeft = previous;
   }
-  return redactDocument(stripped, 0);
 }
 
 module.exports = { redactDiagnostics };

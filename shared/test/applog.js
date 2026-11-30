@@ -82,6 +82,29 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     assert.ok(!read('TwinDesk.log').includes('[link] rtt'), 'TwinDesk.log keeps to events');
     assert.ok(/\[link\] rtt p50 \d+ ms \/ p95 (9|10) ms \/ p99 (9|10) ms \/ max 10 ms, lane p50 1\.5 ms \/ max 1\.5 ms, kvm moves (4\d\d|5\d\d)\/s, queued max (900|1000) bytes, loop p99 [\d.]+ ms \/ max [\d.]+ ms/.test(lines[0]), lines[0]);
 
+    // The log cannot be created. A looping line is still one terminal write.
+    const origOpen = fs.openSync;
+    fs.openSync = () => {
+      const error = new Error('fixture log unavailable');
+      error.code = 'EACCES';
+      throw error;
+    };
+    try { fs.unlinkSync(path.join(dir, 'TwinDesk.log')); } catch (_) { /* already gone */ }
+    let shown = 0;
+    const countWrite = process.stdout.write;
+    process.stdout.write = (chunk, ...args) => {
+      if (String(chunk).includes('looping without a log')) shown += 1;
+      return countWrite.call(process.stdout, chunk, ...args);
+    };
+    try {
+      console.log('looping without a log');
+      for (let i = 0; i < 20; i++) console.log('looping without a log');
+    } finally {
+      process.stdout.write = countWrite;
+      fs.openSync = origOpen;
+    }
+    assert.strictEqual(shown, 1, `a missing log still suppresses the terminal (${shown})`);
+
     // Launched from the desktop menu on Linux there is no terminal: the pipe behind stdout is gone.
     // Node reports that EPIPE as an 'error' event on the stream, later, not as a throw — and every
     // console line used to come back through crash(), which wrote to the same dead pipe again.
@@ -196,6 +219,7 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
       process.emit('uncaughtException', new Error('after the folder went'));
       assert.ok(/after the folder went/.test(read('crash.log')), 'crash.log is created in the new folder');
     }
+
   } finally {
     process.stdout.write = realOut;
     process.stderr.write = realErr;

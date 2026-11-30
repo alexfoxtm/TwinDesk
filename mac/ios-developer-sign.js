@@ -116,7 +116,10 @@ function create({
     let devices;
     try { devices = await list(signal); } catch (error) {
       signal.throwIfAborted();
-      if (commandFailure(error)) throw error;
+      if (commandFailure(error)) {
+        error.kind = 'device';
+        throw error;
+      }
       throw connectError(selected.klass);
     }
     const exact = devices.filter((d) => d.udid === selected.udid);
@@ -129,7 +132,10 @@ function create({
     } catch (error) {
       signal.throwIfAborted();
       if (error?.kind === 'device') throw error;
-      if (commandFailure(error)) throw error;
+      if (commandFailure(error)) {
+        error.kind = 'device';
+        throw error;
+      }
       throw connectError(target.klass);
     }
     return target;
