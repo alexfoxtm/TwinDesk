@@ -236,35 +236,58 @@ function create({
     return found;
   }
 
-  // Moves each backed-up profile back unless a file of that name is there now; a backup that
-  // can't be fully restored stays where it is.
+  async function sameContent(left, right) {
+    try {
+      const [a, b] = await Promise.all([fs.readFile(left), fs.readFile(right)]);
+      return a.equals(b);
+    } catch {
+      return false;
+    }
+  }
+
+  // The occupant is kept outside the backup. A later recover must not treat it as another copy
+  // of the profile, and deleting a finished backup must not delete it.
+  async function parkConflict(target, name) {
+    const dir = path.join(path.dirname(profileDir), '.twindesk-profile-conflict');
+    await fs.mkdir(dir, { recursive: true });
+    const parked = path.join(dir, `${name}.${crypto.randomBytes(4).toString('hex')}`);
+    await fs.rename(target, parked);
+    return parked;
+  }
+
+  // Moves each backed-up profile back. A same-name file that is already the backup is left in
+  // place. A different file is parked aside and the backup is linked back. That success is
+  // repeatable: the backup copy is removed, so the next recover does not hit the same collision.
+  // A backup that still cannot be restored stays where it is.
   async function restore(backup) {
     let names = [];
     try { names = await fs.readdir(backup); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
     let ok = true;
     for (const name of names.filter((n) => n.endsWith('.mobileprovision'))) {
+      const source = path.join(backup, name);
       const target = path.join(profileDir, name);
       try {
-        await fs.link(path.join(backup, name), target); // never replaces an existing file
-        await fs.rm(path.join(backup, name));
+        await fs.link(source, target); // never replaces an existing file
+        await fs.rm(source);
       } catch (error) {
-        if (error.code === 'EEXIST') {
-          // A same-name file is not a complete replacement. Put the validated backup back and keep
-          // the occupant, instead of deleting the only good copy.
-          const parked = path.join(backup, `${name}.conflict`);
-          try {
-            await fs.rename(target, parked);
-            await fs.link(path.join(backup, name), target);
-            ok = false;
-            continue;
-          } catch (swapError) {
-            ok = false;
-            log(`could not restore ${name} over the existing file: ${redact(swapError.code || swapError.message)}; kept in ${backup}`);
-            continue;
-          }
+        if (error.code !== 'EEXIST') {
+          ok = false;
+          log(`could not restore ${name}: ${redact(error.code || error.message)}; kept in ${backup}`);
+          continue;
         }
-        ok = false;
-        log(`could not restore ${name}: ${redact(error.code || error.message)}; kept in ${backup}`);
+        if (await sameContent(source, target)) {
+          await fs.rm(source).catch(() => {});
+          continue;
+        }
+        try {
+          const parked = await parkConflict(target, name);
+          await fs.link(source, target);
+          await fs.rm(source);
+          log(`kept the existing ${name} separately at ${parked}`);
+        } catch (swapError) {
+          ok = false;
+          log(`could not restore ${name} over the existing file: ${redact(swapError.code || swapError.message)}; kept in ${backup}`);
+        }
       }
     }
     if (ok) await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
@@ -442,7 +465,7 @@ function create({
     }
   }
 
-  async function renew(signal = new AbortController().signal, { udid, renewWithin } = {}) {
+  async function renew(signal = new AbortController().signal, { udid, renewWithin, baselineExpiry, minExpiry } = {}) {
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
     udid = udid.toUpperCase();
@@ -572,10 +595,16 @@ function create({
       if (outcome.state !== 'current') return outcome;
       // Keep the previous set unless the replacement is complete: device, pinned certificate,
       // iOS, entitlements, unexpired, and not earlier than the set that was moved aside.
+      // The installer also passes the complete set across both profile directories and the
+      // receipt floor. A shorter replacement must not dispose of the backup.
       const fresh = await scan(udid, work, signal);
       const replacement = earliestUsable(fresh, udid, now());
       const previous = earliestUsable(current, udid, now());
-      const good = replacement > 0 && (previous === 0 || replacement >= previous);
+      const askedBaseline = Number(baselineExpiry);
+      const askedFloor = Number(minExpiry);
+      const baseline = Math.max(previous, Number.isFinite(askedBaseline) && askedBaseline > 0 ? askedBaseline : 0);
+      const floor = Number.isFinite(askedFloor) && askedFloor > 0 ? askedFloor : 0;
+      const good = replacement > 0 && replacement >= baseline && (floor === 0 || replacement >= floor);
       if (!good) {
         log('the new profiles don’t meet the device, identity, platform, or expiry checks');
         return { state: 'failed', message: FAILED };

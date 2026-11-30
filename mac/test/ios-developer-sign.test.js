@@ -356,7 +356,7 @@ test('profile-only renewal runs inside cfg.days and never blocks valid cached pr
   let { renewer, developer } = make({ state: 'managed', message: 'renew in Xcode' });
   const heard = [];
   let receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, onRenewal: (r) => heard.push(r) });
-  assert.deepEqual(renewer.calls, [{ udid: IPAD, renewWithin: 3 * 86400 }], 'exactly the selected paired device');
+  assert.deepEqual(renewer.calls, [{ udid: IPAD, renewWithin: 3 * 86400, baselineExpiry: f.ends }], 'exactly the selected paired device');
   assert.equal(receipt.expires, f.ends, 'blocked renewal keeps the valid cached profiles');
   assert.deepEqual(receipt.renewal, { state: 'managed', before: f.ends, after: f.ends });
   assert.equal(heard[0].message, 'renew in Xcode');
@@ -701,7 +701,7 @@ test('Refresh now re-signs a cache valid beyond cfg.days and renews only a short
   const soon = Math.floor(clock / 1000) + 2 * 86400;
   await write(soon);
   receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, force: true });
-  assert.deepEqual(calls, [{ udid: IPAD, renewWithin: 3 * 86400 }], 'two days is inside the default three');
+  assert.deepEqual(calls, [{ udid: IPAD, renewWithin: 3 * 86400, baselineExpiry: soon }], 'two days is inside the default three');
   assert.equal(receipt.expires, soon, 'the blocked renewal still installs the valid cache');
   assert.equal(receipt.renewal.state, 'managed');
 

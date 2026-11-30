@@ -325,7 +325,12 @@ function create({
       const needsRenew = !selectedProfiles || before * 1000 - Date.now() <= windowMs;
       if (renewer && needsRenew) {
         let outcome;
-        try { outcome = await renewer.renew(signal, { udid: target.udid, renewWithin: windowSec }); } catch {
+        try {
+          const renewOpts = { udid: target.udid, renewWithin: windowSec };
+          if (before > 0) renewOpts.baselineExpiry = before;
+          if (Number(minExpiry) > 0) renewOpts.minExpiry = Number(minExpiry);
+          outcome = await renewer.renew(signal, renewOpts);
+        } catch {
           signal.throwIfAborted();
           outcome = { state: 'failed', message: RENEW_FAILED };
         }
@@ -340,10 +345,15 @@ function create({
         const scannedMin = scanned ? minimum(scanned) : 0;
         const noDowngrade = !cachedProfiles || scannedMin >= before;
         const meetsReceipt = !(minExpiry > 0 && scannedMin < minExpiry && cachedProfiles && before >= minExpiry);
-        // Only a renewal that itself succeeded may replace the validated set. A guard failure
-        // stays failed even when newer files were left on disk.
-        const adopt = !!scanned && scannedMin * 1000 > Date.now() && noDowngrade && meetsReceipt && renewal.state === 'current';
-        if (adopt) {
+        const scannedUsable = !!scanned && scannedMin * 1000 > Date.now();
+        const aboveFloor = !(minExpiry > 0) || scannedMin >= minExpiry;
+        const identityGuard = Array.isArray(renewal.identities) && renewal.identities.length > 0;
+        // A successful renewal may replace the validated set. An ordinary failure may use a
+        // complete set that was restored while this install waited, when there was no snapshot
+        // to keep and that set meets the receipt floor. A new identity is not an ordinary failure.
+        const adopt = scannedUsable && noDowngrade && meetsReceipt && renewal.state === 'current';
+        const adoptRestored = !cachedProfiles && scannedUsable && aboveFloor && !identityGuard && renewal.state === 'failed';
+        if (adopt || adoptRestored) {
           selectedProfiles = scanned;
           missing = null;
         } else if (cachedProfiles) {
