@@ -79,32 +79,90 @@ test('a stream per device, choices of their own, the single-stream API follows t
   }
 });
 
-function receiveFixture(A) {
+function receiveFixture(A, { realDisplays = false } = {}) {
+  const screen = new EventEmitter();
+  const nativeDisplays = new Map();
+  const slotIds = new Map();
+  const injected = [];
+  const displayCommands = [];
+  const makeDisplay = (id, width, height, x, y, scaleFactor = 1) => ({
+    id, label: `Display ${id}`, size: { width, height }, bounds: { x, y, width, height }, scaleFactor,
+  });
+  const primary = makeDisplay(1, 1512, 982, 0, 0, 2);
+  screen.getAllDisplays = () => [primary, ...nativeDisplays.values()];
+  screen.getPrimaryDisplay = () => primary;
+  const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
+  let displayRequest;
+  let nextContents = 0;
+  let oldHelper = false;
+  class CaptureWindow extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = Object.assign(new EventEmitter(), { id: ++nextContents });
+    }
+    isDestroyed() { return false; }
+    async loadFile() {}
+  }
+  const electron = {
+    screen, ipcMain, BrowserWindow: CaptureWindow, webContents: { fromFrame: (frame) => frame },
+    session: { defaultSession: { setDisplayMediaRequestHandler(fn) { displayRequest = fn; } } },
+    desktopCapturer: { getSources: async () => screen.getAllDisplays().map(({ id }) => ({
+      display_id: String(id), id: `screen:${id}:0`,
+    })) },
+    systemPreferences: { getMediaAccessStatus: () => 'granted' },
+  };
   const load = Module._load;
-  Module._load = function (request, parent, isMain) {
-    if (request === 'electron') return {
-      ipcMain: Object.assign(new EventEmitter(), { handle() {} }),
-      session: { defaultSession: { setDisplayMediaRequestHandler() {} } },
-    };
+  const ipcPath = require.resolve('../ipc.js');  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return electron;
     if (request === '../audiohub.js') return {};
+    if (request === './store' && parent.filename === ipcPath) return { saveSettings() {} };
     return load.call(this, request, parent, isMain);
   };
-  let Stream;
-  try { ({ Stream } = require('../stream.js')); }
-  finally { Module._load = load; }
-  const settings = { sharing: { on: false, remote: true } };
+  let Stream, MeshDisplays, setupIpc;
+  try {
+    delete require.cache[require.resolve('../stream.js')];
+    ({ Stream } = require('../stream.js'));
+    if (realDisplays) {
+      delete require.cache[require.resolve('../displays.js')];
+      delete require.cache[require.resolve('../../displays.js')];
+      ({ Displays: MeshDisplays } = require('../displays.js'));
+      delete require.cache[ipcPath];
+      ({ setupIpc } = require(ipcPath));
+    }
+  } finally { Module._load = load; }
+  const settings = { sharing: { on: false, remote: true }, virtual: { enabled: false } };
   const target = { id: 1, label: 'Built-in', primary: true, pixelWidth: 3024, pixelHeight: 1964,
     bounds: { x: 0, y: 0, width: 1512, height: 982 } };
   const left = { id: 2, label: 'Left', pixelWidth: 1920, pixelHeight: 1080,
     bounds: { x: -1920, y: 0, width: 1920, height: 1080 } };
   const extended = { id: 9, label: 'TwinDesk', virtual: true, pixelWidth: 1920, pixelHeight: 1080,
     bounds: { x: 1512, y: 0, width: 1920, height: 1080 } };
-  const displays = Object.assign(new EventEmitter(), {
+  const removeDisplay = (slot) => {
+    const d = nativeDisplays.get(slot);
+    nativeDisplays.delete(slot);
+    if (d) screen.emit('display-removed', {}, d);
+  };
+  const helper = Object.assign(new EventEmitter(), {
+    send: (op, data) => injected.push({ op, ...data }),
+    async request(command, args = {}) {
+      displayCommands.push([command, args.slot]);
+      if (command === 'virtualDisplaySlots') {
+        if (oldHelper) throw new Error('unknown cmd virtualDisplaySlots');
+        return { maxSlot: 4 };
+      }
+      const { slot = 0, instance, width, height, hiDPI } = args;
+      if (command === 'destroyDisplay') return removeDisplay(slot);
+      const id = slotIds.get(slot) ?? 100 + slot;
+      const d = makeDisplay(id, width, height, slot * -2600, slot * 650, hiDPI ? 2 : 1);
+      nativeDisplays.set(slot, d);
+      screen.emit('display-added', {}, d);
+      return { displayId: id, instance };
+    },
+  });
+  const displays = realDisplays ? new MeshDisplays(helper, () => settings) : Object.assign(new EventEmitter(), {
     model: () => MODEL, target: () => target, list: () => [target, left, extended], setOverride() {},
   });
   const started = [];
-  const injected = [];
-  const helper = Object.assign(new EventEmitter(), { send: (op, data) => injected.push({ op, ...data }) });
   const input = new Input(new EventEmitter(), helper, displays, {
     listen: false, enabled: () => settings.streamInput !== false, swapKeys: () => false,
   });
@@ -112,17 +170,23 @@ function receiveFixture(A) {
     hub: A.hub, server: A.server, displays, input,
     make: (peer) => {
       const stream = new Stream(peer, displays, () => settings, { release() {}, loopback() {} });
-      stream._ensureWindow = async () => {};
-      stream._source = async () => ({ id: 'screen:1:0' });
+      if (!realDisplays) {
+        stream._ensureWindow = async () => {};
+        stream._source = async () => ({ id: 'screen:1:0' });
+      }
       stream._toWindow = (ch, m) => {
         if (ch !== 'start') return;
-        started.push([peer.id, m.session]);
-        stream._setStatus('live');
+        started.push([peer.id, m.session, m.sourceId]);
+        if (realDisplays) ipcMain.emit('capture:state', { sender: stream.win.webContents }, { session: m.session, status: 'live' });
+        else stream._setStatus('live');
       };
       return stream;
     },
   });
-  return { set, settings, started, injected, target, left, extended, helper };
+  setupIpc?.({ settings, displays, stream: set, pushState() {}, state: { connect: {}, permissions: {} } });
+  return { set, settings, started, injected, target, left, extended, helper, displays, ipcMain,
+    slotIds, removeDisplay, displayCommands, setOldHelper: (on) => { oldHelper = on; },
+    sourceFor: (frame) => new Promise((resolve) => displayRequest({ frame }, resolve)) };
 }
 
 async function ipadFixture(A) {
@@ -445,6 +509,168 @@ test('iPad stream input retires on policy, Stop, remap and socket replacement', 
     await fallback;
     assert.strictEqual(injected.length, countBeforeFallback, 'a fallback socket cannot use the new grant');
     await press();
+  } finally {
+    close(A);
+  }
+});
+
+async function attachIpad(A, slot) {
+  const name = `iPad ${slot}`;
+  const paired = await pairPhone(A, { name, os: P.OS.IOS });
+  paired.client.close();
+  const { client, reply } = await hello(A.port, { ...paired, name, os: P.OS.IOS });
+  assert.strictEqual(reply.t, T.WELCOME);
+  return { id: paired.id, client };
+}
+
+const extraChoice = (d) => ({ mode: 'mirror', displayId: d.id, displaySlot: d.extra, displayInstance: d.extraInstance });
+const grantFor = (client, st) => client.until((m) => m.t === T.STREAM_INPUT && m.on && m.inputEpoch === st.inputGrant?.inputEpoch);
+const sendInput = (client, grant, t) => client.send({ t, x: 0.25, y: 0.75, session: grant.session, inputEpoch: grant.inputEpoch });
+
+test('four authenticated iPads receive and control the four added virtual displays independently', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, started, injected, sourceFor, ipcMain } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    for (let slot = 1; slot <= 5; slot++) {
+      ipcMain.emit('addVirtual', {}, { width: 640 + slot * 160, height: 480 + slot * 90 });
+    }
+    assert.deepStrictEqual(settings.virtuals.map(({ slot }) => slot), [1, 2, 3, 4], 'the renderer can configure exactly four slots');
+    settings.virtuals[1].hiDPI = true;
+    await displays.applying;
+
+    const viewers = [];
+    for (const { slot } of settings.virtuals) {
+      const { id, client } = await attachIpad(A, slot);
+      const st = set.byId.get(id);
+      const display = displays.extraDisplay(slot);
+      ipcMain.emit('setStreamTarget', {}, { id, choice: extraChoice(display) });
+      assert.deepStrictEqual(st.choice, { mode: 'mirror', extra: slot });
+      accept(client);
+      const grant = await grantFor(client, st);
+      viewers.push({ id, client, st, display, grant });
+      assert.ok(started.some(([peer, session, src]) => peer === id && grant.session === session && src === `screen:${display.id}:0`));
+      assert.strictEqual(st.viewedDisplay().id, display.id, 'Spaces uses the display being captured for this iPad');
+      assert.strictEqual((await sourceFor(st.win.webContents)).video.display_id, String(display.id));
+    }
+    assert.deepStrictEqual(await sourceFor({ id: -1 }), {}, 'an unregistered window cannot receive another stream');
+    assert.strictEqual(new Set(viewers.map(({ grant }) => grant.inputEpoch)).size, 4);
+    assert.strictEqual(A.hub.select(viewers.at(-1).id), true);
+    for (const { client, st, display, grant } of viewers) {
+      const count = injected.length;
+      sendInput(client, grant, T.IN_DOWN);
+      await waitFor(() => injected.length > count && injected.at(-1).ev?.t === T.IN_DOWN, 'exact-slot click');
+      assert.deepStrictEqual(injected.at(-1).bounds, display.bounds, 'point-space bounds, including the display origin');
+      assert.deepStrictEqual(injected.at(-1).ev, { t: T.IN_DOWN, x: 0.25, y: 0.75, b: 0 });
+      assert.deepStrictEqual(injected.at(-1).virtualDisplay, { slot: display.extra, id: display.id, instance: display.extraInstance });
+      assert.strictEqual(injected.at(-1).meshScreen, grant.inputEpoch);
+      sendInput(client, grant, T.IN_UP);
+      await waitFor(() => injected.at(-1).ev?.t === T.IN_UP, 'pointer release');
+      assert.strictEqual(st.session, grant.session);
+    }
+
+    const [first, ...otherViewers] = viewers;
+    await first.st.restart('restart only slot 1');
+    assert.ok((await grantFor(first.client, first.st)).session > first.grant.session);
+    first.client.send({ t: T.SCREEN_CTL, share: false, close: true });
+    await waitFor(() => first.st.active === null && first.st.inputGrant === null, 'the first iPad closes only its own stream');
+    for (const { st, grant } of otherViewers) {
+      assert.strictEqual(st.session, grant.session);
+      assert.strictEqual(st.inputGrant.inputEpoch, grant.inputEpoch);
+    }
+  } finally {
+    close(A);
+  }
+});
+
+test('slot retirement rejects stale grants and keeps a removed assignment off when an ID is reused', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper, injected, displayCommands, slotIds, removeDisplay, setOldHelper, ipcMain } =
+      receiveFixture(A, { realDisplays: true });
+    settings.virtuals = [1, 2].map((slot) => ({ slot, width: 1280, height: 720 }));
+    settings.sharing.on = true;
+    setOldHelper(true);
+    await displays.applyVirtual();
+    assert.deepStrictEqual(displayCommands, [['virtualDisplaySlots', undefined]]);
+    assert.strictEqual(displays.extraDisplay(1), null);
+    helper.emit('exit');
+
+    setOldHelper(false);
+    await displays.applyVirtual();
+    const { id, client } = await attachIpad(A, 1);
+    const st = set.byId.get(id);
+    const oldDisplay = displays.extraDisplay(1);
+    set.setTarget(id, extraChoice(oldDisplay));
+    accept(client);
+    const oldGrant = await grantFor(client, st);
+    const expectNoClick = async (grant) => {
+      const count = injected.length;
+      const delivered = new Promise((resolve) => st.peer.once(`t:${T.IN_DOWN}`, resolve));
+      sendInput(client, grant, T.IN_DOWN);
+      await delivered;
+      assert.strictEqual(injected.length, count);
+    };
+
+    sendInput(client, oldGrant, T.IN_DOWN);
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_DOWN, 'held input before native display disappears');
+    removeDisplay(1);
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    assert.strictEqual(st.viewedDisplay(), null);
+    await displays.applying;
+    const replacement = displays.extraDisplay(1);
+    assert.strictEqual(replacement.id, oldDisplay.id, 'the fixture reuses the native display ID');
+    assert.notStrictEqual(replacement.extraInstance, oldDisplay.extraInstance);
+    const newGrant = await grantFor(client, st);
+    assert.notStrictEqual(newGrant.inputEpoch, oldGrant.inputEpoch);
+    assert.notStrictEqual(newGrant.session, oldGrant.session);
+    assert.strictEqual(set.setTarget(id, extraChoice(oldDisplay)).ok, false, 'stale renderer choice');
+    assert.strictEqual(set.setTarget(id, { mode: 'mirror', displayId: replacement.id }).ok, false, 'an extra choice needs its instance');
+    helper.emit('event', 'displayTerminated', { slot: 1, instance: oldDisplay.extraInstance });
+    assert.strictEqual(displays.extraDisplay(1).extraInstance, replacement.extraInstance);
+    await expectNoClick(oldGrant);
+
+    settings.sharing.on = false;
+    set.stop('off');
+    await displays.applyVirtual();
+    assert.strictEqual(displays.extraDisplay(1), null);
+    assert.deepStrictEqual(st.choice, { mode: 'mirror', extra: 1 }, 'Share off preserves the configured slot');
+    await expectNoClick(newGrant);
+
+    slotIds.set(1, 119);
+    settings.sharing.on = true;
+    await displays.applyVirtual();
+    await set.restart('sharing on');
+    const restarted = await grantFor(client, st);
+    assert.strictEqual(st.active.displayId, 119, 'Share on follows the slot to its new native ID');
+    await expectNoClick(newGrant);
+
+    helper.emit('exit');
+    assert.strictEqual(st.inputGrant, null);
+    assert.strictEqual(st.viewedDisplay(), null);
+    await expectNoClick(restarted);
+    removeDisplay(1);
+    removeDisplay(2);
+    await displays.applyVirtual();
+    const recovered = await grantFor(client, st);
+    assert.notStrictEqual(recovered.inputEpoch, restarted.inputEpoch);
+    assert.strictEqual(st.active.displayId, 119);
+
+    settings.sharing.on = false;
+    set.stop('off');
+    await displays.applyVirtual();
+    ipcMain.emit('removeVirtual', {}, 1);
+    settings.virtuals.push({ slot: 1, width: 1920, height: 1080 });
+    slotIds.set(2, oldDisplay.id);
+    slotIds.set(1, 120);
+    settings.sharing.on = true;
+    await displays.applyVirtual();
+    await set.restart('sharing on');
+    assert.strictEqual(displays.extraDisplay(2).id, oldDisplay.id);
+    assert.strictEqual(st.choice.mode, 'none', 'reusing the slot number does not restore its deleted assignment');
+    assert.strictEqual(st.active, null);
+    assert.strictEqual(st.inputGrant, null);
+    await expectNoClick(recovered);
   } finally {
     close(A);
   }

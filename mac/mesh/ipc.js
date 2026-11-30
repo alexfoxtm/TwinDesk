@@ -15,6 +15,7 @@ const LINKS = {
   upstream: 'https://github.com/InukaAsith/TwinDesk/releases',
 };
 const store = require('./store');
+const { MAX_EXTRA } = require('../displays.js');
 const { createLocationRequest } = require('../location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('../connect-plan');
 
@@ -389,10 +390,12 @@ function setupIpc(ctx) {
     setStreamTarget(o, more) {
       const { id, choice } = o && typeof o === 'object' ? o : { id: o, choice: more };
       if (typeof id !== 'string' || !choice || typeof choice !== 'object') return undefined;
-      return ctx.stream.setTarget(id, { mode: String(choice.mode), displayId: choice.displayId });
+      return ctx.stream.setTarget(id, { mode: String(choice.mode), displayId: choice.displayId,
+        displaySlot: choice.displaySlot, displayInstance: choice.displayInstance });
     },
     // null = the TwinDesk virtual display
     selectDisplay(displayId) {
+      if (ctx.displays.list().some((d) => d.extra && d.id === Number(displayId))) return;
       settings.sharing.displayId = displayId == null ? null : Number(displayId);
       save();
       if (typeof ctx.stream.noteViewIdentity === 'function') ctx.stream.noteViewIdentity();
@@ -401,7 +404,7 @@ function setupIpc(ctx) {
     // Extend: Monitor 2 is the TwinDesk virtual display. Mirror: it shows this Mac's main screen.
     setDisplayMode(mode) {
       if (mode === 'mirror') {
-        const primary = ctx.displays.list().find((d) => d.primary && !d.virtual);
+        const primary = ctx.displays.list().find((d) => d.primary && !d.virtual && !d.extra);
         if (primary) settings.sharing.displayId = primary.id;
         settings.virtual.enabled = false;
       } else {
@@ -414,6 +417,28 @@ function setupIpc(ctx) {
     },
     setVirtual(partial) {
       setGroup('virtual', partial);
+      ctx.displays.applyVirtual();
+    },
+    // Share screen › Add virtual display ({width, height}): one more screen to share to a device, there
+    // while this Mac's screen is shared (displays.js). Slots 1…MAX_EXTRA; the name follows the slot.
+    addVirtual(o) {
+      const list = ctx.displays.wantedExtras();
+      let slot = 1;
+      while (list.some((v) => v.slot === slot)) slot++;
+      if (slot > MAX_EXTRA) return;
+      const width = Math.round(clamp(640, 3840, 1920)(o && o.width));
+      const height = Math.round(clamp(480, 2160, 1080)(o && o.height));
+      settings.virtuals = [...list, { slot, name: `TwinDesk ${slot + 1}`, width, height, hiDPI: false }];
+      save();
+      ctx.displays.applyVirtual();
+    },
+    // Remove an added virtual display: the devices it was shared to get nothing (not another screen).
+    removeVirtual(slot) {
+      const list = ctx.displays.wantedExtras();
+      if (!list.some((v) => v.slot === slot)) return;
+      settings.virtuals = list.filter((v) => v.slot !== slot);
+      ctx.stream.removeExtra(slot);
+      save();
       ctx.displays.applyVirtual();
     },
     setStreamMaxHeight(h) {

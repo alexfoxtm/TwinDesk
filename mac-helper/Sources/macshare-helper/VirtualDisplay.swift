@@ -1,6 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// One CGVirtualDisplay at a time (private API, header from DeskPad), plus explicit mode selection.
+// A CGVirtualDisplay (private API, header from DeskPad), plus explicit mode selection. One object per
+// slot (VirtualDisplays below): slot 0 is the TwinDesk virtual display (Extend), slots 1… the ones
+// added in Multi-device's Share screen. Each slot has its own serial, so macOS remembers where it sits.
 import Cocoa
+import CoreFoundation
 import VirtualDisplayBridge
 
 struct HelperError: Error { let message: String }
@@ -8,10 +11,14 @@ struct HelperError: Error { let message: String }
 final class VirtualDisplay {
   private var display: CGVirtualDisplay?
   private var generation = 0
+  private(set) var instance: Int?
+  let slot: Int
+
+  init(slot: Int = 0) { self.slot = slot }
 
   var displayID: CGDirectDisplayID? { display?.displayID }
 
-  func create(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String,
+  func create(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String, instance: Int? = nil,
               done: @escaping (Result<[String: Any], HelperError>) -> Void) {
     destroy()
     generation += 1
@@ -33,13 +40,19 @@ final class VirtualDisplay {
     d.sizeInMillimeters = CGSize(width: 600, height: 600.0 * Double(height) / Double(width))
     d.productID = 0x4d53
     d.vendorID = 0x4d53
-    d.serialNum = 1 // stable: macOS remembers the arrangement
+    d.serialNum = UInt32(slot + 1) // stable per slot: macOS remembers the arrangement (slot 0: 1, as always)
     d.terminationHandler = { [weak self] _, _ in
       DispatchQueue.main.async {
         guard let self = self, gen == self.generation, self.display != nil else { return }
         self.display = nil
-        log("virtual display terminated")
-        emit(["event": "displayTerminated"])
+        log("virtual display \(self.slot) terminated")
+        if self.slot == 0 {
+          emit(["event": "displayTerminated"])
+        } else {
+          var event: [String: Any] = ["event": "displayTerminated", "slot": self.slot]
+          event["instance"] = instance
+          emit(event)
+        }
       }
     }
 
@@ -63,21 +76,24 @@ final class VirtualDisplay {
       return
     }
     display = vd
+    self.instance = instance
     let id = vd.displayID
     log("created display \(id) \(width)x\(height) pt, \(pw)x\(ph) px")
     selectMode(id: id, width: width, pixels: pw, attempt: 0, gen: gen) { [weak self] in
-      guard let self = self, gen == self.generation else {
+      guard let self = self, gen == self.generation, self.displayID == id else {
         done(.failure(HelperError(message: "replaced")))
         return
       }
       let b = CGDisplayBounds(id)
       let mode = CGDisplayCopyDisplayMode(id)
-      done(.success([
+      var info: [String: Any] = [
         "displayId": Int(id),
         "bounds": ["x": b.origin.x, "y": b.origin.y, "width": b.size.width, "height": b.size.height],
         "pixelWidth": mode?.pixelWidth ?? pw,
         "pixelHeight": mode?.pixelHeight ?? ph,
-      ]))
+      ]
+      info["instance"] = instance
+      done(.success(info))
     }
   }
 
@@ -112,4 +128,34 @@ final class VirtualDisplay {
       display = nil // releasing the object removes the display
     }
   }
+}
+
+// Every slot's display. Slot 0 is what a request without "slot" means (older callers).
+final class VirtualDisplays {
+  static let maxSlot = 4
+
+  // An absent slot is the original one-display protocol. An explicit invalid slot has no side effects.
+  static func slot(_ value: Any?) -> Int? {
+    guard let value else { return 0 }
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+          let slot = Int(exactly: number.doubleValue), (0...maxSlot).contains(slot) else { return nil }
+    return slot
+  }
+  private var bySlot: [Int: VirtualDisplay] = [:]
+
+  func at(_ slot: Int) -> VirtualDisplay {
+    if let v = bySlot[slot] { return v }
+    let v = VirtualDisplay(slot: slot)
+    bySlot[slot] = v
+    return v
+  }
+
+  func matches(_ slot: Int, id: CGDirectDisplayID, instance: Int) -> Bool {
+    guard let current = bySlot[slot] else { return false }
+    return current.instance == instance && current.displayID == id && CGDisplayIsActive(id) != 0
+  }
+
+  func destroy(_ slot: Int) { bySlot[slot]?.destroy() }
+
+  func destroyAll() { for v in bySlot.values { v.destroy() } }
 }

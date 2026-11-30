@@ -28,14 +28,14 @@ function setHandler() {
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
     try {
       const wc = req.frame ? webContents.fromFrame(req.frame) : null;
-      const st = (wc && byCapture.get(wc.id)) || byCapture.values().next().value;
-      if (!st || !st.active) return cb({});
+      const st = wc && byCapture.get(wc.id);
+      if (!st?.active || st.active.session !== st.session || st.win?.webContents !== wc || !st._sharing()) return cb({});
       // The sound, when asked for: Chromium's loopback (audiohub.js loopback()).
       const active = st.active, win = st.win;
       const target = st._target();
-      if (!target || target.id !== active.displayId) return cb({});
+      if (!st._captures(target, active)) return cb({});
       const source = await st._source(target);
-      cb(st.active === active && st.win === win && st._target()?.id === target.id ? { video: source, ...(req.audioRequested ? { audio: 'loopback' } : {}) } : {});
+      cb(st.active === active && active.session === st.session && st.win === win && st._sharing() && st._captures(st._target(), active) ? { video: source, ...(req.audioRequested ? { audio: 'loopback' } : {}) } : {});
     } catch (e) {
       console.error(`[stream] no capture source: ${e.message}`);
       cb({});
@@ -96,7 +96,7 @@ class Stream extends EventEmitter {
       this.viewerSocket = on ? c?.conn : null;
       this.viewerUsesInputEpoch = usesInputEpoch;
       // A scoped viewer must not resize the shared virtual display.
-      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && on && msg.width > 0 && msg.height > 0) {
+      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && !this.choice?.extra && on && msg.width > 0 && msg.height > 0) {
         displayOverrideOwner.set(this.displays, this);
         this.displays.setOverride({ width: msg.width | 0, height: msg.height | 0 });
       }
@@ -147,19 +147,19 @@ class Stream extends EventEmitter {
       const owner = this.active?.detailOwner;
       if (!owner || ctx?.source?.() !== owner || server.current?.conn !== owner ||
           msg.session !== this.session || msg.session !== this.active.session ||
-          !this.getSettings().sharing.on || this._target()?.id !== this.active.displayId) return;
+          !this.getSettings().sharing.on || !this._captures(this._target())) return;
       this._toWindow('remote', { t: P.T.RTC_DETAIL, session: msg.session, height: msg.height });
     });
     displays.on('change', () => this._displaysChanged());
 
     ipcMain.on('capture:out', (e, msg) => {
-      if (!this._fromCapture(e) || !this.active || msg.session !== this.active.session) return;
-      if (!this._sharing()) return;
+      if (!this._fromCapture(e) || msg.session !== this.active?.session || msg.session !== this.session) return;
+      if (!this._sharing() || !this._captures(this._target())) return;
       if (msg.t === P.T.RTC_OFFER && process.env.TWINDESK_DEBUG_STREAM) console.log(`[stream] offer #${msg.session} -> ${server.current ? server.current.name : 'nobody'}`);
       if (msg.t === P.T.RTC_OFFER || msg.t === P.T.RTC_ICE) server.sendToClient(msg);
     });
     ipcMain.on('capture:stats', (e, s) => {
-      if (!this._fromCapture(e) || !this.active || s.session !== this.active.session) return;
+      if (!this._fromCapture(e) || s.session !== this.active?.session || s.session !== this.session) return;
       const { fps, mbps, encoder, codec, qp, encodeMs, limit, targetMbps } = s;
       Object.assign(this.view, { fps, mbps, encoder, codec, qp, encodeMs, limit, targetMbps });
       if (process.env.MACSHARE_DEBUG_STATS) console.log(`[stream] ${JSON.stringify(s)}`);
@@ -167,7 +167,7 @@ class Stream extends EventEmitter {
       this.emit('change');
     });
     ipcMain.on('capture:state', (e, s) => {
-      if (!this._fromCapture(e) || !this.active || s.session !== this.active.session) return;
+      if (!this._fromCapture(e) || s.session !== this.active?.session || s.session !== this.session) return;
       this._setStatus(s.status);
       if (s.status === 'failed' || s.status.startsWith('error')) this._scheduleRetry();
     });
@@ -195,27 +195,33 @@ class Stream extends EventEmitter {
     const c = this.server.current;
     if (c?.os !== P.OS.IOS || !c.conn || (!unselected && !this.scopedScreen)) return;
     this.scopedScreen = true;
-    const mode = this._scopedMode();
-    const allowed = this.getSettings().sharing.remote !== false && this.choice?.mode !== 'none' && !!mode;
+    const m = this.screenView(input);
+    const allowed = m.remote;
     if (!allowed && this.scopedShare) {
       this.stop();
       return;
     }
-    const m = {
-      t: P.T.SCREEN_STATE,
-      on: !!this._sharing() && this.choice?.mode !== 'none',
-      mode: this._target()?.virtual ? 'extend' : 'mirror',
-      remote: allowed,
-      modes: mode ? [mode] : [],
-      input,
-    };
+    if (this.choice?.extra) return; // sendScreenState adds the catalog for this slot.
     const key = JSON.stringify(m);
     if (this.screenState?.socket === c.conn && this.screenState.key === key) return;
     if (this.server.sendToClient(m)) this.screenState = { socket: c.conn, key };
   }
 
+  screenView(input) {
+    const mode = this._scopedMode();
+    const sharing = this.getSettings().sharing;
+    return {
+      t: P.T.SCREEN_STATE,
+      on: this._sharing() && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
+      mode: this._target()?.virtual ? 'extend' : 'mirror',
+      remote: sharing.remote !== false && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
+      modes: [mode],
+      input,
+    };
+  }
+
   _scopedControl(msg, ctx) {
-    if (!this.scopedScreen || !this._currentIosMessage(ctx) ||
+    if ((!this.scopedScreen && !this.choice?.extra) || !this._currentIosMessage(ctx) ||
         this.server.route.session?.inbound()?.ws !== ctx.conn) return;
     const sharing = this.getSettings().sharing;
     if (msg.share === false) {
@@ -224,7 +230,7 @@ class Stream extends EventEmitter {
     }
     const mode = this._scopedMode();
     if (msg.share !== true || !mode || (msg.mode && msg.mode !== mode) || msg.displayId != null ||
-        sharing.remote === false || this.choice?.mode === 'none' || this.viewer !== true) return;
+        sharing.remote === false || this.choice?.mode === 'none' || (this.choice?.extra && !this._target()) || this.viewer !== true) return;
     if (this._sharing()) return;
     this.scopedStop = false;
     this.scopedShare = !sharing.on;
@@ -234,7 +240,8 @@ class Stream extends EventEmitter {
   // The display this target gets: its own choice, else what the shared settings say.
   _target() {
     const c = this.choice;
-    if (c?.mode === 'mirror') return this.displays.list().find((d) => d.id === c.displayId) || null;
+    if (c?.extra) return this.displays.extraDisplay(c.extra);
+    if (c?.mode === 'mirror') return this.displays.list().find((d) => !d.extra && d.id === c.displayId) || null;
     if (c?.mode === 'virtual') return this.displays.list().find((d) => d.virtual) || null;
     if (this.scopedShare && !this.getSettings().sharing.on) {
       return this.displays.list().find((d) => d.primary && !d.virtual) || null;
@@ -250,8 +257,12 @@ class Stream extends EventEmitter {
     if (c.os === P.OS.IOS && (this.viewer !== true || this.viewerSocket !== c.conn ||
         this.getSettings().sharing.remote === false)) return null;
     const target = this._target();
-    return target?.id === this.active.displayId && target.pixelWidth === this.active.width &&
-      target.pixelHeight === this.active.height ? target : null;
+    return this._captures(target) ? target : null;
+  }
+
+  _captures(target, active = this.active) {
+    return !!target && !!active && target.id === active.displayId && target.extraInstance === active.extraInstance &&
+      target.pixelWidth === active.width && target.pixelHeight === active.height;
   }
 
   _releaseAudio() {
@@ -283,7 +294,7 @@ class Stream extends EventEmitter {
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
       const listed = this.displays.list?.() || [];
       const src = target && (sources.find((s) => s.display_id === String(target.id)) ||
-        (sources.length === 1 && !sources[0].display_id && listed.length === 1 && String(listed[0].id) === String(target.id) ? sources[0] : null));
+        (!target.extra && sources.length === 1 && !sources[0].display_id && listed.length === 1 && String(listed[0].id) === String(target.id) ? sources[0] : null));
       if (src) return src;
       if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw new Error('Screen Recording permission required');
       if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 200));
@@ -304,9 +315,14 @@ class Stream extends EventEmitter {
         backgroundThrottling: false,
       },
     });
-    byCapture.set(this.win.webContents.id, this);
-    this.win.webContents.on('render-process-gone', (_e, d) => {
+    const win = this.win;
+    const captureId = win.webContents.id;
+    byCapture.set(captureId, this);
+    win.once('closed', () => byCapture.delete(captureId));
+    win.webContents.on('render-process-gone', (_e, d) => {
       console.error(`[stream] capture window gone: ${d.reason}`);
+      byCapture.delete(captureId);
+      if (this.win !== win) return;
       this.win = null;
       this._scheduleRetry();
     });
@@ -343,7 +359,10 @@ class Stream extends EventEmitter {
     if (this.viewer === false || this.waitingPolicy || (this.scopedScreen && this.viewer !== true)) {
       return this._stopWindow('no viewer');
     }
-    if (this.choice && this.choice.mode === 'none') return this._stopWindow('off for this device');
+    if (this.choice?.mode === 'none') {
+      if (this.active) this.server.sendToClient({ t: P.T.STREAM_STOP });
+      return this._stopWindow('off for this device');
+    }
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js, 'transport').
     if (this.server.current && this.server.current.transport === 'ble') return this._stopWindow('waiting for Wi-Fi');
     this.displays.hold?.(this, this.choice?.mode === 'virtual');
@@ -351,6 +370,7 @@ class Stream extends EventEmitter {
     const target = this._target();
     if (!target) return this._waitDisplay();
 
+    const socket = this.server.current.conn;
     const s = ++this.session;
     if (this.active) this.emit('change'); // Revoke the old input grant before waiting for audio.
     const { width, height } = this._outSize(target);
@@ -379,18 +399,24 @@ class Stream extends EventEmitter {
       this._releaseAudio();
     }
     this.audio.on = !!audio;
-    if (this.session !== s) return;
+    if (this.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
+    if (target.extra) {
+      const current = this._target();
+      if (current?.extraInstance !== target.extraInstance || current.pixelWidth !== target.pixelWidth ||
+          current.pixelHeight !== target.pixelHeight) return this.restart('display changed');
+    }
     const detailOwner = this.server.current.os === P.OS.ANDROID ? this.server.current.conn : null;
-    this.active = { session: s, displayId: target.id, width: target.pixelWidth, height: target.pixelHeight, transport: this.server.current.transport, detailOwner, socket: this.server.current.conn };
+    this.active = { session: s, displayId: target.id, extraInstance: target.extraInstance, width: target.pixelWidth, height: target.pixelHeight, transport: this.server.current.transport, detailOwner, socket };
     Object.assign(this.view, { display: target.label, width, height, fps: 0, mbps: 0 });
     this._setStatus('starting');
     console.log(`[stream] session ${s} (${reason}): ${target.label} ${target.pixelWidth}x${target.pixelHeight} -> ${width}x${height}`);
     this.server.sendToClient({ t: P.T.STREAM_INFO, name: target.label, width, height, audio: !!audio });
     try {
       await this._ensureWindow();
-      if (!this.active || this.active.session !== s) return;
+      if (this.session !== s || this.active?.session !== s) return;
       const src = await this._source(target);
-      if (!this.active || this.active.session !== s || !this._sharing() || this._target()?.id !== target.id) return;
+      if (this.session !== s || this.active?.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
+      if (!this._captures(this._target())) return this.restart('display changed');
       const set = this.getSettings();
       this._toWindow('start', {
         session: s, bitrateMbps: set.bitrateMbps, // Share screen › Quality, for phones too
@@ -401,7 +427,8 @@ class Stream extends EventEmitter {
         steady: !!(set.sharing && set.sharing.pace === 'steady'), // Playback › Steady (shared/screencodec.js)
       });
     } catch (e) {
-      if (!this.active || this.active.session !== s) return;
+      if (this.session !== s || this.active?.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
+      if (!this._captures(this._target())) return this.restart('display changed');
       if (e.code === 'NO_DISPLAY') { this.displays.uncapturable?.(target.id); return this._waitDisplay(); }
       console.error(`[stream] start failed: ${e.message}`);
       this._setStatus(`error: ${e.message}`);
@@ -431,12 +458,12 @@ class Stream extends EventEmitter {
     const Spaces = require('../../shared/mac-spaces.js');
     if (!this.viewSlot) this.viewSlot = { key: null, generation: 0 };
     const mode = this.choice && this.choice.mode ? this.choice.mode : 'default';
-    let id = '';
+    let display = '';
     try {
       const want = this._target();
-      if (want && want.id != null) id = String(want.id);
-    } catch (_) { id = 'err'; }
-    return Spaces.noteGeneration(this.viewSlot, `${mode}:${id}:${this.session}`);
+      if (want) display = `${want.id}:${want.extraInstance ?? ''}`;
+    } catch (_) { display = 'err'; }
+    return Spaces.noteGeneration(this.viewSlot, `${mode}:${display}:${this.session}`);
   }
 
   // This device's picture, including a per-device choice that is not the shared input display.
@@ -445,13 +472,16 @@ class Stream extends EventEmitter {
   // generation is the selection epoch above, so A→B→A does not look unchanged.
   viewedDisplay() {
     const generation = this.noteViewIdentity();
+    const target = this._target();
+    if (this.choice?.extra && (!this._captures(target) || this.active.session !== this.session ||
+        this.active.socket !== this.server.current?.conn || this.view.status !== 'live' || !this._sharing())) return null;
     const view = require('../../shared/mac-spaces.js').viewedDisplay({
       viewer: this.viewer,
       waitingPolicy: this.waitingPolicy,
       sharing: this.getSettings().sharing.on === true,
       choiceMode: this.choice && this.choice.mode,
       activeId: this.active ? this.active.displayId : null,
-      want: this._target(),
+      want: target,
     });
     if (!view) return null;
     // session is the capture that active names. It is assigned before a frame is decoded.
@@ -466,12 +496,13 @@ class Stream extends EventEmitter {
       return;
     }
     const t = this._target();
-    if (!t || t.id !== this.active.displayId || t.pixelWidth !== this.active.width || t.pixelHeight !== this.active.height) {
+    if (!this._captures(t)) {
       this.restart('display changed');
     } else this.emit('change'); // Bounds may have moved while the capture size stayed the same.
   }
 
   _waitDisplay() {
+    if (this.choice?.extra && this.active) this.server.sendToClient({ t: P.T.STREAM_STOP });
     this._stopWindow('no display to share', true);
     this.awaitingDisplay = true;
   }

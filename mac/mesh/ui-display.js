@@ -114,23 +114,30 @@ UI.tab({
       }
       map.style.height = h * k + 'px';
     };
-    const drawTargets = (st) => {
-      const key = JSON.stringify([st.targets, st.displays]);
+    const slotChoice = (v) => v ? { displaySlot: v.slot, displayInstance: v.instance } : {};
+    const drawTargets = (st, extras) => {
+      const key = JSON.stringify([st.targets, st.displays, extras]);
       if (key === targetsKey) return;
       targetsKey = key;
       targetsBox.textContent = '';
       for (const t of st.targets) {
         const choices = [{ value: 'default', label: I18n.t('As set above') }, { value: 'none', label: I18n.t('Off') }, { value: 'virtual', label: I18n.t('Virtual display') },
           ...st.displays.map((d) => ({ value: 'mirror:' + d.id, label: I18n.t('Mirror {display}', { display: UI.monitorLabel(d.name) }) }))];
-        const sel = UI.select(choices, (v) => api.setStreamTarget(t.id, v.startsWith('mirror:') ? { mode: 'mirror', displayId: v.slice(7) } : { mode: v }));
+        const sel = UI.select(choices, (v) => {
+          const displayId = v.slice(7);
+          const extra = extras.find((x) => String(x.displayId) === displayId);
+          api.setStreamTarget(t.id, v.startsWith('mirror:') ? { mode: 'mirror', displayId, ...slotChoice(extra) } : { mode: v });
+        });
         sel.set(t.mode === 'mirror' ? 'mirror:' + t.displayId : t.mode);
         targetsBox.append(UI.row(t.name, '', [sel], { literal: true }));
       }
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
     const shareMap = window.ShareMap ? ShareMap.create({
-      assign: (id, c) => api.setStreamTarget(id, c.mode === 'off' ? { mode: 'none' } : c.mode === 'extend' ? { mode: 'virtual' } : { mode: 'mirror', displayId: c.displayId }),
+      assign: (id, c) => api.setStreamTarget(id, c.mode === 'off' ? { mode: 'none' } : c.mode === 'extend' ? { mode: 'virtual' } : { ...c, mode: 'mirror' }),
       wake: (id) => api.wakePeer(id),
+      add: (size) => api.addVirtual(size),
+      remove: (slot) => api.removeVirtual(slot),
     }) : null;
     const screens = UI.card(I18n.t('Displays'), [map, targetsBox]);
 
@@ -155,28 +162,35 @@ UI.tab({
       const sh = s.sharing;
       if (!sh) return;
       const sd = s.stream && s.stream.displays;
+      const added = Array.isArray(sh.virtuals) ? sh.virtuals : [];
+      const addedIds = new Set(added.filter((v) => v.displayId != null).map((v) => String(v.displayId)));
       screens.hidden = !(sd && sd.length);
       if (sd && sd.length) {
         drawMap(sd, s.stream.targets || []);
         targetsBox.hidden = !s.stream.targets || s.stream.targets.length < 2; // one device: the cards below do it all
-        if (!targetsBox.hidden) drawTargets(s.stream);
+        if (!targetsBox.hidden) drawTargets(s.stream, added);
       }
       if (shareMap) {
         const st = s.stream || {};
         // A target on 'default' follows Screen › Extend or Mirror: Extend is the virtual display, Mirror the
         // main screen, a screen picked under Display that one.
-        const main = (sd || []).find((d) => d.primary) || (sd || [])[0];
+        const displays = (sd || []).filter((d) => !addedIds.has(String(d.id)));
+        const main = displays.find((d) => d.primary) || displays[0];
         const picked = sh.displayId == null ? '' : String(sh.displayId);
+        const extend = { mode: 'extend' };
         const dflt = !sh.on ? { mode: 'off' }
-          : s.displayMode === 'extend' ? { mode: 'extend' }
+          : s.displayMode === 'extend' ? extend
           : s.displayMode === 'mirror' ? { mode: 'mirror', displayId: main ? main.id : picked }
-          : picked ? { mode: 'mirror', displayId: picked } : { mode: 'extend' };
-        const as = (x) => x.mode === 'default' ? dflt : x.mode === 'none' ? { mode: 'off' } : x.mode === 'virtual' ? { mode: 'extend' } : { mode: 'mirror', displayId: x.displayId };
+          : picked ? { mode: 'mirror', displayId: picked } : extend;
+        const as = (x) => x.mode === 'default' ? dflt : x.mode === 'none' ? { mode: 'off' } : x.mode === 'virtual' ? extend : { mode: 'mirror', displayId: x.displayId };
         const targets = (st.targets || []).map((x) => ({ id: x.id, name: x.name, os: ((s.peers || []).find((y) => y.id === x.id) || {}).os || '', ...as(x), status: x.status }));
         const extendTo = targets.find((x) => x.mode === 'extend');
-        shareMap.render(sd && sd.length && st.targets ? {
+        const max = sh.virtualsMax || 4;
+        shareMap.render(sd && st.targets ? {
           selected: ((s.peers || []).find((x) => x.selected) || {}).id || '',
-          displays: sd, virtual: { can: !extendTo, why: extendTo ? I18n.t('In use on {name}', { name: extendTo.name }) : '' }, targets,
+          displays, virtual: { can: !extendTo, why: extendTo ? I18n.t('In use on {name}', { name: extendTo.name }) : '' }, targets,
+          extras: added.map((v) => ({ slot: v.slot, instance: v.instance, name: v.name || I18n.t('Virtual display'), w: v.width, h: v.height, displayId: v.displayId != null ? String(v.displayId) : '' })),
+          add: { can: added.length < max, why: I18n.t('Up to {count} added virtual displays', { count: max }) },
           offline: (s.peers || []).filter((x) => !x.connected && x.state !== 'connected' && !targets.some((y) => y.id === x.id)).map((x) => ({ id: x.id, name: x.name, os: x.os })),
         } : null);
         if (st.targets) screens.hidden = true; // the map has it all
@@ -186,9 +200,9 @@ UI.tab({
 
       display.options([
         { value: 'virtual', label: I18n.t('TwinDesk virtual display') },
-        ...sh.displays.filter((d) => !d.virtual).map((d) => ({ value: d.id, label: UI.monitorLabel(d.label) + (d.primary ? I18n.t(' (main)') : '') })),
+        ...sh.displays.filter((d) => !d.virtual && !d.extra).map((d) => ({ value: d.id, label: UI.monitorLabel(d.label) + (d.primary ? I18n.t(' (main)') : '') })),
       ]);
-      const picked = sh.displays.find((d) => d.id === sh.displayId && !d.virtual);
+      const picked = sh.displays.find((d) => d.id === sh.displayId && !d.virtual && !d.extra);
       display.set(picked ? picked.id : 'virtual');
 
       const v = sh.virtual;

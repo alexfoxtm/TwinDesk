@@ -3,6 +3,10 @@
 // settings.sharing.displayId: null = the TwinDesk virtual display (falls back to the main
 // display when it is off), otherwise an Electron display id (= CGDirectDisplayID).
 //
+// settings.virtuals: the virtual displays added in Multi-device's Share screen, [{slot, name, width,
+// height, hiDPI}] (slot 1…): there while this Mac's screen is shared, each shared to a device as any
+// screen is (a mirror of it). The TwinDesk virtual display above is slot 0, Extend's, as before.
+//
 // Events: 'change' — displays were added/removed/resized or the virtual display changed.
 'use strict';
 
@@ -10,6 +14,8 @@ const { screen, systemPreferences, desktopCapturer } = require('electron');
 const { EventEmitter } = require('events');
 
 const WAIT_DISPLAY_MS = 5000;
+const MAX_EXTRA = 4; // added virtual displays (slots 1…4); each one shared is one more encoder
+const extraKey = (v, hz) => JSON.stringify([v.width, v.height, !!v.hiDPI, v.name || '', hz]);
 
 class Displays extends EventEmitter {
   constructor(helper, getSettings) {
@@ -17,6 +23,10 @@ class Displays extends EventEmitter {
     this.helper = helper;
     this.getSettings = getSettings;
     this.virtualId = null; // CGDirectDisplayID of our virtual display, when it exists
+    this.extras = new Map(); // slot -> the current native instance
+    this.extraInstance = 0;
+    this.retiringExtras = new Set();
+    this.extraSupport = null;
     this.holds = new Set(); // reasons it is needed without screen sharing ('apps': app windows streamed from it)
     this.virtualError = null;
     this.applying = null;
@@ -26,11 +36,34 @@ class Displays extends EventEmitter {
     this.sourceProbes = 0;
     this.fallbackTries = 0;
     this.headlessApplied = false;
-    screen.on('display-added', (_event, d) => { if (d) this.dead.delete(d.id); this._changed(); });
-    screen.on('display-removed', () => this._changed());
+    screen.on('display-added', (_event, d) => {
+      if (d) {
+        this.dead.delete(d.id);
+        this.retiringExtras.delete(d.id);
+        for (const extra of this.extras.values()) extra.existingIds?.delete(d.id);
+      }
+      this._changed();
+    });
+    screen.on('display-removed', (_event, d) => {
+      if (d) {
+        this.retiringExtras.delete(d.id);
+        const slot = this._extraSlot(d.id);
+        if (slot && !screen.getAllDisplays().some((display) => display.id === d.id)) {
+          this._retireExtra(slot, this.extras.get(slot));
+          this.applyVirtual();
+        }
+      }
+      this._changed();
+    });
     screen.on('display-metrics-changed', () => this._changed());
-    helper.on('event', (name) => {
-      if (name === 'displayTerminated') {
+    helper.on('event', (name, msg) => {
+      if (name === 'displayTerminated' && msg && msg.slot > 0) {
+        const current = this.extras.get(msg.slot);
+        if (current && current.instance === msg.instance) {
+          this._retireExtra(msg.slot, current);
+          this.applyVirtual();
+        }
+      } else if (name === 'displayTerminated') {
         clearTimeout(this.fallbackStableTimer);
         this.virtualId = null;
         this.virtualKey = '';
@@ -38,9 +71,16 @@ class Displays extends EventEmitter {
       }
     });
     helper.on('exit', () => {
+      this.extraSupport = null;
+      const hadExtras = this.extras.size > 0;
+      for (const x of this.extras.values()) {
+        if (x.id != null && screen.getAllDisplays().some((d) => d.id === x.id)) this.retiringExtras.add(x.id);
+      }
+      this.extras.clear();
       clearTimeout(this.fallbackStableTimer);
       this.virtualId = null;
       this.virtualKey = '';
+      if (hadExtras) this.emit('change');
       this._changed();
     });
   }
@@ -51,11 +91,31 @@ class Displays extends EventEmitter {
   }
 
   _usable(d) {
-    return d.id > 0 && d.size.width > 0 && d.size.height > 0 && !this.dead.has(d.id);
+    return d.id > 0 && d.size.width > 0 && d.size.height > 0 && !this.dead.has(d.id) && !this.retiringExtras.has(d.id);
   }
 
   _headless() {
-    return !screen.getAllDisplays().some((d) => d.id !== this.virtualId && this._usable(d));
+    return !screen.getAllDisplays().some((d) => d.id !== this.virtualId && !this._extraSlot(d.id) && this._usable(d));
+  }
+
+  // The slot of an added virtual display with this id, else 0.
+  _extraSlot(id) {
+    for (const [slot, x] of this.extras) if (x.id === id) return slot;
+    return 0;
+  }
+
+  // The added virtual displays as settings say (settings.virtuals), cleaned.
+  wantedExtras() {
+    const list = Array.isArray(this.getSettings().virtuals) ? this.getSettings().virtuals : [];
+    const slots = new Map();
+    for (const v of list) {
+      if (v && Number.isInteger(v.slot) && v.slot >= 1 && v.slot <= MAX_EXTRA &&
+          Number.isInteger(v.width) && v.width >= 640 && v.width <= 3840 &&
+          Number.isInteger(v.height) && v.height >= 480 && v.height <= 2160 && !slots.has(v.slot)) {
+        slots.set(v.slot, v);
+      }
+    }
+    return [...slots.values()];
   }
 
   fallbackOnly() {
@@ -185,8 +245,83 @@ class Displays extends EventEmitter {
         this._changed();
       }
     };
-    this.applying = (this.applying || Promise.resolve()).then(run);
+    this.applying = (this.applying || Promise.resolve()).then(run).then(() => this._applyExtras());
     return this.applying;
+  }
+
+  _wantedExtra(slot) {
+    return this.getSettings().sharing.on ? this.wantedExtras().find((v) => v.slot === slot) : null;
+  }
+
+  _retireExtra(slot, x) {
+    this.extras.delete(slot);
+    if (x.id != null && screen.getAllDisplays().some((d) => d.id === x.id)) this.retiringExtras.add(x.id);
+    this.emit('change'); // revoke the stream and its input before asking the helper to destroy the display
+  }
+
+  // Run in the slot-0 queue. Recheck the live settings after each asynchronous helper reply.
+  async _applyExtras() {
+    const hz = this.getSettings().virtual.hz || 60;
+    for (const [slot, x] of this.extras) {
+      const want = this._wantedExtra(slot);
+      if (want === x.config && x.key === extraKey(want, hz)) continue;
+      this._retireExtra(slot, x);
+      await this.helper.request('destroyDisplay', { slot }).catch(() => {});
+    }
+    if (!this.getSettings().sharing.on || !this.wantedExtras().length) return;
+    // Older helpers would interpret a nonzero slot as slot 0. Probe before sending any slot commands.
+    this.extraSupport ??= this.helper.request('virtualDisplaySlots').then((r) => r.maxSlot >= MAX_EXTRA, () => false);
+    if (!await this.extraSupport) return;
+    for (const { slot } of this.wantedExtras()) {
+      const v = this._wantedExtra(slot);
+      if (!v || this.extras.has(slot) || !this.extraSupport) continue;
+      const hz = this.getSettings().virtual.hz || 60;
+      // Electron can see the new screen before the helper finishes selecting its mode.
+      // Hold newly enumerated IDs until the helper identifies which one it created.
+      const x = { id: null, config: v, key: extraKey(v, hz), instance: ++this.extraInstance,
+        existingIds: new Set(screen.getAllDisplays().map((d) => d.id)) };
+      this.extras.set(slot, x);
+      try {
+        const r = await this.helper.request('createDisplay', {
+          slot, instance: x.instance, width: v.width, height: v.height, hiDPI: !!v.hiDPI, hz,
+          name: v.name || `TwinDesk ${slot + 1}`,
+        });
+        if (this.extras.get(slot) !== x) continue;
+        if (r.instance !== x.instance || !Number.isSafeInteger(r.displayId) || r.displayId <= 0 ||
+            r.displayId === this.virtualId || this._extraSlot(r.displayId)) throw new Error('invalid display reply');
+        x.id = r.displayId;
+        x.existingIds = null;
+        this.dead.delete(x.id);
+        this.retiringExtras.delete(x.id);
+        await this._waitForDisplay(x.id);
+        if (this.extras.get(slot) !== x) continue;
+        if (this._wantedExtra(slot) !== v || x.key !== extraKey(v, this.getSettings().virtual.hz || 60)) {
+          this._retireExtra(slot, x);
+          await this.helper.request('destroyDisplay', { slot });
+          continue;
+        }
+        x.ready = true;
+        this._changed();
+      } catch (e) {
+        if (this.extras.get(slot) === x) {
+          this._retireExtra(slot, x);
+          await this.helper.request('destroyDisplay', { slot }).catch(() => {});
+        }
+        console.error(`[displays] added virtual display ${slot}: ${e.message}`);
+      }
+    }
+  }
+
+  extraDisplay(slot) {
+    return this.list().find((d) => d.extra === slot) || null;
+  }
+
+  extrasView() {
+    return this.wantedExtras().map((v) => {
+      const d = this.extraDisplay(v.slot);
+      return { slot: v.slot, name: v.name || '', width: v.width, height: v.height, hiDPI: !!v.hiDPI,
+        displayId: d?.id ?? null, instance: d?.extraInstance ?? null };
+    });
   }
 
   // Needed (or not any more) without screen sharing. Resolves once it is applied.
@@ -222,23 +357,31 @@ class Displays extends EventEmitter {
 
   list() {
     const primary = screen.getPrimaryDisplay().id;
-    return screen.getAllDisplays().filter((d) => this._usable(d)).map((d) => ({
-      id: d.id,
-      label: d.id === this.virtualId ? 'TwinDesk (virtual)' : d.label || (d.internal ? 'Built-in display' : `Display ${d.id}`),
-      width: d.size.width,
-      height: d.size.height,
-      pixelWidth: Math.round(d.size.width * d.scaleFactor),
-      pixelHeight: Math.round(d.size.height * d.scaleFactor),
-      bounds: d.bounds,
-      virtual: d.id === this.virtualId,
-      primary: d.id === primary,
-      hz: d.displayFrequency || 60,
-    }));
+    const pending = [...this.extras.values()].find((x) => x.existingIds);
+    return screen.getAllDisplays().filter((d) => this._usable(d) && (!pending || pending.existingIds.has(d.id))).flatMap((d) => {
+      const slot = this._extraSlot(d.id);
+      const extra = this.extras.get(slot);
+      if (extra && (!extra.ready || this._wantedExtra(slot) !== extra.config)) return [];
+      return [{
+        id: d.id,
+        label: d.id === this.virtualId ? 'TwinDesk (virtual)' : extra ? extra.config.name || `TwinDesk ${slot + 1}`
+          : d.label || (d.internal ? 'Built-in display' : `Display ${d.id}`),
+        width: d.size.width,
+        height: d.size.height,
+        pixelWidth: Math.round(d.size.width * d.scaleFactor),
+        pixelHeight: Math.round(d.size.height * d.scaleFactor),
+        bounds: d.bounds,
+        virtual: d.id === this.virtualId,
+        ...(extra ? { extra: slot, extraInstance: extra.instance } : {}),
+        primary: d.id === primary,
+        hz: d.displayFrequency || 60,
+      }];
+    });
   }
 
   // The display to share right now (an entry of list()), or null.
   target() {
-    const all = this.list();
+    const all = this.list().filter((d) => !d.extra);
     // This Mac's apps open on the other computer: they live on the virtual display, so it is the one
     // shared, in Mirror mode too (back to mirroring once they are closed).
     if (this.holds.has('apps-open')) {
@@ -264,4 +407,4 @@ class Displays extends EventEmitter {
   }
 }
 
-module.exports = { Displays };
+module.exports = { Displays, MAX_EXTRA };
