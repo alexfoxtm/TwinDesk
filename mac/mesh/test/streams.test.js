@@ -7,9 +7,12 @@
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const Module = require('module');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
 const P = require('../../../shared/protocol.js');
 const { StreamSet } = require('../streams.js');
 const { Input } = require('../../input.js');
+const { SpaceSwitch } = require('../../space-switch.js');
 const { node, close, waitFor, pairPhone, helloPhone, hello, rawConnect } = require('./lib/mesh.js');
 
 const T = P.T;
@@ -686,6 +689,69 @@ test('selected iPad keeps legacy input on Default, requires epochs across slots,
     const restored = await grantFor(client, st);
     assert.strictEqual(st.active.displayId, displays.virtualId);
     assert.ok(restored.inputEpoch > grant.inputEpoch);
+  } finally {
+    close(A);
+  }
+});
+
+test('added-slot desktop switches stay bound to the authenticated viewer’s input grant through commit', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, helper } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    await displays.applyVirtual();
+    const { id, client } = await attachIpad(A, 1);
+    const st = set.byId.get(id);
+    const extra = displays.extraDisplay(1);
+    assert.strictEqual(set.setTarget(id, extraChoice(extra)).ok, true);
+    accept(client, false);
+    await waitFor(() => st.viewedDisplay()?.id === extra.id, 'the view-only iPad has a live picture');
+    assert.strictEqual(st.inputGrant, null);
+
+    const services = readFileSync(require.resolve('../services.js'), 'utf8');
+    const wiring = services.slice(services.indexOf('  const spaces ='), services.indexOf('  const spaceLook ='));
+    runInNewContext(wiring, { SpaceSwitch, P, helper, stream: set, meshHub: A.hub, s: () => settings, kvm: null });
+
+    let holdArm = false;
+    let finishArm;
+    const calls = [];
+    helper.request = async (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === 'spacesLook') return { ax: true, composed: true, spans: false,
+        displays: [{ uuid: 'EXTRA', cgId: extra.id, current: '10', spaces: ['10', '11'] }] };
+      if (cmd === 'spacesSwitch') {
+        assert.strictEqual(args.displayId, extra.id);
+        const armed = { phase: 'armed', token: args.token };
+        return holdArm ? new Promise((resolve) => { finishArm = () => resolve(armed); }) : armed;
+      }
+      assert.ok(cmd === 'spacesAbort' || cmd === 'spacesCommit', cmd);
+    };
+    const switchDesktop = () => {
+      const start = client.inbox.length;
+      client.send({ t: T.SCREEN_SPACE, dir: 'next', displayId: String(extra.id) });
+      return client.until((m) => m.t === T.SCREEN_SPACE_RESULT && client.inbox.indexOf(m) >= start);
+    };
+
+    assert.strictEqual((await switchDesktop()).ok, false, 'a live view without input cannot switch');
+    assert.deepStrictEqual(calls, []);
+
+    accept(client);
+    const grant = await grantFor(client, st);
+    const committed = await switchDesktop();
+    assert.strictEqual(committed.ok, true, JSON.stringify({ committed, calls }));
+    assert.deepStrictEqual(calls.splice(0), ['spacesLook', 'spacesSwitch', 'spacesCommit']);
+
+    holdArm = true;
+    const pending = switchDesktop();
+    await waitFor(() => finishArm, 'the next switch is waiting for the helper');
+    helper.emit('event', 'screenInputLocal', { epoch: grant.inputEpoch });
+    const renewed = await grantFor(client, st);
+    assert.strictEqual(renewed.session, grant.session, 'the picture stayed on the same capture');
+    assert.ok(renewed.inputEpoch > grant.inputEpoch);
+    finishArm();
+    assert.strictEqual((await pending).why, 'stale');
+    assert.deepStrictEqual(calls, ['spacesLook', 'spacesSwitch', 'spacesAbort']);
   } finally {
     close(A);
   }

@@ -14,6 +14,7 @@
 
 const { EventEmitter } = require('events');
 const S = require('../../shared/screen-mesh.js');
+const Spaces = require('../../shared/mac-spaces.js');
 const P = require('../../shared/protocol.js');
 const { IN_TYPES } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
@@ -89,8 +90,7 @@ class StreamSet extends EventEmitter {
     st.syncScopedScreen?.(selected !== null && selected !== st.peer.id, input);
   }
 
-  _syncScreenInput(st) {
-    if (!this.input) return false;
+  _screenInputMapping(st) {
     const c = st.peer.current;
     const ios = c?.os === P.OS.IOS;
     const epochRequired = ios && st.viewerUsesInputEpoch === true;
@@ -101,6 +101,12 @@ class StreamSet extends EventEmitter {
     const target = allowed ? st.inputTarget() : null;
     const bounds = target?.bounds;
     const mapping = bounds ? [target.id, target.extraInstance, bounds.x, bounds.y, bounds.width, bounds.height].join(':') : null;
+    return { c, ios, epochRequired, allowed, target, mapping };
+  }
+
+  _syncScreenInput(st) {
+    if (!this.input) return false;
+    const { c, ios, epochRequired, allowed, target, mapping } = this._screenInputMapping(st);
     const old = st.inputGrant;
     if (!mapping || old?.socket !== c?.conn || old.session !== st.session || old.mapping !== mapping || old.epochRequired !== epochRequired) {
       if (this.inputOwner?.stream === st) this._releaseInput();
@@ -125,6 +131,22 @@ class StreamSet extends EventEmitter {
       if (st.peer.sendToClient(msg)) st.inputState = { socket: c.conn, key };
     }
     return !!st.inputGrant;
+  }
+
+  desktopSwitchGate({ id, source, ws }) {
+    const still = Spaces.meshGate(() => this.hub.sessions.get(id), source);
+    const st = this.byId.get(id);
+    if (!still || !st?.choice?.extra) return still;
+    const grant = st.inputGrant;
+    if (!ws || source.ws !== ws || grant?.socket !== ws || !grant.epochRequired) return null;
+
+    // Each negotiated epoch has its own grant object. A queued switch cannot inherit a new one.
+    const sameGrant = () => {
+      if (!still() || this.byId.get(id) !== st || st.inputGrant !== grant || !st.choice?.extra) return false;
+      const { c, epochRequired, mapping } = this._screenInputMapping(st);
+      return epochRequired && c.conn === ws && st.session === grant.session && mapping === grant.mapping;
+    };
+    return sameGrant() ? sameGrant : null;
   }
 
   _releaseInput() {
