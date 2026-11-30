@@ -106,7 +106,13 @@ function transientToolchain(output) {
   return /(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text) && /IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text);
 }
 
-// The executable, not a later argument whose path happens to end in xcodebuild.
+function xcodeName(token) {
+  return path.basename(token).replace(/\.exe$/i, '') === 'xcodebuild';
+}
+
+// The executable only. ps -o comm= is that name. A command= line is still accepted: an
+// unquoted path may contain spaces (Xcode Beta.app) until the first argument. A later
+// argument whose path ends in xcodebuild does not count, and a new absolute path is an argument.
 function commandToken(line) {
   const text = String(line || '').trim();
   if (!text) return '';
@@ -114,11 +120,20 @@ function commandToken(line) {
     const end = text.indexOf(text[0], 1);
     return (end > 1 ? text.slice(1, end) : text.slice(1)).trim();
   }
-  return text.split(/\s+/)[0];
+  const parts = text.split(/\s+/);
+  if (xcodeName(parts[0])) return parts[0];
+  let acc = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.startsWith('-') || part.startsWith('/') || part.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(part)) break;
+    acc += ` ${part}`;
+    if (xcodeName(acc)) return acc;
+  }
+  return parts[0];
 }
 
 function isXcodebuild(line) {
-  return path.basename(commandToken(line)).replace(/\.exe$/i, '') === 'xcodebuild';
+  return xcodeName(commandToken(line));
 }
 
 function delay(ms, signal) {
@@ -320,13 +335,13 @@ function create({
   async function processList(signal) {
     const listed = processes
       ? await processes(signal)
-      : String(await run(signal, '/bin/ps', ['-ax', '-o', 'command=']) || '').split('\n');
+      : String(await run(signal, '/bin/ps', ['-ax', '-o', 'comm=']) || '').split('\n');
     return (Array.isArray(listed) ? listed : String(listed || '').split('\n')).map((line) => String(line).trim()).filter(Boolean);
   }
 
   // True when no xcodebuild is running. An inventory failure is not "idle": wait out the budget,
-  // then refuse to launch. The executable is matched, so a tool whose argument ends in xcodebuild
-  // does not count.
+  // then refuse to launch. The executable field is matched, so a tool whose argument ends in
+  // xcodebuild does not count.
   async function clearToBuild(signal, budgetStart) {
     let told = false;
     for (;;) {
@@ -532,8 +547,13 @@ function create({
 
       const argv = args(path.join(work, 'project'), udid);
       const commandLine = ['/usr/bin/xcrun', ...argv].join(' ');
+      const stillValid = (expiry) => windowSec > 0 && expiry && expiry * 1000 - now() > windowSec * 1000;
       const capture = async () => {
         if (!await clearToBuild(signal, buildStart)) return null;
+        // The last wait is the one just above. A competitor may have supplied a valid set
+        // during it, after the cache was checked and moved aside.
+        const suppliedHave = earliestUsable(await scan(udid, work, signal), udid, now());
+        if (stillValid(suppliedHave)) return { supplied: true };
         let stdout = '';
         let stderr = '';
         let message = '';
@@ -573,16 +593,20 @@ function create({
       };
       let captured = await capture();
       if (!captured) return { state: 'failed', message: FAILED };
-      let blocked = await guard();
+      let blocked = captured.supplied ? null : await guard();
       const failedCode = (code) => code !== 0 && code !== '0';
-      if (!blocked && failedCode(captured.code) && transientToolchain(captured.output)) {
+      if (!captured.supplied && !blocked && failedCode(captured.code) && transientToolchain(captured.output)) {
         log('transient Metal toolchain or IDESimulatorFoundation download error; retrying once');
         await sleep(retryWaitMs, signal);
         const again = await capture();
         if (again) {
           captured = again;
-          blocked = await guard();
+          blocked = again.supplied ? null : await guard();
         }
+      }
+      if (captured.supplied) {
+        log('profiles are still valid beyond the renewal window');
+        return { state: 'current', message: '' };
       }
       if (blocked) return blocked;
       const { output, code } = captured;
