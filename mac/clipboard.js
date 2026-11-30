@@ -11,8 +11,10 @@ const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const { ClipImages, trimPictures, itemView } = require('../shared/clipimage.js');
 const { ClipQueue } = require('../shared/clipqueue.js');
+const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
 const Quiet = require('../shared/quiet.js');
+const { readSample } = require('./clipboard-sample.js');
 
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
 const readText = async () => String((await clipboard.readText()) || '');
@@ -27,11 +29,13 @@ class Clipboard extends EventEmitter {
     this.lastSent = null;
     this.lastReceived = null;
     this.readSequence = 0;
+    this.clipboardRevision = 0;
     this.readsInFlight = 0;
     this.receiveSequence = 0;
     this.lastAppliedText = 0;
     this.receiving = 0;
-    this.pending = null; // a sendIfChanged held back while a clip is received: its why
+    this.pending = null; // a send held back during a receive: its reason and outbound owner
+    this.outboundOwner = null;
     this.concealed = false; // last helper report for the current item
     this.remote = false; // … and whether it came from another Apple device (Universal Clipboard, #211)
     this.peerAccepts = true; // the PC's last clip.policy
@@ -41,6 +45,7 @@ class Clipboard extends EventEmitter {
     this.paired = paired;
     this.queueOwner = null;
     this.queueEpoch = 0;
+    this.queuePasteEpoch = 0;
     const ws = () => this.server.current && this.server.current.ws;
     this.images = new ClipImages({
       cfg: () => this.cfg,
@@ -65,6 +70,7 @@ class Clipboard extends EventEmitter {
     });
 
     server.on('client', (ctx) => {
+      this._outboundOwner();
       const pair = this.paired(ctx);
       if (pair !== this.queueOwner?.pair) this.queue.clear();
       this.queueOwner = pair ? { ctx, pair } : null;
@@ -75,6 +81,7 @@ class Clipboard extends EventEmitter {
       this._watch();
     });
     server.on('closed', () => {
+      this._outboundOwner();
       ++this.queueEpoch;
       this.checkQueuePair();
       this.images.reset();
@@ -82,21 +89,35 @@ class Clipboard extends EventEmitter {
     });
     // Resume replaces the socket (idle BLE -> a fresh Wi-Fi socket) and emits transport,
     // not client. The new socket has not said idle, so the watch goes back to 0.25 s now.
-    server.on('transport', () => this._watch());
-    server.on(`t:${P.T.CLIP}`, (msg) => this._onClip(msg));
+    server.on('transport', () => {
+      this._outboundOwner();
+      this._watch();
+    });
+    server.on(`t:${P.T.CLIP}`, (msg, ctx, ws) => this._onClip(msg, ctx, ws));
     server.on(`t:${P.T.CLIP_QUEUE}`, (msg, ctx, ws) => this._onQueue(msg, ctx, ws));
-    server.on(`t:${P.T.CLIP_IMAGE}`, (msg) => this.images.header(msg));
-    server.on(`t:${P.T.CLIP_IMAGE_PART}`, (msg) => this.images.part(msg));
+    server.on(`t:${P.T.CLIP_IMAGE}`, (msg) => {
+      if (this.images.accept) this.images.header(msg);
+    });
+    server.on(`t:${P.T.CLIP_IMAGE_PART}`, (msg) => {
+      if (this.images.accept) this.images.part(msg);
+    });
     server.on(`t:${P.T.CLIP_POLICY}`, (msg, ctx, ws) => {
       this.peerAccepts = msg.accept !== false;
       this.images.policy(msg);
       if (msg.queue === true && msg.accept !== false) this._flushQueue(ctx, ws);
       this.emit('change');
     });
-    server.on(`t:${P.T.CLIP_REQUEST}`, () => this.sendIfChanged('request'));
+    server.on(`t:${P.T.CLIP_REQUEST}`, (_msg, ctx = this.server.current, ws) => {
+      if (ctx !== this.server.current || (ws && (ws.detached || !connectionOf(ctx, ws)))) return;
+      this.sendIfChanged('request');
+    });
     helper.on('event', (name, ev) => {
       if (name !== 'clipboard') return;
+      ++this.clipboardRevision;
+      this.watchedChangeCount = ev.changeCount;
+      if (ev.concealed === true && Number.isInteger(ev.changeCount)) this.watchedConcealedChangeCount = ev.changeCount;
       ++this.queueEpoch;
+      ++this.queuePasteEpoch;
       this.concealed = !!ev.concealed;
       this.remote = !!ev.remote;
       if (!this.server.current && !ev.initial && !ev.remote) return this._queueNow(ev.changeCount); // nobody to send it to: queued
@@ -114,6 +135,9 @@ class Clipboard extends EventEmitter {
   // Call after settings.clipboard changed (and once at start).
   applySettings() {
     const c = this.cfg;
+    if (!c.enabled || !c.receive) ++this.receiveSequence;
+    if (!this.images.accept) this.images.in.drop();
+    if (!c.queueLatest) ++this.queuePasteEpoch;
     ++this.queueEpoch;
     if (!this._queueEnabled()) this.queue.clear();
     this._watch(true);
@@ -162,98 +186,141 @@ class Clipboard extends EventEmitter {
     trimPictures(this.history);
   }
 
-  async _onClip(msg) {
+  async _onClip(msg, ctx = this.server.current, ws) {
     // The phone bridge can report our last send back while a newer local copy is being read.
     if (msg.text === this.lastSent && (this.readsInFlight || this.pending)) return;
     const c = this.cfg;
-    if (!c.enabled || !c.receive || !P.clipAllowed(msg.text)) return;
+    if (!c.enabled || !c.receive || !P.clipAllowed(msg.text) || !ctx) return;
+    const owner = this._outboundOwner();
+    if (owner?.ctx !== ctx) return;
+    const source = ws ?? owner.ws; // the phone bridge injects locally on the active session
+    const allowed = () => this.cfg.enabled && this.cfg.receive &&
+      this._outboundOwner() === owner && !source.detached && !!connectionOf(ctx, source);
+    if (!allowed()) return;
     ++this.queueEpoch;
 
     const sequence = ++this.receiveSequence;
+    const valid = () => sequence === this.receiveSequence && allowed();
+    const text = msg.text;
     ++this.receiving;
     try {
       // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
-      const write = this.remote || (await readText()) !== msg.text;
-      if (sequence !== this.receiveSequence) return; // a newer clip or picture came in meanwhile
+      // The watcher's flag is only kept while this Mac sends (_watch); otherwise ask the helper (#364).
+      const mayBeRemote = c.send ? this.remote : await this._mayBeRemote();
+      if (!valid()) return;
+      const write = mayBeRemote || (await readText()) !== text;
+      if (!valid()) return;
       if (write) {
         require('../shared/otp.js').invalidateQuietCopy();
-        await clipboard.writeText(msg.text);
+        await clipboard.writeText(text);
       }
+      const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.
       if (sequence < this.lastAppliedText) return;
       this.lastAppliedText = sequence;
       ++this.readSequence;
+      // A completed write still needs echo suppression if its source left while it was in progress.
+      this.lastReceived = text;
+      if (!stillAdmitted) return;
       this.images.text();
-      this.lastReceived = msg.text;
-      this._remember('in', msg.text);
+      this._remember('in', text);
       this.emit('change');
     } finally {
       this._endReceive();
     }
   }
 
+  async _mayBeRemote() {
+    const info = await this.helper.request('clipboardInfo').catch(() => null);
+    return info?.remote !== false;
+  }
+
   _endReceive() {
     if (--this.receiving || !this.pending) return;
-    const why = this.pending;
+    const { why, owner } = this.pending;
     this.pending = null;
     if (why === 'instant' && this.cfg.mode !== 'instant') return;
-    this.sendIfChanged(why).catch((e) => console.error('[clip] clipboard not sent:', e.message));
+    this.sendIfChanged(why, owner).catch((e) => console.error('[clip] clipboard not sent:', e.message));
   }
 
   // Send our clipboard if allowed and changed since it was last sent or received: its text, else
   // its picture (Clipboard › Pictures).
-  async sendIfChanged(why) {
+  async sendIfChanged(why, owner = this._outboundOwner()) {
     const c = this.cfg;
-    if (!c.enabled || !c.send || !this.server.current) return;
-    if (!this.peerAccepts) return this._skip(`${this.server.current ? this.server.current.name : 'the other computer'} doesn’t take the clipboard`);
+    const ownsSocket = () => !!owner && this._outboundOwner() === owner;
+    if (!c.enabled || !c.send || !ownsSocket()) return;
+    const { ctx } = owner;
+    if (!this.peerAccepts) return this._skip(`${ctx.name} doesn’t take the clipboard`);
     // A Universal Clipboard copy from another Apple device: not read the moment it lands (that
     // fetches it from there, with macOS's "Pasting from …" dialog, #211); it goes on the switch.
     if (why === 'instant' && this.remote) return;
     // While a clip is being put on the clipboard nothing is read: the call runs again after it.
     const defer = () => {
       if (!this.receiving) return false;
-      if (why !== 'instant' || !this.pending) this.pending = why;
+      if (why !== 'instant' || !this.pending) this.pending = { why, owner };
       return true;
     };
     if (defer()) return;
     const sequence = ++this.readSequence;
-    const valid = () => sequence === this.readSequence && this.server.current && this.cfg.enabled && this.cfg.send && this.peerAccepts && !defer();
+    const valid = () => sequence === this.readSequence && ownsSocket() &&
+      this.cfg.enabled && this.cfg.send && this.peerAccepts && !defer();
     ++this.readsInFlight;
     try {
-      return await this._readAndSend(why, valid);
+      return await this._readAndSend(why, ctx, valid, ownsSocket);
     } finally {
       --this.readsInFlight;
     }
   }
 
   // The read itself, counted by sendIfChanged while it runs.
-  async _readAndSend(why, valid) {
+  async _readAndSend(why, ctx, valid, ownsSocket) {
     const c = this.cfg;
-    const text = await readText();
+    const read = await readSample(this, why, valid, {
+      picture: this.images.canSend, checkFiles: true,
+      maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+    });
+    if (!read || !valid()) return;
+    if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
+    const { sample, item } = read;
+    const { info, sameItem } = sample;
+    if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
+    const text = item ? String(item.text || '') : await readText();
     if (!valid()) return;
+    if (!item && !await sample.confirm(valid)) return;
     const otp = require('../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     if (text) otp.noteClipboardText(text);
     // Files copied in Finder: the clipboard also holds their names and icon, which aren't the copy.
     // Files go with the Files tab's shortcuts (fclip.js).
-    const src = await this.helper.request('fileSource').catch(() => ({}));
-    if (!valid()) return;
-    if (src.files && src.files.length) {
+    const src = item || await this.helper.request('fileSource', { changeCount: info.changeCount }).catch(() => null);
+    if (!src || src.changed || !valid()) return;
+    if (!item && !await sample.confirm(valid)) return;
+    if (src.hasFiles || src.files?.length) {
       this.lastSent = text;
       const f = this.getSettings().files;
       return this._skip(f.shortcuts ? `files aren’t sent by ⌘C: copy them with ${keysLabel(f.copyKeys, 'mac')}, paste with ${keysLabel(f.pasteKeys, 'mac')}`
         : 'files aren’t sent by ⌘C: turn on the shortcuts in Files');
     }
-    if (!text) return this._picture(why);
+    if (item?.textBytes > 0) {
+      if (this.cfg.skipConcealed && sample.concealed === true) return this._skip('skipped a password (concealed item)');
+      return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
+    }
+    if (!text) {
+      const guards = { ownsSocket: () => ownsSocket() && this.peerAccepts, sameItem,
+        changeCount: info.changeCount, validateRead: () => sample.confirm(valid),
+        validateStart: async () => await sample.confirmStart() && !this.receiving,
+        validateSend: sample.confirm, concealment: () => sample.concealed };
+      if (!item) return this._picture(guards);
+      if (item.png) return this._picture(guards, Buffer.from(item.png, 'base64'));
+      if (item.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
+        ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
+      return;
+    }
     if (text === this.lastSent || text === this.lastReceived) return;
-    if (c.skipConcealed) {
-      // The watcher's flag may be stale for a request; ask the helper about the current item.
-      const info = why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({}));
-      if (!valid()) return;
-      if (info.concealed) {
-        this.lastSent = text; // don't retry this item
-        return this._skip('skipped a password (concealed item)');
-      }
+    if (this.cfg.skipConcealed && sample.concealed !== false) {
+      if (sample.concealed !== true) return;
+      this.lastSent = text; // don't retry this item
+      return this._skip('skipped a password (concealed item)');
     }
     if (Buffer.byteLength(text, 'utf8') > c.maxKB * 1024 || !P.clipAllowed(text)) {
       this.lastSent = text;
@@ -262,21 +329,17 @@ class Clipboard extends EventEmitter {
     this.lastSent = text;
     this.lastReceived = null;
     this.images.text();
-    this.server.sendToClient({ t: P.T.CLIP, text });
+    this.server.send(ctx, { t: P.T.CLIP, text });
     this._remember('out', text);
     this.lastSkip = '';
     this.emit('change');
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(why) {
+  async _picture(guards, png) {
     if (!this.images.canSend) return;
-    let concealed = false;
-    if (this.cfg.skipConcealed) {
-      const info = why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({}));
-      concealed = !!info.concealed;
-    }
-    const r = await this.images.offerClipboard(concealed);
+    const r = await this.images.offerClipboard(false, png, guards);
+    if (!guards.sameItem() || !guards.ownsSocket()) return;
     if (r === 'sent') {
       this.lastSkip = '';
       this.emit('change');
@@ -325,8 +388,23 @@ class Clipboard extends EventEmitter {
     this.emit('change');
   }
 
-  _queueSocket(ctx, ws) {
-    return !!(ctx && ctx === this.server.current && ws && ws.readyState === 1 && this.server.outbound(ctx) === ws);
+  _outboundIs(ctx, ws) {
+    return !!(ctx && ctx === this.server.current && ws && ws.readyState === 1 &&
+      !ws.detached && this.server.outbound(ctx) === ws);
+  }
+
+  // Even a return to the same socket starts a new tenure after a transport change.
+  _outboundOwner() {
+    const ctx = this.server.current;
+    const candidate = ctx && this.server.outbound?.(ctx);
+    const ws = candidate?.readyState === 1 && !candidate.detached ? candidate : null;
+    if ((this.outboundOwner?.ws ?? null) !== ws || (ws && this.outboundOwner?.ctx !== ctx)) {
+      this.outboundOwner = ws ? { ctx, ws } : null;
+      this.pending = null;
+      this.images.cancelOutgoing();
+      this.images.in.drop();
+    }
+    return this.outboundOwner;
   }
 
   async _queueNow(changeCount) {
@@ -356,7 +434,7 @@ class Clipboard extends EventEmitter {
 
   _flushQueue(ctx, ws) {
     this.checkQueuePair();
-    if (!this._queueEnabled() || !this._queueSocket(ctx, ws) || this.queueOwner?.ctx !== ctx) return;
+    if (!this._queueEnabled() || !this._outboundIs(ctx, ws) || this.queueOwner?.ctx !== ctx) return;
     const m = this.queue.take();
     if (!m) return;
     this.server.send(ctx, m);
@@ -364,22 +442,31 @@ class Clipboard extends EventEmitter {
     this.emit('change');
   }
 
-  // Put the latest work belongs to the socket that delivered it, even across the read.
+  // The optional paste belongs to the pair and socket that delivered it.
   async _onQueue(msg, ctx, ws) {
-    const allowed = () => this.cfg.enabled && this.cfg.receive && this._queueSocket(ctx, ws) && this.paired(ctx);
+    const owner = this._outboundOwner();
+    if (!owner || owner.ctx !== ctx || owner.ws !== ws) return;
+    const pair = this.paired(ctx);
+    const allowed = () => this.cfg.enabled && this.cfg.receive &&
+      this._outboundOwner() === owner && !!pair && this.paired(ctx) === pair;
     if (!allowed()) return;
     const items = require('../shared/clipqueue.js').itemsOf(msg);
     if (!items.length) return;
-    const epoch = ++this.queueEpoch;
+    ++this.queueEpoch;
+    const epoch = ++this.queuePasteEpoch;
+    const sequence = this.cfg.queueLatest ? ++this.receiveSequence : null;
     for (const x of items) this._remember('in', x.text, x.at);
     this.emit('change');
-    if (this.cfg.queueLatest) {
+    if (sequence !== null) {
+      const valid = () => sequence === this.receiveSequence && epoch === this.queuePasteEpoch && allowed() && this.cfg.queueLatest;
+      if (!valid()) return;
       const last = items[items.length - 1].text;
-      const sequence = ++this.receiveSequence;
       ++this.receiving;
       try {
-        const same = !this.remote && (await readText().catch(() => '')) === last;
-        if (sequence !== this.receiveSequence || epoch !== this.queueEpoch || !allowed() || !this.cfg.queueLatest) return;
+        const mayBeRemote = this.cfg.send ? this.remote : await this._mayBeRemote();
+        if (!valid()) return;
+        const same = !mayBeRemote && (await readText().catch(() => '')) === last;
+        if (!valid()) return;
         if (!same) {
           require('../shared/otp.js').invalidateQuietCopy();
           await clipboard.writeText(last);

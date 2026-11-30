@@ -6,9 +6,10 @@ const Module = require('module');
 const P = require('../protocol');
 let text = '', read = async () => text;
 const writeText = async value => { text = value; };
+const pngPicture = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
 const picture = {
   isEmpty: () => false, getSize: () => ({ width: 4, height: 4 }),
-  resize() { return this; }, toBitmap: () => Buffer.alloc(64, 8), toDataURL: () => '',
+  resize() { return this; }, toBitmap: () => Buffer.alloc(64, 8), toPNG: () => pngPicture, toDataURL: () => '',
 };
 const clipboard = {
   readText: () => read(),
@@ -24,17 +25,25 @@ Module._load = function (id, ...args) {
 const { Clipboard } = require('../../mac/clipboard');
 test.after(() => { Module._load = load; });
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const localInfo = { changeCount: 1, remote: false, concealed: false };
+const helperReply = async cmd => cmd === 'clipboardInfo' ? localInfo : {};
 
 function setup() {
   text = '';
   read = async () => text;
   clipboard.writeText = writeText;
-  const sent = [], server = Object.assign(new EventEmitter(), { current: { name: 'peer' }, sendToClient: m => sent.push(m) });
-  const helper = Object.assign(new EventEmitter(), { request: async () => ({}), send() {} });
+  const sent = [], server = Object.assign(new EventEmitter(), {
+    current: { name: 'peer', deviceId: 'peer', authed: true, ws: { readyState: 1 } },
+    outbound: (ctx) => ctx.ws,
+    sendToClient: (m) => sent.push(m),
+  });
+  server.send = (ctx, m) => ctx === server.current && server.sendToClient(m);
+  const helper = Object.assign(new EventEmitter(), { running: true, request: helperReply, send() {} });
   const settings = { clipboard: { enabled: true, send: true, receive: true, maxKB: 1024, historySize: 10, images: true, mode: 'instant' }, files: {} };
   const c = new Clipboard(server, helper, () => settings);
   const copies = () => sent.filter(m => m.t === P.T.CLIP).map(m => m.text);
-  return { c, server, helper, settings, copies };
+  const pictures = () => sent.filter(m => m.t === P.T.CLIP_IMAGE);
+  return { c, server, helper, settings, sent, copies, pictures };
 }
 
 test('repeat, reconnect and stale read after incoming text', async () => {
@@ -47,7 +56,7 @@ test('repeat, reconnect and stale read after incoming text', async () => {
 
   let release, entered;
   const atHelper = new Promise(resolve => { entered = resolve; });
-  helper.request = () => new Promise(resolve => { release = resolve; entered(); });
+  helper.request = cmd => cmd === 'fileSource' ? new Promise(resolve => { release = resolve; entered(); }) : helperReply(cmd);
   text = 'old'; const pending = c.sendIfChanged('request'); await atHelper;
   await c._onClip({ text: 'new' }); release({}); await pending;
   assert.deepEqual(copies(), ['A', 'A'], 'stale read does not overwrite incoming copy');
@@ -67,7 +76,7 @@ test('pending text does not echo after a picture replaces it', async () => {
   text = 'old';
   await c.sendIfChanged('request');
   let release;
-  helper.request = () => new Promise(resolve => { release = resolve; });
+  helper.request = cmd => cmd === 'fileSource' ? new Promise(resolve => { release = resolve; }) : helperReply(cmd);
   const pending = c.sendIfChanged('request');
   await tick();
 
@@ -78,6 +87,53 @@ test('pending text does not echo after a picture replaces it', async () => {
   release({});
   await pending;
   assert.deepEqual(copies(), ['old']);
+});
+
+test('Direct checks the sampled generation after PNG encoding and before its first frame', async () => {
+  const { c, helper, sent } = setup();
+  c.images.policy({ images: true });
+  let info = localInfo;
+  helper.request = async (cmd) => cmd === 'clipboardInfo' ? info : {};
+  const encode = picture.toPNG;
+  try {
+    picture.toPNG = () => {
+      info = { ...localInfo, changeCount: 2, remote: true };
+      return encode();
+    };
+    await c.sendIfChanged('switch');
+  } finally {
+    picture.toPNG = encode;
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(c.history, []);
+  info = { ...localInfo, changeCount: 3 };
+  await c.sendIfChanged('switch');
+  assert.deepEqual(sent.map((m) => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART]);
+  assert.equal(c.history.length, 1);
+});
+
+test('Direct retains a private watcher classification for the sampled text or picture', async () => {
+  for (const kind of ['text', 'picture']) {
+    const { c, helper, settings, sent, copies } = setup();
+    settings.clipboard.skipConcealed = true;
+    c.images.policy({ images: true });
+    let info = localInfo;
+    helper.request = async cmd => cmd === 'clipboardInfo' ? info : {};
+    const watchPrivate = () => helper.emit('event', 'clipboard', { ...info, initial: true, concealed: true });
+    if (kind === 'picture') watchPrivate();
+    read = async () => {
+      if (kind === 'text') watchPrivate(); // The watcher can report the sampled item during the data read.
+      return kind === 'text' ? 'synthetic private' : '';
+    };
+    await c.sendIfChanged('instant');
+    assert.deepEqual(sent, [], `no ${kind} may be sent after its watcher classified it as private`);
+    assert.deepEqual(c.history, []);
+    info = { ...localInfo, changeCount: 2 };
+    helper.emit('event', 'clipboard', { ...info, initial: true });
+    read = async () => 'new public text';
+    await c.sendIfChanged('instant');
+    assert.deepEqual(copies(), ['new public text']);
+  }
 });
 
 test('one watcher event during a receive still sends the local copy', async () => {
@@ -118,7 +174,7 @@ test('a request just before or during a receive does not lose a copy being read'
   for (const when of ['before', 'during']) {
     const { c, helper, copies } = setup();
     const waiting = [];
-    helper.request = () => new Promise(resolve => waiting.push(resolve));
+    helper.request = cmd => cmd === 'fileSource' ? new Promise(resolve => waiting.push(resolve)) : helperReply(cmd);
     text = 'important';
     const pending = c.sendIfChanged('instant');
     await tick();
@@ -180,7 +236,7 @@ test('a phone echo does not overwrite a local copy waiting on the helper', async
   text = 'A';
   await c.sendIfChanged('request');
   let release;
-  helper.request = () => new Promise(resolve => { release = resolve; });
+  helper.request = cmd => cmd === 'fileSource' ? new Promise(resolve => { release = resolve; }) : helperReply(cmd);
   text = 'B';
   const outgoing = c.sendIfChanged('request');
   await tick();
@@ -211,7 +267,7 @@ test('a phone echo does not cancel a receive holding back a local read', async (
   read = () => new Promise(resolve => { release = resolve; });
   const incoming = c._onClip({ text: 'remote' });
   await c.sendIfChanged('request');
-  assert.equal(c.pending, 'request');
+  assert.equal(c.pending?.why, 'request');
   read = async () => text;
   await c._onClip({ text: 'A' });
   release('A');
@@ -237,10 +293,10 @@ test('outgoing reads release their count after an early return or rejection', as
 function queueSetup() {
   const s = setup();
   const ws = { readyState: 1 };
-  const ctx = { name: 'peer', ws, released: false };
+  const ctx = { name: 'peer', deviceId: 'peer', authed: true, ws, released: false };
   s.settings.clipboard.queue = true;
   s.settings.clipboard.queueLatest = true;
-  Object.assign(s.server, { current: ctx, send: () => true, outbound: () => ws });
+  s.server.current = ctx;
   s.c.paired = () => 'pair';
   const paste = () => s.c._onQueue({ t: P.T.CLIP_QUEUE, items: [{ text: 'queued', at: 1 }] }, ctx, ws);
   return { ...s, ws, paste };
@@ -250,13 +306,13 @@ test('a queued paste fences an older outgoing read', async () => {
   const { c, helper, copies, paste } = queueSetup();
   text = 'old';
   let release;
-  helper.request = () => new Promise(resolve => { release = resolve; });
+  helper.request = cmd => cmd === 'fileSource' ? new Promise(resolve => { release = resolve; }) : helperReply(cmd);
   const outgoing = c.sendIfChanged('request');
   await tick();
   await paste();
   release({});
   await outgoing;
-  helper.request = async () => ({});
+  helper.request = helperReply;
   await c.sendIfChanged('request');
   assert.equal(text, 'queued');
   assert.deepEqual(copies(), [], 'neither the older text nor the pasted one is sent');
@@ -340,4 +396,226 @@ test('a live picture that overtakes a queued paste wins', async () => {
   release('before');
   await pending;
   assert.equal(text, '', 'the picture remains on the clipboard');
+});
+test('a Universal Clipboard copy is read by the helper on a switch, and a slow read is given up (#364)', async () => {
+  const { c, helper, copies } = setup();
+  read = async () => { throw new Error('read in the main process'); };
+  const asked = [];
+  helper.request = async (cmd) => {
+    asked.push(cmd);
+    return cmd === 'clipboardText' ? { changeCount: 1, text: 'from the iPhone', files: [] } : { changeCount: 1, remote: true };
+  };
+  c.remote = true;
+  await c.sendIfChanged('switch');
+  assert.deepEqual(copies(), ['from the iPhone']);
+  assert.deepEqual(asked, ['clipboardText', 'clipboardInfo'], 'read through the helper only');
+
+  helper.request = (cmd, args, timeoutMs) => new Promise((resolve, reject) => setTimeout(() => reject(new Error('timed out')), Math.min(timeoutMs, 20)));
+  await c.sendIfChanged('switch');
+  assert.deepEqual(copies(), ['from the iPhone'], 'nothing sent when the read takes too long');
+  assert.match(c.lastSkip, /took too long/);
+});
+
+test('a receive-only Mac compares live and queued text only with explicit local metadata (#364)', async () => {
+  for (const status of ['local', 'remote', 'missing', 'failed']) {
+    const { c, helper, settings, paste } = queueSetup();
+    settings.clipboard.send = false;
+    text = 'on the clipboard';
+    let reads = 0;
+    read = async () => { reads++; return text; };
+    helper.request = async (cmd) => {
+      assert.equal(cmd, 'clipboardInfo');
+      if (status === 'failed') throw new Error('fixture helper unavailable');
+      return status === 'missing' ? {} : { remote: status === 'remote' };
+    };
+    await c._onClip({ text: 'incoming' });
+    assert.equal(text, 'incoming');
+    await paste();
+    assert.equal(text, 'queued');
+    assert.equal(reads, status === 'local' ? 2 : 0, status);
+  }
+});
+
+test('a pending direct live paste only writes while its source and Receive are current', async () => {
+  const { c, server, helper, settings } = setup();
+  const ctx = server.current;
+  settings.clipboard.send = false;
+  for (const change of ['settings refresh', 'Receive off', 'Receive regranted', 'socket replaced', 'bridge socket closed']) {
+    text = 'local';
+    settings.clipboard.receive = true;
+    const ws = ctx.ws = { readyState: 1 };
+    let finish;
+    helper.request = () => new Promise(resolve => { finish = resolve; });
+    const incoming = c._onClip({ text: 'sample' }, ctx, change === 'bridge socket closed' ? null : ws);
+    if (change === 'Receive off') settings.clipboard.receive = false;
+    if (change === 'settings refresh') c.applySettings();
+    if (change === 'Receive regranted') {
+      settings.clipboard.receive = false; c.applySettings();
+      settings.clipboard.receive = true; c.applySettings();
+    }
+    if (change === 'socket replaced') ctx.ws = { readyState: 1 };
+    if (change === 'bridge socket closed') ws.readyState = 3;
+    finish({ remote: true });
+    await incoming;
+    assert.equal(text, change === 'settings refresh' ? 'sample' : 'local', change);
+  }
+});
+
+test('local and Universal Clipboard pictures use the same direct transfer and duplicate checks', async () => {
+  const local = setup();
+  local.c.images.policy({ images: true });
+  await local.c.sendIfChanged('switch');
+  assert.equal(local.pictures().length, 1);
+
+  const { c, helper, pictures } = setup();
+  c.remote = true;
+  c.images.policy({ images: true });
+  read = async () => assert.fail('read text in the main process');
+  c.images._read = async () => assert.fail('read a Universal Clipboard picture in the main process');
+  helper.request = async (cmd, args) => {
+    if (cmd === 'clipboardInfo') return { changeCount: 2, remote: true };
+    assert.equal(cmd, 'clipboardText');
+    assert.equal(args.picture, true);
+    assert.equal(args.checkFiles, true);
+    assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
+    assert.equal(args.maxTextBytes, P.CLIP_MAX_BYTES);
+    return { changeCount: 2, text: '', files: [], png: pngPicture.toString('base64') };
+  };
+  await c.sendIfChanged('switch');
+  await c.sendIfChanged('switch');
+  assert.deepEqual(pictures().map(({ w, h, bytes }) => ({ w, h, bytes })),
+    local.pictures().map(({ w, h, bytes }) => ({ w, h, bytes })));
+});
+
+test('a watcher replacement stops a Direct local read before fetching file or picture data', async () => {
+  const { c, helper, settings, sent } = setup();
+  settings.clipboard.mode = 'switch';
+  c.images.policy({ images: true });
+  const calls = [];
+  helper.request = async cmd => { calls.push(cmd); return helperReply(cmd); };
+  let finish;
+  read = () => new Promise(resolve => { finish = resolve; });
+  const outgoing = c.sendIfChanged('switch');
+  await tick();
+  helper.emit('event', 'clipboard', { remote: true, changeCount: 2 });
+  finish('');
+  await outgoing;
+  assert.deepEqual({ calls, sent }, { calls: ['clipboardInfo'], sent: [] });
+});
+
+test('a replaced Universal Clipboard picture does not reach the direct transfer', async () => {
+  const { c, helper, pictures } = setup();
+  c.remote = true;
+  c.images.policy({ images: true });
+  helper.request = async (cmd) => cmd === 'clipboardInfo' ? { changeCount: 3, remote: true } :
+    { changeCount: 2, text: '', files: [], png: pngPicture.toString('base64') };
+  await c.sendIfChanged('switch');
+  assert.deepEqual(pictures(), []);
+});
+
+test('a picture waits for socket capacity across its own watcher event and stops on a replacement', async () => {
+  for (const replacement of [false, true]) {
+    const { c, server, helper, settings, sent } = setup();
+    settings.clipboard.mode = 'switch';
+    c.images.policy({ images: true });
+    let info = { ...localInfo, changeCount: 11 };
+    helper.request = async cmd => cmd === 'clipboardInfo' ? info : {};
+    helper.emit('event', 'clipboard', { ...localInfo, changeCount: 10 });
+    const ws = server.current.ws;
+    ws.bufferedAmount = 600 * 1024;
+    const pending = c.sendIfChanged('switch');
+    try {
+      await tick();
+      assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE]);
+      helper.emit('event', 'clipboard', info);
+      // The next watcher event has yet to arrive when the part can go out.
+      if (replacement) info = { ...info, changeCount: 12, remote: true };
+    } finally {
+      ws.bufferedAmount = 0;
+      await pending;
+    }
+    assert.deepEqual(sent.map(m => m.t), replacement ? [P.T.CLIP_IMAGE] : [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART]);
+  }
+});
+
+test('direct compact snapshot skips preserve the file, size and concealment rules', async () => {
+  const { c, helper, settings, sent } = setup();
+  Object.assign(settings.clipboard, { maxKB: 16, skipConcealed: true });
+  c.remote = true;
+  c.images.policy({ images: true });
+  read = async () => assert.fail('an omitted payload must not trigger another clipboard read');
+  for (const [fields, concealed, skip] of [
+    [{ textBytes: 17000 }, false, /over 16 KB/],
+    [{ textBytes: 17000 }, true, /concealed item/],
+    [{ hasFiles: true, textBytes: 17000 }, false, /files aren’t sent/],
+    [{ pictureTooLarge: true }, true, /picture marked private/],
+    [{ pictureTooLarge: true }, false, /over 10 MB/],
+  ]) {
+    helper.request = async (cmd, args) => {
+      if (cmd === 'clipboardInfo') return { changeCount: 1, remote: true, concealed };
+      assert.equal(cmd, 'clipboardText');
+      assert.equal(args.maxTextBytes, 16 * 1024);
+      return { changeCount: 1, ...fields };
+    };
+    await c.sendIfChanged('switch');
+    assert.match(c.lastSkip, skip);
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(c.history, []);
+});
+
+test('a direct read and picture transfer stay on the socket that started them', async (t) => {
+  for (const heldCommand of ['clipboardText', 'clipboardInfo']) {
+    await t.test(`socket changes during ${heldCommand}`, async () => {
+      const { c, server, helper, copies } = setup();
+      c.remote = true;
+      let finish;
+      helper.request = async (cmd) => {
+        if (cmd === heldCommand) await new Promise(resolve => { finish = resolve; });
+        return { changeCount: 1, text: 'remote snapshot' };
+      };
+      const outgoing = c.sendIfChanged('switch');
+      await tick();
+      const first = server.current.ws;
+      server.current.ws = { readyState: 1 };
+      server.emit('transport', server.current);
+      server.current.ws = first;
+      server.emit('transport', server.current);
+      finish();
+      await outgoing;
+      assert.deepEqual(copies(), []);
+    });
+  }
+
+  await t.test('socket changes and falls back while a picture part waits for backpressure', async () => {
+    const { c, server, sent } = setup();
+    c.images.policy({ images: true });
+    const first = server.current.ws;
+    first.bufferedAmount = 600 * 1024;
+    const outgoing = c.sendIfChanged('switch');
+    await tick();
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE]);
+    server.current.ws = { readyState: 1 };
+    server.emit('transport', server.current);
+    server.current.ws = first;
+    server.emit('transport', server.current);
+    const retry = c.sendIfChanged('request');
+    let duplicate;
+    try {
+      await tick();
+      assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE],
+        'the fallback request reserves the image immediately');
+      await outgoing;
+      duplicate = c.sendIfChanged('request');
+      await tick();
+      assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE],
+        'the old send cannot release the new reservation');
+    } finally {
+      first.bufferedAmount = 0;
+      await Promise.all([outgoing, retry, duplicate]);
+    }
+    await c.sendIfChanged('request');
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART]);
+    assert.equal(sent[2].id, sent[1].id, 'only the fallback transfer delivers a part');
+  });
 });

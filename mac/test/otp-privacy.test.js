@@ -61,12 +61,13 @@ test('main path: cross-source OTP detection, dedupe, verified Use code fill, and
   resetClip();
   const sentToPeer = [];
   const helperCalls = [];
-  const socket = {};
+  const socket = { readyState: 1 };
   const server = Object.assign(new EventEmitter(), {
-    current: { deviceId: 'phone-1', name: 'Fixture Phone', os: P.OS.ANDROID, ws: socket },
+    current: { deviceId: 'phone-1', name: 'Fixture Phone', os: P.OS.ANDROID, authed: true, ws: socket },
     outbound: () => socket,
     sendToClient: (m) => { sentToPeer.push(m); return true; },
   });
+  server.send = (ctx, m) => ctx === server.current && server.sendToClient(m);
   const helper = Object.assign(new EventEmitter(), {
     running: true,
     send() {},
@@ -74,7 +75,7 @@ test('main path: cross-source OTP detection, dedupe, verified Use code fill, and
       helperCalls.push({ cmd, args });
       if (cmd === 'otpTarget') return { valid: true, token: 'tok-1' };
       if (cmd === 'otpFill') return { filled: args.token === 'tok-1' && args.code === '482913', method: 'ax' };
-      if (cmd === 'clipboardInfo') return { changeCount: 7, concealed: false };
+      if (cmd === 'clipboardInfo') return { changeCount: 7, remote: false, concealed: false };
       return {};
     },
   });

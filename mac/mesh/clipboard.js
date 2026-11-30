@@ -14,6 +14,8 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
+const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
+const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
 
@@ -40,7 +42,7 @@ class Clip extends EventEmitter {
   //   clipboard  {readText() -> string|Promise, writeText(text)}; default Electron's
   //   helper   optional: the helper process {running, send(name, args), request(name, args) -> Promise,
   //            on('event' | 'ready')}: 'clipboard' events (instant mode) and 'clipboardInfo' (concealed)
-  //   session(id)    optional: hub.js's session of a device (bufferedAmount, transport), for pictures
+  //   session(id)    hub.js's current session of a device, required to admit live pastes
   // Events also: 'popup' (kind, text) — "Picture from … copied".
   constructor(opts) {
     super();
@@ -50,20 +52,22 @@ class Clip extends EventEmitter {
     this.clipboard = opts.clipboard || require('electron').clipboard;
     this.helper = opts.helper || null;
     this.consent = opts.consent || null;
+    this.session = opts.session || (() => null);
     this.pool = new Pool({ name: 'clip', selfId: this.mesh.selfId, peers: () => clipPeers(this.mesh, this) });
     this.latest = new Latest({ selfId: this.mesh.selfId }); // the latest copy wins (shared/clipsync.js)
     this.lastSync = { sent: null, received: null };
     this.readSequence = 0;
+    this.clipboardRevision = 0;
     this.readsInFlight = 0;
     this.receiveSequence = 0;
+    this.pendingReceive = null;
     this.lastAppliedText = 0;
     this.receiving = 0;
     this.pending = null; // a sendIfChanged held back while a clip is received: its why
     this.history = []; // newest first: {dir: 'out'|'in', at, text, size, from}
     this.lastSkip = '';
-    this.concealed = false; // the helper's last report for the current copy
     this.seen = null; // last clipboard text seen by instant mode
-    const sess = (id) => (opts.session ? opts.session(id) : null);
+    const sess = this.session;
     this.images = new MeshClipImages({
       cfg: () => this.cfg, clipboard: this.clipboard,
       onReceiveStart: () => {
@@ -80,6 +84,7 @@ class Clip extends EventEmitter {
       send: (id, m) => this.bus.send(id, m),
       backlog: (id) => { const x = sess(id); return (x && x.bufferedAmount) || 0; },
       ble: (id) => { const x = sess(id); return !!x && x.transport === 'ble'; },
+      socket: (id) => outboundOf(sess(id)),
       peerName: (id) => { const e = this.mesh.get(id); return (e && e.name) || ''; },
       remember: (dir, item, from) => this._remember(dir, item, from),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
@@ -92,7 +97,8 @@ class Clip extends EventEmitter {
 
     // Copies made while a device is away go to its Recent when it's back (shared/clipqueue.js).
     this.away = new (require('../../shared/clipqueue.js').MeshClipQueue)(this, {
-      concealed: () => this._isConcealed('request'),
+      readSample: (allowed) => this._readAwaySample(allowed),
+      takes: (id) => this._takes(id),
       nameOf: (id) => this.mesh.get(id)?.name || id,
       changed: () => this._changed(),
       activePair: opts.activePair,
@@ -100,12 +106,16 @@ class Clip extends EventEmitter {
       currentSocket: (id) => sess(id)?.outbound(),
     });
     const bus = this.bus;
-    bus.on(P.T.CLIP, (m, from) => this._onClip(m, from));
+    bus.on(P.T.CLIP, (m, from, source, ws) => this._onClip(m, from, source, ws));
     bus.on(P.T.CLIP_QUEUE, (m, from, source, ws = source) => {
       if (ws && ws === sess(from)?.outbound()) return this.away.receive(m, from);
     });
-    bus.on(P.T.CLIP_IMAGE, (m, from) => this.images.header(m, from));
-    bus.on(P.T.CLIP_IMAGE_PART, (m, from) => this.images.part(m, from));
+    bus.on(P.T.CLIP_IMAGE, (m, from) => {
+      if (this.images.on && this._takes(from)) this.images.header(m, from);
+    });
+    bus.on(P.T.CLIP_IMAGE_PART, (m, from) => {
+      if (this.images.on && this._takes(from)) this.images.part(m, from);
+    });
     bus.on(P.T.CLIP_POLICY, (m, from, source, ws = source) => {
       const e = this.mesh.get(from);
       if (e) e.pool = m.accept !== false;
@@ -130,6 +140,7 @@ class Clip extends EventEmitter {
       this._applyWatch();
       this._changed();
     });
+    bus.onPeer('transport', (id) => this.images.cancelPeerOutgoing(id));
     this.away.applyLatest = (text, allowed) => this._applyQueuedText(text, allowed);
     if (this.helper) {
       this.helper.on('event', (name, ev) => {
@@ -140,11 +151,17 @@ class Clip extends EventEmitter {
   }
 
   async _applyQueuedText(text, allowed) {
+    if (!allowed()) return;
     const sequence = ++this.receiveSequence;
+    const pending = this.pendingReceive = { allowed };
+    const valid = () => sequence === this.receiveSequence && this.pendingReceive === pending && allowed();
     ++this.receiving;
     try {
-      const current = await this._readText().catch(() => '');
-      if (sequence !== this.receiveSequence || !allowed()) return;
+      // A Universal Clipboard item isn't read to compare: reading it fetches it from the other device.
+      const mayBeRemote = this._anySend() ? this.remote : await this._mayBeRemote();
+      if (!valid()) return;
+      const current = mayBeRemote ? null : await this._readText().catch(() => '');
+      if (!valid()) return;
       if (current !== text) {
         require('../../shared/otp.js').invalidateQuietCopy();
         await this.clipboard.writeText(text);
@@ -156,6 +173,7 @@ class Clip extends EventEmitter {
       this.seen = text;
       this.away.seen = text;
     } finally {
+      if (this.pendingReceive === pending) this.pendingReceive = null;
       this._endReceive();
     }
   }
@@ -193,6 +211,10 @@ class Clip extends EventEmitter {
 
   // Call after settings.clipboard changed.
   applySettings() {
+    if (this.pendingReceive && !this.pendingReceive.allowed()) this.pendingReceive = null;
+    for (const [id, peer] of this.images.peers) {
+      if (!this.images.on || !this._takes(id)) peer.in.drop();
+    }
     this.away.configure();
     const c = this.cfg;
     if (c.historySize < this.history.length) this.history.length = c.historySize;
@@ -219,8 +241,11 @@ class Clip extends EventEmitter {
   // A copy was made on this Mac (helper event). Instant mode sends new copies only, not what was
   // already on the clipboard when the watch began (initial).
   onLocalCopy(ev) {
-    this.concealed = !!(ev && ev.concealed);
+    ++this.clipboardRevision;
+    this.watchedChangeCount = ev?.changeCount;
+    if (ev?.concealed === true && Number.isInteger(ev.changeCount)) this.watchedConcealedChangeCount = ev.changeCount;
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
+    if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
   }
 
@@ -230,6 +255,34 @@ class Clip extends EventEmitter {
 
   async _readText() {
     return String((await this.clipboard.readText()) || '');
+  }
+
+  // The away poll can run while the helper isn't watching. Classify without fetching data,
+  // then check that the text still belongs to the sampled item.
+  async _readAwaySample(allowed) {
+    const revision = this.clipboardRevision;
+    const valid = () => this.helper?.running && allowed();
+    if (!valid()) return;
+    const info = await clipboardInfo(this.helper);
+    const sample = bindSample(this, revision, info);
+    if (!valid() || !sample?.sameItem()) return;
+    // A marker disappearing on the same generation doesn't make it a new local copy.
+    if (info.remote || info.changeCount === this.awayRemoteChangeCount ||
+        info.changeCount === this.watchedRemoteChangeCount) {
+      this.awayRemoteChangeCount = info.changeCount;
+      return { remote: true };
+    }
+    if (this.remote && !Number.isInteger(this.watchedChangeCount)) return;
+    const text = await this._readText();
+    if (!await sample.confirm(valid)) return;
+    return { text, concealed: sample.concealed !== false };
+  }
+
+  // While not sending, only explicit local metadata makes a comparison safe (#364).
+  async _mayBeRemote() {
+    if (!this.helper?.running) return true;
+    const info = await this.helper.request('clipboardInfo').catch(() => null);
+    return info?.remote !== false;
   }
 
   // item: the text, or a picture (shared/clipimage.js).
@@ -262,40 +315,58 @@ class Clip extends EventEmitter {
     return (e && e.name) || String(id).slice(0, 8);
   }
 
-  async _onClip(m, from) {
+  async _onClip(m, from, source, ws) {
     const c = this.cfg;
     if (!c.enabled || !this._takes(from) || !m || !P.clipAllowed(m.text)) return;
     // The phone bridge can report our last send back while a newer local copy is being read. Its
     // clips carry no origin; a mesh device's copy of the same text is a copy, and goes on.
     if (m.o === undefined && m.text === this.lastSync.sent && (this.readsInFlight || this.pending)) return;
+    const session = this.session(from);
+    const active = outboundOf(session);
+    if (!active) return;
+    const socket = ws ?? active; // local phone-bridge injection has no arrival socket
+    const connection = () => session.link?.ws === socket ? session.link : session.ctx;
+    const owner = source ?? connection();
+    const live = () => !!owner && this.session(from) === session && outboundOf(session) === active &&
+      connection() === owner && ingressOf(session, socket) === socket;
+    if (!live()) return;
     const r = this.pool.receive(from, m);
     if (!r.fresh) return;
-    if (r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose clipboard we don't take
+    const origin = r.msg.o;
+    const allowed = () => this._takes(from) && (!origin || origin === from || this._takes(origin));
+    if (!allowed()) return;
     // An older copy than the newest this device knows (its own last copy counts): not applied. The pool
     // relayed it anyway, so each device decides for itself.
-    const name = this._nameOf(r.msg.o, m.on, from);
+    const name = this._nameOf(origin, m.on, from);
     if (!this.latest.accept(r.msg, 'text')) return void console.log(`[clip] text from ${name} (${m.text.length} characters, by ${this._name(from)}) is older than the newest copy here: not applied`);
     const sequence = ++this.receiveSequence;
+    const pending = this.pendingReceive = { allowed };
+    const valid = () => sequence === this.receiveSequence && this.pendingReceive === pending && allowed() && live();
     const text = m.text;
     ++this.receiving;
     try {
-      const write = this.remote || (await this._readText()) !== text;
-      if (sequence !== this.receiveSequence) return void console.log(`[clip] text from ${name}: a newer copy came in meanwhile, not applied`);
+      const mayBeRemote = this._anySend() ? this.remote : await this._mayBeRemote();
+      if (!valid()) return;
+      const write = mayBeRemote || (await this._readText()) !== text;
+      if (!valid()) return;
       this.images.text(); // a picture still on its way either way is out of date
       if (write) {
         require('../../shared/otp.js').invalidateQuietCopy();
         await this.clipboard.writeText(text);
       }
+      const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.
       if (sequence < this.lastAppliedText) return;
       this.lastAppliedText = sequence;
       ++this.readSequence;
       this.lastSync.received = text;
       this.seen = text; // so instant mode doesn't publish it back
+      if (!stillAdmitted) return;
       console.log(`[clip] text from ${name} (${text.length} characters, by ${this._name(from)}): on the clipboard`);
       this._remember('in', text, name);
       this._changed();
     } finally {
+      if (this.pendingReceive === pending) this.pendingReceive = null;
       this._endReceive();
     }
   }
@@ -336,15 +407,38 @@ class Clip extends EventEmitter {
   // The read itself, counted by sendIfChanged while it runs.
   async _readAndSend(why, valid) {
     const c = this.cfg;
-    const text = await this._readText();
+    const read = await readSample(this, why, valid, {
+      picture: true,
+      maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+    });
+    if (!read || !valid()) return;
+    if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
+    const { sample, item } = read;
+    const { info, sameItem } = sample;
+    if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
+    const text = item ? String(item.text || '') : await this._readText();
     if (!valid()) return;
-    if (!text) return this._picture(why, valid);
+    if (!item && !await sample.confirm(valid)) return;
+    if (item?.textBytes > 0) {
+      if (this.cfg.skipConcealed && sample.concealed === true) return this._skip('skipped a password (concealed item)');
+      return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
+    }
+    if (!text) {
+      const guards = { sameItem, changeCount: info.changeCount,
+        validateRead: () => sample.confirm(valid), validateStart: async () => await sample.confirmStart() && !this.receiving,
+        validateSend: sample.confirm, concealment: () => sample.concealed };
+      if (!item) return this._picture(guards);
+      if (item.png) return this._picture(guards, Buffer.from(item.png, 'base64'));
+      if (item.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
+        ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
+      return;
+    }
     const otp = require('../../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     otp.noteClipboardText(text);
     if (text === this.lastSync.sent || text === this.lastSync.received) return;
-    if (c.skipConcealed && (await this._isConcealed(why))) {
-      if (!valid()) return;
+    if (this.cfg.skipConcealed && sample.concealed !== false) {
+      if (sample.concealed !== true) return;
       this.lastSync.sent = text; // don't retry this item
       return this._skip('skipped a password (concealed item)');
     }
@@ -365,21 +459,11 @@ class Clip extends EventEmitter {
     this._changed();
   }
 
-  // The helper's flag for the current item: a copy from the watch, or asked for now (requests).
-  async _isConcealed(why) {
-    if (why === 'instant' || !this.helper || !this.helper.running) return this.concealed;
-    const info = await this.helper.request('clipboardInfo').catch(() => ({}));
-    return !!(info && info.concealed);
-  }
-
   // No text on the clipboard: its picture, if any, to the devices that take pictures.
   // Nobody takes it: offerClipboard() logs why it stays here.
-  async _picture(why, valid) {
-    if (!valid()) return;
-    const concealed = this.images.canSend && this.cfg.skipConcealed && (await this._isConcealed(why));
-    if (!valid()) return;
-    const r = await this.images.offerClipboard(!!concealed);
-    if (!valid()) return;
+  async _picture(guards, png) {
+    const r = await this.images.offerClipboard(false, png, guards);
+    if (!guards.sameItem()) return;
     if (r === 'sent') {
       this.lastSkip = '';
       this._changed();

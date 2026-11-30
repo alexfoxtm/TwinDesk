@@ -66,17 +66,22 @@ function itemsOf(m) {
 // when one is back and its clip.policy says queue, its own queue goes to it (clip.queue, straight
 // to it, not through the pool). clip: the mesh Clip (cfg, bus, lastSync, _readText, _remember,
 // clipboard, onChange); concealed(): the clipboard holds a password now.
+// readSample(allowed) can return {text, concealed} for a stable item or {remote: true} without data.
 class MeshClipQueue {
-  constructor(clip, { concealed = async () => false, nameOf = (id) => id,
-    activePair = (id) => id, knownPair = () => true, currentSocket = () => null, changed = () => clip.onChange() } = {}) {
+  constructor(clip, { concealed = async () => false, readSample = async () => ({ text: await clip._readText() }),
+    nameOf = (id) => id,
+    activePair = (id) => id, knownPair = () => true, currentSocket = () => null,
+    takes = () => clip.cfg.enabled && clip.cfg.receive, changed = () => clip.onChange() } = {}) {
     this.clip = clip;
     this.concealed = concealed;
+    this.readSample = readSample;
     this.nameOf = nameOf;
     this.queues = new Map(); // device id -> ClipQueue
     this.changed = changed;
     this.activePair = activePair;
     this.knownPair = knownPair;
     this.currentSocket = currentSocket;
+    this.takes = takes;
     this.known = new Map();
     this.epoch = 0;
     this.pasteEpoch = 0;
@@ -115,7 +120,8 @@ class MeshClipQueue {
 
   configure() {
     ++this.epoch;
-    ++this.pasteEpoch;
+    // The Mac's async paste checks its own sender consent when settings change.
+    if (!this.applyLatest) ++this.pasteEpoch;
     if (!this.applies()) {
       this.queues.clear();
       this.seen = null;
@@ -131,16 +137,22 @@ class MeshClipQueue {
     const epoch = ++this.epoch;
     const away = this.applies() ? this._away() : [];
     if (!away.length) { this.seen = null; return; }
-    let text;
-    try { text = await this.clip._readText(); } catch (_) { return; }
-    if (epoch !== this.epoch || !this.applies()) return;
+    const allowed = () => epoch === this.epoch && this.applies();
+    let sample;
+    try { sample = await this.readSample(allowed); } catch (_) { return; }
+    if (!sample || !allowed()) return;
+    if (sample.remote === true) {
+      this.seen ??= ''; // a baseline was observed without fetching its text
+      return;
+    }
+    const { text } = sample;
     const previous = this.seen;
     this.seen = text;
     const otp = require('./otp.js');
     if (previous === null || !text || text === previous || text === this.clip.lastSync.received || otp.isQuiet(text)) return;
     otp.noteClipboardText(text);
-    if (this.clip.cfg.skipConcealed && (await this.concealed().catch(() => true))) return;
-    if (epoch !== this.epoch || !this.applies()) return;
+    if (this.clip.cfg.skipConcealed && (sample.concealed ?? await this.concealed().catch(() => true))) return;
+    if (!allowed()) return;
     const stillAway = new Map(this._away());
     let added = false;
     for (const [id, pair] of away) {
@@ -165,7 +177,7 @@ class MeshClipQueue {
   async receive(m, from) {
     const clip = this.clip;
     const socket = this.currentSocket(from);
-    const allowed = () => clip.cfg.enabled && clip.cfg.receive && socket === this.currentSocket(from);
+    const allowed = () => this.takes(from) && socket === this.currentSocket(from);
     if (!allowed()) return;
     const items = itemsOf(m);
     if (!items.length) return;

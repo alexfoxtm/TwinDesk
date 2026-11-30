@@ -3,6 +3,7 @@
 // Request {"id":1,"cmd":"...",...} -> {"id":1,"ok":true,...} | {"id":1,"ok":false,"error":"..."}.
 // Requests without "id" get no reply. Events: {"event":"..."}. Exits when stdin closes.
 import Cocoa
+import ClipboardImageBridge
 import IOKit.hid
 
 // One serial queue writes stdout, so lines never interleave.
@@ -328,7 +329,15 @@ func handle(_ line: String) {
   case "fileSource":
     // Copy shortcut: who is in front, and the files on the clipboard (if any).
     let pb = NSPasteboard.general
+    let count = msg["changeCount"] as? Int
+    if let count {
+      // Automatic clipboard sharing sampled a local item before asking for its files.
+      let info = PasteboardWatch.info()
+      guard info["changeCount"] as? Int == count, info["remote"] as? Bool == false,
+            pb.changeCount == count else { return reply(id, ["changed": true]) }
+    }
     let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    if let count, pb.changeCount != count { return reply(id, ["changed": true]) }
     reply(id, ["front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "",
                "files": urls.map { $0.path }])
   case "requestAccess":
@@ -418,6 +427,66 @@ func handle(_ line: String) {
     reply(id, ["present": UsbWatch.shared.start()])
   case "clipboardInfo":
     reply(id, PasteboardWatch.info())
+  case "clipboardText":
+    // A Universal Clipboard item is fetched from the other device when it is first read, which can
+    // take seconds: read it off the main thread so input and other requests go on meanwhile (#364).
+    let now = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }
+    let nativeLimit = now() + 3_000_000_000 // also bound requests from older callers
+    let deadline = min((msg["deadlineNs"] as? String).flatMap { UInt64($0) } ?? nativeLimit, nativeLimit)
+    let count = NSPasteboard.general.changeCount
+    let picture = msg["picture"] as? Bool == true
+    let checkFiles = msg["checkFiles"] as? Bool == true
+    let protocolTextLimit = 256 * 1024 // shared/protocol.js
+    let maxTextBytes = min(protocolTextLimit, max(0, msg["maxTextBytes"] as? Int ?? protocolTextLimit))
+    DispatchQueue.global(qos: .userInitiated).async {
+      let pb = NSPasteboard.general
+      func read(_ count: Int) -> [String: Any]? {
+        guard pb.changeCount == count, now() < deadline else { return nil }
+        let text = pb.string(forType: .string) ?? ""
+        guard pb.changeCount == count, now() < deadline else { return nil }
+        let urls = checkFiles
+          ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+          : []
+        guard pb.changeCount == count, now() < deadline else { return nil }
+        let textBytes = text.utf8.count
+        var item: [String: Any] = ["changeCount": count]
+        if textBytes <= maxTextBytes {
+          item["text"] = text
+        } else {
+          item["textBytes"] = textBytes
+        }
+        var files: [String] = []
+        var fileBudget = protocolTextLimit
+        for url in urls {
+          let path = url.path
+          fileBudget -= path.utf8.count + 3 // quotes and comma in the JSON list
+          if fileBudget < 0 || textBytes > maxTextBytes {
+            // Clipboard sharing only needs to know that Files should handle this copy.
+            item["hasFiles"] = true
+            files.removeAll()
+            break
+          }
+          files.append(path)
+        }
+        item["files"] = files
+        if picture && text.isEmpty && urls.isEmpty {
+          // Match the Mac clipboard's PNG read: prefer its PNG and convert other NSImage formats.
+          if let png = TDClipboardImagePNG(pb, deadline) {
+            guard pb.changeCount == count, now() < deadline else { return nil }
+            if let fitted = fitClipboardPNG(png, deadline: deadline) {
+              guard pb.changeCount == count, now() < deadline else { return nil }
+              item["png"] = fitted.base64EncodedString()
+            } else {
+              item["pictureTooLarge"] = true
+            }
+          }
+        }
+        // A text, file list or picture from a replacement copy must never be mixed with this item.
+        guard pb.changeCount == count, now() < deadline else { return nil }
+        return item
+      }
+      reply(id, read(count) ?? read(pb.changeCount) ?? ["changed": true])
+    }
   case "audioCapture":
     AudioCapture.shared.set(on: (msg["on"] as? Bool) ?? false) { err in
       if let err = err { replyError(id, err) } else { reply(id) }

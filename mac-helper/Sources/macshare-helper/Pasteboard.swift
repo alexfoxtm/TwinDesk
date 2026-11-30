@@ -2,6 +2,42 @@
 // Watches NSPasteboard.changeCount (cheap) so main reads the text only when it changed, and tells
 // whether the item is marked concealed/transient by a password manager (nspasteboard.org types).
 import Cocoa
+import ImageIO
+import UniformTypeIdentifiers
+
+// Match the PNG byte limit in shared/protocol.js before sending it through the helper pipe.
+func fitClipboardPNG(_ png: Data, deadline: UInt64) -> Data? {
+  let limit = 10 * 1024 * 1024
+  guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
+  if png.count <= limit { return png }
+  guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+        clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
+        let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+        let width = info[kCGImagePropertyPixelWidth as String] as? Int,
+        let height = info[kCGImagePropertyPixelHeight as String] as? Int else { return nil }
+  var dimension = max(width, height)
+  var bytes = png.count
+  for _ in 0..<5 {
+    let scale = sqrt(Double(limit) / Double(bytes)) * 0.9
+    dimension = max(1, Int((Double(dimension) * scale).rounded()))
+    let options = [kCGImageSourceCreateThumbnailFromImageAlways as String: true,
+                   kCGImageSourceThumbnailMaxPixelSize as String: dimension] as [String: Any]
+    let data = NSMutableData()
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+          clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
+          let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+    else { return nil }
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
+          CGImageDestinationFinalize(destination),
+          clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
+    bytes = data.length
+    if bytes > 0 && bytes <= limit { return data as Data }
+  }
+  return nil
+}
 
 final class PasteboardWatch {
   private var timer: Timer?
@@ -16,11 +52,15 @@ final class PasteboardWatch {
 
   static func info() -> [String: Any] {
     let pb = NSPasteboard.general
-    let types = Set((pb.types ?? []).map { $0.rawValue })
+    let before = pb.changeCount
+    let markers = pb.types
+    let after = pb.changeCount
+    guard before == after, let markers else { return ["changeCount": after] }
+    let types = Set(markers.map { $0.rawValue })
     // remote: an item from another Apple device (Universal Clipboard). Its data is fetched from
     // that device when it is first read, behind macOS's "Pasting from …" dialog (#211), so TwinDesk
     // doesn't read it on its own. Reading the types fetches nothing.
-    return ["changeCount": pb.changeCount, "concealed": !types.isDisjoint(with: privateTypes),
+    return ["changeCount": after, "concealed": !types.isDisjoint(with: privateTypes),
             "remote": types.contains("com.apple.is-remote-clipboard")]
   }
 
@@ -51,8 +91,9 @@ final class PasteboardWatch {
     let count = NSPasteboard.general.changeCount
     defer { seenCount = count }
     guard count != lastCount, count == seenCount || lastCount == -1 else { return }
-    lastCount = count
     var ev = PasteboardWatch.info()
+    guard ev["changeCount"] as? Int == count, ev["remote"] is Bool else { return }
+    lastCount = count
     ev["event"] = "clipboard"
     ev["initial"] = first // the item that was there when watching started (not a new copy)
     first = false

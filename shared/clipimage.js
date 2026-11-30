@@ -35,12 +35,13 @@ class ImageOut {
   // A PNG (Buffer) to the other side. True once every piece went; false when a newer copy took
   // its place, the session went or it is too big.
   // stamp {ts, o}: when and where it was copied (shared/clipsync.js Latest, Multi-device).
-  async send(png, { w, h, shot, stamp } = {}) {
+  // onSent records completion before the caller's async continuation can be interrupted.
+  async send(png, { w, h, shot, stamp, stillCurrent, validateSend, onSent } = {}) {
     if (!isPng(png) || png.length > MAX) return false;
     const me = { id: crypto.randomBytes(8).toString('hex') };
     this.current = me;
     const parts = Math.ceil(png.length / PART);
-    const live = () => this.current === me && this.open();
+    const live = () => this.current === me && this.open() && (!stillCurrent || stillCurrent());
     const head = { t: T.CLIP_IMAGE, id: me.id, w: dim(w), h: dim(h), bytes: png.length, parts };
     if (shot) head.shot = true;
     if (stamp) Object.assign(head, { ts: stamp.ts, o: stamp.o });
@@ -48,12 +49,16 @@ class ImageOut {
       if (!live() || this.sendFn(head) === false) return this._done(me, false);
       for (let i = 0; i < parts; i++) {
         while (this.backlog() > HIGH_WATER) {
-          if (!live()) return this._done(me, false);
-          await sleep(15);
+          do {
+            if (!live()) return this._done(me, false);
+            await sleep(15);
+          } while (this.backlog() > HIGH_WATER);
+          if (!live() || (validateSend && !await validateSend())) return this._done(me, false);
         }
         if (!live()) return this._done(me, false);
         if (this.sendFn({ t: T.CLIP_IMAGE_PART, id: me.id, i, data: png.subarray(i * PART, (i + 1) * PART).toString('base64') }) === false) return this._done(me, false);
       }
+      onSent?.();
       return this._done(me, true);
     } catch (_) {
       return this._done(me, false);
@@ -157,12 +162,21 @@ function sigOf(img) {
 
 // The clipboard's picture as a NativeImage (empty when it holds none), and a PNG put on it. Electron
 // 44 (the Mac) has no readImage/writeImage: there it's read() and write() with a ClipboardItem.
-async function readClipImage(clipboard, nativeImage) {
-  if (typeof clipboard.readImage === 'function') return clipboard.readImage();
-  for (const item of await clipboard.read()) {
+async function readClipImage(clipboard, nativeImage, stillCurrent = () => true, validateRead) {
+  if (!stillCurrent() || (validateRead && !await validateRead())) return null;
+  if (typeof clipboard.readImage === 'function') {
+    const image = await clipboard.readImage();
+    return !validateRead || await validateRead() ? image : null;
+  }
+  const items = await clipboard.read();
+  if (!stillCurrent()) return null;
+  for (const item of items) {
     if (!item.types.includes('image/png')) continue;
+    if (validateRead && !await validateRead()) return null;
     const blob = await item.getType('image/png');
-    return nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()));
+    if (!stillCurrent() || (validateRead && !await validateRead())) return null;
+    const bytes = await blob.arrayBuffer();
+    return stillCurrent() && (!validateRead || await validateRead()) ? nativeImage.createFromBuffer(Buffer.from(bytes)) : null;
   }
   return nativeImage.createEmpty();
 }
@@ -190,6 +204,7 @@ class ClipImages {
     this.clipboard = o.clipboard || require('electron').clipboard;
     this.peerImages = false; // the other side's clip.policy: it takes pictures
     this.sig = { sent: '', received: '' }; // the last picture each way (sigOf)
+    this.reservation = null; // picture reserved by a guarded send
     this.out = new ImageOut({ send: o.send, backlog: o.backlog, open: () => this.canSend });
     this.in = new ImageIn();
   }
@@ -214,16 +229,21 @@ class ClipImages {
     this.peerImages = !!m && m.images === true;
   }
 
+  cancelOutgoing() {
+    this.reservation = null;
+    this.out.cancel();
+  }
+
   // The session ended or began again.
   reset() {
     this.peerImages = false;
-    this.out.cancel();
+    this.cancelOutgoing();
     this.in.drop();
   }
 
   // A text copy went or came: a picture still on its way is out of date.
   text() {
-    this.out.cancel();
+    this.cancelOutgoing();
     this.in.drop();
   }
 
@@ -235,27 +255,58 @@ class ClipImages {
     this._got(this.in.part(m)).catch((e) => console.error('[clip] picture not copied:', e.message));
   }
 
-  _read() {
-    return readClipImage(this.clipboard, this.nativeImage);
+  _read(stillCurrent, validateRead) {
+    return readClipImage(this.clipboard, this.nativeImage, stillCurrent, validateRead);
   }
 
   // The clipboard holds no text: its picture, if there is one and it's new, goes over. Returns
   // what happened: '' (nothing to do), 'sent', or why not (for the tab's note).
-  async offerClipboard(concealed) {
-    if (!this.canSend) return '';
-    const img = await this._read();
-    if (img.isEmpty()) return '';
+  async offerClipboard(concealed, png, {
+    ownsSocket, sameItem, changeCount, validateRead, validateStart, validateSend, concealment, targetCurrent,
+  } = {}) {
+    const stillCurrent = () => (!sameItem || sameItem()) && (!ownsSocket || ownsSocket());
+    if (!this.canSend || !stillCurrent()) return '';
+    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read(stillCurrent, validateRead);
+    if (!stillCurrent() || !img || img.isEmpty()) return '';
     const sig = sigOf(img);
-    if (sig === this.sig.sent || sig === this.sig.received) return '';
-    this.sig.sent = sig;
-    if (concealed) return 'skipped a picture marked private';
-    return this._send(img);
+    if (sig === this.sig.sent || sig === this.sig.received ||
+        (sig === this.reservation?.sig && changeCount === this.reservation.changeCount &&
+          this.reservation.stillCurrent())) return '';
+    if (concealed || (!ownsSocket && !sameItem)) {
+      this.sig.sent = sig;
+      return concealed ? 'skipped a picture marked private' : this._send(img, stillCurrent);
+    }
+
+    const reservation = { sig, changeCount, stillCurrent };
+    this.reservation = reservation;
+    let markedPrivate = false;
+    const canPublish = () => {
+      if (this.reservation !== reservation || !stillCurrent()) return false;
+      if (!concealment || !this.o.cfg().skipConcealed) return true;
+      const status = concealment();
+      if (status === true) markedPrivate = true;
+      return status === false;
+    };
+    const markSent = () => {
+      if (this.reservation === reservation) this.sig.sent = sig;
+    };
+    try {
+      const result = canPublish() && await this._send(img, canPublish, {
+        onSent: markSent, validateStart, validateSend, targetCurrent,
+      });
+      const outcome = result || (markedPrivate ? 'skipped a picture marked private' : '');
+      if (outcome && outcome !== 'sent') markSent(); // keep deduplicating skips
+      return outcome;
+    } finally {
+      if (this.reservation === reservation) this.reservation = null;
+    }
   }
 
-  async _send(img) {
+  async _send(img, stillCurrent, { onSent, validateStart, validateSend } = {}) {
     const p = pngOf(img);
+    if (validateStart && (!await validateStart() || !stillCurrent() || !this.canSend)) return '';
     if (!p) return 'skipped a picture over ' + Math.round(MAX / 1048576) + ' MB';
-    const ok = await this.out.send(p.png, { w: p.w, h: p.h });
+    const ok = await this.out.send(p.png, { w: p.w, h: p.h, stillCurrent, validateSend, onSent });
     if (!ok) return '';
     this.o.remember('out', this._item(p, img, false));
     this.o.onChange();
@@ -266,7 +317,7 @@ class ClipImages {
     if (!pic || !this.accept) return;
     const img = this.nativeImage.createFromBuffer(pic.png);
     if (img.isEmpty()) return;
-    this.out.cancel(); // theirs is newer than a picture of ours still going
+    this.cancelOutgoing(); // theirs is newer than a picture of ours still going
     // Before the clipboard changes: the watcher's read of it must already know it came in.
     this.sig.received = sigOf(img);
     if (this.o.onReceiveStart) this.o.onReceiveStart();
@@ -346,10 +397,25 @@ class MeshClipImages extends ClipImages {
     return (this.peers.get(id) || {}).images ? 'takes pictures' : 'Pictures is off there (or an older TwinDesk)';
   }
   // No device takes it: the picture stays here, and the log says why (once per picture).
-  async offerClipboard(concealed) {
-    if (this.canSend) return super.offerClipboard(concealed);
-    const img = await this._read();
-    if (img.isEmpty()) return '';
+  async offerClipboard(concealed, png, guards = {}) {
+    const { sameItem, validateRead } = guards;
+    if (this.canSend) {
+      if (!this.o.socket) return super.offerClipboard(concealed, png, guards);
+      const targets = this.targets.map((id) => {
+        const socket = this.o.socket(id);
+        const epoch = this._peer(id).outboundEpoch;
+        return [id, () => !!socket && socket === this.o.socket(id) &&
+          epoch === this._peer(id).outboundEpoch && this._takes(id)];
+      });
+      const owners = new Map(targets);
+      return super.offerClipboard(concealed, png, {
+        ...guards,
+        ownsSocket: () => targets.some(([, current]) => current()),
+        targetCurrent: (id) => owners.get(id)?.(),
+      });
+    }
+    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read(sameItem, validateRead);
+    if ((sameItem && !sameItem()) || !img || img.isEmpty()) return '';
     const sig = sigOf(img);
     if (sig === this.kept || sig === this.sig.sent || sig === this.sig.received) return '';
     this.kept = sig;
@@ -360,7 +426,7 @@ class MeshClipImages extends ClipImages {
   _peer(id) {
     let p = this.peers.get(id);
     if (!p) {
-      p = { images: false, in: new ImageIn() };
+      p = { images: false, in: new ImageIn(), outboundEpoch: 0 };
       p.out = new ImageOut({ send: (m) => this.o.send(id, m), backlog: () => this.o.backlog(id), open: () => this._takes(id) });
       this.peers.set(id, p);
     }
@@ -388,10 +454,17 @@ class MeshClipImages extends ClipImages {
     const p = id && this.peers.get(id);
     if (!p) return;
     p.images = false;
-    p.out.cancel();
+    this.cancelPeerOutgoing(id);
     p.in.drop();
   }
+  cancelPeerOutgoing(id) {
+    const p = this.peers.get(id);
+    if (!p) return;
+    ++p.outboundEpoch;
+    p.out.cancel();
+  }
   text() {
+    super.text();
     for (const p of this.peers.values()) { p.out.cancel(); p.in.drop(); }
   }
   header(m, from) {
@@ -406,13 +479,19 @@ class MeshClipImages extends ClipImages {
     if (had && !pic && !p.in.cur) this.log(`[clip] a picture from ${this._name(from)} was dropped at piece ${had.got + 1} of ${had.parts} (out of order, too slow or a wrong size)`);
     this._gotFrom(pic, from).catch((e) => console.error('[clip] picture not copied:', e.message));
   }
-  async _send(img) {
+  async _send(img, stillCurrent, { onSent, validateStart, validateSend, targetCurrent } = {}) {
     const p = pngOf(img);
+    if (validateStart && (!await validateStart() || !stillCurrent())) return '';
     if (!p) return 'skipped a picture over ' + Math.round(MAX / 1048576) + ' MB';
-    const ids = this.targets;
+    const ids = targetCurrent ? this.targets.filter(targetCurrent) : this.targets;
+    if (targetCurrent && !ids.length) return '';
     const others = this.o.ids().filter((id) => !ids.includes(id));
     const stamp = this.o.copied ? this.o.copied() : undefined;
-    const went = await Promise.all(ids.map((id) => this._peer(id).out.send(p.png, { w: p.w, h: p.h, stamp })));
+    const went = await Promise.all(ids.map((id) => this._peer(id).out.send(p.png, {
+      w: p.w, h: p.h, stamp,
+      stillCurrent: targetCurrent ? () => stillCurrent() && targetCurrent(id) : stillCurrent,
+      validateSend, onSent,
+    })));
     const ok = went.some(Boolean);
     this.log(`[clip] picture ${p.w}x${p.h}, ${Math.round(p.png.length / 1024)} KB: ` +
       ids.map((id, i) => `${this._name(id)} ${went[i] ? 'sent' : 'not sent (a newer copy, or it left)'}`).join(', ') +
@@ -429,6 +508,7 @@ class MeshClipImages extends ClipImages {
     const img = this.nativeImage.createFromBuffer(pic.png);
     if (img.isEmpty()) return void this.log(`${what}: not a picture this computer can read`);
     if (this.o.newest && !this.o.newest(pic)) return void this.log(`${what}: older than the newest copy here, not applied`);
+    this.cancelOutgoing();
     for (const p of this.peers.values()) p.out.cancel(); // theirs is newer than a picture of ours still going
     this.sig.received = sigOf(img);
     if (this.o.onReceiveStart) this.o.onReceiveStart();
