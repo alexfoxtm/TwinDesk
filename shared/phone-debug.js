@@ -6,7 +6,7 @@ const { OS, T } = require('./protocol.js');
 const { localRoute, localSessionRoute } = require('./local-net.js');
 const { activeSocket } = require('./peerstate.js');
 const { ingressOf } = require('./hub-route.js');
-const { lanSocket } = require('./phone-debug-lan.js');
+const { lanVerifier } = require('./phone-debug-lan.js');
 const { digest, guestPair } = require('./debug-pair.js');
 
 const OPS = ['hello', 'files', 'log'];
@@ -35,7 +35,7 @@ function decoded(bin, max) {
   return bytes.length <= max && bytes.toString('base64') === bin ? bytes : null;
 }
 
-function phoneDebug(hub, { isLan = lanSocket } = {}) {
+function phoneDebug(hub, { verifyLan = lanVerifier() } = {}) {
   const tenures = new Map();
   const pending = new Map();
 
@@ -63,7 +63,7 @@ function phoneDebug(hub, { isLan = lanSocket } = {}) {
   function pairIdentity(id) {
     const { host, guest } = pairs(id);
     const inbound = DESKTOPS.has(host?.os) && host.identity || null;
-    const outbound = DESKTOPS.has(guest?.pairedOs || guest?.os) && guestPair(guest) || null;
+    const outbound = DESKTOPS.has(guest?.diagnosticOs) && guestPair(guest) || null;
     return inbound || outbound ? digest([inbound, outbound]) : null;
   }
 
@@ -78,13 +78,7 @@ function phoneDebug(hub, { isLan = lanSocket } = {}) {
     return tenure;
   }
 
-  function phoneSocket(id, physical = true) {
-    const tenure = authenticatedPhone(id);
-    if (!tenure) return null;
-    return !physical || isLan(tenure.ws) ? tenure : null;
-  }
-
-  function computerHop(id, physical = true) {
+  function computerHop(id) {
     if (!id) return null;
     const s = hub.sessions.get(id);
     if (!s || !DESKTOPS.has(s.peerOs) || s.transport === 'ble' || !localSessionRoute(s)) return null;
@@ -94,14 +88,14 @@ function phoneDebug(hub, { isLan = lanSocket } = {}) {
     if (s.ctx?.ws === tenure.ws) {
       if (s.ctx.expectedClose || hub.server?.clients.get(id) !== s.ctx || host?.os !== s.peerOs ||
           !host.identity || s.ctx.diagnosticPair !== host.identity) return null;
-    } else if (s.link?.ws !== tenure.ws || (guest?.pairedOs || guest?.os) !== s.peerOs ||
+    } else if (s.link?.ws !== tenure.ws || guest?.diagnosticOs !== s.peerOs ||
         !s.link.diagnosticPair || s.link.diagnosticPair !== guestPair(guest)) return null;
-    return !physical || isLan(tenure.ws) ? tenure : null;
+    return tenure;
   }
 
   function recheck() {
     for (const id of tenures.keys()) primary(id);
-    for (const p of pending.values()) if (!p.current(false)) p.done(err('unreachable'));
+    for (const p of pending.values()) if (!p.current()) p.done(err('unreachable'));
   }
 
   hub.on('change', recheck);
@@ -127,36 +121,41 @@ function phoneDebug(hub, { isLan = lanSocket } = {}) {
   });
 
   function tools(id) {
-    const tenure = phoneSocket(id);
+    const tenure = authenticatedPhone(id);
     const grant = tenure?.consent;
     if (!grant) return null;
-    const current = (physical = true) => phoneSocket(id, physical) === tenure && tenure.consent === grant;
-    const ask = (msg, permitted) => new Promise((resolve, reject) => {
-      if (!current() || !permitted()) return reject(err('not allowed'));
-      if ([...pending.values()].some((p) => p.id === id)) return reject(err('busy'));
-      const req = randomBytes(16).toString('hex');
-      const done = (error, result) => {
-        pending.delete(req);
-        clearTimeout(timer);
-        if (error) reject(error); else resolve(result);
-      };
-      const timer = setTimeout(() => done(err('timeout')), 5000);
-      timer.unref();
-      pending.set(req, { id, ws: tenure.ws, grant, op: msg.op, current: physical => current(physical) && permitted(physical), done });
-      if (!hub.bus.send(id, { t: T.PHONE_DBG, req, grant, ...msg })) done(err('unreachable'));
-    });
+    const current = () => authenticatedPhone(id) === tenure && tenure.consent === grant;
+    const ask = async (msg, guard) => {
+      if (!current() || !guard.current()) throw err('not allowed');
+      const proof = await guard.prove();
+      if (!proof?.()) throw err('unreachable');
+      if ([...pending.values()].some((p) => p.id === id)) throw err('busy');
+      return new Promise((resolve, reject) => {
+        const req = randomBytes(16).toString('hex');
+        const done = (error, result) => {
+          if (!pending.delete(req)) return;
+          clearTimeout(timer);
+          if (error) reject(error); else resolve(result);
+        };
+        const timer = setTimeout(() => done(err('timeout')), 5000);
+        timer.unref();
+        pending.set(req, { id, ws: tenure.ws, grant, op: msg.op, current: proof, done });
+        if (!hub.bus.send(id, { t: T.PHONE_DBG, req, grant, ...msg })) done(err('unreachable'));
+      });
+    };
 
     return {
       current,
-      async files(permitted) {
-        const r = await ask({ op: 'files' }, permitted);
+      tenure,
+      async files(guard) {
+        const r = await ask({ op: 'files' }, guard);
         const list = fileList(r.files);
         if (!list) throw err('log unavailable');
         return list;
       },
-      async read(name, from, len, permitted) {
+      async read(name, from, len, guard) {
         if (!NAMES.has(name) || !bounded(from) || !bounded(len, 1)) throw err('log unavailable');
-        const r = await ask({ op: 'read', name, from, len }, permitted);
+        const r = await ask({ op: 'read', name, from, len }, guard);
         const bytes = decoded(r.data, len);
         if (r.name !== name || r.from !== from || r.len !== len || !bounded(r.size, from + len) ||
             !bytes || bytes.length !== len) throw err('log unavailable');
@@ -165,7 +164,7 @@ function phoneDebug(hub, { isLan = lanSocket } = {}) {
     };
   }
 
-  return { tools, computerHop, pairIdentity, recheck };
+  return { tools, computerHop, verifyLan, pairIdentity, recheck };
 }
 
 module.exports = { phoneDebug, OPS, MAX_BYTES, NAMES, bounded, decoded, fileList };

@@ -33,21 +33,23 @@ serves at most one request at a time and eight requests per second.
 
 On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
 **Logs**. The phone answers only its current authenticated paired computer on the local network.
-LAN access requires on-link private IPv4 through Wi-Fi or Ethernet on the active socket. USB
-sessions continue to carry other features. Android log reads require proof of the socket’s
-transport, which the current ADB reverse mapping cannot provide.
+LAN access requires on-link private IPv4 through Wi-Fi or Ethernet on the active socket. macOS
+verifies the live TCP flow. Linux and Windows sessions, USB (ADB reverse), and LAN routes with
+unavailable or inconclusive interface evidence continue to carry ordinary features.
 Computers directly connected to the phone’s owner can ask the owner to relay the logs over a
 verified LAN link. The owner must grant that requester access in its Debug settings. The grant is
-bound to the pairing and is removed when the owner forgets or replaces it. An older Debug
-approval can be renewed by turning it off and back on. The mesh roster advertises direct peers
-only, so other computers cannot discover the phone through an additional desktop.
+bound to the pairing and is removed when the owner forgets or replaces it. Android log sharing
+requires an explicit role recorded at pairing on each side. Pair again to establish the role
+for an older pairing or a mesh introduction, then grant access in Debug if using a relay. The mesh
+roster advertises direct peers only, so other computers cannot discover the phone through an
+additional desktop.
 
 Turning the switch off stops sharing and collection immediately. TwinDesk saves the setting before
 confirming it and offers a retry if the save fails. The files stay on the phone and
 resume rotating when sharing is turned back on. A computer keeps any copies it already fetched in
 its Debug log folder. The files contain fixed TwinDesk event names and timestamps. Requests can list
-these files or read a bounded range. Android screenshots, commands and other device diagnostics
-are outside this feature.
+these files or read a bounded range with a positive length or tail size. Android screenshots,
+commands and other device diagnostics are outside this feature.
 
 The phone sends ordered `phone.dbg.grant` messages on the verified socket. An enable creates a
 fresh grant identifier and Off sends a null grant. The paired computer includes the grant and

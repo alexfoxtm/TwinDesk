@@ -161,7 +161,7 @@ function startDebug(opts) {
     return k.via.find((v) => { const vs = hub.sessions.get(v); return !!vs && vs.connected; }) || null;
   };
 
-  const phones = phoneDebug(hub, { isLan: opts.phoneLan });
+  const phones = phoneDebug(hub, { verifyLan: opts.phoneLan });
   const phoneGrant = (id) => {
     const d = debugSettings(settings);
     if (!d.allow.includes(id)) return null;
@@ -193,6 +193,7 @@ function startDebug(opts) {
     route,
     phone: phones.tools,
     phoneHop: phones.computerHop,
+    phoneRoute: phones.verifyLan,
     phoneGrant,
     isAndroid,
     nameOf,

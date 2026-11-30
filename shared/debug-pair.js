@@ -4,7 +4,13 @@
 const { sha256Hex, OS } = require('./protocol.js');
 
 const digest = (fields) => sha256Hex(JSON.stringify(fields));
-const hostPair = (p) => p?.tokenHash && digest(['debug host pair', p.id, p.pairedOs || p.os || OS.WIN, p.tokenHash]);
-const guestPair = (p) => p?.fp && p?.token && digest(['debug guest pair', p.macId, p.pairedOs || p.os || OS.MAC, p.fp, p.token]);
+const roles = new Set(Object.values(OS));
+const diagnosticRole = (os) => roles.has(os) ? os : null;
 
-module.exports = { digest, hostPair, guestPair };
+// Earlier records have only the mutable session OS or an inferred pairedOs.
+const hostPair = (p) => p?.tokenHash && diagnosticRole(p.diagnosticOs)
+  ? digest(['debug host pair', p.id, p.diagnosticOs, p.tokenHash]) : null;
+const guestPair = (p) => p?.fp && p?.token && diagnosticRole(p.diagnosticOs)
+  ? digest(['debug guest pair', p.macId, p.diagnosticOs, p.fp, p.token]) : null;
+
+module.exports = { diagnosticRole, digest, hostPair, guestPair };

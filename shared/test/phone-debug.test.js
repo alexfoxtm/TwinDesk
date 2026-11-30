@@ -9,7 +9,7 @@ const { Mesh } = require('../mesh.js');
 const { Heard } = require('../peerstate.js');
 const { startDebug } = require('../debug-start.js');
 const { hostPair } = require('../debug-pair.js');
-const { lanSocket, physicalInterface } = require('../phone-debug-lan.js');
+const { lanVerifier, physicalInterface } = require('../phone-debug-lan.js');
 const { OS, T, PROTOCOL_VERSION, sha256Hex } = require('../protocol.js');
 const applog = require('../applog.js');
 
@@ -34,7 +34,7 @@ function desktop(id, platform, deliver) {
       list: () => [...pairs.values()],
       diagnosticPair: peer => {
         const p = pairs.get(peer);
-        return p ? { identity: hostPair(p), os: p.pairedOs } : null;
+        return p ? { identity: hostPair(p), os: p.diagnosticOs } : null;
       },
     },
     mesh: new Mesh({ selfId: id }), heard: new Heard(),
@@ -42,17 +42,18 @@ function desktop(id, platform, deliver) {
   });
   hub.sessions.list = () => [...hub.sessions.values()];
   hub.bus = hub._makeBus();
+  let physical = flow => flow.socket.fixtureInterface;
   const settings = { mesh: {} };
   let saves = 0;
   const service = startDebug({ app: { getVersion: () => 'fixture' }, hub, device, settings,
     save: () => { saves++; },
-    phoneLan: ws => lanSocket(ws, () => IFACES, socket => socket.fixtureInterface),
+    phoneLan: lanVerifier(() => IFACES, flow => physical(flow)),
   });
   function connect(peer, os) {
     const ws = { readyState: 1, bufferedAmount: 0, _socket: {
-      remoteAddress: '192.168.1.20', localAddress: '192.168.1.10', fixtureInterface: 'en0',
+      remoteAddress: '192.168.1.20', localAddress: '192.168.1.10', localPort: 47800, remotePort: 59001, fixtureInterface: 'en0',
     } };
-    const pair = pairs.get(peer) || { id: peer, os, pairedOs: os, tokenHash: sha256Hex('fixture-' + peer) };
+    const pair = pairs.get(peer) || { id: peer, os, diagnosticOs: os, tokenHash: sha256Hex('fixture-' + peer) };
     pairs.set(peer, pair);
     const ctx = { authed: true, os, ws, address: ws._socket.remoteAddress,
       deviceId: peer, name: peer, mesh: true, diagnosticPair: hostPair(pair) };
@@ -75,7 +76,7 @@ function desktop(id, platform, deliver) {
     pairs.delete(id);
     hub.emit('change');
   };
-  return { hub, service, connect, receive, allow, forget, pairs, get saves() { return saves; } };
+  return { hub, service, connect, receive, allow, forget, pairs, physicalWith: fn => { physical = fn; }, get saves() { return saves; } };
 }
 
 function setup() {
@@ -136,17 +137,26 @@ test('production rosters expose the one-owner relay, backed by verified LAN and 
   assert.equal((await ask(B, 'log', { file: FILE, grep: 'COMPUTER' })).bin.toString(), '2000 COMPUTER_CONNECTED\n');
   await assert.rejects(ask(B, 'shot'), { code: 'unknown op' });
 
-  // The Linux route query affirms both hardware and the route for the actual endpoint tuple.
-  const endpoints = { localAddress: '192.168.1.10', remoteAddress: '192.168.1.20', localPort: 40370, remotePort: 47800 };
-  const resolve = dev => (bin, args) => {
-    assert.equal(bin, 'ip');
-    assert.deepEqual(args.slice(-6), ['ipproto', 'tcp', 'sport', '40370', 'dport', '47800']);
-    return JSON.stringify([{ dev }]);
+  const flow = { iface: 'en0', local: '192.168.1.10', remote: '192.168.1.20', localPort: 40370, remotePort: 47800 };
+  const sample = (row, hardware = 'Wi-Fi') => async (bin, args) => {
+    if (bin === '/usr/bin/nettop') {
+      assert.deepEqual(args, ['-L', '1', '-n', '-m', 'tcp', '-p', '120', '-J', 'interface,state']);
+      return `,interface,state,\nnode.120,,,\n${row}\n`;
+    }
+    if (bin === '/sbin/route') {
+      assert.deepEqual(args, ['-n', 'get', '-inet', '-ifscope', 'en0', flow.remote]);
+      return 'interface: en0\nflags: <UP,HOST,LLINFO>\n';
+    }
+    assert.equal(bin, '/usr/sbin/networksetup');
+    return `Hardware Port: ${hardware}\nDevice: en0\n`;
   };
-  assert.equal(physicalInterface('linux', endpoints, resolve('wlan0'), () => '/sys/devices/pci0000:00/0000:00:14.3', () => '1'), 'wlan0');
-  assert.equal(physicalInterface('linux', endpoints, resolve('wg0'), () => '/sys/devices/virtual/net/wg0', () => '1'), null);
-  assert.equal(physicalInterface('darwin', endpoints, (bin) => bin === '/sbin/route'
-    ? 'interface: en0\nflags: <UP,HOST,LLINFO>\n' : 'Hardware Port: Wi-Fi\nDevice: en0\n'), 'en0');
+  const row = 'tcp4 192.168.1.10:40370<->192.168.1.20:47800,en0,Established,';
+  assert.equal(await physicalInterface('darwin', flow, sample(row), 120), 'en0');
+  assert.equal(await physicalInterface('darwin', flow, sample(row.replace('40370', '40371')), 120), null);
+  assert.equal(await physicalInterface('darwin', flow, sample(row.replace('en0', 'utun0')), 120), null);
+  assert.equal(await physicalInterface('darwin', flow, sample(row, 'Bluetooth PAN'), 120), null);
+  assert.equal(await physicalInterface('linux', flow, sample(row), 120), null);
+  assert.equal(await physicalInterface('win32', flow, sample(row), 120), null);
 
   phoneSocket._socket.fixtureInterface = 'wg0';
   await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
@@ -181,7 +191,7 @@ test('phone log validation and queued sends reject malformed or retired grants, 
     const server = new EventEmitter();
     server.authenticate = () => {};
     const token = '42'.repeat(32);
-    const saved = { id: 'fixture-peer', os: OS.WIN, tokenHash: sha256Hex(token), oldHashes: [sha256Hex('84'.repeat(32))] };
+    const saved = { id: 'fixture-peer', os: OS.WIN, pairedOs: OS.WIN, tokenHash: sha256Hex(token), oldHashes: [sha256Hex('84'.repeat(32))] };
     const storage = { read: (file, fallback) => file === 'paired.json' ? [saved] : fallback, write: () => {} };
     const pairing = new Pairing(server, { id: 'owner', macId: 'owner' }, { storage });
     const hello = { v: PROTOCOL_VERSION, id: saved.id, token, os: OS.ANDROID };
@@ -189,7 +199,10 @@ test('phone log validation and queued sends reject malformed or retired grants, 
     pairing._hello(ctx, hello);
     assert.equal(saved.os, OS.ANDROID);
     assert.equal(ctx.diagnosticPair, null);
-    assert.equal(pairing.diagnosticPair(saved.id).os, OS.WIN);
+    assert.equal(pairing.diagnosticPair(saved.id).os, null);
+    pairing._hello(ctx, { ...hello, os: OS.WIN });
+    assert.equal(ctx.diagnosticPair, null, 'ordinary hello cannot establish a missing pairing-time role');
+    saved.diagnosticOs = OS.WIN; // fixture for a newly confirmed explicit role
     pairing._hello(ctx, { ...hello, os: OS.WIN, token: '84'.repeat(32) });
     assert.equal(ctx.diagnosticPair, null, 'old credentials may still connect for ordinary features');
     pairing._hello(ctx, { ...hello, os: OS.WIN });
@@ -283,4 +296,39 @@ test('phone log validation and queued sends reject malformed or retired grants, 
   assert.equal(traffic.slice(before).some(({ msg }) => msg.t === 'dbg.phone.res'), false);
   B.hub._peerEvent('closed', 'C');
   await assert.rejects(pending, { code: 'unreachable' });
+});
+
+
+test('an asynchronous LAN probe is shared only for the observed socket and cannot outlive consent or route revision', async () => {
+  const { C, grant, traffic, phoneSocket } = setup();
+  let release;
+  let probes = 0;
+  let started;
+  const checking = new Promise(resolve => { started = resolve; });
+  C.physicalWith(() => {
+    probes++;
+    started();
+    return new Promise(resolve => { release = resolve; });
+  });
+  grant(GRANT);
+  const ask = () => C.service.debug.ask(PHONE, 'files');
+  const one = assert.rejects(ask(), { code: 'unreachable' });
+  const two = assert.rejects(ask(), { code: 'unreachable' });
+  await checking;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(probes, 1);
+  grant(NEXT_GRANT);
+  release('en0');
+  await Promise.all([one, two]);
+  assert.equal(traffic.filter(({ msg }) => msg.t === T.PHONE_DBG).length, 0);
+
+  let obsolete;
+  C.physicalWith(() => new Promise(resolve => { obsolete = resolve; }));
+  const moved = assert.rejects(ask(), { code: 'unreachable' });
+  await new Promise(resolve => setImmediate(resolve));
+  phoneSocket._socket = { ...phoneSocket._socket, remotePort: 59002 };
+  C.physicalWith(flow => flow.socket.fixtureInterface);
+  assert.deepEqual((await ask()).data, [{ name: FILE, size: LOG.length }]);
+  obsolete('en0');
+  await moved;
 });

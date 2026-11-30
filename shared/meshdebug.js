@@ -76,6 +76,7 @@ class MeshDebug {
       phone: () => null,
       isAndroid: () => false,
       phoneHop: () => null,
+      phoneRoute: async () => null,
       phoneGrant: () => null,
       hold: () => {},
       onServed: () => {},
@@ -108,7 +109,7 @@ class MeshDebug {
   // -> Promise<{data, bin: Buffer | null}>; rejects with an Error whose code is the device's answer
   // ('not allowed', 'bluetooth', …), 'unreachable', 'no answer' or 'timeout'.
   // bin: put's piece (a Buffer, at most PIECE).
-  ask(to, op, args = {}, bin = null) {
+  async ask(to, op, args = {}, bin = null) {
     if (!OPS.includes(op)) return Promise.reject(err('unknown op'));
     if (bin && (op !== 'put' || !Buffer.isBuffer(bin) || bin.length > PIECE)) return Promise.reject(err('bad piece'));
     if (to === this.self) return this._serveSelf(op, args, bin);
@@ -116,21 +117,30 @@ class MeshDebug {
     const phoneRequest = phoneLog ? phoneArgs(op, args, true) : null;
     if (phoneLog && !phoneRequest) return Promise.reject(err(PHONE_OPS.includes(op) ? 'log unavailable' : 'unknown op'));
     const phone = phoneLog && this.phone(to);
-    if (phone) return this._doPhone(phone, op, phoneRequest, () => true);
+    if (phone) {
+      const guard = this._phoneGuard(phone.current, phone.tenure);
+      const out = await this._doPhone(phone, op, phoneRequest, guard, true);
+      const proof = await guard.prove();
+      if (!proof?.()) throw err('unreachable');
+      return out;
+    }
     const quiet = this.silent.get(to);
     if (quiet && op !== 'hello' && this.now() - quiet < RETRY_MS) return Promise.reject(err('no answer'));
     const hop = this.route(to);
     const tenure = phoneLog && hop !== to ? this.phoneHop(hop) : null;
-    if (!hop || (phoneLog && !tenure)) return Promise.reject(err('unreachable'));
+    if (!hop || (phoneLog && !tenure)) throw err('unreachable');
+    const guard = tenure && this._phoneGuard(() => this.route(to) === hop && this.phoneHop(hop) === tenure, tenure);
+    const proof = guard && await guard.prove();
+    if (guard && !proof?.()) throw err('unreachable');
     const req = phoneLog ? randomBytes(16).toString('hex')
       : `${this.self.slice(0, 8)}-${(++this.n).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     return new Promise((resolve, reject) => {
       const p = { to, op, resolve, reject, parts: [], data: undefined, got: false,
-        phone: phoneLog ? { hop, tenure, args: phoneRequest } : null };
+        phone: phoneLog ? { hop, tenure, guard, args: phoneRequest } : null };
       const done = (e, v) => {
+        if (!this.pending.delete(req)) return;
         clearTimeout(p.first);
         clearTimeout(p.all);
-        this.pending.delete(req);
         this.onAsked({ at: this.now(), to, op, ok: !e, error: e ? e.code : '' });
         if (e) reject(e); else resolve(v);
       };
@@ -147,7 +157,7 @@ class MeshDebug {
       if (bin && this.transportOf(hop) === 'ble') return done(err('bluetooth'));
       const msg = { t: phoneLog ? PHONE_REQ : 'dbg.req', req, from: this.self, to, hops: 0, op, args: phoneRequest || clean(args), ...(bin ? { bin: bin.toString('base64') } : {}) };
       if (!bin) {
-        if (!this.bus.send(hop, msg)) done(err('unreachable'));
+        if ((guard && !proof()) || !this.bus.send(hop, msg)) done(err('unreachable'));
         return;
       }
       this._sendTo(hop, msg); // a piece waits its turn behind what's queued on that socket
@@ -160,10 +170,12 @@ class MeshDebug {
     return !at || this.now() - at >= RETRY_MS;
   }
 
-  _onPhoneRes(m, sender, socket) {
+  async _onPhoneRes(m, sender, socket) {
     const p = m && this.pending.get(m.req);
     if (!p?.phone || p.phone.hop !== sender || p.phone.tenure.ws !== socket) return;
-    if (this.phoneHop(sender) !== p.phone.tenure) return p.done(err('unreachable'));
+    const proof = await p.phone.guard.prove();
+    if (this.pending.get(m.req) !== p) return;
+    if (!proof?.()) return p.done(err('unreachable'));
     const answer = p.to === m.from && m.to === this.self && p.op === m.op && phoneAnswer(m, p.phone.args);
     if (!answer) return p.done(err('log unavailable'));
     this.silent.delete(p.to);
@@ -258,15 +270,16 @@ class MeshDebug {
   }
 
   // In order per device, each message only while that socket has less than HIGH_WATER queued.
-  _sendTo(id, msg, current) {
+  _sendTo(id, msg, guard) {
     const prev = this.queues.get(id) || Promise.resolve();
     const next = prev.then(async () => {
       for (let i = 0; i < 600 && this.queued(id) > HIGH_WATER; i++) {
-        if (current && !current(false)) return;
+        if (guard && !guard.current()) return false;
         await this.wait(50);
       }
-      if (!current || current()) return this.bus.send(id, msg);
-      return false;
+      if (!guard) return this.bus.send(id, msg);
+      const proof = await guard.prove();
+      return proof?.() ? this.bus.send(id, msg) : false;
     }).catch(() => {});
     this.queues.set(id, next);
     next.then(() => { if (this.queues.get(id) === next) this.queues.delete(id); });
@@ -280,29 +293,41 @@ class MeshDebug {
     return ok.includes(m.from) && (sender === m.from || ok.includes(sender));
   }
 
+  _phoneGuard(current, ...tenures) {
+    return {
+      current,
+      prove: async () => {
+        if (!current()) return null;
+        const routes = await Promise.all(tenures.map(tenure => this.phoneRoute(tenure)));
+        const proof = () => current() && routes.every(route => route?.());
+        return proof() ? proof : null;
+      },
+    };
+  }
+
   async _servePhone(m, tenure) {
     const sender = m.from;
-    const sameHop = (physical = true) => this.phoneHop(sender, physical) === tenure;
+    const sameHop = () => this.phoneHop(sender) === tenure;
     const grant = this.phoneGrant(sender);
-    const permitted = (physical = true) => !!grant && this.phoneGrant(sender) === grant && sameHop(physical);
+    const permitted = () => !!grant && this.phoneGrant(sender) === grant;
     const header = { t: PHONE_RES, req: m.req, from: m.to, to: sender, op: m.op, part: 0, more: false };
-    const reply = (payload, current = sameHop) => this._sendTo(sender, { ...header, ...payload }, current);
+    const hopGuard = this._phoneGuard(sameHop, tenure);
+    const reply = (payload, guard = hopGuard) => this._sendTo(sender, { ...header, ...payload }, guard);
     if (m.op !== 'hello' && !grant) return reply({ error: 'not allowed' });
     const phone = this.phone(m.to);
     if (!phone) return reply({ error: 'unreachable' });
-    const current = (physical = true) => permitted(physical) && phone.current(physical);
+    const allowed = permitted();
+    const current = () => sameHop() && phone.current() && (!allowed || permitted());
+    const guard = this._phoneGuard(current, tenure, phone.tenure);
     const entry = { at: this.now(), from: sender, op: m.op, ok: false, error: '' };
     try {
-      const out = await this._doPhone(phone, m.op, m.args, permitted);
+      const out = await this._doPhone(phone, m.op, m.args, guard, allowed);
       const payload = { data: out.data, ...(out.bin ? { bin: out.bin.toString('base64') } : {}) };
       const valid = phoneAnswer({ ...header, ...payload }, m.args);
       if (!valid) throw err('log unavailable');
-      if (m.op === 'hello') {
-        return reply({ data: valid.data }, physical => sameHop(physical) && phone.current(physical) &&
-          (!valid.data.allowed || permitted(physical)));
-      }
-      entry.ok = await reply({ data: valid.data, ...(valid.bin ? { bin: valid.bin.toString('base64') } : {}) }, current) === true;
-      if (!entry.ok) throw err('not allowed');
+      const sent = await reply({ data: valid.data, ...(valid.bin ? { bin: valid.bin.toString('base64') } : {}) }, guard);
+      entry.ok = sent === true;
+      if (!entry.ok) throw err('unreachable');
     } catch (e) {
       entry.error = PHONE_ERRORS.has(e.code) ? e.code : 'log unavailable';
       await reply({ error: entry.error });
@@ -311,16 +336,16 @@ class MeshDebug {
     }
   }
 
-  async _doPhone(phone, op, args, permitted) {
-    if (op === 'hello') return { data: { phone: true, ops: PHONE_OPS, allowed: permitted(false), anyCommand: false } };
-    const files = await phone.files(permitted);
-    if (!phone.current(false) || !permitted(false)) throw err('not allowed');
+  async _doPhone(phone, op, args, guard, allowed) {
+    if (op === 'hello') return { data: { phone: true, ops: PHONE_OPS, allowed, anyCommand: false } };
+    const files = await phone.files(guard);
+    if (!guard.current()) throw err('not allowed');
     if (op === 'files') return { data: files };
     const f = files.find(x => x.name === args.file);
     if (!f) throw err('no such log');
     const { from, len } = phoneRange(f.size, args);
-    const bytes = len ? await phone.read(f.name, from, len, permitted) : Buffer.alloc(0);
-    if (!phone.current() || !permitted()) throw err('not allowed');
+    const bytes = len ? await phone.read(f.name, from, len, guard) : Buffer.alloc(0);
+    if (!guard.current()) throw err('not allowed');
     const data = { file: f.name, size: f.size, from, len };
     if (!args.grep) {
       if (bytes.length !== len) throw err('log unavailable');

@@ -12,7 +12,7 @@ const Tailnet = require('../../shared/tailnet.js'); // away from its network: it
 const Quiet = require('../../shared/quiet.js'); // idle sessions stop pinging every second (#143)
 const { linkLane, peerIp } = require('../../shared/inputlane.js');
 
-const { guestPair } = require('../../shared/debug-pair.js');
+const { diagnosticRole, guestPair } = require('../../shared/debug-pair.js');
 const T = P.T;
 // A host without `os` is an older Mac.
 const osOf = (o) => (Object.values(P.OS).includes(o) ? o : P.OS.MAC);
@@ -422,7 +422,7 @@ class Link {
       port: ps.port,
       fp: this.seenFp,
       token: msg.token,
-      pairedOs: osOf(msg.os),
+      diagnosticOs: diagnosticRole(msg.os),
       os: osOf(msg.os), // the host's OS; older Macs send none
     };
     this.store.save(this.pairing);
@@ -441,12 +441,9 @@ class Link {
     if (!Tailnet.same(tail, this.pairing.tail) && (tail.length || this.pairing.tail)) { this.pairing.tail = tail; this.store.save(this.pairing); }
     this.resumeKey = typeof msg.resume === 'string' ? msg.resume : ''; // older hosts: none, no moving
     this.resumeAt = this.resumeBackoff ? Date.now() + this.resumeBackoff : 0; // a move that didn't last waits, even after a reconnect
-    const pairedOs = this.pairing.pairedOs || osOf(this.pairing.os);
     const os = osOf(msg.os || this.pairing.os);
-    this.diagnosticPair = msg.macId === this.pairing.macId && msg.os === pairedOs ? this._diagnosticHello : null;
-    const storeRole = this.pairing.pairedOs !== pairedOs;
-    this.pairing.pairedOs = pairedOs;
-    if (storeRole || (typeof msg.macName === 'string' && msg.macName && msg.macName !== this.pairing.macName) || os !== this.pairing.os) {
+    this.diagnosticPair = msg.macId === this.pairing.macId && msg.os === this.pairing.diagnosticOs ? this._diagnosticHello : null;
+    if ((typeof msg.macName === 'string' && msg.macName && msg.macName !== this.pairing.macName) || os !== this.pairing.os) {
       if (typeof msg.macName === 'string' && msg.macName) this.pairing.macName = msg.macName;
       this.pairing.os = os;
       this.store.save(this.pairing);

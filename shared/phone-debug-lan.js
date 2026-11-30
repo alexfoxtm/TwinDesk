@@ -1,80 +1,98 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 'use strict';
 
-const { execFileSync } = require('child_process');
-const { readFileSync, realpathSync } = require('fs');
+const { execFile } = require('child_process');
 const { isIPv4 } = require('net');
 const { networkInterfaces } = require('os');
+const { promisify } = require('util');
 const { ifaceFor } = require('./lantype.js');
 const { localAddress } = require('./local-net.js');
 
+const exec = promisify(execFile);
+const run = async (command, args) => (await exec(command, args, {
+  encoding: 'utf8', timeout: 2500, maxBuffer: 256 * 1024, env: { ...process.env, LC_ALL: 'C' },
+})).stdout;
 const ipv4 = (address) => String(address || '').replace(/^::ffff:/i, '');
-const run = (command, args) => execFileSync(command, args, {
-  encoding: 'utf8', timeout: 2500, maxBuffer: 256 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
-});
+const port = (value) => Number.isInteger(value) && value >= 1 && value <= 65535;
+const media = /^(?:Wi-Fi|AirPort|Ethernet|Thunderbolt Ethernet|Ethernet Adapter \(\w+\)|USB [0-9/]+ LAN)$/;
 
-// Verify the OS route for the socket's endpoints and the adapter behind that route. Private
-// addresses, interface names and even an Ethernet link type alone don't identify hardware.
-function physicalInterface(platform, socket, command = run, realpath = realpathSync, read = readFileSync) {
-  const local = ipv4(socket?.localAddress);
-  const remote = ipv4(socket?.remoteAddress);
-  if (!isIPv4(local) || !isIPv4(remote)) return null;
-  if (platform === 'linux') {
+async function physicalInterface(platform, flow, command = run, pid = process.pid) {
+  // Only macOS currently exposes a supported observation of this live TCP flow. A
+  // routing-table lookup, even with the full tuple, cannot establish which device it uses.
+  if (platform !== 'darwin') return null;
+  const { local, remote, localPort, remotePort, iface } = flow;
+  const [flows, ports, route] = await Promise.all([
+    command('/usr/bin/nettop', ['-L', '1', '-n', '-m', 'tcp', '-p', String(pid), '-J', 'interface,state']),
+    command('/usr/sbin/networksetup', ['-listallhardwareports']),
+    command('/sbin/route', ['-n', 'get', '-inet', '-ifscope', iface, remote]),
+  ]);
+  // nettop's kernel TCP descriptor reports the interface of the established socket.
+  const lines = flows.trimEnd().split(/\r?\n/);
+  if (lines[0] !== ',interface,state,' || !lines[1]?.endsWith(`.${pid},,,`)) return null;
+  const key = `tcp4 ${local}:${localPort}<->${remote}:${remotePort},`;
+  const matches = lines.slice(2).filter(line => line.startsWith(key));
+  if (matches.length !== 1 || matches[0] !== `${key}${iface},Established,`) return null;
+  const hardware = [...ports.matchAll(/^Hardware Port: (.+)\r?\nDevice: (\w+)[ \t]*$/gm)]
+    .filter(m => m[2] === iface);
+  if (hardware.length !== 1 || !media.test(hardware[0][1])) return null;
+  const routeIface = route.match(/^\s*interface:\s*(\w+)\s*$/m)?.[1];
+  const flags = route.match(/^\s*flags:\s*<([^>]+)>/m)?.[1]?.split(',');
+  return routeIface === iface && flags?.includes('UP') && !flags.some(f => ['GATEWAY', 'REJECT', 'BLACKHOLE'].includes(f))
+    ? iface : null;
+}
+
+function lanVerifier(interfaces = networkInterfaces, physical = flow => physicalInterface(process.platform, flow)) {
+  const observed = new WeakMap();
+
+  function inspect(ws) {
+    const socket = ws?._socket;
+    const local = ipv4(socket?.localAddress);
+    const remote = ipv4(socket?.remoteAddress);
+    if (ws?.readyState !== 1 || !socket || socket.destroyed || !isIPv4(local) || !isIPv4(remote) ||
+        local === remote || local.startsWith('127.') || remote.startsWith('127.') ||
+        !localAddress(remote) || !localAddress(local)) return null;
     const { localPort, remotePort } = socket;
-    if (![localPort, remotePort].every(p => Number.isInteger(p) && p >= 1 && p <= 65535)) return null;
-    const routes = JSON.parse(command('ip', ['-j', '-4', 'route', 'get', remote, 'from', local,
-      'ipproto', 'tcp', 'sport', String(localPort), 'dport', String(remotePort)]));
-    const route = routes.length === 1 ? routes[0] : null;
-    if (!route?.dev || route.gateway || (route.type && route.type !== 'unicast') ||
-        !/^[\w.-]{1,15}$/.test(route.dev) || route.dev === '.' || route.dev === '..') return null;
-    const iface = `/sys/class/net/${route.dev}`;
-    const device = realpath(`${iface}/device`);
-    if (!device.startsWith('/sys/devices/') || device.startsWith('/sys/devices/virtual/') ||
-        read(`${iface}/type`, 'utf8').trim() !== '1') return null;
-    return route.dev;
+    if (!port(localPort) || !port(remotePort)) return null;
+    const matches = Object.entries(interfaces()).flatMap(([iface, list]) =>
+      list.filter(a => a.address === local).map(address => ({ iface, address })));
+    if (matches.length !== 1) return null;
+    const { iface, address } = matches[0];
+    if (!/^\w+$/.test(iface) || !ifaceFor(remote, { [iface]: [address] })) return null;
+    const revision = JSON.stringify([local, localPort, remote, remotePort, iface, address.netmask, address.mac]);
+    return { socket, revision, local, localPort, remote, remotePort, iface };
   }
-  if (platform === 'darwin') {
-    const route = command('/sbin/route', ['-n', 'get', '-inet', remote]);
-    const iface = route.match(/^\s*interface:\s*(\w+)\s*$/m)?.[1];
-    const flags = route.match(/^\s*flags:\s*<([^>]+)>/m)?.[1]?.split(',');
-    if (!iface || !flags?.includes('UP') || flags.some(f => ['GATEWAY', 'REJECT', 'BLACKHOLE'].includes(f))) return null;
-    const ports = command('/usr/sbin/networksetup', ['-listallhardwareports']);
-    const port = [...ports.matchAll(/^Hardware Port: (.+)\r?\nDevice: (\w+)\s*$/gm)].find(m => m[2] === iface)?.[1];
-    return port && /^(?:Wi-Fi|AirPort|Ethernet|Thunderbolt Ethernet|Ethernet Adapter \(\w+\)|USB [0-9/]+ LAN)$/.test(port)
-      ? iface : null;
+
+  function observe(tenure) {
+    const flow = inspect(tenure.ws);
+    const before = observed.get(tenure);
+    if (!flow) { observed.delete(tenure); return null; }
+    if (before?.flow.socket === flow.socket && before.flow.revision === flow.revision) return before;
+    const next = { flow, pending: null };
+    observed.set(tenure, next);
+    return next;
   }
-  if (platform === 'win32') {
-    const script = `
-      $ErrorActionPreference = 'Stop'
-      $routes = @(Find-NetRoute -LocalIPAddress '${local}' -RemoteIPAddress '${remote}' |
-        Where-Object { $_.NextHop -eq '0.0.0.0' -and $_.DestinationPrefix -ne '0.0.0.0/0' })
-      if ($routes.Count -ne 1) { exit 1 }
-      $adapters = @(Get-NetAdapter -Physical | Where-Object {
-        $_.InterfaceIndex -eq $routes[0].InterfaceIndex -and $_.Status -eq 'Up' -and $_.InterfaceType -in 6,71
-      })
-      if ($adapters.Count -ne 1) { exit 1 }
-      $adapters[0].Name
-    `;
-    return command('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]).trim() || null;
-  }
-  return null;
+
+  return async function verify(tenure) {
+    try {
+      const sample = observe(tenure);
+      if (!sample) return null;
+      const current = () => {
+        try { return observe(tenure) === sample; } catch { return false; }
+      };
+      // Share overlapping probes for this exact observed socket and revision. A later
+      // check takes a fresh OS sample instead of reusing a positive route indefinitely.
+      if (!sample.pending) {
+        sample.pending = Promise.resolve().then(() => physical(sample.flow)).catch(() => null).then(iface => {
+          if (iface !== sample.flow.iface && observed.get(tenure) === sample) observed.delete(tenure);
+          return iface;
+        }).finally(() => { sample.pending = null; });
+      }
+      const iface = await sample.pending;
+      return iface === sample.flow.iface && current() ? current : null;
+    } catch {
+      return null;
+    }
+  };
 }
 
-function lanSocket(ws, interfaces = networkInterfaces, physical = socket => physicalInterface(process.platform, socket)) {
-  const socket = ws?._socket;
-  const peer = ipv4(socket?.remoteAddress);
-  const local = ipv4(socket?.localAddress);
-  if (!isIPv4(peer) || !isIPv4(local) || peer.startsWith('127.') || local.startsWith('127.') ||
-      !localAddress(peer) || !localAddress(local)) return false;
-  try {
-    // An address held by several interfaces cannot identify this socket's interface.
-    const matches = Object.entries(interfaces()).filter(([, list]) => list.some(a => a.address === local));
-    if (matches.length !== 1) return false;
-    const [iface, addresses] = matches[0];
-    return !!ifaceFor(peer, { [iface]: addresses.filter(a => a.address === local) }) && physical(socket) === iface;
-  } catch {
-    return false;
-  }
-}
-
-module.exports = { lanSocket, physicalInterface };
+module.exports = { lanVerifier, physicalInterface };
