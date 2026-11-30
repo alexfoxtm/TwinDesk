@@ -21,6 +21,7 @@
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
@@ -336,11 +337,15 @@ function create({
 
   async function readLock(lock) {
     let dirStat;
-    try { dirStat = await fs.stat(lock); } catch (error) {
+    try { dirStat = await fs.lstat(lock); } catch (error) {
       if (error.code === 'ENOENT') return { kind: 'absent' };
       return { kind: 'error', error };
     }
-    if (!dirStat.isDirectory()) return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
+    // stat would follow a dangling symlink and report the lock absent, then the next mkdir
+    // retries forever. A symlink is not a lock directory.
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
+    }
     let pidRaw;
     try { pidRaw = await fs.readFile(path.join(lock, 'pid'), 'utf8'); } catch (error) {
       if (error.code === 'ENOENT') return { kind: 'incomplete', mtimeMs: dirStat.mtimeMs };
@@ -363,14 +368,19 @@ function create({
     return state;
   }
 
-  // mkdir is the claim. The pid and owner are published before any other renewal can observe a
-  // complete lock. A directory we did not finish publishing is removed only when it is still ours.
+  // mkdir is the claim. Pid and owner are published synchronously, before this function
+  // yields, so a contender never observes a directory that does not yet name a live owner.
+  // The awaited write repeats that same pid. A directory we did not finish publishing is
+  // removed only when it is still ours.
   async function claim(lock) {
     await fs.mkdir(lock);
     const owner = `${process.pid}:${crypto.randomBytes(16).toString('hex')}`;
+    const pidPath = path.join(lock, 'pid');
+    const claimText = `${process.pid}\n`;
     try {
-      await fs.writeFile(path.join(lock, 'pid'), `${process.pid}\n`, { flag: 'wx' });
-      await fs.writeFile(path.join(lock, 'owner'), `${owner}\n`, { flag: 'wx' });
+      fsSync.writeFileSync(pidPath, claimText, { flag: 'wx' });
+      fsSync.writeFileSync(path.join(lock, 'owner'), `${owner}\n`, { flag: 'wx' });
+      await fs.writeFile(pidPath, claimText, { flag: 'r+' });
       return owner;
     } catch (error) {
       await rollbackClaim(lock, owner);
@@ -407,6 +417,13 @@ function create({
       if (error.code === 'ENOENT') return true;
       return false;
     }
+    // The rename can move a lock that a live owner published after we decided this one was
+    // stale. Put that directory back. Only the stale claim we observed is deleted.
+    const moved = classifyLock(await readLock(retired));
+    if (moved.kind !== 'stale' || moved.pid !== state.pid) {
+      try { await fs.rename(retired, lock); } catch { /* the path was claimed again; keep the displaced directory */ }
+      return false;
+    }
     await fs.rm(retired, { recursive: true, force: true }).catch(() => {});
     return true;
   }
@@ -434,11 +451,13 @@ function create({
     try { before = await identities(signal); } catch { signal.throwIfAborted(); return { state: 'failed', message: NO_CERT }; }
     if (!pinnedIdentity(before)) return { state: 'failed', message: NO_CERT };
 
-    // One renewal at a time on this Mac (the app and the CLI). mkdir publishes the claim; the pid
-    // and owner token follow in that directory. A live owner, or one still writing the pid, is
-    // waited out and never deleted. A dead pid, or metadata older than the publish window, can be
-    // taken over. Only a lock collision is contention: a missing parent or another filesystem
-    // error fails once. A competing xcodebuild is waited out too; it is not killed.
+    // One renewal at a time on this Mac (the app and the CLI). The claim directory appears with
+    // its pid and owner already written. A live owner is waited out and never deleted. A dead
+    // pid, or an unpublished directory older than the publish window, can be taken over, and the
+    // removed directory is checked again so a live owner published in that path is put back.
+    // Every retry, including a missing lock after a collision, stops at the wait deadline. A
+    // missing parent or another filesystem error fails once. A competing xcodebuild is waited
+    // out too; it is not killed.
     const lock = path.join(path.dirname(profileDir), '.twindesk-profile-renew.lock');
     let work;
     let backup;
@@ -464,11 +483,9 @@ function create({
             log(`could not read the renewal lock: ${redact(state.error.code || state.error.message)}`);
             return { state: 'failed', message: FAILED };
           }
-          if (state.kind === 'stale' || state.kind === 'absent') {
-            if (state.kind === 'absent' || await takeOver(lock)) continue;
-          }
+          if (state.kind === 'stale' && await takeOver(lock)) continue;
           if (now() - started >= waitMs) {
-            log('another renewal is running');
+            log(state.kind === 'live' || state.kind === 'incomplete' ? 'another renewal is running' : 'could not create the renewal lock');
             return { state: 'failed', message: FAILED };
           }
           if (!announced) { log('waiting for the other renewal'); announced = true; }
