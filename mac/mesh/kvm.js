@@ -779,19 +779,9 @@ class Kvm extends EventEmitter {
       case 'portal':
         this._onPortal(ev);
         break;
-      // Double-tap: switches mouse and keyboard sharing off (everything home)
-      // and on again. In keyboard-only mode (Cursor off + "Switch the keyboard with the hotkey") it
-      // moves the keyboard over and back instead.
+      // Double-tap: switches mouse and keyboard sharing off (everything home) and on again.
       case 'hotkey':
         if (!this.hub.bus.connectedIds().length) break; // nothing connected: the hotkey does nothing (no sharing to switch)
-        if (k.hotkeySwitch && !k.mouse && k.keyboard && this.linked) {
-          if (this.mode === 'home') {
-            if (!this._canDrive()) return;
-            this.helper.send('capture', { on: true, mouse: false, keyboard: true });
-            this._take({ where: {} }, this.hub.selectedId);
-          } else this.home();
-          break;
-        }
         // Off (by the switch, the hotkey or the other computer) → on, cursor included: the same
         // state the Cursor tab's one switch shows. On → off.
         if (this.linked && k.mouse) this.setLinked(false);

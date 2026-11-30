@@ -7,6 +7,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const Module = require('node:module');
 const path = require('node:path');
 const vm = require('node:vm');
 const P = require('../protocol.js');
@@ -207,6 +208,7 @@ function keyboard(os) {
   sw.checked = true;
   sw.onchange();
   assert.deepEqual(calls.kvm.at(-1), { hotkeySwitch: true, mouse: false, shared: true });
+  const saved = { ...state().kvm, ...calls.kvm.at(-1) };
   sw.checked = false;
   sw.onchange();
   assert.deepEqual(calls.kvm.at(-1), { hotkeySwitch: false });
@@ -214,6 +216,38 @@ function keyboard(os) {
 
   render(state({ mesh: { autoJoin: true, shareLogs: true }, mouse: false }));
   assert.equal(card.hidden, true, `${os} multi-device hides keyboard switching`);
+  return saved;
+}
+
+function meshKeyboardRestart(os, direct) {
+  const entry = path.join(root, os, 'mesh/kvm.js');
+  const loadModule = Module._load;
+  let Kvm;
+  try {
+    Module._load = function (id, parent, ...args) {
+      if (id === './store' && parent?.filename === entry) return { saveSettings() {} };
+      return loadModule.call(this, id, parent, ...args);
+    };
+    const kvm = require(entry);
+    Kvm = kvm.Kvm || kvm;
+  } finally {
+    Module._load = loadModule;
+  }
+  const settings = { kvm: JSON.parse(JSON.stringify(direct)) };
+  const events = [];
+  const kvm = Object.assign(Object.create(Kvm.prototype), {
+    mode: 'home', settings, getSettings: () => settings,
+    hub: { selectedId: 'peer', bus: { connectedIds: () => ['peer'] } },
+    helper: { send: (...args) => events.push(args) },
+    _transportOf: () => 'ip', _canDrive: () => true,
+    _take: () => events.push(['take']),
+    config: () => events.push(['config']), applyConfig: () => events.push(['config']),
+    emit() {}, onChange() {},
+  });
+  kvm._onHelper('hotkey', {});
+  assert.deepEqual(events, [['config']], `${os}: Mesh uses the cursor toggle after a Direct restart`);
+  assert.equal(settings.kvm.mouse, true);
+  assert.equal(settings.kvm.hotkeySwitch, true, `${os}: the saved Direct preference survives`);
 }
 
 function mouse(os, page) {
@@ -242,16 +276,12 @@ function mouse(os, page) {
   assert.equal(card.hidden, false, `${page} picker stays in multi-device`);
   assert.equal(sel.value, 'AltLeft');
 
-  const early = state({ hotkey: 'ControlRight' });
-  early.kvm = null;
-  try { render(early); } catch { /* Linux and Windows still read kvm after painting the shortcut */ }
-  assert.equal(sel.value, 'ControlRight', `${page} shows the saved hotkey before sharing state arrives`);
+  render(state({ hotkey: 'ControlRight', mouse: false }));
+  assert.equal(sel.value, 'ControlRight', `${page} shows the saved hotkey while sharing is off`);
 }
 
-keyboard('mac');
-keyboard('linux');
-keyboard('windows');
 for (const os of ['mac', 'linux', 'windows']) {
+  meshKeyboardRestart(os, keyboard(os));
   mouse(os, `${os}/ui-cursor.js`);
   mouse(os, `${os}/mesh/ui-cursor.js`);
 }
