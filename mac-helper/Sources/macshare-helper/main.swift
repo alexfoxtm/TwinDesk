@@ -537,6 +537,20 @@ func handle(_ line: String) {
     guard let slot = VirtualDisplays.slot(msg["slot"]) else { return replyError(id, "invalid display slot") }
 #if !MULTI
     guard slot == 0 else { return replyError(id, "invalid display slot") }
+#else
+    if slot > 0, let value = msg["instance"] {
+      guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+            let instance = Int(exactly: number.doubleValue), instance > 0 else {
+        return replyError(id, "invalid display instance")
+      }
+      switch virtualDisplays.destroy(slot, instance: instance) {
+      case .success(let displayID):
+        if let displayID { return reply(id, ["displayId": Int(displayID)]) }
+        return reply(id, ["displayId": NSNull()])
+      case .failure(let error):
+        return replyError(id, error.message)
+      }
+    }
 #endif
     virtualDisplays.destroy(slot)
     reply(id)

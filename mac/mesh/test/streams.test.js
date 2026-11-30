@@ -601,9 +601,6 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     await assert.rejects(st._source(target), { code: 'UNVERIFIED_DISPLAY' });
     setCaptureSources(() => [unnamed, exact]);
     assert.strictEqual(await st._source(target), exact, 'exact IDs still work after the deadline');
-    nativeDisplays.set(1, late);
-    screen.emit('display-added', {}, late);
-    assert.strictEqual(displays.extraDisplay(1).id, late.id);
 
     let finishDestroy;
     helper.request = (cmd, args) => cmd === 'destroyDisplay'
@@ -612,17 +609,99 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     settings.virtuals = [];
     const remove = displays.applyVirtual();
     await waitFor(() => finishDestroy, 'the slot is retiring');
+    nativeDisplays.set(1, late);
+    screen.emit('display-added', {}, late);
     assert.deepStrictEqual(displays.list().map((d) => d.id), [1]);
+    assert.strictEqual(await st._source(target), exact, 'the unaffected exact ID still works during retirement');
     setCaptureSources(() => [unnamed]);
     await assert.rejects(st._source(target), { code: 'UNVERIFIED_DISPLAY' });
-    const retiring = nativeDisplays.get(1);
-    nativeDisplays.delete(1);
-    assert.strictEqual(displays.unnamedSourceFence(target), null, 'retirement is still pending without its screen event');
-    screen.emit('display-removed', {}, retiring);
-    assert.strictEqual(displays.unnamedSourceFence(target), null, 'the helper has yet to finish retiring the slot');
     finishDestroy();
     await remove;
+    assert.strictEqual(displays.byId(late.id), null, 'native acknowledgment cannot promote a lingering slot');
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    nativeDisplays.delete(1);
+    screen.emit('display-removed', {}, late);
+    await waitFor(() => displays.unnamedSourceFence(target) != null, 'Electron reconciled the removal');
     assert.strictEqual(await st._source(target), unnamed);
+  } finally {
+    close(A);
+  }
+});
+
+test('a destroy timeout keeps an unseen slot fenced through retry and helper relaunch', async () => {
+  const A = await node('A');
+  try {
+    const { settings, displays, helper, nativeDisplays, screen } = receiveFixture(A, { realDisplays: true });
+    const target = displays.target();
+    const late = { ...screen.getPrimaryDisplay(), id: 101 };
+    const show = () => {
+      nativeDisplays.set(1, late);
+      screen.emit('display-added', {}, late);
+    };
+    const removeFromInventory = () => {
+      nativeDisplays.delete(1);
+      screen.emit('display-removed', {}, late);
+    };
+    const request = helper.request.bind(helper);
+    const creates = [];
+    const destroys = [];
+    helper.request = (cmd, args) => {
+      if (cmd === 'createDisplay') {
+        creates.push(args);
+        return Promise.resolve({ instance: args.instance, displayId: late.id });
+      }
+      if (cmd === 'destroyDisplay') return new Promise((resolve, reject) => {
+        destroys.push({ args, process: helper.proc, resolve, reject });
+      });
+      return request(cmd, args);
+    };
+    displays._waitForDisplay = async () => {}; // The preceding test exercises the real deadline.
+    settings.sharing.on = true;
+    const config = { slot: 1, width: 1280, height: 720 };
+    settings.virtuals = [config];
+    await displays.applyVirtual();
+    settings.virtuals = [];
+    const removal = displays.applyVirtual();
+    await waitFor(() => destroys.length === 1, 'first native destroy');
+    destroys[0].reject(new Error('helper: destroyDisplay timed out'));
+    await removal;
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    await waitFor(() => destroys.length === 2, 'automatic retry of native destroy', 3000);
+    assert.deepStrictEqual(destroys[0].args, { slot: 1, instance: creates[0].instance });
+    assert.deepStrictEqual(destroys[1].args, destroys[0].args);
+    assert.strictEqual(destroys[1].process, destroys[0].process);
+    destroys[1].resolve({ displayId: late.id });
+    await displays.applying;
+    assert.strictEqual(displays.unnamedSourceFence(target), null, 'an absent snapshot before a late add is inconclusive');
+    show();
+    assert.strictEqual(displays.byId(late.id), null, 'a late add after the acknowledgment is still quarantined');
+    removeFromInventory();
+    await waitFor(() => displays.unnamedSourceFence(target) != null, 'native and Electron retirement agree');
+
+    settings.virtuals = [config];
+    await displays.applyVirtual();
+    settings.virtuals = [];
+    const oldDestroy = displays.applyVirtual();
+    await waitFor(() => destroys.length === 3, 'destroy pending on the old helper');
+    helper.proc = null;
+    helper.emit('exit', 0);
+    helper.proc = {};
+    settings.virtuals = [config];
+    const relaunch = displays.applyVirtual();
+    assert.strictEqual(displays.unnamedSourceFence(target), null);
+    show();
+    assert.strictEqual(displays.byId(late.id), null, 'helper exit leaves its late ID quarantined');
+    removeFromInventory();
+    destroys[2].resolve({ displayId: late.id });
+    await oldDestroy;
+    await relaunch;
+    assert.strictEqual(creates.length, 3);
+    assert.strictEqual(destroys.length, 3, 'the old request is never retried on the replacement helper');
+    screen.emit('display-removed', {}, late); // A delayed old removal arrives before the new add.
+    helper.emit('event', 'displayTerminated', creates[1]);
+    show();
+    assert.strictEqual(displays.extraDisplay(1)?.extraInstance, creates[2].instance);
+    assert.strictEqual(displays.target().id, target.id);
   } finally {
     close(A);
   }

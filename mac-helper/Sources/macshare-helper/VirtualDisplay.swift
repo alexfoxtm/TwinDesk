@@ -12,6 +12,7 @@ final class VirtualDisplay {
   private var display: CGVirtualDisplay?
   private var generation = 0
   private(set) var instance: Int?
+  private(set) var lastDisplayID: CGDirectDisplayID?
   let slot: Int
 
   init(slot: Int = 0) { self.slot = slot }
@@ -21,6 +22,8 @@ final class VirtualDisplay {
   func create(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String, instance: Int? = nil,
               done: @escaping (Result<[String: Any], HelperError>) -> Void) {
     destroy()
+    self.instance = instance
+    lastDisplayID = nil
     generation += 1
     let gen = generation
     let scale = hiDPI ? 2 : 1
@@ -51,12 +54,14 @@ final class VirtualDisplay {
         } else {
           var event: [String: Any] = ["event": "displayTerminated", "slot": self.slot]
           event["instance"] = instance
+          if let displayID = self.lastDisplayID { event["displayId"] = Int(displayID) }
           emit(event)
         }
       }
     }
 
     let vd = CGVirtualDisplay(descriptor: d)
+    lastDisplayID = vd.displayID == 0 ? nil : vd.displayID
     let s = CGVirtualDisplaySettings()
     s.hiDPI = hiDPI ? 1 : 0
     // hiDPI: each pixel size is also offered at half (its points); the asked size first.
@@ -76,7 +81,6 @@ final class VirtualDisplay {
       return
     }
     display = vd
-    self.instance = instance
     let id = vd.displayID
     log("created display \(id) \(width)x\(height) pt, \(pw)x\(ph) px")
     selectMode(id: id, width: width, pixels: pw, attempt: 0, gen: gen) { [weak self] in
@@ -156,6 +160,17 @@ final class VirtualDisplays {
   }
 
   func destroy(_ slot: Int) { bySlot[slot]?.destroy() }
+
+  func destroy(_ slot: Int, instance: Int) -> Result<CGDirectDisplayID?, HelperError> {
+    guard let current = bySlot[slot] else { return .success(nil) }
+    guard current.instance == instance else {
+      if current.displayID == nil { return .success(nil) }
+      return .failure(HelperError(message: "display instance changed"))
+    }
+    current.destroy()
+    // A retry can still identify the display if the first destroy reply was lost.
+    return .success(current.lastDisplayID)
+  }
 
   func destroyAll() { for v in bySlot.values { v.destroy() } }
 }

@@ -14,6 +14,7 @@ const { screen, systemPreferences, desktopCapturer } = require('electron');
 const { EventEmitter } = require('events');
 
 const WAIT_DISPLAY_MS = 5000;
+const RETRY_RETIREMENT_MS = 1000;
 const MAX_EXTRA = 4; // added virtual displays (slots 1…4); each one shared is one more encoder
 const extraKey = (v, hz) => JSON.stringify([v.width, v.height, !!v.hiDPI, v.name || '', hz]);
 
@@ -26,7 +27,7 @@ class Displays extends EventEmitter {
     this.virtualId = null; // CGDirectDisplayID of our virtual display, when it exists
     this.extras = new Map(); // slot -> the current native instance
     this.extraInstance = 0;
-    this.retiringExtras = new Set();
+    this.retiringExtras = new Set(); // native instances awaiting teardown and Electron removal
     this.extraSupport = null;
     this.holds = new Set(); // reasons it is needed without screen sharing ('apps': app windows streamed from it)
     this.virtualError = null;
@@ -40,19 +41,24 @@ class Displays extends EventEmitter {
     screen.on('display-added', (_event, d) => {
       if (d) {
         this.dead.delete(d.id);
-        this.retiringExtras.delete(d.id);
-        for (const extra of this.extras.values()) extra.existingIds?.delete(d.id);
+        if (screen.getAllDisplays().some((display) => display.id === d.id)) {
+          for (const extra of [...this.extras.values(), ...this.retiringExtras]) {
+            if (extra.id === d.id) extra.enumerated = true;
+            extra.existingIds?.delete(d.id);
+          }
+        }
       }
       this._changed();
     });
     screen.on('display-removed', (_event, d) => {
-      if (d) {
-        this.retiringExtras.delete(d.id);
+      if (d && !screen.getAllDisplays().some((display) => display.id === d.id)) {
         const slot = this._extraSlot(d.id);
-        if (slot && !screen.getAllDisplays().some((display) => display.id === d.id)) {
-          this._retireExtra(slot, this.extras.get(slot));
-          this.applyVirtual();
+        for (const extra of this.retiringExtras) {
+          if (extra.id === d.id) extra.enumerated = true;
         }
+        const current = this.extras.get(slot);
+        if (current?.enumerated) this._retireExtra(current);
+        if (this._reconcileRetirements() || current?.enumerated) this.applyVirtual();
       }
       this._changed();
     });
@@ -60,8 +66,12 @@ class Displays extends EventEmitter {
     helper.on('event', (name, msg) => {
       if (name === 'displayTerminated' && msg && msg.slot > 0) {
         const current = this.extras.get(msg.slot);
-        if (current && current.instance === msg.instance) {
-          this._retireExtra(msg.slot, current);
+        const extra = current?.instance === msg.instance ? current :
+          [...this.retiringExtras].find((x) => x.slot === msg.slot && x.instance === msg.instance);
+        if (extra && extra.process === this.helper.proc) {
+          this._identifyExtra(extra, msg.displayId);
+          extra.destroyed = true;
+          this._retireExtra(extra);
           this.applyVirtual();
         }
       } else if (name === 'displayTerminated') {
@@ -75,9 +85,11 @@ class Displays extends EventEmitter {
       this.extraSupport = null;
       const hadExtras = this.extras.size > 0;
       for (const x of this.extras.values()) {
-        if (x.id != null && screen.getAllDisplays().some((d) => d.id === x.id)) this.retiringExtras.add(x.id);
+        this._trackRetirement(x);
       }
-      this.extras.clear();
+      for (const x of this.retiringExtras) {
+        if (x.process !== this.helper.proc) x.destroyed = true;
+      }
       clearTimeout(this.fallbackStableTimer);
       this.virtualId = null;
       this.virtualKey = '';
@@ -92,7 +104,8 @@ class Displays extends EventEmitter {
   }
 
   _usable(d) {
-    return d.id > 0 && d.size.width > 0 && d.size.height > 0 && !this.dead.has(d.id) && !this.retiringExtras.has(d.id);
+    return d.id > 0 && d.size.width > 0 && d.size.height > 0 && !this.dead.has(d.id) &&
+      ![...this.retiringExtras].some((x) => x.id === d.id || (x.existingIds && !x.existingIds.has(d.id)));
   }
 
   _headless() {
@@ -174,6 +187,7 @@ class Displays extends EventEmitter {
   }
 
   _reconcile() {
+    if (this._reconcileRetirements()) this.applyVirtual();
     if (this.reconciling) return;
     this.reconciling = true;
     Promise.resolve(this.applying).then(() => {
@@ -202,6 +216,7 @@ class Displays extends EventEmitter {
 
   // Create, re-create or remove the virtual display to match settings.virtual. Serialized.
   applyVirtual() {
+    if (this.mesh) this._retireUnwantedExtras();
     const run = async () => {
       const v = this.getSettings().virtual;
       this.virtualError = null;
@@ -256,20 +271,66 @@ class Displays extends EventEmitter {
     return this.getSettings().sharing.on ? this.wantedExtras().find((v) => v.slot === slot) : null;
   }
 
-  _retireExtra(slot, x) {
-    this.extras.delete(slot);
+  _trackRetirement(x) {
+    x.enumerated ||= screen.getAllDisplays().some((d) => d.id === x.id);
+    this.extras.delete(x.slot);
     this.extraInstance++;
-    if (x.id != null && screen.getAllDisplays().some((d) => d.id === x.id)) this.retiringExtras.add(x.id);
+    this.retiringExtras.add(x);
+    x.cancelWait?.();
+  }
+
+  _retireExtra(x) {
+    if (this.extras.get(x.slot) !== x) return;
+    this._trackRetirement(x);
     this.emit('change'); // revoke the stream and its input before asking the helper to destroy the display
   }
 
-  async _destroyExtra(slot, x) {
-    this.destroyingExtra = true;
+  _retireUnwantedExtras() {
+    const hz = this.getSettings().virtual.hz || 60;
+    for (const [slot, x] of this.extras) {
+      const want = this._wantedExtra(slot);
+      if (want !== x.config || x.key !== extraKey(want, hz)) this._retireExtra(x);
+    }
+  }
+
+  _identifyExtra(x, id) {
+    if (x.id !== null || !Number.isSafeInteger(id) || id <= 0) return;
+    x.id = id;
+    x.existingIds = null;
+    x.enumerated = screen.getAllDisplays().some((d) => d.id === id);
+  }
+
+  _reconcileRetirements() {
+    if (!this.retiringExtras.size) return false;
+    const ids = new Set(screen.getAllDisplays().map((d) => d.id));
+    let released = false;
+    for (const x of this.retiringExtras) {
+      if (ids.has(x.id)) x.enumerated = true;
+      // If the display never appeared, an empty inventory can still be followed by a late add.
+      if (x.destroyed && !ids.has(x.id) && (x.enumerated || (x.id === null && !x.existingIds))) {
+        this.retiringExtras.delete(x);
+        released ||= !!this._wantedExtra(x.slot) && !this.extras.has(x.slot);
+      }
+    }
+    return released;
+  }
+
+  async _destroyExtra(x) {
+    if (x.destroyed || x.process !== this.helper.proc) return;
     try {
-      this._retireExtra(slot, x);
-      await this.helper.request('destroyDisplay', { slot });
-    } finally {
-      this.destroyingExtra = false;
+      const reply = await this.helper.request('destroyDisplay', { slot: x.slot, instance: x.instance });
+      if (x.process !== this.helper.proc || !this.retiringExtras.has(x)) return;
+      this._identifyExtra(x, reply?.displayId);
+      if (reply?.displayId === null) x.existingIds = null;
+      x.destroyed = true;
+      this._changed();
+    } catch (e) {
+      if (x.destroyed || x.process !== this.helper.proc) return;
+      console.error(`[displays] retiring virtual display ${x.slot}: ${e.message}`);
+      this.retirementTimer ??= setTimeout(() => {
+        this.retirementTimer = null;
+        if ([...this.retiringExtras].some((extra) => !extra.destroyed)) this.applyVirtual();
+      }, RETRY_RETIREMENT_MS).unref();
     }
   }
 
@@ -293,47 +354,54 @@ class Displays extends EventEmitter {
 
   // Run in the slot-0 queue. Recheck the live settings after each asynchronous helper reply.
   async _applyExtras() {
-    const hz = this.getSettings().virtual.hz || 60;
-    for (const [slot, x] of this.extras) {
-      const want = this._wantedExtra(slot);
-      if (want === x.config && x.key === extraKey(want, hz)) continue;
-      await this._destroyExtra(slot, x).catch(() => {});
-    }
+    this._retireUnwantedExtras();
+    for (const x of this.retiringExtras) await this._destroyExtra(x);
+    this._reconcileRetirements();
     if (!this.getSettings().sharing.on || !this.wantedExtras().length) return;
     // Older helpers would interpret a nonzero slot as slot 0. Probe before sending any slot commands.
     await this._probeExtraSupport();
     for (const { slot } of this.wantedExtras()) {
       const v = this._wantedExtra(slot);
       if (!v || this.extras.has(slot) || !this.guardedExtraInput()) continue;
+      const displays = screen.getAllDisplays();
+      if ([...this.retiringExtras].some((x) => x.slot === slot &&
+          (!x.destroyed || displays.some((d) => d.id === x.id)))) continue;
       const hz = this.getSettings().virtual.hz || 60;
       // Electron can see the new screen before the helper finishes selecting its mode.
       // Hold newly enumerated IDs until the helper identifies which one it created.
-      const x = { id: null, config: v, key: extraKey(v, hz), instance: ++this.extraInstance,
-        existingIds: new Set(screen.getAllDisplays().map((d) => d.id)) };
+      const x = { slot, id: null, process: this.helper.proc, config: v, key: extraKey(v, hz),
+        instance: ++this.extraInstance, existingIds: new Set(displays.map((d) => d.id)) };
       this.extras.set(slot, x);
       try {
         const r = await this.helper.request('createDisplay', {
           slot, instance: x.instance, width: v.width, height: v.height, hiDPI: !!v.hiDPI, hz,
           name: v.name || `TwinDesk ${slot + 1}`,
         });
-        if (this.extras.get(slot) !== x) continue;
+        if (this.extras.get(slot) !== x && !this.retiringExtras.has(x)) continue;
         if (r.instance !== x.instance || !Number.isSafeInteger(r.displayId) || r.displayId <= 0 ||
             r.displayId === this.virtualId || this._extraSlot(r.displayId)) throw new Error('invalid display reply');
-        x.id = r.displayId;
-        x.existingIds = null;
+        this._identifyExtra(x, r.displayId);
+        if (x.process !== this.helper.proc || this.extras.get(slot) !== x) continue;
+        for (const retired of this.retiringExtras) {
+          if (retired.id !== x.id) continue;
+          if (!retired.destroyed) throw new Error('display ID is still retiring');
+          this.retiringExtras.delete(retired); // current helper confirmed a new instance with this ID
+        }
         this.dead.delete(x.id);
-        this.retiringExtras.delete(x.id);
-        await this._waitForDisplay(x.id);
-        if (this.extras.get(slot) !== x) continue;
+        await this._waitForDisplay(x.id, x);
+        x.enumerated ||= screen.getAllDisplays().some((d) => d.id === x.id);
+        if (x.process !== this.helper.proc || this.extras.get(slot) !== x) continue;
         if (this._wantedExtra(slot) !== v || x.key !== extraKey(v, this.getSettings().virtual.hz || 60)) {
-          await this._destroyExtra(slot, x);
+          this._retireExtra(x);
+          await this._destroyExtra(x);
           continue;
         }
         x.ready = true;
         this._changed();
       } catch (e) {
         if (this.extras.get(slot) === x) {
-          await this._destroyExtra(slot, x).catch(() => {});
+          this._retireExtra(x);
+          await this._destroyExtra(x);
         }
         console.error(`[displays] added virtual display ${slot}: ${e.message}`);
       }
@@ -366,12 +434,13 @@ class Displays extends EventEmitter {
     return d ? d.bounds : null;
   }
 
-  _waitForDisplay(id) {
+  _waitForDisplay(id, extra) {
     if (screen.getAllDisplays().some((d) => d.id === id)) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
         screen.removeListener('display-added', onAdded);
+        if (extra) extra.cancelWait = null;
         resolve();
       };
       const onAdded = (_e, d) => d.id === id && done();
@@ -379,6 +448,7 @@ class Displays extends EventEmitter {
         console.error(`[displays] display ${id} did not appear within ${WAIT_DISPLAY_MS} ms`);
         done();
       }, WAIT_DISPLAY_MS);
+      if (extra) extra.cancelWait = done;
       screen.on('display-added', onAdded);
     });
   }
@@ -410,7 +480,7 @@ class Displays extends EventEmitter {
   // A blank capture-source ID needs a single ordinary screen in both inventories.
   // The native slot can outlast the wait for Electron to report it.
   unnamedSourceFence(target) {
-    if (target.extra || this.extras.size || this.destroyingExtra || this.retiringExtras.size ||
+    if (target.extra || this.extras.size || this.retiringExtras.size ||
         (this.virtualId !== null && this.virtualId !== target.id)) return null;
     const all = screen.getAllDisplays();
     return all.length === 1 && all[0].id === target.id && this._usable(all[0]) ? this.extraInstance : null;
