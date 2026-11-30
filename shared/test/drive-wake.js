@@ -78,5 +78,55 @@ assert.deepStrictEqual(d2.view().offers.map((o) => o.name), ['Docs']);
   assert.strictEqual(loads4, 0, 'a phone or an empty list does not wake Drive');
   bus4.emit('drive.folders', { list: [{ f: 'abcdef0123456789', name: 'x' }] }, 'mac');
   assert.strictEqual(loads4, 1, 'an authenticated computer wakes Drive');
+
+  // Waking Drive must track peer changes even before a folder starts the engine.
+  const direct = new EventEmitter();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-direct-'));
+  const folder = 'aaaabbbbccccdddd';
+  let peer = 'A';
+  let request;
+  const connect = (id) => { peer = id; direct.emit('welcome'); };
+  const disconnect = () => { peer = null; direct.emit('closed'); };
+  const offer = (f) => direct.emit('drive.folders', { list: [{ f, name: 'Docs' }] });
+  const solo = host.create({
+    settings: { drive: { on: false, folders: [] } }, save() {},
+    me: 'B', meName: 'B', userData: dir, trash: async () => {},
+    adapter: {
+      on: (t, fn) => direct.on(t, fn),
+      onUp: (fn) => direct.on('welcome', fn),
+      onDown: (fn) => direct.on('closed', fn),
+      onMoved: (fn) => direct.on('transport', fn),
+      send() {},
+      session: () => peer ? { host: true, token: 'token-' + peer, transport: 'ip' } : null,
+      peerId: () => peer,
+      peerName: () => peer,
+      setRequest: (fn) => { request = fn; },
+    },
+  });
+  try {
+    offer('1111222233334444');
+    assert.strictEqual(solo.view().offers.length, 1);
+    disconnect();
+    connect('C');
+    const oldOffers = solo.view().offers;
+    offer(folder);
+    await solo.addFolder({ id: folder, path: path.join(dir, 'docs'), devices: ['C'] });
+    direct.emit('drive.hello', { t: 'drive.hello', v: 1, f: folder });
+    assert.strictEqual(solo.view().folders[0].peer, 'C');
+    disconnect();
+    connect('D');
+    const { HEADER, PATH } = require('../drive-link.js');
+    const status = await new Promise((resolve) => {
+      let code;
+      assert.strictEqual(request({
+        url: `${PATH}f?p=missing.txt&f=${folder}`, method: 'GET', headers: { [HEADER]: 'token-D' },
+      }, { writeHead: (value) => { code = value; }, end: () => resolve(code) }), true);
+    });
+    assert.deepStrictEqual({ oldOffers, peer: solo.view().folders[0].peer, status },
+      { oldOffers: [], peer: '', status: 403 }, 'a replacement peer inherits neither an offer nor its folder link');
+  } finally {
+    await solo.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   console.log('drive-wake: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

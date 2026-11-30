@@ -337,6 +337,7 @@ function createMesh({ settings, save, me, meName, userData, trash, mesh, onChang
     stop,
   };
   mesh.on(FOLDERS, (m, from) => heard(m, from)); // offers, with the engine stopped too
+  mesh.onPeer('closed', (id) => { if (theirs.delete(id) && !running) onChange(); });
   if (cfg().on || cfg().folders.length) start();
   return host;
 }
