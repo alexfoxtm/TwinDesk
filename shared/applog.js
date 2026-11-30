@@ -214,6 +214,12 @@ function start(app, opts = {}) {
       let text;
       try { text = `${level === 'log' || level === 'info' ? '' : level.toUpperCase() + ' '}${util.format(...args)}`; } catch (_) { return; }
       // The same line over and over (a loop): written once, then counted; the count at 10, 100, 1000…
+      // A new file (the log was removed or replaced) is not a repeat of the previous destination:
+      // the line itself is written there, and the count starts over.
+      if (text === last && streamStale()) {
+        repeats = told = 0;
+        last = '';
+      }
       if (text === last) {
         if (!repeats) firstAt = stamp();
         repeats++;

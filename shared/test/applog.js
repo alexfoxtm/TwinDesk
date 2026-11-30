@@ -137,6 +137,14 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     await wait(30);
     let revived = read('TwinDesk.log');
     assert.ok(/reopened after the log file was removed/.test(revived), 'the new file has the line');
+    console.log('same line after the log was unlinked');
+    await wait(20);
+    try { fs.unlinkSync(logPath); } catch (_) { /* the next write still has to recreate it */ }
+    console.log('same line after the log was unlinked');
+    await wait(30);
+    assert.ok(fs.existsSync(logPath), 'the first repeat recreates a removed log');
+    revived = read('TwinDesk.log');
+    assert.ok(/same line after the log was unlinked/.test(revived), 'the repeat history starts with the line itself');
     if (removed) {
       assert.ok(!/hello world/.test(revived), 'the deleted inode is not followed');
       assert.notStrictEqual(fs.statSync(logPath).ino, oldIno);

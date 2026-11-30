@@ -68,36 +68,59 @@ const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const LOG_TAIL = 1500;
 
-// The log and the page can show a command failure. They cannot show a password, token, or key that
-// a tool printed beside it, and they do not keep the rest of a long build log.
+// The log and the page can show a command failure. They cannot show a password, token, key, or
+// authorization header that a tool printed beside it. Structured keys and quoted values are
+// removed before a line is chosen or the text is clipped. Stdout is never emitted.
 function redactLog(text) {
+  const assignment = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
   return String(text ?? '')
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]')
-    .replace(/\b(password|passwd|token|secret|authorization|credential)\b(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
+    .replace(/\b(authorization)\b(\s*[:=]\s*)(?:(?:bearer|basic|negotiate|ntlm|digest)\s+)?\S+/gi, '$1$2[redacted]')
+    .replace(assignment, '$1$2[redacted]');
 }
 
+function publicLine(text) {
+  return redactLog(text).split('\n').map((line) => line.trim()).find((line) => line && !/\[redacted\]|\[private key\]/.test(line)) || '';
+}
+
+// Keep the start of a long failure: that is where the reason is. A short tail stays too, so a
+// build log's last error is not the only surviving line.
 function logTail(text) {
   const s = redactLog(text).replace(/\s+$/g, '');
-  return s.length <= LOG_TAIL ? s : s.slice(-LOG_TAIL);
+  if (s.length <= LOG_TAIL) return s;
+  const tail = 400;
+  const gap = '\n…\n';
+  const head = LOG_TAIL - tail - gap.length;
+  return `${s.slice(0, head)}${gap}${s.slice(-tail)}`;
 }
 
-// What Refresh now shows. An exec/fs error carries .code; its own message is the failure.
+function hasCommandMeta(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (typeof error.cmd === 'string' && error.cmd.trim()) return true;
+  if (error.stderr != null && String(error.stderr) !== '') return true;
+  if (error.signal != null && String(error.signal) !== '') return true;
+  return error.code != null && error.code !== '';
+}
+
+// What Refresh now shows. A signal with no exit code, a message-only failure, and stderr are all
+// redacted before anything is selected. A numeric exit keeps the command's own reason.
 function developerFailureMessage(error) {
   if (!error) return 'Could not prepare or install TwinDesk';
-  if (error.code == null || error.code === '') return str(error.message, 250);
-  const stderr = redactLog(error.stderr || '').trim();
-  const line = stderr.split('\n').map((l) => l.trim()).find((l) => l && !/\[redacted\]|\[private key\]/.test(l));
+  const line = publicLine(error.stderr) || publicLine(error.message);
   const cmd = typeof error.cmd === 'string' ? error.cmd.trim() : '';
   const bin = cmd ? path.basename(cmd.split(/\s+/)[0] || '') : '';
+  const coded = error.code != null && error.code !== '';
+  if (!coded) return str(line || 'Could not prepare or install TwinDesk', 250);
   if (typeof error.code === 'number' && bin) return str(line ? `${bin} exited ${error.code}: ${line}` : `${bin} exited ${error.code}`, 250);
-  return str(redactLog(error.message || String(error.code)), 250);
+  return str(line || String(error.code), 250);
 }
 
-// TwinDesk.log: the whole command, the exit or fs code, and the stderr or message. Not stdout.
+// TwinDesk.log: the command, the real exit, OS code, or signal, and the redacted stderr or message.
+// Not stdout. The head of a long stderr is kept so the first diagnostic is still there.
 function developerFailureLog(error) {
-  if (!error || (error.code == null && !error.cmd && !error.stderr)) return '';
+  if (!hasCommandMeta(error)) return '';
   const cmd = redactLog(typeof error.cmd === 'string' ? error.cmd : '');
-  const status = error.code != null ? error.code : (error.signal || '');
+  const status = error.code != null && error.code !== '' ? error.code : (error.signal || '');
   const stderr = error.stderr != null && String(error.stderr) !== '' ? String(error.stderr) : '';
   const body = logTail(stderr || error.message || '');
   return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${body}`;
@@ -951,7 +974,7 @@ class IosSign extends EventEmitter {
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
         onRenewal: (renewal) => {
           if (this.run !== r || controller.signal.aborted) return;
-          this.renewal = { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() };
+          this.renewal = { udid, state: str(renewal?.state, 20), message: str(redactLog(renewal?.message), 250), at: Date.now() };
           this._changed();
         },
       });
@@ -970,10 +993,12 @@ class IosSign extends EventEmitter {
       this._end(null, done);
       return done;
     } catch (error) {
+      const plain = !hasCommandMeta(error) && (error?.kind === 'device' || error?.kind === 'xcode');
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
-        : { kind: error.kind || 'other', message: error.kind === 'device' ? str(error.message, 250) : developerFailureMessage(error) };
+        : plain ? { kind: error.kind, message: str(redactLog(error.message), 250) }
+          : { kind: error?.kind || 'other', message: developerFailureMessage(error) };
       note(`failed: ${failed.message}`);
-      if (!controller.signal.aborted && error?.kind !== 'device') {
+      if (!controller.signal.aborted) {
         const detail = developerFailureLog(error);
         if (detail) this.log(`[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid}: ${detail}`);
       }
