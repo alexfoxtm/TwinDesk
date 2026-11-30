@@ -66,12 +66,15 @@ function itemsOf(m) {
 // when one is back and its clip.policy says queue, its own queue goes to it (clip.queue, straight
 // to it, not through the pool). clip: the mesh Clip (cfg, bus, lastSync, _readText, _remember,
 // clipboard, onChange); concealed(): the clipboard holds a password now.
+// readSample(allowed) can preflight classification and return {text, concealed} for a stable item.
 class MeshClipQueue {
-  constructor(clip, { concealed = async () => false, nameOf = (id) => id,
+  constructor(clip, { concealed = async () => false, readSample = async () => ({ text: await clip._readText() }),
+    nameOf = (id) => id,
     activePair = (id) => id, knownPair = () => true, currentSocket = () => null,
     takes = () => clip.cfg.enabled && clip.cfg.receive, changed = () => clip.onChange() } = {}) {
     this.clip = clip;
     this.concealed = concealed;
+    this.readSample = readSample;
     this.nameOf = nameOf;
     this.queues = new Map(); // device id -> ClipQueue
     this.changed = changed;
@@ -134,16 +137,18 @@ class MeshClipQueue {
     const epoch = ++this.epoch;
     const away = this.applies() ? this._away() : [];
     if (!away.length) { this.seen = null; return; }
-    let text;
-    try { text = await this.clip._readText(); } catch (_) { return; }
-    if (epoch !== this.epoch || !this.applies()) return;
+    const allowed = () => epoch === this.epoch && this.applies();
+    let sample;
+    try { sample = await this.readSample(allowed); } catch (_) { return; }
+    if (!sample || !allowed()) return;
+    const { text } = sample;
     const previous = this.seen;
     this.seen = text;
     const otp = require('./otp.js');
     if (previous === null || !text || text === previous || text === this.clip.lastSync.received || otp.isQuiet(text)) return;
     otp.noteClipboardText(text);
-    if (this.clip.cfg.skipConcealed && (await this.concealed().catch(() => true))) return;
-    if (epoch !== this.epoch || !this.applies()) return;
+    if (this.clip.cfg.skipConcealed && (sample.concealed ?? await this.concealed().catch(() => true))) return;
+    if (!allowed()) return;
     const stillAway = new Map(this._away());
     let added = false;
     for (const [id, pair] of away) {

@@ -58,6 +58,7 @@ class Clip extends EventEmitter {
     this.latest = new Latest({ selfId: this.mesh.selfId }); // the latest copy wins (shared/clipsync.js)
     this.lastSync = { sent: null, received: null };
     this.readSequence = 0;
+    this.clipboardRevision = 0;
     this.readsInFlight = 0;
     this.receiveSequence = 0;
     this.pendingReceive = null;
@@ -97,7 +98,7 @@ class Clip extends EventEmitter {
 
     // Copies made while a device is away go to its Recent when it's back (shared/clipqueue.js).
     this.away = new (require('../../shared/clipqueue.js').MeshClipQueue)(this, {
-      concealed: async () => (await this._isConcealed('request')) !== false,
+      readSample: (allowed) => this._readAwaySample(allowed),
       takes: (id) => this._takes(id),
       nameOf: (id) => this.mesh.get(id)?.name || id,
       changed: () => this._changed(),
@@ -240,6 +241,8 @@ class Clip extends EventEmitter {
   // A copy was made on this Mac (helper event). Instant mode sends new copies only, not what was
   // already on the clipboard when the watch began (initial).
   onLocalCopy(ev) {
+    ++this.clipboardRevision;
+    this.watchedChangeCount = ev?.changeCount;
     this.concealed = !!(ev && ev.concealed);
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
@@ -251,6 +254,22 @@ class Clip extends EventEmitter {
 
   async _readText() {
     return String((await this.clipboard.readText()) || '');
+  }
+
+  // The away poll can run while the helper isn't watching. Classify without fetching data,
+  // then check that the text still belongs to the sampled item.
+  async _readAwaySample(allowed) {
+    const revision = this.clipboardRevision;
+    const valid = () => this.helper?.running && revision === this.clipboardRevision && allowed();
+    if (!valid()) return;
+    const before = await this.helper.request('clipboardInfo');
+    if (!valid() || before?.remote !== false || !Number.isInteger(before.changeCount)) return;
+    if (this.remote && (!Number.isInteger(this.watchedChangeCount) || before.changeCount === this.watchedChangeCount)) return;
+    const text = await this._readText();
+    if (!valid()) return;
+    const after = await this.helper.request('clipboardInfo');
+    if (!valid() || after?.remote !== false || after.changeCount !== before.changeCount) return;
+    return { text, concealed: after.concealed !== false };
   }
 
   // While not sending, only explicit local metadata makes a comparison safe (#364).
@@ -370,17 +389,19 @@ class Clip extends EventEmitter {
     };
     if (defer()) return;
     const sequence = ++this.readSequence;
-    const valid = () => sequence === this.readSequence && this.cfg.enabled && this.cfg.send && !defer();
+    const localRevision = this.remote ? null : this.clipboardRevision;
+    const sameItem = () => localRevision === null || localRevision === this.clipboardRevision;
+    const valid = () => sequence === this.readSequence && sameItem() && this.cfg.enabled && this.cfg.send && !defer();
     ++this.readsInFlight;
     try {
-      return await this._readAndSend(why, valid);
+      return await this._readAndSend(why, valid, sameItem);
     } finally {
       --this.readsInFlight;
     }
   }
 
   // The read itself, counted by sendIfChanged while it runs.
-  async _readAndSend(why, valid) {
+  async _readAndSend(why, valid, sameItem) {
     const c = this.cfg;
     // A Universal Clipboard item is fetched from the other device when it is read, which can take
     // seconds: the helper reads it off its main thread so this process keeps answering (#364).
@@ -411,8 +432,8 @@ class Clip extends EventEmitter {
       return this._skip(`skipped ${Math.round(remoteItem.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (!text) {
-      if (!remoteItem) return this._picture(why, valid);
-      if (remoteItem.png) return this._picture(why, valid, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
+      if (!remoteItem) return this._picture(why, valid, sameItem);
+      if (remoteItem.png) return this._picture(why, valid, sameItem, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
       if (remoteItem.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && remoteInfo.concealed
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
@@ -456,14 +477,14 @@ class Clip extends EventEmitter {
 
   // No text on the clipboard: its picture, if any, to the devices that take pictures.
   // Nobody takes it: offerClipboard() logs why it stays here.
-  async _picture(why, valid, remoteInfo, png) {
+  async _picture(why, valid, sameItem, remoteInfo, png) {
     if (!valid()) return;
     const concealed = this.images.canSend && this.cfg.skipConcealed
       ? (remoteInfo ? remoteInfo.concealed : await this._isConcealed(why))
       : false;
     if (typeof concealed !== 'boolean') return;
     if (!valid()) return;
-    const r = await this.images.offerClipboard(!!concealed, png);
+    const r = await this.images.offerClipboard(!!concealed, png, { sameItem });
     if (!valid()) return;
     if (r === 'sent') {
       this.lastSkip = '';

@@ -30,6 +30,7 @@ class Clipboard extends EventEmitter {
     this.lastSent = null;
     this.lastReceived = null;
     this.readSequence = 0;
+    this.clipboardRevision = 0;
     this.readsInFlight = 0;
     this.receiveSequence = 0;
     this.lastAppliedText = 0;
@@ -113,6 +114,7 @@ class Clipboard extends EventEmitter {
     });
     helper.on('event', (name, ev) => {
       if (name !== 'clipboard') return;
+      ++this.clipboardRevision;
       ++this.queueEpoch;
       ++this.queuePasteEpoch;
       this.concealed = !!ev.concealed;
@@ -259,18 +261,20 @@ class Clipboard extends EventEmitter {
     };
     if (defer()) return;
     const sequence = ++this.readSequence;
-    const valid = () => sequence === this.readSequence && ownsSocket() &&
+    const localRevision = this.remote ? null : this.clipboardRevision;
+    const sameItem = () => localRevision === null || localRevision === this.clipboardRevision;
+    const valid = () => sequence === this.readSequence && sameItem() && ownsSocket() &&
       this.cfg.enabled && this.cfg.send && this.peerAccepts && !defer();
     ++this.readsInFlight;
     try {
-      return await this._readAndSend(why, ctx, valid, ownsSocket);
+      return await this._readAndSend(why, ctx, valid, { ownsSocket, sameItem });
     } finally {
       --this.readsInFlight;
     }
   }
 
   // The read itself, counted by sendIfChanged while it runs.
-  async _readAndSend(why, ctx, valid, ownsSocket) {
+  async _readAndSend(why, ctx, valid, pictureGuards) {
     const c = this.cfg;
     // A Universal Clipboard item is fetched from the other device when it is read, which can take
     // seconds. The helper reads it off its main thread, so this process keeps answering the other
@@ -314,8 +318,8 @@ class Clipboard extends EventEmitter {
       return this._skip(`skipped ${Math.round(remoteItem.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (!text) {
-      if (!remoteItem) return this._picture(why, valid, ownsSocket);
-      if (remoteItem.png) return this._picture(why, valid, ownsSocket, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
+      if (!remoteItem) return this._picture(why, valid, pictureGuards);
+      if (remoteItem.png) return this._picture(why, valid, pictureGuards, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
       if (remoteItem.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && remoteInfo.concealed
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
@@ -344,7 +348,7 @@ class Clipboard extends EventEmitter {
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(why, valid, ownsSocket, remoteInfo, png) {
+  async _picture(why, valid, guards, remoteInfo, png) {
     if (!this.images.canSend) return;
     let concealed = false;
     if (this.cfg.skipConcealed) {
@@ -353,8 +357,8 @@ class Clipboard extends EventEmitter {
       concealed = info.concealed;
     }
     if (!valid()) return;
-    const r = await this.images.offerClipboard(concealed, png, ownsSocket);
-    if (!ownsSocket()) return;
+    const r = await this.images.offerClipboard(concealed, png, guards);
+    if (!guards.sameItem() || !guards.ownsSocket()) return;
     if (r === 'sent') {
       this.lastSkip = '';
       this.emit('change');
@@ -416,6 +420,7 @@ class Clipboard extends EventEmitter {
     if ((this.outboundOwner?.ws ?? null) !== ws || (ws && this.outboundOwner?.ctx !== ctx)) {
       this.outboundOwner = ws ? { ctx, ws } : null;
       this.pending = null;
+      this.images.cancelOutgoing();
       this.images.in.drop();
     }
     return this.outboundOwner;

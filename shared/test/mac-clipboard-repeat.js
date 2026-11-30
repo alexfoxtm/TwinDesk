@@ -438,6 +438,21 @@ test('local and Universal Clipboard pictures use the same direct transfer and du
     local.pictures().map(({ w, h, bytes }) => ({ w, h, bytes })));
 });
 
+test('a watcher replacement stops a Direct local read before fetching file or picture data', async () => {
+  const { c, helper, settings, sent } = setup();
+  settings.clipboard.mode = 'switch';
+  c.images.policy({ images: true });
+  const calls = [];
+  helper.request = async cmd => { calls.push(cmd); return {}; };
+  let finish;
+  read = () => new Promise(resolve => { finish = resolve; });
+  const outgoing = c.sendIfChanged('switch');
+  helper.emit('event', 'clipboard', { remote: true, changeCount: 2 });
+  finish('');
+  await outgoing;
+  assert.deepEqual({ calls, sent }, { calls: [], sent: [] });
+});
+
 test('a replaced Universal Clipboard picture does not reach the direct transfer', async () => {
   const { c, helper, pictures } = setup();
   c.remote = true;
@@ -508,11 +523,24 @@ test('a direct read and picture transfer stay on the socket that started them', 
     server.current.ws = { readyState: 1 };
     server.emit('transport', server.current);
     server.current.ws = first;
-    first.bufferedAmount = 0;
     server.emit('transport', server.current);
-    await outgoing;
-    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE], 'no parts are sent after the outbound socket changed');
-    await c.sendIfChanged('switch');
-    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART], 'an interrupted picture can be requested anew');
+    const retry = c.sendIfChanged('request');
+    let duplicate;
+    try {
+      await tick();
+      assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE],
+        'the fallback request reserves the image immediately');
+      await outgoing;
+      duplicate = c.sendIfChanged('request');
+      await tick();
+      assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE],
+        'the old send cannot release the new reservation');
+    } finally {
+      first.bufferedAmount = 0;
+      await Promise.all([outgoing, retry, duplicate]);
+    }
+    await c.sendIfChanged('request');
+    assert.deepEqual(sent.map(m => m.t), [P.T.CLIP_IMAGE, P.T.CLIP_IMAGE, P.T.CLIP_IMAGE_PART]);
+    assert.equal(sent[2].id, sent[1].id, 'only the fallback transfer delivers a part');
   });
 });

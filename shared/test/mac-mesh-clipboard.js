@@ -478,6 +478,60 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   assert.equal(frames.length, 2, 'nothing sent for the timed-out snapshot');
 });
 
+test('a watcher replacement stops a Mesh local read before fetching a picture', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.mode = 'switch';
+  settings.clipboard.skipConcealed = false;
+  settings.clipboard.images = true;
+  clip.images.policy({ images: true }, 'peer');
+  let finish;
+  clipboard.readText = () => new Promise(resolve => { finish = resolve; });
+  let imageReads = 0;
+  clipboard.readImage = async () => { ++imageReads; return picture(); };
+  const sent = [];
+  bus.send = (_id, msg) => sent.push(msg);
+  const outgoing = clip.sendIfChanged('switch');
+  helper.emit('event', 'clipboard', { remote: true, changeCount: 2 });
+  helper.running = false;
+  finish('');
+  await outgoing;
+  assert.deepEqual({ imageReads, sent }, { imageReads: 0, sent: [] });
+});
+
+test('the Mesh away queue samples only a stable local item through helper downtime', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let text = 'baseline';
+  let reads = 0;
+  clipboard.readText = () => { ++reads; return text; };
+  let info = { remote: false, concealed: false, changeCount: 1 };
+  helper.request = async () => info;
+  await clip.away._look();
+
+  text = 'Handoff fixture';
+  helper.emit('event', 'clipboard', { remote: true, changeCount: 2 });
+  helper.running = false;
+  settings.clipboard.skipConcealed = false;
+  await clip.away._look();
+  settings.clipboard.skipConcealed = true;
+  await clip.away._look();
+  helper.running = true;
+  info = { changeCount: 3 };
+  await clip.away._look();
+  assert.deepEqual({ reads, queued: clip.away.size }, { reads: 1, queued: 0 });
+
+  text = 'local copy after recovery';
+  info = { remote: false, concealed: false, changeCount: 4 };
+  await clip.away._look();
+  bus.setIds(['peer']);
+  const sent = [];
+  bus.send = (_id, msg) => sent.push(...msg.items);
+  clip.away.policy('peer', { queue: true, accept: true });
+  assert.deepEqual(sent.map(item => item.text), [text]);
+});
+
 test('compact mesh snapshots respect the configured cap and never publish a skipped item', async () => {
   const { clip, helper, clipboard, texts, settings } = setup();
   Object.assign(settings.clipboard, { maxKB: 64, images: true });
