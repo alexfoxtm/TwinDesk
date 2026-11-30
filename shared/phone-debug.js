@@ -13,7 +13,6 @@ const OPS = ['hello', 'files', 'log'];
 const MAX_BYTES = 64 * 1024;
 const NAMES = new Set(['TwinDesk.log', 'TwinDesk.log.1', 'TwinDesk.log.2']);
 const GRANT = /^[0-9a-f]{32}$/;
-const DESKTOPS = new Set([OS.MAC, OS.WIN, OS.LINUX]);
 const err = (code) => Object.assign(new Error(code), { code });
 const bounded = (n, min = 0, max = MAX_BYTES) => Number.isInteger(n) && n >= min && n <= max;
 
@@ -62,8 +61,8 @@ function phoneDebug(hub, { verifyLan = lanVerifier() } = {}) {
   // A Debug approval follows the same pair over a disconnect, with either authenticated direction.
   function pairIdentity(id) {
     const { host, guest } = pairs(id);
-    const inbound = DESKTOPS.has(host?.os) && host.identity || null;
-    const outbound = DESKTOPS.has(guest?.diagnosticOs) && guestPair(guest) || null;
+    const inbound = host?.os === OS.MAC ? host.identity : null;
+    const outbound = guest?.diagnosticOs === OS.MAC ? guestPair(guest) : null;
     return inbound || outbound ? digest([inbound, outbound]) : null;
   }
 
@@ -81,7 +80,7 @@ function phoneDebug(hub, { verifyLan = lanVerifier() } = {}) {
   function computerHop(id) {
     if (!id) return null;
     const s = hub.sessions.get(id);
-    if (!s || !DESKTOPS.has(s.peerOs) || s.transport === 'ble' || !localSessionRoute(s)) return null;
+    if (!s || s.peerOs !== OS.MAC || s.transport === 'ble' || !localSessionRoute(s)) return null;
     const tenure = primary(id);
     if (!tenure) return null;
     const { host, guest } = pairs(id);

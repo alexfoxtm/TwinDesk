@@ -8,7 +8,7 @@ const path = require('node:path');
 const { Mesh } = require('../mesh.js');
 const { Heard } = require('../peerstate.js');
 const { startDebug } = require('../debug-start.js');
-const { hostPair } = require('../debug-pair.js');
+const { guestPair, hostPair } = require('../debug-pair.js');
 const { lanVerifier, physicalInterface } = require('../phone-debug-lan.js');
 const { OS, T, PROTOCOL_VERSION, sha256Hex } = require('../protocol.js');
 const applog = require('../applog.js');
@@ -79,7 +79,7 @@ function desktop(id, platform, deliver) {
   return { hub, service, connect, receive, allow, forget, pairs, physicalWith: fn => { physical = fn; }, get saves() { return saves; } };
 }
 
-function setup() {
+function setup(requesterRole = OS.MAC) {
   let intercept = m => m;
   let answer;
   const traffic = [];
@@ -94,13 +94,13 @@ function setup() {
     return true;
   };
   nodes.A = desktop('A', 'mac', deliver);
-  nodes.B = desktop('B', 'windows', deliver);
-  nodes.C = desktop('C', 'linux', deliver);
+  nodes.B = desktop('B', requesterRole === OS.WIN ? 'windows' : requesterRole === OS.LINUX ? 'linux' : 'mac', deliver);
+  nodes.C = desktop('C', 'mac', deliver);
   const { A, B, C } = nodes;
-  A.connect('B', OS.WIN);
+  A.connect('B', requesterRole);
   B.connect('A', OS.MAC);
-  B.connect('C', OS.LINUX);
-  const requesterSocket = C.connect('B', OS.WIN);
+  B.connect('C', OS.MAC);
+  const requesterSocket = C.connect('B', requesterRole);
   const phoneSocket = C.connect(PHONE, OS.ANDROID);
   C.connect('other', OS.MAC);
   for (const [id, node] of Object.entries(nodes)) {
@@ -185,6 +185,33 @@ test('production rosters expose the one-owner relay, backed by verified LAN and 
   }
 });
 
+test('the Mac owner refuses Windows and Linux phone logs on either pairing path but keeps ordinary Debug', async () => {
+  for (const os of [OS.WIN, OS.LINUX]) {
+    const { B, C, grant, requesterSocket, traffic } = setup(os);
+    grant(GRANT);
+    const session = C.hub.sessions.get('B');
+    const pairing = { macId: 'B', os, diagnosticOs: os, fp: 'fixture', token: 'fixture' };
+    const guest = Object.assign(new EventEmitter(), {
+      authed: true, transport: 'ip', ws: { ...requesterSocket }, pairing, diagnosticPair: guestPair(pairing),
+      send: m => B.receive('C', m),
+      onState() {},
+    });
+    C.hub.links.get = id => id === 'B' ? guest : null;
+    C.allow('B');
+    for (const socket of [requesterSocket, guest.ws]) {
+      if (socket === guest.ws) session.setLink(guest);
+      assert.equal((await B.service.debug.ask('C', 'hello')).data.allowed, true);
+      const before = traffic.length;
+      await C.service.debug._onPhoneReq({
+        req: (socket === requesterSocket ? '12' : '34').repeat(16), from: 'B', to: PHONE,
+        hops: 0, op: 'log', args: { file: FILE, from: 0, len: 1 },
+      }, 'B', socket);
+      assert.equal(traffic.slice(before).some(({ msg }) => msg.t === T.PHONE_DBG), false,
+        `refuse ${os} log reads through the authenticated ${socket === requesterSocket ? 'host' : 'guest'} socket`);
+    }
+  }
+});
+
 test('phone log validation and queued sends reject malformed or retired grants, pairs and socket tenures', async () => {
   for (const platform of ['mac', 'linux', 'windows']) {
     const { Pairing } = require(`../../${platform}/mesh/${platform === 'mac' ? 'pairing' : 'hostpair'}.js`);
@@ -265,7 +292,7 @@ test('phone log validation and queued sends reject malformed or retired grants, 
   pending = ask('log', { file: FILE });
   await admitted;
   C.forget('B');
-  C.connect('B', OS.WIN);
+  C.connect('B', OS.MAC);
   release();
   B.hub._peerEvent('closed', 'C');
   await assert.rejects(pending, { code: 'unreachable' });
@@ -276,7 +303,7 @@ test('phone log validation and queued sends reject malformed or retired grants, 
   const pair = C.pairs.get('B');
   pair.tokenHash = sha256Hex('fixture-replacement');
   C.hub.emit('change');
-  C.connect('B', OS.WIN);
+  C.connect('B', OS.MAC);
   assert.equal((await ask('hello')).data.allowed, false);
 
   C.allow('B');
