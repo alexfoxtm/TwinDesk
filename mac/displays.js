@@ -20,6 +20,7 @@ const extraKey = (v, hz) => JSON.stringify([v.width, v.height, !!v.hiDPI, v.name
 const displayMode = (...dimensions) => dimensions.every((n) => Number.isFinite(n) && n > 0)
   ? dimensions.join('x') : null;
 const electronPixels = (d) => [Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor)];
+const couldShowPixels = (x, pixels) => !x.pixelModes || x.pixelModes.has(pixels) || x.observedPixels?.has(pixels);
 
 class Displays extends EventEmitter {
   constructor(helper, getSettings, { mesh = false } = {}) {
@@ -313,6 +314,11 @@ class Displays extends EventEmitter {
     }
   }
 
+  _hasPendingExtraCreate() {
+    return [...this.extras.values(), ...this.retiringExtras]
+      .some((x) => x.existingIds && !x.destroyed && x.process === this.helper.proc);
+  }
+
   _observeExtraDisplay(display) {
     if (!display) return;
     const extra = this.extras.get(this._extraSlot(display.id));
@@ -321,13 +327,18 @@ class Displays extends EventEmitter {
     allocations.sort((a, b) => b.instance - a.instance);
     const [width, height] = electronPixels(display);
     const pixels = displayMode(width, height);
+    if (!extra && pixels && allocations.length && this._hasPendingExtraCreate() &&
+        allocations.every((x) => !couldShowPixels(x, pixels) &&
+          x.predecessors.every((old) => !couldShowPixels(old, pixels)))) {
+      // Electron may enumerate a reused ID before the helper identifies the new allocation.
+      return;
+    }
     for (const x of allocations) {
       if (!x.enumerated && x.predecessors.length) {
         // A mode change on an older allocation can match the new create reply. Only
         // an observation outside every predecessor's possible modes proves reuse.
         if (!pixels || displayMode(display.size.width, display.size.height, width, height) !== x.mode ||
-            x.predecessors.some((old) =>
-          !old.destroyed || !old.pixelModes || old.pixelModes.has(pixels) || old.observedPixels?.has(pixels))) continue;
+            x.predecessors.some((old) => !old.destroyed || couldShowPixels(old, pixels))) continue;
         for (const old of x.predecessors) this.retiringExtras.delete(old);
         x.predecessors = [];
       }
@@ -358,8 +369,7 @@ class Displays extends EventEmitter {
     for (const id of new Set([...this.retiringExtras, ...this.extras.values()].map((x) => x.id))) {
       this._observeExtraDisplay(inventory.get(id));
     }
-    const pending = [...this.extras.values(), ...this.retiringExtras]
-      .some((x) => x.existingIds && !x.destroyed && x.process === this.helper.proc);
+    const pending = this._hasPendingExtraCreate();
     let released = false;
     for (const x of this.retiringExtras) {
       // A create that has yet to identify its display can still return this ID.

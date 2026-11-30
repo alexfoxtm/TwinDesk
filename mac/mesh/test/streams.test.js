@@ -861,6 +861,56 @@ test('a reused ID still showing the older allocation cannot publish or discharge
   }
 });
 
+test('a distinguishable replacement is selectable in either create reply order', async () => {
+  for (const beforeReply of [true, false]) {
+    const A = await node('A');
+    try {
+      const { settings, displays, helper, nativeDisplays, screen, makeDisplay } =
+        receiveFixture(A, { realDisplays: true });
+      const id = 101;
+      const replacement = makeDisplay(id, 2560, 1440, -2560, 0);
+      const request = helper.request.bind(helper);
+      let confirmReplacement, replacementInstance;
+      helper.request = async (cmd, args) => {
+        if (cmd === 'destroyDisplay') return { displayId: id };
+        if (cmd !== 'createDisplay') return request(cmd, args);
+        const { instance, width, height } = args;
+        const reply = { displayId: id, instance, bounds: { width, height }, pixelWidth: width, pixelHeight: height,
+          pixelModes: width === 1280 ? ['1280x720', '1920x1080'] : ['2560x1440'] };
+        if (width === 1280) return reply;
+        replacementInstance = instance;
+        return new Promise((resolve) => { confirmReplacement = () => resolve(reply); });
+      };
+      settings.sharing.on = true;
+      settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+      const initial = displays.applyVirtual();
+      await waitFor(() => displays.extras.get(1)?.cancelWait, 'the old allocation is awaiting enumeration');
+      settings.virtuals = [];
+      await displays.applyVirtual();
+      await initial;
+
+      settings.virtuals = [{ slot: 1, ...replacement.size }];
+      const apply = displays.applyVirtual();
+      await waitFor(() => confirmReplacement, 'the replacement create is pending');
+      if (!beforeReply) {
+        confirmReplacement();
+        await waitFor(() => displays.extras.get(1)?.cancelWait, 'the reply arrived before Electron');
+      }
+      nativeDisplays.set(1, replacement);
+      screen.emit('display-added', {}, replacement);
+      if (beforeReply) {
+        assert.strictEqual(displays.byId(id), null, 'the pending observation stays out of the picker');
+        confirmReplacement();
+      }
+      await apply;
+      assert.strictEqual(displays.extraDisplay(1)?.extraInstance, replacementInstance,
+        `the replacement is selectable when Electron arrives ${beforeReply ? 'before' : 'after'} the reply`);
+    } finally {
+      close(A);
+    }
+  }
+});
+
 test('a helper exit before the create reply permits only an exactly verified replacement', async () => {
   const A = await node('A');
   try {
