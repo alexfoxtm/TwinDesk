@@ -642,6 +642,14 @@ class Link(
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
 
+    internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
+        val w = matches(route) ?: return false
+        if (ble || embedded || (cableOnly() && !wired)) return false
+        if (wired) return true
+        val (address, port) = endOf[w] ?: return false
+        return !Tailnet.isTailnet(address.removePrefix("[").removeSuffix("]")) && port !in Relay.ports
+    }
+
     // Only on the socket that is still this route. A retired socket, or a pair that has since
     // connected, gets nothing: the caller keeps the bytes for a later consenting socket of this pair.
     fun sendFor(route: TrustedRoute?, m: JSONObject): Boolean {

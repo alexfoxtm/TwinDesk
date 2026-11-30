@@ -124,6 +124,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val files = Files(this)
     val localSend = LocalSend(this) // files with LocalSend-compatible apps: off until turned on (LocalSend.kt)
     val fclip = FileClip(this)
+    val debugLog = DebugLog(this)
     val info = PhoneInfo(this)
     val apps = Apps(this)
     val wake = Wake(this)
@@ -924,6 +925,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     override fun onChange() {
         discovery.sessionChanged(link.connected)
+        debugLog.routeChanged()
         if (link.connected && !link.ble) screen.onWifi()
         screen.doctorLinkChanged()
         runCatching { share.linkChanged() } // the session moved (Bluetooth <-> Wi-Fi): shared folders follow
@@ -939,6 +941,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     }
 
     override fun onWelcome(host: Host) {
+        debugLog.record(DebugLog.Event.COMPUTER_CONNECTED)
         Log.i("TwinDesk", "session with ${host.name}")
         rememberReturn(host, link.sessionMarker())
         resumeUntil = 0
@@ -982,6 +985,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val pointerAt = if (t == Proto.T.PHONE_POINTER) SystemClock.uptimeMillis() else -1L
         main.post {
             if (!link.acceptsPostedMessage(source, fromEmbedded, m)) return@post
+            if (t == Proto.T.PHONE_DBG) {
+                debugLog.onRequest(route, m)
+                return@post
+            }
             if (updates.fork.onMessage(t, m, route)) return@post
             if (t == "chat.want") {
                 notifs.chatWant(m, route)
@@ -1041,6 +1048,11 @@ class Core private constructor(val ctx: Context) : Link.Events {
     override fun onEmbeddedClosed(host: Host, code: String?) = onLinkClosed(host, code, embedded = true)
 
     private fun onLinkClosed(host: Host, code: String?, embedded: Boolean) {
+        debugLog.record(when (code) {
+            Proto.E.BAD_TOKEN, Proto.E.REPLACED, Proto.E.RELEASED -> DebugLog.Event.PAIR_REVOKED
+            null -> DebugLog.Event.CONNECTION_LOST
+            else -> DebugLog.Event.COMPUTER_DISCONNECTED
+        })
         if (embedded && embeddedTargetId == host.id) embeddedTargetId = null
         val accidental = code == null || code !in setOf("local", "paused", "reclaim", Proto.E.RELEASED, Proto.E.REPLACED, Proto.E.BAD_TOKEN, Proto.E.BUSY, Proto.E.ASLEEP)
         val retainViewer = accidental && link.state != "failed"

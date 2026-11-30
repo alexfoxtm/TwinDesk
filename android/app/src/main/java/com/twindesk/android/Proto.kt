@@ -81,6 +81,8 @@ object Proto {
         const val SMB_REVOKE = "smb.revoke"
         const val SMB_STATE = "smb.state"
         const val PHONE_INFO = "phone.info"
+        const val PHONE_DBG = "phone.dbg"
+        const val PHONE_DBG_RES = "phone.dbg.res"
         const val PHONE_APPS_LIST = "phone.apps.list"
         const val PHONE_APPS = "phone.apps"
         const val PHONE_POINTER = "phone.pointer"
