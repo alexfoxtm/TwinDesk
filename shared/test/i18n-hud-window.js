@@ -14,7 +14,7 @@ app.on('window-all-closed', () => {});
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const watchdog = setTimeout(() => { console.error('HUD test timed out'); app.exit(1); }, 45000);
 app.whenReady().then(async () => {
-  for (const platform of ['windows', 'mac']) for (const locale of ['zh-CN', 'en']) {
+  for (const platform of ['windows', 'mac']) for (const locale of ['zh-CN', 'en', 'de', 'es']) {
     const errors = [];
     const win = new BrowserWindow({ show: false, frame: false, width: platform === 'windows' ? 380 : 360, height: 64, webPreferences: { preload: path.join(root, platform, 'preload-hud.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, offscreen: true, backgroundThrottling: false } });
     win.webContents.on('console-message', (event) => { if (event.level === 'error') errors.push(event.message); });

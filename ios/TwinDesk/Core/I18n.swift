@@ -12,7 +12,7 @@ final class I18n: ObservableObject {
     // What General offers: code, the name in its own language, its flag.
     static let languages: [(code: String, name: String, flag: String)] = [
         ("en", "English", "🇬🇧"), ("zh-CN", "简体中文", "🇨🇳"), ("ru", "Русский", "🇷🇺"),
-        ("tr", "Türkçe", "🇹🇷"), ("pt-BR", "Português (Brasil)", "🇧🇷"),
+        ("tr", "Türkçe", "🇹🇷"), ("pt-BR", "Português (Brasil)", "🇧🇷"), ("de", "Deutsch", "🇩🇪"), ("es", "Español", "🇪🇸"),
     ]
     private static let key = "language"
 
@@ -38,8 +38,7 @@ final class I18n: ObservableObject {
 
     static func known(_ code: String) -> Bool { languages.contains { $0.code == code } }
 
-    // As on the desktop and Android: Simplified Chinese (not Traditional), Russian, Turkish, and any
-    // Portuguese (Brazil, Portugal…) as Brazilian Portuguese; the rest English.
+    // Follow the first system language. Traditional Chinese stays English, and Portuguese uses pt-BR.
     static func resolve(_ pref: String, preferred: [String] = Locale.preferredLanguages) -> String {
         if known(pref) { return pref }
         guard let first = preferred.first?.lowercased() else { return "en" }
@@ -47,6 +46,9 @@ final class I18n: ObservableObject {
         if first.hasPrefix("ru") { return "ru" }
         if first.hasPrefix("tr") { return "tr" }
         if first.hasPrefix("pt") { return "pt-BR" }
+        let language = first.split(whereSeparator: { $0 == "-" || $0 == "_" }).first
+        if language == "de" { return "de" }
+        if language == "es" { return "es" }
         return "en"
     }
 

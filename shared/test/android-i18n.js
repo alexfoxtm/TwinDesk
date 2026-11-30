@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Android app's translations (android/app/src/main/java/.../I18n.kt): every English text the app
 // passes to tr() — in Kotlin, in the WebView pages' t() and their data-i18n/aria-label — has its
-// translation in every assets/i18n/<language>.json (zh-CN, ru, tr, pt-BR), with the same {placeholders},
+// translation in every assets/i18n/<language>.json, with the same placeholders,
 // and nothing else is there.
 // `node shared/test/android-i18n.js --keys` prints the keys (for a new catalog).
 'use strict';
@@ -70,8 +70,8 @@ const wanted = keys();
 assert.ok(wanted.length > 500, 'the app wraps its text in tr()');
 for (const k of wanted) assert.ok(!/\$\{|\$[A-Za-z]/.test(k), `no Kotlin template left in a key: ${k}`);
 
-const LANGS = { 'zh-CN': 'zh-rCN', ru: 'ru', tr: 'tr', 'pt-BR': 'pt-rBR' };
-const placeholders = (s) => (s.match(/\{\w+\}/g) || []).sort();
+const LANGS = { 'zh-CN': 'zh-rCN', ru: 'ru', tr: 'tr', 'pt-BR': 'pt-rBR', de: 'de', es: 'es' };
+const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 const resNames = [...fs.readFileSync(path.join(APP, 'res/values/strings.xml'), 'utf8').matchAll(/<string name="([^"]+)"/g)].map((m) => m[1]);
 for (const [lang, res] of Object.entries(LANGS)) {
   const catalog = JSON.parse(fs.readFileSync(path.join(APP, `assets/i18n/${lang}.json`), 'utf8'));
@@ -90,9 +90,12 @@ for (const [lang, res] of Object.entries(LANGS)) {
 
 // The language picker and the fallbacks (I18n.kt): English keys, the phone's language first.
 const i18n = fs.readFileSync(path.join(KT, 'I18n.kt'), 'utf8');
-for (const [code, name] of [['zh-CN', '简体中文'], ['ru', 'Русский'], ['tr', 'Türkçe'], ['pt-BR', 'Português (Brasil)']]) {
+for (const [code, name] of [['zh-CN', '简体中文'], ['ru', 'Русский'], ['tr', 'Türkçe'], ['pt-BR', 'Português (Brasil)'], ['de', 'Deutsch'], ['es', 'Español']]) {
   assert.ok(i18n.includes(`"${code}" to "${name}"`), `General offers ${name}`);
 }
 assert.ok(/system\.language == "pt" -> "pt-BR"/.test(i18n), 'a Portuguese phone starts in Brazilian Portuguese');
 assert.ok(/system\.language == "ru" -> "ru"/.test(i18n) && /system\.language == "tr" -> "tr"/.test(i18n), 'Russian and Turkish phones start in their language');
+for (const code of ['de', 'es']) {
+  assert.ok(i18n.includes(`system.language == "${code}" -> "${code}"`), `the phone starts in ${code} when the system uses it`);
+}
 console.log(`android-i18n: ${wanted.length} texts in ${Object.keys(LANGS).length} languages, placeholders and Android's labels checked`);

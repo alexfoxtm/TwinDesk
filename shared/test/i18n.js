@@ -22,6 +22,12 @@ for (const system of ['pt-BR', 'pt_BR', 'pt', 'pt-PT']) assert.strictEqual(I18n.
 assert.strictEqual(I18n.resolveLanguage('pt-BR', 'en-US'), 'pt-BR');
 assert.strictEqual(I18n.resolveLanguage('', 'ptx'), 'en');
 assert.strictEqual(I18n.savedLanguage('pt-br'), '', 'saved preferences are exact');
+for (const [system, language] of [['de', 'de'], ['de_AT', 'de'], ['de-CH', 'de'], ['es', 'es'], ['es-MX', 'es'], ['es-419', 'es']]) {
+  assert.strictEqual(I18n.resolveLanguage('', system), language);
+  assert.strictEqual(I18n.resolveLanguage('en', system), 'en', 'an explicit choice overrides the system');
+}
+assert.strictEqual(I18n.resolveLanguage('es', 'de-CH'), 'es');
+assert.strictEqual(I18n.resolveLanguage('', 'des'), 'en', 'the full language subtag must match');
 
 const catalogs = { en: { hello: 'Hello {name}', missing: 'English fallback', empty: 'English empty' }, 'zh-CN': { hello: '你好，{name}', empty: '' } };
 const zh = I18n.create('zh-CN', catalogs);
@@ -51,7 +57,7 @@ for (const model of [{ normalize, apply }, mesh]) {
 
 const en = require('../lang/en.js');
 assert.ok(Object.keys(en).length > 50, 'the first pages have real translations');
-const placeholders = (s) => (s.match(/\{\w+\}/g) || []).sort();
+const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   const catalog = require(`../lang/${locale}.js`);
   assert.deepStrictEqual(Object.keys(catalog).sort(), Object.keys(en).sort(), `${locale} has exactly the English keys`);
@@ -66,8 +72,8 @@ for (const name of [...I18n.LANGUAGES.map((l) => `lang/${l}.js`), 'i18n.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', name), 'utf8'), browser);
 }
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
-  assert.strictEqual(browser.TwinDeskI18n.create(locale).t('General'), I18n.create(locale).t('General'), `${locale} loads in a browser`);
-  assert.notStrictEqual(I18n.create(locale).t('General'), 'General', `${locale} translates General`);
+  assert.strictEqual(browser.TwinDeskI18n.create(locale).t('Settings'), I18n.create(locale).t('Settings'), `${locale} loads in a browser`);
+  assert.notStrictEqual(I18n.create(locale).t('Settings'), 'Settings', `${locale} translates Settings`);
 }
 assert.strictEqual(I18n.create('pt-BR').t('Connected to {name}', { name: 'PC {me} $&' }), 'Conectado a PC {me} $&');
 

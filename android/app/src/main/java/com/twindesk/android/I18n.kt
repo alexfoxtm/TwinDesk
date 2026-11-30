@@ -15,10 +15,10 @@ import java.util.Locale
 object I18n {
     // What General offers, each in its own language.
     val LANGUAGES = listOf(
-        "en" to "English", "zh-CN" to "简体中文", "ru" to "Русский", "tr" to "Türkçe", "pt-BR" to "Português (Brasil)",
+        "en" to "English", "zh-CN" to "简体中文", "ru" to "Русский", "tr" to "Türkçe", "pt-BR" to "Português (Brasil)", "de" to "Deutsch", "es" to "Español",
     )
     // Shown before each name in the picker.
-    val FLAGS = mapOf("en" to "🇬🇧", "zh-CN" to "🇨🇳", "ru" to "🇷🇺", "tr" to "🇹🇷", "pt-BR" to "🇧🇷")
+    val FLAGS = mapOf("en" to "🇬🇧", "zh-CN" to "🇨🇳", "ru" to "🇷🇺", "tr" to "🇹🇷", "pt-BR" to "🇧🇷", "de" to "🇩🇪", "es" to "🇪🇸")
     private const val PREF = "language"
 
     // Read by every tr(): Compose redraws what it drew with it when the language changes.
@@ -44,14 +44,15 @@ object I18n {
 
     private fun known(code: String) = LANGUAGES.any { it.first == code }
 
-    // As on the desktop: Chinese in Simplified Chinese (Traditional scripts and regions stay English),
-    // Russian, Turkish, and any Portuguese (Brazil, Portugal…) in Brazilian Portuguese.
+    // Follow the phone's language. Traditional Chinese stays English, and Portuguese uses pt-BR.
     fun resolve(pref: String, system: Locale = Locale.getDefault()): String = when {
         known(pref) -> pref
         system.language == "zh" && system.script != "Hant" && system.country !in setOf("TW", "HK", "MO") -> "zh-CN"
         system.language == "ru" -> "ru"
         system.language == "tr" -> "tr"
         system.language == "pt" -> "pt-BR"
+        system.language == "de" -> "de"
+        system.language == "es" -> "es"
         else -> "en"
     }
 
