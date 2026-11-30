@@ -52,12 +52,44 @@ const POLL_MS = 2000;
 const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulator download error
 const INCOMPLETE_MS = 2000; // a lock directory with no pid yet: the owner is still publishing it
 
+// A quoted secret may contain escaped quotes. Stop at the matching quote, not the first one.
+function consumeQuoted(text, start, quote) {
+  let i = start + 1;
+  while (i < text.length) {
+    if (text[i] === '\\') { i += 2; continue; }
+    if (text[i] === quote) return i + 1;
+    if (text[i] === '\n') return i;
+    i += 1;
+  }
+  return text.length;
+}
+
+function consumeSecretValue(text, start) {
+  let i = start;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  if (text[i] === '"') return consumeQuoted(text, i, '"');
+  if (text[i] === "'") return consumeQuoted(text, i, "'");
+  const bare = /\S+/.exec(text.slice(i));
+  return i + (bare ? bare[0].length : 0);
+}
+
+// Whole authorization values, then complete password, token, secret and credential fields.
+// Structured text is consumed before it is clipped or written.
 function redact(text) {
-  const assignment = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
-  return String(text ?? '')
+  const s = String(text ?? '')
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]')
-    .replace(/\b(authorization)\b(\s*[:=]\s*)(?:(?:bearer|basic|negotiate|ntlm|digest)\s+)?\S+/gi, '$1$2[redacted]')
-    .replace(assignment, '$1$2[redacted]');
+    .replace(/\b(authorization)(\s*[:=]\s*)[^\n]*/gi, '$1$2[redacted]');
+  const key = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)/gi;
+  let out = '';
+  let last = 0;
+  for (const match of s.matchAll(key)) {
+    const valueAt = match.index + match[0].length;
+    if (valueAt < last) continue;
+    out += s.slice(last, valueAt);
+    out += '[redacted]';
+    last = consumeSecretValue(s, valueAt);
+  }
+  return out + s.slice(last);
 }
 
 function clip(text) {

@@ -68,15 +68,46 @@ const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const LOG_TAIL = 1500;
 
+// A quoted secret may contain escaped quotes. Stop at the matching quote, not the first one.
+function consumeQuoted(text, start, quote) {
+  let i = start + 1;
+  while (i < text.length) {
+    if (text[i] === '\\') { i += 2; continue; }
+    if (text[i] === quote) return i + 1;
+    if (text[i] === '\n') return i;
+    i += 1;
+  }
+  return text.length;
+}
+
+function consumeSecretValue(text, start) {
+  let i = start;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  if (text[i] === '"') return consumeQuoted(text, i, '"');
+  if (text[i] === "'") return consumeQuoted(text, i, "'");
+  const bare = /\S+/.exec(text.slice(i));
+  return i + (bare ? bare[0].length : 0);
+}
+
 // The log and the page can show a command failure. They cannot show a password, token, key, or
-// authorization header that a tool printed beside it. Structured keys and quoted values are
-// removed before a line is chosen or the text is clipped. Stdout is never emitted.
+// authorization value that a tool printed beside it. Whole header values and complete structured
+// fields (including escaped quotes) are removed before a line is chosen or the text is formatted.
+// Stdout is never emitted.
 function redactLog(text) {
-  const assignment = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
-  return String(text ?? '')
+  const s = String(text ?? '')
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]')
-    .replace(/\b(authorization)\b(\s*[:=]\s*)(?:(?:bearer|basic|negotiate|ntlm|digest)\s+)?\S+/gi, '$1$2[redacted]')
-    .replace(assignment, '$1$2[redacted]');
+    .replace(/\b(authorization)(\s*[:=]\s*)[^\n]*/gi, '$1$2[redacted]');
+  const key = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)/gi;
+  let out = '';
+  let last = 0;
+  for (const match of s.matchAll(key)) {
+    const valueAt = match.index + match[0].length;
+    if (valueAt < last) continue;
+    out += s.slice(last, valueAt);
+    out += '[redacted]';
+    last = consumeSecretValue(s, valueAt);
+  }
+  return out + s.slice(last);
 }
 
 function publicLine(text) {
