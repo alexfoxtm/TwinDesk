@@ -427,19 +427,22 @@ func handle(_ line: String) {
     let checkFiles = msg["checkFiles"] as? Bool == true
     DispatchQueue.global(qos: .userInitiated).async {
       let pb = NSPasteboard.general
-      guard pb.changeCount == count else { return reply(id, ["changed": true]) }
-      let text = pb.string(forType: .string) ?? ""
-      let urls = checkFiles
-        ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
-        : []
-      var item: [String: Any] = ["changeCount": count, "text": text, "files": urls.map { $0.path }]
-      if picture && text.isEmpty && urls.isEmpty && pb.changeCount == count {
-        // Match the Mac clipboard's PNG read: prefer its PNG and convert other NSImage formats.
-        if let png = TDClipboardImagePNG(pb) { item["png"] = png.base64EncodedString() }
+      func read(_ count: Int) -> [String: Any]? {
+        guard pb.changeCount == count else { return nil }
+        let text = pb.string(forType: .string) ?? ""
+        let urls = checkFiles
+          ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+          : []
+        var item: [String: Any] = ["changeCount": count, "text": text, "files": urls.map { $0.path }]
+        if picture && text.isEmpty && urls.isEmpty && pb.changeCount == count {
+          // Match the Mac clipboard's PNG read: prefer its PNG and convert other NSImage formats.
+          if let png = TDClipboardImagePNG(pb) { item["png"] = png.base64EncodedString() }
+        }
+        // A text, file list or picture from a replacement copy must never be mixed with this item.
+        guard pb.changeCount == count else { return nil }
+        return item
       }
-      // A text, file list or picture from a replacement copy must never be mixed with this item.
-      guard pb.changeCount == count else { return reply(id, ["changed": true]) }
-      reply(id, item)
+      reply(id, read(count) ?? read(pb.changeCount) ?? ["changed": true])
     }
   case "audioCapture":
     AudioCapture.shared.set(on: (msg["on"] as? Bool) ?? false) { err in
