@@ -336,14 +336,17 @@ function create({
   }
 
   // TwinDesk's profiles for the device in one folder: [{name, file, id, devices, certs, expires}].
+  // The installer accepts a regular file only. A symlink, including one in the second directory,
+  // is not a profile it can select, so it cannot complete a set or justify deleting a backup.
   async function scanDir(dir, udid, work, signal) {
-    let names;
-    try { names = await fs.readdir(dir); } catch (error) {
+    let entries;
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
       if (error.code === 'ENOENT') return [];
       throw error;
     }
+    const names = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.mobileprovision')).map((entry) => entry.name).sort();
     const found = [];
-    for (const name of names.filter((n) => n.endsWith('.mobileprovision')).sort()) {
+    for (const name of names) {
       signal.throwIfAborted();
       const file = path.join(dir, name);
       const facts = await inspect(file, work, signal);
@@ -382,10 +385,10 @@ function create({
   }
 
   // Moves each backed-up profile back. A same-name file that is already the backup is left in
-  // place. A different file is parked aside and the backup is linked back. That success is
-  // repeatable: the backup copy is removed, so the next recover does not hit the same collision.
-  // A backup that still cannot be restored stays where it is.
-  async function restore(backup) {
+  // place. When replace is set, a different file is parked aside and the backup is linked back.
+  // Otherwise the file already on disk stays, and only a missing name is filled in. A backup
+  // that still cannot be restored stays where it is.
+  async function restore(backup, { replace = true } = {}) {
     let names = [];
     try { names = await fs.readdir(backup); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
     let ok = true;
@@ -405,6 +408,10 @@ function create({
           await fs.rm(source).catch(() => {});
           continue;
         }
+        if (!replace) {
+          await fs.rm(source).catch(() => { ok = false; });
+          continue;
+        }
         try {
           const parked = await parkConflict(target, name);
           await fs.link(source, target);
@@ -420,13 +427,29 @@ function create({
     return ok;
   }
 
-  // Backups left by an interrupted run go back first.
-  async function recover() {
+  // Interrupted backups are compared with the active files in every supported directory before
+  // any name is parked. The complete set with the later minimum expiry stays on disk.
+  async function recover(udid, work, signal, dirs) {
+    const parent = path.dirname(profileDir);
     let names = [];
-    try { names = await fs.readdir(path.dirname(profileDir)); } catch { return true; }
-    let ok = true;
-    for (const name of names.filter((n) => n.startsWith(BACKUP_PREFIX))) ok = await restore(path.join(path.dirname(profileDir), name)) && ok;
-    return ok;
+    try { names = await fs.readdir(parent); } catch { return true; }
+    const backups = names.filter((name) => name.startsWith(BACKUP_PREFIX)).sort();
+    if (!backups.length) return true;
+    let active = await scanEligible(dirs, udid, work, signal);
+    for (const name of backups) {
+      signal.throwIfAborted();
+      const backup = path.join(parent, name);
+      const backed = await scanDir(backup, udid, work, signal);
+      const activeExpiry = earliestUsable(active, udid, now());
+      const backupExpiry = earliestUsable(backed, udid, now());
+      if (activeExpiry > 0 && backupExpiry <= activeExpiry) {
+        await fs.rm(backup, { recursive: true, force: true });
+        continue;
+      }
+      if (!await restore(backup, { replace: backupExpiry > activeExpiry })) return false;
+      active = await scanEligible(dirs, udid, work, signal);
+    }
+    return true;
   }
 
   function usable(profile, udid, at) {
@@ -692,10 +715,10 @@ function create({
       }
       const buildStart = now();
       if (!await clearToBuild(signal, buildStart)) return { state: 'failed', message: FAILED };
-      if (!await recover()) return { state: 'failed', message: FAILED };
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
+      if (!await recover(udid, work, signal, eligibleDirs)) return { state: 'failed', message: FAILED };
       // Both supported directories, under the lock, before anything is moved. A set split
       // across them is one floor: a later replacement may not be shorter.
       const combined = await scanEligible(eligibleDirs, udid, work, signal);

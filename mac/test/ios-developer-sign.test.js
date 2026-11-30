@@ -1343,6 +1343,51 @@ test('a failed or unsuitable renewal keeps the validated profile set', async (t)
   assert.equal(same.expires, earlier.f.ends);
 });
 
+test('recovery keeps the later complete set when an older backup collides', async (t) => {
+  const day = 86400;
+  const r = await renewRig(t, async () => { throw Object.assign(new Error('fixture renewal failure'), { code: 65, stderr: 'synthetic failure' }); });
+  const later = r.f.ends + day;
+  const second = path.join(r.f.temp, 'legacy');
+  await fs.mkdir(second);
+  const write = (dir, index, seconds, name = `${index}.mobileprovision`) => fs.writeFile(path.join(dir, name),
+    JSON.stringify({ ...r.f.profiles[index], ExpirationDate: new Date(seconds * 1000).toISOString() }));
+  await fs.rm(path.join(r.f.profileDir, '2.mobileprovision'));
+  await write(r.f.profileDir, 0, later);
+  await write(r.f.profileDir, 1, later);
+  await write(second, 2, later, 'other-2.mobileprovision');
+  const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
+  for (let i = 0; i < 3; i++) await write(backup, i, r.f.ends);
+  r.renewer.useProfileDirs([r.f.profileDir, second]);
+  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const disk = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir, second] }).profileExpiry(IPAD);
+  const kept = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
+  assert.equal(result.state, 'failed');
+  assert.equal(disk, later);
+  assert.equal(Date.parse(kept.ExpirationDate), later * 1000);
+});
+
+test('a symlink is not an eligible profile, so the regular backup is not deleted', async (t) => {
+  let second = '';
+  const r = await renewRig(t, async (rig) => {
+    const later = new Date((rig.f.ends + 86400) * 1000).toISOString();
+    await fs.writeFile(path.join(rig.f.profileDir, '0.mobileprovision'), JSON.stringify({ ...rig.f.profiles[0], ExpirationDate: later }));
+    await fs.writeFile(path.join(rig.f.profileDir, '1.mobileprovision'), JSON.stringify({ ...rig.f.profiles[1], ExpirationDate: later }));
+    const outside = path.join(rig.f.temp, 'outside.mobileprovision');
+    await fs.writeFile(outside, JSON.stringify({ ...rig.f.profiles[2], ExpirationDate: later }));
+    await fs.symlink(outside, path.join(second, '2.mobileprovision'));
+    return { stdout: '** BUILD SUCCEEDED **' };
+  });
+  second = path.join(r.f.temp, 'legacy');
+  await fs.mkdir(second);
+  r.renewer.useProfileDirs([r.f.profileDir, second]);
+  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const disk = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir, second] }).profileExpiry(IPAD);
+  const restored = await fs.lstat(path.join(r.f.profileDir, '2.mobileprovision'));
+  assert.equal(result.state, 'failed');
+  assert.equal(disk, r.f.ends);
+  assert.equal(restored.isFile(), true);
+});
+
 test('manual and automatic refresh keep the command, status, and redacted reason', async (t) => {
   const exposed = [];
   for (const automatic of [false, true]) {
