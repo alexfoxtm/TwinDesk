@@ -6,11 +6,11 @@
 // Stop all in the bar below. Devices not connected are shown with Wake. Mac, Windows and Linux; each page
 // maps its own state into the model below (docs/screen-mesh.md, the stream table).
 //
-//   const m = ShareMap.create({ assign(id, {mode: 'off'|'mirror'|'extend', displayId, displaySlot?, displayInstance?}), wake(id), add?(size), remove?(slot) })
+//   const m = ShareMap.create({ assign(id, {mode: 'off'|'mirror'|'extend'|'default', displayId, displaySlot?, displayInstance?}), wake(id), add?(size), remove?(slot) })
 //   body.append(m.el)
 //   m.render({ displays: [{id, name, w, h, primary}], virtual: {can, why},
 //              extras?: [{slot, instance, name, w, h, displayId}], add?: {can, why},
-//              targets: [{id, name, os, mode, displayId, status}], offline: [{id, name, os}], selected: id })
+//              targets: [{id, name, os, mode, displayId, status, canUseDefault?}], offline: [{id, name, os}], selected: id })
 // extras: virtual displays added on this page (Mac, Multi-device): each is a screen like the others once
 // it exists (displayId, '' while it doesn't), shared by mirroring it; add and remove need opts.add/remove.
 // The selected device (the one in use: where the pointer is, Multi-device's selection) comes first, marked.
@@ -102,6 +102,7 @@
         ]),
         drop,
         ...(x.error ? [UI.el('div', { class: 'sm-err', text: t(x.error) })] : []),
+        ...(x.canUseDefault ? [UI.button(t('As set above'), () => opts.assign(x.id, { mode: 'default' }), 'small')] : []),
         ...(now ? [UI.button(t('Stop sharing here'), () => opts.assign(x.id, { mode: 'off' }), 'small danger')] : []),
       ]);
       c.refill = fill;

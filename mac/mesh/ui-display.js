@@ -134,7 +134,10 @@ UI.tab({
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
     const shareMap = window.ShareMap ? ShareMap.create({
-      assign: (id, c) => api.setStreamTarget(id, c.mode === 'off' ? { mode: 'none' } : c.mode === 'extend' ? { mode: 'virtual' } : { ...c, mode: 'mirror' }),
+      assign: (id, c) => {
+        if (c.mode === 'default') return api.setStreamTarget(id, { mode: 'default' });
+        return api.setStreamTarget(id, c.mode === 'off' ? { mode: 'none' } : c.mode === 'extend' ? { mode: 'virtual' } : { ...c, mode: 'mirror' });
+      },
       wake: (id) => api.wakePeer(id),
       add: (size) => api.addVirtual(size),
       remove: (slot) => api.removeVirtual(slot),
@@ -183,7 +186,10 @@ UI.tab({
           : s.displayMode === 'mirror' ? { mode: 'mirror', displayId: main ? main.id : picked }
           : picked ? { mode: 'mirror', displayId: picked } : extend;
         const as = (x) => x.mode === 'default' ? dflt : x.mode === 'none' ? { mode: 'off' } : x.mode === 'virtual' ? extend : { mode: 'mirror', displayId: x.displayId };
-        const targets = (st.targets || []).map((x) => ({ id: x.id, name: x.name, os: ((s.peers || []).find((y) => y.id === x.id) || {}).os || '', ...as(x), status: x.status }));
+        const targets = (st.targets || []).map((x) => ({
+          id: x.id, name: x.name, os: ((s.peers || []).find((y) => y.id === x.id) || {}).os || '',
+          ...as(x), status: x.status, canUseDefault: x.mode !== 'default',
+        }));
         const extendTo = targets.find((x) => x.mode === 'extend');
         const max = sh.virtualsMax || 4;
         shareMap.render(sd && st.targets ? {
