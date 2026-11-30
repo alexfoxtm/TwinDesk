@@ -321,7 +321,7 @@ class Link extends EventEmitter {
     if (!Tailnet.same(tail, this.pairing.tail) && (tail.length || this.pairing.tail)) { this.pairing.tail = tail; this.store.save(this.pairing); }
     const pairedOs = this.pairing.pairedOs || osOf(this.pairing.os);
     const os = osOf(msg.os || this.pairing.os);
-    this.diagnosticPair = os === pairedOs ? this._diagnosticHello : null;
+    this.diagnosticPair = msg.macId === this.pairing.macId && msg.os === pairedOs ? this._diagnosticHello : null;
     const storeRole = this.pairing.pairedOs !== pairedOs;
     this.pairing.pairedOs = pairedOs;
     if (storeRole || (typeof msg.macName === 'string' && msg.macName && msg.macName !== this.pairing.macName) || os !== this.pairing.os) {

@@ -31,6 +31,7 @@ UI.tab({
     let last = null; // the last state
     let me = ''; // this computer's id
     const hellos = new Map(); // id -> {at, ok, data, error}
+    let selection = 0;
     let picked = null; // the device whose card is open
     let statusTimer = null;
     let helloTimer = null;
@@ -176,7 +177,9 @@ UI.tab({
     const pvTime = UI.segmented([
       { value: 0, label: I18n.t('Off') }, { value: 15, label: I18n.t('15 min') }, { value: 60, label: I18n.t('1 h') }, { value: 120, label: I18n.t('2 h') },
     ], async (m) => {
+      const current = selection;
       const r = await api.debugAsk(picked, 'verbose', { tags: [pvTag.el.value || 'all'], minutes: m });
+      if (selection !== current) return;
       pvRow.setHint(r.ok ? (r.data.tags && r.data.tags.length ? I18n.t('On: {tags}', { tags: r.data.tags.join(', ') }) : I18n.t('Off')) : errText(r.error));
     });
     const pvRow = UI.row(I18n.t('Verbose log'), '', [pvTag, pvTime]);
@@ -189,9 +192,10 @@ UI.tab({
     const logGo = (args, btn) => async () => {
       btn.disabled = true;
       const id = picked;
+      const current = selection;
       const r = await api.debugAsk(id, 'log', { file: logFile.el.value || 'TwinDesk.log', ...args });
+      if (selection !== current) return;
       btn.disabled = false;
-      if (picked !== id) return;
       if (!r.ok) { say(logBox, errText(r.error)); logShow.hidden = true; return; }
       const head = args.grep ? I18n.t('{count} lines with “{text}”', { count: r.data.lines, text: args.grep }) : `${r.data.file}: ${UI.bytes(r.size || 0)} of ${UI.bytes(r.data.size)}`;
       say(logBox, `${head}\n${r.path ? r.path + '\n' : ''}\n${r.text || ''}`);
@@ -216,7 +220,9 @@ UI.tab({
     const shotBtn = UI.button(I18n.t('Take'), async () => {
       shotBtn.disabled = true;
       shotRow.setHint(I18n.t('Taking…'));
+      const current = selection;
       const r = await api.debugAsk(picked, 'shot', {});
+      if (selection !== current) return;
       shotBtn.disabled = false;
       if (!r.ok) { shotRow.setHint(errText(r.error)); return; }
       shotImg.src = r.png;
@@ -235,7 +241,9 @@ UI.tab({
     const diagBtn = UI.button(I18n.t('Run'), async () => {
       diagBtn.disabled = true;
       say(diagBox, I18n.t('Running…'));
+      const current = selection;
       const r = await api.debugAsk(picked, 'diag', { name: diagSel.el.value, peer: diagPeer.el.value, hours: Number(diagHours.el.value) });
+      if (selection !== current) return;
       diagBtn.disabled = false;
       say(diagBox, r.ok ? r.data.out || I18n.t('(nothing)') : errText(r.error));
     }, 'small');
@@ -255,7 +263,9 @@ UI.tab({
       if (!cmd) return;
       cmdBtn.disabled = true;
       say(cmdBox, I18n.t('Running…'));
+      const current = selection;
       const r = await api.debugAsk(picked, 'run', { cmd, timeout: 60 });
+      if (selection !== current) return;
       cmdBtn.disabled = false;
       say(cmdBox, r.ok ? `$ ${cmd}\n${r.data.out}${r.data.code ? `\n(exit ${r.data.code})` : ''}` : errText(r.error));
     }, 'small');
@@ -265,17 +275,19 @@ UI.tab({
     // Restart: a second click within 5 s does it (no dialog: a dialog would stop the window).
     const restartBtn = (what, label) => {
       const b = UI.button(label, async () => {
-        if (!b.armed) {
-          b.armed = true;
+        const current = selection;
+        if (b.armed !== current) {
+          b.armed = current;
           b.textContent = I18n.t('Click again to restart');
-          setTimeout(() => { b.armed = false; b.textContent = label; }, 5000);
+          setTimeout(() => { if (b.armed === current && selection === current) b.reset(); }, 5000);
           return;
         }
-        b.armed = false;
-        b.textContent = label;
+        b.reset();
         const r = await api.debugAsk(picked, 'restart', { what });
+        if (selection !== current) return;
         restartRow.setHint(r.ok ? I18n.t('Restarting…') : errText(r.error));
       }, 'small');
+      b.reset = () => { b.armed = null; b.textContent = label; };
       return b;
     };
     const restartApp = restartBtn('app', I18n.t('Restart TwinDesk'));
@@ -286,7 +298,12 @@ UI.tab({
     pickCard.hidden = true;
 
     function pick(id) {
+      selection++;
       picked = id;
+      for (const btn of [wholeBtn, tailBtn, findBtn, shotBtn, diagBtn, cmdBtn]) btn.disabled = false;
+      for (const row of [statusRow, pvRow, shotRow, restartRow]) row.setHint('');
+      restartApp.reset();
+      delete logFile.el.dataset.for;
       for (const b of [statusBox, logBox, diagBox, cmdBox]) say(b, '');
       shotImg.hidden = true;
       shotShow.hidden = true;
@@ -301,6 +318,7 @@ UI.tab({
       pickCard.hidden = !picked;
       if (!picked) return;
       const id = picked;
+      const current = selection;
       pickTitle.textContent = nameOf(id);
       const phone = isAndroid(id);
       for (const row of [statusRow, pvRow, shotRow, diagRow, restartRow]) row.hidden = phone;
@@ -317,7 +335,7 @@ UI.tab({
       if (!logFile.el.dataset.for || logFile.el.dataset.for !== picked) {
         logFile.el.dataset.for = picked;
         const r = await api.debugAsk(id, 'files', {});
-        if (picked !== id) return;
+        if (selection !== current) return;
         if (r.ok) logFile.options(r.data.map((f) => ({ value: f.name, label: `${f.name === 'service' ? I18n.t('Full KVM service') : f.name === 'service-node' ? I18n.t('Full KVM machine node') : f.name} (${UI.bytes(f.size)})` })));
         else logFile.options([{ value: 'TwinDesk.log', label: 'TwinDesk.log' }]);
       }
@@ -354,9 +372,10 @@ UI.tab({
 
     async function refreshStatus() {
       const id = picked;
+      const current = selection;
       if (!id || !onScreen() || isAndroid(id)) return;
       const r = await api.debugAsk(id, 'status', {});
-      if (picked !== id) return;
+      if (selection !== current) return;
       say(statusBox, r.ok ? statusText(r.data) : errText(r.error));
       statusRow.setHint(r.ok ? I18n.t('As of {time}', { time: new Date().toLocaleTimeString(I18n.locale) }) : '');
     }

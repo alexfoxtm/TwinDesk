@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Mesh } = require('../mesh.js');
@@ -9,7 +10,7 @@ const { Heard } = require('../peerstate.js');
 const { startDebug } = require('../debug-start.js');
 const { hostPair } = require('../debug-pair.js');
 const { lanSocket, physicalInterface } = require('../phone-debug-lan.js');
-const { OS, T, sha256Hex } = require('../protocol.js');
+const { OS, T, PROTOCOL_VERSION, sha256Hex } = require('../protocol.js');
 const applog = require('../applog.js');
 
 const LOG = Buffer.from('1000 APP_STARTED\n2000 COMPUTER_CONNECTED\n');
@@ -179,6 +180,26 @@ test('production rosters expose the one-owner relay, backed by LAN or verified U
 });
 
 test('phone log validation and queued sends reject malformed or retired grants, pairs and socket tenures', async () => {
+  for (const platform of ['mac', 'linux', 'windows']) {
+    const { Pairing } = require(`../../${platform}/mesh/${platform === 'mac' ? 'pairing' : 'hostpair'}.js`);
+    const server = new EventEmitter();
+    server.authenticate = () => {};
+    const token = '42'.repeat(32);
+    const saved = { id: 'fixture-peer', os: OS.WIN, tokenHash: sha256Hex(token), oldHashes: [sha256Hex('84'.repeat(32))] };
+    const storage = { read: (file, fallback) => file === 'paired.json' ? [saved] : fallback, write: () => {} };
+    const pairing = new Pairing(server, { id: 'owner', macId: 'owner' }, { storage });
+    const hello = { v: PROTOCOL_VERSION, id: saved.id, token, os: OS.ANDROID };
+    const ctx = {};
+    pairing._hello(ctx, hello);
+    assert.equal(saved.os, OS.ANDROID);
+    assert.equal(ctx.diagnosticPair, null);
+    assert.equal(pairing.diagnosticPair(saved.id).os, OS.WIN);
+    pairing._hello(ctx, { ...hello, os: OS.WIN, token: '84'.repeat(32) });
+    assert.equal(ctx.diagnosticPair, null, 'old credentials may still connect for ordinary features');
+    pairing._hello(ctx, { ...hello, os: OS.WIN });
+    assert.equal(ctx.diagnosticPair, pairing.diagnosticPair(saved.id).identity);
+  }
+
   const x = setup();
   const { B, C, grant, traffic, respond, good, requesterSocket } = x;
   const ask = (op, args) => B.service.debug.ask(PHONE, op, args);
