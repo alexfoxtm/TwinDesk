@@ -25,10 +25,14 @@ const ADB_POLL_MS = 500;
 // its cable, for a computer reached on that network. A phone on the Mac's embedded route (embedded ADB,
 // embedded-tailnet), on Tailscale or on Bluetooth keeps exactly what it had: it's neither offered to the
 // mesh nor served there, and its adb is never held for the mesh. The same for a computer on Tailscale or
-// Bluetooth: it's told nothing, what it says isn't shown and what it asks is refused.
+// Bluetooth: it's told nothing, what it says isn't shown and what it asks is refused. A window that was
+// open when its computer left this network (onto Tailscale or Bluetooth, or its session ended) closes,
+// here and there: the route is looked at each time it's used, not only at the state push.
 const bare = (a) => String(a == null ? '' : a).trim().replace(/^\[|\]$/g, '').replace(/^::ffff:/i, '');
 const tailnet = (a) => isTailnet(bare(a));
 const hostOf = (serial) => { const m = /^\[?([0-9A-Fa-f:.]+?)\]?:\d+$/.exec(String(serial || '')); return m ? m[1] : ''; };
+const GONE = 'The phone isn’t on this computer any more'; // as the computer that has it says (phone-relay.js)
+const said = (text) => Object.assign(new Error(text), { messageKey: text });
 
 // c: the phone's session here (server.current); bridge: its phone-bridge.js.
 function directPhone(c, bridge) {
@@ -105,6 +109,34 @@ class PhoneScreen extends EventEmitter {
   simple(t) { this._on((s) => s.simple(t)); }
 }
 
+// TwinDesk: a window here of an Android phone on another computer, only while that computer is on this
+// network (direct()): off it, it isn't started, nothing more of it goes there, and it closes.
+class FarScreen extends RelayScreen {
+  constructor(o, direct) {
+    super({ ...o, os: 'android' });
+    this.direct = direct;
+  }
+
+  start() {
+    const s = this.hub.sessions.get(this.host);
+    // Not connected, or on Bluetooth: said as it always is, nothing sent.
+    if (!this.closed && (this.direct() || !s || !s.connected || s.transport === 'ble')) return super.start();
+    return Promise.reject(said(GONE));
+  }
+
+  // false once its computer is off this network: closed then, that computer told it isn't shown any more.
+  admitted() {
+    if (this.closed) return false;
+    if (this.direct()) return true;
+    this._send({ t: T.IOS_SCREEN_WANT, on: false, key: this.secret });
+    this._fail(said(GONE));
+    return false;
+  }
+
+  _input(op, m) { if (this.admitted()) super._input(op, m); }
+  simple(type) { if (this.admitted()) super.simple(type); }
+}
+
 // hub: the mesh hub; phones(): the Android phones connected here, [{id, name, hold(on): adb wanted for
 // the mesh or not, ready(): {adb, serial, opts (phone-bridge.js sessionOpts('screen'))} once adb is up,
 // else null, why(): what the bridge says}]; Session: the platform's scrcpy.js Session; KeyState: its
@@ -112,7 +144,9 @@ class PhoneScreen extends EventEmitter {
 function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
   const selfId = hub.device.id;
   const theirs = new Map(); // computer id -> [{id, name}]
-  const own = new Map(); // phone id -> { s, watched, idle, keys }
+  const own = new Map(); // phone id -> { s, idle, keys }
+  const shown = new Set(); // the windows here of another computer's phone (FarScreen)
+  const host = ScreenHost.of(hub);
   let mine = '[]'; // what we serve now
   const told = new Map(); // computer id -> what we said to it last
   let busy = false;
@@ -123,8 +157,9 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
   const tell = (id, l) => { told.set(id, JSON.stringify(l)); hub.bus.send(id, { t: T.PHONE_SCREENS, phones: l }); };
 
   // What we serve now, to every computer when it changed (main.js calls it with each state it shows):
-  // also to one whose route changed (TwinDesk: it's told our phones on its network, none off it). Never
-  // from within itself, and it never calls onChange (the state that's being shown is the one it's for).
+  // also to one whose route changed (TwinDesk: it's told our phones on its network, none off it; the
+  // windows it has open on one, and ours on one of its phones, close with that). Never from within
+  // itself, and it never calls onChange (the state that's being shown is the one it's for).
   function refresh() {
     if (busy) return;
     busy = true;
@@ -139,6 +174,8 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
         const was = told.get(id) || '[]';
         if (computer(id)) { if (was !== j) tell(id, l); } else if (was !== '[]') tell(id, []);
       }
+      host.check(src);
+      for (const v of [...shown]) v.admitted();
       // One no longer here: its session goes.
       for (const pid of [...own.keys()]) if (!l.some((p) => p.id === pid)) stopOwn(pid);
     } finally { busy = false; }
@@ -163,7 +200,7 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
     if (o && o.s && !o.s.closed) return o.s;
     const p = ours().find((x) => x.id === pid);
     if (!p) return null;
-    if (!o) own.set(pid, (o = { s: null, watched: 0, idle: null, keys: new KeyState() }));
+    if (!o) own.set(pid, (o = { s: null, idle: null, keys: new KeyState() }));
     o.s = new PhoneScreen({ ...p, name: p.name || pid }, Session);
     return o.s;
   }
@@ -177,21 +214,24 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
   }
 
   const n = (x, w) => Math.round(x * w);
-  ScreenHost.of(hub).add({
-    // TwinDesk: only for a computer on this network (directComputer), as the phones it was told.
-    find: (pid, from) => (computer(from) && ours().some((p) => p.id === pid) ? pid : ''),
+  // TwinDesk: only for a computer on this network (directComputer), as the phones it was told: when it
+  // asks (find), and each time a window it has open is used (live: phone-relay.js ends one it isn't for).
+  const admitted = (pid, from) => computer(from) && ours().some((p) => p.id === pid);
+  const src = {
+    find: (pid, from) => (admitted(pid, from) ? pid : ''),
+    live: admitted,
+    // A window on it (however many there are: phone-relay.js says done once, after the last): not closed under it.
     use: (pid) => {
       const s = session(pid);
       const o = own.get(pid);
-      o.watched++;
-      clearTimeout(o.idle);
+      if (o) clearTimeout(o.idle);
       return s;
     },
     current: (pid) => session(pid),
+    // Its last window closed: kept a while, then closed.
     done: (pid) => {
       const o = own.get(pid);
-      if (!o || --o.watched > 0) return;
-      o.watched = 0;
+      if (!o) return;
       o.keys.clear();
       clearTimeout(o.idle);
       o.idle = setTimeout(() => stopOwn(pid), IDLE_MS);
@@ -221,7 +261,8 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
         default: break;
       }
     },
-  });
+  };
+  host.add(src);
 
   return {
     refresh,
@@ -236,7 +277,12 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
       for (const [at, l] of theirs) if (computer(at)) for (const p of l) if (!out.has(p.id)) out.set(p.id, { id: p.id, name: p.name, os: 'android' });
       return [...out.values()];
     },
-    makeRelay: (r) => new RelayScreen({ hub, host: r.host, id: r.id, os: 'android' }),
+    makeRelay: (r) => {
+      const v = new FarScreen({ hub, host: r.host, id: r.id }, () => computer(r.host));
+      shown.add(v);
+      v.on('closed', () => shown.delete(v));
+      return v;
+    },
   };
 }
 

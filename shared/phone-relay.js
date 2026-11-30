@@ -36,6 +36,7 @@ const BEHIND = 4 * 1024 * 1024; // bytes waiting on a viewer's stream: deltas ar
 const ACTION = { DOWN: 0, UP: 1, MOVE: 2 };
 const RESET_VIDEO = 17;
 const PANELS = [5, 6, 7, 11]; // scrcpy's expand notifications, expand settings, collapse panels, rotate
+const GONE = 'The phone isn’t on this computer any more';
 
 function packet(flags, data) {
   const h = Buffer.alloc(12);
@@ -202,11 +203,27 @@ class ScreenHost {
   // A kind of phone this computer has: {find(id, from) -> its device here for the computer `from` that
   // asks ('' none, or not for that computer), use(dev): its session,
   // started and kept while it's watched; current(dev): the one there is now (after one ended), not
-  // counted again; done(dev): not watched any more; input(s, m)?: a viewer's ios.input on that
-  // session (else as an iPhone's, 0…1 of the picture)}.
+  // counted again; done(dev): not watched any more (its last viewer ended); input(s, m)?: a viewer's
+  // ios.input on that session (else as an iPhone's, 0…1 of the picture); live(dev, from)?: that device
+  // is still for that computer (none: always, as an iPhone's)}.
   add(src) {
     this.sources.push(src);
     return this;
+  }
+
+  // A source with live(): a viewer whose device isn't for its computer any more is ended, and false.
+  // Asked wherever a viewer is used (its input, its picture, its stream, its session started again).
+  _live(v) {
+    if (!v.src.live) return true;
+    let ok = false;
+    try { ok = !!v.src.live(v.dev, v.from); } catch (_) { /* not known: not served */ }
+    if (!ok) this._end(v, GONE);
+    return ok;
+  }
+
+  // The viewers of a source that aren't for their computer any more: ended (the source, when that changed).
+  check(src) {
+    for (const v of [...this.viewers.values()]) if (v.src === src) this._live(v);
   }
 
   _state(v, m) {
@@ -226,10 +243,10 @@ class ScreenHost {
     if (!/^[0-9a-f]{32}$/.test(key)) return;
     const v0 = this.viewers.get(key);
     if (m.on === false) return void (v0 && v0.from === from && this._end(v0));
-    if (m.sync) return void (v0 && v0.from === from && v0.s && v0.s.simple(RESET_VIDEO));
+    if (m.sync) return void (v0 && v0.from === from && this._live(v0) && v0.s && v0.s.simple(RESET_VIDEO));
     if (v0) return;
     const f = this._find(String(m.id || ''), from);
-    if (!f) return this.hub.bus.send(from, { t: T.IOS_SCREEN_STATE, key, on: false, error: 'The phone isn’t on this computer any more' });
+    if (!f) return this.hub.bus.send(from, { t: T.IOS_SCREEN_STATE, key, on: false, error: GONE });
     const v = { from, key, id: m.id, src: f.src, dev: f.dev, sink: null, s: null, off: [], behind: false, lost: 0 };
     this.viewers.set(key, v);
     this._attach(v);
@@ -246,6 +263,7 @@ class ScreenHost {
   _attach(v) {
     for (const f of v.off) f();
     v.off = [];
+    if (v.s && !this._live(v)) return; // started again only for a viewer it's still for
     let s = null;
     try {
       s = v.s ? v.src.current(v.dev) : v.src.use(v.dev);
@@ -253,10 +271,11 @@ class ScreenHost {
       console.log(`[relay] screen of ${v.id} for ${v.from}: ${(e && e.stack) || e}`);
       return void this._end(v, 'The phone’s screen couldn’t start here');
     }
-    if (!s) return void this._end(v, 'The phone isn’t on this computer any more'); // it left: nothing to show
+    if (!s) return void this._end(v, GONE); // it left: nothing to show
     v.s = s;
-    const onSize = (z) => { v.size = z; this._write(v, sizePacket(z.width, z.height)); };
+    const onSize = (z) => { if (!this._live(v)) return; v.size = z; this._write(v, sizePacket(z.width, z.height)); };
     const onVideo = (p) => {
+      if (!this._live(v)) return;
       if (p.config) v.config = p.data;
       this._frame(v, p);
     };
@@ -281,7 +300,7 @@ class ScreenHost {
   request(req, res) {
     if (!String(req.url || '').startsWith(PULL)) return false;
     const v = this.viewers.get(String(req.headers[HEADER] || ''));
-    if (req.method !== 'GET' || !v || v.sink) {
+    if (req.method !== 'GET' || !v || v.sink || !this._live(v)) {
       res.writeHead(403);
       res.end();
       return true;
@@ -351,7 +370,7 @@ class ScreenHost {
 
   _input(m, from) {
     const v = this.viewers.get(String(m.key || ''));
-    if (!v || v.from !== from || !v.s) return;
+    if (!v || v.from !== from || !v.s || !this._live(v)) return;
     const s = v.s;
     const n = (x) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0);
     const op = { ...m, x: n(m.x), y: n(m.y) };

@@ -2,7 +2,9 @@
 // TwinDesk's own around shared/android-relay.js: an Android phone's screen goes to the mesh only on the
 // routes where it's the same as upstream's. A phone on the Mac's embedded route, on Tailscale or on
 // Bluetooth is neither offered nor served, and its adb is never held for the mesh; a computer on
-// Tailscale or Bluetooth is told nothing, isn't shown and is refused. The sidebar gets no second tile
+// Tailscale or Bluetooth is told nothing, isn't shown and is refused, and a window that was open when
+// its computer left this network closes (here and there), nothing more taken from it or sent to it. The
+// sidebar gets no second tile
 // and a nearby phone keeps its click; the state push is never re-entered; what each phone-bridge needed
 // before is still needed; none of the phone log (held back) came with it.
 // Run with: node --test shared/test/android-relay-routes.test.js
@@ -16,7 +18,8 @@ const { test } = require('node:test');
 
 const P = require('../protocol.js');
 const { androidRelay, directPhone, directComputer } = require('../android-relay.js');
-const { ScreenHost } = require('../phone-relay.js');
+const { ScreenHost, RelayScreen, PULL } = require('../phone-relay.js');
+const { HEADER, live } = require('../nativescreen.js');
 const M = require('../sidebar-model.js');
 const { KeyState } = require('../../linux/android-keys.js');
 
@@ -48,11 +51,38 @@ function hub(sessions) {
 }
 
 class FakeSession extends EventEmitter {
-  constructor() { super(); this.closed = false; FakeSession.made.push(this); }
+  constructor() { super(); this.closed = false; this.calls = []; FakeSession.made.push(this); }
   start() { return Promise.resolve(); }
   stop() { this.closed = true; }
+  touch(...a) { this.calls.push(['touch', ...a]); }
+  key(...a) { this.calls.push(['key', ...a]); }
+  tap(k) { this.calls.push(['tap', k]); }
+  simple(t) { this.calls.push(['simple', t]); }
 }
 FakeSession.made = [];
+
+function sink() {
+  const out = new EventEmitter();
+  out.chunks = [];
+  out.writableLength = 0;
+  out.write = (b) => out.chunks.push(Buffer.from(b));
+  out.end = () => { out.ended = true; };
+  out.writeHead = (code) => { out.code = code; };
+  return out;
+}
+
+const GONE = 'The phone isn’t on this computer any more';
+const want = (h, key, from, more = { id: PIXEL, pull: true }) => h.fire(T.IOS_SCREEN_WANT, { t: T.IOS_SCREEN_WANT, on: true, key, ...more }, from);
+const get = (h, key) => { const res = sink(); ScreenHost.of(h).request({ url: PULL, method: 'GET', headers: { [HEADER]: key } }, res); return res; };
+const frame = (s) => s.emit('video', { key: true, pts: 1, data: Buffer.from([1, 2, 3]) });
+const ended = (h, key, from) => h.sent.filter(([to, m]) => to === from && m.t === T.IOS_SCREEN_STATE && m.key === key && m.on === false);
+// How a computer that was on this network stops being one for it.
+const LEAVES = {
+  'onto Tailscale': (m, id) => m.set(id, lan('100.100.1.1')),
+  'onto Bluetooth': (m, id) => m.set(id, { ...lan(), transport: 'ble' }),
+  'its session down': (m, id) => m.set(id, { ...lan(), connected: false }),
+  'gone': (m, id) => m.delete(id),
+};
 
 function phoneOf(id, name) {
   const p = { id, name, holds: 0, held: 0 };
@@ -274,4 +304,230 @@ test('the phone log (held back) did not come with the screen', () => {
   for (const f of files) assert.doesNotMatch(read(...f), /phone\.dbg|phone-debug|PHONE_DBG|debug\.log|DebugLog/, f.join('/'));
   assert.strictEqual(T.PHONE_SCREENS, 'phone.screens');
   assert.ok(!Object.values(T).some((v) => /^phone\.dbg/.test(v)));
+});
+
+test('a window open from a computer that leaves this network closes: no more input, no more picture, adb let go', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // What comes first after the route changed: each ends it, none is served.
+  const NEXT = {
+    'its input': ({ h }) => h.fire(T.IOS_INPUT, { key: KEY, op: 'button', b: 3 }, 'ryzen'),
+    'a frame for it': ({ s }) => frame(s),
+    'the picture\'s size': ({ s }) => s.emit('size', { width: 720, height: 1600 }),
+    'its keyframe request': ({ h }) => want(h, KEY, 'ryzen', { sync: true }),
+    'the state push': ({ r }) => r.refresh(),
+  };
+  for (const [how, leave] of Object.entries(LEAVES)) {
+    for (const [what, next] of Object.entries(NEXT)) {
+      const at = `${how}, then ${what}`;
+      FakeSession.made.length = 0;
+      const sessions = new Map([['ryzen', lan()]]);
+      const h = hub(sessions);
+      const p = phoneOf(PIXEL, 'Pixel');
+      const r = androidRelay({ hub: h, phones: () => [p], Session: FakeSession, KeyState });
+      r.refresh();
+      want(h, KEY, 'ryzen');
+      const s = FakeSession.made[0];
+      s.emit('size', { width: 1080, height: 2400 });
+      const res = get(h, KEY);
+      assert.strictEqual(res.code, 200, at);
+      h.fire(T.IOS_INPUT, { key: KEY, op: 'button', b: 3 }, 'ryzen');
+      frame(s);
+      assert.deepStrictEqual(s.calls.at(-1), ['tap', 3], `${at}: served on this network`);
+      const before = res.chunks.length;
+      assert.ok(before >= 2, at);
+      // Its computer leaves this network while the window is open; no state push yet (but where it's the one tried).
+      leave(sessions, 'ryzen');
+      s.calls.length = 0;
+      h.sent.length = 0;
+      next({ h, s, r });
+      assert.deepStrictEqual(ended(h, KEY, 'ryzen').map(([, m]) => m.error), [GONE], `${at}: the window is told, once`);
+      assert.strictEqual(res.ended, true, `${at}: its stream ended`);
+      h.fire(T.IOS_INPUT, { key: KEY, op: 'button', b: 3 }, 'ryzen');
+      h.fire(T.IOS_INPUT, { key: KEY, op: 'touch', a: 0, x: 0.5, y: 0.5 }, 'ryzen');
+      h.fire(T.IOS_INPUT, { key: KEY, op: 'key', code: 'KeyA', down: true }, 'ryzen');
+      want(h, KEY, 'ryzen', { sync: true });
+      frame(s);
+      s.emit('size', { width: 720, height: 1600 });
+      r.refresh();
+      assert.deepStrictEqual(s.calls, [], `${at}: nothing more on the phone`);
+      assert.strictEqual(res.chunks.length, before, `${at}: no more of its picture`);
+      assert.strictEqual(get(h, KEY).code, 403, `${at}: its stream isn't taken again`);
+      assert.strictEqual(ended(h, KEY, 'ryzen').length, 1, at);
+      // The session is kept the while any is (a window from this network may take it), then let go with its adb.
+      assert.strictEqual(p.holds, 1, at);
+      t.mock.timers.tick(14999);
+      assert.ok(!s.closed, at);
+      t.mock.timers.tick(1);
+      assert.ok(s.closed, `${at}: scrcpy let go`);
+      assert.strictEqual(p.holds, 0, `${at}: adb let go`);
+      assert.strictEqual(p.held, 1, `${at}: never held again`);
+      assert.strictEqual(FakeSession.made.length, 1, at);
+    }
+  }
+});
+
+test('only the windows of the computer that left close: another computer\'s stays, and an iPhone\'s is as it was', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  FakeSession.made.length = 0;
+  const K1 = '11'.repeat(16), K2 = '22'.repeat(16), K3 = '33'.repeat(16);
+  const sessions = new Map([['ryzen', lan()], ['mini', lan('192.168.1.21')]]);
+  const h = hub(sessions);
+  const p = phoneOf(PIXEL, 'Pixel');
+  const r = androidRelay({ hub: h, phones: () => [p], Session: FakeSession, KeyState });
+  // An iPhone on our cable, as shared/ios-mesh.js adds it: a source that says nothing of routes.
+  const ios = Object.assign(new EventEmitter(), { size: { width: 750, height: 1334 }, calls: [], tap: (k) => ios.calls.push(['tap', k]), simple: () => {} });
+  let iosDone = 0;
+  ScreenHost.of(h).add({ find: (id) => (id === 'iphone-0000-0001' ? 'udid' : ''), use: () => ios, current: () => ios, done: () => iosDone++ });
+  r.refresh();
+  want(h, K1, 'ryzen');
+  want(h, K2, 'mini');
+  want(h, K3, 'ryzen', { id: 'iphone-0000-0001', pull: true });
+  const s = FakeSession.made[0];
+  s.emit('size', { width: 1080, height: 2400 });
+  const [r1, r2, r3] = [K1, K2, K3].map((k) => get(h, k));
+  assert.deepStrictEqual([r1.code, r2.code, r3.code], [200, 200, 200]);
+  assert.strictEqual(p.holds, 1);
+  LEAVES['onto Tailscale'](sessions, 'ryzen');
+  h.sent.length = 0;
+  r.refresh();
+  assert.deepStrictEqual(ended(h, K1, 'ryzen').map(([, m]) => m.error), [GONE]);
+  assert.strictEqual(r1.ended, true);
+  assert.deepStrictEqual([ended(h, K2, 'mini').length, ended(h, K3, 'ryzen').length], [0, 0], 'no other window closed');
+  assert.ok(!r2.ended && !r3.ended);
+  // The other computer's window: its input and picture as before.
+  const n2 = r2.chunks.length;
+  s.calls.length = 0;
+  h.fire(T.IOS_INPUT, { key: K1, op: 'button', b: 4 }, 'ryzen');
+  h.fire(T.IOS_INPUT, { key: K2, op: 'button', b: 3 }, 'mini');
+  frame(s);
+  assert.deepStrictEqual(s.calls, [['tap', 3]]);
+  assert.strictEqual(r2.chunks.length, n2 + 1);
+  // The iPhone's, from the computer now on Tailscale: nothing of it changed.
+  const n3 = r3.chunks.length;
+  h.fire(T.IOS_INPUT, { key: K3, op: 'button', b: 3 }, 'ryzen');
+  ios.emit('video', { key: true, pts: 1, data: Buffer.from([9]) });
+  assert.deepStrictEqual(ios.calls, [['tap', 3]]);
+  assert.strictEqual(r3.chunks.length, n3 + 1);
+  assert.strictEqual(iosDone, 0);
+  // The phone's session and its adb: held while the window from this network is open, let go after it.
+  t.mock.timers.tick(60000);
+  assert.ok(!s.closed);
+  assert.strictEqual(p.holds, 1);
+  h.fire(T.IOS_SCREEN_WANT, { on: false, key: K2 }, 'mini');
+  t.mock.timers.tick(15000);
+  assert.ok(s.closed);
+  assert.strictEqual(p.holds, 0);
+  assert.strictEqual(p.held, 1);
+});
+
+test('off this network nothing is started or taken up again between state pushes', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [how, leave] of Object.entries(LEAVES)) {
+    // Asked on this network, its stream fetched after the route changed: refused, the phone not touched.
+    FakeSession.made.length = 0;
+    let sessions = new Map([['ryzen', lan()]]);
+    let h = hub(sessions);
+    let p = phoneOf(PIXEL, 'Pixel');
+    androidRelay({ hub: h, phones: () => [p], Session: FakeSession, KeyState });
+    want(h, KEY, 'ryzen');
+    let s = FakeSession.made[0];
+    leave(sessions, 'ryzen');
+    assert.strictEqual(get(h, KEY).code, 403, how);
+    assert.deepStrictEqual(ended(h, KEY, 'ryzen').map(([, m]) => m.error), [GONE], how);
+    assert.deepStrictEqual(s.calls, [], `${how}: no keyframe asked of the phone`);
+    want(h, 'ef'.repeat(16), 'ryzen');
+    assert.strictEqual(FakeSession.made.length, 1, `${how}: a new window is refused`);
+    assert.strictEqual(p.held, 1, how);
+    t.mock.timers.tick(15000);
+    assert.ok(s.closed, how);
+    assert.strictEqual(p.holds, 0, how);
+
+    // The phone's session ended under an open window (it's started again for one on this network):
+    // not for one whose computer left it, and adb isn't held again.
+    FakeSession.made.length = 0;
+    sessions = new Map([['ryzen', lan()]]);
+    h = hub(sessions);
+    p = phoneOf(PIXEL, 'Pixel');
+    androidRelay({ hub: h, phones: () => [p], Session: FakeSession, KeyState });
+    want(h, KEY, 'ryzen');
+    s = FakeSession.made[0];
+    const res = get(h, KEY);
+    leave(sessions, 'ryzen');
+    s.emit('closed', 'gone');
+    assert.strictEqual(p.holds, 0, how);
+    t.mock.timers.tick(500);
+    assert.strictEqual(FakeSession.made.length, 1, `${how}: no session started again`);
+    assert.strictEqual(p.held, 1, `${how}: adb not held again`);
+    assert.deepStrictEqual(ended(h, KEY, 'ryzen').map(([, m]) => m.error), [GONE], how);
+    assert.strictEqual(res.ended, true, how);
+    t.mock.timers.tick(60000);
+    assert.strictEqual(p.holds, 0, how);
+    assert.strictEqual(FakeSession.made.length, 1, how);
+  }
+});
+
+test('a window here of a phone on a computer that leaves this network closes, and nothing more goes there', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const FAR = 'android-far-0001';
+  const host = (address = '192.168.1.30') => ({ connected: true, peerOs: 'win', transport: 'wifi', _fxSession: () => ({ host: true, address }) }); // it sends the picture: nothing dialled here
+  const OFF = {
+    'onto Tailscale': (m) => m.set('away', host('100.100.1.1')),
+    'onto Bluetooth': (m) => m.set('away', { ...host(), transport: 'ble' }),
+    'its session down': (m) => m.set('away', { ...host(), connected: false }),
+    'gone': (m) => m.delete('away'),
+  };
+  const USE = {
+    'a click': (v) => v.tap(3),
+    'a touch': (v) => v.touch(0, -2, 10, 10, 100, 100),
+    'a key': (v) => v.keyCode('KeyA', true),
+    'a keyframe request': (v) => v.simple(17),
+    'a panel': (v) => v.simple(5),
+    'the state push': (v, r) => r.refresh(),
+  };
+  const inputs = (h) => h.sent.filter(([, m]) => m.t === T.IOS_INPUT || (m.t === T.IOS_SCREEN_WANT && m.on !== false));
+  for (const [how, leave] of Object.entries(OFF)) {
+    for (const [what, use] of Object.entries(USE)) {
+      const at = `${how}, then ${what}`;
+      const sessions = new Map([['away', host()]]);
+      const h = hub(sessions);
+      const r = androidRelay({ hub: h, phones: () => [], Session: FakeSession, KeyState });
+      h.fire(T.PHONE_SCREENS, { phones: [{ id: FAR, name: 'Far' }] }, 'away');
+      const v = r.makeRelay(r.cableFor(FAR).relay);
+      assert.ok(v instanceof RelayScreen, at);
+      assert.strictEqual(v.os, 'android', at);
+      const closed = [];
+      v.on('closed', (why, meta) => closed.push([why, meta && meta.messageKey]));
+      const started = v.start();
+      h.fire(T.IOS_SCREEN_STATE, { key: v.secret, on: true }, 'away');
+      await started;
+      v.tap(3);
+      assert.deepStrictEqual(h.sent.at(-1), ['away', { t: T.IOS_INPUT, id: FAR, key: v.secret, op: 'button', b: 3 }], `${at}: used on this network`);
+      r.refresh();
+      assert.ok(!v.closed, `${at}: a state push on this network leaves it open`);
+      leave(sessions);
+      h.sent.length = 0;
+      use(v, r);
+      assert.strictEqual(v.closed, true, at);
+      assert.deepStrictEqual(closed, [[GONE, GONE]], at);
+      v.tap(3);
+      v.touch(0, -2, 10, 10, 100, 100);
+      v.keyCode('KeyA', true);
+      v.simple(17);
+      v.simple(5);
+      r.refresh();
+      assert.deepStrictEqual(inputs(h), [], `${at}: no input or request went there`);
+      assert.deepStrictEqual(h.sent.filter(([, m]) => m.t === T.IOS_SCREEN_WANT), [['away', { t: T.IOS_SCREEN_WANT, on: false, key: v.secret }]], `${at}: it's told once that it's not shown`);
+      assert.ok(!live.has(v.secret), `${at}: its stream isn't taken any more`);
+      // And none is opened that way while it's off this network.
+      h.sent.length = 0;
+      const again = r.makeRelay({ host: 'away', id: FAR, os: 'android' });
+      await assert.rejects(again.start(), { 'onto Tailscale': /isn’t on this computer any more/, 'onto Bluetooth': /^Error: Screens need Wi-Fi/ }[how] || /The computer the phone is on isn’t connected/, at);
+      assert.deepStrictEqual(h.sent, [], `${at}: nothing asked of it`);
+      assert.ok(!live.has(again.secret), at);
+      // One closed before it started (its computer left meanwhile) isn't started after.
+      sessions.set('away', host());
+      await assert.rejects(v.start(), /isn’t on this computer any more/, at);
+      assert.deepStrictEqual(h.sent, [], at);
+    }
+  }
 });

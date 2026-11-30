@@ -3,7 +3,8 @@
 // phones we serve go to the computers of the mesh (not to phones), once per change; theirs say where
 // Show Phone Screen goes; a viewer of ours holds adb up and, once it is, gets a scrcpy session of its
 // own, the window's input on it in the picture's pixels (a finger, keys by their place, back, panels,
-// the screen's power); adb is let go when the session ends.
+// the screen's power); adb is let go when the session ends, or a while after its last window closed,
+// however many windows were on it.
 // Run with: node --test shared/test/android-relay.test.js
 'use strict';
 
@@ -193,4 +194,48 @@ test('a phone not connected here any more is refused, and its session goes', () 
   assert.strictEqual(p.holds, 0, 'adb let go');
   h.fire(T.IOS_SCREEN_WANT, { on: true, id: PIXEL, key: 'cd'.repeat(16), pull: true }, 'ryzen');
   assert.strictEqual(h.sent.at(-1)[1].on, false);
+});
+
+test('two windows on one phone: one hold, kept while either is open, let go a while after the last closes', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  FakeSession.made.length = 0;
+  const h = hub();
+  const p = phoneOf(PIXEL, 'Pixel', 'S1');
+  relay(h, [p]);
+  const K2 = 'cd'.repeat(16);
+  const want = (key, on) => h.fire(T.IOS_SCREEN_WANT, on ? { on: true, id: PIXEL, key, pull: true } : { on: false, key }, 'ryzen');
+  want(KEY, true);
+  want(K2, true);
+  assert.strictEqual(FakeSession.made.length, 1, 'one session for both');
+  assert.strictEqual(p.holds, 1, 'one hold for both');
+  const s = FakeSession.made[0];
+  want(KEY, false);
+  t.mock.timers.tick(60000);
+  assert.ok(!s.closed, 'the other window still shows it');
+  assert.strictEqual(p.holds, 1);
+  want(K2, false);
+  t.mock.timers.tick(14999);
+  assert.ok(!s.closed, 'kept a while');
+  assert.strictEqual(p.holds, 1);
+  t.mock.timers.tick(1);
+  assert.ok(s.closed, 'scrcpy let go once no window is on it');
+  assert.strictEqual(p.holds, 0, 'and adb with it');
+  // A window opened again within that while takes the session, and the wait starts over at its close.
+  const K3 = 'ef'.repeat(16), K4 = '12'.repeat(16);
+  want(K3, true);
+  want(K4, true);
+  const s2 = FakeSession.made[1];
+  assert.strictEqual(p.holds, 1);
+  want(K3, false);
+  want(K4, false);
+  t.mock.timers.tick(10000);
+  want(K3, true);
+  assert.strictEqual(FakeSession.made.length, 2, 'the session that was kept');
+  t.mock.timers.tick(60000);
+  assert.ok(!s2.closed, 'watched again: not closed under it');
+  assert.strictEqual(p.holds, 1);
+  want(K3, false);
+  t.mock.timers.tick(15000);
+  assert.ok(s2.closed);
+  assert.strictEqual(p.holds, 0);
 });
