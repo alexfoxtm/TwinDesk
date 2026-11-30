@@ -188,10 +188,17 @@ function xcodeName(token) {
   return path.basename(token).replace(/\.exe$/i, '') === 'xcodebuild';
 }
 
-// The executable only. ps -o comm= is that whole field, so a path may contain spaces and a
-// hyphen (Xcode - Beta.app) before its basename. A command= line is still accepted until the
-// first real argument. A later argument whose path ends in xcodebuild does not count, and a
-// new absolute path is an argument.
+// "Xcode - Release Candidate.app" is one path: the word after the hyphen is not a flag, and a
+// later component still contains ".app". A real flag or a new absolute path ends the executable.
+function hyphenContinuesPath(parts, index) {
+  if (parts[index] !== '-') return false;
+  const next = parts[index + 1] || '';
+  if (!next || next.startsWith('-') || next.startsWith('/') || next.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(next)) return false;
+  return parts.slice(index + 1).some((part) => part.includes('.app') || part.includes('.exe'));
+}
+
+// An injected command line, which may have arguments. ps -o comm= is not parsed here: that field
+// is the executable alone, spaces included, and its basename is compared whole.
 function commandToken(line) {
   const text = String(line || '').trim();
   if (!text) return '';
@@ -204,18 +211,19 @@ function commandToken(line) {
   let acc = parts[0];
   for (let i = 1; i < parts.length; i++) {
     const part = parts[i];
-    const next = parts[i + 1] || '';
-    // "Xcode - Beta.app" is one path. "-project" and "-f" are arguments.
-    const hyphenInPath = part === '-' && (next.includes('/') || next.includes('\\') || next.includes('.app'));
-    if (!hyphenInPath && (part.startsWith('-') || part.startsWith('/') || part.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(part))) break;
+    if (!hyphenContinuesPath(parts, i) && (part.startsWith('-') || part.startsWith('/') || part.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(part))) {
+      return xcodeName(acc) ? acc : parts[0];
+    }
     acc += ` ${part}`;
     if (xcodeName(acc)) return acc;
   }
-  return parts[0];
+  return xcodeName(acc) ? acc : parts[0];
 }
 
-function isXcodebuild(line) {
-  return xcodeName(commandToken(line));
+function isXcodebuild(entry) {
+  if (!entry || typeof entry === 'string') return xcodeName(commandToken(entry));
+  if (!entry.commandLine) return xcodeName(entry.line);
+  return xcodeName(commandToken(entry.line));
 }
 
 function delay(ms, signal) {
@@ -443,10 +451,14 @@ function create({
   }
 
   async function processList(signal) {
-    const listed = processes
-      ? await processes(signal)
-      : String(await run(signal, '/bin/ps', ['-ax', '-o', 'comm=']) || '').split('\n');
-    return (Array.isArray(listed) ? listed : String(listed || '').split('\n')).map((line) => String(line).trim()).filter(Boolean);
+    if (!processes) {
+      const stdout = String(await run(signal, '/bin/ps', ['-ax', '-o', 'comm=']) || '');
+      return stdout.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => ({ line, commandLine: false }));
+    }
+    const listed = await processes(signal);
+    return (Array.isArray(listed) ? listed : String(listed || '').split('\n'))
+      .map((line) => String(line).trim()).filter(Boolean)
+      .map((line) => ({ line, commandLine: true }));
   }
 
   // True when no xcodebuild is running. An inventory failure is not "idle": wait out the budget,
@@ -468,7 +480,7 @@ function create({
         await sleep(pollMs, signal);
         continue;
       }
-      if (!commands.some(isXcodebuild)) return true;
+      if (!commands.some((entry) => isXcodebuild(entry))) return true;
       if (now() - budgetStart >= waitMs) {
         log('another xcodebuild is still running');
         return false;

@@ -1248,6 +1248,23 @@ test('a competing build, a bad process list, and a fresh cache after the wait do
   assert.equal(supplied.xcode.length, 0);
 });
 
+test('a Release Candidate xcodebuild is the executable, whether comm= or a command line', async (t) => {
+  const release = 'Xcode - Release Candidate.app/Contents/Developer/usr/bin/xcodebuild';
+  const rig = await renewRig(t, async (r) => { await r.fresh(); return { stdout: 'ok' }; });
+  const renewer = rig.renew.create({
+    exec: async (file, args, opts) => (file === '/bin/ps' ? { stdout: `${release}\n` } : rig.exec(file, args, opts)),
+    tmp: rig.tmp, prefs: rig.prefs, profileDir: rig.f.profileDir, log: (line) => rig.logs.push(line),
+    processes: null, waitMs: 0, sleep: async () => {},
+  });
+  await renewer.renew(new AbortController().signal, { udid: IPAD });
+  const commanded = await renewRig(t, async () => ({ stdout: 'must not build' }), {
+    waitMs: 0, processes: async () => [`${release} -project Other.xcodeproj build`],
+  });
+  await commanded.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.deepEqual({ comm: rig.xcode.length, command: commanded.xcode.length }, { comm: 0, command: 0 });
+  assert.ok(rig.logs.some((line) => /another xcodebuild is still running/.test(line)));
+});
+
 test('identity is checked after each attempt, and a Metal search-path failure without Code=2 is retried once', async (t) => {
   const metal = Object.assign(new Error('synthetic toolchain failure'), { code: 70, stderr: 'Metal toolchain search-path error Code=2' });
   const guarded = await renewRig(t, async (rig) => {
