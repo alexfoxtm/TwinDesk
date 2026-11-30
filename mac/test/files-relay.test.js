@@ -266,3 +266,38 @@ test('the portable relay withdraws a revoked phone route and refuses replacement
     assert.deepEqual(messages(target, T.FILES_RELAY_READY).at(-1), { t: T.FILES_RELAY_READY, ready: false });
   }
 });
+
+test('Linux relay cancellation cleans up staging while the recipient socket stays backpressured', async t => {
+  const { relay, phone, target, inbound, messages } = portable(t, 'linux');
+  inbound(target, { t: T.FILES_RELAY_READY, ready: true });
+  inbound(phone, offer);
+  const { dir } = relay.active.get(phone.id);
+  inbound(phone, { t: T.FILE_CHUNK, id: offer.id, seq: 0, data: content.toString('base64') });
+  inbound(phone, { t: T.FILE_END, id: offer.id, sha256: checksum });
+  const forwarded = await until(() => messages(target, T.FILE_OFFER)[0]);
+  const ws = target.ctx.ws;
+  let blocked = true;
+  let waiting = false;
+  Object.defineProperty(ws, 'bufferedAmount', { get() {
+    waiting = true;
+    return blocked ? 2 * 1024 * 1024 : 0;
+  } });
+  try {
+    inbound(target, { t: T.FILE_ACCEPT, id: forwarded.id });
+    await until(() => waiting);
+    inbound(phone, { t: T.FILE_CANCEL, id: offer.id });
+    try {
+      await until(() => !fs.existsSync(dir));
+    } catch (error) {
+      throw new Error('Linux staging remains after cancellation with a full socket', { cause: error });
+    }
+    assert.equal(target.ctx.ws, ws);
+    assert.equal(ws.readyState, ws.OPEN);
+    assert.deepEqual(messages(target, T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: forwarded.id }]);
+    assert.equal(messages(target, T.FILE_CHUNK).length, 0);
+    assert.equal(messages(target, T.FILE_END).length, 0);
+    assert.deepEqual(messages(phone, T.FILES_DONE), [{ t: T.FILES_DONE, batch: offer.batch, ok: false, files: 0 }]);
+  } finally {
+    blocked = false;
+  }
+});

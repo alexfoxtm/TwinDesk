@@ -315,9 +315,11 @@ class FileDrop {
     const stream = fs.createReadStream(job.path, { highWaterMark: P.FILE_CHUNK_BYTES });
     try {
       for await (const chunk of stream) {
-        if (this.active.get(id) !== cur) throw localError('Cancelled');
-        while (this.link.bufferedAmount > HIGH_WATER) await sleep(15);
-        if (this.link.status.state !== 'connected') throw localError('{Name} disconnected');
+        this._check(cur);
+        while (this.link.bufferedAmount > HIGH_WATER) {
+          await sleep(15);
+          this._check(cur);
+        }
         hash.update(chunk);
         this.link.send({ t: T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64') });
         awake.touch(); // stay awake while the bytes go (shared/awake.js)
@@ -327,6 +329,11 @@ class FileDrop {
       stream.destroy();
     }
     return hash.digest('hex');
+  }
+
+  _check(cur) {
+    if (this.active.get(cur.id) !== cur || cur.cancelled) throw localError('Cancelled');
+    if (this.link.status.state !== 'connected') throw localError('{Name} disconnected');
   }
 
   _sent(job, cur, n, show) {
