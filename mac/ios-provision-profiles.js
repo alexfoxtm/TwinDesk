@@ -51,12 +51,121 @@ function args(work, udid) {
 const WAIT_MS = 300000; // another TwinDesk renewal or xcodebuild; then the cached profiles are used
 const POLL_MS = 2000;
 const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulator download error
-const INCOMPLETE_MS = 2000; // a lock directory with no pid yet: the owner is still publishing it
 
 // The detailed renewal record keeps the whole sanitized failure. Secrets are removed first,
 // with the same sanitizer the signing page and log use.
 function clip(text) {
   return redact(text).replace(/\s+$/g, '');
+}
+
+// The hold file is the cross-process claim. link() publishes it with its owner already written,
+// so a contender either sees that owner or does not see the file. The directory is only the
+// pid record tests and a crashed owner can be recognized by; it is never the exclusion itself.
+function holdPath(lock) {
+  return `${lock}.hold`;
+}
+
+function pidOf(text) {
+  const pid = Number(String(text || '').trim().split(':')[0]);
+  return Number.isInteger(pid) && pid > 0 ? pid : 0;
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+function publishHold(hold, owner) {
+  const tmp = `${hold}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fsSync.writeFileSync(tmp, `${owner}\n`, { flag: 'wx', mode: 0o600 });
+  try {
+    fsSync.linkSync(tmp, hold);
+  } finally {
+    try { fsSync.unlinkSync(tmp); } catch { /* the publish already finished or the file was never linked */ }
+  }
+}
+
+function holdState(hold) {
+  let raw;
+  try { raw = fsSync.readFileSync(hold, 'utf8'); } catch (error) {
+    if (error.code === 'ENOENT') return { kind: 'absent' };
+    return { kind: 'error', error };
+  }
+  const pid = pidOf(raw);
+  if (!pid) return { kind: 'stale' };
+  return processAlive(pid) ? { kind: 'live', pid } : { kind: 'stale', pid };
+}
+
+function rollbackHold(hold, owner) {
+  try {
+    if (fsSync.readFileSync(hold, 'utf8').trim() !== owner) return;
+    fsSync.unlinkSync(hold);
+  } catch { /* already gone */ }
+}
+
+function holdOwned(hold, owner) {
+  let fd;
+  try {
+    fd = fsSync.openSync(hold, 'r');
+    const got = fsSync.readFileSync(fd, 'utf8').trim();
+    const openStat = fsSync.fstatSync(fd);
+    if (got !== owner) return false;
+    const current = fsSync.statSync(hold);
+    return current.ino === openStat.ino && String(current.dev) === String(openStat.dev);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) { try { fsSync.closeSync(fd); } catch { /* closed */ } }
+  }
+}
+
+// Rename the hold aside, and delete it only when that renamed inode is still ours.
+// A different owner's file is moved back.
+function releaseHold(hold, owner) {
+  if (!holdOwned(hold, owner)) return false;
+  const grave = `${hold}.released-${owner.slice(-12)}`;
+  let fd;
+  try {
+    fd = fsSync.openSync(hold, 'r');
+    const openStat = fsSync.fstatSync(fd);
+    fsSync.renameSync(hold, grave);
+    const graveStat = fsSync.statSync(grave);
+    const body = fsSync.readFileSync(grave, 'utf8').trim();
+    if (graveStat.ino !== openStat.ino || String(graveStat.dev) !== String(openStat.dev) || body !== owner) {
+      try { fsSync.renameSync(grave, hold); } catch { /* the path belongs to the replacement owner */ }
+      return false;
+    }
+    fsSync.unlinkSync(grave);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  } finally {
+    if (fd !== undefined) { try { fsSync.closeSync(fd); } catch { /* closed */ } }
+  }
+}
+
+function takeOverHold(hold) {
+  const state = holdState(hold);
+  if (state.kind === 'absent') return true;
+  if (state.kind !== 'stale') return false;
+  const grave = `${hold}.stale-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
+  try { fsSync.renameSync(hold, grave); } catch { return false; }
+  let dead = false;
+  try {
+    const pid = pidOf(fsSync.readFileSync(grave, 'utf8'));
+    dead = !pid || !processAlive(pid);
+  } catch { dead = false; }
+  if (!dead) {
+    try { fsSync.renameSync(grave, hold); } catch { /* the live owner published a new file */ }
+    return false;
+  }
+  try { fsSync.unlinkSync(grave); } catch { /* already removed */ }
+  return true;
 }
 
 // One later try: a Metal toolchain search-path failure on the same line (with or without a
@@ -362,79 +471,106 @@ function create({
     }
   }
 
-  function classifyLock(state) {
-    if (state.kind === 'incomplete' && Date.now() - state.mtimeMs >= INCOMPLETE_MS) return { kind: 'stale' };
-    return state;
+  function heldError() {
+    return Object.assign(new Error('renewal lock is held'), { code: 'EEXIST', held: true });
   }
 
-  // mkdir is the claim. Pid and owner are published synchronously, before this function
-  // yields, so a contender never observes a directory that does not yet name a live owner.
-  // The awaited write repeats that same pid. A directory we did not finish publishing is
-  // removed only when it is still ours.
+  // The hold file appears with its owner in one link(), before mkdir yields. A delayed mkdir
+  // callback still owns the claim. The directory is removed again only when this attempt created
+  // it and it still names us.
   async function claim(lock) {
-    await fs.mkdir(lock);
     const owner = `${process.pid}:${crypto.randomBytes(16).toString('hex')}`;
-    const pidPath = path.join(lock, 'pid');
-    const claimText = `${process.pid}\n`;
+    const hold = holdPath(lock);
+    let published = false;
     try {
-      fsSync.writeFileSync(pidPath, claimText, { flag: 'wx' });
+      publishHold(hold, owner);
+      published = true;
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        if (holdState(hold).kind === 'live' || !takeOverHold(hold)) throw heldError();
+        publishHold(hold, owner);
+        published = true;
+      } else if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    let created = false;
+    try {
+      await fs.mkdir(lock);
+      created = true;
+      fsSync.writeFileSync(path.join(lock, 'pid'), `${process.pid}\n`, { flag: 'wx' });
       fsSync.writeFileSync(path.join(lock, 'owner'), `${owner}\n`, { flag: 'wx' });
-      await fs.writeFile(pidPath, claimText, { flag: 'r+' });
       return owner;
     } catch (error) {
-      await rollbackClaim(lock, owner);
+      if (published) rollbackHold(hold, owner);
+      if (created) rollbackDirectory(lock, owner);
       throw error;
     }
   }
 
-  async function rollbackClaim(lock, owner) {
+  function rollbackDirectory(lock, owner) {
     try {
-      const got = await fs.readFile(path.join(lock, 'owner'), 'utf8').catch((error) => {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      });
-      if (String(got).trim() && String(got).trim() !== owner) return;
-      const pidRaw = await fs.readFile(path.join(lock, 'pid'), 'utf8').catch((error) => {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      });
-      const pid = Number(String(pidRaw).trim());
+      const got = fsSync.readFileSync(path.join(lock, 'owner'), 'utf8').trim();
+      if (got && got !== owner) return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') return;
+    }
+    try {
+      const pid = Number(fsSync.readFileSync(path.join(lock, 'pid'), 'utf8').trim());
       if (pid && pid !== process.pid) return;
-      const retired = `${lock}.rollback-${owner.slice(-12)}`;
-      await fs.rename(lock, retired);
-      await fs.rm(retired, { recursive: true, force: true });
+    } catch (error) {
+      if (error.code !== 'ENOENT') return;
+    }
+    const retired = `${lock}.rollback-${owner.slice(-12)}`;
+    try {
+      fsSync.renameSync(lock, retired);
+      fsSync.rmSync(retired, { recursive: true, force: true });
     } catch { /* a later stale check can recover a directory we could not finish */ }
   }
 
+  // Move a dead owner's directory aside and put it back unless it is still that same dead pid.
+  // A live hold, or a pid that is no longer the one we observed, is never deleted. ENOENT is not
+  // success: someone else already took the path.
   async function takeOver(lock) {
-    const state = classifyLock(await readLock(lock));
-    if (state.kind !== 'stale') return false;
+    if (holdState(holdPath(lock)).kind === 'live') return false;
+    const observed = await readLock(lock);
+    if (observed.kind !== 'stale' || !observed.pid) return false;
     const retired = `${lock}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
     try {
       await fs.rename(lock, retired);
-    } catch (error) {
-      if (error.code === 'ENOENT') return true;
+    } catch {
       return false;
     }
-    // The rename can move a lock that a live owner published after we decided this one was
-    // stale. Put that directory back. Only the stale claim we observed is deleted.
-    const moved = classifyLock(await readLock(retired));
-    if (moved.kind !== 'stale' || moved.pid !== state.pid) {
-      try { await fs.rename(retired, lock); } catch { /* the path was claimed again; keep the displaced directory */ }
-      return false;
+    const moved = await readLock(retired);
+    if (moved.kind === 'stale' && moved.pid === observed.pid && holdState(holdPath(lock)).kind !== 'live') {
+      await fs.rm(retired, { recursive: true, force: true }).catch(() => {});
+      return true;
     }
-    await fs.rm(retired, { recursive: true, force: true }).catch(() => {});
-    return true;
+    try { await fs.rename(retired, lock); } catch { /* the live owner is back at the lock path */ }
+    return false;
   }
 
   async function release(lock, owner) {
     if (!owner) return;
+    const hold = holdPath(lock);
     try {
-      const got = String(await fs.readFile(path.join(lock, 'owner'), 'utf8')).trim();
-      if (got !== owner) return;
-      const retired = `${lock}.released-${owner.slice(-12)}`;
-      await fs.rename(lock, retired);
-      await fs.rm(retired, { recursive: true, force: true });
+      if (!holdOwned(hold, owner)) return;
+      let dirOwner = '';
+      try { dirOwner = fsSync.readFileSync(path.join(lock, 'owner'), 'utf8').trim(); } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      if (dirOwner === owner) {
+        const retired = `${lock}.released-${owner.slice(-12)}`;
+        fsSync.renameSync(lock, retired);
+        let after = '';
+        try { after = fsSync.readFileSync(path.join(retired, 'owner'), 'utf8').trim(); } catch { after = ''; }
+        if (after !== owner) {
+          try { fsSync.renameSync(retired, lock); } catch { /* the replacement owner keeps the path */ }
+        } else {
+          fsSync.rmSync(retired, { recursive: true, force: true });
+        }
+      }
+      releaseHold(hold, owner);
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTEMPTY') return;
       log(`could not release the renewal lock: ${redact(error.code || error.message)}`);
@@ -450,13 +586,12 @@ function create({
     try { before = await identities(signal); } catch { signal.throwIfAborted(); return { state: 'failed', message: NO_CERT }; }
     if (!pinnedIdentity(before)) return { state: 'failed', message: NO_CERT };
 
-    // One renewal at a time on this Mac (the app and the CLI). The claim directory appears with
-    // its pid and owner already written. A live owner is waited out and never deleted. A dead
-    // pid, or an unpublished directory older than the publish window, can be taken over, and the
-    // removed directory is checked again so a live owner published in that path is put back.
-    // Every retry, including a missing lock after a collision, stops at the wait deadline. A
-    // missing parent or another filesystem error fails once. A competing xcodebuild is waited
-    // out too; it is not killed.
+    // One renewal at a time on this Mac (the app and the CLI). Ownership is the hold file:
+    // it appears only once its owner is written, and release deletes that same inode. A live
+    // hold is waited out and its directory is never removed. A dead pid can be taken over once;
+    // every further stale attempt stops at the wait deadline before another cleanup. A missing
+    // parent or another filesystem error fails once. A competing xcodebuild is waited out too;
+    // it is not killed.
     const lock = path.join(path.dirname(profileDir), '.twindesk-profile-renew.lock');
     let work;
     let backup;
@@ -465,6 +600,7 @@ function create({
     try {
       const started = now();
       let announced = false;
+      let staleTakes = 0;
       for (;;) {
         signal.throwIfAborted();
         try {
@@ -472,17 +608,33 @@ function create({
           break;
         } catch (error) {
           signal.throwIfAborted();
-          const collision = error.code === 'EEXIST' || error.code === 'ENOTEMPTY';
+          const collision = error.held || error.code === 'EEXIST' || error.code === 'ENOTEMPTY';
           if (!collision) {
             log(`could not create the renewal lock: ${redact(error.code || error.message)}`);
             return { state: 'failed', message: FAILED };
           }
-          const state = classifyLock(await readLock(lock));
+          if (error.held || holdState(holdPath(lock)).kind === 'live') {
+            if (now() - started >= waitMs) {
+              log('another renewal is running');
+              return { state: 'failed', message: FAILED };
+            }
+            if (!announced) { log('waiting for the other renewal'); announced = true; }
+            await sleep(pollMs, signal);
+            continue;
+          }
+          const state = await readLock(lock);
           if (state.kind === 'error') {
             log(`could not read the renewal lock: ${redact(state.error.code || state.error.message)}`);
             return { state: 'failed', message: FAILED };
           }
-          if (state.kind === 'stale' && await takeOver(lock)) continue;
+          if (state.kind === 'stale') {
+            if (staleTakes > 0 && now() - started >= waitMs) {
+              log('could not create the renewal lock');
+              return { state: 'failed', message: FAILED };
+            }
+            staleTakes += 1;
+            if (await takeOver(lock)) continue;
+          }
           if (now() - started >= waitMs) {
             log(state.kind === 'live' || state.kind === 'incomplete' ? 'another renewal is running' : 'could not create the renewal lock');
             return { state: 'failed', message: FAILED };
