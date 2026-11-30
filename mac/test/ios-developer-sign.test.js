@@ -1167,7 +1167,9 @@ test('skip-renew and failed-renew installs record the localInstalls receipt on t
     renewer: { async renew() { renews += 1; throw new Error('xcodebuild must not run'); } },
   });
   const skip = refreshPage(t, skipping, { days: 3 });
+  skip.sign.renewal = { udid: IPAD, state: 'failed', message: 'no valid profiles', at: 1 };
   const skipped = await skip.run();
+  assert.equal(skip.sign.view.renewal, null);
   assert.equal(renews, 0, 'a cache beyond cfg.days does not ask Xcode');
   assert.equal(skipped.expires, far);
   assert.equal(skipped.renewal, undefined);
@@ -1415,6 +1417,8 @@ test('identity is checked after each attempt, and a Metal search-path failure wi
   const receipt = await create({ exec: blocked.f.exec, ipa: blocked.f.ipa, tmp: blocked.f.temp, profileDirs: [blocked.f.profileDir], renewer: blocked.renewer })
     .install(target, new AbortController().signal, { force: true });
   assert.equal(receipt.renewal.state, 'failed');
+  assert.equal(receipt.expires, blocked.f.ends);
+  assert.equal(await create({ exec: blocked.f.exec, ipa: blocked.f.ipa, tmp: blocked.f.temp, profileDirs: [blocked.f.profileDir] }).profileExpiry(IPAD), blocked.f.ends);
 });
 
 test('a failed or unsuitable renewal keeps the validated profile set', async (t) => {
@@ -1490,8 +1494,10 @@ test('a symlink is not an eligible profile, so the regular backup is not deleted
   const disk = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir, second] }).profileExpiry(IPAD);
   const restored = await fs.lstat(path.join(r.f.profileDir, '2.mobileprovision'));
   assert.equal(result.state, 'failed');
-  assert.equal(disk, r.f.ends);
   assert.equal(restored.isFile(), true);
+  const keptLater = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
+  assert.equal(Date.parse(keptLater.ExpirationDate), (r.f.ends + 86400) * 1000);
+  assert.equal(disk, r.f.ends + 3);
 });
 
 test('manual and automatic refresh keep the command, status, and redacted reason', async (t) => {
@@ -1809,6 +1815,7 @@ test('device inventory and lock-state failures keep the connect hint and the com
     const page = refreshPage(t, developer);
     await page.run();
     assert.equal(page.sign.view.devices[0].result.error.kind, 'device');
+    assert.equal(page.sign.view.last.error.message, 'Connect or unlock the iPad');
     const logs = page.lines.join('\n');
     assert.match(logs, /status: 1/);
     assert.match(logs, /synthetic device unavailable/);
@@ -1829,4 +1836,164 @@ test('manual and automatic logs keep the complete sanitized stderr', async (t) =
     await page.run();
     assert.equal(page.lines.join('\n').includes(stderr), true);
   }
+});
+
+test('a simulator Code=2 is one retry, and a resolved Metal path beside an account failure is not', async (t) => {
+  const { transientToolchain } = require('../ios-provision-profiles.js');
+  assert.equal(transientToolchain('IDESimulatorFoundation DownloadsError Code=0\nIDESimulatorFoundation.DownloadsError Code=2'), true);
+  assert.equal(transientToolchain('IDESimulatorFoundation DownloadsError Code=0 "note" IDESimulatorFoundation DownloadsError Code=2'), true);
+  assert.equal(transientToolchain('IDESimulatorFoundation DownloadsError Code=0\nThe account could not be used Code=2'), false);
+  assert.equal(transientToolchain('Metal toolchain search paths resolved successfully. The account could not be used'), false);
+  assert.equal(transientToolchain('Metal toolchain search paths resolved successfully\nNo account for team'), false);
+  assert.equal(transientToolchain('Failed to resolve search paths for the Metal toolchain'), true);
+  assert.equal(transientToolchain('Unable to resolve search paths for the Metal toolchain'), true);
+  assert.equal(transientToolchain('Metal toolchain search paths (Code=0)'), false);
+
+  const same = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture download'), {
+      code: 70,
+      stderr: 'IDESimulatorFoundation DownloadsError Code=0 "note" IDESimulatorFoundation DownloadsError Code=2',
+    });
+  });
+  await same.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const resolved = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture account'), {
+      code: 70,
+      stderr: 'Metal toolchain search paths resolved successfully. The account could not be used',
+    });
+  });
+  await resolved.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.deepEqual({ same: same.xcode.length, resolved: resolved.xcode.length }, { same: 2, resolved: 1 });
+});
+
+test('a retry runs again for profiles this attempt wrote, and skips when a different set appears', async (t) => {
+  const own = await renewRig(t, async () => ({ stdout: 'ok' }));
+  own.exec = async (file, args, options) => {
+    if (file === '/usr/bin/xcrun' && args[0] === 'xcodebuild') {
+      own.xcode.push(args);
+      options.signal?.throwIfAborted();
+      if (own.xcode.length === 1) {
+        await own.fresh();
+        throw Object.assign(new Error('fixture transient'), { code: 70, stderr: 'Unable to resolve search paths for the Metal toolchain' });
+      }
+      return { stdout: 'ok' };
+    }
+    return own.f.exec(file, args, options);
+  };
+  own.renewer = own.renew.create({
+    exec: own.exec, tmp: own.tmp, prefs: own.prefs, profileDir: own.f.profileDir, log: (line) => own.logs.push(line),
+    processes: async () => [], sleep: async () => {}, now: Date.now, waitMs: 0, pollMs: 1, retryWaitMs: 0,
+  });
+  const again = await own.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 86400 });
+  assert.equal(again.state, 'current');
+  assert.equal(own.xcode.length, 2);
+  assert.equal(own.logs.filter((line) => /retrying once/.test(line)).length, 1);
+
+  let wrote = false;
+  const supplied = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture transient'), { code: 70, stderr: 'Unable to resolve search paths for the Metal toolchain' });
+  }, { retryWaitMs: 5, sleep: async () => { if (!wrote) { wrote = true; await supplied.fresh(); } } });
+  const skipped = await supplied.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 86400 });
+  assert.equal(skipped.state, 'current');
+  assert.equal(supplied.xcode.length, 1);
+  assert.equal(supplied.logs.some((line) => /retrying once/.test(line)), false);
+});
+
+test('an ordinary failure can install a better rescanned set without calling it renewed', async (t) => {
+  const better = await renewRig(t, async (rig) => {
+    await rig.fresh();
+    throw Object.assign(new Error('fixture renewal failure'), { code: 65, stderr: 'synthetic failure' });
+  });
+  const receipt = await create({ exec: better.f.exec, ipa: better.f.ipa, tmp: better.f.temp, profileDirs: [better.f.profileDir], renewer: better.renewer })
+    .install(target, new AbortController().signal, { force: true });
+  assert.equal(receipt.renewal.state, 'failed');
+  assert.equal(receipt.expires, better.f.ends + 6 * 86400);
+});
+
+test('the renewed log reports the usable profile, not a newer file for another certificate', async (t) => {
+  const logged = await renewRig(t, async (rig) => {
+    await rig.fresh();
+    await fs.writeFile(path.join(rig.f.profileDir, 'newer-wrong.mobileprovision'), JSON.stringify({
+      ...rig.f.profiles[0],
+      ExpirationDate: new Date((rig.f.ends + 30 * 86400) * 1000).toISOString(),
+      DeveloperCertificates: '<array><data>YQ==</data></array>',
+    }));
+    return { stdout: 'ok' };
+  });
+  const result = await logged.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const line = logged.logs.find((entry) => entry.startsWith('renewed '));
+  assert.equal(result.state, 'current');
+  assert.match(line, new RegExp(`${APP.replace(/\./g, '\\.')} until ${new Date((logged.f.ends + 6 * 86400) * 1000).toISOString()}`));
+  assert.equal(line.includes(new Date((logged.f.ends + 30 * 86400) * 1000).toISOString()), false);
+});
+
+test('a signed-out account still puts a backup back', async (t) => {
+  const far = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); });
+  await fs.writeFile(far.prefs, JSON.stringify({ IDEProvisioningTeamByIdentifier: { someone: [{ teamID: 'OTHERTEAM1' }] } }));
+  const backup = await fs.mkdtemp(path.join(far.f.temp, '.twindesk-profile-backup-'));
+  await fs.rm(path.join(far.f.profileDir, '2.mobileprovision'));
+  await fs.writeFile(path.join(backup, '2.mobileprovision'), JSON.stringify(far.f.profiles[2]));
+  const current = await far.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
+  assert.equal(current.state, 'current');
+  assert.equal(far.xcode.length, 0);
+  assert.equal((await fs.lstat(path.join(far.f.profileDir, '2.mobileprovision'))).isFile(), true);
+
+  const near = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); });
+  await fs.writeFile(near.prefs, JSON.stringify({ IDEProvisioningTeamByIdentifier: { someone: [{ teamID: 'OTHERTEAM1' }] } }));
+  const soon = await fs.mkdtemp(path.join(near.f.temp, '.twindesk-profile-backup-'));
+  for (const [name, profile] of [['0.mobileprovision', near.f.profiles[0]], ['1.mobileprovision', near.f.profiles[1]], ['2.mobileprovision', near.f.profiles[2]]]) {
+    await fs.rm(path.join(near.f.profileDir, name));
+    await fs.writeFile(path.join(soon, name), JSON.stringify({
+      ...profile, ExpirationDate: new Date((Math.floor(Date.now() / 1000) + 60) * 1000).toISOString(),
+    }));
+  }
+  const account = await near.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 86400 });
+  assert.equal(account.state, 'account');
+  assert.equal(account.message, 'Sign in to Xcode › Settings › Accounts');
+  assert.equal(near.xcode.length, 0);
+  assert.equal((await fs.lstat(path.join(near.f.profileDir, '1.mobileprovision'))).isFile(), true);
+});
+
+test('a backup that also lists another device is kept when the replacement does not', async (t) => {
+  const shared = await renewRig(t, async (rig) => {
+    for (let i = 0; i < 3; i++) {
+      await fs.writeFile(path.join(rig.f.profileDir, `${i}.mobileprovision`), JSON.stringify({
+        ...rig.f.profiles[i], ProvisionedDevices: [IPAD],
+        ExpirationDate: new Date((rig.f.ends + 6 * 86400) * 1000).toISOString(),
+      }));
+    }
+    return { stdout: 'ok' };
+  });
+  for (let i = 0; i < 3; i++) {
+    const profile = JSON.parse(await fs.readFile(path.join(shared.f.profileDir, `${i}.mobileprovision`), 'utf8'));
+    profile.ProvisionedDevices = [IPAD, IPHONE];
+    await fs.writeFile(path.join(shared.f.profileDir, `${i}.mobileprovision`), JSON.stringify(profile));
+  }
+  const result = await shared.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const names = await fs.readdir(shared.f.profileDir);
+  let phone = false;
+  for (const name of names) {
+    if (!name.endsWith('.mobileprovision')) continue;
+    const full = path.join(shared.f.profileDir, name);
+    if (!(await fs.lstat(full)).isFile()) continue;
+    const profile = JSON.parse(await fs.readFile(full, 'utf8'));
+    if ((profile.ProvisionedDevices || []).includes(IPHONE)) phone = true;
+  }
+  assert.equal(result.state, 'current');
+  assert.equal(phone, true);
+  assert.deepEqual(await shared.leftovers(), []);
+});
+
+test('the page uses a named reason and skips a brace', async (t) => {
+  const page = refreshPage(t, {
+    bundled: () => true,
+    install: async () => {
+      throw Object.assign(new Error('fixture archive failure'), {
+        code: 1, cmd: '/usr/bin/ditto archive out', stderr: '{\n"reason": "profiles missing"\n}\n',
+      });
+    },
+  });
+  await page.run();
+  assert.match(page.sign.view.last.error.message, /profiles missing/);
+  assert.equal(page.sign.view.last.error.message, 'ditto exited 1: profiles missing');
 });

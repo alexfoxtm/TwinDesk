@@ -27,7 +27,7 @@ hidden(nestedObject);
 const standalone = JSON.stringify(JSON.stringify({ password: marker, reason: 'profiles missing' }));
 const decoded = hidden(standalone);
 assert.equal(decoded.includes('profiles missing'), true);
-assert.equal(decoded.startsWith('"'), false, decoded);
+assert.equal(decoded.trim()[0], '"', decoded);
 
 const escapedOnly = `"{\\"password\\":\\"${marker}\\"}"`;
 hidden(escapedOnly);
@@ -88,5 +88,24 @@ assert.equal(redactDiagnostics(harmlessEscape), harmlessEscape);
 
 const messy = `${'{'.repeat(200000)} password=${marker}`;
 assert.equal(hidden(messy).includes(marker), false);
+
+assert.equal(hidden(`api_key=${marker}`).includes(marker), false);
+assert.equal(hidden(`X-Api-Key: ${marker}`).includes(marker), false);
+assert.equal(hidden(`Cookie: session=${marker}; theme=light`).includes(marker), false);
+assert.equal(hidden(`Bearer ${marker}`).includes(marker), false);
+assert.equal(hidden(`password: two words ${marker}`).includes(marker), false);
+assert.equal(redactDiagnostics('the session token is not assigned\n'), 'the session token is not assigned\n');
+
+const quotedHeader = `{"note":"authorization: ${marker}","reason":"profiles missing"}`;
+const quotedOut = hidden(quotedHeader);
+assert.equal(quotedOut.includes('profiles missing'), true, quotedOut);
+assert.equal(quotedOut.includes(marker), false, quotedOut);
+
+const open = `{"password":"${marker}"`;
+assert.equal(redactDiagnostics(open).includes(marker), false);
+
+let escapedDeep = JSON.stringify({ password: marker });
+for (let i = 0; i < 12; i++) escapedDeep = JSON.stringify({ wrap: escapedDeep });
+assert.equal(redactDiagnostics(escapedDeep).includes(marker), false);
 
 console.log('redact-diagnostics: ok');

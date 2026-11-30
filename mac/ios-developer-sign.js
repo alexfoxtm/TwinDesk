@@ -354,14 +354,15 @@ function create({
         const meetsReceipt = !(minExpiry > 0 && scannedMin < minExpiry && cachedProfiles && before >= minExpiry);
         const scannedUsable = !!scanned && scannedMin * 1000 > Date.now();
         const aboveFloor = !(minExpiry > 0) || scannedMin >= minExpiry;
-        const identityGuard = Array.isArray(renewal.identities) && renewal.identities.length > 0;
+        const identityBlocked = renewal.identityCheckFailed === true
+          || (Array.isArray(renewal.identities) && renewal.identities.length > 0);
         // A successful renewal may replace the validated set. account, managed, unavailable and
-        // failed may use a complete set restored while this install waited, when there was no
-        // snapshot to keep and that set meets the receipt floor. The renewal state stays as
-        // reported. A new identity or a cancelled install is not one of these outcomes.
-        const adopt = scannedUsable && noDowngrade && meetsReceipt && renewal.state === 'current';
+        // failed may use a complete rescanned set that is not worse than the snapshot and meets
+        // the receipt floor. The renewal state stays as reported unless this run renewed it.
+        // A new identity or a cancelled install is not one of these outcomes.
+        const adopt = scannedUsable && noDowngrade && meetsReceipt && renewal.state === 'current' && !identityBlocked;
         const restoredState = renewal.state === 'failed' || renewal.state === 'account' || renewal.state === 'managed' || renewal.state === 'unavailable';
-        const adoptRestored = !cachedProfiles && scannedUsable && aboveFloor && !identityGuard && restoredState;
+        const adoptRestored = scannedUsable && aboveFloor && !identityBlocked && restoredState && scannedMin >= before;
         if (adopt || adoptRestored) {
           selectedProfiles = scanned;
           missing = null;

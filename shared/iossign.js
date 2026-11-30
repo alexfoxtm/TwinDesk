@@ -71,15 +71,63 @@ const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 // The log and the page can show a command failure. They cannot show a password, token, key, or
 // authorization value that a tool printed beside it. The shared sanitizer removes complete
 // structured and serialized values before a line is chosen or the text is formatted.
-// Stdout is never emitted.
-function publicLine(text) {
-  return redactLog(text).split('\n').map((line) => line.trim()).find((line) => line && !/\[redacted\]|\[private key\]/.test(line)) || '';
+// One error's stderr and message are sanitized once. Stdout is never emitted.
+const redactedFields = new WeakMap();
+function redactedField(error, field) {
+  if (!error || typeof error !== 'object') return redactLog(error == null ? '' : String(error));
+  let bag = redactedFields.get(error);
+  if (!bag) { bag = new Map(); redactedFields.set(error, bag); }
+  if (!bag.has(field)) bag.set(field, redactLog(error[field] == null ? '' : String(error[field])));
+  return bag.get(field);
 }
 
-// The page stays a short line. The detailed record keeps the whole sanitized failure, including
-// a diagnostic that is neither at the start nor at the end.
-function logTail(text) {
-  return redactLog(text);
+function substantive(value) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  if (!text || text === '[redacted]' || text === '[private key]') return '';
+  return text;
+}
+
+// A sanitized record may be decoded once, and a standalone JSON string once more, only to choose
+// the page line. The stored diagnostic is not rewritten.
+function namedReason(text) {
+  const trimmed = String(text || '').trim();
+  if (!/^[{\["]/.test(trimmed)) return '';
+  let value;
+  try { value = JSON.parse(trimmed); } catch { return ''; }
+  if (typeof value === 'string') {
+    const inner = value.trim();
+    if (!/^[{\[]/.test(inner)) return substantive(value);
+    try { value = JSON.parse(inner); } catch { return substantive(value); }
+  }
+  const record = Array.isArray(value) ? value.find((item) => item && typeof item === 'object') : value;
+  if (!record || typeof record !== 'object') return '';
+  for (const key of ['reason', 'message', 'detail', 'description']) {
+    if (typeof record[key] === 'string') {
+      const picked = substantive(record[key]);
+      if (picked) return picked;
+    }
+  }
+  return '';
+}
+
+function pageLine(text) {
+  const named = namedReason(text);
+  if (named) return named;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^[\[\]{}]$/.test(line)) continue;
+    const withoutMasks = line.replace(/\[(?:redacted|private key)\]/g, '').trim();
+    const remainder = withoutMasks.replace(/^[\s"',:={}\[\]]+|[\s"',:={}\[\]]+$/g, '').trim();
+    if (!remainder || /^(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\s*[:=]?$/i.test(remainder)) continue;
+    if (withoutMasks !== line) {
+      const words = withoutMasks.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, '')
+        .replace(/^[\s"',:={}\[\]]+|[\s"',:={}\[\]]+$/g, '').trim();
+      if (words) return words;
+      continue;
+    }
+    return line;
+  }
+  return '';
 }
 
 function hasCommandMeta(error) {
@@ -94,7 +142,7 @@ function hasCommandMeta(error) {
 // redacted before anything is selected. A numeric exit keeps the command's own reason.
 function developerFailureMessage(error) {
   if (!error) return 'Could not prepare or install TwinDesk';
-  const line = publicLine(error.stderr) || publicLine(error.message);
+  const line = pageLine(redactedField(error, 'stderr')) || pageLine(redactedField(error, 'message'));
   const cmd = typeof error.cmd === 'string' ? error.cmd.trim() : '';
   const bin = cmd ? path.basename(cmd.split(/\s+/)[0] || '') : '';
   const coded = error.code != null && error.code !== '';
@@ -107,10 +155,10 @@ function developerFailureMessage(error) {
 // or message. Not stdout. The page summary stays short.
 function developerFailureLog(error) {
   if (!hasCommandMeta(error)) return '';
-  const cmd = redactLog(typeof error.cmd === 'string' ? error.cmd : '');
+  const cmd = redactedField(error, 'cmd').trim();
   const status = error.code != null && error.code !== '' ? error.code : (error.signal || '');
-  const stderr = error.stderr != null && String(error.stderr) !== '' ? String(error.stderr) : '';
-  const body = logTail(stderr || error.message || '');
+  const stderr = error.stderr != null && String(error.stderr) !== '' ? redactedField(error, 'stderr') : '';
+  const body = stderr || redactedField(error, 'message');
   return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${body}`;
 }
 const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), valid: info.valid === true } : null);
@@ -978,13 +1026,16 @@ class IosSign extends EventEmitter {
       delete this.localArm[udid];
       delete this.armFloor[udid];
       note(`installed, profiles until ${new Date(done.expires * 1000).toISOString()}`);
+      if (!done.renewal && this.renewal && this.renewal.udid === udid) this.renewal = null;
       this._end(null, done);
       return done;
     } catch (error) {
-      const plain = !hasCommandMeta(error) && (error?.kind === 'device' || error?.kind === 'xcode');
+      const connectHint = selected.klass === 'iPad' ? 'Connect or unlock the iPad' : 'Connect or unlock the iPhone';
+      const plain = !hasCommandMeta(error) && error?.kind === 'xcode';
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
-        : plain ? { kind: error.kind, message: str(redactLog(error.message), 250) }
-          : { kind: error?.kind || 'other', message: developerFailureMessage(error) };
+        : error?.kind === 'device' ? { kind: 'device', message: connectHint }
+          : plain ? { kind: 'xcode', message: str(redactLog(error.message), 250) }
+            : { kind: error?.kind || 'other', message: developerFailureMessage(error) };
       note(`failed: ${failed.message}`);
       if (!controller.signal.aborted) {
         const detail = developerFailureLog(error);

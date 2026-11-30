@@ -1,42 +1,48 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// One sanitizer for Refresh now. The page line and the detailed log both see its result, in the
-// signing service and in provisioning. A password, token, secret, credential, or authorization
-// value is removed whole: quoted text (including an escaped quote), a JSON object or array, a
-// value nested inside a serialized JSON string, and the rest of an authorization header.
-// Sensitive spans are replaced in the original text. A diagnostic with nothing sensitive is
-// returned unchanged, including its spacing and integers JSON.parse cannot keep.
+// One forward pass for Refresh now diagnostics. A password, token, secret, credential,
+// authorization, API key, or cookie value is removed whole. Text that the pass classifies as
+// harmless keeps its original bytes. A span that hits a depth, closure, or decode limit is
+// replaced and never copied through.
 'use strict';
 
-const SENSITIVE_KEY = /password|passwd|token|secret|authorization|credential/i;
-const KEY_PATTERN = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)/gi;
-const UNICODE_ESCAPE = /\\u[0-9a-fA-F]{4}/;
-// A diagnostic at the exec buffer is not walked bracket by bracket. The textual pass still runs.
-const STRUCTURED_LIMIT = 1024 * 1024;
-const SCAN_BUDGET = 1024 * 1024;
-const SCAN_WINDOW = 64 * 1024;
-let scanLeft = SCAN_BUDGET;
+const SENSITIVE_NAME = /password|passwd|token|secret|authorization|credential|api[_-]?key|cookie/i;
+const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const MAX_DEPTH = 8;
+const MASK = '[redacted]';
+const KEY_MARK = '[private key]';
+
+function mightHide(text) {
+  return SENSITIVE_NAME.test(text) || /\\u[0-9a-fA-F]{4}/.test(text) || PRIVATE_KEY.test(text)
+    || /\bbearer\s+\S/i.test(text);
+}
+
+function isIdent(c) {
+  return /[A-Za-z0-9_.-]/.test(c);
+}
+
+function skipSpace(text, i) {
+  const start = i;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t' || text[i] === '\n' || text[i] === '\r')) i += 1;
+  return { i, raw: text.slice(start, i) };
+}
 
 function consumeQuoted(text, start, quote) {
   let i = start + 1;
   while (i < text.length) {
     if (text[i] === '\\') { i += 2; continue; }
     if (text[i] === quote) return i + 1;
-    if (text[i] === '\n') return i;
+    if (quote !== '"' && text[i] === '\n') return i;
     i += 1;
   }
-  return text.length;
+  return -1;
 }
 
-// A JSON object or array, with strings skipped so a brace inside a value does not end it.
 function consumeJson(text, start) {
   const open = text[start];
   if (open !== '{' && open !== '[') return -1;
   let depth = 0;
   let quote = '';
-  const stop = Math.min(text.length, start + SCAN_WINDOW);
-  for (let i = start; i < stop; i++) {
-    if (scanLeft <= 0) return -1;
-    scanLeft -= 1;
+  for (let i = start; i < text.length; i += 1) {
     const c = text[i];
     if (quote) {
       if (c === '\\') { i += 1; continue; }
@@ -53,296 +59,281 @@ function consumeJson(text, start) {
   return -1;
 }
 
-function consumeSecretValue(text, start) {
-  let i = start;
-  while (i < text.length && /\s/.test(text[i])) i += 1;
-  if (text[i] === '"' || text[i] === "'") return consumeQuoted(text, i, text[i]);
-  if (text[i] === '{' || text[i] === '[') {
-    const end = consumeJson(text, i);
-    if (end > i) return end;
-  }
-  const bare = /\S+/.exec(text.slice(i));
-  return i + (bare ? bare[0].length : 0);
+function skipLiteral(text, i) {
+  const match = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+  return match ? i + match[0].length : -1;
 }
 
-function mentionsSecret(text) {
-  return /password|passwd|token|secret|authorization|credential/i.test(text);
+function skipValue(text, i) {
+  const c = text[i];
+  if (c === '"') return consumeQuoted(text, i, '"');
+  if (c === '{' || c === '[') return consumeJson(text, i);
+  return skipLiteral(text, i);
 }
 
-function redactTextual(text) {
-  const s = String(text ?? '')
-    .replace(/\b(authorization)(\s*[:=]\s*)[^\n]*/gi, '$1$2[redacted]');
-  let out = '';
-  let last = 0;
-  KEY_PATTERN.lastIndex = 0;
-  for (const match of s.matchAll(KEY_PATTERN)) {
-    const valueAt = match.index + match[0].length;
-    if (valueAt < last) continue;
-    out += s.slice(last, valueAt);
-    out += '[redacted]';
-    last = consumeSecretValue(s, valueAt);
-  }
-  return out + s.slice(last);
-}
-
-const MAX_DEPTH = 8;
-
-function endOfJsonString(text, start) {
-  if (text[start] !== '"') return -1;
-  const end = consumeQuoted(text, start, '"');
-  return text[end - 1] === '"' ? end : -1;
-}
-
-function copyLiteral(text, start) {
-  const match = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(start));
-  return match ? { end: start + match[0].length, out: match[0], changed: false } : null;
-}
-
-function skipValue(text, start) {
-  const c = text[start];
-  if (c === '"') {
-    const end = endOfJsonString(text, start);
-    return end < 0 ? null : { end };
-  }
-  if (c === '{' || c === '[') {
-    const end = consumeJson(text, start);
-    return end < 0 ? null : { end };
-  }
-  const literal = copyLiteral(text, start);
-  return literal ? { end: literal.end } : null;
-}
-
-// A raw key, or a key whose letters are written with \\u escapes. The value stays out of this test.
-function sensitiveSubtree(slice) {
-  const keyPattern = /"((?:\\.|[^"\\])*)"\s*:/g;
-  for (const match of String(slice).matchAll(keyPattern)) {
-    try {
-      const name = JSON.parse(`"${match[1]}"`);
-      if (typeof name === 'string' && SENSITIVE_KEY.test(name)) return true;
-    } catch { /* a broken key is not classified as a credential */ }
-  }
-  return false;
-}
-
-// Map a decoded string index back into the original JSON string literal, escapes included.
-function rawOffset(raw, decodedIndex) {
-  let i = 1;
-  let d = 0;
-  while (i < raw.length && d < decodedIndex) {
-    if (raw[i] === '\\' && i + 1 < raw.length) {
-      i += raw[i + 1] === 'u' ? 6 : 2;
-      d += 1;
-    } else {
-      i += 1;
-      d += 1;
-    }
-  }
-  return i;
-}
-
-// Replace masked spans inside the original literal so an unrelated \\/ stays \\/.
-function spliceJsonString(raw, decoded, redacted) {
-  if (decoded === redacted) return raw;
-  const tokens = ['[redacted]', '[private key]'];
-  const parts = [];
-  let i = 0;
-  while (i < redacted.length) {
-    let next = -1;
-    let token = '';
-    for (const candidate of tokens) {
-      const at = redacted.indexOf(candidate, i);
-      if (at !== -1 && (next === -1 || at < next)) { next = at; token = candidate; }
-    }
-    if (next === -1) {
-      parts.push(redacted.slice(i));
-      break;
-    }
-    if (next > i) parts.push(redacted.slice(i, next));
-    parts.push({ token });
-    i = next + token.length;
-  }
-  let decodedAt = 0;
-  let out = raw[0] || '"';
-  for (let p = 0; p < parts.length; p++) {
-    const part = parts[p];
-    if (typeof part === 'string') {
-      if (!decoded.startsWith(part, decodedAt)) return JSON.stringify(redacted);
-      out += raw.slice(rawOffset(raw, decodedAt), rawOffset(raw, decodedAt + part.length));
-      decodedAt += part.length;
-      continue;
-    }
-    const next = parts[p + 1];
-    let end = decoded.length;
-    if (typeof next === 'string') {
-      if (next === '') end = decodedAt;
-      else {
-        const at = decoded.indexOf(next, decodedAt);
-        if (at < 0) return JSON.stringify(redacted);
-        end = at;
-      }
-    }
-    out += part.token;
-    decodedAt = end;
-  }
-  if (decodedAt !== decoded.length) return JSON.stringify(redacted);
-  return out + (raw.at(-1) === '"' ? '"' : '');
-}
-
-function whitespace(text, start) {
-  const match = /^\s*/.exec(text.slice(start));
-  return match ? match[0] : '';
-}
-
-// A JSON string that itself holds a diagnostic, including one that follows other words.
-// Unchanged text keeps the original escapes. A masked span is written into that literal.
-function redactString(text, start, depth) {
-  const end = endOfJsonString(text, start);
-  if (end < 0) return null;
-  const raw = text.slice(start, end);
-  let decoded;
-  try { decoded = JSON.parse(raw); } catch { return null; }
-  if (typeof decoded !== 'string') return null;
-  if (depth >= MAX_DEPTH) {
-    return sensitiveSubtree(decoded) || sensitiveSubtree(raw)
-      ? { end, out: '[redacted]', changed: true }
-      : { end, out: raw, changed: false };
-  }
-  const inner = redactDocument(decoded, depth + 1);
-  if (inner === decoded) return { end, out: raw, changed: false };
-  const next = spliceJsonString(raw, decoded, inner);
-  return { end, out: next, changed: next !== raw };
-}
-
-function redactContainer(text, start, depth, open, close) {
-  const end = consumeJson(text, start);
-  if (end < 0) return null;
-  const slice = text.slice(start, end);
-  if (depth >= MAX_DEPTH) {
-    return sensitiveSubtree(slice)
-      ? { end, out: '[redacted]', changed: true }
-      : { end, out: slice, changed: false };
-  }
-  let out = open;
-  let p = start + 1;
-  let first = true;
-  while (p < end - 1) {
-    const before = p;
-    const leading = whitespace(text, p);
-    if (text[p + leading.length] === close) {
-      out += text.slice(p, end);
-      return { end, out: out === slice ? slice : out, changed: out !== slice };
-    }
-    out += leading;
-    p += leading.length;
-    if (!first) {
-      if (text[p] !== ',') return null;
-      out += ',';
-      p += 1;
-      const gap = whitespace(text, p);
-      out += gap;
-      p += gap.length;
-    }
-    first = false;
-    if (open === '{') {
-      const keyEnd = endOfJsonString(text, p);
-      if (keyEnd < 0) return null;
-      const keyRaw = text.slice(p, keyEnd);
-      let keyName = '';
-      try { keyName = JSON.parse(keyRaw); } catch { return null; }
-      out += keyRaw;
-      p = keyEnd;
-      const beforeColon = whitespace(text, p);
-      const colon = p + beforeColon.length;
-      if (text[colon] !== ':') return null;
-      const afterColon = whitespace(text, colon + 1);
-      out += beforeColon + ':' + afterColon;
-      p = colon + 1 + afterColon.length;
-      if (typeof keyName === 'string' && SENSITIVE_KEY.test(keyName)) {
-        const skipped = skipValue(text, p);
-        if (!skipped) return null;
-        out += '[redacted]';
-        p = skipped.end;
-      } else {
-        const value = redactJsonValue(text, p, depth + 1);
-        if (!value) return null;
-        out += value.out;
-        p = value.end;
-      }
-    } else {
-      const value = redactJsonValue(text, p, depth + 1);
-      if (!value) return null;
-      out += value.out;
-      p = value.end;
-    }
-    if (p <= before) return null;
-  }
-  out += text.slice(p, end);
-  return { end, out: out === slice ? slice : out, changed: out !== slice };
-}
-
-function redactJsonValue(text, start, depth) {
-  const c = text[start];
-  if (c === '{') return redactContainer(text, start, depth, '{', '}');
-  if (c === '[') return redactContainer(text, start, depth, '[', ']');
-  if (c === '"') return redactString(text, start, depth);
-  return copyLiteral(text, start);
-}
-
-function redactEmbedded(text, depth) {
-  let out = '';
-  for (let i = 0; i < text.length; i++) {
-    if (scanLeft <= 0) return out + text.slice(i);
-    const c = text[i];
-    if (c !== '{' && c !== '[' && c !== '"') { out += c; continue; }
-    const parsed = c === '"' ? redactString(text, i, depth) : redactJsonValue(text, i, depth);
-    if (!parsed) { out += c; continue; }
-    out += parsed.out;
-    i = parsed.end - 1;
-  }
-  return out;
-}
-
-function mustInspect(text) {
-  return mentionsSecret(text) || UNICODE_ESCAPE.test(text);
-}
-
-function redactDocument(text, depth) {
-  if (!mustInspect(text)) return text;
-  return redactTextual(scanLeft > 0 ? redactEmbedded(text, depth) : text);
-}
-
-// A standalone JSON string is a record, not a sentence. Decode it before a page line or a log
-// body is chosen, and only when redaction changes the decoded text. Anything else keeps the
-// bytes it arrived with.
-function standaloneString(text) {
-  const start = text.search(/\S/);
-  if (start < 0 || text[start] !== '"') return null;
-  const end = endOfJsonString(text, start);
-  if (end < 0 || text.slice(end).trim() !== '') return null;
+function decodeKey(raw) {
   try {
-    const decoded = JSON.parse(text.slice(start, end));
-    return typeof decoded === 'string' ? decoded : null;
+    const name = JSON.parse(raw);
+    return typeof name === 'string' ? name : '';
   } catch {
     return null;
   }
 }
 
-function redactDiagnostics(text) {
-  const stripped = String(text ?? '')
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, '[private key]');
-  const previous = scanLeft;
-  scanLeft = stripped.length > STRUCTURED_LIMIT ? 0 : SCAN_BUDGET;
-  try {
-    const decoded = standaloneString(stripped);
-    if (decoded !== null) {
-      const redacted = redactDocument(decoded, 0);
-      if (redacted !== decoded) return redacted;
-      return stripped;
-    }
-    return redactDocument(stripped, 0);
-  } finally {
-    scanLeft = previous;
+function headerEnd(text, i) {
+  let j = i;
+  while (j < text.length && text[j] !== '\n' && text[j] !== '\r') j += 1;
+  return j;
+}
+
+// Authorization, Cookie, and Bearer are matched only at a token boundary, then consumed
+// through their own delimiter: the rest of the header, or one bearer token.
+function matchScheme(text, i) {
+  if (i > 0 && /[A-Za-z0-9_]/.test(text[i - 1])) return 0;
+  const rest = text.slice(i);
+  const header = /^(?:authorization|cookie|set-cookie)\b(\s*[:=]\s*)/i.exec(rest);
+  if (header) return header[0].length + (headerEnd(text, i + header[0].length) - (i + header[0].length));
+  const bearer = /^bearer\s+/i.exec(rest);
+  if (!bearer) return 0;
+  const token = /^[A-Za-z0-9._~+/-]+=*/.exec(rest.slice(bearer[0].length));
+  if (!token || token[0].length < 8) return 0;
+  return bearer[0].length + token[0].length;
+}
+
+function matchAssignment(text, i) {
+  if (i > 0 && isIdent(text[i - 1])) return 0;
+  let j = i;
+  if (text[j] === '"' || text[j] === "'") return 0;
+  while (j < text.length && isIdent(text[j])) j += 1;
+  if (j === i || !SENSITIVE_NAME.test(text.slice(i, j))) return 0;
+  const sep = /^\s*[:=]\s*/.exec(text.slice(j));
+  if (!sep) return 0;
+  const valueAt = j + sep[0].length;
+  const c = text[valueAt];
+  if (c === '"' || c === "'") {
+    const end = consumeQuoted(text, valueAt, c);
+    return end < 0 ? -1 : end - i;
   }
+  if (c === '{' || c === '[') {
+    const end = consumeJson(text, valueAt);
+    return end < 0 ? -1 : end - i;
+  }
+  return headerEnd(text, valueAt) - i;
+}
+
+function advanceRaw(raw, i) {
+  if (i >= raw.length) return -1;
+  if (raw[i] !== '\\') return i + 1;
+  if (raw[i + 1] === 'u' && /^[0-9a-fA-F]{4}/.test(raw.slice(i + 2, i + 6))) return i + 6;
+  return raw[i + 1] == null ? -1 : i + 2;
+}
+
+// Copy a JSON string literal, replacing decoded spans in one raw-cursor walk.
+function applySpans(raw, decoded, spans) {
+  let rawI = 1;
+  let decI = 0;
+  let out = '"';
+  let spanAt = 0;
+  const bodyEnd = raw.endsWith('"') ? raw.length - 1 : raw.length;
+  while (decI < decoded.length) {
+    const span = spanAt < spans.length ? spans[spanAt] : null;
+    if (span && span.start === decI) {
+      out += MASK;
+      while (decI < span.end) {
+        rawI = advanceRaw(raw, rawI);
+        if (rawI < 0) return '';
+        decI += 1;
+      }
+      spanAt += 1;
+      continue;
+    }
+    const stop = span ? span.start : decoded.length;
+    while (decI < stop) {
+      const next = advanceRaw(raw, rawI);
+      if (next < 0) return '';
+      out += raw.slice(rawI, next);
+      rawI = next;
+      decI += 1;
+    }
+  }
+  if (rawI !== bodyEnd || spanAt !== spans.length) return '';
+  return out + (raw.endsWith('"') ? '"' : '');
+}
+
+function walk(text, depth, spans) {
+  if (depth > MAX_DEPTH) return mightHide(text) ? null : text;
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '{' || c === '[') {
+      const end = consumeJson(text, i);
+      if (end < 0) return mightHide(text.slice(i)) ? null : out + text.slice(i);
+      if (!mightHide(text.slice(i, end))) {
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      const inner = redactContainer(text, i, end, depth, spans);
+      if (inner == null) return null;
+      out += inner;
+      i = end;
+      continue;
+    }
+    if (c === '"') {
+      const end = consumeQuoted(text, i, '"');
+      if (end < 0) return mightHide(text.slice(i)) ? null : out + text.slice(i);
+      const raw = text.slice(i, end);
+      if (!mightHide(raw)) {
+        out += raw;
+        i = end;
+        continue;
+      }
+      const replaced = redactString(raw, depth, spans, i);
+      if (replaced == null) return null;
+      out += replaced;
+      i = end;
+      continue;
+    }
+    const scheme = matchScheme(text, i);
+    if (scheme < 0) return null;
+    if (scheme > 0) {
+      const valueAt = /^(?:authorization|cookie|set-cookie)\b(\s*[:=]\s*)|^bearer\s+/i.exec(text.slice(i));
+      const prefix = valueAt ? valueAt[0].length : 0;
+      if (spans) spans.push({ start: i + prefix, end: i + scheme });
+      else out += text.slice(i, i + prefix) + MASK;
+      i += scheme;
+      continue;
+    }
+    if (isIdent(c)) {
+      const assigned = matchAssignment(text, i);
+      if (assigned < 0) return null;
+      if (assigned > 0) {
+        const head = text.slice(i, i + assigned);
+        const keyEnd = i + head.search(/\s*[:=]/);
+        const afterKey = /^\s*[:=]\s*/.exec(text.slice(keyEnd));
+        const at = keyEnd + afterKey[0].length;
+        if (spans) spans.push({ start: at, end: i + assigned });
+        else out += text.slice(i, at) + MASK;
+        i += assigned;
+        continue;
+      }
+      let j = i + 1;
+      while (j < text.length && isIdent(text[j])) j += 1;
+      out += text.slice(i, j);
+      i = j;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+function redactContainer(text, start, end, depth, spans) {
+  if (depth > MAX_DEPTH) return mightHide(text.slice(start, end)) ? null : text.slice(start, end);
+  const open = text[start];
+  const close = open === '{' ? '}' : ']';
+  let out = open;
+  let p = start + 1;
+  let first = true;
+  while (p < end - 1) {
+    const lead = skipSpace(text, p);
+    if (text[lead.i] === close) return out + text.slice(p, end);
+    out += lead.raw;
+    p = lead.i;
+    if (!first) {
+      if (text[p] !== ',') return null;
+      out += ',';
+      p += 1;
+      const gap = skipSpace(text, p);
+      out += gap.raw;
+      p = gap.i;
+    }
+    first = false;
+    if (open === '{') {
+      if (text[p] !== '"') return null;
+      const keyEnd = consumeQuoted(text, p, '"');
+      if (keyEnd < 0) return null;
+      const keyRaw = text.slice(p, keyEnd);
+      const keyName = decodeKey(keyRaw);
+      if (keyName == null) return null;
+      out += keyRaw;
+      p = keyEnd;
+      const before = skipSpace(text, p);
+      if (text[before.i] !== ':') return null;
+      const after = skipSpace(text, before.i + 1);
+      out += before.raw + ':' + after.raw;
+      p = after.i;
+      if (SENSITIVE_NAME.test(keyName)) {
+        const valueEnd = skipValue(text, p);
+        if (valueEnd < 0) return null;
+        if (spans) spans.push({ start: p, end: valueEnd });
+        else out += MASK;
+        p = valueEnd;
+      } else if (!redactKept(text, p, depth + 1, spans, (value, next) => { out += value; p = next; })) {
+        return null;
+      }
+    } else if (!redactKept(text, p, depth + 1, spans, (value, next) => { out += value; p = next; })) {
+      return null;
+    }
+  }
+  return p <= end ? out + text.slice(p, end) : null;
+}
+
+function redactKept(text, p, depth, spans, write) {
+  const c = text[p];
+  if (c === '"' || c === '{' || c === '[') {
+    const end = c === '"' ? consumeQuoted(text, p, '"') : consumeJson(text, p);
+    if (end < 0) return false;
+    const slice = text.slice(p, end);
+    if (!mightHide(slice)) { write(slice, end); return true; }
+    if (c === '"') {
+      const replaced = redactString(slice, depth, spans, p);
+      if (replaced == null) return false;
+      write(replaced, end);
+      return true;
+    }
+    const inner = redactContainer(text, p, end, depth, spans);
+    if (inner == null) return false;
+    write(inner, end);
+    return true;
+  }
+  const lit = skipLiteral(text, p);
+  if (lit < 0) return false;
+  write(text.slice(p, lit), lit);
+  return true;
+}
+
+function redactString(raw, depth, spans, base) {
+  let decoded;
+  try { decoded = JSON.parse(raw); } catch { return null; }
+  if (typeof decoded !== 'string') return raw;
+  if (!mightHide(decoded) && !mightHide(raw)) return raw;
+  const maskLiteral = () => {
+    if (spans) spans.push({ start: base, end: base + raw.length });
+    return `"${MASK}"`;
+  };
+  // A nested literal past the depth budget cannot be classified, so the whole literal goes.
+  if (depth >= MAX_DEPTH) return mightHide(decoded) || mightHide(raw) ? maskLiteral() : raw;
+  const innerSpans = [];
+  const redacted = walk(decoded, depth + 1, innerSpans);
+  if (redacted == null) return null;
+  if (innerSpans.length === 0) return redacted === decoded ? raw : maskLiteral();
+  // Spans from the decoded walk are in decoded coordinates. Apply them to this literal.
+  const applied = applySpans(raw, decoded, innerSpans);
+  if (!applied) return null;
+  if (spans && applied !== raw) spans.push({ start: base, end: base + raw.length });
+  return applied;
+}
+
+function redactDiagnostics(text) {
+  const input = String(text ?? '')
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, KEY_MARK);
+  if (!mightHide(input) && !input.includes(KEY_MARK)) return input;
+  const out = walk(input, 0, null);
+  if (out == null) return MASK;
+  return out;
 }
 
 module.exports = { redactDiagnostics };
