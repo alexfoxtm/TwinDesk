@@ -243,6 +243,52 @@ class IdleWiringTest {
         return host
     }
 
+    @Test fun lateReclaimOpenDoesNotSendHelloOrEraseTheSavedReturn() {
+        val core = core()
+        val link = core.link
+        val host = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+        val prefs = context.getSharedPreferences("phone-return", Context.MODE_PRIVATE)
+        val saved = JSONObject().put("id", host.id).put("fp", host.fp).toString()
+        var cancelled = false
+        val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { _, method, _ ->
+            when (method.name) {
+                "hashCode" -> 1
+                "cancel" -> { cancelled = true; null }
+                else -> error(method.name)
+            }
+        } as WebSocket
+        try {
+            core.store.putHost(host)
+            assertTrue(prefs.edit().putString("host", saved).commit())
+            val deadline = SystemClock.elapsedRealtime() + 1L
+            link.write("mode", "session")
+            link.write("state", "connecting")
+            link.write("host", host)
+            link.write("ws", socket)
+            link.write("reclaimHello", true)
+            link.write("reclaimDeadline", deadline)
+            link.write("dialAdmit", { true })
+            link.denyCode = "local"
+
+            // The executor handles this open after the original deadline.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2))
+            Link::class.java.getDeclaredMethod("onOpen").apply { isAccessible = true }.invoke(link)
+            assertTrue(cancelled)
+            assertEquals(false, link.read("helloSent"))
+            assertEquals(deadline, link.read("reclaimDeadline"))
+            assertNull(link.read("lastCode"))
+            Link::class.java.getDeclaredMethod("onClose", String::class.java)
+                .apply { isAccessible = true }.invoke(link, "Canceled")
+            assertEquals("idle", link.state)
+            assertEquals(saved, prefs.getString("host", null))
+            assertEquals(1, core.read("returnFailures"))
+        } finally {
+            (link.read("exec") as ScheduledExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun alternateEventsLeaveTheOptedInReturnAlone() {
         val route = NetemRoute.configured
         org.junit.Assume.assumeNotNull(route)

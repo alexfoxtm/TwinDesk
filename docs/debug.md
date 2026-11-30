@@ -32,13 +32,14 @@ computer connection events in its private storage. It keeps three files of at mo
 serves at most one request at a time and eight requests per second.
 
 On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
-**Logs**. The phone answers only its current authenticated paired computer on the local network.
-LAN access requires on-link private IPv4 through Wi-Fi or Ethernet on the active socket. macOS
-verifies the live TCP flow. Linux and Windows sessions, USB (ADB reverse), and LAN routes with
-unavailable or inconclusive interface evidence continue to carry ordinary features.
-Computers directly connected to the phone’s owner can ask the owner to relay the logs over a
-verified LAN link. The owner must grant that requester access in its Debug settings. The grant is
-bound to the pairing and is removed when the owner forgets or replaces it. Android log sharing
+**Logs**. The phone answers its current authenticated, paired macOS owner. The live TCP flow
+must use on-link private IPv4 over verified Wi-Fi or Ethernet. Linux and Windows sessions, USB
+(ADB reverse), and LAN routes with unavailable or inconclusive interface evidence continue to
+carry ordinary features.
+Another Mac directly connected to the phone’s owner can request logs over a verified LAN link.
+Both Macs verify the live TCP flow on their side of that link. The owner must grant that requester
+access in its Debug settings. The grant is bound to the pairing and is removed when the owner
+forgets or replaces it. Android log sharing
 requires an explicit role recorded at pairing on each side. Pair again to establish the role
 for an older pairing or a mesh introduction, then grant access in Debug if using a relay. The mesh
 roster advertises direct peers only, so other computers cannot discover the phone through an

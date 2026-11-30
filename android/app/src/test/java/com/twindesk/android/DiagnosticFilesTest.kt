@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.IpPrefix
+import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.RouteInfo
+import android.os.Build
 import okhttp3.Request
 import okhttp3.WebSocket
 import org.json.JSONObject
@@ -37,7 +39,8 @@ import java.util.concurrent.TimeUnit
 class DiagnosticFilesTest {
     @get:Rule val folder = TemporaryFolder()
 
-    @Test fun rotatesFixedEventsAndServesBoundedRanges() {
+    @Test @Config(sdk = [29, 34])
+    fun rotatesFixedEventsAndServesBoundedRanges() {
         val files = DiagnosticFiles(folder.newFolder())
         repeat(8_000) { files.append(it.toLong(), DebugLog.Event.COMPUTER_CONNECTED) }
 
@@ -75,8 +78,8 @@ class DiagnosticFilesTest {
             diagnosticOs = "mac")
         val lanSocket = socket(host.address)
         val usbSocket = socket("127.0.0.1")
-        fun activate(w: WebSocket, usb: Boolean) {
-            field("host").set(link, host)
+        fun activate(w: WebSocket, usb: Boolean, paired: Host = host) {
+            field("host").set(link, paired)
             field("state").set(link, "connected")
             field("wired").set(link, usb)
             Link::class.java.declaredMethods.single { it.name == "setWs" }.apply { isAccessible = true }.invoke(link, w)
@@ -103,13 +106,30 @@ class DiagnosticFilesTest {
             shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             manager.setNetworkCapabilities(network, caps)
-            val properties = LinkProperties().apply { interfaceName = "wlan-fixture" }
+            // Robolectric supplies these constructors on both SDKs. Production only reads the addresses.
+            val assigned = LinkAddress::class.java.getConstructor(InetAddress::class.java, Int::class.javaPrimitiveType)
+                .newInstance(InetAddress.getByName("192.168.49.10"), 25)
+            val properties = LinkProperties().apply {
+                interfaceName = "wlan-fixture"
+                setLinkAddresses(listOf(assigned))
+            }
+            val prefix = IpPrefix::class.java.getConstructor(InetAddress::class.java, Int::class.javaPrimitiveType)
+                .newInstance(InetAddress.getByName("192.168.49.0"), 24)
             val route = RouteInfo::class.java.getConstructor(IpPrefix::class.java, InetAddress::class.java, String::class.java)
-                .newInstance(IpPrefix(InetAddress.getByName("192.168.49.0"), 24), null, properties.interfaceName)
-            LinkProperties::class.java.getMethod("addRoute", RouteInfo::class.java).invoke(properties, route)
+                .newInstance(prefix, InetAddress.getByName("0.0.0.0"), properties.interfaceName)
+            properties.addRoute(route)
             manager.setLinkProperties(network, properties)
             @Suppress("UNCHECKED_CAST")
-            (field("dialNetwork").get(link) as MutableMap<WebSocket, Network>)[lanSocket] = network
+            val networks = field("dialNetwork").get(link) as MutableMap<WebSocket, Network>
+            networks[lanSocket] = network
+            if (Build.VERSION.SDK_INT < 33) {
+                // This host matches the route, but is outside the assigned IPv4 subnet.
+                val offSubnet = socket("192.168.49.130")
+                networks[offSubnet] = network
+                activate(offSubnet, false)
+                assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
+                activate(lanSocket, false)
+            }
             core.debugLog.routeChanged()
             val lanGrant = take(Proto.T.PHONE_DBG_GRANT).getString("grant")
             read(lanSocket, lanGrant)
@@ -133,6 +153,32 @@ class DiagnosticFilesTest {
             assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
             read(lanSocket, renewed)
             assertEquals(renewed, take(Proto.T.PHONE_DBG_RES).getString("grant"))
+
+            for (role in listOf("linux", "win")) {
+                val unsupported = host.copy(os = role, diagnosticOs = role)
+                core.store.putHost(unsupported)
+                field("host").set(link, unsupported)
+                field("diagnosticPair").set(link, unsupported)
+                assertTrue(link.accepts(link.currentTrustedRoute()))
+                assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
+                // Even with the earlier grant and the same socket tenure, the read is refused.
+                read(lanSocket, renewed)
+                assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+                core.debugLog.routeChanged()
+                assertTrue(take(Proto.T.PHONE_DBG_GRANT).isNull("grant"))
+
+                val unsupportedSocket = socket(host.address)
+                networks[unsupportedSocket] = network
+                activate(unsupportedSocket, false, unsupported)
+                core.debugLog.routeChanged()
+                assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+
+                core.store.putHost(host)
+                activate(lanSocket, false)
+                field("diagnosticPair").set(link, host)
+                core.debugLog.routeChanged()
+                assertEquals(renewed, take(Proto.T.PHONE_DBG_GRANT).getString("grant"))
+            }
 
             activate(usbSocket, true)
             val usb = Intent(usbState).putExtra("connected", true).putExtra("configured", true).putExtra("adb", true)

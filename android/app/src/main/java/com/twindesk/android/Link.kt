@@ -9,7 +9,6 @@ import android.app.AlarmManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.InetAddresses
-import android.net.IpPrefix
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.RouteInfo
@@ -36,6 +35,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
@@ -667,7 +667,7 @@ class Link(
         // The ADB reverse endpoint cannot attest which transport owns its mapping.
         if (wired || ble || embedded || cableOnly()) return false
         val authenticated = diagnosticPair ?: return false
-        if (host?.sameSavedPair(authenticated) != true) return false
+        if (authenticated.diagnosticOs != "mac" || host?.sameSavedPair(authenticated) != true) return false
         return diagnosticLan(dialNetwork[w], w.request().url.host)
     }
 
@@ -688,7 +688,9 @@ class Link(
             if (properties.interfaceName.isNullOrBlank()) return false
             // Older SDKs expose the assigned subnet and next hop but keep the route type private.
             val hasSubnet = Build.VERSION.SDK_INT >= 33 || properties.linkAddresses.any {
-                it.address is Inet4Address && IpPrefix(it.address, it.prefixLength).contains(ip)
+                val local = it.address as? Inet4Address ?: return@any false
+                val differingBits = ByteBuffer.wrap(local.address).int xor ByteBuffer.wrap(ip.address).int
+                Integer.numberOfLeadingZeros(differingBits) >= it.prefixLength
             }
             hasSubnet && matching.filter { it.destination.prefixLength == best }.all {
                 it.`interface` == properties.interfaceName && !it.isDefaultRoute && !it.hasGateway() &&
@@ -1421,8 +1423,14 @@ class Link(
             ws?.cancel()
             return
         }
-        if ((reclaimDeadline != 0L && SystemClock.elapsedRealtime() >= reclaimDeadline) || allow?.invoke() == false) {
+        if (allow?.invoke() == false) {
             lastCode = denyCode
+            ws?.cancel()
+            return
+        }
+        if (reclaimDeadline != 0L && SystemClock.elapsedRealtime() >= reclaimDeadline) {
+            // Close as a transport failure so Core keeps the saved return intent.
+            message = tr("No answer")
             ws?.cancel()
             return
         }
