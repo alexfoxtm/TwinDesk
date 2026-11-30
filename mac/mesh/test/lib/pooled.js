@@ -84,7 +84,10 @@ function pooled(n, { clip = {}, notifs = {}, name = n.name } = {}) {
   const helper = new FakeHelper();
   const shown = [];
   const Notification = fakeNotificationClass(shown);
-  const clipFeature = new Clip({ bus: n.hub.bus, mesh: n.mesh, getSettings: () => settings, clipboard, helper });
+  const clipFeature = new Clip({
+    bus: n.hub.bus, mesh: n.mesh, getSettings: () => settings, clipboard, helper,
+    session: (id) => n.hub.sessions.get(id),
+  });
   const notifFeature = new Notifs({
     bus: n.hub.bus,
     mesh: n.mesh,

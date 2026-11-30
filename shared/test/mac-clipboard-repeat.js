@@ -30,7 +30,12 @@ function setup() {
   text = '';
   read = async () => text;
   clipboard.writeText = writeText;
-  const sent = [], server = Object.assign(new EventEmitter(), { current: { name: 'peer' }, sendToClient: m => sent.push(m) });
+  const sent = [], server = Object.assign(new EventEmitter(), {
+    current: { name: 'peer', deviceId: 'peer', authed: true, ws: { readyState: 1 } },
+    outbound: (ctx) => ctx.ws,
+    sendToClient: (m) => sent.push(m),
+  });
+  server.send = (ctx, m) => ctx === server.current && server.sendToClient(m);
   const helper = Object.assign(new EventEmitter(), { request: async () => ({}), send() {} });
   const settings = { clipboard: { enabled: true, send: true, receive: true, maxKB: 1024, historySize: 10, images: true, mode: 'instant' }, files: {} };
   const c = new Clipboard(server, helper, () => settings);
@@ -239,10 +244,10 @@ test('outgoing reads release their count after an early return or rejection', as
 function queueSetup() {
   const s = setup();
   const ws = { readyState: 1 };
-  const ctx = { name: 'peer', ws, released: false };
+  const ctx = { name: 'peer', deviceId: 'peer', authed: true, ws, released: false };
   s.settings.clipboard.queue = true;
   s.settings.clipboard.queueLatest = true;
-  Object.assign(s.server, { current: ctx, send: () => true, outbound: () => ws });
+  s.server.current = ctx;
   s.c.paired = () => 'pair';
   const paste = () => s.c._onQueue({ t: P.T.CLIP_QUEUE, items: [{ text: 'queued', at: 1 }] }, ctx, ws);
   return { ...s, ws, paste };
@@ -374,6 +379,26 @@ test('a Mac that only receives asks the helper before reading the clipboard (#36
   await paste();
   assert.equal(text, 'queued');
   assert.equal(reads, 0, 'neither a live nor queued paste reads a remote item to compare');
+});
+
+test('a pending direct live paste only writes while its source and Receive are current', async () => {
+  const { c, server, helper, settings } = setup();
+  const ctx = server.current;
+  settings.clipboard.send = false;
+  for (const change of ['none', 'Receive off', 'socket replaced', 'bridge socket closed']) {
+    text = 'local';
+    settings.clipboard.receive = true;
+    const ws = ctx.ws = { readyState: 1 };
+    let finish;
+    helper.request = () => new Promise(resolve => { finish = resolve; });
+    const incoming = c._onClip({ text: 'sample' }, ctx, change === 'bridge socket closed' ? null : ws);
+    if (change === 'Receive off') settings.clipboard.receive = false;
+    if (change === 'socket replaced') ctx.ws = { readyState: 1 };
+    if (change === 'bridge socket closed') ws.readyState = 3;
+    finish({ remote: true });
+    await incoming;
+    assert.equal(text, change === 'none' ? 'sample' : 'local', change);
+  }
 });
 
 test('local and Universal Clipboard pictures use the same direct transfer and duplicate checks', async () => {

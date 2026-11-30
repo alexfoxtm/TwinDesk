@@ -36,6 +36,10 @@ function setup() {
   mesh.addPeer({ id: 'peer', name: 'Phone', mesh: true, send: (msg) => { published.push(msg); return true; } });
   const peers = { welcome: [], closed: [] };
   let ids = ['peer'];
+  const session = {
+    connected: true, hostUp: true, ctx: { authed: true, ws: { readyState: 1 } },
+    outbound() { return this.ctx.ws; },
+  };
   const bus = {
     on() {},
     onPeer(event, fn) { (peers[event] ??= []).push(fn); },
@@ -57,9 +61,9 @@ function setup() {
     request: async () => ({ concealed: false }),
   });
   const settings = { clipboard: { enabled: true, send: true, receive: true, mode: 'instant', skipConcealed: true, maxKB: 256, historySize: 20 } };
-  const clip = new Clip({ bus, mesh, getSettings: () => settings, clipboard, helper });
+  const clip = new Clip({ bus, mesh, getSettings: () => settings, clipboard, helper, session: (id) => id === 'peer' ? session : null });
   const texts = () => published.filter((m) => m.t === P.T.CLIP).map((m) => m.text);
-  return { clip, clipboard, helper, bus, mesh, texts, settings };
+  return { clip, clipboard, helper, bus, mesh, texts, settings, session };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -126,8 +130,8 @@ test('stale read awaiting helper after incoming text', async () => {
   assert.deepEqual(texts(), ['A'], 'the next copy of A still sends');
 });
 
-test('a device coming back during a read or a receive loses neither', async () => {
-  const { clip, clipboard, bus, texts } = setup();
+test('a device coming back during a local read can take the copy, but its old socket cannot paste', async () => {
+  const { clip, clipboard, bus, texts, session } = setup();
   clipboard.text = 'A';
   const reads = [];
   clip._readText = () => new Promise((resolve) => reads.push(resolve));
@@ -137,16 +141,30 @@ test('a device coming back during a read or a receive loses neither', async () =
   reads[0]('A');
   await pending;
   assert.deepEqual(texts(), ['A'], 'the copy read while the device reconnected is sent');
-  const incoming = clip._onClip({ t: P.T.CLIP, text: 'B' }, 'peer');
+  const incoming = clip._onClip({ t: P.T.CLIP, text: 'B' }, 'peer', session.ctx, session.ctx.ws);
   bus.peer('closed', 'peer');
+  session.ctx.ws = { readyState: 1 };
   bus.peer('welcome', 'peer');
   reads[1]('A');
   await incoming;
-  assert.equal(clipboard.text, 'B', 'the clip that arrived before the device reconnected is applied');
-  assert.equal(clip.lastSync.received, 'B');
-  clip._readText = async () => clipboard.text;
-  await clip.sendIfChanged('instant');
-  assert.deepEqual(texts(), ['A'], 'the text just received is not sent back after the session change');
+  assert.equal(clipboard.text, 'A', 'the clip from the replaced socket is discarded');
+  assert.equal(clip.lastSync.received, null);
+});
+
+test('a held mesh paste rechecks sender and relay origin consent before writing', async () => {
+  for (const revoked of [null, 'peer', 'origin']) {
+    const { clip, clipboard, helper, session } = setup();
+    clip.consent = { get: (_id, _what, dir) => dir === 'in' };
+    let finish;
+    helper.request = () => new Promise(resolve => { finish = resolve; });
+    const incoming = clip._onClip({
+      t: P.T.CLIP, text: 'relayed', o: 'origin', s: 1, d: ['mac'], h: 0, ts: Date.now(),
+    }, 'peer', session.ctx, session.ctx.ws);
+    clip.consent.get = (id, _what, dir) => dir === 'in' && id !== revoked;
+    finish({ remote: true });
+    await incoming;
+    assert.deepEqual(clipboard.writes, revoked ? [] : ['relayed']);
+  }
 });
 
 test('stale read after incoming picture', async () => {

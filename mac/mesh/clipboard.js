@@ -14,6 +14,7 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
+const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
 // A Universal Clipboard item read through the helper (#364): how long a read waits for it.
@@ -42,7 +43,7 @@ class Clip extends EventEmitter {
   //   clipboard  {readText() -> string|Promise, writeText(text)}; default Electron's
   //   helper   optional: the helper process {running, send(name, args), request(name, args) -> Promise,
   //            on('event' | 'ready')}: 'clipboard' events (instant mode) and 'clipboardInfo' (concealed)
-  //   session(id)    optional: hub.js's session of a device (bufferedAmount, transport), for pictures
+  //   session(id)    hub.js's current session of a device, required to admit live pastes
   // Events also: 'popup' (kind, text) — "Picture from … copied".
   constructor(opts) {
     super();
@@ -52,6 +53,7 @@ class Clip extends EventEmitter {
     this.clipboard = opts.clipboard || require('electron').clipboard;
     this.helper = opts.helper || null;
     this.consent = opts.consent || null;
+    this.session = opts.session || (() => null);
     this.pool = new Pool({ name: 'clip', selfId: this.mesh.selfId, peers: () => clipPeers(this.mesh, this) });
     this.latest = new Latest({ selfId: this.mesh.selfId }); // the latest copy wins (shared/clipsync.js)
     this.lastSync = { sent: null, received: null };
@@ -65,7 +67,7 @@ class Clip extends EventEmitter {
     this.lastSkip = '';
     this.concealed = false; // the helper's last report for the current copy
     this.seen = null; // last clipboard text seen by instant mode
-    const sess = (id) => (opts.session ? opts.session(id) : null);
+    const sess = this.session;
     this.images = new MeshClipImages({
       cfg: () => this.cfg, clipboard: this.clipboard,
       onReceiveStart: () => {
@@ -102,7 +104,7 @@ class Clip extends EventEmitter {
       currentSocket: (id) => sess(id)?.outbound(),
     });
     const bus = this.bus;
-    bus.on(P.T.CLIP, (m, from) => this._onClip(m, from));
+    bus.on(P.T.CLIP, (m, from, source, ws) => this._onClip(m, from, source, ws));
     bus.on(P.T.CLIP_QUEUE, (m, from, source, ws = source) => {
       if (ws && ws === sess(from)?.outbound()) return this.away.receive(m, from);
     });
@@ -278,37 +280,52 @@ class Clip extends EventEmitter {
     return (e && e.name) || String(id).slice(0, 8);
   }
 
-  async _onClip(m, from) {
+  async _onClip(m, from, source, ws) {
     const c = this.cfg;
     if (!c.enabled || !this._takes(from) || !m || !P.clipAllowed(m.text)) return;
     // The phone bridge can report our last send back while a newer local copy is being read. Its
     // clips carry no origin; a mesh device's copy of the same text is a copy, and goes on.
     if (m.o === undefined && m.text === this.lastSync.sent && (this.readsInFlight || this.pending)) return;
+    const session = this.session(from);
+    const active = outboundOf(session);
+    if (!active) return;
+    const socket = ws ?? active; // local phone-bridge injection has no arrival socket
+    const connection = () => session.link?.ws === socket ? session.link : session.ctx;
+    const owner = source ?? connection();
+    const live = () => !!owner && this.session(from) === session && outboundOf(session) === active &&
+      connection() === owner && ingressOf(session, socket) === socket;
+    if (!live()) return;
     const r = this.pool.receive(from, m);
     if (!r.fresh) return;
-    if (r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose clipboard we don't take
+    const origin = r.msg.o;
+    const takesOrigin = () => !origin || origin === from || this._takes(origin);
+    if (!takesOrigin()) return;
     // An older copy than the newest this device knows (its own last copy counts): not applied. The pool
     // relayed it anyway, so each device decides for itself.
-    const name = this._nameOf(r.msg.o, m.on, from);
+    const name = this._nameOf(origin, m.on, from);
     if (!this.latest.accept(r.msg, 'text')) return void console.log(`[clip] text from ${name} (${m.text.length} characters, by ${this._name(from)}) is older than the newest copy here: not applied`);
     const sequence = ++this.receiveSequence;
+    const valid = () => sequence === this.receiveSequence && this._takes(from) && takesOrigin() && live();
     const text = m.text;
     ++this.receiving;
     try {
       const remote = this._remoteFlagCurrent() ? this.remote : await this._remoteFromHelper();
+      if (!valid()) return;
       const write = remote || (await this._readText()) !== text;
-      if (sequence !== this.receiveSequence) return void console.log(`[clip] text from ${name}: a newer copy came in meanwhile, not applied`);
+      if (!valid()) return;
       this.images.text(); // a picture still on its way either way is out of date
       if (write) {
         require('../../shared/otp.js').invalidateQuietCopy();
         await this.clipboard.writeText(text);
       }
+      const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.
       if (sequence < this.lastAppliedText) return;
       this.lastAppliedText = sequence;
       ++this.readSequence;
       this.lastSync.received = text;
       this.seen = text; // so instant mode doesn't publish it back
+      if (!stillAdmitted) return;
       console.log(`[clip] text from ${name} (${text.length} characters, by ${this._name(from)}): on the clipboard`);
       this._remember('in', text, name);
       this._changed();
