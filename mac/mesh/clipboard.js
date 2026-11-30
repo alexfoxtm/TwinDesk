@@ -15,10 +15,9 @@ const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
+const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
-// A Universal Clipboard item read through the helper (#364): how long a read waits for it.
-const REMOTE_READ_TIMEOUT_MS = 3000;
 
 // The Pool's view of the mesh for the clipboard. Items from a device are always applied (its
 // clip.policy says what it wants from us, not what it sends); items go only to devices whose
@@ -67,7 +66,6 @@ class Clip extends EventEmitter {
     this.pending = null; // a sendIfChanged held back while a clip is received: its why
     this.history = []; // newest first: {dir: 'out'|'in', at, text, size, from}
     this.lastSkip = '';
-    this.concealed = false; // the helper's last report for the current copy
     this.seen = null; // last clipboard text seen by instant mode
     const sess = this.session;
     this.images = new MeshClipImages({
@@ -243,7 +241,6 @@ class Clip extends EventEmitter {
   onLocalCopy(ev) {
     ++this.clipboardRevision;
     this.watchedChangeCount = ev?.changeCount;
-    this.concealed = !!(ev && ev.concealed);
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
   }
@@ -260,16 +257,21 @@ class Clip extends EventEmitter {
   // then check that the text still belongs to the sampled item.
   async _readAwaySample(allowed) {
     const revision = this.clipboardRevision;
-    const valid = () => this.helper?.running && revision === this.clipboardRevision && allowed();
+    const valid = () => this.helper?.running && allowed();
     if (!valid()) return;
-    const before = await this.helper.request('clipboardInfo');
-    if (!valid() || before?.remote !== false || !Number.isInteger(before.changeCount)) return;
-    if (this.remote && (!Number.isInteger(this.watchedChangeCount) || before.changeCount === this.watchedChangeCount)) return;
+    const info = await clipboardInfo(this.helper);
+    const sample = bindSample(this, revision, info);
+    if (!valid() || !sample?.sameItem()) return;
+    if (info.remote) {
+      this.awayRemoteChangeCount = info.changeCount;
+      return { remote: true };
+    }
+    // A marker disappearing on the same generation doesn't make it a new local copy.
+    if (info.changeCount === this.awayRemoteChangeCount) return;
+    if (this.remote && (!Number.isInteger(this.watchedChangeCount) || info.changeCount === this.watchedChangeCount)) return;
     const text = await this._readText();
-    if (!valid()) return;
-    const after = await this.helper.request('clipboardInfo');
-    if (!valid() || after?.remote !== false || after.changeCount !== before.changeCount) return;
-    return { text, concealed: after.concealed !== false };
+    if (!await sample.confirm(valid)) return;
+    return { text, concealed: info.concealed !== false };
   }
 
   // While not sending, only explicit local metadata makes a comparison safe (#364).
@@ -389,52 +391,40 @@ class Clip extends EventEmitter {
     };
     if (defer()) return;
     const sequence = ++this.readSequence;
-    const localRevision = this.remote ? null : this.clipboardRevision;
-    const sameItem = () => localRevision === null || localRevision === this.clipboardRevision;
-    const valid = () => sequence === this.readSequence && sameItem() && this.cfg.enabled && this.cfg.send && !defer();
+    const valid = () => sequence === this.readSequence && this.cfg.enabled && this.cfg.send && !defer();
     ++this.readsInFlight;
     try {
-      return await this._readAndSend(why, valid, sameItem);
+      return await this._readAndSend(why, valid);
     } finally {
       --this.readsInFlight;
     }
   }
 
   // The read itself, counted by sendIfChanged while it runs.
-  async _readAndSend(why, valid, sameItem) {
+  async _readAndSend(why, valid) {
     const c = this.cfg;
-    // A Universal Clipboard item is fetched from the other device when it is read, which can take
-    // seconds: the helper reads it off its main thread so this process keeps answering (#364).
-    let remoteItem;
-    let remoteInfo;
-    if (this.remote) {
-      if (!this.helper?.running) return;
-      // libuv's Darwin hrtime and the helper's CLOCK_MONOTONIC_RAW share a clock.
-      const deadline = process.hrtime.bigint() + BigInt(REMOTE_READ_TIMEOUT_MS) * 1000000n;
-      remoteItem = await this.helper.request('clipboardText', {
-        picture: true, deadlineNs: String(deadline),
-        maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
-      }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
-      if (!valid()) return;
-      const remaining = Number(deadline - process.hrtime.bigint()) / 1e6;
-      if (!remoteItem || remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
-      if (remoteItem.changed) return;
-      remoteInfo = await this.helper.request('clipboardInfo', {}, remaining).catch(() => null);
-      if (!valid()) return;
-      if (process.hrtime.bigint() >= deadline) return this._skip('the copy from another Apple device took too long to read');
-      if (!remoteInfo || !Number.isInteger(remoteItem.changeCount) || remoteItem.changeCount !== remoteInfo.changeCount) return;
-      if (c.skipConcealed && typeof remoteInfo.concealed !== 'boolean') return;
-    }
-    const text = remoteItem ? String(remoteItem.text || '') : await this._readText();
+    const read = await readSample(this, why, valid, {
+      picture: true,
+      maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+    });
+    if (!read || !valid()) return;
+    if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
+    const { sample, item } = read;
+    const { info, sameItem } = sample;
+    if (!sameItem() || (c.skipConcealed && typeof info.concealed !== 'boolean')) return;
+    const text = item ? String(item.text || '') : await this._readText();
     if (!valid()) return;
-    if (remoteItem?.textBytes > 0) {
-      if (c.skipConcealed && remoteInfo.concealed) return this._skip('skipped a password (concealed item)');
-      return this._skip(`skipped ${Math.round(remoteItem.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
+    if (!item && !await sample.confirm(valid)) return;
+    if (item?.textBytes > 0) {
+      if (c.skipConcealed && info.concealed) return this._skip('skipped a password (concealed item)');
+      return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (!text) {
-      if (!remoteItem) return this._picture(why, valid, sameItem);
-      if (remoteItem.png) return this._picture(why, valid, sameItem, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
-      if (remoteItem.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && remoteInfo.concealed
+      const guards = { sameItem, changeCount: info.changeCount,
+        validateRead: () => sample.confirm(valid), validateSend: () => sample.confirm() };
+      if (!item) return this._picture(info, guards);
+      if (item.png) return this._picture(info, guards, Buffer.from(item.png, 'base64'));
+      if (item.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && info.concealed
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
     }
@@ -442,13 +432,9 @@ class Clip extends EventEmitter {
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     otp.noteClipboardText(text);
     if (text === this.lastSync.sent || text === this.lastSync.received) return;
-    if (c.skipConcealed) {
-      const concealed = remoteInfo ? remoteInfo.concealed : await this._isConcealed(why);
-      if (!valid() || typeof concealed !== 'boolean') return;
-      if (concealed) {
-        this.lastSync.sent = text; // don't retry this item
-        return this._skip('skipped a password (concealed item)');
-      }
+    if (c.skipConcealed && info.concealed) {
+      this.lastSync.sent = text; // don't retry this item
+      return this._skip('skipped a password (concealed item)');
     }
     if (!valid()) return;
     const size = Buffer.byteLength(text, 'utf8');
@@ -467,25 +453,11 @@ class Clip extends EventEmitter {
     this._changed();
   }
 
-  // The helper's flag for the current item: a copy from the watch, or asked for now (requests).
-  async _isConcealed(why) {
-    if (why === 'instant') return this.concealed;
-    if (!this.helper?.running) return;
-    const info = await this.helper.request('clipboardInfo').catch(() => null);
-    return info?.concealed;
-  }
-
   // No text on the clipboard: its picture, if any, to the devices that take pictures.
   // Nobody takes it: offerClipboard() logs why it stays here.
-  async _picture(why, valid, sameItem, remoteInfo, png) {
-    if (!valid()) return;
-    const concealed = this.images.canSend && this.cfg.skipConcealed
-      ? (remoteInfo ? remoteInfo.concealed : await this._isConcealed(why))
-      : false;
-    if (typeof concealed !== 'boolean') return;
-    if (!valid()) return;
-    const r = await this.images.offerClipboard(!!concealed, png, { sameItem });
-    if (!valid()) return;
+  async _picture(info, guards, png) {
+    const r = await this.images.offerClipboard(this.cfg.skipConcealed && info.concealed, png, guards);
+    if (!guards.sameItem()) return;
     if (r === 'sent') {
       this.lastSkip = '';
       this._changed();

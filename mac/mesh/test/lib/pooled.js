@@ -30,6 +30,7 @@ class FakeHelper extends EventEmitter {
     this.running = true;
     this.sent = [];
     this.concealed = false;
+    this.changeCount = 0;
     this.readable = true;
   }
 
@@ -38,14 +39,15 @@ class FakeHelper extends EventEmitter {
   }
 
   request(name) {
-    if (name === 'clipboardInfo') return Promise.resolve({ concealed: this.concealed });
+    if (name === 'clipboardInfo') return Promise.resolve({ changeCount: this.changeCount, remote: false, concealed: this.concealed });
     if (name === 'notifWatch') return Promise.resolve({ readable: this.readable });
     return Promise.resolve({});
   }
 
   // A copy made in the OS (the helper's clipboard watch).
   copy(text, { concealed = false, initial = false } = {}) {
-    this.emit('event', 'clipboard', { concealed, initial });
+    this.concealed = concealed;
+    this.emit('event', 'clipboard', { changeCount: ++this.changeCount, remote: false, concealed, initial });
     return text;
   }
 

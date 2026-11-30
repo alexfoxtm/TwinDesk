@@ -66,7 +66,7 @@ function itemsOf(m) {
 // when one is back and its clip.policy says queue, its own queue goes to it (clip.queue, straight
 // to it, not through the pool). clip: the mesh Clip (cfg, bus, lastSync, _readText, _remember,
 // clipboard, onChange); concealed(): the clipboard holds a password now.
-// readSample(allowed) can preflight classification and return {text, concealed} for a stable item.
+// readSample(allowed) can return {text, concealed} for a stable item or {remote: true} without data.
 class MeshClipQueue {
   constructor(clip, { concealed = async () => false, readSample = async () => ({ text: await clip._readText() }),
     nameOf = (id) => id,
@@ -141,6 +141,10 @@ class MeshClipQueue {
     let sample;
     try { sample = await this.readSample(allowed); } catch (_) { return; }
     if (!sample || !allowed()) return;
+    if (sample.remote === true) {
+      this.seen ??= ''; // a baseline was observed without fetching its text
+      return;
+    }
     const { text } = sample;
     const previous = this.seen;
     this.seen = text;

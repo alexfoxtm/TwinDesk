@@ -14,12 +14,11 @@ const { ClipQueue } = require('../shared/clipqueue.js');
 const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
 const Quiet = require('../shared/quiet.js');
+const { readSample } = require('./clipboard-sample.js');
 
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
 const readText = async () => String((await clipboard.readText()) || '');
 const PREVIEW = 300; // characters kept per history item for the UI
-// A Universal Clipboard item read through the helper (#364): how long a switch waits for it.
-const REMOTE_READ_TIMEOUT_MS = 3000;
 
 class Clipboard extends EventEmitter {
   constructor(server, helper, getSettings, paired = () => null) {
@@ -115,6 +114,7 @@ class Clipboard extends EventEmitter {
     helper.on('event', (name, ev) => {
       if (name !== 'clipboard') return;
       ++this.clipboardRevision;
+      this.watchedChangeCount = ev.changeCount;
       ++this.queueEpoch;
       ++this.queuePasteEpoch;
       this.concealed = !!ev.concealed;
@@ -261,78 +261,62 @@ class Clipboard extends EventEmitter {
     };
     if (defer()) return;
     const sequence = ++this.readSequence;
-    const localRevision = this.remote ? null : this.clipboardRevision;
-    const sameItem = () => localRevision === null || localRevision === this.clipboardRevision;
-    const valid = () => sequence === this.readSequence && sameItem() && ownsSocket() &&
+    const valid = () => sequence === this.readSequence && ownsSocket() &&
       this.cfg.enabled && this.cfg.send && this.peerAccepts && !defer();
     ++this.readsInFlight;
     try {
-      return await this._readAndSend(why, ctx, valid, { ownsSocket, sameItem });
+      return await this._readAndSend(why, ctx, valid, ownsSocket);
     } finally {
       --this.readsInFlight;
     }
   }
 
   // The read itself, counted by sendIfChanged while it runs.
-  async _readAndSend(why, ctx, valid, pictureGuards) {
+  async _readAndSend(why, ctx, valid, ownsSocket) {
     const c = this.cfg;
-    // A Universal Clipboard item is fetched from the other device when it is read, which can take
-    // seconds. The helper reads it off its main thread, so this process keeps answering the other
-    // computer (a switch waits for kvm.accept) while it does (#364).
-    let remoteItem;
-    let remoteInfo;
-    if (this.remote) {
-      // libuv's Darwin hrtime and the helper's CLOCK_MONOTONIC_RAW share a clock.
-      const deadline = process.hrtime.bigint() + BigInt(REMOTE_READ_TIMEOUT_MS) * 1000000n;
-      remoteItem = await this.helper.request('clipboardText', {
-        picture: this.images.canSend, checkFiles: true, deadlineNs: String(deadline),
-        maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
-      }, REMOTE_READ_TIMEOUT_MS).catch(() => null);
-      if (!valid()) return;
-      const remaining = Number(deadline - process.hrtime.bigint()) / 1e6;
-      if (!remoteItem || remaining <= 0) return this._skip('the copy from another Apple device took too long to read');
-      if (remoteItem.changed) return;
-      remoteInfo = await this.helper.request('clipboardInfo', {}, remaining).catch(() => null);
-      if (!valid()) return;
-      if (process.hrtime.bigint() >= deadline) return this._skip('the copy from another Apple device took too long to read');
-      if (!remoteInfo || !Number.isInteger(remoteItem.changeCount) || remoteItem.changeCount !== remoteInfo.changeCount) return;
-      if (c.skipConcealed && typeof remoteInfo.concealed !== 'boolean') return;
-    }
-    const text = remoteItem ? String(remoteItem.text || '') : await readText();
+    const read = await readSample(this, why, valid, {
+      picture: this.images.canSend, checkFiles: true,
+      maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+    });
+    if (!read || !valid()) return;
+    if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
+    const { sample, item } = read;
+    const { info, sameItem } = sample;
+    if (!sameItem() || (c.skipConcealed && typeof info.concealed !== 'boolean')) return;
+    const text = item ? String(item.text || '') : await readText();
     if (!valid()) return;
+    if (!item && !await sample.confirm(valid)) return;
     const otp = require('../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     if (text) otp.noteClipboardText(text);
     // Files copied in Finder: the clipboard also holds their names and icon, which aren't the copy.
     // Files go with the Files tab's shortcuts (fclip.js).
-    const src = remoteItem || await this.helper.request('fileSource').catch(() => ({}));
-    if (!valid()) return;
+    const src = item || await this.helper.request('fileSource', { changeCount: info.changeCount }).catch(() => null);
+    if (!src || src.changed || !valid()) return;
+    if (!item && !await sample.confirm(valid)) return;
     if (src.hasFiles || src.files?.length) {
       this.lastSent = text;
       const f = this.getSettings().files;
       return this._skip(f.shortcuts ? `files aren’t sent by ⌘C: copy them with ${keysLabel(f.copyKeys, 'mac')}, paste with ${keysLabel(f.pasteKeys, 'mac')}`
         : 'files aren’t sent by ⌘C: turn on the shortcuts in Files');
     }
-    if (remoteItem?.textBytes > 0) {
-      if (c.skipConcealed && remoteInfo.concealed) return this._skip('skipped a password (concealed item)');
-      return this._skip(`skipped ${Math.round(remoteItem.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
+    if (item?.textBytes > 0) {
+      if (c.skipConcealed && info.concealed) return this._skip('skipped a password (concealed item)');
+      return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (!text) {
-      if (!remoteItem) return this._picture(why, valid, pictureGuards);
-      if (remoteItem.png) return this._picture(why, valid, pictureGuards, remoteInfo, Buffer.from(remoteItem.png, 'base64'));
-      if (remoteItem.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && remoteInfo.concealed
+      const guards = { ownsSocket, sameItem, changeCount: info.changeCount, validateRead: () => sample.confirm(valid),
+        validateSend: () => sample.confirm(() => ownsSocket() && sameItem()) };
+      if (!item) return this._picture(info, guards);
+      if (item.png) return this._picture(info, guards, Buffer.from(item.png, 'base64'));
+      if (item.pictureTooLarge && this.images.canSend) return this._skip(c.skipConcealed && info.concealed
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
       return;
     }
     if (text === this.lastSent || text === this.lastReceived) return;
-    if (c.skipConcealed) {
-      // The watcher's flag may be stale for a request; ask the helper about the current item.
-      const info = remoteInfo || (why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({})));
-      if (!valid() || typeof info?.concealed !== 'boolean') return;
-      if (info.concealed) {
-        this.lastSent = text; // don't retry this item
-        return this._skip('skipped a password (concealed item)');
-      }
+    if (c.skipConcealed && info.concealed) {
+      this.lastSent = text; // don't retry this item
+      return this._skip('skipped a password (concealed item)');
     }
     if (Buffer.byteLength(text, 'utf8') > c.maxKB * 1024 || !P.clipAllowed(text)) {
       this.lastSent = text;
@@ -348,16 +332,9 @@ class Clipboard extends EventEmitter {
   }
 
   // No text on the clipboard: its picture, if any.
-  async _picture(why, valid, guards, remoteInfo, png) {
+  async _picture(info, guards, png) {
     if (!this.images.canSend) return;
-    let concealed = false;
-    if (this.cfg.skipConcealed) {
-      const info = remoteInfo || (why === 'instant' ? { concealed: this.concealed } : await this.helper.request('clipboardInfo').catch(() => ({})));
-      if (typeof info?.concealed !== 'boolean') return;
-      concealed = info.concealed;
-    }
-    if (!valid()) return;
-    const r = await this.images.offerClipboard(concealed, png, guards);
+    const r = await this.images.offerClipboard(this.cfg.skipConcealed && info.concealed, png, guards);
     if (!guards.sameItem() || !guards.ownsSocket()) return;
     if (r === 'sent') {
       this.lastSkip = '';

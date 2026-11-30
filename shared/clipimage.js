@@ -36,7 +36,7 @@ class ImageOut {
   // its place, the session went or it is too big.
   // stamp {ts, o}: when and where it was copied (shared/clipsync.js Latest, Multi-device).
   // onSent records completion before the caller's async continuation can be interrupted.
-  async send(png, { w, h, shot, stamp, stillCurrent, onSent } = {}) {
+  async send(png, { w, h, shot, stamp, stillCurrent, validateSend, onSent } = {}) {
     if (!isPng(png) || png.length > MAX) return false;
     const me = { id: crypto.randomBytes(8).toString('hex') };
     this.current = me;
@@ -49,8 +49,11 @@ class ImageOut {
       if (!live() || this.sendFn(head) === false) return this._done(me, false);
       for (let i = 0; i < parts; i++) {
         while (this.backlog() > HIGH_WATER) {
-          if (!live()) return this._done(me, false);
-          await sleep(15);
+          do {
+            if (!live()) return this._done(me, false);
+            await sleep(15);
+          } while (this.backlog() > HIGH_WATER);
+          if (!live() || (validateSend && !await validateSend())) return this._done(me, false);
         }
         if (!live()) return this._done(me, false);
         if (this.sendFn({ t: T.CLIP_IMAGE_PART, id: me.id, i, data: png.subarray(i * PART, (i + 1) * PART).toString('base64') }) === false) return this._done(me, false);
@@ -159,17 +162,21 @@ function sigOf(img) {
 
 // The clipboard's picture as a NativeImage (empty when it holds none), and a PNG put on it. Electron
 // 44 (the Mac) has no readImage/writeImage: there it's read() and write() with a ClipboardItem.
-async function readClipImage(clipboard, nativeImage, stillCurrent = () => true) {
-  if (!stillCurrent()) return null;
-  if (typeof clipboard.readImage === 'function') return clipboard.readImage();
+async function readClipImage(clipboard, nativeImage, stillCurrent = () => true, validateRead) {
+  if (!stillCurrent() || (validateRead && !await validateRead())) return null;
+  if (typeof clipboard.readImage === 'function') {
+    const image = await clipboard.readImage();
+    return !validateRead || await validateRead() ? image : null;
+  }
   const items = await clipboard.read();
   if (!stillCurrent()) return null;
   for (const item of items) {
     if (!item.types.includes('image/png')) continue;
+    if (validateRead && !await validateRead()) return null;
     const blob = await item.getType('image/png');
-    if (!stillCurrent()) return null;
+    if (!stillCurrent() || (validateRead && !await validateRead())) return null;
     const bytes = await blob.arrayBuffer();
-    return stillCurrent() ? nativeImage.createFromBuffer(Buffer.from(bytes)) : null;
+    return stillCurrent() && (!validateRead || await validateRead()) ? nativeImage.createFromBuffer(Buffer.from(bytes)) : null;
   }
   return nativeImage.createEmpty();
 }
@@ -248,32 +255,33 @@ class ClipImages {
     this._got(this.in.part(m)).catch((e) => console.error('[clip] picture not copied:', e.message));
   }
 
-  _read(stillCurrent) {
-    return readClipImage(this.clipboard, this.nativeImage, stillCurrent);
+  _read(stillCurrent, validateRead) {
+    return readClipImage(this.clipboard, this.nativeImage, stillCurrent, validateRead);
   }
 
   // The clipboard holds no text: its picture, if there is one and it's new, goes over. Returns
   // what happened: '' (nothing to do), 'sent', or why not (for the tab's note).
-  async offerClipboard(concealed, png, { ownsSocket, sameItem } = {}) {
+  async offerClipboard(concealed, png, { ownsSocket, sameItem, changeCount, validateRead, validateSend } = {}) {
     const stillCurrent = () => (!sameItem || sameItem()) && (!ownsSocket || ownsSocket());
     if (!this.canSend || !stillCurrent()) return '';
-    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read(stillCurrent);
+    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read(stillCurrent, validateRead);
     if (!stillCurrent() || !img || img.isEmpty()) return '';
     const sig = sigOf(img);
     if (sig === this.sig.sent || sig === this.sig.received ||
-        (sig === this.reservation?.sig && this.reservation.stillCurrent())) return '';
+        (sig === this.reservation?.sig && changeCount === this.reservation.changeCount &&
+          this.reservation.stillCurrent())) return '';
     if (concealed || (!ownsSocket && !sameItem)) {
       this.sig.sent = sig;
       return concealed ? 'skipped a picture marked private' : this._send(img, stillCurrent);
     }
 
-    const reservation = { sig, stillCurrent };
+    const reservation = { sig, changeCount, stillCurrent };
     this.reservation = reservation;
     const markSent = () => {
       if (this.reservation === reservation) this.sig.sent = sig;
     };
     try {
-      const result = await this._send(img, stillCurrent, markSent);
+      const result = await this._send(img, stillCurrent, markSent, validateSend);
       if (result && result !== 'sent') markSent(); // keep deduplicating size skips
       return result;
     } finally {
@@ -281,10 +289,10 @@ class ClipImages {
     }
   }
 
-  async _send(img, stillCurrent, onSent) {
+  async _send(img, stillCurrent, onSent, validateSend) {
     const p = pngOf(img);
     if (!p) return 'skipped a picture over ' + Math.round(MAX / 1048576) + ' MB';
-    const ok = await this.out.send(p.png, { w: p.w, h: p.h, stillCurrent, onSent });
+    const ok = await this.out.send(p.png, { w: p.w, h: p.h, stillCurrent, validateSend, onSent });
     if (!ok) return '';
     this.o.remember('out', this._item(p, img, false));
     this.o.onChange();
@@ -375,9 +383,10 @@ class MeshClipImages extends ClipImages {
     return (this.peers.get(id) || {}).images ? 'takes pictures' : 'Pictures is off there (or an older TwinDesk)';
   }
   // No device takes it: the picture stays here, and the log says why (once per picture).
-  async offerClipboard(concealed, png, { sameItem } = {}) {
-    if (this.canSend) return super.offerClipboard(concealed, png, { sameItem });
-    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read(sameItem);
+  async offerClipboard(concealed, png, guards = {}) {
+    const { sameItem, validateRead } = guards;
+    if (this.canSend) return super.offerClipboard(concealed, png, guards);
+    const img = png ? this.nativeImage.createFromBuffer(png) : await this._read(sameItem, validateRead);
     if ((sameItem && !sameItem()) || !img || img.isEmpty()) return '';
     const sig = sigOf(img);
     if (sig === this.kept || sig === this.sig.sent || sig === this.sig.received) return '';
@@ -435,13 +444,13 @@ class MeshClipImages extends ClipImages {
     if (had && !pic && !p.in.cur) this.log(`[clip] a picture from ${this._name(from)} was dropped at piece ${had.got + 1} of ${had.parts} (out of order, too slow or a wrong size)`);
     this._gotFrom(pic, from).catch((e) => console.error('[clip] picture not copied:', e.message));
   }
-  async _send(img, stillCurrent, onSent) {
+  async _send(img, stillCurrent, onSent, validateSend) {
     const p = pngOf(img);
     if (!p) return 'skipped a picture over ' + Math.round(MAX / 1048576) + ' MB';
     const ids = this.targets;
     const others = this.o.ids().filter((id) => !ids.includes(id));
     const stamp = this.o.copied ? this.o.copied() : undefined;
-    const went = await Promise.all(ids.map((id) => this._peer(id).out.send(p.png, { w: p.w, h: p.h, stamp, stillCurrent, onSent })));
+    const went = await Promise.all(ids.map((id) => this._peer(id).out.send(p.png, { w: p.w, h: p.h, stamp, stillCurrent, validateSend, onSent })));
     const ok = went.some(Boolean);
     this.log(`[clip] picture ${p.w}x${p.h}, ${Math.round(p.png.length / 1024)} KB: ` +
       ids.map((id, i) => `${this._name(id)} ${went[i] ? 'sent' : 'not sent (a newer copy, or it left)'}`).join(', ') +

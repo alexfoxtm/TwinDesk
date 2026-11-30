@@ -9,6 +9,7 @@ const P = require('../protocol.js');
 const { Mesh } = require('../mesh.js');
 
 const pngPicture = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+const localInfo = { changeCount: 1, remote: false, concealed: false };
 
 function picture() {
   const bitmap = Buffer.alloc(16 * 16 * 4, 8);
@@ -58,7 +59,7 @@ function setup() {
   const helper = Object.assign(new EventEmitter(), {
     running: true,
     send() {},
-    request: async () => ({ concealed: false }),
+    request: async () => localInfo,
   });
   const settings = { clipboard: { enabled: true, send: true, receive: true, mode: 'instant', skipConcealed: true, maxKB: 256, historySize: 20 } };
   const clip = new Clip({ bus, mesh, getSettings: () => settings, clipboard, helper, session: (id) => id === 'peer' ? session : null });
@@ -115,17 +116,21 @@ test('stale read awaiting helper after incoming text', async () => {
   let release;
   let entered;
   const atHelper = new Promise((resolve) => { entered = resolve; });
-  helper.request = () => new Promise((resolve) => { release = resolve; entered(); });
+  let first = true;
+  helper.request = () => {
+    if (first) { first = false; return Promise.resolve(localInfo); }
+    return new Promise(resolve => { release = resolve; entered(); });
+  };
   const pending = clip.sendIfChanged('request');
   await atHelper;
   await clip._onClip({ t: P.T.CLIP, text: 'B' }, 'peer');
-  release({ concealed: false });
+  release(localInfo);
   await pending;
   assert.deepEqual(texts(), [], 'a read that already passed the sent check does not publish after B arrives');
   assert.equal(clipboard.text, 'B');
   assert.equal(clip.lastSync.sent, null);
   clipboard.text = 'A';
-  helper.request = async () => ({ concealed: false });
+  helper.request = async () => localInfo;
   await clip.sendIfChanged('request');
   assert.deepEqual(texts(), ['A'], 'the next copy of A still sends');
 });
@@ -138,6 +143,7 @@ test('a device coming back during a local read can take the copy, but its old so
   const pending = clip.sendIfChanged('instant');
   bus.peer('closed', 'peer');
   bus.peer('welcome', 'peer');
+  await tick();
   reads[0]('A');
   await pending;
   assert.deepEqual(texts(), ['A'], 'the copy read while the device reconnected is sent');
@@ -240,13 +246,15 @@ test('one watcher event during picture readback still sends the local copy', asy
 test('an older outgoing helper read cannot overwrite a newer local copy', async () => {
   const { clip, clipboard, helper, texts } = setup();
   let release;
+  const request = helper.request;
   helper.request = () => new Promise(resolve => { release = resolve; });
   clipboard.text = 'old';
   const pending = clip.sendIfChanged('request');
   await tick();
   clipboard.text = 'new';
+  helper.request = request;
   await clip.sendIfChanged('instant');
-  release({ concealed: false });
+  release(localInfo);
   await pending;
   assert.deepEqual(texts(), ['new']);
 });
@@ -276,6 +284,7 @@ test('a request just before or during a receive does not lose a copy being read'
     await Promise.all([pending, early]);
     failing.reject(new Error('read failed')); // the receive ends with nothing written
     await assert.rejects(incoming, /read failed/);
+    await tick();
     assert.equal(reads.length, 1, 'the held-back call runs again');
     reads[0].resolve('important');
     await tick();
@@ -295,7 +304,7 @@ test('a queued paste fences an older outgoing read', async () => {
   await tick();
 
   await clip.away.receive({ items: [{ text: 'queued', at: 42 }] }, 'peer');
-  finish({ concealed: false });
+  finish(localInfo);
   await outgoing;
   assert.equal(clipboard.text, 'queued');
   assert.equal(clip.lastSync.received, 'queued');
@@ -351,12 +360,16 @@ test('a phone echo does not overwrite a local copy waiting on the helper', async
   clipboard.text = 'A';
   await clip.sendIfChanged('request');
   let release;
-  helper.request = () => new Promise(resolve => { release = resolve; });
+  let first = true;
+  helper.request = () => {
+    if (first) { first = false; return Promise.resolve(localInfo); }
+    return new Promise(resolve => { release = resolve; });
+  };
   clipboard.text = 'B';
   const outgoing = clip.sendIfChanged('request');
   await tick();
   await clip._onClip({ text: 'A' }, 'peer');
-  release({ concealed: false });
+  release(localInfo);
   await outgoing;
   assert.deepEqual(texts(), ['A', 'B']);
   assert.equal(clipboard.text, 'B');
@@ -441,7 +454,7 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   const asked = [];
   helper.request = async (cmd) => {
     asked.push(cmd);
-    return cmd === 'clipboardText' ? { changeCount: 1, text: 'from the iPhone' } : { changeCount: 1, concealed: false };
+    return cmd === 'clipboardText' ? { changeCount: 1, text: 'from the iPhone' } : { changeCount: 1, remote: true, concealed: false };
   };
   clip.onLocalCopy({ remote: true, initial: true });
   helper.running = false;
@@ -458,7 +471,7 @@ test('Universal Clipboard text and pictures go through the helper within the rea
   clip.images.policy({ images: true }, 'peer');
   clipboard.readImage = async () => assert.fail('read a Universal Clipboard picture in the main process');
   helper.request = async (cmd, args) => {
-    if (cmd === 'clipboardInfo') return { changeCount: 2, concealed: false };
+    if (cmd === 'clipboardInfo') return { changeCount: 2, remote: true, concealed: false };
     assert.equal(cmd, 'clipboardText');
     assert.equal(args.picture, true);
     assert(BigInt(args.deadlineNs) > process.hrtime.bigint());
@@ -491,6 +504,7 @@ test('a watcher replacement stops a Mesh local read before fetching a picture', 
   const sent = [];
   bus.send = (_id, msg) => sent.push(msg);
   const outgoing = clip.sendIfChanged('switch');
+  await tick();
   helper.emit('event', 'clipboard', { remote: true, changeCount: 2 });
   helper.running = false;
   finish('');
@@ -532,6 +546,33 @@ test('the Mesh away queue samples only a stable local item through helper downti
   assert.deepEqual(sent.map(item => item.text), [text]);
 });
 
+test('a metadata-only Handoff baseline allows the first new local copy into Mesh Recent', async () => {
+  const { clip, clipboard, bus, helper } = setup();
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let info = { ...localInfo, changeCount: 10, remote: true };
+  let remoteReads = 0;
+  helper.request = async () => info;
+  clipboard.readText = () => { ++remoteReads; return 'synthetic remote text'; };
+  await clip.away._look();
+  assert.equal(clip.away.size, 0);
+  helper.running = false;
+  await clip.away._look();
+  helper.running = true;
+  info = { ...localInfo, changeCount: 10 };
+  await clip.away._look();
+  assert.equal(remoteReads, 0, 'the same Handoff generation is never read as local');
+  info = { ...localInfo, changeCount: 11 };
+  clipboard.readText = () => 'local copy after Handoff';
+  await clip.away._look();
+  bus.setIds(['peer']);
+  const sent = [];
+  bus.send = (_id, msg) => sent.push(...msg.items);
+  clip.away.policy('peer', { queue: true, accept: true });
+  assert.deepEqual(sent.map(item => item.text), ['local copy after Handoff']);
+});
+
 test('compact mesh snapshots respect the configured cap and never publish a skipped item', async () => {
   const { clip, helper, clipboard, texts, settings } = setup();
   Object.assign(settings.clipboard, { maxKB: 64, images: true });
@@ -544,7 +585,7 @@ test('compact mesh snapshots respect the configured cap and never publish a skip
     [{ pictureTooLarge: true }, false, /over 10 MB/],
   ]) {
     helper.request = async (cmd, args) => {
-      if (cmd === 'clipboardInfo') return { changeCount: 1, concealed };
+      if (cmd === 'clipboardInfo') return { changeCount: 1, remote: true, concealed };
       assert.equal(cmd, 'clipboardText');
       assert.equal(args.maxTextBytes, 64 * 1024);
       return { changeCount: 1, ...fields };

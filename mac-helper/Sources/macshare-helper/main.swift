@@ -329,7 +329,15 @@ func handle(_ line: String) {
   case "fileSource":
     // Copy shortcut: who is in front, and the files on the clipboard (if any).
     let pb = NSPasteboard.general
+    let count = msg["changeCount"] as? Int
+    if let count {
+      // Automatic clipboard sharing sampled a local item before asking for its files.
+      let info = PasteboardWatch.info()
+      guard info["changeCount"] as? Int == count, info["remote"] as? Bool == false,
+            pb.changeCount == count else { return reply(id, ["changed": true]) }
+    }
     let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    if let count, pb.changeCount != count { return reply(id, ["changed": true]) }
     reply(id, ["front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "",
                "files": urls.map { $0.path }])
   case "requestAccess":

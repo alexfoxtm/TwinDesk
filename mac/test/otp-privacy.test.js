@@ -75,7 +75,7 @@ test('main path: cross-source OTP detection, dedupe, verified Use code fill, and
       helperCalls.push({ cmd, args });
       if (cmd === 'otpTarget') return { valid: true, token: 'tok-1' };
       if (cmd === 'otpFill') return { filled: args.token === 'tok-1' && args.code === '482913', method: 'ax' };
-      if (cmd === 'clipboardInfo') return { changeCount: 7, concealed: false };
+      if (cmd === 'clipboardInfo') return { changeCount: 7, remote: false, concealed: false };
       return {};
     },
   });
