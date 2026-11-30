@@ -1398,3 +1398,35 @@ test('manual and automatic refresh keep the command, status, and redacted reason
   assert.equal(renewLog.includes('SYNTHETIC_JSON_VALUE'), false);
   assert.equal(renewLog.includes('SYNTHETIC_HEADER_VALUE'), false);
 });
+
+test('a standalone serialized diagnostic is masked, and a harmless one is copied unchanged', async (t) => {
+  const marker = 'STANDALONE_SECRET_MARKER';
+  const record = JSON.stringify(JSON.stringify({ password: marker, reason: 'profiles missing' }));
+  const seen = [];
+  for (const automatic of [false, true]) {
+    const page = refreshPage(t, {
+      bundled: () => true,
+      install: async () => { throw Object.assign(new Error('synthetic standalone failure'), { code: 1, cmd: '/usr/bin/ditto archive out', stderr: record }); },
+    }, { automatic });
+    await page.run();
+    const ui = page.sign.view.last?.error?.message || '';
+    const logs = page.lines.join('\n');
+    seen.push({ automatic, ui: ui.includes(marker), log: logs.includes(marker), reason: ui.includes('profiles missing') || logs.includes('profiles missing') });
+  }
+  const harmless = '{\n  "id": 9007199254740993,\n  "note": "ready"\n}';
+  const renewal = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture spawn failed'), { code: 65, stderr: harmless });
+  });
+  await renewal.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const renewLog = renewal.logs.join('\n');
+  const standalone = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture spawn failed'), { code: 65, stderr: record });
+  });
+  await standalone.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const provision = standalone.logs.join('\n');
+  assert.deepEqual(seen, [false, true].map((automatic) => ({ automatic, ui: false, log: false, reason: true })));
+  assert.equal(renewLog.includes(harmless), true);
+  assert.equal(renewLog.includes('9007199254740992'), false);
+  assert.equal(provision.includes(marker), false);
+  assert.equal(provision.includes('profiles missing'), true);
+});
