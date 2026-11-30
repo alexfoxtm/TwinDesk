@@ -83,7 +83,7 @@ private func readSpacesLook(_ id: Any?) {
   }
 }
 
-let virtualDisplay = VirtualDisplay()
+let virtualDisplays = VirtualDisplays()
 let injector = Injector()
 let pasteboardWatch = PasteboardWatch()
 
@@ -350,7 +350,8 @@ func handle(_ line: String) {
     let hiDPI = (msg["hiDPI"] as? Bool) ?? false
     let hz = (msg["hz"] as? NSNumber)?.doubleValue ?? 60
     let name = (msg["name"] as? String) ?? "TwinDesk"
-    virtualDisplay.create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name) { result in
+    let slot = min(max((msg["slot"] as? NSNumber)?.intValue ?? 0, 0), VirtualDisplays.maxSlot)
+    virtualDisplays.at(slot).create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name) { result in
       switch result {
       case .success(let info): reply(id, info)
       case .failure(let err): replyError(id, err.message)
@@ -512,7 +513,7 @@ func handle(_ line: String) {
     DragIn.shared.written(drag: (msg["drag"] as? String) ?? "", index: (msg["index"] as? NSNumber)?.intValue ?? -1,
                           error: msg["error"] as? String)
   case "destroyDisplay":
-    virtualDisplay.destroy()
+    virtualDisplays.destroy(min(max((msg["slot"] as? NSNumber)?.intValue ?? 0, 0), VirtualDisplays.maxSlot))
     reply(id)
   case "bleStart":
     BlePeripheral.shared.start(info: Data(((msg["info"] as? String) ?? "{}").utf8))
@@ -565,7 +566,7 @@ DispatchQueue.global().async {
     SpaceOverview.shared.shutdown()
     Capture.shared.stopCapture(side: nil, offset: nil) // also shows the pointer again
     injector.releaseAll()
-    virtualDisplay.destroy()
+    virtualDisplays.destroyAll()
     exit(0)
   }
 }
