@@ -50,29 +50,47 @@ const LOG_TAIL = 1500;
 const WAIT_MS = 300000; // another TwinDesk renewal or xcodebuild; then the cached profiles are used
 const POLL_MS = 2000;
 const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulator download error
+const INCOMPLETE_MS = 2000; // a lock directory with no pid yet: the owner is still publishing it
 
 function redact(text) {
+  const assignment = /((?:["']?)[A-Za-z0-9_.-]*(?:password|passwd|token|secret|authorization|credential)[A-Za-z0-9_.-]*(?:["']?))(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
   return String(text ?? '')
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[private key]')
-    .replace(/\b(password|passwd|token|secret|authorization|credential)\b(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
+    .replace(/\b(authorization)\b(\s*[:=]\s*)(?:(?:bearer|basic|negotiate|ntlm|digest)\s+)?\S+/gi, '$1$2[redacted]')
+    .replace(assignment, '$1$2[redacted]');
 }
 
 function clip(text) {
   const s = redact(text).replace(/\s+$/g, '');
-  return s.length <= LOG_TAIL ? s : s.slice(-LOG_TAIL);
+  if (s.length <= LOG_TAIL) return s;
+  const tail = 400;
+  const gap = '\n…\n';
+  const head = LOG_TAIL - tail - gap.length;
+  return `${s.slice(0, head)}${gap}${s.slice(-tail)}`;
 }
 
-// xcodebuild's Metal toolchain search-path failure and IDESimulatorFoundation DownloadsError Code=2
-// show up while another build is downloading the toolchain. One later try is enough.
+// One later try: the Metal toolchain search-path failure (with or without a numeric code), or
+// IDESimulatorFoundation DownloadsError Code=2 while another build is downloading the toolchain.
+// An ordinary provisioning failure is not retried.
 function transientToolchain(output) {
   const text = String(output || '');
-  if (!/(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text)) return false;
-  if (/IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text)) return true;
-  return /Metal toolchain/i.test(text) && /search[- ]?path/i.test(text);
+  if (/Metal toolchain/i.test(text) && /search[- ]?path/i.test(text)) return true;
+  return /(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text) && /IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text);
+}
+
+// The executable, not a later argument whose path happens to end in xcodebuild.
+function commandToken(line) {
+  const text = String(line || '').trim();
+  if (!text) return '';
+  if (text[0] === '"' || text[0] === "'") {
+    const end = text.indexOf(text[0], 1);
+    return (end > 1 ? text.slice(1, end) : text.slice(1)).trim();
+  }
+  return text.split(/\s+/)[0];
 }
 
 function isXcodebuild(line) {
-  return /(?:^|\/)xcodebuild(?:\s|$)/.test(String(line || '').trim());
+  return path.basename(commandToken(line)).replace(/\.exe$/i, '') === 'xcodebuild';
 }
 
 function delay(ms, signal) {
@@ -144,9 +162,23 @@ function create({
       if (!id || ent['com.apple.developer.team-identifier'] !== TEAM || !Array.isArray(team) || !team.includes(TEAM)) return null;
       let devices = [];
       try { devices = JSON.parse(await get('ProvisionedDevices', 'json')); } catch { signal.throwIfAborted(); }
-      const certs = [...(await get('DeveloperCertificates', 'xml1')).matchAll(/<data>([^<]+)<\/data>/g)]
-        .map((m) => crypto.createHash('sha1').update(Buffer.from(m[1].replace(/\s+/g, ''), 'base64')).digest('hex').toUpperCase());
+      let platform = [];
+      try { platform = JSON.parse(await get('Platform', 'json')); } catch { signal.throwIfAborted(); }
+      const ders = [...(await get('DeveloperCertificates', 'xml1')).matchAll(/<data>([^<]+)<\/data>/g)]
+        .map((m) => Buffer.from(m[1].replace(/\s+/g, ''), 'base64'));
+      const certs = ders.map((der) => crypto.createHash('sha1').update(der).digest('hex').toUpperCase());
+      const leaf = ders.find((der, index) => certs[index] === IDENTITY);
+      let certOk = false;
+      if (leaf) {
+        try {
+          const cert = new crypto.X509Certificate(leaf);
+          const at = now();
+          certOk = cert.subject.split('\n').includes(`OU=${TEAM}`) && Date.parse(cert.validFrom) <= at && at < Date.parse(cert.validTo);
+        } catch { signal.throwIfAborted(); }
+      }
       return { id, devices: Array.isArray(devices) ? devices.map((d) => String(d).toUpperCase()) : [], certs,
+        platform: Array.isArray(platform) ? platform : [], getTaskAllow: ent['get-task-allow'] === true,
+        keychain: Array.isArray(ent['keychain-access-groups']) ? ent['keychain-access-groups'].map(String) : [], certOk,
         expires: Math.floor(Date.parse(await get('ExpirationDate')) / 1000) || 0 };
     } catch {
       signal.throwIfAborted();
@@ -183,9 +215,23 @@ function create({
         await fs.link(path.join(backup, name), target); // never replaces an existing file
         await fs.rm(path.join(backup, name));
       } catch (error) {
-        if (error.code === 'EEXIST') { await fs.rm(path.join(backup, name)).catch(() => { ok = false; }); continue; }
+        if (error.code === 'EEXIST') {
+          // A same-name file is not a complete replacement. Put the validated backup back and keep
+          // the occupant, instead of deleting the only good copy.
+          const parked = path.join(backup, `${name}.conflict`);
+          try {
+            await fs.rename(target, parked);
+            await fs.link(path.join(backup, name), target);
+            ok = false;
+            continue;
+          } catch (swapError) {
+            ok = false;
+            log(`could not restore ${name} over the existing file: ${redact(swapError.code || swapError.message)}; kept in ${backup}`);
+            continue;
+          }
+        }
         ok = false;
-        log(`could not restore ${name}: ${error.code || error.message}; kept in ${backup}`);
+        log(`could not restore ${name}: ${redact(error.code || error.message)}; kept in ${backup}`);
       }
     }
     if (ok) await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
@@ -201,19 +247,153 @@ function create({
     return ok;
   }
 
-  async function competing(signal) {
-    let lines = [];
-    try {
-      if (processes) lines = await processes(signal);
-      else lines = String(await run(signal, '/bin/ps', ['-ax', '-o', 'command=']) || '').split('\n');
-    } catch (error) {
-      signal?.throwIfAborted();
-      return [];
-    }
-    return (Array.isArray(lines) ? lines : []).map((line) => String(line).trim()).filter(isXcodebuild);
+  function usable(profile, udid, at) {
+    if (!profile?.certOk || !profile.devices.includes(udid) || !profile.certs.includes(IDENTITY)) return false;
+    if (!(profile.expires * 1000 > at) || profile.getTaskAllow !== true || !profile.platform.includes('iOS')) return false;
+    const appId = `${TEAM}.${profile.id}`;
+    return profile.keychain.some((group) => group === appId || group === `${TEAM}.*`);
   }
 
-  async function renew(signal = new AbortController().signal, { udid } = {}) {
+  // Earliest expiry of a complete, installer-acceptable set; 0 when any target is missing or unfit.
+  function earliestUsable(found, udid, at) {
+    let earliest = Infinity;
+    for (const id of IDS) {
+      const best = found.filter((profile) => profile.id === id && usable(profile, udid, at))
+        .reduce((max, profile) => Math.max(max, profile.expires), 0);
+      if (!best) return 0;
+      earliest = Math.min(earliest, best);
+    }
+    return Number.isFinite(earliest) ? earliest : 0;
+  }
+
+  async function processList(signal) {
+    const listed = processes
+      ? await processes(signal)
+      : String(await run(signal, '/bin/ps', ['-ax', '-o', 'command=']) || '').split('\n');
+    return (Array.isArray(listed) ? listed : String(listed || '').split('\n')).map((line) => String(line).trim()).filter(Boolean);
+  }
+
+  // True when no xcodebuild is running. An inventory failure is not "idle": wait out the budget,
+  // then refuse to launch. The executable is matched, so a tool whose argument ends in xcodebuild
+  // does not count.
+  async function clearToBuild(signal, budgetStart) {
+    let told = false;
+    for (;;) {
+      signal.throwIfAborted();
+      let commands;
+      try {
+        commands = await processList(signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (now() - budgetStart >= waitMs) {
+          log(`could not list processes before xcodebuild: ${redact(error.code || error.message)}`);
+          return false;
+        }
+        await sleep(pollMs, signal);
+        continue;
+      }
+      if (!commands.some(isXcodebuild)) return true;
+      if (now() - budgetStart >= waitMs) {
+        log('another xcodebuild is still running');
+        return false;
+      }
+      if (!told) { log('waiting for another xcodebuild'); told = true; }
+      await sleep(pollMs, signal);
+    }
+  }
+
+  async function readLock(lock) {
+    let dirStat;
+    try { dirStat = await fs.stat(lock); } catch (error) {
+      if (error.code === 'ENOENT') return { kind: 'absent' };
+      return { kind: 'error', error };
+    }
+    if (!dirStat.isDirectory()) return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
+    let pidRaw;
+    try { pidRaw = await fs.readFile(path.join(lock, 'pid'), 'utf8'); } catch (error) {
+      if (error.code === 'ENOENT') return { kind: 'incomplete', mtimeMs: dirStat.mtimeMs };
+      return { kind: 'error', error };
+    }
+    const pid = Number(String(pidRaw).trim());
+    if (!Number.isInteger(pid) || pid <= 0) return { kind: 'incomplete', mtimeMs: dirStat.mtimeMs };
+    try {
+      process.kill(pid, 0);
+      return { kind: 'live', pid };
+    } catch (error) {
+      if (error.code === 'EPERM') return { kind: 'live', pid };
+      if (error.code === 'ESRCH') return { kind: 'stale', pid };
+      return { kind: 'error', error };
+    }
+  }
+
+  function classifyLock(state) {
+    if (state.kind === 'incomplete' && Date.now() - state.mtimeMs >= INCOMPLETE_MS) return { kind: 'stale' };
+    return state;
+  }
+
+  // mkdir is the claim. The pid and owner are published before any other renewal can observe a
+  // complete lock. A directory we did not finish publishing is removed only when it is still ours.
+  async function claim(lock) {
+    await fs.mkdir(lock);
+    const owner = `${process.pid}:${crypto.randomBytes(16).toString('hex')}`;
+    try {
+      await fs.writeFile(path.join(lock, 'pid'), `${process.pid}\n`, { flag: 'wx' });
+      await fs.writeFile(path.join(lock, 'owner'), `${owner}\n`, { flag: 'wx' });
+      return owner;
+    } catch (error) {
+      await rollbackClaim(lock, owner);
+      throw error;
+    }
+  }
+
+  async function rollbackClaim(lock, owner) {
+    try {
+      const got = await fs.readFile(path.join(lock, 'owner'), 'utf8').catch((error) => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      });
+      if (String(got).trim() && String(got).trim() !== owner) return;
+      const pidRaw = await fs.readFile(path.join(lock, 'pid'), 'utf8').catch((error) => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      });
+      const pid = Number(String(pidRaw).trim());
+      if (pid && pid !== process.pid) return;
+      const retired = `${lock}.rollback-${owner.slice(-12)}`;
+      await fs.rename(lock, retired);
+      await fs.rm(retired, { recursive: true, force: true });
+    } catch { /* a later stale check can recover a directory we could not finish */ }
+  }
+
+  async function takeOver(lock) {
+    const state = classifyLock(await readLock(lock));
+    if (state.kind !== 'stale') return false;
+    const retired = `${lock}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    try {
+      await fs.rename(lock, retired);
+    } catch (error) {
+      if (error.code === 'ENOENT') return true;
+      return false;
+    }
+    await fs.rm(retired, { recursive: true, force: true }).catch(() => {});
+    return true;
+  }
+
+  async function release(lock, owner) {
+    if (!owner) return;
+    try {
+      const got = String(await fs.readFile(path.join(lock, 'owner'), 'utf8')).trim();
+      if (got !== owner) return;
+      const retired = `${lock}.released-${owner.slice(-12)}`;
+      await fs.rename(lock, retired);
+      await fs.rm(retired, { recursive: true, force: true });
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTEMPTY') return;
+      log(`could not release the renewal lock: ${redact(error.code || error.message)}`);
+    }
+  }
+
+  async function renew(signal = new AbortController().signal, { udid, renewWithin } = {}) {
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
     udid = udid.toUpperCase();
@@ -222,38 +402,38 @@ function create({
     try { before = await identities(signal); } catch { signal.throwIfAborted(); return { state: 'failed', message: NO_CERT }; }
     if (!pinnedIdentity(before)) return { state: 'failed', message: NO_CERT };
 
-    // One renewal at a time on this Mac (the app and the CLI). A lock held by a live process is
-    // waited out, never deleted. A lock left by a dead process is taken over. A competing
-    // xcodebuild (another app's) is waited out too; it is not killed.
+    // One renewal at a time on this Mac (the app and the CLI). mkdir publishes the claim; the pid
+    // and owner token follow in that directory. A live owner, or one still writing the pid, is
+    // waited out and never deleted. A dead pid, or metadata older than the publish window, can be
+    // taken over. Only a lock collision is contention: a missing parent or another filesystem
+    // error fails once. A competing xcodebuild is waited out too; it is not killed.
     const lock = path.join(path.dirname(profileDir), '.twindesk-profile-renew.lock');
-    const take = async () => { await fs.mkdir(lock); await fs.writeFile(path.join(lock, 'pid'), String(process.pid)); };
-    const heldByOther = async () => {
-      try {
-        const pid = Number(await fs.readFile(path.join(lock, 'pid'), 'utf8'));
-        if (!Number.isInteger(pid) || pid <= 0) return false;
-        process.kill(pid, 0); // existence only; signal 0 does not stop the other process
-        return true;
-      } catch (error) {
-        return error.code === 'EPERM';
-      }
-    };
     let work;
     let backup;
     let restoreNeeded = false;
-    let held = false;
+    let owner = '';
     try {
       const started = now();
       let announced = false;
       for (;;) {
         signal.throwIfAborted();
         try {
-          await take();
-          held = true;
+          owner = await claim(lock);
           break;
-        } catch {
-          if (!await heldByOther()) {
-            await fs.rm(lock, { recursive: true, force: true });
-            continue;
+        } catch (error) {
+          signal.throwIfAborted();
+          const collision = error.code === 'EEXIST' || error.code === 'ENOTEMPTY';
+          if (!collision) {
+            log(`could not create the renewal lock: ${redact(error.code || error.message)}`);
+            return { state: 'failed', message: FAILED };
+          }
+          const state = classifyLock(await readLock(lock));
+          if (state.kind === 'error') {
+            log(`could not read the renewal lock: ${redact(state.error.code || state.error.message)}`);
+            return { state: 'failed', message: FAILED };
+          }
+          if (state.kind === 'stale' || state.kind === 'absent') {
+            if (state.kind === 'absent' || await takeOver(lock)) continue;
           }
           if (now() - started >= waitMs) {
             log('another renewal is running');
@@ -264,22 +444,20 @@ function create({
         }
       }
       const buildStart = now();
-      let toldBuild = false;
-      for (;;) {
-        signal.throwIfAborted();
-        if (!(await competing(signal)).length) break;
-        if (now() - buildStart >= waitMs) {
-          log('another xcodebuild is still running');
-          return { state: 'failed', message: FAILED };
-        }
-        if (!toldBuild) { log('waiting for another xcodebuild'); toldBuild = true; }
-        await sleep(pollMs, signal);
-      }
+      if (!await clearToBuild(signal, buildStart)) return { state: 'failed', message: FAILED };
       if (!await recover()) return { state: 'failed', message: FAILED };
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
       const current = await scan(udid, work, signal);
+      const have = earliestUsable(current, udid, now());
+      const windowSec = Number(renewWithin);
+      // The other owner may have finished while this one waited. Do not move a set that is already
+      // valid beyond the same threshold the install used.
+      if (windowSec > 0 && have && have * 1000 - now() > windowSec * 1000) {
+        log('profiles are still valid beyond the renewal window');
+        return { state: 'current', message: '' };
+      }
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
       restoreNeeded = true;
       for (const p of current) await fs.rename(p.file, path.join(backup, p.name)); // same volume: atomic
@@ -288,6 +466,7 @@ function create({
       const argv = args(path.join(work, 'project'), udid);
       const commandLine = ['/usr/bin/xcrun', ...argv].join(' ');
       const capture = async () => {
+        if (!await clearToBuild(signal, buildStart)) return null;
         let stdout = '';
         let stderr = '';
         let message = '';
@@ -301,33 +480,55 @@ function create({
           stdout = String(error.stdout || '');
           stderr = String(error.stderr || '');
           message = String(error.message || '');
-          code = typeof error.code === 'number' ? error.code : 1;
+          if (error.code != null && error.code !== '') code = error.code;
+          else if (error.signal) code = error.signal;
+          else code = 1;
         }
         const output = `${stdout}\n${stderr}\n${message}`;
-        if (code !== 0) log(`command: ${commandLine}; status: ${code}; stderr: ${clip(stderr || message || stdout)}`);
+        if (code !== 0 && code !== '0') {
+          const wroteStderr = stderr !== '';
+          log(`command: ${redact(commandLine)}; status: ${code}; ${wroteStderr ? 'stderr' : 'message'}: ${clip(wroteStderr ? stderr : message)}`);
+        }
         return { output, code };
       };
-      let { output, code } = await capture();
-      if (code !== 0 && transientToolchain(output)) {
-        log('transient Metal toolchain or IDESimulatorFoundation download error; retrying once');
-        await sleep(retryWaitMs, signal);
-        ({ output, code } = await capture());
-      }
-      const added = developmentIdentities(await identities(signal)).filter((sha) => !developmentIdentities(before).includes(sha));
-      if (added.length) {
+      const guard = async () => {
+        let list;
+        try { list = await identities(signal); } catch (error) {
+          signal.throwIfAborted();
+          log(`could not read signing identities after renewal: ${redact(error.code || error.message)}`);
+          return { state: 'failed', message: FAILED };
+        }
+        const had = new Set(developmentIdentities(before));
+        const added = developmentIdentities(list).filter((sha) => !had.has(sha));
+        if (!added.length) return null;
         log(`new Apple Development identity after renewal: ${added.join(', ')} (not revoked)`);
         return { state: 'failed', message: NEW_CERT, identities: added };
+      };
+      let captured = await capture();
+      if (!captured) return { state: 'failed', message: FAILED };
+      let blocked = await guard();
+      const failedCode = (code) => code !== 0 && code !== '0';
+      if (!blocked && failedCode(captured.code) && transientToolchain(captured.output)) {
+        log('transient Metal toolchain or IDESimulatorFoundation download error; retrying once');
+        await sleep(retryWaitMs, signal);
+        const again = await capture();
+        if (again) {
+          captured = again;
+          blocked = await guard();
+        }
       }
+      if (blocked) return blocked;
+      const { output, code } = captured;
       const outcome = classify(output, code);
       if (outcome.state !== 'current') return outcome;
-      // The fresh profiles: each ID's newest lists the device and the pinned certificate.
+      // Keep the previous set unless the replacement is complete: device, pinned certificate,
+      // iOS, entitlements, unexpired, and not earlier than the set that was moved aside.
       const fresh = await scan(udid, work, signal);
-      const good = IDS.every((id) => {
-        const newest = fresh.filter((p) => p.id === id).sort((a, b) => b.expires - a.expires)[0];
-        return newest && newest.certs.includes(IDENTITY) && newest.expires * 1000 > Date.now();
-      });
+      const replacement = earliestUsable(fresh, udid, now());
+      const previous = earliestUsable(current, udid, now());
+      const good = replacement > 0 && (previous === 0 || replacement >= previous);
       if (!good) {
-        log('the new profiles don’t list the device and the pinned certificate');
+        log('the new profiles don’t meet the device, identity, platform, or expiry checks');
         return { state: 'failed', message: FAILED };
       }
       restoreNeeded = false;
@@ -336,12 +537,12 @@ function create({
       return { state: 'current', message: '' };
     } catch (error) {
       signal.throwIfAborted();
-      log(`renewal stopped: ${error.code || error.message}`);
+      log(`renewal stopped: ${redact(error.code || error.message)}`);
       return { state: 'failed', message: FAILED };
     } finally {
       if (restoreNeeded && backup && !await restore(backup).catch(() => false)) log(`profiles kept in ${backup}`);
       if (work) await fs.rm(work, { recursive: true, force: true }).catch(() => {});
-      if (held) await fs.rm(lock, { recursive: true, force: true }).catch(() => {});
+      await release(lock, owner);
     }
   }
 

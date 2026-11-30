@@ -356,7 +356,7 @@ test('profile-only renewal runs inside cfg.days and never blocks valid cached pr
   let { renewer, developer } = make({ state: 'managed', message: 'renew in Xcode' });
   const heard = [];
   let receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, onRenewal: (r) => heard.push(r) });
-  assert.deepEqual(renewer.calls, [{ udid: IPAD }], 'exactly the selected paired device');
+  assert.deepEqual(renewer.calls, [{ udid: IPAD, renewWithin: 3 * 86400 }], 'exactly the selected paired device');
   assert.equal(receipt.expires, f.ends, 'blocked renewal keeps the valid cached profiles');
   assert.deepEqual(receipt.renewal, { state: 'managed', before: f.ends, after: f.ends });
   assert.equal(heard[0].message, 'renew in Xcode');
@@ -701,7 +701,7 @@ test('Refresh now re-signs a cache valid beyond cfg.days and renews only a short
   const soon = Math.floor(clock / 1000) + 2 * 86400;
   await write(soon);
   receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, force: true });
-  assert.deepEqual(calls, [{ udid: IPAD }], 'two days is inside the default three');
+  assert.deepEqual(calls, [{ udid: IPAD, renewWithin: 3 * 86400 }], 'two days is inside the default three');
   assert.equal(receipt.expires, soon, 'the blocked renewal still installs the valid cache');
   assert.equal(receipt.renewal.state, 'managed');
 
@@ -1136,4 +1136,265 @@ test('no receipt: profiles renewed by a refresh that then failed to install keep
   installed = { bundleIdentifier: APP, version: '3.2.1' };
   await sign._look();
   assert.equal(sign._armed(IPAD).since, renewed);
+});
+
+// The page and TwinDesk.log for one Refresh now, with a stand-in installer. No device and no Xcode.
+function refreshPage(t, developer, { automatic = false, days = 3 } = {}) {
+  let cfg = { on: false, mode: 'developer', localDevice: IPAD, auto: true, days, localInstalls: { [IPAD]: { expires: 1 } } };
+  const lines = [];
+  const link = Object.assign(new EventEmitter(), { send() {} });
+  const sign = new IosSign({ link, developer, cfg: () => cfg, setCfg: (patch) => { cfg = { ...cfg, ...patch }; }, log: (line) => lines.push(line) });
+  t.after(() => sign.close());
+  sign._look = () => {};
+  sign._release = () => {};
+  sign.devices = [{ ...target }];
+  cfg = { ...cfg, on: true };
+  return { sign, lines, get cfg() { return cfg; }, run: () => sign.installDeveloper(IPAD, automatic) };
+}
+
+test('skip-renew and failed-renew installs record the localInstalls receipt on the success path', async (t) => {
+  const f = await fixture(t);
+  const clock = Date.parse('2026-11-30T18:00:00Z');
+  t.mock.method(Date, 'now', () => clock);
+  const write = (seconds) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `${i}.mobileprovision`),
+    JSON.stringify({ ...p, ExpirationDate: new Date(seconds * 1000).toISOString() }))));
+  const far = Math.floor(clock / 1000) + 10 * 86400;
+  await write(far);
+  let renews = 0;
+  const skipping = create({
+    exec: f.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
+    renewer: { async renew() { renews += 1; throw new Error('xcodebuild must not run'); } },
+  });
+  const skip = refreshPage(t, skipping, { days: 3 });
+  const skipped = await skip.run();
+  assert.equal(renews, 0, 'a cache beyond cfg.days does not ask Xcode');
+  assert.equal(skipped.expires, far);
+  assert.equal(skipped.renewal, undefined);
+  assert.equal(skip.cfg.localInstalls[IPAD], skipped, 'Refresh now stores the receipt setCfg already writes');
+
+  const soon = Math.floor(clock / 1000) + 86400;
+  await write(soon);
+  let seenWithin;
+  const failing = create({
+    exec: f.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
+    renewer: { async renew(_signal, opts) { renews += 1; seenWithin = opts.renewWithin; return { state: 'failed', message: 'Xcode could not renew TwinDesk’s profiles' }; } },
+  });
+  const failed = refreshPage(t, failing, { days: 3 });
+  const installed = await failed.run();
+  assert.equal(renews, 1);
+  assert.equal(seenWithin, 3 * 86400, 'cfg.days is still the renewal threshold');
+  assert.equal(installed.expires, soon);
+  assert.equal(installed.renewal.state, 'failed');
+  assert.equal(failed.cfg.localInstalls[IPAD], installed, 'a failed renewal still records the valid cache');
+});
+
+test('an initializing lock is never taken, and a missing parent fails once', async (t) => {
+  const r = await renewRig(t, async () => ({ stdout: 'ok' }), { waitMs: 0 });
+  const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(r.xcode.length, 0);
+  assert.equal(await fs.stat(lock).then(() => true, () => false), true);
+
+  const missing = path.join(r.f.temp, 'absent', 'UserData', 'profiles');
+  const controller = new AbortController();
+  let tries = 0;
+  const real = fs.mkdir;
+  t.mock.method(fs, 'mkdir', async (targetPath, ...args) => {
+    if (targetPath === path.join(path.dirname(missing), '.twindesk-profile-renew.lock')) tries += 1;
+    return real(targetPath, ...args);
+  });
+  const renew = r.renew.create({
+    exec: r.exec, tmp: r.tmp, prefs: r.prefs, profileDir: missing, log: () => {}, processes: async () => [], waitMs: 0,
+  });
+  const outcome = await renew.renew(controller.signal, { udid: IPAD });
+  assert.deepEqual({ attempts: tries, state: outcome.state }, { attempts: 1, state: 'failed' });
+});
+
+test('a competing build, a bad process list, and a fresh cache after the wait do not start another renewal', async (t) => {
+  let busy = false;
+  let overlapping = 0;
+  const metal = Object.assign(new Error('synthetic toolchain failure'), { code: 70, stderr: 'Metal toolchain search-path error Code=2' });
+  const raced = await renewRig(t, async (rig) => {
+    if (rig.xcode.length === 1) throw metal;
+    if (busy) overlapping += 1;
+    throw metal;
+  }, { waitMs: 0, retryWaitMs: 19, processes: async () => (busy ? ['/usr/bin/xcodebuild -project fixture'] : []), sleep: async () => { busy = true; } });
+  await raced.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(overlapping, 0);
+
+  const blind = await renewRig(t, async () => ({ stdout: 'ok' }), {
+    waitMs: 0, processes: async () => { throw Object.assign(new Error('fixture ps failure'), { code: 'ETIMEDOUT' }); },
+  });
+  await blind.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(blind.xcode.length, 0);
+
+  const named = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: 'ok' }; }, {
+    waitMs: 0, processes: async () => ['/usr/bin/tail -f /tmp/build-logs/xcodebuild'],
+  });
+  await named.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(named.xcode.length, 1);
+
+  let lock;
+  const supplied = await renewRig(t, async () => ({ stdout: 'ok' }), {
+    waitMs: 1000, sleep: async () => { await supplied.fresh(); await fs.rm(lock, { recursive: true, force: true }); },
+  });
+  lock = path.join(supplied.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
+  const result = await create({ exec: supplied.f.exec, ipa: supplied.f.ipa, tmp: supplied.f.temp, profileDirs: [supplied.f.profileDir], renewer: supplied.renewer })
+    .install(target, new AbortController().signal, { force: true });
+  assert.equal(result.expires, supplied.f.ends + 6 * 86400);
+  assert.equal(supplied.xcode.length, 0);
+});
+
+test('identity is checked after each attempt, and a Metal search-path failure without Code=2 is retried once', async (t) => {
+  const metal = Object.assign(new Error('synthetic toolchain failure'), { code: 70, stderr: 'Metal toolchain search-path error Code=2' });
+  const guarded = await renewRig(t, async (rig) => {
+    if (rig.xcode.length === 1) rig.f.valid += `\n  2) ${'A'.repeat(40)} "Apple Development: Test fixture (NEWCERT123)"`;
+    throw metal;
+  });
+  const stopped = await guarded.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.match(stopped.message, /new certificate/);
+  assert.equal(guarded.xcode.length, 1);
+
+  const retried = await renewRig(t, async (rig) => {
+    if (rig.xcode.length === 1) {
+      throw Object.assign(new Error('fixture transient toolchain failure'), {
+        code: 70, stderr: 'Failed to obtain search paths for the Metal toolchain: Resource temporarily unavailable',
+      });
+    }
+    await rig.fresh();
+    return { stdout: 'ok' };
+  });
+  const again = await retried.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.deepEqual({ tries: retried.xcode.length, state: again.state }, { tries: 2, state: 'current' });
+
+  const blocked = await renewRig(t, async (rig) => {
+    rig.f.valid += `\n  2) ${'A'.repeat(40)} "Apple Development: Test fixture (NEWCERT123)"`;
+    await rig.fresh();
+    return { stdout: 'ok' };
+  });
+  const receipt = await create({ exec: blocked.f.exec, ipa: blocked.f.ipa, tmp: blocked.f.temp, profileDirs: [blocked.f.profileDir], renewer: blocked.renewer })
+    .install(target, new AbortController().signal, { force: true });
+  assert.equal(receipt.renewal.state, 'failed');
+});
+
+test('a failed or unsuitable renewal keeps the validated profile set', async (t) => {
+  const broken = await renewRig(t, async (rig) => {
+    await fs.writeFile(path.join(rig.f.profileDir, '0.mobileprovision'), 'incomplete fixture profile');
+    throw Object.assign(new Error('fixture renewal failure'), { code: 65 });
+  });
+  await broken.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const original = await fs.readFile(path.join(broken.f.profileDir, '0.mobileprovision'), 'utf8').catch(() => '');
+  const backups = (await broken.leftovers()).filter((name) => name.includes('backup'));
+  const retained = await Promise.all(backups.map((name) => fs.readFile(path.join(broken.f.temp, name, '0.mobileprovision'), 'utf8').catch(() => '')));
+  assert.ok([original, ...retained].includes(JSON.stringify(broken.f.profiles[0])), 'original validated profile is still available');
+
+  const busy = await renewRig(t, async () => { throw Object.assign(new Error('fixture renewal failure'), { code: 65 }); });
+  t.mock.method(fs, 'link', async () => { throw Object.assign(new Error('fixture busy'), { code: 'EBUSY' }); });
+  const restored = await create({ exec: busy.f.exec, ipa: busy.f.ipa, tmp: busy.f.temp, profileDirs: [busy.f.profileDir], renewer: busy.renewer })
+    .install(target, new AbortController().signal, { force: true });
+  assert.equal(restored.expires, busy.f.ends);
+  assert.equal(restored.renewal.state, 'failed');
+
+  const television = await renewRig(t, async (rig) => { await rig.fresh({ Platform: ['tvOS'] }); return { stdout: 'ok' }; });
+  const kept = await create({ exec: television.f.exec, ipa: television.f.ipa, tmp: television.f.temp, profileDirs: [television.f.profileDir], renewer: television.renewer })
+    .install(target, new AbortController().signal, { force: true });
+  assert.equal(kept.expires, television.f.ends);
+
+  const earlier = await renewRig(t, async (rig) => {
+    await rig.fresh({ ExpirationDate: new Date((rig.f.ends - 600) * 1000).toISOString() });
+    return { stdout: 'ok' };
+  });
+  const same = await create({ exec: earlier.f.exec, ipa: earlier.f.ipa, tmp: earlier.f.temp, profileDirs: [earlier.f.profileDir], renewer: earlier.renewer })
+    .install(target, new AbortController().signal, { minExpiry: earlier.f.ends, force: true });
+  assert.equal(same.expires, earlier.f.ends);
+});
+
+test('manual and automatic refresh keep the command, status, and redacted reason', async (t) => {
+  const exposed = [];
+  for (const automatic of [false, true]) {
+    const f = await fixture(t);
+    const developer = create({
+      exec: async (file, args, opts) => {
+        if (file === '/usr/bin/xcrun' && args.slice(0, 4).join(' ') === 'devicectl device install app') {
+          throw Object.assign(new Error('fixture install failure'), { code: 17, stderr: 'Application verification failed in the synthetic fixture' });
+        }
+        return f.exec(file, args, opts);
+      },
+      ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
+    });
+    const page = refreshPage(t, developer, { automatic });
+    await page.run();
+    const ui = page.sign.view.last?.error?.message || '';
+    const logs = page.lines.join('\n');
+    exposed.push({
+      automatic,
+      ui: ui.includes('Application verification failed'),
+      cmd: logs.includes('devicectl device install app'),
+      code: logs.includes('status: 17'),
+      reason: logs.includes('Application verification failed'),
+    });
+  }
+  assert.deepEqual(exposed, [false, true].map((automatic) => ({ automatic, ui: true, cmd: true, code: true, reason: true })));
+
+  const messageOnly = refreshPage(t, {
+    bundled: () => true,
+    install: async () => { throw Object.assign(new Error('synthetic source archive missing'), { code: 1, cmd: '/usr/bin/ditto -x archive out', stderr: '' }); },
+  });
+  await messageOnly.run();
+  assert.match(messageOnly.sign.view.last.error.message, /archive missing/);
+
+  const stderr = '{"access_token":"SYNTHETIC_JSON_VALUE"}\nAuthorization: Bearer SYNTHETIC_HEADER_VALUE\nArchive could not be read';
+  const secrets = [];
+  for (const automatic of [false, true]) {
+    const page = refreshPage(t, {
+      bundled: () => true,
+      install: async () => { throw Object.assign(new Error('synthetic archive failure'), { code: 1, cmd: '/usr/bin/ditto archive out', stderr }); },
+    }, { automatic });
+    await page.run();
+    const ui = page.sign.view.last.error.message;
+    const logs = page.lines.join('\n');
+    secrets.push({ automatic, ui: ui.includes('SYNTHETIC_JSON_VALUE'), log: logs.includes('SYNTHETIC_JSON_VALUE'), header: logs.includes('SYNTHETIC_HEADER_VALUE') });
+  }
+  assert.deepEqual(secrets, [false, true].map((automatic) => ({ automatic, ui: false, log: false, header: false })));
+
+  const signalled = refreshPage(t, {
+    bundled: () => true,
+    install: async () => {
+      throw Object.assign(new Error('Command failed: fixture\npassword=SYNTHETIC_NULL_CODE_VALUE'), {
+        code: null, signal: 'SIGTERM', stderr: 'password=SYNTHETIC_NULL_CODE_VALUE', cmd: '/usr/bin/ditto archive out',
+      });
+    },
+  }, { automatic: true });
+  await signalled.run();
+  const signalText = `${signalled.sign.view.last.error.message}\n${signalled.lines.join('\n')}`;
+  assert.equal(signalText.includes('SYNTHETIC_NULL_CODE_VALUE'), false);
+
+  const reason = 'The synthetic archive central directory is corrupt';
+  const verbose = refreshPage(t, {
+    bundled: () => true,
+    install: async () => {
+      throw Object.assign(new Error('fixture archive failure'), {
+        code: 1, cmd: '/usr/bin/ditto archive out', stderr: `${reason}\n${'progress record\n'.repeat(120)}`,
+      });
+    },
+  });
+  await verbose.run();
+  const logged = verbose.lines.join('\n');
+  const at = logged.indexOf('command: /usr/bin/ditto');
+  assert.ok(at >= 0);
+  assert.ok(logged.slice(at).includes(reason));
+
+  const renewal = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture spawn failed'), {
+      code: 'ENOENT', stderr: '{"access_token":"SYNTHETIC_JSON_VALUE"}\nAuthorization: Bearer SYNTHETIC_HEADER_VALUE',
+    });
+  });
+  await renewal.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const renewLog = renewal.logs.join('\n');
+  assert.equal(renewLog.includes('status: ENOENT'), true);
+  assert.equal(renewLog.includes('SYNTHETIC_JSON_VALUE'), false);
+  assert.equal(renewLog.includes('SYNTHETIC_HEADER_VALUE'), false);
 });

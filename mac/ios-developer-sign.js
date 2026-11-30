@@ -65,6 +65,16 @@ function connectError(klass) {
   return Object.assign(new Error(klass === 'iPad' ? 'Connect or unlock the iPad' : 'Connect or unlock the iPhone'), { kind: 'device' });
 }
 
+// An exec or filesystem failure already carries the command, exit, signal, or stderr. Replacing it
+// with a generic sentence drops the only diagnostic Refresh now can show.
+function commandFailure(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (typeof error.cmd === 'string' && error.cmd.trim()) return true;
+  if (error.stderr != null && String(error.stderr) !== '') return true;
+  if (error.signal != null && String(error.signal) !== '') return true;
+  return error.code != null && error.code !== '';
+}
+
 function create({
   exec = promisify(execFile), ipa, ipas = ipa ? [ipa] : [IPA], tmp = os.tmpdir(), renewer = null,
   profileDirs = [
@@ -104,8 +114,9 @@ function create({
 
   async function verifyTarget(selected, signal) {
     let devices;
-    try { devices = await list(signal); } catch {
+    try { devices = await list(signal); } catch (error) {
       signal.throwIfAborted();
+      if (commandFailure(error)) throw error;
       throw connectError(selected.klass);
     }
     const exact = devices.filter((d) => d.udid === selected.udid);
@@ -115,8 +126,10 @@ function create({
     try {
       const lock = await core(signal, ['device', 'info', 'lockState', '--device', target.coreId]);
       if (lock?.passcodeRequired !== false) throw connectError(target.klass);
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
+      if (error?.kind === 'device') throw error;
+      if (commandFailure(error)) throw error;
       throw connectError(target.klass);
     }
     return target;
@@ -302,25 +315,46 @@ function create({
         missing = error;
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
+      // The bytes already accepted for this device. A later scan can fail or find a worse set;
+      // those bytes stay available until a complete replacement passes the same checks.
+      const cachedProfiles = selectedProfiles;
       let renewal = null;
-      const windowMs = (Number(renewWithin) > 0 ? Number(renewWithin) : 3 * 86400) * 1000;
+      const windowSec = Number(renewWithin) > 0 ? Number(renewWithin) : 3 * 86400;
+      const windowMs = windowSec * 1000;
       // All three targets valid beyond the window: re-sign the stored IPA and do not run xcodebuild.
       const needsRenew = !selectedProfiles || before * 1000 - Date.now() <= windowMs;
       if (renewer && needsRenew) {
         let outcome;
-        try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
+        try { outcome = await renewer.renew(signal, { udid: target.udid, renewWithin: windowSec }); } catch {
           signal.throwIfAborted();
           outcome = { state: 'failed', message: RENEW_FAILED };
         }
         renewal = { ...outcome, before };
         signal.throwIfAborted();
-        try { selectedProfiles = await scan(); missing = null; } catch (error) {
+        let scanned = null;
+        let scanError = null;
+        try { scanned = await scan(); } catch (error) {
           signal.throwIfAborted();
-          missing = error;
+          scanError = error;
+        }
+        const scannedMin = scanned ? minimum(scanned) : 0;
+        const noDowngrade = !cachedProfiles || scannedMin >= before;
+        const meetsReceipt = !(minExpiry > 0 && scannedMin < minExpiry && cachedProfiles && before >= minExpiry);
+        // Only a renewal that itself succeeded may replace the validated set. A guard failure
+        // stays failed even when newer files were left on disk.
+        const adopt = !!scanned && scannedMin * 1000 > Date.now() && noDowngrade && meetsReceipt && renewal.state === 'current';
+        if (adopt) {
+          selectedProfiles = scanned;
+          missing = null;
+        } else if (cachedProfiles) {
+          selectedProfiles = cachedProfiles;
+          missing = null;
+        } else {
           selectedProfiles = null;
+          missing = scanError || missing;
         }
         renewal.after = selectedProfiles ? minimum(selectedProfiles) : 0;
-        if (renewal.after > before && renewal.state !== 'account') renewal.state = 'renewed';
+        if (adopt && renewal.after > before) renewal.state = 'renewed';
         // 'the current profiles stay in use' (managed) only holds while valid profiles remain.
         if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state)) renewal.message = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
         onRenewal?.(renewal);
@@ -350,8 +384,9 @@ function create({
       let result;
       try {
         result = await core(signal, ['device', 'install', 'app', '--device', target.coreId, app], 120);
-      } catch {
+      } catch (error) {
         signal.throwIfAborted();
+        if (commandFailure(error)) throw error;
         throw new Error('The device didn’t install TwinDesk');
       }
       if (!Array.isArray(result?.installedApplications) || !result.installedApplications.some((entry) => entry?.bundleID === APP || entry?.bundleIdentifier === APP)) {
