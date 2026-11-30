@@ -109,6 +109,16 @@ function mcp(apiFile) {
     assert.ok(st.sessions.some((s) => s.id === A.id && s.connected), 'its session with nitro');
     r = await m.tool('device_log', { device: 'Ryzen9', grep: 'silent' });
     assert.match(r.content[0].text, /1 lines with "silent"[\s\S]*nitro silent for 8000 ms/);
+    r = await m.tool('device_log', { device: 'Ryzen9', from: 0, len: 6 });
+    assert.strictEqual(r.content[0].text, 'TwinDesk.log: bytes 0–6 of ' + fs.statSync(B.log).size + '\nRyzen9');
+    for (const [args, error] of [
+      [{ from: 0, tail: 1 }, /Choose one log mode/],
+      [{ file: '', tail: 1 }, /Log filename must be nonempty/],
+    ]) {
+      r = await m.tool('device_log', { device: 'Ryzen9', ...args });
+      assert.strictEqual(r.isError, true);
+      assert.match(r.content[0].text, error);
+    }
     r = await m.tool('device_run', { device: 'Ryzen9', command: 'echo hi' });
     assert.strictEqual(r.isError, true);
     assert.match(r.content[0].text, /Allow any command is off/);
