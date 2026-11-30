@@ -66,7 +66,6 @@ const RELEASE_MS = 6 * 60 * 60 * 1000;
 const { compare } = require('./updates.js');
 const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
-const LOG_TAIL = 1500;
 
 // A quoted secret may contain escaped quotes. Stop at the matching quote, not the first one.
 function consumeQuoted(text, start, quote) {
@@ -114,15 +113,10 @@ function publicLine(text) {
   return redactLog(text).split('\n').map((line) => line.trim()).find((line) => line && !/\[redacted\]|\[private key\]/.test(line)) || '';
 }
 
-// Keep the start of a long failure: that is where the reason is. A short tail stays too, so a
-// build log's last error is not the only surviving line.
+// The page stays a short line. The detailed record keeps the whole sanitized failure, including
+// a diagnostic that is neither at the start nor at the end.
 function logTail(text) {
-  const s = redactLog(text).replace(/\s+$/g, '');
-  if (s.length <= LOG_TAIL) return s;
-  const tail = 400;
-  const gap = '\n…\n';
-  const head = LOG_TAIL - tail - gap.length;
-  return `${s.slice(0, head)}${gap}${s.slice(-tail)}`;
+  return redactLog(text).replace(/\s+$/g, '');
 }
 
 function hasCommandMeta(error) {
@@ -146,8 +140,8 @@ function developerFailureMessage(error) {
   return str(line || String(error.code), 250);
 }
 
-// TwinDesk.log: the command, the real exit, OS code, or signal, and the redacted stderr or message.
-// Not stdout. The head of a long stderr is kept so the first diagnostic is still there.
+// TwinDesk.log: the command, the real exit, OS code, or signal, and the complete redacted stderr
+// or message. Not stdout. The page summary stays short.
 function developerFailureLog(error) {
   if (!hasCommandMeta(error)) return '';
   const cmd = redactLog(typeof error.cmd === 'string' ? error.cmd : '');

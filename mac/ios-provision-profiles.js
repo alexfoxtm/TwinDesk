@@ -47,7 +47,6 @@ function args(work, udid) {
     'CODE_SIGN_STYLE=Automatic', `DEVELOPMENT_TEAM=${TEAM}`, 'build'];
 }
 
-const LOG_TAIL = 1500;
 const WAIT_MS = 300000; // another TwinDesk renewal or xcodebuild; then the cached profiles are used
 const POLL_MS = 2000;
 const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulator download error
@@ -93,13 +92,9 @@ function redact(text) {
   return out + s.slice(last);
 }
 
+// The detailed renewal record keeps the whole sanitized failure. Secrets are removed first.
 function clip(text) {
-  const s = redact(text).replace(/\s+$/g, '');
-  if (s.length <= LOG_TAIL) return s;
-  const tail = 400;
-  const gap = '\n…\n';
-  const head = LOG_TAIL - tail - gap.length;
-  return `${s.slice(0, head)}${gap}${s.slice(-tail)}`;
+  return redact(text).replace(/\s+$/g, '');
 }
 
 // One later try: the Metal toolchain search-path failure (with or without a numeric code), or
