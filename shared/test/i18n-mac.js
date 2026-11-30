@@ -46,8 +46,12 @@ try {
     assert.strictEqual(reloads, 1);
     assert.strictEqual(pushes, 1);
     set('zh-CN'); assert.strictEqual(reloads, 1);
+    for (const locale of ['de', 'es']) {
+      set(locale);
+      assert.strictEqual(store.loadSettings().ui.language, locale);
+    }
     set('en'); assert.strictEqual(store.loadSettings().ui.language, 'en');
-    assert.strictEqual(reloads, 2);
+    assert.strictEqual(reloads, 4);
     const setLock = (v) => events.get('setProximityLock')({}, v);
     assert.equal(settings.app.proximityLock, false, 'the stored string cannot opt in');
     setLock('true');
@@ -78,7 +82,8 @@ try {
   }
   const build = fs.readFileSync(path.join(ROOT, 'mac/build-app.sh'), 'utf8');
   assert.ok(build.includes('"$ROOT/shared/lang" "$STAGE/shared/"'), 'Mac packages include the shared catalogs');
-  for (const lproj of ['zh-Hans', 'ru', 'tr', 'pt-BR']) {
+  assert.match(build, /for locale in [^\n]+\bde es; do/, 'the bundle requires German and Spanish Electron locale packs');
+  for (const lproj of ['zh-Hans', 'ru', 'tr', 'pt-BR', 'de', 'es']) {
     assert.ok(build.includes(`locales/${lproj}.lproj`), `Mac packages include ${lproj} system permission descriptions`);
     assert.ok(build.includes(`<string>${lproj}</string>`), `Mac bundle lists the ${lproj} localization`);
     const descriptions = fs.readFileSync(path.join(ROOT, `mac/locales/${lproj}.lproj/InfoPlist.strings`), 'utf8');

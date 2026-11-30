@@ -9,6 +9,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const WEB = path.join(__dirname, '../../web');
 const TD = path.join(__dirname, '../../android/app/src/main/assets/web');
@@ -48,9 +49,9 @@ const catalog = (lang) => {
 
 const wanted = keys();
 assert.ok(wanted.length > 500, 'the page wraps its text in tr()');
-const placeholders = (s) => (s.match(/\{\w+\}/g) || []).sort();
+const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 const tags = (s) => (s.match(/<\/?\w+>/g) || []).sort();
-const LANGS = ['zh-CN', 'ru', 'tr', 'pt-BR'];
+const LANGS = ['zh-CN', 'ru', 'tr', 'pt-BR', 'de', 'es'];
 for (const lang of LANGS) {
   const m = catalog(lang);
   assert.deepStrictEqual(wanted.filter((k) => !(k in m)), [], `every text has ${lang}`);
@@ -65,11 +66,29 @@ for (const lang of LANGS) {
 
 // The picker (with flags), pick.js before the page, and the same languages in both.
 const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
-for (const [code, name, flag] of [['en', 'English', '🇬🇧'], ['zh-CN', '简体中文', '🇨🇳'], ['ru', 'Русский', '🇷🇺'], ['tr', 'Türkçe', '🇹🇷'], ['pt-BR', 'Português (Brasil)', '🇧🇷']]) {
+for (const [code, name, flag] of [['en', 'English', '🇬🇧'], ['zh-CN', '简体中文', '🇨🇳'], ['ru', 'Русский', '🇷🇺'], ['tr', 'Türkçe', '🇹🇷'], ['pt-BR', 'Português (Brasil)', '🇧🇷'], ['de', 'Deutsch', '🇩🇪'], ['es', 'Español', '🇪🇸']]) {
   assert.ok(app.includes(`['${code}', '${name}', '${flag}']`), `General offers ${name} with its flag`);
 }
 const pick = fs.readFileSync(path.join(WEB, 'lang/pick.js'), 'utf8');
 assert.ok(pick.includes(JSON.stringify(LANGS).replace(/"/g, "'").replace(/,/g, ', ')), 'pick.js knows every language');
+function selectedCatalog(preferred, saved) {
+  let script = '';
+  vm.runInNewContext(pick, {
+    navigator: { languages: [preferred], language: 'en-US' },
+    localStorage: { getItem: () => saved },
+    document: { write: (s) => { script = s; } },
+  });
+  return script.match(/\/lang\/([\w-]+)\.js/)?.[1] || 'en';
+}
+assert.strictEqual(selectedCatalog('de-AT', ''), 'de');
+assert.strictEqual(selectedCatalog('es-419', ''), 'es');
+assert.strictEqual(selectedCatalog('de-CH', 'es'), 'es');
+assert.strictEqual(selectedCatalog('es-MX', 'en'), 'en');
+assert.strictEqual(selectedCatalog('des', 'unsupported'), 'en');
+const worker = fs.readFileSync(path.join(WEB, 'sw.js'), 'utf8');
+for (const asset of [...LANGS.map((lang) => `${lang}.js`), 'flags.woff2']) {
+  assert.ok(worker.includes(`'/lang/${asset}'`), `the PWA includes ${asset} in its offline shell`);
+}
 const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
 assert.ok(html.indexOf('/lang/pick.js') > 0 && html.indexOf('/lang/pick.js') < html.indexOf('/app.js'), 'the language comes before the page');
 assert.ok(fs.existsSync(path.join(WEB, 'lang/flags.woff2')), 'flags for Windows and Linux');

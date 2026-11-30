@@ -132,7 +132,7 @@ cat > dist/extra.plist <<'EOF'
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>TwinDesk</string><key>CFBundleURLSchemes</key><array><string>alexfoxtm-twindesk</string></array></dict></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ru</string><string>tr</string><string>pt-BR</string></array>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ru</string><string>tr</string><string>pt-BR</string><string>de</string><string>es</string></array>
   <key>NSHumanReadableCopyright</key><string>Copyright (C) 2026 inukaasith. GPL-3.0.</string>
 </dict></plist>
 EOF
@@ -153,17 +153,17 @@ RES="$APP/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources"
 for locale in "$RES"/*.lproj; do
   [ -d "$locale" ] || continue
   case "${locale##*/}" in
-    Base.lproj|en.lproj|en_*.lproj|ru.lproj|ru_*.lproj|tr.lproj|tr_*.lproj|pt_BR.lproj|pt_BR_*.lproj|zh_CN.lproj|zh_CN_*.lproj) ;;
+    Base.lproj|en.lproj|en_*.lproj|ru.lproj|ru_*.lproj|tr.lproj|tr_*.lproj|pt_BR.lproj|pt_BR_*.lproj|zh_CN.lproj|zh_CN_*.lproj|de.lproj|de_*.lproj|es.lproj|es_*.lproj) ;;
     *) rm -rf "$locale" ;;
   esac
 done
 # A renamed or missing folder must stop the build, not ship an app without its languages.
-for locale in en ru tr pt_BR zh_CN; do
+for locale in en ru tr pt_BR zh_CN de es; do
   [ -f "$RES/$locale.lproj/locale.pak" ] || { echo "build-app: Electron locale $locale is missing in $RES" >&2; exit 1; }
 done
 # The packager derives this label from executable-name; keep the fork's visible name.
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName TwinDesk Fork" "$APP/Contents/Info.plist"
-cp -R locales/zh-Hans.lproj locales/ru.lproj locales/tr.lproj locales/pt-BR.lproj "$APP/Contents/Resources/"
+cp -R locales/zh-Hans.lproj locales/ru.lproj locales/tr.lproj locales/pt-BR.lproj locales/de.lproj locales/es.lproj "$APP/Contents/Resources/"
 rm -rf dist/TwinDesk.app && mv "$APP" dist/TwinDesk.app && rm -rf "dist/TwinDesk Fork-darwin-$ARCH" "$STAGE" dist/extra.plist
 # The Share menu extension (mac-helper/Sources/macshare-share), sandboxed as macOS requires.
 APPEX=dist/TwinDesk.app/Contents/PlugIns/MacShareShare.appex

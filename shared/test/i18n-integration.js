@@ -39,9 +39,13 @@ for (const mode of ['windows', 'windows/mesh', 'linux', 'linux/mesh']) {
   assert.strictEqual(pushes, 1);
   set('zh-CN');
   assert.strictEqual(reloads, 1, 'the same preference does not reload again');
+  for (const locale of ['de', 'es']) {
+    set(locale);
+    assert.strictEqual(model.normalize(stored).ui.language, locale);
+  }
   set('en');
   assert.strictEqual(stored.ui.language, 'en');
-  assert.strictEqual(reloads, 2);
+  assert.strictEqual(reloads, 4);
   assert.strictEqual(stored.app.proximityLock, false);
   const setLock = (value) => handlers.get('setProximityLock')({}, value);
   setLock(true);
@@ -72,11 +76,13 @@ try {
   context.FULL_KVM = false; // the normal build (docs/full-kvm.md)
   vm.runInContext(copyShared[0], context);
   assert.ok(!fs.existsSync(path.join(temp, 'shared', 'fullkvm')), 'the normal build has no Full KVM');
-  for (const filename of ['i18n.js', 'lang/en.js', 'lang/zh-CN.js', 'proximity-lock.html', 'preload-proximity-lock.js']) {
+  for (const filename of ['i18n.js', 'lang/en.js', 'lang/zh-CN.js', 'lang/de.js', 'lang/es.js', 'lang/flags.woff2', 'proximity-lock.html', 'preload-proximity-lock.js']) {
     assert.ok(fs.existsSync(path.join(temp, 'shared', filename)), `${filename} is in the installed app`);
   }
   const installed = require(path.join(temp, 'shared/i18n.js'));
-  assert.strictEqual(installed.create('zh-CN').t('General'), require('../i18n.js').create('zh-CN').t('General'));
+  for (const locale of ['zh-CN', 'de', 'es']) {
+    assert.strictEqual(installed.create(locale).t('Settings'), require('../i18n.js').create(locale).t('Settings'));
+  }
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }
