@@ -193,7 +193,7 @@ class Stream extends EventEmitter {
   // keeps them for this connection even if the sidebar selection changes.
   syncScopedScreen(unselected, input) {
     const c = this.server.current;
-    if (c?.os !== P.OS.IOS || !c.conn || (!unselected && !this.scopedScreen)) return;
+    if (c?.os !== P.OS.IOS || !c.conn || (!unselected && !this.scopedScreen && !this.choice?.extra)) return;
     this.scopedScreen = true;
     const m = this.screenView(input);
     const allowed = m.remote;
@@ -369,6 +369,10 @@ class Stream extends EventEmitter {
     this.displays.captureWanted?.(this, true);
     const target = this._target();
     if (!target) return this._waitDisplay();
+    if (this.active && (target.extra || this.active.extraInstance != null) && !this._captures(target)) {
+      this.server.sendToClient({ t: P.T.STREAM_STOP });
+      this._stopWindow('starting', true);
+    }
 
     const socket = this.server.current.conn;
     const s = ++this.session;

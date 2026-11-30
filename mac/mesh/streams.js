@@ -63,7 +63,7 @@ class StreamSet extends EventEmitter {
     st.audioOk = () => st === this.active;
     st.on('change', () => {
       const input = this._syncScreenInput(st);
-      if (st.scopedScreen) st.syncScopedScreen(false, input);
+      if (st.scopedScreen || st.choice?.extra) st.syncScopedScreen(false, input);
       this.emit('change');
     });
     this.all.push(st);

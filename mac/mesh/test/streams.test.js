@@ -163,6 +163,7 @@ function receiveFixture(A, { realDisplays = false } = {}) {
     model: () => MODEL, target: () => target, list: () => [target, left, extended], setOverride() {},
   });
   const started = [];
+  const stopped = [];
   const input = new Input(new EventEmitter(), helper, displays, {
     listen: false, enabled: () => settings.streamInput !== false, swapKeys: () => false,
   });
@@ -175,6 +176,7 @@ function receiveFixture(A, { realDisplays = false } = {}) {
         stream._source = async () => ({ id: 'screen:1:0' });
       }
       stream._toWindow = (ch, m) => {
+        if (ch === 'stop') stopped.push(peer.id);
         if (ch !== 'start') return;
         started.push([peer.id, m.session, m.sourceId]);
         if (realDisplays) ipcMain.emit('capture:state', { sender: stream.win.webContents }, { session: m.session, status: 'live' });
@@ -184,7 +186,7 @@ function receiveFixture(A, { realDisplays = false } = {}) {
     },
   });
   setupIpc?.({ settings, displays, stream: set, pushState() {}, state: { connect: {}, permissions: {} } });
-  return { set, settings, started, injected, target, left, extended, helper, displays, ipcMain,
+  return { set, settings, started, stopped, injected, target, left, extended, helper, displays, ipcMain,
     slotIds, removeDisplay, displayCommands, setOldHelper: (on) => { oldHelper = on; },
     sourceFor: (frame) => new Promise((resolve) => displayRequest({ frame }, resolve)) };
 }
@@ -586,7 +588,7 @@ test('four authenticated iPads receive and control the four added virtual displa
 test('slot retirement rejects stale grants and keeps a removed assignment off when an ID is reused', async () => {
   const A = await node('A');
   try {
-    const { set, settings, displays, helper, injected, displayCommands, slotIds, removeDisplay, setOldHelper, ipcMain } =
+    const { set, settings, displays, helper, injected, stopped, displayCommands, slotIds, removeDisplay, setOldHelper, ipcMain } =
       receiveFixture(A, { realDisplays: true });
     settings.virtuals = [1, 2].map((slot) => ({ slot, width: 1280, height: 720 }));
     settings.sharing.on = true;
@@ -656,6 +658,24 @@ test('slot retirement rejects stale grants and keeps a removed assignment off wh
     assert.notStrictEqual(recovered.inputEpoch, restarted.inputEpoch);
     assert.strictEqual(st.active.displayId, 119);
 
+    const secondSlot = displays.extraDisplay(2);
+    const originalSource = st._source.bind(st);
+    let releaseSource;
+    st._source = (target) => new Promise((resolve) => { releaseSource = () => resolve(originalSource(target)); });
+    const stopCount = stopped.length;
+    set.setTarget(id, extraChoice(secondSlot));
+    assert.deepStrictEqual(stopped.slice(stopCount), [id], 'reassignment closes the old capture before source lookup');
+    assert.strictEqual(st.inputGrant, null, 'reassignment synchronously revokes the old grant');
+    await client.until((m) => m.t === T.STREAM_STOP);
+    await expectNoClick(recovered);
+    await waitFor(() => releaseSource, 'the new capture is waiting for its source');
+    releaseSource();
+    const moved = await grantFor(client, st);
+    assert.strictEqual(st.active.displayId, secondSlot.id);
+    st._source = originalSource;
+    set.setTarget(id, extraChoice(displays.extraDisplay(1)));
+    await grantFor(client, st);
+
     settings.sharing.on = false;
     set.stop('off');
     await displays.applyVirtual();
@@ -668,9 +688,10 @@ test('slot retirement rejects stale grants and keeps a removed assignment off wh
     await set.restart('sharing on');
     assert.strictEqual(displays.extraDisplay(2).id, oldDisplay.id);
     assert.strictEqual(st.choice.mode, 'none', 'reusing the slot number does not restore its deleted assignment');
+    assert.strictEqual(st.scopedScreen, true, 'the selected iPad retains scoped controls after removal');
     assert.strictEqual(st.active, null);
     assert.strictEqual(st.inputGrant, null);
-    await expectNoClick(recovered);
+    await expectNoClick(moved);
   } finally {
     close(A);
   }
