@@ -207,6 +207,8 @@ object SearchIndex {
         Entry("Network and Bluetooth", { tr("Network and Bluetooth") }, "", "General", ""),
         Entry("Turn off Bluetooth on Wi-Fi connections", { tr("Turn off Bluetooth on Wi-Fi connections") }, "Network and Bluetooth", "General", ""),
         Entry("Wi-Fi Direct", { tr("Wi-Fi Direct") }, "Network and Bluetooth", "General", ""),
+        Entry("Diagnostics", { tr("Diagnostics") }, "", "General", ""),
+        Entry("Share TwinDesk diagnostic logs", { tr("Share TwinDesk diagnostic logs") }, "Diagnostics", "General", ""),
         Entry("Paired computers", { tr("Paired computers") }, "", "General", ""),
         Entry("Linked with Android", { tr("Linked with Android") }, "", "General", ""),
         Entry("Start TwinDesk when it’s near", { tr("Start TwinDesk when it’s near") }, "Linked with Android", "General", ""),

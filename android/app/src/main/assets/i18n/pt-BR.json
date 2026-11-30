@@ -1636,5 +1636,9 @@
   "Couldn’t send": "Não foi possível enviar",
   "Delivered": "Entregue",
   "Awaiting receipt": "Aguardando confirmação",
-  "Retry": "Tentar novamente"
+  "Retry": "Tentar novamente",
+  "Diagnostics": "Diagnóstico",
+  "Share TwinDesk diagnostic logs": "Compartilhar registros de diagnóstico do TwinDesk",
+  "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Mantém um registro breve da atividade do TwinDesk e permite que o computador conectado o leia. Os computadores que você autorizar nas configurações de depuração dele também podem lê-lo.",
+  "Couldn’t save the diagnostic log setting": "Não foi possível salvar a configuração dos registros de diagnóstico"
 }

@@ -1636,5 +1636,9 @@
   "Couldn’t send": "Gönderilemedi",
   "Delivered": "Teslim edildi",
   "Awaiting receipt": "Teslim onayı bekleniyor",
-  "Retry": "Yeniden dene"
+  "Retry": "Yeniden dene",
+  "Diagnostics": "Tanılama",
+  "Share TwinDesk diagnostic logs": "TwinDesk tanılama günlüklerini paylaş",
+  "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Kısa bir TwinDesk etkinlik günlüğü tutar ve bağlı bilgisayarın günlüğü okumasına izin verir. Bu bilgisayarın hata ayıklama ayarlarında izin verdiğiniz diğer bilgisayarlar da günlüğü okuyabilir.",
+  "Couldn’t save the diagnostic log setting": "Tanılama günlüğü ayarı kaydedilemedi"
 }

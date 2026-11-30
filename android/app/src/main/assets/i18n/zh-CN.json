@@ -1636,5 +1636,9 @@
   "Couldn’t send": "发送失败",
   "Delivered": "已送达",
   "Awaiting receipt": "等待送达确认",
-  "Retry": "重试"
+  "Retry": "重试",
+  "Diagnostics": "诊断",
+  "Share TwinDesk diagnostic logs": "共享 TwinDesk 诊断日志",
+  "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "保留一份简短的 TwinDesk 活动日志，供已连接的电脑读取。你在该电脑的调试设置中授权的其他电脑也可以读取。",
+  "Couldn’t save the diagnostic log setting": "无法保存诊断日志设置"
 }

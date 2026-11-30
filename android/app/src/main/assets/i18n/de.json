@@ -1636,5 +1636,9 @@
   "{what}…": "{what} …",
   "‹ Back": "‹ Zurück",
   "‹ Up": "‹ Nach oben",
-  "⌘ works as Ctrl, so ⌘C copies and ⌘V pastes": "⌘ funktioniert wie Strg, also kopiert ⌘C und ⌘V fügt ein"
+  "⌘ works as Ctrl, so ⌘C copies and ⌘V pastes": "⌘ funktioniert wie Strg, also kopiert ⌘C und ⌘V fügt ein",
+  "Diagnostics": "Diagnose",
+  "Share TwinDesk diagnostic logs": "TwinDesk-Diagnoseprotokolle teilen",
+  "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Speichert ein kurzes TwinDesk-Aktivitätsprotokoll und gibt es für deinen verbundenen Computer frei. Computer, die du dort in den Debug-Einstellungen zulässt, können es ebenfalls lesen.",
+  "Couldn’t save the diagnostic log setting": "Die Einstellung für das Diagnoseprotokoll konnte nicht gespeichert werden"
 }

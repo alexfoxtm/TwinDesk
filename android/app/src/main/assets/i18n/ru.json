@@ -1636,5 +1636,9 @@
   "Couldn’t send": "Не удалось отправить",
   "Delivered": "Доставлено",
   "Awaiting receipt": "Ожидание подтверждения",
-  "Retry": "Повторить"
+  "Retry": "Повторить",
+  "Diagnostics": "Диагностика",
+  "Share TwinDesk diagnostic logs": "Делиться журналами диагностики TwinDesk",
+  "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Сохраняет краткий журнал действий TwinDesk и разрешает подключённому компьютеру его читать. Журнал также доступен компьютерам, которым вы разрешите это в его настройках отладки.",
+  "Couldn’t save the diagnostic log setting": "Не удалось сохранить настройку журнала диагностики"
 }
