@@ -185,9 +185,10 @@ function xcodeName(token) {
   return path.basename(token).replace(/\.exe$/i, '') === 'xcodebuild';
 }
 
-// The executable only. ps -o comm= is that name. A command= line is still accepted: an
-// unquoted path may contain spaces (Xcode Beta.app) until the first argument. A later
-// argument whose path ends in xcodebuild does not count, and a new absolute path is an argument.
+// The executable only. ps -o comm= is that whole field, so a path may contain spaces and a
+// hyphen (Xcode - Beta.app) before its basename. A command= line is still accepted until the
+// first real argument. A later argument whose path ends in xcodebuild does not count, and a
+// new absolute path is an argument.
 function commandToken(line) {
   const text = String(line || '').trim();
   if (!text) return '';
@@ -200,7 +201,10 @@ function commandToken(line) {
   let acc = parts[0];
   for (let i = 1; i < parts.length; i++) {
     const part = parts[i];
-    if (part.startsWith('-') || part.startsWith('/') || part.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(part)) break;
+    const next = parts[i + 1] || '';
+    // "Xcode - Beta.app" is one path. "-project" and "-f" are arguments.
+    const hyphenInPath = part === '-' && (next.includes('/') || next.includes('\\') || next.includes('.app'));
+    if (!hyphenInPath && (part.startsWith('-') || part.startsWith('/') || part.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(part))) break;
     acc += ` ${part}`;
     if (xcodeName(acc)) return acc;
   }
