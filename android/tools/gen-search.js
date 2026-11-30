@@ -18,6 +18,9 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // calls, and theirs, are followed, so a row is listed under the page it shows on (the first, if
 // more than one). A name with a {placeholder} (a device's, an app's) isn't a setting to look for.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
+// The fork's Doctor is rendered only on Connection. The two tabs share OverviewPage, and the
+// traversal cannot tell which connection flag exposes the Doctor and its Wireless debugging row.
+const connectionDoctorLabels = new Set(['Connection Doctor', 'Wireless debugging']);
 
 function skipString(code, i) {
   if (code.startsWith('"""', i)) return code.indexOf('"""', i + 3) + 2;
@@ -81,7 +84,7 @@ function settings(already) {
         if (m[1] === 'MacCard') card = t;
         if (t.includes('{') || t.length > 80 || seen.has(t)) continue;
         seen.add(t);
-        out.push({ t, page, card: m[1] === 'MacCard' ? '' : card });
+        out.push({ t, page: connectionDoctorLabels.has(t) ? 'Connection' : page, card: m[1] === 'MacCard' ? '' : card });
       }
       for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
     }
