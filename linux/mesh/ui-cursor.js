@@ -50,8 +50,13 @@ UI.tab({
 
     const status = UI.inputStatus();
     const lock = UI.cursorLock();
+    // Double-tap turns cursor sharing on or off. The choice stays in Multi-device; keyboard-only switching does not.
+    const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => api.setKeys({ hotkey: v }));
+    const hotkeyRow = UI.row(t('Hotkey'), t('Double-tap to turn cursor sharing on or off'), [hotkey]);
+    const hotkeyCard = UI.card(t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
 
     body.append(
+      hotkeyCard,
       pair.el,
       lock.el,
       crossing.card,
@@ -62,6 +67,7 @@ UI.tab({
     );
 
     function render(s) {
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       pair.update(s);
       viaRow.hidden = !UI.peer(s).phone;
       via.set(((s.phone || {}).bridge || {}).input || (((s.phone || {}).settings || {}).input === 'phone' ? 'phone' : 'adb'));

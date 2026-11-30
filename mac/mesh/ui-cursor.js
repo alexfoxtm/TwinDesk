@@ -80,10 +80,16 @@ UI.tab({
     // A phone as the peer: how the pointer and keys reach it (settings.phone.input, the phone's own toggle too).
     const via = UI.segmented([{ value: 'adb', label: 'ADB' }, { value: 'phone', label: I18n.t('Accessibility') }], (v) => api.setPhone({ input: v, inputPicked: true }));
     const viaRow = UI.row(I18n.t('Through'), I18n.t('ADB: full control. Accessibility: TwinDesk on the phone taps and types itself, over Wi-Fi, Wi-Fi Direct or Bluetooth, no developer options'), [via.el]);
+    // Double-tap turns cursor sharing on or off. The choice stays here in Multi-device too;
+    // keyboard-only switching is not offered there.
+    const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => api.setKeys({ hotkey: v }));
+    const hotkeyRow = UI.row(I18n.t('Hotkey'), I18n.t('Double-tap to turn cursor sharing on or off'), [hotkey]);
+    const hotkeyCard = UI.card(I18n.t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
     let driven2 = null;
     let crossingModifierRow = null;
     body.append(
       status,
+      hotkeyCard,
       UI.pair(
         UI.dir('m2w', [peerRow(I18n.t('Use {me}’s mouse and keyboard on {name}'), I18n.t('Push the pointer past the edge'), [drive]), viaRow]),
         UI.dir('w2m', [driven2 = peerRow(I18n.t('Use {name}’s mouse and keyboard on {me}'), '', [driven])]),
@@ -115,6 +121,7 @@ UI.tab({
       }
       const k = s.kvm;
       if (!k) return;
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       const [kind, text] = UI.kvmStatus(s);
       status.className = `note ${kind}`;
       status.set(text);
