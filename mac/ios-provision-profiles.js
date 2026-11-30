@@ -168,19 +168,17 @@ function takeOverHold(hold) {
   return true;
 }
 
-// One later try: a Metal toolchain search-path failure on the same line, or
-// IDESimulatorFoundation DownloadsError Code=2. "Failed to resolve" is a failure.
-// Code=0 and a line that only says the path resolved are informational. An ordinary
-// provisioning failure is not retried.
+// One later try, and only for the diagnostic that failed. A simulator download's domain,
+// status and phrase have to share a line; Code=2 on a different line does not borrow them.
+// "Unable to resolve" is a failure. Code=0, and a line that only says the path resolved, are not.
 function transientToolchain(output) {
-  const text = String(output || '');
-  if (/(?:Code\s*=\s*2\b|\berror\s+2\b)/i.test(text) && /IDESimulatorFoundation/i.test(text) && /DownloadsError/i.test(text)) return true;
-  return text.split(/\r?\n/).some((line) => {
+  return String(output || '').split(/\r?\n/).some((line) => {
+    if (/IDESimulatorFoundation/i.test(line) && /DownloadsError/i.test(line) && /(?:\bCode\s*=\s*2\b|\berror\s+2\b)/i.test(line)) return true;
     if (!/metal toolchain/i.test(line) || !/search[- ]?paths?/i.test(line)) return false;
-    const failure = /\b(?:error|fail(?:ed|ure|ing)?)\b/i.test(line);
-    if (/code\s*=\s*0\b/i.test(line)) return false;
+    if (/\bcode\s*=\s*0\b/i.test(line)) return false;
+    const failure = /\b(?:error|fail(?:ed|ure|ing)?|unable|cannot|can't|could\s+not|(?:did\s+not|not)\s+resolv\w*)\b/i.test(line);
     if (/\b(?:resolv\w+|succeed\w+|success(?:ful(?:ly)?)?)\b/i.test(line) && !failure) return false;
-    return failure || /code\s*=\s*[1-9]\d*\b/i.test(line);
+    return failure || /\bcode\s*=\s*[1-9]\d*\b/i.test(line);
   });
 }
 

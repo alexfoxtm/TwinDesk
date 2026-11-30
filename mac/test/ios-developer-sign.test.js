@@ -1287,6 +1287,20 @@ test('identity is checked after each attempt, and a Metal search-path failure wi
   const again = await retried.renewer.renew(new AbortController().signal, { udid: IPAD });
   assert.deepEqual({ tries: retried.xcode.length, state: again.state }, { tries: 2, state: 'current' });
 
+  const unable = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture toolchain failure'), { code: 70, stderr: 'Unable to resolve search paths for the Metal toolchain' });
+  });
+  await unable.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const split = [
+    'IDESimulatorFoundation DownloadsError Code=0 "informational simulator download"',
+    'The account could not be used Code=2',
+  ].join('\n');
+  const beside = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture account failure'), { code: 70, stderr: split });
+  });
+  await beside.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.deepEqual({ unable: unable.xcode.length, beside: beside.xcode.length }, { unable: 2, beside: 1 });
+
   const blocked = await renewRig(t, async (rig) => {
     rig.f.valid += `\n  2) ${'A'.repeat(40)} "Apple Development: Test fixture (NEWCERT123)"`;
     await rig.fresh();
