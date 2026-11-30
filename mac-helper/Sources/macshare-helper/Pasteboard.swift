@@ -8,25 +8,31 @@ import UniformTypeIdentifiers
 // Match the PNG byte limit in shared/protocol.js before sending it through the helper pipe.
 func fitClipboardPNG(_ png: Data, deadline: UInt64) -> Data? {
   let limit = 10 * 1024 * 1024
+  guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
   if png.count <= limit { return png }
   guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+        clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
         let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
         let width = info[kCGImagePropertyPixelWidth as String] as? Int,
         let height = info[kCGImagePropertyPixelHeight as String] as? Int else { return nil }
   var dimension = max(width, height)
   var bytes = png.count
   for _ in 0..<5 {
-    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
     let scale = sqrt(Double(limit) / Double(bytes)) * 0.9
     dimension = max(1, Int((Double(dimension) * scale).rounded()))
     let options = [kCGImageSourceCreateThumbnailFromImageAlways as String: true,
                    kCGImageSourceThumbnailMaxPixelSize as String: dimension] as [String: Any]
     let data = NSMutableData()
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+          clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
           let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
     else { return nil }
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
     CGImageDestinationAddImage(destination, image, nil)
-    guard CGImageDestinationFinalize(destination) else { return nil }
+    guard clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline,
+          CGImageDestinationFinalize(destination),
+          clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) < deadline else { return nil }
     bytes = data.length
     if bytes > 0 && bytes <= limit { return data as Data }
   }
