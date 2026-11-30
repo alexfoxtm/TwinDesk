@@ -27,6 +27,7 @@ UI.tab({
     const STATUS_MS = 5000;
     const BLE_STATUS_MS = 30000;
     const isPhone = (os) => os === 'android' || os === 'ios';
+    const isAndroid = (id) => (last?.peers || []).some((p) => p.id === id && p.os === 'android');
     let last = null; // the last state
     let me = ''; // this computer's id
     const hellos = new Map(); // id -> {at, ok, data, error}
@@ -115,7 +116,7 @@ UI.tab({
 
     function stateOf(p) {
       const h = hellos.get(p.id);
-      if (isPhone(p.os)) return { pill: 'muted', text: I18n.t('Phone: not yet') };
+      if (p.os === 'ios') return { pill: 'muted', text: I18n.t('Phone: not yet') };
       if (!h) return { pill: 'muted', text: I18n.t('Asking…') };
       if (!h.ok) return { pill: 'bad', text: errText(h.error) };
       if (!h.data.allowed) return { pill: 'bad', text: I18n.t('Doesn’t let this computer in') };
@@ -155,7 +156,7 @@ UI.tab({
     async function helloAll() {
       if (!last || !onScreen()) return;
       for (const p of peersOf(last)) {
-        if (isPhone(p.os)) continue;
+        if (p.os === 'ios') continue;
         const r = await api.debugAsk(p.id, 'hello', {});
         hellos.set(p.id, { at: Date.now(), ok: !!(r && r.ok), data: (r && r.data) || {}, error: r && r.error });
       }
@@ -185,8 +186,10 @@ UI.tab({
     logShow.hidden = true;
     const logGo = (args, btn) => async () => {
       btn.disabled = true;
-      const r = await api.debugAsk(picked, 'log', { file: logFile.el.value || 'TwinDesk.log', ...args });
+      const id = picked;
+      const r = await api.debugAsk(id, 'log', { file: logFile.el.value || 'TwinDesk.log', ...args });
       btn.disabled = false;
+      if (picked !== id) return;
       if (!r.ok) { say(logBox, errText(r.error)); logShow.hidden = true; return; }
       const head = args.grep ? I18n.t('{count} lines with “{text}”', { count: r.data.lines, text: args.grep }) : `${r.data.file}: ${UI.bytes(r.size || 0)} of ${UI.bytes(r.data.size)}`;
       say(logBox, `${head}\n${r.path ? r.path + '\n' : ''}\n${r.text || ''}`);
@@ -295,7 +298,11 @@ UI.tab({
     async function drawPicked() {
       pickCard.hidden = !picked;
       if (!picked) return;
-      pickTitle.textContent = nameOf(picked);
+      const id = picked;
+      pickTitle.textContent = nameOf(id);
+      const phone = isAndroid(id);
+      for (const row of [statusRow, pvRow, shotRow, diagRow, restartRow]) row.hidden = phone;
+      if (phone) for (const output of [statusBox, shotImg, diagBox]) output.hidden = true;
       const h = picked === me ? { ok: true, data: { anyCommand: true, diags: (last && last.debug && last.debug.diags) || [] } } : hellos.get(picked);
       const tags = ['all', ...((last && last.debug && last.debug.tags) || [])];
       pvTag.options(tags.map((t) => ({ value: t, label: t === 'all' ? I18n.t('Everything') : t })));
@@ -303,11 +310,12 @@ UI.tab({
       diagSel.options(diags.map((d) => ({ value: d.name, label: d.label })));
       diagPeer.options(peersOf(last || {}).filter((p) => p.id !== picked).map((p) => ({ value: p.id, label: p.name })));
       drawDiagPeer();
-      cmdRow.hidden = !(h && h.data && h.data.anyCommand);
+      cmdRow.hidden = phone || !(h && h.data && h.data.anyCommand);
       cmdBox.hidden = cmdRow.hidden || !cmdBox.textContent;
       if (!logFile.el.dataset.for || logFile.el.dataset.for !== picked) {
         logFile.el.dataset.for = picked;
-        const r = await api.debugAsk(picked, 'files', {});
+        const r = await api.debugAsk(id, 'files', {});
+        if (picked !== id) return;
         if (r.ok) logFile.options(r.data.map((f) => ({ value: f.name, label: `${f.name === 'service' ? I18n.t('Full KVM service') : f.name === 'service-node' ? I18n.t('Full KVM machine node') : f.name} (${UI.bytes(f.size)})` })));
         else logFile.options([{ value: 'TwinDesk.log', label: 'TwinDesk.log' }]);
       }
@@ -343,9 +351,10 @@ UI.tab({
     }
 
     async function refreshStatus() {
-      if (!picked || !onScreen()) return;
-      const r = await api.debugAsk(picked, 'status', {});
-      if (!picked) return;
+      const id = picked;
+      if (!id || !onScreen() || isAndroid(id)) return;
+      const r = await api.debugAsk(id, 'status', {});
+      if (picked !== id) return;
       say(statusBox, r.ok ? statusText(r.data) : errText(r.error));
       statusRow.setHint(r.ok ? I18n.t('As of {time}', { time: new Date().toLocaleTimeString(I18n.locale) }) : '');
     }
@@ -354,7 +363,7 @@ UI.tab({
     function schedule() {
       clearInterval(statusTimer);
       statusTimer = null;
-      if (!picked || !statusSw.el.checked) return;
+      if (!picked || isAndroid(picked) || !statusSw.el.checked) return;
       const h = hellos.get(picked);
       const every = h && h.data && h.data.transport === 'ble' ? BLE_STATUS_MS : STATUS_MS;
       statusTimer = setInterval(refreshStatus, every);

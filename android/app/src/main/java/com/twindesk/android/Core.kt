@@ -976,6 +976,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
     override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) {
         val fromEmbedded = link.isEmbeddedSource(source)
         val t = m.optString("t")
+        if (t == Proto.T.PHONE_DBG) {
+            if (link.acceptsPostedMessage(source, fromEmbedded, m)) debugLog.onRequest(route, m)
+            return
+        }
         if (t == Proto.T.TASK_ALERT) {
             val alert = TaskAlertGate.parse(m.opt("id"), m.opt("title"), m.opt("ok"))
             main.post { taskAlerts.receive(alert, route) }
@@ -985,10 +989,6 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val pointerAt = if (t == Proto.T.PHONE_POINTER) SystemClock.uptimeMillis() else -1L
         main.post {
             if (!link.acceptsPostedMessage(source, fromEmbedded, m)) return@post
-            if (t == Proto.T.PHONE_DBG) {
-                debugLog.onRequest(route, m)
-                return@post
-            }
             if (updates.fork.onMessage(t, m, route)) return@post
             if (t == "chat.want") {
                 notifs.chatWant(m, route)

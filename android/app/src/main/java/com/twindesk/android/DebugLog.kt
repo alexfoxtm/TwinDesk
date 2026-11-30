@@ -22,6 +22,7 @@ class DebugLog(private val core: Core) {
     private var requests = 0
     private var nextEvent = 0L
     private var advertisedSocket: Any? = null
+    @Volatile private var routeEpoch = Any()
     val enabled: Boolean get() = consent != null
 
     init { record(Event.APP_STARTED) }
@@ -43,6 +44,7 @@ class DebugLog(private val core: Core) {
         synchronized(gate) {
             if (advertisedSocket === route?.marker) return
             advertisedSocket = route?.marker
+            routeEpoch = Any()
         }
         if (route != null) core.info.sendInfo(false)
     }
@@ -57,13 +59,15 @@ class DebugLog(private val core: Core) {
         }
         val at = System.currentTimeMillis()
         core.bg.execute {
-            if (generation === consent) runCatching { files.append(at, event) }
+            synchronized(gate) {
+                if (generation === consent) runCatching { files.append(at, event) }
+            }
         }
     }
 
     fun onRequest(route: Link.TrustedRoute?, m: JSONObject) {
         val req = (m.opt("req") as? String)?.takeIf(REQUEST_ID::matches) ?: return
-        val generation = synchronized(gate) {
+        val (generation, epoch) = synchronized(gate) {
             val active = consent ?: return
             val now = SystemClock.elapsedRealtime()
             if (busy || !current(route)) return
@@ -74,16 +78,18 @@ class DebugLog(private val core: Core) {
             if (requests >= REQUESTS_PER_SECOND) return
             busy = true
             requests++
-            active
+            active to routeEpoch
         }
         core.bg.execute {
             try {
-                if (generation !== consent || !current(route)) return@execute
+                if (generation !== consent || epoch !== routeEpoch || !current(route)) return@execute
                 val answer = runCatching { answer(m) }.getOrElse { JSONObject().put("error", "log unavailable") }
                 answer.put("t", Proto.T.PHONE_DBG_RES).put("req", req)
                 synchronized(core.store) {
                     synchronized(gate) {
-                        if (generation === consent && current(route)) core.link.sendFor(route, answer)
+                        if (generation === consent && epoch === routeEpoch && current(route)) {
+                            core.link.sendFor(route, answer)
+                        }
                     }
                 }
             } finally {

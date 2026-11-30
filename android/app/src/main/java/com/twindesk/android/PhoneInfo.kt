@@ -140,13 +140,14 @@ class PhoneInfo(core: Core) : Feature(core) {
             val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
             synchronized(this) {
                 val route = core.link.currentTrustedRoute()
-                val caps = if (core.debugLog.enabled && core.link.acceptsDiagnostic(route))
+                val diagnosticRoute = core.link.acceptsDiagnostic(route)
+                val caps = if (core.debugLog.enabled && diagnosticRoute)
                     listOf("mirror.native", "debug.log.safe") else listOf("mirror.native")
                 m.put("caps", jsonArray(caps))
                 val key = m.toString()
                 if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return@execute
-                if (image != null) m.put("wallpaper", image)
-                val sent = if (route != null) core.link.sendFor(route, m) else core.send(m)
+                if (image != null && !core.link.ble) m.put("wallpaper", image)
+                val sent = if (diagnosticRoute) core.link.sendFor(route, m) else core.send(m)
                 if (sent) {
                     lastSent = key
                     lastInfoSocket = route?.marker

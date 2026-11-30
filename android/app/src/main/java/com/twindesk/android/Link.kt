@@ -10,6 +10,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.InetAddresses
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -645,9 +647,22 @@ class Link(
     internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
         val w = matches(route) ?: return false
         if (ble || embedded || (cableOnly() && !wired)) return false
-        if (wired) return true
-        val (address, port) = endOf[w] ?: return false
-        return !Tailnet.isTailnet(address.removePrefix("[").removeSuffix("]")) && port !in Relay.ports
+        val address = w.request().url.host
+        if (wired) return address == "127.0.0.1" && w.request().url.port !in Relay.ports
+        val ip = runCatching { InetAddresses.parseNumericAddress(address) }.getOrNull() as? Inet4Address ?: return false
+        if (!ip.isSiteLocalAddress && !ip.isLinkLocalAddress) return false
+        val cm = context?.getSystemService(ConnectivityManager::class.java) ?: return false
+        return runCatching {
+            val network = dialNetwork[w] ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            val lan = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB))
+            if (!lan || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+            cm.getLinkProperties(network)?.routes?.any {
+                !it.isDefaultRoute && !it.hasGateway() && it.matches(ip)
+            } == true
+        }.getOrDefault(false)
     }
 
     // Only on the socket that is still this route. A retired socket, or a pair that has since
@@ -762,6 +777,7 @@ class Link(
 
     // Where each socket goes ("address", port), for the session's other HTTPS calls (Mirror.kt).
     private val endOf = java.util.concurrent.ConcurrentHashMap<WebSocket, Pair<String, Int>>()
+    private val dialNetwork = java.util.Collections.synchronizedMap(java.util.WeakHashMap<WebSocket, Network>())
 
     // The session's socket now: its address and port (127.0.0.1 through the cable or Bluetooth).
     fun endpoint(): Pair<String, Int>? = ws?.let { endOf[it] }
@@ -1148,7 +1164,12 @@ class Link(
 
     // Self-signed certificates: the fingerprint is the identity (pinned once paired).
     private fun socket(url: String, pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null): WebSocket {
+        val physical = if (bridge != null) null else network ?: runCatching {
+            val cm = context?.getSystemService(ConnectivityManager::class.java)
+            cm?.activeNetwork?.takeIf { cm.defaultProxy == null }
+        }.getOrNull()
         val w = client(pinFp, bridge, network).newWebSocket(Request.Builder().url(url).build(), Listener())
+        if (physical != null) dialNetwork[w] = physical
         if (bridge == null) Regex("^wss://([^:/]+):(\\d+)").find(url)?.let { endOf[w] = it.groupValues[1] to it.groupValues[2].toInt() }
         return w
     }

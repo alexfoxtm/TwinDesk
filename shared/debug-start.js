@@ -8,6 +8,7 @@
 'use strict';
 
 const { MeshDebug } = require('./meshdebug.js');
+const { phoneDebug } = require('./phone-debug.js');
 const { DebugLocal } = require('./debuglocal.js');
 const applog = require('./applog.js');
 const Quiet = require('./quiet.js');
@@ -157,10 +158,22 @@ function startDebug(opts) {
     return k.via.find((v) => { const vs = hub.sessions.get(v); return !!vs && vs.connected; }) || null;
   };
 
+  const phones = phoneDebug(hub, { cableKnows: opts.cableKnows });
+  let phonePermissionRevision = 0;
+  const isAndroid = (id) => {
+    const direct = hub.sessions.get(id);
+    if (direct && direct.connected) return direct.peerOs === P.OS.ANDROID;
+    return hub.mesh?.known().some((p) => p.id === id && p.os === P.OS.ANDROID) || false;
+  };
+
   const debug = new MeshDebug({
     bus: hub.bus,
     self: device.id,
     route,
+    phone: phones.tools,
+    phoneHop: phones.computerSocket,
+    phonePermissionRevision: () => phonePermissionRevision,
+    isAndroid,
     nameOf,
     transportOf: (id) => { const s = hub.sessions.get(id); return s ? s.transport : 'ip'; },
     queued: (id) => { const s = hub.sessions.get(id); return s ? s.bufferedAmount || 0 : 0; },
@@ -216,7 +229,10 @@ function startDebug(opts) {
   // Debug › This computer: {allow: [ids]} | {any: true | false} -> the next settings.mesh.debug.
   function next(o) {
     const d = { ...debugSettings(settings) };
-    if (o && Array.isArray(o.allow)) d.allow = o.allow;
+    if (o && Array.isArray(o.allow)) {
+      if (d.allow.some((id) => !o.allow.includes(id))) phonePermissionRevision++;
+      d.allow = o.allow;
+    }
     if (o && typeof o.any === 'boolean') d.anyCommandUntil = o.any ? Date.now() + require('./debug-settings.js').ANY_MAX : 0;
     return d;
   }
@@ -322,7 +338,7 @@ function startDebug(opts) {
     },
     devices: async () => {
       const peers = hub.peers({ indirect: true });
-      const hellos = await Promise.all(peers.map((p) => (P.isPhoneOs && P.isPhoneOs(p.os) ? Promise.resolve({ error: 'phone' })
+      const hellos = await Promise.all(peers.map((p) => (p.os === P.OS.IOS ? Promise.resolve({ error: 'phone' })
         : debug.ask(p.id, 'hello').then((r) => r.data, (e) => ({ error: e.code || e.message })))));
       const me = await local.hello();
       return [

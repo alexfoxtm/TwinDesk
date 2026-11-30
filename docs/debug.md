@@ -24,9 +24,34 @@ one switch per paired computer (`mesh.debug.allow` in `multi.json`).
 - Every request served is one line in that device's log (`[debug] nitro asked status`); a command is
   written in full. The tab says *{name} debugged this computer in the last 2 minutes*, with a badge.
 
+## Android app diagnostic logs
+
+On the phone, open **General › Diagnostics › Share TwinDesk diagnostic logs**. The switch is on by
+default, matching upstream's automatic collection. TwinDesk keeps timestamped app lifecycle and
+computer connection events in its private storage. It keeps three files of at most 64 KiB each and
+serves at most one request at a time and eight requests per second.
+
+On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
+**Logs**. The phone answers only its current authenticated paired computer on the local network or
+USB. LAN access requires an on-link private IPv4 route. USB requires a live cable nonce. Other computers use the existing Debug permission on that computer. For a relayed mesh
+request, both the requester and the forwarding computer need permission. This uses the mesh's
+direct computer links and excludes Bluetooth, Tailscale and TwinDesk Network routes.
+
+Turning the switch off stops sharing and collection immediately. The files stay on the phone and
+resume rotating when sharing is turned back on. A computer keeps any copies it already fetched in
+its Debug log folder. The files contain fixed TwinDesk event names and timestamps. Requests can list
+these files or read a bounded range. Android screenshots, commands and other device diagnostics
+are outside this feature.
+
+The active phone advertises `debug.log.safe` in `phone.info`. The paired computer asks with
+`phone.dbg {req, op: 'files'}` or `phone.dbg {req, op: 'read', name, from, len}`. The phone
+answers on that exact socket with `phone.dbg.res {req, files}`, `{req, size, data}` (base64 for
+the range) or `{req, error}`. Desktops use `dbg.req` / `dbg.res` with `phoneLog: true` on
+the mesh. Older Android clients can still use their existing features.
+
 ## Wire
 
-`shared/meshdebug.js`, on the hub's bus. New types; an older app or a phone ignores them.
+`shared/meshdebug.js`, on the hub's bus. An older app may ignore them. The paired computer answers Android log requests on the phone’s behalf.
 
 ```
 dbg.req {req, from, to, hops, op, args, bin? (put: a base64 piece of the file, at most 128 KB)}

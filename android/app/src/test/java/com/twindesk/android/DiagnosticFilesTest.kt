@@ -20,11 +20,6 @@ class DiagnosticFilesTest {
         val (size, tail) = files.read(name, expectedSize.toInt() - expected.length, DiagnosticFiles.MAX_BYTES)
         assertEquals(expectedSize, size)
         assertEquals(expected, tail.toString(Charsets.UTF_8))
-    }
-
-    @Test fun refusesOtherFilesAndInvalidRanges() {
-        val files = DiagnosticFiles(folder.newFolder())
-        files.append(1, DebugLog.Event.APP_STARTED)
         assertThrows(IllegalArgumentException::class.java) { files.read("../TwinDesk.log", 0, 1) }
         assertThrows(IllegalArgumentException::class.java) { files.read("TwinDesk.log", 0, DiagnosticFiles.MAX_BYTES + 1) }
         assertThrows(IllegalArgumentException::class.java) { files.read("TwinDesk.log", -1, 1) }
