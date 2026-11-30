@@ -263,13 +263,23 @@ class Displays extends EventEmitter {
     this.emit('change'); // revoke the stream and its input before asking the helper to destroy the display
   }
 
+  async _destroyExtra(slot, x) {
+    this.destroyingExtra = true;
+    try {
+      this._retireExtra(slot, x);
+      await this.helper.request('destroyDisplay', { slot });
+    } finally {
+      this.destroyingExtra = false;
+    }
+  }
+
   guardedExtraInput() {
     return !!this.helper.proc && this.extraSupport?.process === this.helper.proc && this.extraSupport.guarded;
   }
 
   async _probeExtraSupport() {
-    const process = this.helper.proc;
-    if (!process || this.extraSupport?.process === process) return;
+    const helperProcess = this.helper.proc;
+    if (!helperProcess || this.extraSupport?.process === helperProcess) return;
     let guarded = false;
     try {
       const reply = await this.helper.request('virtualDisplaySlots');
@@ -278,7 +288,7 @@ class Displays extends EventEmitter {
       // An old helper's reply is definitive. A timeout or outage can recover on the next apply.
       if (error.message !== 'unknown cmd virtualDisplaySlots') return;
     }
-    if (this.helper.proc === process) this.extraSupport = { process, guarded };
+    if (this.helper.proc === helperProcess) this.extraSupport = { process: helperProcess, guarded };
   }
 
   // Run in the slot-0 queue. Recheck the live settings after each asynchronous helper reply.
@@ -287,8 +297,7 @@ class Displays extends EventEmitter {
     for (const [slot, x] of this.extras) {
       const want = this._wantedExtra(slot);
       if (want === x.config && x.key === extraKey(want, hz)) continue;
-      this._retireExtra(slot, x);
-      await this.helper.request('destroyDisplay', { slot }).catch(() => {});
+      await this._destroyExtra(slot, x).catch(() => {});
     }
     if (!this.getSettings().sharing.on || !this.wantedExtras().length) return;
     // Older helpers would interpret a nonzero slot as slot 0. Probe before sending any slot commands.
@@ -317,16 +326,14 @@ class Displays extends EventEmitter {
         await this._waitForDisplay(x.id);
         if (this.extras.get(slot) !== x) continue;
         if (this._wantedExtra(slot) !== v || x.key !== extraKey(v, this.getSettings().virtual.hz || 60)) {
-          this._retireExtra(slot, x);
-          await this.helper.request('destroyDisplay', { slot });
+          await this._destroyExtra(slot, x);
           continue;
         }
         x.ready = true;
         this._changed();
       } catch (e) {
         if (this.extras.get(slot) === x) {
-          this._retireExtra(slot, x);
-          await this.helper.request('destroyDisplay', { slot }).catch(() => {});
+          await this._destroyExtra(slot, x).catch(() => {});
         }
         console.error(`[displays] added virtual display ${slot}: ${e.message}`);
       }
@@ -403,7 +410,8 @@ class Displays extends EventEmitter {
   // A blank capture-source ID is usable only if there is one unfiltered screen and no added
   // display is arriving or leaving. The fence changes even if the topology then returns to one.
   unnamedSourceFence(target) {
-    if (target.extra || this.retiringExtras.size || [...this.extras.values()].some((x) => !x.ready)) return null;
+    if (target.extra || this.destroyingExtra || this.retiringExtras.size ||
+        [...this.extras.values()].some((x) => !x.ready)) return null;
     const all = screen.getAllDisplays();
     return all.length === 1 && all[0].id === target.id && this._usable(all[0]) ? this.extraInstance : null;
   }

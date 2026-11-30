@@ -94,7 +94,10 @@ class StreamSet extends EventEmitter {
     const c = st.peer.current;
     const ios = c?.os === P.OS.IOS;
     const epochRequired = ios && st.viewerUsesInputEpoch === true;
-    const allowed = !this.inputLocked && this.input.enabled() && (epochRequired || c?.deviceId === this.hub.selectedId);
+    const extra = !!st.choice?.extra;
+    const allowed = !this.inputLocked && this.input.enabled() && (extra
+      ? epochRequired && this.displays.guardedExtraInput()
+      : epochRequired || c?.deviceId === this.hub.selectedId);
     const target = allowed ? st.inputTarget() : null;
     const bounds = target?.bounds;
     const mapping = bounds ? [target.id, target.extraInstance, bounds.x, bounds.y, bounds.width, bounds.height].join(':') : null;
@@ -104,8 +107,8 @@ class StreamSet extends EventEmitter {
       st.inputGrant = mapping ? { socket: c.conn, session: st.session, mapping, inputEpoch: ++this.inputEpoch, epochRequired, target } : null;
     }
 
-    // An iPad that negotiated epochs can control its scoped stream. A legacy iPad keeps its
-    // selected-viewer input path, still checked against the live socket, capture and policy.
+    // Added slots need epochs so queued input cannot follow the same socket to a new slot.
+    // A selected legacy iPad keeps its input path for ordinary displays.
     const on = ios ? !!st.inputGrant : allowed;
     const msg = { t: P.T.STREAM_INPUT, on };
     if (ios) {
@@ -241,6 +244,7 @@ class StreamSet extends EventEmitter {
         ? { mode: 'mirror', ...(extra ? { extra: extra.extra } : { displayId: Number(choice.displayId) }) }
         : { mode: choice.mode };
     }
+    st.targetChanged?.(this.hub.selectedId !== null && this.hub.selectedId !== id);
     if (typeof st.noteViewIdentity === 'function') st.noteViewIdentity();
     st.restart('target choice');
     this.emit('change');

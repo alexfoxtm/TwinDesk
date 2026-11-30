@@ -443,7 +443,7 @@ function sendScreenState() {
     const extra = ios && st?.choice?.extra;
     if (st?.scopedScreen && !extra) continue;
     const viewed = viewedBy.get(pid);
-    const input = ios ? !!st?.inputGrant : !!svc.input.enabled();
+    const input = ios || st?.choice?.extra ? !!st?.inputGrant : !!svc.input.enabled();
     const state = extra ? st.screenView(input) : msg;
     const m = { ...state, spaces: Spaces.offerSpaces(look, viewed), input };
     const desktops = Spaces.desktopCatalog(look, viewed, offer.named, { offerDisplays: false });

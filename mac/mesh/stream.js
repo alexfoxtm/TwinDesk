@@ -65,7 +65,7 @@ class Stream extends EventEmitter {
 
     this.choice = null; // this target's own choice {mode: 'none'|'mirror'|'virtual', displayId?}; null = the shared settings
     this.audioOk = () => true; // StreamSet: only the active target's stream carries the sound
-    this.scopedScreen = false;
+    this.scopeReason = null;
     this.scopedShare = false;
     this.scopedStop = false;
     this.screenState = null;
@@ -120,12 +120,10 @@ class Stream extends EventEmitter {
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
       this.waitingPolicy = false;
-      if (displayOverrideOwner.get(this.displays) === this) {
-        displayOverrideOwner.delete(this.displays);
-        this.displays.setOverride(null);
-      }
+      this._releaseDisplayOverride();
       if (!server.current) this._stopWindow('nothing connected');
-      this.scopedScreen = this.scopedShare = this.scopedStop = false;
+      this.scopeReason = null;
+      this.scopedShare = this.scopedStop = false;
       this.screenState = null;
     });
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old
@@ -189,12 +187,33 @@ class Stream extends EventEmitter {
     return 'mirror';
   }
 
-  // The selected viewer still uses the facade. An iOS viewer offered scoped controls
-  // keeps them for this connection even if the sidebar selection changes.
+  get scopedScreen() {
+    return this.scopeReason !== null;
+  }
+
+  _releaseDisplayOverride() {
+    if (displayOverrideOwner.get(this.displays) !== this) return;
+    displayOverrideOwner.delete(this.displays);
+    this.displays.setOverride(null);
+  }
+
+  targetChanged(unselected) {
+    if (this.choice?.extra) this._releaseDisplayOverride();
+    if (!this.choice && this.scopeReason === 'extra' && !unselected) {
+      this.scopeReason = null;
+      this.scopedShare = this.scopedStop = false;
+      this.screenState = null;
+    }
+    this.syncScopedScreen(unselected, false);
+  }
+
+  // Viewers offered scoped controls because they were unselected keep them for the connection.
+  // An extra alone scopes the selected viewer until the host chooses Default.
   syncScopedScreen(unselected, input) {
     const c = this.server.current;
     if (c?.os !== P.OS.IOS || !c.conn || (!unselected && !this.scopedScreen && !this.choice?.extra)) return;
-    this.scopedScreen = true;
+    if (unselected) this.scopeReason = 'unselected';
+    else if (!this.scopeReason) this.scopeReason = 'extra';
     const m = this.screenView(input);
     const allowed = m.remote;
     if (!allowed && this.scopedShare) {
@@ -290,17 +309,22 @@ class Stream extends EventEmitter {
   }
 
   async _source(target = this._target()) {
+    let unverified = false;
     for (let attempt = 0; attempt < 6; attempt++) {
+      const fence = target ? this.displays.unnamedSourceFence?.(target) : null;
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-      const listed = this.displays.list?.() || [];
+      const unnamed = sources.length === 1 && !sources[0].display_id;
       const src = target && (sources.find((s) => s.display_id === String(target.id)) ||
-        (!target.extra && sources.length === 1 && !sources[0].display_id && listed.length === 1 && String(listed[0].id) === String(target.id) ? sources[0] : null));
+        (unnamed && fence != null &&
+          fence === this.displays.unnamedSourceFence(target) ? sources[0] : null));
       if (src) return src;
+      if (unnamed && target && !target.extra) unverified = true;
       if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw new Error('Screen Recording permission required');
       if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 200));
     }
     const error = new Error('no display to share');
-    error.code = 'NO_DISPLAY';
+    // A temporarily ambiguous source does not make the ordinary display permanently uncapturable.
+    error.code = unverified ? 'UNVERIFIED_DISPLAY' : 'NO_DISPLAY';
     throw error;
   }
 
@@ -318,16 +342,23 @@ class Stream extends EventEmitter {
     const win = this.win;
     const captureId = win.webContents.id;
     byCapture.set(captureId, this);
-    win.once('closed', () => byCapture.delete(captureId));
-    win.webContents.on('render-process-gone', (_e, d) => {
-      console.error(`[stream] capture window gone: ${d.reason}`);
+    const lost = () => {
       byCapture.delete(captureId);
       if (this.win !== win) return;
       this.win = null;
-      this._scheduleRetry();
+      this._stopWindow('error: capture unavailable', true);
+      if (this.server.current && this._sharing()) this._scheduleRetry();
+    };
+    win.once('closed', lost);
+    win.webContents.on('render-process-gone', (_e, d) => {
+      console.error(`[stream] capture window gone: ${d.reason}`);
+      lost();
+      if (!win.isDestroyed()) win.destroy();
     });
     this.win.webContents.on('console-message', (e) => console.log(`[capture] ${e.message}`));
-    return this.win.loadFile(path.join(__dirname, '..', 'capture.html'));
+    return win.loadFile(path.join(__dirname, '..', 'capture.html')).catch((error) => {
+      if (this.win === win) throw error;
+    });
   }
 
   _toWindow(channel, msg) {
