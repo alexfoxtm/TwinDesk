@@ -553,6 +553,9 @@ async function renewRig(t, xcodebuild, opts = {}) {
   r.fresh = (patch = {}) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `fresh-${i}.mobileprovision`),
     JSON.stringify({ ...p, ExpirationDate: new Date((f.ends + 6 * 86400) * 1000).toISOString(), ...patch }))));
   r.exec = async (file, args, options) => {
+    if (r.identityInventoryError && file === '/usr/bin/security' && args[0] === 'find-identity') {
+      throw r.identityInventoryError;
+    }
     if (file === '/usr/bin/xcrun' && args[0] === 'xcodebuild') {
       r.xcode.push(args);
       options.signal?.throwIfAborted();
@@ -576,6 +579,36 @@ async function renewRig(t, xcodebuild, opts = {}) {
   r.original = ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision', ...Object.keys(unrelated)].sort();
   return r;
 }
+
+test('post-build identity inventory failure permits only a validated profile snapshot', async (t) => {
+  for (const cached of [false, true]) {
+    const rig = await renewRig(t, async (r) => {
+      r.identityInventoryError = new Error('fixture identity inventory unavailable');
+      return { stdout: 'ok' };
+    });
+    if (!cached) {
+      await Promise.all(rig.f.profiles.map((_, i) => fs.unlink(path.join(rig.f.profileDir, `${i}.mobileprovision`))));
+    }
+    const renewer = {
+      async renew(signal, options) {
+        const result = await rig.renewer.renew(signal, options);
+        await rig.fresh();
+        return result;
+      },
+    };
+    const developer = create({ exec: rig.f.exec, ipa: rig.f.ipa, tmp: rig.f.temp, profileDirs: [rig.f.profileDir], renewer });
+    const install = developer.install(target, new AbortController().signal, { renewWithin: 10 * 86400 });
+    if (cached) {
+      const receipt = await install;
+      assert.equal(receipt.renewal.state, 'failed');
+      assert.equal(receipt.expires, rig.f.ends);
+    } else {
+      await assert.rejects(install, { kind: 'xcode' });
+      assert.ok(!rig.f.calls.some((call) => call.includes('install app')));
+    }
+    assert.equal(rig.xcode.length, 1);
+  }
+});
 
 test('guarded automatic renewal: pinned arguments, profiles moved aside, fresh profiles validated, backup removed', async (t) => {
   const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: '** BUILD SUCCEEDED **', stderr: '' }; });

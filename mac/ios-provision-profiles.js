@@ -746,7 +746,7 @@ function create({
         try { list = await identities(signal); } catch (error) {
           signal.throwIfAborted();
           log(`could not read signing identities after renewal: ${redact(error.code || error.message)}`);
-          return { state: 'failed', message: FAILED };
+          return { state: 'failed', message: FAILED, identityCheckFailed: true };
         }
         const had = new Set(developmentIdentities(before));
         const added = developmentIdentities(list).filter((sha) => !had.has(sha));
