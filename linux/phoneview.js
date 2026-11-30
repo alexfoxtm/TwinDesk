@@ -439,6 +439,7 @@ class PhoneViews extends EventEmitter {
     win.on('focus', () => this.emit('focus'));
     win.on('blur', () => this.emit('focus'));
     win.on('move', () => this.emit('focus')); // moved to or off the crossing side (#356)
+    win.on('resize', () => this.emit('focus'));
     // Its warnings in the log (a decoder that failed: the picture that never came).
     win.webContents.on('console-message', (e, level, message) => {
       const lvl = e && e.level !== undefined ? e.level : level;

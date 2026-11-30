@@ -58,7 +58,7 @@ function fixture(platform, display, ozone = '') {
   return { view, kvm, config: () => config };
 }
 
-test('Linux and Windows reconfigure only the crossing side as a live focused window moves', () => {
+test('Linux and Windows reconfigure only the crossing side as a live focused window moves or resizes', () => {
   const display = { x: -1000, y: 200, width: 1000, height: 800 };
   for (const [platform, move] of [['linux', 'move'], ['windows', 'moved']]) {
     const { view, kvm, config } = fixture(platform, display);
@@ -74,6 +74,12 @@ test('Linux and Windows reconfigure only the crossing side as a live focused win
     view.win.bounds.x = -350;
     view.win.emit(move);
     assert.equal(config().driveOther, true, `${platform}: moving into the interior re-enables crossing`);
+    view.win.bounds.width = 350;
+    view.win.emit('resize');
+    assert.equal(config().driveOther, false, `${platform}: growing onto the crossing side holds it`);
+    view.win.bounds.width = 300;
+    view.win.emit('resize');
+    assert.equal(config().driveOther, true, `${platform}: shrinking away re-enables crossing`);
     view.win.bounds.x = -300;
     view.win.emit(move);
     assert.equal(config().driveOther, false, `${platform}: moving back to the crossing side holds it again`);
