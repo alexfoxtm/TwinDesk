@@ -11,7 +11,7 @@ const { digest, guestPair } = require('./debug-pair.js');
 
 const OPS = ['hello', 'files', 'log'];
 const MAX_BYTES = 64 * 1024;
-const NAME = /^TwinDesk\.log(?:\.[12])?$/;
+const NAMES = new Set(['TwinDesk.log', 'TwinDesk.log.1', 'TwinDesk.log.2']);
 const GRANT = /^[0-9a-f]{32}$/;
 const DESKTOPS = new Set([OS.MAC, OS.WIN, OS.LINUX]);
 const err = (code) => Object.assign(new Error(code), { code });
@@ -24,7 +24,7 @@ function fileList(files) {
   const names = new Set();
   const result = [];
   for (const f of files) {
-    if (typeof f?.name !== 'string' || !NAME.test(f.name) || !bounded(f.size, 1) || names.has(f.name)) return null;
+    if (typeof f?.name !== 'string' || !NAMES.has(f.name) || !bounded(f.size, 1) || names.has(f.name)) return null;
     names.add(f.name);
     result.push({ name: f.name, size: f.size });
   }
@@ -121,7 +121,7 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
   hub.bus.on(T.PHONE_DBG_GRANT, (m, id, source, socket) => {
     const tenure = authenticatedPhone(id);
     if (!tenure || tenure.ws !== (socket || source) ||
-        (m.grant !== null && (typeof m.grant !== 'string' || !GRANT.test(m.grant)))) return;
+        (m.grant !== null && (typeof m.grant !== 'string' || m.grant.length !== 32 || !GRANT.test(m.grant)))) return;
     if (tenure.consent === m.grant) return;
     tenure.consent = m.grant;
     recheck();
@@ -164,7 +164,7 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
         return list;
       },
       async read(name, from, len, permitted) {
-        if (!NAME.test(name) || !bounded(from) || !bounded(len, 1)) throw err('log unavailable');
+        if (!NAMES.has(name) || !bounded(from) || !bounded(len, 1)) throw err('log unavailable');
         const r = await ask({ op: 'read', name, from, len }, permitted);
         const bytes = decoded(r.data, len);
         if (!bounded(r.size, from) || !bytes || bytes.length !== Math.min(len, r.size - from)) throw err('log unavailable');
@@ -176,4 +176,4 @@ function phoneDebug(hub, { cableKnows = () => false, isLan = lanSocket } = {}) {
   return { tools, computerHop, pairIdentity, recheck };
 }
 
-module.exports = { phoneDebug, OPS, MAX_BYTES, NAME, bounded, decoded, fileList };
+module.exports = { phoneDebug, OPS, MAX_BYTES, NAMES, bounded, decoded, fileList };

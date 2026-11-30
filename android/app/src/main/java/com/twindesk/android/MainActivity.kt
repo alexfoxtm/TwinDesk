@@ -2447,7 +2447,8 @@ private fun GeneralPage(core: Core, v: Int) {
             core.debugLog.enabled, first = true,
         ) { core.debugLog.setEnabled(it) }
         core.debugLog.failedSetting?.let { requested ->
-            MacRow(tr("Couldn’t save the diagnostic log setting"), "") {
+            val saveError = tr("Couldn’t save the diagnostic log setting")
+            MacRow(saveError, "") {
                 Secondary(tr("Try again")) { core.debugLog.setEnabled(requested) }
             }
         }

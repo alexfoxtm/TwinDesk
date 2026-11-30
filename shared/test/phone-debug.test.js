@@ -219,6 +219,7 @@ test('phone log validation and queued sends reject malformed or retired grants, 
   x.interceptWith(m => m.t === 'dbg.phone.res' ? { ...m, bin: 'AA==', data: [{ name: FILE, size: 65_537 }] } : m);
   await assert.rejects(ask('files'), { code: 'log unavailable' });
   x.interceptWith(m => m);
+  await assert.rejects(ask('log', { file: FILE + '\n' }), { code: 'log unavailable' });
   x.answerWith(m => respond(m, { files: [{ name: FILE, size: LOG.length, path: '/fixture' }] }));
   assert.deepEqual((await ask('files')).data, [{ name: FILE, size: LOG.length }]);
 

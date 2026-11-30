@@ -32,7 +32,7 @@
 
 const fs = require('fs');
 const { randomBytes } = require('crypto');
-const { OPS: PHONE_OPS, MAX_BYTES: PHONE_BYTES, NAME: PHONE_NAME, bounded, decoded, fileList } = require('./phone-debug.js');
+const { OPS: PHONE_OPS, MAX_BYTES: PHONE_BYTES, NAMES: PHONE_NAMES, bounded, decoded, fileList } = require('./phone-debug.js');
 
 const PIECE = 128 * 1024; // bytes of `bin` in one dbg.res
 const HIGH_WATER = 512 * 1024; // queued on a socket: the next piece waits
@@ -192,7 +192,7 @@ class MeshDebug {
   // ---- passing on ----
 
   _onPhoneReq(m, sender, socket) {
-    if (!m || typeof m.req !== 'string' || !/^[0-9a-f]{32}$/.test(m.req) || m.from !== sender ||
+    if (!m || typeof m.req !== 'string' || m.req.length !== 32 || !/^[0-9a-f]{32}$/.test(m.req) || m.from !== sender ||
         !sender || m.hops !== 0 || m.bin !== undefined || typeof m.to !== 'string' || !m.to || m.to.length > 128 ||
         m.to === this.self || !this.isAndroid(m.to) || this.route(m.to) !== m.to) return;
     const args = phoneArgs(m.op, m.args);
@@ -479,7 +479,7 @@ function phoneArgs(op, input, normalize = false) {
   if (!PHONE_OPS.includes(op)) return null;
   if (op !== 'log') return {};
   const { file, from, len, tail, grep } = input || {};
-  if (typeof file !== 'string' || !PHONE_NAME.test(file)) return null;
+  if (typeof file !== 'string' || !PHONE_NAMES.has(file)) return null;
   const args = { file };
   if (grep !== undefined) {
     if (typeof grep !== 'string' || !grep || (!normalize && grep.length > 200)) return null;
