@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { create, pairedDevices, pinnedIdentity, TEAM, IDENTITY, APP } = require('../ios-developer-sign.js');
@@ -1188,27 +1189,121 @@ test('skip-renew and failed-renew installs record the localInstalls receipt on t
   assert.equal(failed.cfg.localInstalls[IPAD], installed, 'a failed renewal still records the valid cache');
 });
 
-test('an initializing lock is never taken, and a missing parent fails once', async (t) => {
+// A second process holds the real OS lock. The same process can open O_EXLOCK again, so the
+// deadline and the live-owner race have to be proved from outside.
+function holdRenewal(profileDir, { legacy = false } = {}) {
+  const modulePath = require.resolve('../ios-provision-profiles.js');
+  const lines = [
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    `const { tryRenewalGate } = require(${JSON.stringify(modulePath)});`,
+    `const profileDir = ${JSON.stringify(profileDir)};`,
+    'const gate = tryRenewalGate(profileDir);',
+    "if (!gate) { process.stderr.write('no gate\\n'); process.exit(2); }",
+  ];
+  if (legacy) {
+    lines.push(
+      "const lock = path.join(path.dirname(profileDir), '.twindesk-profile-renew.lock');",
+      'fs.mkdirSync(lock);',
+      "fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));",
+      "fs.writeFileSync(path.join(lock, 'sentinel'), 'live-owner');",
+      "fs.writeFileSync(lock + '.hold', process.pid + ':replacement\\n');",
+    );
+  }
+  lines.push("process.stdout.write('ready\\n');", 'setInterval(() => {}, 1000);');
+  const child = spawn(process.execPath, ['-e', lines.join('\n')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = '';
+  child.stderr.on('data', (chunk) => { err += chunk; });
+  let settled = false;
+  const ready = new Promise((resolve, reject) => {
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk;
+      if (!settled && buf.includes('ready')) { settled = true; resolve(); }
+    });
+    child.on('exit', (code) => {
+      if (!settled) { settled = true; reject(new Error(`holder exited ${code}: ${err}`)); }
+    });
+  });
+  return { child, ready };
+}
+
+async function stopHolder(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGKILL');
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise((resolve) => child.once('exit', resolve));
+}
+
+test('an abandoned lock directory is recovered, and a missing parent fails once', async (t) => {
   const r = await renewRig(t, async () => ({ stdout: 'ok' }), { waitMs: 0 });
   const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
   await fs.mkdir(lock);
+  await fs.writeFile(`${lock}.hold`, '999999:dead\n');
   await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  assert.equal(r.xcode.length, 0);
-  assert.equal(await fs.stat(lock).then(() => true, () => false), true);
+  assert.equal(r.xcode.length, 1, 'a directory left before its pid was published does not block the next renewal');
+  assert.equal(await fs.stat(lock).then(() => true, () => false), false);
+  assert.equal(await fs.stat(`${lock}.hold`).then(() => true, () => false), false);
+  assert.deepEqual(await r.names(), r.original);
+  assert.deepEqual(await r.leftovers(), []);
 
   const missing = path.join(r.f.temp, 'absent', 'UserData', 'profiles');
-  const controller = new AbortController();
-  let tries = 0;
-  const real = fs.mkdir;
-  t.mock.method(fs, 'mkdir', async (targetPath, ...args) => {
-    if (targetPath === path.join(path.dirname(missing), '.twindesk-profile-renew.lock')) tries += 1;
-    return real(targetPath, ...args);
+  const fsSync = require('node:fs');
+  const realOpen = fsSync.openSync;
+  let opens = 0;
+  t.mock.method(fsSync, 'openSync', (file, ...args) => {
+    if (String(file).endsWith('.twindesk-profile-renew.lock.gate')) opens += 1;
+    return realOpen.call(fsSync, file, ...args);
   });
+  let slept = 0;
   const renew = r.renew.create({
-    exec: r.exec, tmp: r.tmp, prefs: r.prefs, profileDir: missing, log: () => {}, processes: async () => [], waitMs: 0,
+    exec: r.exec, tmp: r.tmp, prefs: r.prefs, profileDir: missing, log: () => {}, processes: async () => [],
+    waitMs: 0, sleep: async () => { slept += 1; },
   });
-  const outcome = await renew.renew(controller.signal, { udid: IPAD });
-  assert.deepEqual({ attempts: tries, state: outcome.state }, { attempts: 1, state: 'failed' });
+  const outcome = await renew.renew(new AbortController().signal, { udid: IPAD });
+  assert.deepEqual({ opens, slept, state: outcome.state }, { opens: 1, slept: 0, state: 'failed' });
+});
+
+test('a live OS lock keeps its legacy directory, and the next renewal builds once that process is gone', async (t) => {
+  const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: 'ok' }; }, {
+    waitMs: 80, pollMs: 20, sleep: async (ms) => { await new Promise((resolve) => setTimeout(resolve, ms)); },
+  });
+  const holder = holdRenewal(r.f.profileDir, { legacy: true });
+  t.after(() => holder.child.kill('SIGKILL'));
+  await holder.ready;
+  const blocked = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
+  assert.equal(blocked.state, 'failed');
+  assert.equal(r.xcode.length, 0);
+  assert.equal(await fs.readFile(path.join(lock, 'sentinel'), 'utf8'), 'live-owner');
+  assert.match(await fs.readFile(`${lock}.hold`, 'utf8'), /replacement/);
+  assert.deepEqual(await r.names(), r.original);
+  await stopHolder(holder.child);
+  const next = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(next.state, 'current');
+  assert.equal(r.xcode.length, 1);
+  assert.equal(await fs.stat(lock).then(() => true, () => false), false);
+  assert.deepEqual(await r.leftovers(), []);
+});
+
+test('a renewal that wakes after its deadline does not take the lock the owner just released', async (t) => {
+  let clock = 0;
+  let holder;
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, {
+    waitMs: 10, pollMs: 1000, now: () => clock,
+    sleep: async (ms) => {
+      clock += ms + 1;
+      await stopHolder(holder.child);
+    },
+  });
+  holder = holdRenewal(r.f.profileDir);
+  t.after(() => holder.child.kill('SIGKILL'));
+  await holder.ready;
+  const blocked = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(blocked.state, 'failed');
+  assert.equal(r.xcode.length, 0);
+  assert.deepEqual(r.waits, [10]);
+  assert.deepEqual(await r.names(), r.original);
 });
 
 test('a competing build, a bad process list, and a fresh cache after the wait do not start another renewal', async (t) => {
