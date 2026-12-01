@@ -28,7 +28,7 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         move: (kind, a, b, smooth) => post({ k: 'move', kind, a, b, smooth: !!smooth }),
         ready: () => post({ k: 'ready' }),
         playing: (w, h) => post({ k: 'playing', w, h }),
-        videoState: (_, session, playing) => post({ k: 'videoState', session, playing }),
+        videoState: (generation, session, playing) => post({ k: 'videoState', generation, session, playing }),
         haptic: () => post({ k: 'haptic' }),
         tick: () => post({ k: 'tick' }),
         event: (name) => post({ k: 'event', name: String(name) }),

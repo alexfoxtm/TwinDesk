@@ -33,7 +33,7 @@
     ready: () => call('ready', window),
     event: (name) => call('event', name),
     playing: (w, h) => call('playing', w, h),
-    videoState: (_, session, playing) => call('videoState', session, playing),
+    videoState: (generation, session, playing) => call('videoState', window, generation, session, playing),
     setPad: (id, code) => call('setPad', id, code),
     pad() {}, // a Bluetooth gamepad: only the Android app
     tick() {},

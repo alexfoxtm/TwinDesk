@@ -16,7 +16,6 @@ package com.twindesk.android
 
 object DesktopSelect {
     const val MAX_DISPLAYS = 8
-    const val MAX_PICKER_DISPLAYS = MAX_DISPLAYS + 5
     const val MAX_LISTED = 64
     const val MAX_COUNT = 256
     const val WAIT_MS = 12000L
@@ -77,15 +76,15 @@ object DesktopSelect {
         if (rev < 0L || rev > 0xffffffffL) return null
         if (viewGen != null && (viewGen < 0L || viewGen > 0xffffffffL)) return null
         val view = cleanId(viewing)
-        val limit = if (picker) MAX_PICKER_DISPLAYS else MAX_DISPLAYS
+        val limit = if (picker) rows.size else MAX_DISPLAYS
         val displays = ArrayList<Display>(limit)
         for (row in rows) {
             if (displays.size >= limit) break
             val slot = row.slot?.takeIf { it in 1..4 }
-            val id = cleanId(row.id) ?: row.id.takeIf { row.selectable && slot != null && it == "slot:$slot" } ?: continue
+            val id = cleanId(row.id) ?: row.id.takeIf { picker && slot != null && it == "slot:$slot" } ?: continue
             if (displays.any { it.id == id || (slot != null && it.slot == slot) }) continue
             val count = row.count
-            if (count !in 0..MAX_COUNT || (count == 0 && !(picker && (row.selectable || id == view)))) continue
+            if (count !in 0..MAX_COUNT || (count == 0 && !(picker && (slot != null || row.selectable || id == view)))) continue
             val spaces = ArrayList<String>(minOf(row.spaces.size, MAX_LISTED))
             for (space in row.spaces) {
                 if (spaces.size >= MAX_LISTED) break

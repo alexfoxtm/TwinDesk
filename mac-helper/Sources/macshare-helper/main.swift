@@ -443,7 +443,9 @@ func handle(_ line: String) {
     let bounds = CGRect(x: x, y: y, width: w, height: h)
     if msg["virtualDisplay"] != nil {
 #if MULTI
-      guard msg["meshScreen"] is Int,
+      // WebHub has already authorized the exact request socket. Its input
+      // needs the same slot identity and bounds check without a native viewer epoch.
+      guard msg["meshScreen"] is Int || (msg["webScreen"] as? Bool) == true,
             let target = msg["virtualDisplay"] as? [String: Any], let slot = VirtualDisplays.slot(target["slot"]), slot > 0,
             let display = target["id"] as? UInt32, let instance = target["instance"] as? Int,
             virtualDisplays.matches(slot, id: display, instance: instance), CGDisplayBounds(display) == bounds else { return }

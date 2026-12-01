@@ -186,10 +186,15 @@ async function checkMesh() {
   ]), restart() {} };
   let sendState;
   let timer;
+  let webInvalidations = 0;
+  const refreshWeb = source.match(/onSpaceInvalidated: (.*), hub, mesh, layoutSync,/)[1];
+  const onSpaceInvalidated = vm.runInNewContext(refreshWeb, {
+    web: { hub: { _refreshScreenDesktops(delay) { assert.equal(delay, 100); webInvalidations++; } } },
+  });
   const spaceLook = vm.runInNewContext(wiring + listeners + '\nspaceLook;', {
     SpaceLook, meshLookOptions, helper, displays, input, server, stream,
     pushState: () => sendState(),
-    onHelperReady() {},
+    onHelperReady() {}, onSpaceInvalidated,
     setTimeout(fn) { timer = fn; return fn; },
     clearTimeout(fn) { if (timer === fn) timer = null; },
   });
@@ -238,6 +243,13 @@ async function checkMesh() {
   await finish({ ...look, spans: true });
   assert.equal(requests.length, 0, 'neither the old read nor its queued demand can follow selection');
   assert.equal(spaceLook.current(), look);
+
+  selected = null;
+  const beforeWeb = webInvalidations;
+  helper.emit('event', 'activeSpaceChanged');
+  flush();
+  assert.equal(requests.length, 0, 'there is no selected native route');
+  assert.equal(webInvalidations, beforeWeb + 1, 'the production helper listener still invalidates the Web-only picker');
 
   selected = phoneA;
   viewB = { id: '1', generation: 2, session: 1 };

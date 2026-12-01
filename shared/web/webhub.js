@@ -580,6 +580,7 @@ class WebHub extends EventEmitter {
         set.delete(ws);
         if (!set.size) this.socks.delete(dev);
       }
+      if (this.screenPicker && this.screenReq?.ws === ws) this._screenStop();
       if (!this.socks.has(dev)) this._devGone(dev);
       this.emit('change');
     });
@@ -605,13 +606,16 @@ class WebHub extends EventEmitter {
   _welcome(ws, dev, m) {
     this.pending.delete(ws);
     ws.dev = dev.id;
+    ws.screenRoute = str(m.screenRoute, 64);
     if (!this.socks.has(dev.id)) this.socks.set(dev.id, new Set());
     const before = this._primary(dev.id);
     this.socks.get(dev.id).add(ws);
-    if (this.screenPicker && before && this.screenDev === dev.id) this._cancelScreenPick();
+    const req = this.screenReq;
+    const replacesViewer = this.screenPicker && req?.dev === dev.id && ws.screenRoute && req.ws !== ws &&
+      req.ws?.screenRoute === ws.screenRoute;
     // It moved to the cable (or back to Wi-Fi when the cable came out) while watching: the stream
     // starts again on the new link once its old socket has closed.
-    if (before && before.link !== ws.link && this.screenDev === dev.id && this.screenReq && this.screenReq.dev === dev.id) {
+    if (!this.screenPicker && before && before.link !== ws.link && this.screenDev === dev.id && this.screenReq && this.screenReq.dev === dev.id) {
       clearTimeout(this.relinkTimer);
       this.relinkTimer = setTimeout(() => {
         const d = this.devices.find((x) => x.id === dev.id);
@@ -635,7 +639,8 @@ class WebHub extends EventEmitter {
       this._sendWs(ws, { t: 'notifs.all', items: this.notifs });
       this._wantNotifs();
     }
-    this._sendWs(ws, { t: 'screen.state', status: this.screenDev === dev.id ? this.screen.status : 'off', touch: !!this.touch });
+    this._sendWs(ws, { t: 'screen.state', status: this.screenDev === dev.id && (!this.screenPicker || this.screenReq?.ws === ws) ? this.screen.status : 'off', touch: !!this.touch });
+    if (replacesViewer) this._screenStart(dev, req.m, ws, this.screenBinding);
     this._sendWs(ws, this._alertsMsg(dev));
     if (this.devLocal) this._devState().then((x) => this._sendWs(ws, x));
     if (this.smbInfo) this._sendWs(ws, this._mount());
@@ -766,13 +771,14 @@ class WebHub extends EventEmitter {
       return this.emit('change');
     }
     if (t === 'screen.start') return this._screenStart(dev, m, ws);
-    if (t === 'screen.stop') return this.screenDev === dev.id && (!this.screenPicker || this._primary(dev.id) === ws) && this._screenStop();
+    if (t === 'screen.stop') return this.screenDev === dev.id && (!this.screenPicker || this._screenSocket(dev.id, ws)) && this._screenStop();
     if (t === 'screen.pick') return this._screenPick(dev, m, ws);
     if (t === 'screen.desktops' && this._ownsScreen(dev, ws)) return this._refreshScreenDesktops();
     if (t === 'screen.space' && this._ownsScreen(dev, ws)) return this._screenSpace(dev, m, ws);
-    if ((t === 'rtc.ice' || /^(cam|mic|scr)\.ice$/.test(t)) && !this._onLink(dev.id, m.candidate, true)) return;
+    if ((t === 'rtc.ice' || /^(cam|mic|scr)\.ice$/.test(t)) &&
+        !this._onLink(dev.id, m.candidate, true, t === 'rtc.ice' && this.screenPicker ? ws : undefined)) return;
     if (t === 'rtc.answer' || t === 'rtc.ice') return this.screenDev === dev.id && this.capture &&
-      (!this.screenPicker || this._primary(dev.id) === ws) && this.capture.remote(m);
+      (!this.screenPicker || this._screenSocket(dev.id, ws)) && this.capture.remote(m);
     if (/^(cam|mic|scr)\.(offer|ice|stop)$/.test(t)) {
       const kind = t.split('.')[0];
       const key = kind === 'cam' ? 'camera' : kind === 'mic' ? 'mic' : 'share';
@@ -848,8 +854,7 @@ class WebHub extends EventEmitter {
 
   // On the cable, a candidate counts only on that link: this computer's own address there, or (from
   // the phone) one on the same subnet. Names (mDNS candidates) and anything unparsed are kept.
-  _onLink(devId, cand, fromPhone) {
-    const ws = this._primary(devId);
+  _onLink(devId, cand, fromPhone, ws = this._primary(devId)) {
     if (!ws || ws.link !== 'USB-C' || !cand) return true;
     const a = candAddr(cand);
     if (!a) return true;
@@ -863,12 +868,12 @@ class WebHub extends EventEmitter {
   }
 
   _sendRtc(devId, m, only = null) {
-    if (m && m.candidate && /\.ice$/.test(m.t || '') && !this._onLink(devId, m.candidate, false)) return true;
+    if (m && m.candidate && /\.ice$/.test(m.t || '') && !this._onLink(devId, m.candidate, false, only || undefined)) return true;
     if (m && typeof m.sdp === 'string' && /\.(offer|answer)$/.test(m.t || '')) {
-      const ws = this._primary(devId);
-      if (ws && ws.link === 'USB-C') m = { ...m, sdp: m.sdp.split(/\r\n/).filter((l) => !l.startsWith('a=candidate:') || this._onLink(devId, l.slice(2), false)).join('\r\n') };
+      const ws = only || this._primary(devId);
+      if (ws && ws.link === 'USB-C') m = { ...m, sdp: m.sdp.split(/\r\n/).filter((l) => !l.startsWith('a=candidate:') || this._onLink(devId, l.slice(2), false, ws)).join('\r\n') };
     }
-    return only ? (this._primary(devId) === only && this._sendWs(only, m)) : this._send(devId, m);
+    return only ? this._sendWs(only, m) : this._send(devId, m);
   }
 
   _sendWs(ws, m) {
@@ -880,15 +885,18 @@ class WebHub extends EventEmitter {
   }
 
   // ---- screen and sound to one phone ----
+  _screenSocket(id, ws) {
+    return this.screenReq?.dev === id && this.screenReq.ws === ws && ws?.readyState === 1;
+  }
+
   _ownsScreen(dev, ws) {
-    return !!this.screenPicker && this.screenDev === dev.id && this.screen.video &&
-      this.screenReq?.ws === ws && ws?.readyState === 1 && this._primary(dev.id) === ws && this.allow(dev).screen;
+    return !!this.screenPicker && this.screen.video && this._screenSocket(dev.id, ws) && this.allow(dev).screen;
   }
 
   _screenView() {
     const a = this.capture?.active;
     if (this.screen.status !== 'live' || !a?.target) return null;
-    const d = a.displayBinding ? a.displayBinding.target() : this.screenPicker.target(a.target.id);
+    const d = this.capture.viewTarget();
     return d ? { ...d, session: a.session, generation: a.session } : null;
   }
 
@@ -912,19 +920,33 @@ class WebHub extends EventEmitter {
       const key = JSON.stringify(m);
       if (this.screenState?.ws !== ws || this.screenState.key !== key) this._sendWs(ws, m);
       this.screenState = { ws, key };
-    } else this._send(this.screenDev, m);
+    } else if (this.screenPicker && this.screenReq?.ws) this._sendWs(this.screenReq.ws, m);
+    else this._send(this.screenDev, m);
   }
 
   _screenModes(al, offer) {
-    return offer.offerDisplays ? [...(offer.named.length ? ['mirror'] : []), ...(al.extend ? ['extend'] : [])] : [];
+    return offer.offerDisplays ? [...(offer.named.length || offer.mirrorFallback != null ? ['mirror'] : []), ...(al.extend ? ['extend'] : [])] : [];
   }
 
-  _refreshScreenDesktops() {
-    if (!this.screenPicker || !this._screenView()) return;
+  _refreshScreenDesktops(delay = 0) {
+    if (!this.screenPicker) return;
+    const target = this._screenView();
+    if (!target) return;
     const req = this.screenReq;
     const dev = this.devices.find((d) => d.id === req?.dev);
     if (!dev || !this._ownsScreen(dev, req.ws)) return;
-    this.screenPicker.refresh(() => this._screenView(), () => this.screenReq === req && this._ownsScreen(dev, req.ws));
+    const still = () => {
+      const current = this._screenView();
+      return this.screenReq === req && this._ownsScreen(dev, req.ws) &&
+        current?.id === target.id && current.generation === target.generation && current.extraInstance === target.extraInstance;
+    };
+    const refresh = () => {
+      if (still()) this.screenPicker.refresh(() => this._screenView(), still);
+    };
+    if (delay) {
+      clearTimeout(this.screenLookTimer);
+      this.screenLookTimer = setTimeout(refresh, delay);
+    } else refresh();
   }
 
   _screenSpace(dev, msg, ws) {
@@ -941,8 +963,9 @@ class WebHub extends EventEmitter {
 
   _cancelScreenPick() {
     if (!this.pendingScreenPick) return;
-    this.screenPicker.release(this.pendingScreenPick);
+    const pick = this.pendingScreenPick;
     this.pendingScreenPick = null;
+    this.screenPicker.release(pick);
   }
 
   async _screenPick(dev, m, ws) {
@@ -950,22 +973,24 @@ class WebHub extends EventEmitter {
     const al = this.allow(dev);
     const offer = this.screenPicker.offer(al);
     const choice = Picks.scopedChoice(m, offer, this._screenModes(al, offer));
+    const req = this.screenReq;
     const reply = (ok) => {
-      if (this._ownsScreen(dev, ws)) this._sendWs(ws, { t: 'screen.pick.result', request: m.request, ok });
+      if (this._ownsScreen(dev, ws) && (ok || this.screenReq === req)) this._sendWs(ws, { t: 'screen.pick.result', request: m.request, ok });
     };
     if (!choice) return reply(false);
     this._cancelScreenPick();
     const pending = this.pendingScreenPick = {};
-    const req = this.screenReq;
+    const still = () => this.pendingScreenPick === pending && this.screenReq === req && this._ownsScreen(dev, ws);
     try {
-      const display = await this.screenPicker.resolve(choice, pending);
-      if (this.pendingScreenPick !== pending || this.screenReq !== req || !this._ownsScreen(dev, ws)) return;
+      const display = await this.screenPicker.resolve(choice, pending, still);
+      if (!still()) return;
       const allowed = this.allow(dev);
       const current = this.screenPicker.offer(allowed);
       if (!display || !Picks.scopedChoice(m, current, this._screenModes(allowed, current))) return reply(false);
       this.pendingScreenPick = null;
       const target = () => this.screenPicker.target(display.id, display.extraInstance);
-      const binding = { target, owner: pending, extend: choice.mode === 'virtual' || choice.displaySlot != null };
+      const binding = { target, owner: pending, extend: choice.mode === 'virtual' || choice.displaySlot != null,
+        mode: choice.mode === 'virtual' ? 'extend' : 'mirror' };
       if (!target()) { this.screenPicker.release(pending); return reply(false); }
       this._screenStart(dev, { ...req.m, mode: choice.mode === 'virtual' ? 'extend' : 'mirror' }, ws, binding);
       reply(true);
@@ -978,45 +1003,62 @@ class WebHub extends EventEmitter {
 
   _screenStart(dev, m, ws, binding = undefined) {
     if (!this.capture) return this._sendWs(ws, { t: 'screen.state', status: 'error: not on this computer' });
-    if (this.screenPicker && this._primary(dev.id) !== ws) return;
+    if (this.screenPicker && (ws?.dev !== dev.id || ws.readyState !== 1)) return;
     const al = this.allow(dev);
     if (!al.screen && m.video !== false) return this._sendWs(ws, { t: 'screen.state', status: `error: Viewing this screen is off for ${dev.name} on ${this.self().name}` });
     if (!al.sound && m.video === false) return this._sendWs(ws, { t: 'screen.state', status: `error: Sound is off for ${dev.name} on ${this.self().name}` });
     this._cancelScreenPick();
     if (this.screenPicker) {
-      if (binding === undefined && this.screenDev === dev.id && m.video !== false) binding = this.screenBinding;
-      if (this.screenBinding && this.screenBinding !== binding) this.screenPicker.release(this.screenBinding.owner);
+      if (binding === undefined && this._screenSocket(dev.id, ws) && m.video !== false) binding = this.screenBinding;
+      if (!binding && m.video !== false && this.screenPicker.initialTarget) {
+        const display = this.screenPicker.initialTarget(al.display);
+        if (!display) return this._sendWs(ws, { t: 'screen.state', status: 'error: no display to share' });
+        binding = { target: () => this.screenPicker.target(display.id, display.extraInstance), mode: 'mirror' };
+      }
+      if (this.screenBinding?.owner && this.screenBinding !== binding) this.screenPicker.release(this.screenBinding.owner);
+      const previous = this.screenReq;
+      if (previous?.ws && previous.ws !== ws &&
+          (previous.dev !== dev.id || !ws.screenRoute || previous.ws.screenRoute !== ws.screenRoute)) this._sendScreenStop(previous.ws);
       this.screenBinding = binding;
       if (this.inBus.current) { this.inBus.current = null; this.inBus.emit('closed'); }
     }
-    if (this.screenDev && this.screenDev !== dev.id) this._send(this.screenDev, { t: 'screen.state', status: 'off', why: `${dev.name} is watching now` });
+    if (!this.screenPicker && this.screenDev && this.screenDev !== dev.id) this._send(this.screenDev, { t: 'screen.state', status: 'off', why: `${dev.name} is watching now` });
     this.screenDev = dev.id;
     this.screenReq = { dev: dev.id, m, ws };
     const video = m.video !== false;
     const audio = !!m.audio && al.sound;
-    const mode = binding ? (binding.target()?.virtual ? 'extend' : 'mirror')
+    const mode = binding ? binding.mode
       : m.mode === 'extend' && al.extend && this.extendable && this.extendable() ? 'extend' : 'mirror';
     this.screen = { status: 'starting', video, audio, mode };
-    this._send(dev.id, { t: 'stream.info', audio });
+    if (this.screenPicker) this._sendWs(ws, { t: 'stream.info', audio });
+    else this._send(dev.id, { t: 'stream.info', audio });
     if (video) this.inBus.current = { id: dev.id, name: dev.name, os: dev.os };
     const maxH = Math.max(360, Math.min(al.maxH || 2160, Number(m.maxH) || 1080));
     this.capture.start({ video, audio, mode, displayBinding: binding, dev: { id: dev.id, name: dev.name, w: Number(m.w) || 0, h: Number(m.h) || 0 }, maxH, fps: al.fps || Math.max(15, Math.min(60, Number(m.fps) || 60)), mbps: al.mbps || Math.max(2, Math.min(40, Number(m.mbps) || 12)) });
     this.emit('change');
   }
 
+  _sendScreenStop(ws) {
+    this._sendWs(ws, { t: 'stream.stop' });
+    this._sendWs(ws, { t: 'screen.state', status: 'off', on: false });
+  }
+
   _screenStop() {
     const dev = this.screenDev;
+    const ws = this.screenReq?.ws;
     this.screenDev = null;
     this.screenReq = null;
     this._cancelScreenPick();
-    if (this.screenBinding) this.screenPicker.release(this.screenBinding.owner);
+    if (this.screenBinding?.owner) this.screenPicker.release(this.screenBinding.owner);
     this.screenBinding = null;
     this.screenState = null;
     clearTimeout(this.relinkTimer);
+    clearTimeout(this.screenLookTimer);
     this.screen = { status: 'off', video: false, audio: false };
     if (this.capture) this.capture.stop();
     if (this.inBus.current) { this.inBus.current = null; this.inBus.emit('closed'); }
-    if (dev) { this._send(dev, { t: 'stream.stop' }); this._send(dev, { t: 'screen.state', status: 'off', on: false }); }
+    if (this.screenPicker && ws) this._sendScreenStop(ws);
+    else if (dev) { this._send(dev, { t: 'stream.stop' }); this._send(dev, { t: 'screen.state', status: 'off', on: false }); }
     this.emit('change');
   }
 

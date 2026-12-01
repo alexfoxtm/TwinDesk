@@ -415,6 +415,7 @@
   }
 
   // ---------------------------------------------------------------- the socket
+  const screenRoute = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
   let ws = null;
   let tries = 0;
   let retry = null;
@@ -424,8 +425,14 @@
   // old one closes once the new one is welcomed, so nothing stops in between.
   let via = ''; // the cable address the socket uses, '' for the page's own host
   let prev = null; // the socket being moved away from, until the new one is welcomed
+  let resumeScreen = false;
   let lastPong = 0;
-  const send = (m) => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } return false; };
+  const send = (m) => {
+    const socket = prev?.sock || ws;
+    if (socket?.readyState !== 1) return false;
+    socket.send(JSON.stringify(m));
+    return true;
+  };
   const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${via ? `${via}${location.port ? `:${location.port}` : ''}` : location.host}/ws`;
 
   function moveTo(host) {
@@ -479,7 +486,7 @@
     if (S.creds && !quiet) { S.conn = S.conn === 'offline' ? 'offline' : 'connecting'; render(); }
     sock.onopen = () => {
       tries = 0;
-      if (S.creds) sock.send(JSON.stringify({ t: 'hello', id: S.creds.id, key: S.creds.key, os: ME.os, model: ME.model, name: load().name || '' }));
+      if (S.creds) sock.send(JSON.stringify({ t: 'hello', id: S.creds.id, key: S.creds.key, os: ME.os, model: ME.model, name: load().name || '', screenRoute }));
       else if (S.pairCode && S.pairCode.length === 6 && !holdForInstall()) pair(S.pairCode);
     };
     sock.onmessage = (e) => {
@@ -496,7 +503,11 @@
       ws = null;
       if (prev && moveBack()) return render();
       // The cable came out under it: straight back on the page's own address.
-      if (via && e.code !== 4001 && e.code !== 4002 && !S.paused) { via = ''; tries = 0; return connect(true); }
+      if (via && e.code !== 4001 && e.code !== 4002 && !S.paused) {
+        resumeScreen = overlay?.kind === 'viewer';
+        if (resumeScreen) { retireViewerOffer(); paintBar(); }
+        via = ''; tries = 0; return connect(true);
+      }
       if (e.code === 4001) return dropCreds(tr('This device was removed on the computer. Pair again to reconnect.'));
       if (e.code === 4002 || S.paused) { // Disconnect, here or on the computer: off until Connect
         S.paused = S.paused || 'computer';
@@ -535,7 +546,7 @@
   function pair(code) {
     S.pairErr = '';
     if (!ws || ws.readyState !== 1) { S.pairCode = code; return connect(); }
-    send({ t: 'pair', code, os: ME.os, model: ME.model, name: load().name || ME.model });
+    send({ t: 'pair', code, os: ME.os, model: ME.model, name: load().name || ME.model, screenRoute });
   }
 
   let pingTimer;
@@ -557,7 +568,17 @@
         S.pc = m.pc;
         S.link = m.link || '';
         S.conn = 'online';
-        if (prev) { const p = prev.sock; prev = null; try { p.close(1000, 'moved'); } catch (_) {} if (S.link === 'USB-C') toast(tr('Connected to {name} over USB-C', { name: pcName() })); }
+        if (prev) {
+          const p = prev.sock;
+          resumeScreen = p.readyState !== 1 && overlay?.kind === 'viewer';
+          prev = null;
+          retireViewerOffer();
+          paintBar();
+          try { p.close(1000, 'moved'); } catch (_) {}
+          if (S.link === 'USB-C') toast(tr('Connected to {name} over USB-C', { name: pcName() }));
+        }
+        if (resumeScreen && overlay?.kind === 'viewer') startScreen();
+        resumeScreen = false;
         keepCreds();
         frame();
         break;
@@ -595,7 +616,7 @@
         toFrame('viewer', { t: 'screen.state', on: S.screen.on, touch: S.screen.touch });
         if (m.status === 'off' && m.why) toast(m.why);
         if (S.screen.status.startsWith('error')) toast(S.screen.status.replace(/^error: /, ''));
-        if (m.status === 'off') S.picture = null;
+        if (m.status === 'off') { S.picture = null; retireViewerOffer(); }
         paintBar();
         refresh('receive', 'sound', 'overview');
         break;
@@ -608,9 +629,15 @@
       case 'rtc.offer': case 'rtc.ice': case 'stream.info': case 'stream.stop':
         if (S.listening) listenMsg(m);
         else {
-          if (m.t === 'rtc.offer' || m.t === 'stream.stop') {
-            webOfferCapture = m.t === 'rtc.offer' ? m.session : null;
-            webDecodedCapture = null;
+          if (m.t === 'rtc.offer') {
+            if (overlay?.kind !== 'viewer') break;
+            retireViewerOffer();
+            webOfferCapture = m.session;
+            webViewerGeneration = webViewerGeneration % 0x7fffffff + 1;
+            m = { ...m, viewerGeneration: webViewerGeneration };
+            paintBar();
+          } else if (m.t === 'stream.stop') {
+            retireViewerOffer();
             paintBar();
           }
           toFrame('viewer', m);
@@ -2271,11 +2298,17 @@
 
   // ---------------------------------------------------------------- the phone app's pages, full screen
   const frames = { viewer: null, remote: null };
+  let webViewerGeneration = 0;
   let webOfferCapture = null;
   let webDecodedCapture = null;
   let displayPickRequest = 0;
   const queued = { viewer: [], remote: [] };
   let overlay = null;
+
+  function retireViewerOffer() {
+    webOfferCapture = null;
+    webDecodedCapture = null;
+  }
 
   function toFrame(kind, m) {
     const w = frames[kind];
@@ -2312,6 +2345,7 @@
   window.TDHost = {
     tr: (text, vars) => { let v = {}; try { v = JSON.parse(vars || '{}'); } catch (_) {} return tr(text, v); },
     ready(kind, win) {
+      if (kind === 'viewer' && (overlay?.kind !== 'viewer' || overlay.frame.contentWindow !== win)) return;
       frames[kind] = win;
       toFrame(kind, optsFor(kind));
       if (kind === 'remote') { send({ t: 'remote.hello' }); if (S.remote) toFrame('remote', S.remote); }
@@ -2336,8 +2370,9 @@
     },
     setPad(kind, id, code) { prefs.pad[id] = code; savePrefs(); toFrame('remote', optsFor('remote')); },
     playing(kind, w, h) { S.picture = w && h ? [w, h] : null; refresh('receive'); },
-    videoState(kind, session, playing) {
-      if (kind !== 'viewer' || overlay?.kind !== 'viewer' || session !== webOfferCapture) return;
+    videoState(kind, frame, generation, session, playing) {
+      if (kind !== 'viewer' || overlay?.kind !== 'viewer' || frames.viewer !== frame ||
+          webOfferCapture == null || session !== webOfferCapture || generation !== webViewerGeneration) return;
       const value = playing ? session : null;
       if (webDecodedCapture === value) return;
       webDecodedCapture = value;
@@ -2363,9 +2398,10 @@
     return (cat?.displays || []).map((d) => {
       const viewed = d.id === cat.viewing;
       const available = S.screen.on && S.screen.displayPicker && d.selectable && !viewed;
-      const status = viewed ? tr('Viewing') : d.slot && d.id === `slot:${d.slot}` ? tr('Start virtual display')
+      const status = viewed ? tr('Viewing') : d.selectable && d.slot && d.id === `slot:${d.slot}` ? tr('Start virtual display')
         : d.primary ? tr('Main display') : '';
-      const ready = viewed && S.screen.desktopControl && prefs.control && !S.screen.spaceHold && cat.capture === webDecodedCapture;
+      const ready = viewed && S.screen.desktopControl && prefs.control && !S.screen.spaceHold &&
+        webDecodedCapture != null && cat.capture === webDecodedCapture;
       const display = el('button', { type: 'button', disabled: !available, 'aria-current': viewed ? 'true' : 'false',
         onclick: () => pickViewerDisplay(d.slot ? { displaySlot: d.slot } : { displayId: d.id }) }, [
         icon('display'), el('span', { text: d.name || tr('This screen') }), status && el('small', { text: status }),
@@ -2391,15 +2427,17 @@
       let hideT = null;
       const bar = el('div', { class: 'vbar' });
       const displayList = el('div', { class: 'viewer-display-list' });
+      const displayModes = el('div', { class: 'viewer-display-modes' });
       const displaySheet = el('dialog', { class: 'viewer-displays', 'aria-labelledby': 'viewer-displays-title' }, [
         el('header', {}, [el('h2', { id: 'viewer-displays-title', text: tr('Displays & desktops') }),
           btn(tr('Done'), () => displaySheet.close(), 'small')]),
-        displayList,
+        displayModes, displayList,
       ]);
       let displayKey = '';
       const openDisplays = () => {
-        displayList.replaceChildren(...displayRows());
         displaySheet.showModal();
+        displayKey = '';
+        paintBar();
         send({ t: 'screen.desktops' });
       };
       const handle = el('button', { class: 'vhandle', 'aria-label': tr('Show the bar'), onclick: () => wake() });
@@ -2418,9 +2456,16 @@
         };
         const shown = S.screen.on && S.screen.desktops?.displays?.length > 0;
         if (displaySheet.open) {
-          const key = JSON.stringify([S.screen.desktops, S.screen.on, S.screen.desktopControl, S.screen.spaceHold, webDecodedCapture]);
+          const key = JSON.stringify([S.screen.desktops, S.screen.on, S.screen.desktopControl, S.screen.spaceHold, webDecodedCapture, S.screen.modes, mode]);
           if (!shown) displaySheet.close();
-          else if (key !== displayKey) { displayKey = key; displayList.replaceChildren(...displayRows()); }
+          else if (key !== displayKey) {
+            displayKey = key;
+            displayModes.replaceChildren(...(picker ? [['mirror', mirror, tr('Mirror')], ['extend', ext, tr('Extend')]]
+              .filter(([, offered]) => offered)
+              .map(([value, , label]) => el('button', { type: 'button', class: 'btn small',
+                'aria-pressed': value === mode ? 'true' : 'false', text: label, onclick: () => pickMode(value) })) : []));
+            displayList.replaceChildren(...displayRows());
+          }
         }
         bar.replaceChildren(...[
           shown ? b('display', tr('Displays & desktops'), openDisplays) : null,
@@ -2439,7 +2484,7 @@
       if (prefs.full && document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     }
     const wrap = el('div', { class: 'overlay' }, kids);
-    overlay = { kind, mode, el: wrap };
+    overlay = { kind, mode, el: wrap, frame: f };
     queued[kind] = [];
     document.body.append(wrap);
     lockScreen(true);
@@ -2452,7 +2497,7 @@
     if (o.kind === 'viewer' && !quiet) send({ t: 'screen.stop' });
     if (o.kind === 'remote' && !quiet) send({ t: 'remote.release' });
     frames[o.kind] = null;
-    if (o.kind === 'viewer') { webOfferCapture = null; webDecodedCapture = null; }
+    if (o.kind === 'viewer') retireViewerOffer();
     if (o.lock) o.lock.release().catch(() => {});
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     o.el.remove();

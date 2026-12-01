@@ -16,11 +16,12 @@ const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 class Input {
-  constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true } = {}) {
+  constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true, webScreen = false } = {}) {
     this.server = server;
     this.helper = helper;
     this.displays = displays;
     this.enabled = enabled;
+    this.webScreen = webScreen;
     this.swapKeys = swapKeys; // (from): Ctrl and Cmd swapped for that device's keys
     this.dirty = false; // something may be held in the helper
     this.from = null; // the device whose input came last (Multi-device)
@@ -66,7 +67,10 @@ class Input {
     if (!target) return false;
     const route = { bounds: target.bounds };
     if (meshScreen) route.meshScreen = meshScreen;
-    if (target.extra) route.virtualDisplay = { slot: target.extra, id: target.id, instance: target.extraInstance };
+    if (target.extra) {
+      route.virtualDisplay = { slot: target.extra, id: target.id, instance: target.extraInstance };
+      if (this.webScreen) route.webScreen = true;
+    }
     let ev;
     switch (msg.t) {
       case P.T.IN_MOVE:

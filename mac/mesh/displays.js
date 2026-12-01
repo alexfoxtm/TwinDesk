@@ -18,20 +18,37 @@ class MeshDisplays extends Displays {
     return this.list().find((d) => d.virtual) || null;
   }
 
+  mirrorFallback() {
+    return this._fallback() ? this.virtualTarget() : null;
+  }
+
+  mirrorTarget() {
+    const physical = this.list().filter((d) => !d.virtual && !d.extra);
+    return physical.find((d) => d.primary) || physical[0] || this.mirrorFallback();
+  }
+
   viewerOffer(remote, allowSlots = true) {
     const configurations = this.wantedExtras();
     const list = this.list();
     const meshSlots = Array.from({ length: allowSlots ? MAX_EXTRA : 0 }, (_, index) => {
       const slot = index + 1;
+      const displayId = list.find((d) => d.extra === slot)?.id;
       return { slot, name: configurations.find((v) => v.slot === slot)?.name || `TwinDesk ${slot + 1}`,
-        displayId: list.find((d) => d.extra === slot)?.id };
+        displayId, selectable: displayId != null || !this.extraStartsUnsupported() };
     });
-    return Spaces.catalogOffer(list, { remote, held: this.holds.has('apps-open'), mesh: true, meshSlots });
+    return { ...Spaces.catalogOffer(list, { remote, held: this.holds.has('apps-open'), mesh: true, meshSlots }),
+      mirrorFallback: this.mirrorFallback()?.id };
   }
 
-  async startViewerSlot(slot, save, owner) {
+  async startViewerSlot(slot, save, owner, still = () => true) {
     if (!Number.isInteger(slot) || slot < 1 || slot > MAX_EXTRA) return null;
+    const configured = this.wantedExtras().find((v) => v.slot === slot);
+    if (!this.extraDisplay(slot)) {
+      await this._probeExtraSupport();
+      if (!still() || this.extraStartsUnsupported()) return null;
+    }
     const list = this.wantedExtras();
+    if (configured && !list.includes(configured)) return null;
     const config = list.find((v) => v.slot === slot) || { slot, name: `TwinDesk ${slot + 1}`, width: 1920, height: 1080, hiDPI: false };
     if (!list.includes(config)) {
       this.getSettings().virtuals = [...list, config];

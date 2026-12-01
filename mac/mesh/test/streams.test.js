@@ -11,6 +11,8 @@ const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const P = require('../../../shared/protocol.js');
 const Spaces = require('../../../shared/mac-spaces.js');
+const Picks = require('../../../shared/screen-pick.js');
+const { WebHub } = require('../../../shared/web/webhub.js');
 const { StreamSet } = require('../streams.js');
 const { Input } = require('../../input.js');
 const { SpaceSwitch } = require('../../space-switch.js');
@@ -83,7 +85,7 @@ test('a stream per device, choices of their own, the single-stream API follows t
   }
 });
 
-function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
+function receiveFixture(A, { realDisplays = false, beforeSlotStart, headless = false } = {}) {
   const screen = new EventEmitter();
   const nativeDisplays = new Map();
   const slotIds = new Map();
@@ -93,10 +95,10 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
     id, label: `Display ${id}`, size: { width, height }, bounds: { x, y, width, height }, scaleFactor,
   });
   const primary = makeDisplay(1, 1512, 982, 0, 0, 2);
-  screen.getAllDisplays = () => [primary, ...nativeDisplays.values()];
-  screen.getPrimaryDisplay = () => primary;
+  screen.getAllDisplays = () => [...(headless ? [] : [primary]), ...nativeDisplays.values()];
+  screen.getPrimaryDisplay = () => (headless ? nativeDisplays.get(0) : primary) || { id: 0 };
   const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
-  let displayRequest;
+  let displayRequest, webDisplayRequest;
   let nextContents = 0;
   let probeReply = { maxSlot: 4, guardedInput: true };
   let captureSources = () => screen.getAllDisplays().map(({ id }) => ({
@@ -116,7 +118,10 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
   }
   const electron = {
     screen, ipcMain, BrowserWindow: CaptureWindow, webContents: { fromFrame: (frame) => frame },
-    session: { defaultSession: { setDisplayMediaRequestHandler(fn) { displayRequest = fn; } } },
+    session: {
+      defaultSession: { setDisplayMediaRequestHandler(fn) { displayRequest = fn; } },
+      fromPartition: () => ({ setDisplayMediaRequestHandler(fn) { webDisplayRequest = fn; } }),
+    },
     desktopCapturer: { getSources: async () => captureSources() },
     systemPreferences: { getMediaAccessStatus: () => 'granted' },
   };
@@ -127,7 +132,7 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
     if (request === './store' && parent.filename === ipcPath) return { saveSettings() {} };
     return load.call(this, request, parent, isMain);
   };
-  let Stream, DirectDisplays, MeshDisplays, setupIpc;
+  let Stream, DirectDisplays, MeshDisplays, WebCap, setupIpc;
   try {
     delete require.cache[require.resolve('../stream.js')];
     ({ Stream } = require('../stream.js'));
@@ -138,9 +143,12 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
       ({ Displays: MeshDisplays } = require('../displays.js'));
       delete require.cache[ipcPath];
       ({ setupIpc } = require(ipcPath));
+      const webcap = require.resolve('../../../shared/web/webcap.js');
+      delete require.cache[webcap];
+      ({ WebCap } = require(webcap));
     }
   } finally { Module._load = load; }
-  const settings = { sharing: { on: false, remote: true }, virtual: { enabled: false } };
+  const settings = { sharing: { on: false, remote: true }, virtual: { enabled: false, width: 1920, height: 1080 } };
   const target = { id: 1, label: 'Built-in', primary: true, pixelWidth: 3024, pixelHeight: 1964,
     bounds: { x: 0, y: 0, width: 1512, height: 982 } };
   const left = { id: 2, label: 'Left', pixelWidth: 1920, pixelHeight: 1080,
@@ -163,6 +171,7 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
       }
       const { slot = 0, instance, width, height, hiDPI } = args;
       if (command === 'destroyDisplay') return removeDisplay(slot);
+      if (slot && beforeSlotStart) await beforeSlotStart(slot);
       const id = slotIds.get(slot) ?? 100 + slot;
       const d = makeDisplay(id, width, height, slot * -2600, slot * 650, hiDPI ? 2 : 1);
       nativeDisplays.set(slot, d);
@@ -180,10 +189,7 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
   });
   const set = new StreamSet({
     hub: A.hub, server: A.server, displays, input,
-    startSlot: realDisplays ? async (slot) => {
-      if (beforeSlotStart) await beforeSlotStart(slot);
-      return displays.startViewerSlot(slot, () => {});
-    } : null,
+    startSlot: realDisplays ? (slot, owner, still) => displays.startViewerSlot(slot, () => {}, owner, still) : null,
     make: (peer) => {
       const stream = new Stream(peer, displays, () => settings, { release() {}, loopback() {} });
       if (!realDisplays) {
@@ -206,6 +212,8 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
     makeDirectDisplays: () => new DirectDisplays(helper, () => settings),
     setProbeReply: (reply) => { probeReply = reply; },
     setCaptureSources: (lookup) => { captureSources = lookup; },
+    makeWebCap: (options) => new WebCap(options),
+    webSourceFor: () => new Promise((resolve) => webDisplayRequest({}, resolve)),
     sourceFor: (frame) => new Promise((resolve) => displayRequest({ frame }, resolve)) };
 }
 
@@ -273,6 +281,148 @@ test('picker catalogs two physical displays and all slots and only reassigns the
       assert.strictEqual(stopped.filter((viewer) => viewer === other.id).length, secondStops);
       assert.strictEqual(settings.sharing.displayId, 1);
     }
+    for (let id = 3; id <= 10; id++) nativeDisplays.set(-id, makeDisplay(id, 1920, 1080, -1920 * id, 0));
+    const all = set.viewerOffer(one);
+    const many = Spaces.desktopCatalog(look, one.viewedDisplay(), all.named, all);
+    assert.strictEqual(many.displays.filter((row) => row.slot).length, 4);
+    assert.ok(many.displays.some((row) => row.id === '10' && row.selectable));
+    requester.send({ t: T.SCREEN_PICK, request: 3, displayId: '10' });
+    assert.strictEqual((await requester.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === 3)).ok, true);
+    await waitFor(() => one.viewedDisplay()?.id === 10, 'the late physical row is assignable');
+  } finally { close(A); }
+});
+
+function meshWebPicker(displays, settings, overrides = {}) {
+  const main = readFileSync(require.resolve('../main.js'), 'utf8');
+  const adapter = main.slice(main.indexOf('    screenPicker: {'), main.indexOf('    input: (bus, target)'));
+  const svc = { displays, input: { enabled: () => true } };
+  return { ...runInNewContext(`({ ${adapter} }).screenPicker`, { svc, settings, save() {} }), ...overrides };
+}
+
+test('native and Web Extend and Mirror keep a second Default capture on the same display', async () => {
+  const A = await node('A');
+  try {
+    const { set, displays, settings, started, stopped, sourceFor, makeWebCap, webSourceFor, injected, helper } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.web = {};
+    const { other, ipad, connect } = await ipadFixture(A);
+    const client = await connect();
+    const requester = set.byId.get(ipad.id);
+    const unchanged = set.byId.get(other.id);
+    for (const c of [other.client, client]) c.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true });
+    await waitFor(() => requester.viewedDisplay()?.id === 1 && unchanged.viewedDisplay()?.id === 1, 'both Default streams are live');
+    const fixed = { active: unchanged.active, win: unchanged.win, starts: started.slice(), stops: stopped.slice() };
+    const verify = async () => {
+      await displays.applying;
+      displays.emit('change');
+      assert.strictEqual(unchanged.choice, null);
+      assert.strictEqual(unchanged._target()?.id, 1);
+      assert.strictEqual(unchanged.active, fixed.active);
+      assert.strictEqual(unchanged.win, fixed.win);
+      assert.strictEqual((await sourceFor(fixed.win.webContents)).video.display_id, '1');
+      assert.deepStrictEqual(started.filter(([id]) => id === other.id), fixed.starts.filter(([id]) => id === other.id));
+      assert.deepStrictEqual(stopped.filter((id) => id === other.id), fixed.stops.filter((id) => id === other.id));
+    };
+    let req = 0;
+    const pick = async (mode) => {
+      client.send({ t: T.SCREEN_PICK, request: ++req, mode });
+      assert.strictEqual((await client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === req)).ok, true);
+    };
+    await pick('extend');
+    await waitFor(() => requester.viewedDisplay()?.id === 100, 'the native requester gets Extend');
+    await verify();
+    await pick('mirror');
+    await waitFor(() => requester.viewedDisplay()?.id === 1, 'the native requester returns to Mirror');
+    await verify();
+
+    const dev = { id: 'web', name: 'Web' };
+    const ws = { dev: dev.id, readyState: 1, send() {} };
+    const capture = { start(options) { this.id = options.displayBinding.target().id; }, stop() {} };
+    const web = Object.assign(Object.create(WebHub.prototype), new EventEmitter(), {
+      capture, screenPicker: meshWebPicker(displays, settings), allow: () => ({ screen: true, extend: true }),
+      inBus: new EventEmitter(), devices: [dev],
+    });
+    web._screenStart(dev, {}, ws);
+    for (const [index, mode, id] of [[1, 'extend', 100], [2, 'mirror', 1]]) {
+      await web._screenPick(dev, { request: index, mode }, ws);
+      assert.strictEqual(capture.id, id);
+      await verify();
+    }
+    web._screenStop();
+
+    settings.virtuals = [{ slot: 1, width: 1920, height: 1080 }];
+    await displays.applyVirtual();
+    const extra = displays.extraDisplay(1);
+    web.allow = () => ({ screen: true, extend: true, control: true, display: String(extra.id) });
+    const webCap = makeWebCap({ unnamedSourceFence: web.screenPicker.unnamedSourceFence, worklet: '' });
+    web.capture = {
+      start(options) { webCap.active = { session: 5, displayBinding: options.displayBinding }; web.screen.status = 'live'; },
+      stop() { webCap.active = null; },
+      get active() { return webCap.active; },
+      viewTarget: () => webCap.viewTarget(),
+    };
+    web._screenStart(dev, {}, ws);
+    assert.strictEqual((await webSourceFor()).video.display_id, String(extra.id));
+    const viewed = web._screenView();
+    const offer = web.screenPicker.offer(web.allow(dev));
+    assert.strictEqual(Spaces.desktopCatalog(null, viewed, offer.named, offer).viewing, String(extra.id));
+    const wire = readFileSync(require.resolve('../../../shared/web/webwire.js'), 'utf8');
+    const control = wire.slice(wire.indexOf('  if (o.input) o.input('), wire.indexOf('  let remote = null;'));
+    const main = readFileSync(require.resolve('../main.js'), 'utf8');
+    const createInput = main.slice(main.indexOf('    input: (bus, target)'), main.indexOf('    remote: (bus, getSettings)'));
+    const input = runInNewContext(`({ ${createInput} }).input`, { Input, svc: { helper }, settings: { web: {}, keys: {} }, apple: () => false });
+    runInNewContext(control, { o: { input, screenPicker: web.screenPicker }, hub: web, capture: webCap });
+    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.3, y: 0.4 });
+    assert.deepStrictEqual(injected.at(-1).virtualDisplay, { slot: 1, id: extra.id, instance: extra.extraInstance });
+    assert.strictEqual(injected.at(-1).webScreen, true);
+    assert.strictEqual(injected.at(-1).meshScreen, undefined);
+    settings.virtuals = [];
+    await displays.applyVirtual();
+    const inputCount = injected.length;
+    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.5, y: 0.6 });
+    assert.strictEqual(injected.length, inputCount);
+    assert.strictEqual(web._screenView(), null);
+    web._screenStop();
+
+    settings.virtual.enabled = true;
+    await displays.applyVirtual();
+    assert.strictEqual(displays.target()?.id, 100, 'host Extend still defines Default');
+    settings.virtual.enabled = false;
+    await displays.hold('apps-open', true);
+    assert.strictEqual(displays.target()?.id, 100, 'apps-open still takes priority');
+    await displays.hold('apps-open', false);
+  } finally { close(A); }
+});
+
+test('headless Mirror retains the verified fallback and follows a returning monitor', async () => {
+  const A = await node('A');
+  try {
+    const { set, displays, settings, nativeDisplays, makeDisplay, screen } = receiveFixture(A, { realDisplays: true, headless: true });
+    settings.sharing.on = true;
+    const paired = await pairPhone(A, { name: 'Picker' });
+    await helloPhone(paired.client, paired);
+    const { id, client } = paired;
+    client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true });
+    const viewer = set.byId.get(id);
+    await waitFor(() => viewer.viewedDisplay()?.id === 100, 'headless fallback is live');
+    await displays.hold('another-extend', true, true);
+    for (const [request, mode] of [[1, 'extend'], [2, 'mirror']]) {
+      const offer = set.viewerOffer(viewer);
+      assert.strictEqual(offer.named.length, 0);
+      assert.ok(set.viewerModes(viewer, offer).includes(mode));
+      client.send({ t: T.SCREEN_PICK, request, mode });
+      assert.strictEqual((await client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request)).ok, true);
+    }
+    await waitFor(() => viewer.viewedDisplay()?.id === 100, 'Mirror keeps the verified fallback');
+    assert.ok(!displays.holds.has(viewer));
+    assert.ok(displays.holds.has('another-extend'));
+    assert.strictEqual(viewer.screenView(false).mode, 'mirror');
+    const monitor = makeDisplay(2, 1920, 1080, 0, 0);
+    nativeDisplays.set(-1, monitor);
+    screen.emit('display-added', {}, monitor);
+    await waitFor(() => viewer.viewedDisplay()?.id === 2, 'Mirror follows the returning physical display');
+    assert.strictEqual(displays.virtualTarget()?.id, 100, 'the other owner still holds Extend');
+    await displays.hold('another-extend', false);
   } finally { close(A); }
 });
 
@@ -280,21 +430,25 @@ test('a delayed slot pick cannot replace a newer assignment or survive Stop', as
   const A = await node('A');
   try {
     let release, starting;
-    const { set, settings, nativeDisplays, makeDisplay, started } = receiveFixture(A, { realDisplays: true,
+    const { set, displays, nativeDisplays, makeDisplay, started } = receiveFixture(A, { realDisplays: true,
       beforeSlotStart: () => { starting = true; return new Promise((resolve) => { release = resolve; }); } });
     nativeDisplays.set(-1, makeDisplay(2, 1920, 1080, -1920, 0));
-    settings.sharing = { on: true, remote: true, displayId: 1 };
-    const p = await pairPhone(A, { name: 'Picker' });
-    await helloPhone(p.client, p);
+    const { ipad, connect } = await ipadFixture(A);
+    const p = { id: ipad.id, client: await connect() };
     p.client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true });
+    start(p.client);
     const viewer = set.byId.get(p.id);
     await waitFor(() => viewer.viewedDisplay()?.id === 1, 'viewer receives the initial picture');
     for (const [request, slot, supersede] of [[1, 3, () => set.setTarget(p.id, { mode: 'mirror', displayId: 2 })],
-      [2, 4, () => { settings.sharing.on = false; set.stop('off'); }]]) {
+      [2, 4, () => viewer.stop('off')]]) {
       starting = false;
       p.client.send({ t: T.SCREEN_PICK, request, displaySlot: slot });
       await waitFor(() => starting, 'slot creation is pending');
+      const pending = viewer.pendingDisplayPick;
+      assert.strictEqual(displays.extraHolds.get(pending), slot);
       supersede();
+      assert.strictEqual(viewer.pendingDisplayPick, null);
+      assert.ok(!displays.extraHolds.has(pending), 'the hold was released before the helper answered');
       release();
       const result = await p.client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request);
       assert.deepStrictEqual([result.ok, result.error], [false, 'stale']);
@@ -308,36 +462,44 @@ test('a delayed slot pick cannot replace a newer assignment or survive Stop', as
 test('a non-selected iPad can receive its own screen again after reconnect', async () => {
   const A = await node('A');
   try {
-    const { set, settings, started } = receiveFixture(A);
+    const { set, displays, settings, started } = receiveFixture(A, { realDisplays: true });
     const { other, ipad, connect } = await ipadFixture(A);
 
     const first = await connect();
     const st = set.byId.get(ipad.id);
     assert.strictEqual(A.hub.selectedId, other.id);
-    accept(first);
+    first.send({ t: T.SCREEN_POLICY, accept: true, inputEpoch: true, displayPicker: true });
     await waitFor(() => st.viewer === true, 'iPad policy reached its own Stream');
     assert.strictEqual(started.length, 0, 'policy alone cannot start sharing that is off');
     start(first);
     await waitFor(() => started.length === 1, 'the unselected iPad’s own capture', 800);
     assert.deepStrictEqual(started.map(([id]) => id), [ipad.id]);
-    await first.until((m) => m.t === T.SCREEN_STATE && m.on);
+    assert.strictEqual(st.screenView(false).on, true);
+    first.send({ t: T.SCREEN_PICK, request: 1, displaySlot: 1 });
+    assert.strictEqual((await first.until((m) => m.t === T.SCREEN_PICK_RESULT)).ok, true);
+    await waitFor(() => st.viewedDisplay()?.extra === 1, 'the scoped picker supports an added slot');
     const retiredSocket = st.peer.current.conn;
 
     assert.strictEqual(A.hub.select(ipad.id), true);
     first.close();
     await waitFor(() => !st.active && !st.peer.current, 'iPad sender retired');
+    await displays.applying;
+    assert.strictEqual(displays.extraDisplay(1), null);
+    assert.strictEqual(st.choice, null);
+    assert.strictEqual(set.table[ipad.id], undefined);
     assert.strictEqual(A.hub.selectedId, other.id);
     const next = await connect();
     assert.strictEqual(set.byId.get(ipad.id), st);
     assert.strictEqual(st.viewer, null, 'the scoped client event reset viewer policy');
-    assert.strictEqual(started.length, 1);
+    assert.strictEqual(started.length, 2);
     await next.until((m) => m.t === T.SCREEN_STATE && !m.on && m.remote);
     st.peer.route.deliver({ t: T.SCREEN_POLICY, accept: true }, retiredSocket);
     assert.strictEqual(st.viewer, null, 'retired socket cannot accept for the replacement');
     accept(next);
     start(next);
-    await waitFor(() => started.length === 2, 'fresh policy and Start restarted the iPad’s sender');
-    assert.ok(started[1][1] > started[0][1]);
+    await waitFor(() => started.length === 3, 'fresh policy and Start restarted the iPad’s sender');
+    assert.ok(started[2][1] > started[1][1]);
+    assert.strictEqual(st._target()?.id, 1);
     assert.strictEqual(next.count(T.STREAM_INFO), 1);
     st.peer.route.deliver({ t: T.SCREEN_CTL, share: false, close: true }, retiredSocket);
     assert.ok(st.active, 'retired socket cannot stop the replacement');
@@ -347,7 +509,7 @@ test('a non-selected iPad can receive its own screen again after reconnect', asy
     accept(next);
     await acceptedAgain;
     await next.until((m) => m.t === T.STREAM_STOP);
-    assert.strictEqual(started.length, 2, 'repeated acceptance does not undo Stop');
+    assert.strictEqual(started.length, 3, 'repeated acceptance does not undo Stop');
     assert.strictEqual(settings.sharing.on, false);
     assert.strictEqual(A.hub.selectedId, other.id);
     assert.strictEqual(other.client.count(T.STREAM_INFO), 0);
@@ -631,8 +793,7 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
   const A = await node('A');
   try {
     const { set, settings, displays, helper, displayCommands, makeDirectDisplays, nativeDisplays,
-      screen, setProbeReply, setCaptureSources } = receiveFixture(A, { realDisplays: true });
-    const { viewerPick } = require('../../../shared/screen-pick.js');
+      screen, setProbeReply, setCaptureSources, makeWebCap, webSourceFor } = receiveFixture(A, { realDisplays: true });
     settings.sharing.on = true;
     settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
     const direct = makeDirectDisplays();
@@ -640,8 +801,8 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     assert.deepStrictEqual(displayCommands, []);
     assert.deepStrictEqual(direct.wantedExtras(), []);
     assert.deepStrictEqual(direct.list().map((d) => d.id), [1]);
-    assert.strictEqual(viewerPick({ displayId: 101 }, direct.list()).ok, false);
-    const picked = viewerPick({ displayId: 1 }, direct.list());
+    assert.strictEqual(Picks.viewerPick({ displayId: 101 }, direct.list()).ok, false);
+    const picked = Picks.viewerPick({ displayId: 1 }, direct.list());
     settings.sharing.displayId = picked.displayId;
     assert.strictEqual(direct.target().id, picked.displayId);
 
@@ -652,11 +813,22 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     setProbeReply(new Error('helper: virtualDisplaySlots timed out'));
     await displays.applyVirtual();
     assert.strictEqual(displays.extraDisplay(1), null);
+    assert.ok(displays.viewerOffer(true).meshSlots.every((row) => row.selectable), 'a timeout still permits retry');
     setProbeReply({ maxSlot: 4 }); // Older binary advertised slots without a guarded capability.
     await displays.applyVirtual();
     await displays.applyVirtual();
     assert.strictEqual(displays.extraDisplay(1), null);
     assert.deepStrictEqual(displayCommands, Array.from({ length: 2 }, () => ['virtualDisplaySlots', undefined]));
+    const unsupported = displays.viewerOffer(true);
+    assert.strictEqual(unsupported.meshSlots.length, 4);
+    assert.ok(unsupported.meshSlots.every((row) => !row.selectable));
+    assert.ok(Spaces.desktopCatalog(null, null, unsupported.named, unsupported).displays
+      .filter((row) => row.slot).every((row) => !row.selectable));
+    assert.strictEqual(Picks.scopedChoice({ displaySlot: 2 }, unsupported, []), null);
+    let saves = 0;
+    assert.strictEqual(await displays.startViewerSlot(2, () => saves++, {}), null);
+    assert.strictEqual(saves, 0);
+    assert.deepStrictEqual(settings.virtuals.map((row) => row.slot), [1]);
     helper.proc = {};
     setProbeReply({ maxSlot: 4, guardedInput: true });
 
@@ -707,6 +879,16 @@ test('added displays require a current guarded Mesh helper and never hide ambigu
     screen.emit('display-removed', {}, late);
     await waitFor(() => displays.unnamedSourceFence(target) != null, 'Electron reconciled the removal');
     assert.strictEqual(await st._source(target), unnamed);
+    const screenPicker = meshWebPicker(displays, settings);
+    const webCap = makeWebCap({ unnamedSourceFence: screenPicker.unnamedSourceFence, worklet: '' });
+    webCap.active = { displayBinding: { target: () => screenPicker.target(target.id) } };
+    assert.strictEqual((await webSourceFor()).video, unnamed);
+    assert.strictEqual(webCap.viewTarget().id, target.id, 'the exact unnamed source grants input its matching target');
+    setCaptureSources(() => [unnamed, { display_id: '', id: 'screen:ambiguous:0' }]);
+    webCap.active = { displayBinding: { target: () => screenPicker.target(target.id) } };
+    assert.deepStrictEqual(await webSourceFor(), {});
+    assert.strictEqual(webCap.viewTarget(), null);
+    setCaptureSources(() => [unnamed]);
   } finally {
     close(A);
   }
@@ -1175,17 +1357,29 @@ test('added-slot desktop switches stay bound to the authenticated viewer’s inp
       }
       assert.ok(cmd === 'spacesAbort' || cmd === 'spacesCommit', cmd);
     };
-    const switchDesktop = () => {
-      const start = client.inbox.length;
-      client.send({ t: T.SCREEN_SPACE, dir: 'next', displayId: String(extra.id) });
-      return client.until((m) => m.t === T.SCREEN_SPACE_RESULT && client.inbox.indexOf(m) >= start);
+    const switchDesktop = (viewer = client) => {
+      const start = viewer.inbox.length;
+      viewer.send({ t: T.SCREEN_SPACE, dir: 'next', displayId: String(extra.id) });
+      return viewer.until((m) => m.t === T.SCREEN_SPACE_RESULT && viewer.inbox.indexOf(m) >= start);
     };
 
     assert.strictEqual((await switchDesktop()).ok, false, 'a live view without input cannot switch');
     assert.deepStrictEqual(calls, []);
 
+    const phone = await pairPhone(A, { name: 'Android', os: P.OS.ANDROID });
+    await helloPhone(phone.client, phone);
+    phone.client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true, inputEpoch: true });
+    const android = set.byId.get(phone.id);
+    assert.ok(set.setTarget(phone.id, extraChoice(extra)).ok);
+    await waitFor(() => android.viewedDisplay()?.id === extra.id, 'Android has the same added-slot picture');
+    assert.strictEqual(set.hasExtraDesktopGrant(android), false, 'the picker advertises no desktop grant');
+    assert.strictEqual((await switchDesktop(phone.client)).ok, false);
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(set.viewerOffer(android).offerDisplays, true, 'display choices are still available');
+
     accept(client);
     const grant = await grantFor(client, st);
+    assert.strictEqual(set.hasExtraDesktopGrant(st), true);
     const committed = await switchDesktop();
     assert.strictEqual(committed.ok, true, JSON.stringify({ committed, calls }));
     assert.deepStrictEqual(calls.splice(0), ['spacesLook', 'spacesSwitch', 'spacesCommit']);
@@ -1199,7 +1393,11 @@ test('added-slot desktop switches stay bound to the authenticated viewer’s inp
     assert.ok(renewed.inputEpoch > grant.inputEpoch);
     finishArm();
     assert.strictEqual((await pending).why, 'stale');
-    assert.deepStrictEqual(calls, ['spacesLook', 'spacesSwitch', 'spacesAbort']);
+    assert.deepStrictEqual(calls.splice(0), ['spacesLook', 'spacesSwitch', 'spacesAbort']);
+    set.lockInput(true);
+    assert.strictEqual(set.hasExtraDesktopGrant(st), false);
+    assert.strictEqual((await switchDesktop()).ok, false);
+    assert.deepStrictEqual(calls, []);
   } finally {
     close(A);
   }

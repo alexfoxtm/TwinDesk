@@ -19,11 +19,11 @@ const { BrowserWindow, ipcMain, session, desktopCapturer, screen } = require('el
 const PARTITION = 'twindesk-webcap';
 
 class WebCap extends EventEmitter {
-  constructor({ audio = 'loopback', hub = null, source = null, worklet, display = null, release = null, muteLoopback = null }) {
+  constructor({ audio = 'loopback', hub = null, source = null, worklet, display = null, release = null, muteLoopback = null, unnamedSourceFence = null }) {
     super();
     // audio: the mode, or a function giving it (the engine picked in Audio, at each start). muteLoopback():
     // Chromium's loopback silences this computer while it captures (Windows: loopbackWithMute).
-    Object.assign(this, { audioModeOf: audio, hub, source, worklet, display, releaseDisplay: release, muteLoopback });
+    Object.assign(this, { audioModeOf: audio, hub, source, worklet, display, releaseDisplay: release, muteLoopback, unnamedSourceFence });
     this.win = null;
     this.session = 0;
     this.active = null;
@@ -35,11 +35,18 @@ class WebCap extends EventEmitter {
         const want = a.displayBinding ? a.displayBinding.target()
           : (this.display && (await this.display(a.mode, a.dev))) || screen.getPrimaryDisplay();
         if (!want) return cb({});
+        const fence = this.unnamedSourceFence?.(want);
         const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-        if (this.active !== a || (a.displayBinding && !a.displayBinding.target())) return cb({});
-        const src = sources.find((s) => s.display_id === String(want.id)) || (!a.displayBinding && sources[0]);
+        const current = a.displayBinding?.target();
+        if (this.active !== a || (a.displayBinding && (current?.id !== want.id ||
+            current.extraInstance !== want.extraInstance))) return cb({});
+        const named = sources.find((s) => s.display_id === String(want.id));
+        const unnamed = !named && sources.length === 1 && !sources[0].display_id && fence != null &&
+          fence === this.unnamedSourceFence(want);
+        const src = named || (unnamed ? sources[0] : (!a.displayBinding && !this.unnamedSourceFence && sources[0]));
         if (!src) throw new Error('no screens (Screen Recording permission?)');
-        a.target = src.display_id === String(want.id) ? want : null;
+        a.target = named || unnamed ? want : null;
+        a.unnamedFence = unnamed ? fence : null;
         cb({ video: src, ...(req.audioRequested ? { audio: this.muteLoopback && this.muteLoopback() ? 'loopbackWithMute' : 'loopback' } : {}) });
       } catch (e) {
         console.warn('[webcap]', e.message);
@@ -55,6 +62,14 @@ class WebCap extends EventEmitter {
       if (!mine(e) || !this.active || s.session !== this.active.session) return;
       this.emit('status', s.status);
     });
+  }
+
+  viewTarget() {
+    const a = this.active;
+    if (!a?.target) return null;
+    const d = a.displayBinding ? a.displayBinding.target() : a.target;
+    if (d?.id !== a.target.id || d.extraInstance !== a.target.extraInstance) return null;
+    return a.unnamedFence == null || a.unnamedFence === this.unnamedSourceFence(d) ? d : null;
   }
 
   get audioMode() {

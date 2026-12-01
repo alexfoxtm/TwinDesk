@@ -40,10 +40,10 @@ final class Screen: Feature {
     private var startedByUs = false
     private var pendingDisplayRequest = 0
     private var desktopRefresh = 0
-    private var offerCapture: Int?
+    private var viewerGeneration = 0
+    private var offerCapture: (session: Int, link: UUID)?
     private var decodedCapture: Int?
     private(set) var displayNote = ""
-    private var netemGeneration = 0
     private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
     // The computer started sharing by itself while we're in front: the page opens the viewer.
     var autoOpen = false
@@ -58,7 +58,7 @@ final class Screen: Feature {
     var displays: [Display] {
         let legacy = (state?["displays"] as? [JSON] ?? []).map { $0.str("id") }
         let rows = desktopCatalog?["displays"] as? [JSON] ?? []
-        return rows.prefix(13).compactMap { row in
+        return rows.prefix(displayPicker ? rows.count : 8).compactMap { row in
             let id = row.str("id", max: 16)
             let n = row.int("slot")
             let slot = (1...4).contains(n) ? n : nil
@@ -96,6 +96,7 @@ final class Screen: Feature {
 
     // The computer uses the viewer's size at the start of Extend.
     func attach(_ h: WebHost, viewport: CGSize, foldAware: Bool) {
+        retireViewerOffer()
         host = h
         viewerViewport = viewport
         self.foldAware = foldAware
@@ -119,10 +120,8 @@ final class Screen: Feature {
     func detach(_ h: WebHost) {
         guard host === h else { return }
         host = nil
-        offerCapture = nil
-        decodedCapture = nil
+        retireViewerOffer()
         displayNote = ""
-        netemOffer = nil
         let computer = viewerComputer
         viewerComputer = nil
         viewerViewport = .zero
@@ -173,6 +172,7 @@ final class Screen: Feature {
               core.link.state == "connected", core.link.host?.id == computer.id else { return }
         // A surviving viewer must report its presence on the new session. A new remote
         // Start still requires a fresh viewer open or an explicit action in its toolbar.
+        retireViewerOffer()
         sendViewerPolicy()
     }
 
@@ -189,7 +189,7 @@ final class Screen: Feature {
         if let s = share { m["share"] = s }
         if let md = mode { m["mode"] = md }
         if close { m["close"] = true }
-        if share == false { startedByUs = false; netemOffer = nil }
+        if share == false { startedByUs = false; retireViewerOffer(); core.changed() }
         core.send(m)
     }
 
@@ -241,9 +241,16 @@ final class Screen: Feature {
         core.link.send(m, session: session)
     }
 
+    private func retireViewerOffer() {
+        offerCapture = nil
+        decodedCapture = nil
+        netemOffer = nil
+    }
+
     private func viewerFrame(_ sender: WebHost, _ m: JSON) {
-        guard host === sender, viewing, let capture = offerCapture, m.int("session") == capture else { return }
-        let decoded = m.bool("playing") ? capture : nil
+        guard host === sender, viewing, let capture = offerCapture, capture.link == core.link.sessionID,
+              m.int("generation") == viewerGeneration, m.int("session") == capture.session else { return }
+        let decoded = m.bool("playing") ? capture.session : nil
         if decodedCapture != decoded { decodedCapture = decoded; core.changed() }
     }
 
@@ -254,12 +261,10 @@ final class Screen: Feature {
         state = nil
         inputOn = true
         inputPolicy = nil
-        netemOffer = nil
+        retireViewerOffer()
         lastInfo = nil
         wantStart = false
         startedByUs = false
-        offerCapture = nil
-        decodedCapture = nil
         displayNote = ""
         host?.post(msg("stream.stop"))
         core.changed()
@@ -280,7 +285,7 @@ final class Screen: Feature {
                 else { Notifier.shared.screen(core.host?.name ?? tr("Your computer")) }
             }
             if !on {
-                netemOffer = nil
+                retireViewerOffer()
                 Notifier.shared.cancel("screen")
                 if was?.bool("on") == true, !autoOpened { flushViewport() }
             }
@@ -291,27 +296,28 @@ final class Screen: Feature {
             inputPolicy = m
             host?.post(m)
             if m.bool("refreshViewer"), viewing, viewerComputer == core.link.host?.id {
+                retireViewerOffer()
                 sendViewerPolicy(keepCapture: sharing)
             }
             core.changed()
         case "stream.info": lastInfo = m; host?.post(m)
         case "rtc.offer":
-            offerCapture = m.int("session")
-            decodedCapture = nil
-            netemOffer = nil
-            if let dial = m["_netemDial"] as? Int {
-                guard host != nil, viewing, core.link.netemElapsed(dial) != nil else { return true }
-                var offer = m
-                offer.removeValue(forKey: "_netemDial")
-                netemGeneration += 1
-                netemOffer = (dial, m.int("session"), DispatchTime.now().uptimeNanoseconds, false)
-                offer["viewerGeneration"] = netemGeneration
-                host?.post(offer)
-            } else { host?.post(m) }
+            guard let host, viewing, viewerComputer == core.link.host?.id, let link = core.link.sessionID else { return true }
+            retireViewerOffer()
+            let session = m.int("session")
+            guard session > 0 else { core.changed(); return true }
+            var offer = m
+            if let dial = offer.removeValue(forKey: "_netemDial") as? Int {
+                guard core.link.netemElapsed(dial) != nil else { core.changed(); return true }
+                netemOffer = (dial, session, DispatchTime.now().uptimeNanoseconds, false)
+            }
+            viewerGeneration = viewerGeneration % 0x7fffffff + 1
+            offerCapture = (session, link)
+            offer["viewerGeneration"] = viewerGeneration
+            host.post(offer)
+            core.changed()
         case "stream.stop":
-            netemOffer = nil
-            offerCapture = nil
-            decodedCapture = nil
+            retireViewerOffer()
             host?.post(m)
             core.changed()
         case "screen.pick.result":
@@ -332,7 +338,7 @@ final class Screen: Feature {
 
     private func netemSample(_ sender: WebHost, _ sample: JSON) {
         guard host === sender, viewing, sharing, UIApplication.shared.applicationState == .active,
-              var offer = netemOffer, sample.int("generation") == netemGeneration,
+              var offer = netemOffer, sample.int("generation") == viewerGeneration,
               sample.int("session") == offer.session, let elapsed = core.link.netemElapsed(offer.dial) else { return }
         if sample.bool("first") {
             guard !offer.presented else { return }

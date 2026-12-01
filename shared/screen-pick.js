@@ -35,7 +35,7 @@ function shareable(list, physicalOnly = false) {
     if (!id || seen.has(id)) continue;
     seen.add(id);
     out.push({ id, name: cleanName(d.label || d.name), primary: !!d.primary, w: dim(d.pixelWidth != null ? d.pixelWidth : d.w), h: dim(d.pixelHeight != null ? d.pixelHeight : d.h) });
-    if (out.length >= MAX) break;
+    if (!physicalOnly && out.length >= MAX) break;
   }
   return out;
 }
@@ -83,13 +83,15 @@ function scopedChoice(msg, offer, modes) {
   const keys = ['mode', 'displayId', 'displaySlot'].filter((k) => Object.hasOwn(msg, k));
   if (keys.length !== 1) return null;
   if (keys[0] === 'displaySlot') {
-    return offer.meshSlots.some((v) => v.slot === msg.displaySlot) ? { mode: 'mirror', displaySlot: msg.displaySlot } : null;
+    return offer.meshSlots.some((v) => v.slot === msg.displaySlot && v.selectable !== false) ? { mode: 'mirror', displaySlot: msg.displaySlot } : null;
   }
   if (keys[0] === 'mode' && !modes.includes(msg.mode)) return null;
   if (msg.mode === 'extend') return { mode: 'virtual' };
   const d = msg.mode === 'mirror' ? offer.named.find((v) => v.primary) || offer.named[0]
     : offer.named.find((v) => v.id === idOf(msg.displayId));
-  return d ? { mode: 'mirror', displayId: d.id } : null;
+  if (d) return { mode: 'mirror', displayId: d.id };
+  return msg.mode === 'mirror' && offer.mirrorFallback != null
+    ? { mode: 'mirror', displayId: offer.mirrorFallback, headlessMirror: true } : null;
 }
 
 module.exports = { shareable, stateFields, pickDisplay, viewerPick, scopedChoice };

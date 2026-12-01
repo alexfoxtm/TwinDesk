@@ -136,7 +136,7 @@ class Stream extends EventEmitter {
     server.on('transport', () => {
       const c = server.current;
       if (!c) return;
-      if (this.pendingDisplayPick?.ws !== c.conn) this.pendingDisplayPick = null;
+      if (this.pendingDisplayPick?.ws !== c.conn) this.cancelDisplayPick();
       const moved = this.active ? this.active.transport !== c.transport : this.view.status === 'waiting for Wi-Fi' && c.transport !== 'ble';
       if (moved) this.restart(`moved to ${c.transport === 'ble' ? 'Bluetooth' : 'Wi-Fi'}`);
     });
@@ -188,6 +188,7 @@ class Stream extends EventEmitter {
   }
 
   _scopedMode() {
+    if (this.choice?.headlessMirror) return 'mirror';
     if (this.choice?.mode === 'virtual') return 'extend';
     if (this.getSettings().sharing.on && this._target()?.virtual) return 'extend';
     return 'mirror';
@@ -239,7 +240,7 @@ class Stream extends EventEmitter {
     return {
       t: P.T.SCREEN_STATE,
       on: this._sharing() && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
-      mode: this._target()?.virtual ? 'extend' : 'mirror',
+      mode: this.choice?.headlessMirror ? 'mirror' : this._target()?.virtual ? 'extend' : 'mirror',
       remote: sharing.remote !== false && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
       modes: [mode],
       input,
@@ -267,6 +268,7 @@ class Stream extends EventEmitter {
   _target() {
     const c = this.choice;
     if (c?.extra) return this.displays.extraDisplay(c.extra);
+    if (c?.headlessMirror) return this.displays.mirrorTarget();
     if (c?.mode === 'mirror') return this.displays.list().find((d) => !d.extra && d.id === c.displayId) || null;
     if (c?.mode === 'virtual') return this.displays.list().find((d) => d.virtual) || null;
     if (this.scopedShare && !this.getSettings().sharing.on) {
@@ -403,7 +405,7 @@ class Stream extends EventEmitter {
     }
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js, 'transport').
     if (this.server.current && this.server.current.transport === 'ble') return this._stopWindow('waiting for Wi-Fi');
-    this.displays.hold?.(this, this.choice?.mode === 'virtual');
+    this.displays.hold?.(this, this.choice?.mode === 'virtual', this.viewerPicked);
     this.displays.captureWanted?.(this, true);
     const target = this._target();
     if (!target) return this._waitDisplay();
@@ -551,8 +553,14 @@ class Stream extends EventEmitter {
     this.awaitingDisplay = true;
   }
 
+  cancelDisplayPick() {
+    const pick = this.pendingDisplayPick;
+    this.pendingDisplayPick = null;
+    if (pick?.holdsExtra) this.displays.holdExtra(pick, null);
+  }
+
   _stopWindow(status, waiting = false) {
-    if (!waiting) this.pendingDisplayPick = null;
+    if (!waiting) this.cancelDisplayPick();
     this.session++;
     this.awaitingDisplay = false;
     if (!waiting) {
@@ -560,7 +568,14 @@ class Stream extends EventEmitter {
       this.displays.captureWanted?.(this, false);
     }
     const extraHold = !waiting && this.extraPickHold;
-    if (extraHold) this.extraPickHold = null;
+    if (extraHold) {
+      this.extraPickHold = null;
+      if (this.viewerPicked && this.choice?.extra) {
+        this.choice = null;
+        this.viewerPicked = false;
+        this.onViewerExtraReleased?.();
+      }
+    }
     clearTimeout(this.retryTimer);
     this._releaseAudio();
     this.audio.on = false;

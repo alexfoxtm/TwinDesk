@@ -375,6 +375,25 @@ class DesktopSelectTest {
         assertNull(unseen.viewGen)
     }
 
+    @Test
+    fun pickerKeepsEveryPhysicalDisplayAndDisabledUnstartedSlots() {
+        val physical = (1..10).map { id ->
+            screen(id.toString(), "Display $id", 0, listOf("${id}0")).copy(selectable = true)
+        }
+        val slots = (1..4).map { slot ->
+            screen("slot:$slot", "TwinDesk $slot", -1, emptyList()).copy(slot = slot, selectable = slot != 4)
+        }
+        val catalog = DesktopSelect.accept(1, "10", 1, physical + slots, picker = true)!!
+        assertEquals(14, catalog.displays.size)
+        assertEquals("10", catalog.viewing)
+        val disabled = catalog.displays.last()
+        assertEquals("slot:4", disabled.selectionId)
+        assertFalse(disabled.selectable)
+        val denied = DesktopSelect.switchDisplay(catalog, disabled.selectionId, disabled.selectable, 0)
+        assertEquals("display", (denied.action as DesktopSelect.Action.Note).code)
+        assertNull(denied.pending)
+    }
+
     private fun catalog(
         viewing: String = "1",
         viewGen: Long? = 4,

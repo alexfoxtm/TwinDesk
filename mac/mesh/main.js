@@ -448,11 +448,11 @@ function sendScreenState() {
     const input = ios || st?.choice?.extra ? !!st?.inputGrant : !!svc.input.enabled();
     const state = extra || st?.scopedScreen ? st.screenView(input) : msg;
     const offer = picker ? svc.stream.viewerOffer(st) : legacyOffer;
-    const desktopControl = input || (picker && session?.peerOs === P.OS.ANDROID && svc.input.enabled());
+    const desktopControl = st?.choice?.extra ? svc.stream.hasExtraDesktopGrant(st) : input;
     const m = { ...state, spaces: Spaces.offerSpaces(look, viewed), input };
     if (picker) {
       Object.assign(m, { displayPicker: offer.offerDisplays, desktopControl,
-        mode: st._target()?.virtual && (st.choice?.mode === 'virtual' || !svc.displays.fallbackOnly()) ? 'extend' : 'mirror',
+        mode: !st.choice?.headlessMirror && st._target()?.virtual && (st.choice?.mode === 'virtual' || !svc.displays.fallbackOnly()) ? 'extend' : 'mirror',
         modes: state.on ? svc.stream.viewerModes(st, offer) : state.modes });
       if (st.choice?.mode === 'none') Object.assign(m, { on: false, modes: [], remote: false });
     }
@@ -865,7 +865,7 @@ app.whenReady().then(() => {
   });
   hub.consent = consent; // sound and the pointer read each device's own pair from the hub (shared/sound-mesh.js, kvm.js)
   svc = startServices({ server: peer, getSettings: () => settings, pushState, onHelperReady: refreshPermissions,
-    hub, mesh, layoutSync, selfName: () => id.macName, consent });
+    onSpaceInvalidated: () => web?.hub._refreshScreenDesktops(100), hub, mesh, layoutSync, selfName: () => id.macName, consent });
   consent.on('change', () => { // a device's pair: its policies (and its Terminal key) again
     svc.clipboard.applySettings();
     svc.notifs.applySettings();
@@ -1816,16 +1816,18 @@ function setupWeb() {
       refresh: (view, still) => svc.spaceLook.refresh({ view, still, force: true }),
       desktopControl: () => settings.web.control !== false && svc.input.enabled(),
       space: (msg, ctx) => svc.spaces.enqueue(msg, ctx),
+      initialTarget: (id) => svc.displays.byId(id) || svc.displays.mirrorTarget(),
+      unnamedSourceFence: (display) => svc.displays.unnamedSourceFence(display),
       target: (id, instance) => {
         const d = svc.displays.byId(id);
         return d?.extraInstance === instance ? d : null;
       },
-      async resolve(choice, owner) {
+      async resolve(choice, owner, still) {
         if (choice.mode === 'virtual') {
-          await svc.displays.hold(owner, true);
+          await svc.displays.hold(owner, true, true);
           return svc.displays.virtualTarget();
         }
-        if (choice.displaySlot != null) return svc.displays.startViewerSlot(choice.displaySlot, save, owner);
+        if (choice.displaySlot != null) return svc.displays.startViewerSlot(choice.displaySlot, save, owner, still);
         return svc.displays.byId(choice.displayId);
       },
       release(owner) {
@@ -1834,6 +1836,7 @@ function setupWeb() {
       },
     },
     input: (bus, target) => new Input(bus, svc.helper, { target: () => target() }, {
+      webScreen: true,
       enabled: () => settings.web.control !== false && (!svc.kvm || svc.kvm.mode === 'home'),
       swapKeys: () => !apple(bus.current) && settings.keys.swapCtrlCmd !== false,
     }),

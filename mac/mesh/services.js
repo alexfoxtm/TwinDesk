@@ -41,7 +41,7 @@ const P = require('../../shared/protocol.js');
 
 // hub: the mesh hub (hub.js) for the pooled features; mesh: the shared/mesh.js registry; selfName():
 // this Mac's name, sent with its notifications; consent: shared/consent.js, each device's own two-way switches.
-function startServices({ server, getSettings, pushState, onHelperReady, hub: meshHub, mesh, layoutSync, selfName = () => '', consent = null }) {
+function startServices({ server, getSettings, pushState, onHelperReady, onSpaceInvalidated, hub: meshHub, mesh, layoutSync, selfName = () => '', consent = null }) {
   const s = getSettings;
   server.setMaxListeners(50); // one 'client'/'closed' listener per feature
   const helper = new Helper();
@@ -56,7 +56,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   });
   const observeNetem = process.env.TWINDESK_NETEM_PHONE && require('../netem-trace.js').observeNetemStream;
   const streamSwap = (c) => !!(c && s().keys.swapCtrlCmd !== false && P.keySwapNeeded(P.OS.MAC, c.os));
-  const startSlot = (slot, owner) => displays.startViewerSlot(slot, () => store.saveSettings(s()), owner);
+  const startSlot = (slot, owner, still) => displays.startViewerSlot(slot, () => store.saveSettings(s()), owner, still);
   const stream = new StreamSet({ hub: meshHub, server, displays, input, swapKeys: streamSwap, startSlot, make: (peer) => {
     const target = new Stream(peer, displays, s, hub);
     if (observeNetem) observeNetem(target, peer, s, meshHub);
@@ -90,7 +90,10 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     }, 100);
   };
   helper.on('event', (event) => {
-    if (event === 'activeSpaceChanged') invalidateLook();
+    if (event === 'activeSpaceChanged') {
+      invalidateLook();
+      onSpaceInvalidated?.();
+    }
     if (event === 'locationChanged') onHelperReady();
   });
   const desktopRefresh = new DesktopRefresh({

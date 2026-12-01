@@ -4,6 +4,8 @@
 'use strict';
 
 const assert = require('assert');
+const { createHash } = require('crypto');
+const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -50,5 +52,153 @@ assert.strictEqual(hub._onLink('d', cand('fe80::1'), true), false);
 assert.strictEqual(hub._onLink('d', 'garbage', true), true);
 
 function candidateIp(m) { return m.candidate.candidate.split(' ')[4]; }
-fs.rmSync(dir, { recursive: true, force: true });
-console.log('web-usbc: ok');
+async function screenSocketLifecycle() {
+  const { SpaceLook } = require('../../mac/space-switch.js');
+  const Spaces = require('../mac-spaces.js');
+  const records = [], remotes = [], released = [], input = [];
+  const physical = { id: 1, primary: true };
+  const alt = { id: 2 };
+  let starts = 0, stops = 0, reads = 0, blockPick, finishRead;
+  let currentDesktop = '10', blockRead = false;
+  const cap = Object.assign(new EventEmitter(), {
+    start({ displayBinding }) {
+      this.active = { session: ++starts, target: displayBinding.target(), displayBinding };
+      this.emit('status', 'live');
+    },
+    viewTarget() { return this.active?.target; },
+    stop() { stops++; this.active = null; },
+    remote(m) { remotes.push(m); },
+  });
+  const sockets = [];
+  const look = new SpaceLook({
+    request() {
+      reads++;
+      const result = { ax: true, composed: true, displays: [{ uuid: 'A', cgId: 1, current: currentDesktop, spaces: ['10', '11'] }] };
+      return blockRead ? new Promise((resolve) => { finishRead = () => resolve(result); }) : Promise.resolve(result);
+    },
+  }, () => mesh.refreshScreen());
+  const mesh = new WebHub({
+    dir: path.join(dir, 'mesh'), getCfg: () => ({}), self: () => ({ id: 'pc', name: 'PC', os: 'mac' }), capture: cap,
+    screenPicker: {
+      offer: () => Spaces.catalogOffer([physical, alt], { mesh: true, meshSlots: [{ slot: 1 }] }),
+      look: () => look.current(),
+      refresh: (view, still) => look.refresh({ view, still, force: true }),
+      initialTarget: () => physical,
+      target: (id) => id === 1 ? physical : id === 2 ? alt : null,
+      desktopControl: () => true,
+      resolve(choice) {
+        if (choice.displaySlot) return new Promise((resolve) => { blockPick = () => resolve(alt); });
+        return choice.displayId === '2' ? alt : physical;
+      },
+      release: (owner) => released.push(owner),
+    },
+  });
+  const id = 'browser';
+  const key = 'disposable-test-key';
+  mesh.devices.push({ id, name: 'browser', keyHash: createHash('sha256').update(key).digest('hex') });
+  mesh.inBus.on('t:in.md', (m) => input.push(m));
+  const open = (name, route, local = '127.0.0.1') => {
+    const ws = Object.assign(new EventEmitter(), {
+      readyState: 1, send: (m) => records.push([name, JSON.parse(m)]),
+      close() { if (this.readyState === 1) { this.readyState = 3; this.emit('close'); } },
+    });
+    sockets.push(ws);
+    mesh._socket(ws, { socket: { remoteAddress: '127.0.0.1', localAddress: local } });
+    ws.emit('message', JSON.stringify({ t: 'hello', id, key, screenRoute: route }));
+    assert.strictEqual(ws.dev, id);
+    return ws;
+  };
+  const ingress = (ws, t, fields = {}) => ws.emit('message', JSON.stringify({ t, ...fields }));
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    const viewer = open('viewer', 'owner-page');
+    ingress(viewer, 'screen.start');
+    await settled();
+    const tab = open('tab', 'other-page', '172.20.10.2');
+    assert.strictEqual(mesh._primary(id), tab);
+    assert.strictEqual(mesh.screenReq.ws, viewer);
+    ingress(tab, 'screen.stop');
+    ingress(tab, 'in.md');
+    ingress(tab, 'rtc.answer', { session: 1 });
+    assert.strictEqual(starts, 1);
+    assert.strictEqual(stops, 0);
+    assert.deepStrictEqual(input, []);
+    assert.deepStrictEqual(remotes, []);
+    records.length = 0;
+    cap.emit('out', { t: 'rtc.offer', session: 1, sdp: 'fixture' });
+    assert.deepStrictEqual(records.map(([name, m]) => [name, m.t]), [['viewer', 'rtc.offer']]);
+    ingress(viewer, 'rtc.answer', { session: 1 });
+    ingress(viewer, 'in.md');
+    assert.strictEqual(remotes.length, 1);
+    assert.strictEqual(input.length, 1);
+
+    const before = reads;
+    currentDesktop = '11';
+    mesh._refreshScreenDesktops(1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.strictEqual(reads, before + 1, 'a Web-only invalidation forces a read');
+    assert.ok(records.some(([name, m]) => name === 'viewer' && m.desktops?.displays[0]?.current === 1));
+
+    ingress(viewer, 'screen.pick', { request: 1, displaySlot: 1 });
+    const pending = mesh.pendingScreenPick;
+    assert.ok(pending);
+    const overview = open('another', 'another-page');
+    assert.strictEqual(mesh.pendingScreenPick, pending);
+    blockRead = true;
+    currentDesktop = '10';
+    mesh._refreshScreenDesktops();
+    assert.ok(finishRead);
+    currentDesktop = '11';
+    blockRead = false;
+    const replacement = open('replacement', 'owner-page', '172.20.10.2');
+    assert.strictEqual(mesh.screenReq.ws, replacement);
+    assert.strictEqual(starts, 2);
+    assert.deepStrictEqual(released, [pending]);
+    const afterReplacement = records.length;
+    blockPick();
+    finishRead();
+    await settled();
+    assert.strictEqual(starts, 2, 'the replaced request cannot commit its pick');
+    assert.strictEqual(look.current().displays[0].current, '11');
+    assert.ok(!records.slice(afterReplacement).some(([, m]) => m.desktops?.displays[0]?.current === 0),
+      'the retired picture cannot publish its pending read');
+    viewer.close();
+    assert.strictEqual(stops, 0, 'closing the old route leaves the rebound capture running');
+    ingress(tab, 'screen.stop');
+    assert.strictEqual(stops, 0);
+    ingress(replacement, 'screen.pick', { request: 2, displaySlot: 1 });
+    const older = mesh.pendingScreenPick;
+    const finishOlder = blockPick;
+    ingress(replacement, 'screen.pick', { request: 3, displayId: '2' });
+    await settled();
+    finishOlder();
+    await settled();
+    assert.ok(released.includes(older));
+    assert.strictEqual(starts, 3, 'a late slot cannot undo a newer pick from the owner');
+    assert.ok(records.some(([name, m]) => name === 'replacement' && m.t === 'screen.pick.result' && m.request === 3 && m.ok));
+    assert.ok(!records.some(([name, m]) => name !== 'replacement' && m.t === 'screen.pick.result'));
+
+    ingress(replacement, 'screen.pick', { request: 4, displaySlot: 1 });
+    const stoppedPick = mesh.pendingScreenPick;
+    const finishStopped = blockPick;
+    ingress(replacement, 'screen.stop');
+    assert.strictEqual(stops, 1, 'the owning tab can Stop with another tab connected');
+    finishStopped();
+    await settled();
+    assert.ok(released.includes(stoppedPick));
+    assert.strictEqual(starts, 3, 'a canceled slot cannot start after Stop');
+    ingress(replacement, 'screen.start');
+    replacement.close();
+    assert.strictEqual(stops, 2, 'closing the owner releases its capture while another tab stays connected');
+    assert.ok(overview.readyState === 1 && tab.readyState === 1);
+  } finally {
+    for (const ws of sockets) ws.close();
+  }
+}
+
+screenSocketLifecycle().then(() => {
+  console.log('web-usbc: link filters, owner actions, actual route replacement, owner Stop and close, and fenced Web-only desktop refresh passed');
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(() => fs.rmSync(dir, { recursive: true, force: true }));

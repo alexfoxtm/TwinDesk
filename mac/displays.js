@@ -37,6 +37,7 @@ class Displays extends EventEmitter {
     this.extraConfigId = 0;
     this.retiringExtras = new Set(); // native instances awaiting teardown and Electron removal
     this.extraSupport = null;
+    this.pickerHolds = new Set();
     this.holds = new Set(); // reasons it is needed without screen sharing ('apps': app windows streamed from it)
     this.virtualError = null;
     this.applying = null;
@@ -153,7 +154,7 @@ class Displays extends EventEmitter {
   }
 
   fallbackOnly() {
-    return this.headlessApplied && !this.getSettings().virtual.enabled && !this.holds.size;
+    return this.headlessApplied && !this.getSettings().virtual.enabled && this.holds.size === this.pickerHolds.size;
   }
 
   _fallback() {
@@ -415,6 +416,10 @@ class Displays extends EventEmitter {
     }
   }
 
+  extraStartsUnsupported() {
+    return !!this.helper.proc && this.extraSupport?.process === this.helper.proc && !this.extraSupport.guarded;
+  }
+
   guardedExtraInput() {
     return !!this.helper.proc && this.extraSupport?.process === this.helper.proc && this.extraSupport.guarded;
   }
@@ -430,7 +435,10 @@ class Displays extends EventEmitter {
       // An old helper's reply is definitive. A timeout or outage can recover on the next apply.
       if (error.message !== 'unknown cmd virtualDisplaySlots') return;
     }
-    if (this.helper.proc === helperProcess) this.extraSupport = { process: helperProcess, guarded };
+    if (this.helper.proc === helperProcess) {
+      this.extraSupport = { process: helperProcess, guarded };
+      if (!guarded) this._changed();
+    }
   }
 
   // Run in the slot-0 queue. Recheck the live settings after each asynchronous helper reply.
@@ -505,7 +513,9 @@ class Displays extends EventEmitter {
   }
 
   // Needed (or not any more) without screen sharing. Resolves once it is applied.
-  hold(reason, on) {
+  hold(reason, on, picker = false) {
+    if (on && picker) this.pickerHolds.add(reason);
+    else this.pickerHolds.delete(reason);
     if (this.holds.has(reason) === !!on) return this.applying || Promise.resolve();
     if (on) this.holds.add(reason);
     else this.holds.delete(reason);
@@ -574,29 +584,21 @@ class Displays extends EventEmitter {
 
   // The display to share right now (an entry of list()), or null.
   target() {
-    const all = this.list().filter((d) => !d.extra);
-    // This Mac's apps open on the other computer: they live on the virtual display, so it is the one
-    // shared, in Mirror mode too (back to mirroring once they are closed).
-    if (this.holds.has('apps-open')) {
-      const v = all.find((d) => d.virtual);
-      if (v) return v;
-    }
     const settings = this.getSettings();
+    const all = this.list().filter((d) => !d.extra);
+    const physical = all.find((d) => d.primary && !d.virtual) || all.find((d) => !d.virtual);
+    const virtual = all.find((d) => d.virtual);
+    // Apps open on slot 0 always take priority. Picker holds only keep it available
+    // for their own captures, including while the last hold's removal is pending.
+    if (virtual && this.holds.has('apps-open')) return virtual;
+    const sharedVirtual = virtual && (!this.mesh || this.holds.size > this.pickerHolds.size ||
+      (settings.virtual.enabled && settings.sharing.on) || (!physical && this._fallback()));
     const want = settings.sharing.displayId;
     const picked = want != null && all.find((d) => d.id === want);
-    if (picked) return picked;
-    // The saved screen is gone. Extend (no saved id, or the virtual display is on) still prefers
-    // that display. A real-screen pick must not silently become Extend because a virtual display
-    // is still up. Input uses this same target, so the picture and the pointer stay on one screen.
-    if (want != null && settings.virtual && settings.virtual.enabled === false) {
-      return all.find((d) => d.primary && !d.virtual) || all.find((d) => !d.virtual) || all[0] || null;
-    }
-    return (
-      all.find((d) => d.virtual) ||
-      all.find((d) => d.primary) ||
-      all[0] ||
-      null
-    );
+    if (picked && (!picked.virtual || sharedVirtual)) return picked;
+    // A saved display that disappeared still falls back to physical Mirror when available.
+    if (want != null && settings.virtual?.enabled === false && physical) return physical;
+    return (sharedVirtual && virtual) || physical || null;
   }
 }
 

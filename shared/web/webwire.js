@@ -55,6 +55,7 @@ function startWeb(o) {
   let target = null; // the display the web device watches: its input lands there
   const capture = new WebCap({
     audio: o.capture.audio, muteLoopback: o.capture.muteLoopback || null, hub: o.capture.hub || null, source: o.capture.source || null, worklet: o.capture.worklet ? pathToFileURL(o.capture.worklet).href : '',
+    unnamedSourceFence: o.screenPicker?.unnamedSourceFence,
     display: async (mode, dev) => {
       const { screen } = require('electron');
       let d = null;
@@ -111,9 +112,7 @@ function startWeb(o) {
   if (o.input) o.input(hub.inBus, () => {
     if (!o.screenPicker) return target;
     if (hub.screen.status !== 'live') return null;
-    const active = capture.active;
-    const display = active?.displayBinding ? active.displayBinding.target() : active?.target;
-    return display?.extra ? null : display;
+    return capture.viewTarget();
   });
   let remote = null;
   if (o.remote) {

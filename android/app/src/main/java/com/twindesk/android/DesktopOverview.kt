@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -201,6 +202,7 @@ fun DesktopOverview(
     previews: DesktopPreview.Board,
     spaceHold: String,
     onDone: () -> Unit,
+    desktopControl: Boolean,
     onDesktop: (String, String) -> Unit,
     canSelectDisplay: (String) -> Boolean,
     onDisplay: (String) -> Unit,
@@ -262,6 +264,7 @@ fun DesktopOverview(
                     previews = previews,
                     decodes = decodes,
                     spaceHold = spaceHold,
+                    desktopControl = desktopControl,
                     onDesktop = onDesktop,
                     canSelectDisplay = canSelectDisplay,
                     onDisplay = onDisplay,
@@ -330,6 +333,7 @@ private fun OverviewList(
     previews: DesktopPreview.Board,
     decodes: PreviewDecodes,
     spaceHold: String,
+    desktopControl: Boolean,
     onDesktop: (String, String) -> Unit,
     canSelectDisplay: (String) -> Boolean,
     onDisplay: (String) -> Unit,
@@ -363,6 +367,7 @@ private fun OverviewList(
                     previews = previews,
                     decodes = decodes,
                     spaceHold = spaceHold,
+                    desktopControl = desktopControl,
                     onDesktop = onDesktop,
                 )
             }
@@ -481,7 +486,7 @@ private fun DisplayCard(
     val highlighted = viewing || switching
     val status = if (viewing) tr("Viewing") else if (switching) tr("Switching") else ""
     val subtitle = when {
-        display.slot != null && display.id == display.selectionId -> tr("Start virtual display")
+        display.slot != null && display.id == display.selectionId && display.selectable -> tr("Start virtual display")
         display.slot != null -> tr("Virtual display")
         display.primary -> tr("Main display")
         else -> tr("Display {n}", "n" to position)
@@ -529,6 +534,7 @@ private fun DesktopRow(
     previews: DesktopPreview.Board,
     decodes: PreviewDecodes,
     spaceHold: String,
+    desktopControl: Boolean,
     onDesktop: (String, String) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(TILE_GAP.dp)) {
@@ -544,6 +550,7 @@ private fun DesktopRow(
                     previews = previews,
                     decodes = decodes,
                     spaceHold = spaceHold,
+                    desktopControl = desktopControl,
                     onDesktop = onDesktop,
                 )
             }
@@ -562,10 +569,12 @@ private fun DesktopTile(
     previews: DesktopPreview.Board,
     decodes: PreviewDecodes,
     spaceHold: String,
+    desktopControl: Boolean,
     onDesktop: (String, String) -> Unit,
 ) {
     val marked = desk.current
     val viewingThis = marked && display.id == viewingId
+    val enabled = desktopControl && desk.selectable
     val held = spaceHold == "overview" || spaceHold == "accessibility"
     val shot = previews.shots.find { it.displayId == display.id && it.spaceId == desk.id }
     val bitmap = rememberPreviewBitmap(decodes, previews.session, shot, targetPx)
@@ -592,16 +601,16 @@ private fun DesktopTile(
             .width(tileWidth.dp)
             .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(
+            .then(if (enabled) Modifier.clickable(
                 interactionSource = source,
                 indication = ripple(bounded = true, color = Color.White.copy(alpha = 0.18f)),
-                enabled = desk.selectable,
                 role = Role.Button,
-            ) { onDesktop(display.id, desk.id) }
+            ) { onDesktop(display.id, desk.id) } else Modifier)
             .padding(bottom = 4.dp)
             .clearAndSetSemantics {
                 role = Role.Button
                 selected = marked
+                if (!enabled) disabled()
                 contentDescription = description
             },
     ) {

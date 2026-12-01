@@ -63,6 +63,9 @@ class StreamSet extends EventEmitter {
     const peer = new ScopedPeer(this.hub, this.server, null);
     const st = this.make(peer);
     st.peer = peer;
+    st.onViewerExtraReleased = () => {
+      if (this.byId.get(peer.id) === st) delete this.table[peer.id];
+    };
     st.audioOk = () => st === this.active;
     st.on('change', () => {
       const input = this._syncScreenInput(st);
@@ -88,7 +91,7 @@ class StreamSet extends EventEmitter {
 
   _syncScopedScreen(st) {
     const selected = this.hub.selectedId;
-    if (st.pendingDisplayPick && !this.viewerCanPick(st)) st.pendingDisplayPick = null;
+    if (st.pendingDisplayPick && !this.viewerCanPick(st)) st.cancelDisplayPick();
     const input = this._syncScreenInput(st);
     st.syncScopedScreen?.(selected !== null && selected !== st.peer.id, input);
   }
@@ -144,21 +147,21 @@ class StreamSet extends EventEmitter {
       st.viewerSocket === ws && st.viewer === true && !!st.viewedDisplay();
     if (st?.viewerUsesDisplayPicker && !sameViewer()) return null;
     if (!st?.choice?.extra) return st?.viewerUsesDisplayPicker ? sameViewer : still;
-    // Android's catalog controls can switch desktops through SpaceSwitch's exact
-    // picture fence. This does not grant Android raw input on an added display.
-    if (st.peer.current?.os === P.OS.ANDROID && st.viewerUsesDisplayPicker) {
-      return sameViewer;
-    }
     const grant = st.inputGrant;
-    if (!ws || source.ws !== ws || grant?.socket !== ws || !grant.epochRequired) return null;
+    if (!ws || source.ws !== ws || grant?.socket !== ws) return null;
 
     // Each negotiated epoch has its own grant object. A queued switch cannot inherit a new one.
     const sameGrant = () => {
       if (!still() || this.byId.get(id) !== st || st.inputGrant !== grant || !st.choice?.extra) return false;
-      const { c, epochRequired, mapping } = this._screenInputMapping(st);
-      return epochRequired && c.conn === ws && st.session === grant.session && mapping === grant.mapping;
+      return this.hasExtraDesktopGrant(st, grant);
     };
     return sameGrant() ? sameGrant : null;
+  }
+
+  hasExtraDesktopGrant(st, grant = st.inputGrant) {
+    if (!grant?.epochRequired) return false;
+    const { c, epochRequired, mapping } = this._screenInputMapping(st);
+    return epochRequired && c?.conn === grant.socket && st.session === grant.session && mapping === grant.mapping;
   }
 
   _releaseInput() {
@@ -260,7 +263,7 @@ class StreamSet extends EventEmitter {
 
   viewerModes(st, offer) {
     if (!offer.offerDisplays) return [];
-    const modes = offer.named.length ? ['mirror'] : [];
+    const modes = offer.named.length || offer.mirrorFallback != null ? ['mirror'] : [];
     const otherExtends = [...this.byId.values()].some((other) => other !== st && this.table[other.peer.id]?.mode === 'virtual');
     if (!otherExtends) modes.push('extend');
     return modes;
@@ -285,12 +288,15 @@ class StreamSet extends EventEmitter {
     const offer = this.viewerOffer(st);
     const choice = Picks.scopedChoice(msg, offer, this.viewerModes(st, offer));
     if (!choice) return { ok: false, error: 'display' };
-    const pick = st.pendingDisplayPick = { ws };
-    const hold = choice.displaySlot != null && !st.getSettings().sharing.on ? pick : null;
+    st.cancelDisplayPick();
+    const pick = { ws, slot: choice.displaySlot, holdsExtra: choice.displaySlot != null && !st.getSettings().sharing.on };
+    st.pendingDisplayPick = pick;
+    const hold = pick.holdsExtra ? pick : null;
+    const pending = () => allowed() && st.pendingDisplayPick === pick;
     try {
       if (choice.displaySlot != null) {
-        const d = (!hold && this.displays.extraDisplay(choice.displaySlot)) || await startSlot(choice.displaySlot, hold);
-        if (!allowed() || st.pendingDisplayPick !== pick) return { ok: false, error: 'stale' };
+        const d = (!hold && this.displays.extraDisplay(choice.displaySlot)) || await startSlot(choice.displaySlot, hold, pending);
+        if (!pending()) return { ok: false, error: 'stale' };
         if (!d) return { ok: false, error: 'display' };
         Object.assign(choice, { displayId: d.id, displayInstance: d.extraInstance });
       }
@@ -306,7 +312,8 @@ class StreamSet extends EventEmitter {
     const st = this.byId.get(id);
     if (!st) return { ok: false, error: 'device' };
     const ids = [...this.byId.keys()];
-    const displays = S.normalizeDisplays(this.displays.model());
+    const displays = fromViewer ? this.displays.list().map((d) => ({ id: String(d.id) }))
+      : S.normalizeDisplays(this.displays.model());
     if (!choice || choice.mode === 'default') {
       delete this.table[id];
       st.choice = null;
@@ -315,6 +322,9 @@ class StreamSet extends EventEmitter {
       const extra = choice.displaySlot == null ? null : this.displays.extraDisplay?.(choice.displaySlot);
       if (choice.displaySlot != null && (choice.mode !== 'mirror' || !extra ||
           String(extra.id) !== displayId || extra.extraInstance !== choice.displayInstance)) {
+        return { ok: false, error: 'display' };
+      }
+      if (choice.headlessMirror && (!fromViewer || String(this.displays.mirrorFallback()?.id) !== displayId)) {
         return { ok: false, error: 'display' };
       }
       if (choice.mode === 'mirror' && !extra && this.displays.byId?.(displayId)?.extra) {
@@ -329,10 +339,12 @@ class StreamSet extends EventEmitter {
       if (fromViewer) this.table = { ...this.table, [id]: r.table[id] };
       else this.table = r.table;
       st.choice = choice.mode === 'mirror'
-        ? { mode: 'mirror', ...(extra ? { extra: extra.extra } : { displayId: Number(choice.displayId) }) }
+        ? { mode: 'mirror', ...(extra ? { extra: extra.extra } : { displayId: Number(choice.displayId) }),
+          ...(choice.headlessMirror ? { headlessMirror: true } : {}) }
         : { mode: choice.mode };
     }
-    st.pendingDisplayPick = null;
+    if (hold && st.pendingDisplayPick === hold) st.pendingDisplayPick = null;
+    else st.cancelDisplayPick?.();
     const previousHold = st.extraPickHold;
     st.extraPickHold = hold;
     st.targetChanged?.(this.hub.selectedId !== null && this.hub.selectedId !== id, fromViewer);
@@ -345,6 +357,7 @@ class StreamSet extends EventEmitter {
 
   removeExtra(slot) {
     for (const [id, st] of this.byId) {
+      if (st.pendingDisplayPick?.slot === slot) st.cancelDisplayPick();
       if (st.choice?.extra === slot) this.setTarget(id, { mode: 'none' });
     }
   }

@@ -1102,8 +1102,7 @@ class Screen(core: Core) : Feature(core) {
         val capture = if (o.has("capture") && !o.isNull("capture")) o.optLong("capture", -1) else null
         val arr = o.optJSONArray("displays") ?: return null
         val picker = source.optBoolean("displayPicker")
-        val limit = if (picker) DesktopSelect.MAX_PICKER_DISPLAYS else DesktopSelect.MAX_DISPLAYS
-        val n = minOf(arr.length(), limit)
+        val n = if (picker) arr.length() else minOf(arr.length(), DesktopSelect.MAX_DISPLAYS)
         val rows = ArrayList<DesktopSelect.WireDisplay>(n)
         for (i in 0 until n) {
             val d = arr.optJSONObject(i) ?: continue

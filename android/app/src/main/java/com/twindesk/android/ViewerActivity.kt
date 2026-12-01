@@ -429,6 +429,7 @@ internal fun BoxScope.ViewerChrome(
                 spaceHold = s.state?.optString("spaceHold").orEmpty(),
                 onDone = { overview = false },
                 onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
+                desktopControl = s.desktopControl,
                 canSelectDisplay = s::canSelectDisplay,
                 onDisplay = s::selectDisplay,
                 onMode = { s.pick(it) },

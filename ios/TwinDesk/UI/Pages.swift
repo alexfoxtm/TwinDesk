@@ -254,7 +254,7 @@ struct ViewerScreen: View {
                                 Spacer()
                                 if display.id == s.viewedDisplay {
                                     Text(tr("Viewing")).font(.caption).foregroundStyle(.secondary)
-                                } else if display.starting {
+                                } else if display.starting && display.selectable {
                                     Text(tr("Start virtual display")).font(.caption).foregroundStyle(.secondary)
                                 } else if display.primary {
                                     Text(tr("Main display")).font(.caption).foregroundStyle(.secondary)

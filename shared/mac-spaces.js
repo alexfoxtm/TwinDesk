@@ -33,7 +33,7 @@ function cleanLabel(s) {
   return name;
 }
 
-function namedRows(list) {
+function namedRows(list, limit = MAX_DISPLAYS) {
   const out = [];
   const seen = new Set();
   for (const d of Array.isArray(list) ? list : []) {
@@ -42,7 +42,7 @@ function namedRows(list) {
     if (!/^\d+$/.test(id) || id === '0' || id.length > 16 || seen.has(id)) continue;
     seen.add(id);
     out.push({ id, name: cleanLabel(d.name || d.label), primary: d.primary === true });
-    if (out.length >= MAX_DISPLAYS) break;
+    if (out.length >= limit) break;
   }
   return out;
 }
@@ -207,12 +207,12 @@ function viewedId(viewed) {
 function desktopCatalog(look, viewed, namedDisplays, opts) {
   const offerDisplays = !!(opts && opts.offerDisplays);
   const rows = cleanLook(look);
-  const named = namedRows(namedDisplays);
+  const slots = offerDisplays && Array.isArray(opts.meshSlots) ? opts.meshSlots : null;
+  const named = namedRows(namedDisplays, slots ? Infinity : MAX_DISPLAYS);
   const byId = new Map(rows.map((r) => [r.cgId, r]));
   const picked = [];
   const seen = new Set();
-  const slots = offerDisplays && Array.isArray(opts.meshSlots) ? opts.meshSlots : null;
-  const limit = slots ? MAX_DISPLAYS + 5 : MAX_DISPLAYS;
+  const limit = slots ? Infinity : MAX_DISPLAYS;
   const add = (row, name, primary, slot, selectable) => {
     if (!row || seen.has(row.cgId) || picked.length >= limit) return;
     seen.add(row.cgId);
@@ -224,10 +224,10 @@ function desktopCatalog(look, viewed, namedDisplays, opts) {
     for (const n of named) add(byId.get(n.id) || (slots && { cgId: n.id, spaces: [] }), n.name, n.primary, null, true);
     for (const v of slots || []) {
       const id = v.displayId == null ? `slot:${v.slot}` : String(v.displayId);
-      add(byId.get(id) || { cgId: id, spaces: [] }, v.name, false, v.slot, true);
+      add(byId.get(id) || { cgId: id, spaces: [] }, v.name, false, v.slot, v.selectable !== false);
     }
     // Extend's virtual display is not a mirror choice, but it is the picture on screen.
-    // Keep it, dropping the last mirror choice if the list is already full.
+    // Keep it, dropping the last mirror choice only for the legacy bounded catalog.
     if (vid && !seen.has(vid) && (slots || byId.get(vid))) {
       if (picked.length >= limit) {
         const dropped = picked.pop();
