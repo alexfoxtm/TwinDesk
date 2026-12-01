@@ -173,6 +173,8 @@ class Vdd {
         this.slotBindings.clear();
         this.extendIdentity = null;
         this.wanted = false;
+        this.managed = false;
+        this.state.installed = false;
       }
       if (!this.closing) await this.check();
     }
@@ -304,12 +306,14 @@ class Vdd {
   }
 
   invalidate() {
+    const wasObserved = this.observed;
     ++this.findGeneration;
     ++this.topology;
     this.observed = false;
     this.mappingValid = false;
     this.mon = null;
     this.extraMons = [];
+    if (wasObserved && !this.pending) this.onTopology?.();
   }
 
   // A failed observation invalidates the mapping. A different device interface cannot inherit a slot.
@@ -365,11 +369,25 @@ class Vdd {
     const byIdentity = new Map(this.mappingValid ? mons.map((mon) => [mon.identity, mon]) : []);
     const mon = this.appliedExtend ? byIdentity.get(this.layoutExtend) || null : null;
     const added = this.mappingValid ? extras.map((_, i) => byIdentity.get(this.layoutExtras[i]) || null) : [];
-    if (JSON.stringify([this.mon, ...this.extraMons]) !== JSON.stringify([mon, ...added])) ++this.topology;
+    const signatureOf = (m) => m && JSON.stringify([m.name, m.identity, m.adapter, m.x, m.y, m.width, m.height]);
+    const changed = JSON.stringify([this.mon, ...this.extraMons].map(signatureOf)) !== JSON.stringify([mon, ...added].map(signatureOf));
+    if (changed) ++this.topology;
     this.mon = mon;
     this.extraMons = added;
-    this.mirrorIds = this._mirrorIds(r.displays);
+    this.observedMonitors = r.displays;
+    const all = screen.getAllDisplays();
+    const physical = new Map();
+    for (const m of r.displays) {
+      if (!m.adapter.trim() || ADAPTER.test(m.adapter)) continue;
+      const d = this.displayFor(m, all, 16);
+      if (d) physical.set(d.id, signatureOf(m));
+    }
+    const observedSignature = JSON.stringify(r.displays.map(signatureOf).sort());
+    const notify = !this.observed || changed || this.observedSignature !== observedSignature;
+    this.observedSignature = observedSignature;
+    this.mirrorMonitors = physical;
     this.observed = true;
+    if (notify && !this.pending) this.onTopology?.();
     return this.mon;
   }
 
@@ -390,17 +408,18 @@ class Vdd {
     };
     const candidates = all.filter((d) => matches(d, mon));
     const d = candidates[0];
-    return candidates.length === 1 && !this.driverMons.some((m) => m !== mon && matches(d, m)) ? d : null;
+    return candidates.length === 1 && !this.observedMonitors.some((m) => m !== mon && matches(d, m)) ? d : null;
   }
 
   extrasView() {
     return this.extras.map((v) => {
-      const d = this.liveSlot(v)?.display;
-      return { ...v, displayId: d ? String(d.id) : '' };
+      const live = this.liveSlot(v);
+      return { ...v, ...(live ? { width: live.monitor.width, height: live.monitor.height } : {}),
+        displayId: live ? String(live.display.id) : '' };
     });
   }
 
-  liveSlot(target, extend = false, tolerance = 0) {
+  liveSlot(target, extend = false, tolerance = 16) {
     if (this.pending || !this.observed || !this.applied) return null;
     const i = this.applied.extras.findIndex((v) => v.slot === target?.slot && v.instance === target.instance);
     const monitor = extend ? (this.applied.on ? this.mon : null) : this.extraMons[i];
@@ -408,20 +427,15 @@ class Vdd {
     return display ? { monitor, display, topology: this.topology } : null;
   }
 
-  _mirrorIds(monitors) {
-    const all = screen.getAllDisplays();
-    if (!this.driverMons.length) return new Set(all.map((d) => d.id));
-    // A stale virtual rectangle cannot classify a newly moved virtual monitor as physical.
-    const matched = monitors.map((mon) => this.displayFor(mon, all, 16)?.id ?? null);
-    if (matched.length !== all.length || matched.includes(null) || new Set(matched).size !== matched.length) return new Set();
-    return new Set(matched.filter((_, i) => !ADAPTER.test(monitors[i].adapter)));
+  physicalMonitor(display) {
+    if (this.pending || !this.observed) return null;
+    if (!this.driverMons.length && this.state.installed && this.state.busy !== 'remove' &&
+        (this.state.on || this.extras.length || this.wanted)) return null;
+    return this.mirrorMonitors.get(display.id) || null;
   }
 
   blocksMirror(display) {
-    if (this.pending || !this.observed) return true;
-    if (!this.driverMons.length && this.state.installed && this.state.busy !== 'remove' &&
-        (this.state.on || this.extras.length || this.wanted)) return true;
-    return !this.mirrorIds.has(display.id);
+    return !this.physicalMonitor(display);
   }
 
   blockedDisplayIds() {

@@ -184,7 +184,7 @@
         const ios = UI.deviceKind(s) === 'ios' && connected?.os === 'ios';
         const phoneHere = !!(connected && (phone || (ios && caps.includes('capture'))));
         const reportsModes = ios && (caps.includes('capture.photo') || caps.includes('capture.scan'));
-        photoRow.setHint(ios && !caps.includes('capture.bound') ? tr('The photo arrives with received files') : photoHint);
+        photoRow.setHint(ios && !caps.includes('capture.bound') ? tr('Received files') : photoHint);
         photoRow.hidden = !(phoneHere && api.takePhoto && (!reportsModes || caps.includes('capture.photo')));
         scanRow.hidden = !(phoneHere && api.scanDocument && (!reportsModes || caps.includes('capture.scan')));
         photoCard.hidden = photoRow.hidden && scanRow.hidden;

@@ -58,4 +58,58 @@ function sameFile(a, b) {
   return !!a && !!b && a.dev === b.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs && a.folder === b.folder && (a.folder || (a.size === b.size && a.mtime === b.mtime));
 }
 
-module.exports = { fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };
+function placedIdentity(file) {
+  try { return statIdentity(fs.lstatSync(file)); } catch { return null; }
+}
+
+function removePlaced(file, identity) {
+  if (!sameFile(identity, placedIdentity(file))) return;
+  try { fs.unlinkSync(file); } catch { /* already gone or in use */ }
+}
+
+async function* readChunks(file) {
+  const buffer = Buffer.allocUnsafe(256 * 1024);
+  for (;;) {
+    const { bytesRead } = await file.read(buffer);
+    if (!bytesRead) return;
+    yield buffer.subarray(0, bytesRead);
+  }
+}
+
+// A hard link keeps the completed source identity. The copy path takes its identity from the
+// exclusive destination handle, which stays open through the copy. Never adopt the pathname's inode.
+async function placeFile(f, final) {
+  let receipt = f.completedIdentity;
+  if (!sameFile(receipt, placedIdentity(f.tmp))) throw new Error('The completed file moved before placement');
+  try {
+    await fs.promises.link(f.tmp, final);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw error;
+    const input = await fs.promises.open(f.tmp, 'r');
+    try {
+      if (!sameFile(receipt, statIdentity(await input.stat()))) throw new Error('The completed file moved before placement');
+      const output = await fs.promises.open(final, 'wx');
+      // Retain the descriptor on an I/O error so cleanup can check the actual partial file.
+      let writing;
+      try {
+        writing = await output.stat();
+        await output.writeFile(readChunks(input));
+        if (!sameFile(receipt, statIdentity(await input.stat()))) throw new Error('The completed file changed during placement');
+        receipt = statIdentity(await output.stat());
+      } catch (error) {
+        const current = placedIdentity(final);
+        if (current && writing && current.dev === writing.dev && current.ino === writing.ino &&
+            current.birthtimeMs === writing.birthtimeMs) removePlaced(final, current);
+        throw error;
+      } finally {
+        await output.close();
+      }
+    } finally {
+      await input.close();
+    }
+  }
+  await fs.promises.unlink(f.tmp).catch(() => {});
+  return receipt;
+}
+
+module.exports = { placeFile, placedIdentity, removePlaced, fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };

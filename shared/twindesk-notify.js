@@ -164,6 +164,7 @@ async function run(argv, profile) {
       delete env.ELECTRON_RUN_AS_NODE; // TwinDesk's runtime runs this as Node; the command gets the person's own environment
       const cwd = process.platform === 'win32' ? env.TWINDESK_NOTIFY_CWD || process.cwd() : process.cwd();
       delete env.TWINDESK_NOTIFY_CWD;
+      delete env.TWINDESK_NOTIFY_ARGV;
       const launch = process.platform === 'win32' ? windowsCommand(options.command, options.args, env, cwd) : options;
       child = spawn(launch.command, launch.args, { cwd, stdio: 'inherit', windowsVerbatimArguments: launch.windowsVerbatimArguments, env });
       child.once('error', error => {
@@ -191,5 +192,18 @@ function main(argv = process.argv.slice(2), profile) {
   }).catch(error => { console.error(error.message); process.exitCode = 2; });
 }
 
-if (require.main === module) main();
+if (require.main === module) {
+  const encoded = process.env.TWINDESK_NOTIFY_ARGV;
+  if (encoded === undefined) main();
+  else {
+    try {
+      const argv = JSON.parse(encoded);
+      if (!Array.isArray(argv) || argv.some(arg => typeof arg !== 'string')) throw new Error();
+      main(argv);
+    } catch {
+      console.error('Invalid TwinDesk task alert arguments.');
+      process.exitCode = 2;
+    }
+  }
+}
 module.exports = { main, windowsCommand };

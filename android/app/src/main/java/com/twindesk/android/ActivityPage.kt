@@ -31,7 +31,9 @@ import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 
-internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "")
+internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "") {
+    val preview: String get() = text.take(20_000)
+}
 
 @Composable
 internal fun ActivityPage(core: Core, v: Int) {
@@ -76,7 +78,7 @@ internal fun ActivityPage(core: Core, v: Int) {
                     .padding(horizontal = 4.dp, vertical = 10.dp),
             ) {
                 Text(e.title, color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (e.text.isNotEmpty()) Text(e.text.replace('\n', ' '), color = pal.muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (e.text.isNotEmpty()) Text(e.preview.replace('\n', ' '), color = pal.muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(fmt.format(Date(e.at)) + if (e.kind == "clip") tr(" · tap to copy") else "", color = pal.faint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }

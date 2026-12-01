@@ -208,12 +208,27 @@ class PcScreen {
   }
 
   // The display to share: Extend → the virtual monitor; Mirror → the chosen one (else the main one).
-  async _target() {
-    if (this.vdd.pending) return null;
-    await this.vdd.find();
+  _boundSource() {
     if (this.mode === 'extend') return this.vdd.liveSlot(null, true, 16)?.display || null;
     const d = displays.getAllDisplays().find((d) => String(d.id) === this.cfg.monitor) || displays.getPrimaryDisplay();
     return this.vdd.blocksMirror(d) ? null : d;
+  }
+
+  async _target() {
+    if (this.vdd.pending) return null;
+    await this.vdd.find();
+    return this._boundSource();
+  }
+
+  _bindingCurrent({ displayId, rect, topology, physical }) {
+    const d = this._boundSource();
+    if (!d || d.id !== displayId || (topology !== null ? this.vdd.topology !== topology : this.vdd.physicalMonitor?.(d) !== physical)) return false;
+    const r = displays.dipToScreenRect(null, d.bounds);
+    return r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height;
+  }
+
+  validateDisplay() {
+    if (this.sending && !this._bindingCurrent(this.sending)) this._stopSend(true);
   }
 
   // After welcome, a policy, a settings or display change.
@@ -257,32 +272,36 @@ class PcScreen {
     const rect = displays.dipToScreenRect(null, d.bounds);
     const socket = this.link.outbound();
     const mode = this.mode, monitor = this.cfg.monitor;
-    const topology = mode === 'extend' ? this.vdd.topology : null;
-    const checkSource = async () => {
-      const current = await this._target().catch(() => null);
-      if (!this._wanted() || this.mode !== mode || this.cfg.monitor !== monitor || this.link.outbound() !== socket ||
-          current?.id !== d.id || (topology !== null && this.vdd.topology !== topology)) return false;
-      const r = displays.dipToScreenRect(null, current.bounds);
-      return r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height;
-    };
+    const binding = { displayId: d.id, rect, topology: mode === 'extend' ? this.vdd.topology : null,
+      physical: mode === 'mirror' ? this.vdd.physicalMonitor?.(d) : null };
+    const stillCurrent = () => this._wanted() && this.mode === mode && this.cfg.monitor === monitor &&
+      this.link.outbound() === socket && this._bindingCurrent(binding);
     const [width, height] = this._streamSize(rect);
     const fps = PcScreen.fps(d, this.cfg.fps);
     // Playback › Steady is set up per session (shared/screencodec.js steady()): a change starts a new one.
     const steady = !!(this.settings.monitor && this.settings.monitor.pacing === 'steady');
     const key = [d.id, rect.x, rect.y, rect.width, rect.height, width, this.cfg.mbps, this.cfg.sound, fps, transport, steady, this.cfg.capture].join(',');
-    if (this.sending && this.sending.key === key) return;
+    if (this.sending && this.sending.key === key && this._bindingCurrent(this.sending)) return;
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-    if (!await checkSource() || revision !== this.revision) return;
+    await this.vdd.find();
+    if (!stillCurrent() || revision !== this.revision) return;
     const src = sources.find((s) => s.display_id === String(d.id));
     if (!src) {
       this.status.error = 'Windows didn’t offer that monitor for capture';
       return this._stopSend(true);
     }
+    const checkSource = async () => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+        await this.vdd.find();
+        return stillCurrent() && sources.some((s) => s.id === src.id && s.display_id === String(d.id));
+      } catch { return false; }
+    };
     this._stopSend(true);
     const mbps = this.cfg.mbps; // Share screen › Quality, for phones too
     const native = NativeScreen.mode() !== 'chromium' ? { captureRect: rect, captureWidth: rect.width, captureHeight: rect.height } : {};
     const session = this.sender.start({ sourceId: src.id, ...native, detailSource: { width: rect.width, height: rect.height }, width, height, mbps, fps, steady, audio: this.cfg.sound, offer: { kind: 'screen', width, height } }, checkSource); // its size: a viewer shapes its window to it (#255)
-    this.sending = { session, displayId: d.id, rect, key, socket, topology };
+    this.sending = { ...binding, session, key, socket };
     this.stats = null;
     Object.assign(this.status, { status: 'starting', error: '', name: d.label || src.name, width: rect.width, height: rect.height });
   }

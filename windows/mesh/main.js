@@ -597,11 +597,8 @@ function start() {
     },
   });
   vdd.onTopology = () => {
-    if (vdd.pending) {
-      for (const pc of pcScreen.all) {
-        if (pc.mode !== 'off') pc.stopDisplay();
-      }
-    } else pcScreen.apply().catch((e) => console.error("[share] display reconfiguration:", e.message));
+    for (const pc of pcScreen.all) pc.validateDisplay();
+    if (!vdd.pending) pcScreen.apply().catch((e) => console.error('[share] display reconfiguration:', e.message));
     pushState();
   };
   // Apps from this PC and Move windows: a PcApps per device, each on its own link and sender (shared/papps-mesh.js
@@ -919,7 +916,7 @@ function startPhone(server, pairing) {
       live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(phone.active.link.current, phone.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
-      copy: (f) => copyPicture(require('electron'), f),
+      copy: (f, receipt) => copyPicture(require('electron'), f, receipt),
     });
     watchCapture(server, phonePhoto);
   }
@@ -1115,7 +1112,7 @@ function setupNet() {
     },
   });
   net.on('change', pushState);
-  net.on('dropped', () => pcScreen.mode !== 'off' && pcScreen.setMode('off')); // Back to Bluetooth on the phone: it can't carry the screen
+  net.on('dropped', () => { if (netLink.id) pcScreen.unit(netLink.id)?.setMode('off'); });
   hub.netHold = (m) => net.holdOut(m, (x) => !!netLink.id && hub.bus.send(netLink.id, x)); // files wait for Wi-Fi (netlink.js)
   netLink.fx.active = () => net.touch('files'); // fast files on a link made for them keep it up, as file.chunk does
   hub.netTap = (m) => net.onMessage(m); // every message of the net hook's device (net.*)
@@ -1169,25 +1166,30 @@ function setupNet() {
     screenWait = true;
     waitWifi('screen', () => { screenWait = false; policy(); }, () => { screenWait = false; });
   };
-  let shareRequest = 0;
-  const setMode = pcScreen.setMode.bind(pcScreen);
-  const stopAll = pcScreen.stopAll.bind(pcScreen);
-  pcScreen.stopAll = () => { ++shareRequest; return stopAll(); };
-  hub.bus.onPeer('forgotten', () => { ++shareRequest; });
-  pcScreen.setMode = (mode) => {
-    const request = ++shareRequest;
-    if (mode === 'off' || !net.onBle) return setMode(mode);
-    const unit = pcScreen.active;
+  let shareWait = 0;
+  pcScreen.prepareMode = (unit) => {
     const id = unit.link.id;
-    return waitWifi('share', () => {
-      if (shareRequest === request && unit.link.id === id && hub.sessions.get(id)?.connected) unit.setMode(mode);
-    });
+    if (!id || netLink.id !== id || !net.onBle) return;
+    return async () => {
+      ++shareWait;
+      hud.show('home', { key: 'Moving to Wi-Fi with {name}…', vars: { name: peerName() } });
+      try {
+        if (!await net.need('share')) {
+          hud.show('home', net.error || { key: 'Wi-Fi with {name} didn’t come up', vars: { name: peerName() } });
+          return false;
+        }
+        const socket = unit.link.outbound();
+        return unit.link.id === id && netLink.id === id && !!socket && socket.transport !== 'ble';
+      } finally {
+        --shareWait;
+      }
+    };
   };
   viaWifi(peerApps, 'launch', 'apps');
   viaWifi(apps, 'launch', 'apps');
   setInterval(() => {
     if (!screen.watching()) net.release('screen');
-    if (pcScreen.mode === 'off') net.release('share');
+    if (!shareWait && pcScreen.unit(netLink.id)?.mode === 'off') net.release('share');
     if (!peerApps.view().open && !screen.watching()) net.release('apps');
     if (!(phone && phone.views && phone.views.list().length) && !pendingView) net.release('phone');
     if (!smb.drive && !smbWait) net.release('smb');

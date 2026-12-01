@@ -314,7 +314,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
 
     private func recordActivity(_ id: String, kind: String, title: String, text: String = "") {
         guard connected, !id.isEmpty, id == peerId, Modules.isOn(.activity, core.store), core.store.flag("activity.on", true) else { return }
-        recentActivity.insert((id, ActivityEntry(at: Date().timeIntervalSince1970, kind: kind, title: title, text: String(text.prefix(20000)))), at: 0)
+        recentActivity.insert((id, ActivityEntry(at: Date().timeIntervalSince1970, kind: kind, title: title, text: kind == "clip" ? text : String(text.prefix(20_000)))), at: 0)
         if recentActivity.count > 100 { recentActivity.removeLast() }
         changed()
     }

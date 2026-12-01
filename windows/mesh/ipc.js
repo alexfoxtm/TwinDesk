@@ -311,7 +311,6 @@ function setupIpc(ctx) {
     if (typeof monitor !== 'string') return;
     const pc = pcScreen.selectMonitor(id, monitor);
     if (!pc) return;
-    change('pcScreen', { monitor });
     return pc.apply();
   });
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));

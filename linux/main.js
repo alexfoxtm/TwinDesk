@@ -625,7 +625,7 @@ function startPhone(server, pairing) {
       live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(pl.current, phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
-      copy: (f) => copyPicture(require('electron'), f),
+      copy: (f, receipt) => copyPicture(require('electron'), f, receipt),
     });
     watchCapture(server, phonePhoto);
   }

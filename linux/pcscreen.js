@@ -44,6 +44,7 @@ class PcScreen {
     this.status = { status: 'off', error: '', name: '', width: 0, height: 0 };
     this.input = new RemoteInput(opts);
     this.busy = false;
+    this.modeRequest = 0;
     this.lastMode = 'mirror'; // what screen.ctl {share:true} starts (the last mode used)
     this.stateKey = ''; // the last screen.state sent on this connection
     this.retries = 0;
@@ -52,7 +53,7 @@ class PcScreen {
 
     const link = this.link;
     link.on('welcome', () => this.welcome());
-    link.on('closed', () => { clearTimeout(this.policyTimer); this.mac.accept = false; this.stateKey = ''; this.apply(); });
+    link.on('closed', () => { ++this.modeRequest; clearTimeout(this.policyTimer); this.mac.accept = false; this.stateKey = ''; this.apply(); });
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old path
     // never connects on the new one; the transport is part of the key, so apply() starts again.
     link.on('transport', () => this.apply());
@@ -138,10 +139,14 @@ class PcScreen {
     return this.settings.pcScreen;
   }
 
-  async setMode(mode) {
+  async setMode(mode, prepare) {
+    if (this.closing) return;
     // 'last': this side's own Share switch, in the mode last picked here (the viewer's start is Mirror: _onCtl).
-    if (mode === 'last') return this.lastMode === 'extend' ? this.extend() : this.setMode('mirror');
-    if (!['off', 'mirror', 'extend'].includes(mode) || this.busy) return;
+    if (mode === 'last') return this.lastMode === 'extend' ? this.extend(prepare) : this.setMode('mirror', prepare);
+    if (!['off', 'mirror', 'extend'].includes(mode)) return;
+    const request = ++this.modeRequest;
+    if (prepare && (!await prepare() || request !== this.modeRequest || this.closing)) return;
+    if (this.busy && mode !== 'off') return;
     if (mode === 'extend' && !this.vdd.state.installed) mode = 'mirror'; // this desktop can't add a virtual monitor
     if (mode === 'extend' && this.extendFree && !this.extendFree()) { // one virtual monitor, another device has it
       this.status.error = 'The virtual display is already used by another device';
@@ -160,8 +165,8 @@ class PcScreen {
         const [w, h] = size;
         this.vdd.addMode(w, h);
         const mon = await this.vdd.setOn(true);
-        if (mon && mon.name) await this.vdd.setMode(mon, w, h);
-        if (!mon) this.mode = 'off';
+        if (this.mode === 'extend' && mon?.name) await this.vdd.setMode(mon, w, h);
+        if (this.mode === 'extend' && !mon) this.mode = 'off';
       } finally {
         this.busy = false;
       }
@@ -196,10 +201,10 @@ class PcScreen {
       if (this.vdd.addMode(w, h)) {
         this._stopSend(true);
         await this.vdd.setOn(false);
-        await this.vdd.setOn(true);
+        if (this.mode === 'extend') await this.vdd.setOn(true);
       }
       const mon = await this.vdd.find().catch(() => null);
-      if (mon) await this.vdd.setMode(mon, w, h);
+      if (mon && this.mode === 'extend') await this.vdd.setMode(mon, w, h);
     } finally {
       this.busy = false;
     }
@@ -300,12 +305,12 @@ class PcScreen {
   // What we offer the viewer: Extend only where this desktop can add a virtual monitor.
   // Extend from a menu or the viewer. Without the display driver: Mirror for now, and the Share
   // screen tab here, where Install is (needDriver; never an administrator prompt from afar).
-  extend() {
+  extend(prepare) {
     if (this.vdd.state.checked && !this.vdd.state.installed) {
       if (this.needDriver) this.needDriver();
-      return this.setMode('mirror');
+      return this.setMode('mirror', prepare);
     }
-    return this.setMode('extend');
+    return this.setMode('extend', prepare);
   }
 
   // Both, always: the viewer keeps its Extend button even before the driver is here (extend()).
@@ -334,7 +339,7 @@ class PcScreen {
     const mode = m.mode === 'extend' || m.mode === 'mirror' ? m.mode : null;
     if (m.share === false) return this.setMode('off');
     if (mode && (m.share === true || this.mode !== 'off')) return mode === 'extend' ? this.extend() : this.setMode(mode);
-    if (mode) { this.lastMode = mode; return this.onChange(); }
+    if (mode) { ++this.modeRequest; this.lastMode = mode; return this.onChange(); }
     // Started from the viewer: Mirror (a virtual display doesn't always start); Extend is its switch.
     if (m.share === true && this.mode === 'off') return this.setMode('mirror');
   }
@@ -388,8 +393,14 @@ class PcScreen {
 
   // Sharing ends with the app; the virtual monitor too.
   shutdown() {
+    this.closing = true;
+    ++this.modeRequest;
+    const extend = this.mode === 'extend';
+    this.mode = 'off';
+    clearTimeout(this.policyTimer);
+    clearTimeout(this.retryTimer);
     this._stopSend(true);
-    if (this.mode === 'extend') this.vdd.setOn(false);
+    if (extend) this.vdd.setOn(false);
   }
 
   view() {

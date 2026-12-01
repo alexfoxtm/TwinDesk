@@ -33,6 +33,7 @@ class LocalApi {
     this.dir = dir;
     this.runtime = runtime || ''; // the launcher's runtime (default: this process's own binary)
     this.notify = '';
+    this.notifyCommand = '';
     this.actions = actions;
     this.server = null;
     this.port = 0;
@@ -74,11 +75,11 @@ class LocalApi {
     return new Promise((resolve) => (s ? s.close(() => resolve()) : resolve()));
   }
 
-  // bin/twindesk-notify (twindesk-notify.cmd on Windows): runs shared/twindesk-notify.js with this
-  // app's own runtime, so a terminal needs no Node.js. Written again on each start (the app may
-  // have moved or been updated); left in place when the API stops, where it says to turn it on.
+  // Rewritten on each start (the app may have moved or been updated), and left in place when
+  // the API stops. The launcher runs the command even when it cannot register a task alert.
   _launcher() {
     this.notify = '';
+    this.notifyCommand = '';
     if (!this.actions.taskAlerts) return;
     try {
       const bin = path.join(this.dir, 'bin');
@@ -87,18 +88,42 @@ class LocalApi {
       fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, 'twindesk-notify.js')));
       const exe = this.runtime || (process.platform === 'win32' ? process.env.PORTABLE_EXECUTABLE_FILE : process.env.APPIMAGE) || process.execPath;
       if (process.platform === 'win32') {
-        this.notify = path.join(bin, 'twindesk-notify.cmd');
-        fs.writeFileSync(this.notify, `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset ELECTRON_RUN_AS_NODE=1\r\nset "TWINDESK_NOTIFY_CWD=%CD%"\r\n"${exe.replaceAll('%', '%%')}" "%~dp0twindesk-notify.js" %*\r\n`);
+        this.notify = path.join(bin, 'twindesk-notify.ps1');
+        const q = (p) => "'" + p.replace(/['‘’‚‛]/g, '$&$&') + "'";
+        // PowerShell owns the initial parse. Pass its argument array as JSON via the environment,
+        // so neither the portable launcher nor PowerShell's native argument quoting re-parses it.
+        const body = [
+          '$runtime = New-Object System.Diagnostics.ProcessStartInfo',
+          `$runtime.FileName = ${q(exe)}`,
+          `$runtime.Arguments = ${q('"' + script + '"')}`,
+          '$runtime.WorkingDirectory = $PWD.ProviderPath',
+          '$runtime.UseShellExecute = $false',
+          "$runtime.EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'",
+          "$runtime.EnvironmentVariables['TWINDESK_NOTIFY_CWD'] = $runtime.WorkingDirectory",
+          "$runtime.EnvironmentVariables['TWINDESK_NOTIFY_ARGV'] = ConvertTo-Json -Compress -InputObject ([string[]]$args)",
+          '$child = [System.Diagnostics.Process]::Start($runtime)',
+          'try {',
+          '  $child.WaitForExit()',
+          '  $global:LASTEXITCODE = $child.ExitCode',
+          '} finally { $child.Dispose() }',
+        ].join('\r\n');
+        // The BOM makes the literal Unicode paths readable by Windows PowerShell 5 as well.
+        fs.writeFileSync(this.notify, '\uFEFF' + body + '\r\n');
+        fs.rmSync(path.join(bin, 'twindesk-notify.cmd'), { force: true });
+        // An interactive script block works on Windows' default restricted script policy.
+        this.notifyCommand = `& ([ScriptBlock]::Create((Get-Content -LiteralPath ${q(this.notify)} -Raw)))`;
       } else {
         this.notify = path.join(bin, 'twindesk-notify');
         const q = (p) => "'" + p.replace(/'/g, "'\\''") + "'";
         fs.writeFileSync(this.notify, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${q(exe)} ${q(script)} "$@"\n`, { mode: 0o755 });
         fs.chmodSync(this.notify, 0o755);
+        this.notifyCommand = q(this.notify);
       }
-    } catch (e) { this.notify = ''; console.error('[api] launcher: ' + e.message); }
+    } catch (e) { this.notify = this.notifyCommand = ''; console.error('[api] launcher: ' + e.message); }
   }
 
-  view() { return { on: this.on, file: this.on ? this.file : '', notify: this.on ? this.notify || '' : '' }; }
+  view() { return { on: this.on, file: this.on ? this.file : '', notify: this.on ? this.notify || '' : '',
+    notifyCommand: this.on ? this.notifyCommand || '' : '' }; }
 
   _handle(req, res) {
     const send = (code, body) => {

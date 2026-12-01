@@ -612,7 +612,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun recordActivity(id: String, kind: String, title: String, text: String = "", dir: String = "") {
         if (!connected || id.isEmpty() || id != peerId || "activity" in core.modulesAtStart || !store.flag("activity.on", true)) return
         synchronized(recentActivity) {
-            recentActivity.addFirst(id to ActivityEntry(System.currentTimeMillis(), kind, title, text.take(20000), dir))
+            recentActivity.addFirst(id to ActivityEntry(System.currentTimeMillis(), kind, title, if (kind == "clip") text else text.take(20_000), dir))
             while (recentActivity.size > 100) recentActivity.removeLast()
         }
         core.changed()

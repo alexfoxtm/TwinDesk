@@ -486,6 +486,11 @@ function start() {
   sender.codec = () => settings.pcScreen.codec; // Share screen › Encoder
   require('./native-screen').setting = () => settings.pcScreen.capture; // Share screen › Capture
   pcScreen = new PcScreen({ link, helper, sender, vdd, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState, needDriver: () => goTab('pc-mac') });
+  vdd.onTopology = () => {
+    pcScreen.validateDisplay();
+    if (!vdd.pending) pcScreen.apply();
+    pushState();
+  };
   pcApps = new PcApps({ link, helper, sender, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState });
   peerApps = new PeerApps({ link, settings, popup: (kind, text) => hud.show(kind, text), peerName, onChange: pushState });
   // Apps › Move windows: a window grabbed with the move key crossed with the pointer. A
@@ -635,7 +640,7 @@ function startPhone(server, pairing) {
       live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(pl.current, phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
-      copy: (f) => copyPicture(require('electron'), f),
+      copy: (f, receipt) => copyPicture(require('electron'), f, receipt),
     });
     watchCapture(server, phonePhoto);
   }

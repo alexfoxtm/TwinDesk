@@ -10,6 +10,8 @@
 'use strict';
 
 const path = require('path');
+const fs = require('fs');
+const { sameFile, statIdentity } = require('./received.js');
 const { randomUUID } = require('node:crypto');
 const { connectionOf } = require('./asked-send.js');
 
@@ -49,7 +51,7 @@ class PhonePhoto {
     return true;
   }
 
-  arrived(placed, { from, conn, batch, kind, ok, files, count } = {}) {
+  arrived(placed, { from, conn, batch, kind, ok, files, count, receipt } = {}) {
     if (!this.waiting) { this._finish(true); return false; }
     const pending = this.pending;
     if (from !== pending.owner.id || conn !== pending.owner.conn || !this.live(pending.owner)) return false;
@@ -76,7 +78,8 @@ class PhonePhoto {
     }
     Promise.resolve().then(async () => {
       if (this.generation !== pending.generation || this.now() >= pending.until || !this.live(pending.owner)) return;
-      await this.copy(file);
+      if (pending.request && (!receipt || receipt.folder)) throw new Error('The received photo changed before it could be copied');
+      await this.copy(file, pending.request ? receipt : undefined);
       this.popup('Photo copied, ready to paste', { name: path.basename(file) });
     })
       .catch((e) => this.popup('Photo saved, not copied: {error}', { error: e.message }));
@@ -107,10 +110,24 @@ class PhonePhoto {
 }
 
 // The picture onto the clipboard (electron: {clipboard, nativeImage}).
-function copyPicture(electron, file) {
-  const fs = require('fs');
+function copyPicture(electron, file, receipt) {
   const { writeClipImage } = require('./clipimage.js');
-  const buf = fs.readFileSync(file);
+  let buf;
+  if (receipt) {
+    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+    const fd = fs.openSync(file, O_RDONLY | (O_NOFOLLOW || 0) | (O_NONBLOCK || 0));
+    try {
+      const verify = () => {
+        const live = statIdentity(fs.fstatSync(fd));
+        if (!live || live.folder || !sameFile(receipt, live)) throw new Error('The received photo changed before it could be copied');
+      };
+      verify();
+      buf = fs.readFileSync(fd);
+      verify();
+    } finally {
+      fs.closeSync(fd);
+    }
+  } else buf = fs.readFileSync(file);
   const img = electron.nativeImage.createFromBuffer(buf);
   if (img.isEmpty()) return Promise.reject(new Error('not a picture this computer reads'));
   return writeClipImage(electron.clipboard, img, /\.png$/i.test(file) ? buf : img.toPNG());

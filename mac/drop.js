@@ -24,6 +24,7 @@ const P = require('../shared/protocol.js');
 const { receiverHook } = require('../shared/fastfile.js');
 const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.js');
 const photoSave = require('./photo-save-as.js');
+const { statIdentity, placedIdentity, sameFile } = require('../shared/received.js');
 const { DragIn } = require('./dragin');
 
 const DESKTOP = path.join(os.homedir(), 'Desktop');
@@ -383,7 +384,7 @@ class Drop extends EventEmitter {
     if (b.ok && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(b.placed[0]);
     // Files › Put received files on the clipboard: Send files and shares, ready for ⌘V.
     if (b.ok && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(b.placed).catch(() => {});
-    this.emit('batch', { batch, from: b.from, conn: b.conn, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
+    this.emit('batch', { batch, from: b.from, conn: b.conn, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, receipt: b.receipt, to: b.to });
   }
 
   // A file of a native drag (dragin.js): streamed into the drag's temp tree.
@@ -459,6 +460,12 @@ class Drop extends EventEmitter {
   _ended(t, m) {
     if (this.active.get(t.id) !== t) return; // aborted meanwhile
     const digest = t.hash.digest('hex');
+    const batch = t.batch && this.batches.get(t.batch);
+    const singleFile = batch?.kind === 'send' && batch.count === 1 && batch.placed[0] === t.final;
+    let receipt;
+    if (singleFile) {
+      try { receipt = statIdentity(fs.fstatSync(t.fd)); } catch { /* no identity for photo copy */ }
+    }
     try { fs.closeSync(t.fd); } catch (e) { t.err = t.err || e; }
     t.fd = null;
     if (t.err) return this._abort(t.id, t.err.message, true);
@@ -485,6 +492,7 @@ class Drop extends EventEmitter {
       if (b) b.doneBytes += t.size;
       try {
         fs.renameSync(t.tmp, t.final);
+        if (singleFile && sameFile(receipt, placedIdentity(t.final))) batch.receipt = receipt;
         this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: true, path: t.final.replace(os.homedir(), '~') });
       } catch (e) {
         fs.rmSync(t.tmp, { force: true });

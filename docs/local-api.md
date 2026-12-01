@@ -51,15 +51,17 @@ twindesk-notify make                          # the label is "Terminal task"
 twindesk-notify --title "Build" -- npm run build
 ```
 
-General › Local API shows the launcher's full path with a Copy button. It is in TwinDesk's own folder
-(`bin/twindesk-notify`, or `bin\twindesk-notify.cmd` on Windows) and runs with TwinDesk's own
-runtime, so no Node.js is needed. Add that `bin` folder to your `PATH` to type just `twindesk-notify`.
-TwinDesk writes the launcher again each time the API starts, so it follows the app when it moves or updates. On Mac, the existing bundled `mac/scripts/twindesk-notify.js` entry point also works with Node.js.
+General › Local API has a Copy button for the terminal command. The launcher is in TwinDesk's own
+folder and runs with its bundled runtime. On Mac and Linux, add its `bin` folder to your `PATH` to
+type just `twindesk-notify`. On Windows, paste the copied prefix into PowerShell and add your command
+and arguments after it. The prefix loads `bin/twindesk-notify.ps1` as an interactive script block.
+TwinDesk rewrites the launcher each time the API starts. On Mac, the bundled
+`mac/scripts/twindesk-notify.js` entry point also works with Node.js.
 
 The label can have up to 80 characters. The command runs here with its normal input, output,
 exit code and signal. On Windows, executables receive their arguments directly. Resolved `.cmd` and
 `.bat` files such as `npm.cmd` and `gradlew.bat` run through the command processor. For a shell
-built-in, invoke it explicitly, for example `twindesk-notify cmd.exe /d /c dir`.
+built-in, append `cmd.exe /d /c dir` to the copied prefix.
 Only the label and success or failure go to the phone, never the command or
 its output. The address and key are read from `local-api.json` on each call.
 

@@ -40,6 +40,8 @@ const MeshPcScreen = require('../mesh/pcscreen');
 const Screen = require('../screen');
 const Sender = require('../sender');
 const Vdd = require('../vdd');
+const { PcScreenSet } = require('../../shared/pcscreen-set');
+const { fixture: ipadViewer } = require('../../shared/test/viewer-lock-revocation');
 Module._load = load;
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(r => setImmediate(r));
@@ -371,6 +373,92 @@ test('an added display needs a live capture, exact socket and negotiated input e
   assert.equal(injected.length, off);
 });
 
+test('the iPad viewer consumes a fresh Windows policy on added-slot to physical and Extend transitions', async () => {
+  const f = fixture(), viewer = ipadViewer(false);
+  const slot = { slot: 1, instance: 2 };
+  const extra = { id: 2, bounds: { ...display.bounds, x: 1920 } };
+  const monitor = { ...extra.bounds, identity: 'virtual-1', name: 'DISPLAY2' };
+  attached = [display, extra];
+  sources = async () => attached.map(d => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  f.vdd.extras = [slot];
+  f.vdd.liveSlot = (target, extend) => extend || target?.instance === slot.instance ? { display: extra, monitor, topology: 1 } : null;
+  f.vdd.blocksMirror = d => d === extra;
+  f.link.id = null;
+  f.link.peerOs = P.OS.IOS;
+  f.link.bind = id => { f.link.id = id; };
+  const id = 'ipad';
+  const hub = Object.assign(new EventEmitter(), { scoped: () => f.link, _connectedIds: () => [id],
+    selectedId: id, sessions: new Map([[id, { connected: true }]]) });
+  const units = new PcScreenSet({ hub, make: () => new MeshPcScreen(f.opts), model: MeshPcScreen.displayModel,
+    resolveMirror: (_target, displayId) => displayId === '2' ? slot : null });
+  const sent = f.link.send;
+  const socket = f.link.outbound();
+  f.link.send = m => {
+    if (m.t === T.STREAM_INPUT || m.t === T.SCREEN_STATE) viewer.recv(m);
+    if (m.t === T.RTC2_STOP) viewer.recv({ t: 'stream.stop' });
+    return sent(m);
+  };
+  viewer.window.TD.send = text => {
+    const m = JSON.parse(text);
+    if (m.t.startsWith('in.')) f.link.emit(m.t, m, socket);
+  };
+  const commands = [];
+  f.opts.helper.send = (...m) => commands.push(m);
+  f.link.emit(T.SCREEN_POLICY, { accept: true, inputEpoch: true }, socket);
+  let epoch = 0;
+  try {
+    for (const [index, choice] of [
+      { mode: 'mirror', displayId: '2' }, { mode: 'mirror', displayId: '1' },
+      { mode: 'mirror', displayId: '2' }, { mode: 'extend' },
+    ].entries()) {
+      assert.equal((await units.setTarget(id, choice)).ok, true);
+      await tick();
+      const session = index + 1;
+      viewer.recv({ t: 'rtc.offer', session, sdp: 'fixture' });
+      await tick();
+      viewer.peers.at(-1).ontrack({ track: { kind: 'video' }, receiver: {} });
+      f.sender.emit('state', session, { status: 'live' });
+      units.sendState();
+      const grant = f.sent.findLast(m => m.t === T.STREAM_INPUT);
+      assert.equal(grant.session, session);
+      assert.ok(grant.inputEpoch > epoch);
+      epoch = grant.inputEpoch;
+      commands.length = 0;
+      viewer.pointer('pointerdown', 1, 500, 400);
+      viewer.pointer('pointerup', 1, 500, 400);
+      viewer.events.get('keydown')({ code: 'KeyA', preventDefault() {} });
+      viewer.events.get('keyup')({ code: 'KeyA', preventDefault() {} });
+      assert.equal(commands[0][0], 'touch');
+      assert.equal(commands[0][1].screenIdentity, choice.displayId === '2' ? monitor.identity : undefined);
+      assert.equal(commands.findLast(([type]) => type === 'inject')[1].ev.code, 'KeyA');
+    }
+  } finally { units.shutdown(); }
+});
+
+test('a newer unit intent and a retired Chromium source both stop deferred dispatch', async () => {
+  const f = fixture(), wait = deferred();
+  const pc = new MeshPcScreen(f.opts);
+  const pending = pc.setMode('mirror', () => wait.promise);
+  f.link.emit(T.SCREEN_CTL, { share: false, close: true }, f.link.outbound());
+  wait.resolve(true);
+  await pending;
+  assert.equal(pc.mode, 'off');
+  assert.deepEqual(f.starts, []);
+
+  const sender = new Sender(f.link);
+  const queued = new MeshPcScreen({ ...f.opts, sender });
+  queued.mac.accept = true;
+  await queued.setMode('mirror');
+  const out = [];
+  sender.win.webContents.send = (_channel, m) => out.push(m);
+  sources = async () => []; // The capture source was withdrawn while the renderer loaded.
+  ipcMain.emit('sender-ready', { sender: sender.win.webContents });
+  await tick();
+  assert.equal(out.some(m => m.t === 'start'), false);
+  assert.equal(sender.live.size, 0);
+  assert.equal(queued.sending, null);
+});
+
 test('saved Windows slots reconcile once the driver exists, and quit clears hardware last', async () => {
   const vdd = new Vdd({ onChange() {} });
   const calls = [];
@@ -421,16 +509,16 @@ test('two screens arbitrate held input on one helper and ordinary mirrors reject
 });
 
 test('Extend and existing slots keep their connectors and unknown observations block sharing', async () => {
-  fixture();
+  const f = fixture();
   const phys = { ...display.bounds, adapter: 'Physical display' };
   const monitor = (n) => ({ ...display.bounds, name: 'DISPLAY' + n, identity: 'intf-' + n,
     adapter: 'Virtual Display Driver', x: n * 1920 });
   const virtuals = [monitor(1), monitor(2), monitor(3)];
-  let count = 0, active = 0, queryError = false;
+  let count = 0, active = 0, queryError = false, observed = virtuals;
   const vdd = new Vdd({ onChange() {}, helper: {
     request: async () => {
       if (queryError) throw new Error('Could not observe displays');
-      return { displays: [phys, ...virtuals.slice(0, active)] };
+      return { displays: [phys, ...observed.slice(0, active)] };
     },
   } });
   vdd.state.installed = true;
@@ -441,14 +529,35 @@ test('Extend and existing slots keep their connectors and unknown observations b
     return true;
   };
   const slot = (n) => ({ slot: n, width: 1920, height: 1080 });
+  attached = [display, { id: 2, bounds: virtuals[0] }];
+  await vdd.find();
+  assert.equal(vdd.blocksMirror(attached[1]), true, 'an Electron-only monitor is not classified as physical');
+
   await vdd.setOn(true);
-  await vdd.setExtras([slot(1)]);
+  await vdd.setExtras([{ ...slot(1), width: 1600 }]);
   const first = vdd.extrasView()[0];
-  await vdd.setExtras([slot(1), slot(2)]);
+  assert.equal(first.width, 1920, 'the refused mode reports the observed width');
+  await vdd.setExtras([{ ...slot(1), width: 1600 }, slot(2)]);
   assert.equal(vdd.liveSlot(null, true).monitor.identity, virtuals[0].identity);
   assert.equal(vdd.liveSlot(first).monitor.identity, virtuals[1].identity);
   assert.equal(vdd.blocksMirror(display), false);
   assert.equal(vdd.blocksMirror(attached[1]), true);
+  // The target switched connector without any Electron display event. An observation by another
+  // unit must retire the existing capture at once, even with its original display ID and bounds.
+  attached = attached.map((d, i) => i === 1 ? { ...d, bounds: { ...d.bounds, x: d.bounds.x + 1 } } : d);
+  sources = async () => attached.map(d => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  const pc = new MeshPcScreen({ ...f.opts, vdd });
+  vdd.onTopology = () => pc.validateDisplay();
+  pc.mode = 'extend';
+  pc.mac.accept = true;
+  await pc.apply();
+  assert.ok(pc.sending, 'a unique mixed-DPI Extend mapping can capture');
+  assert.equal(pc.sending.rect.x, virtuals[0].x);
+  observed = [{ ...virtuals[0], identity: 'replacement' }, ...virtuals.slice(1)];
+  await vdd.find();
+  assert.equal(pc.sending, null);
+  assert.deepEqual(f.stops, [1]);
+
   queryError = true;
   await assert.rejects(vdd.find(), /Could not observe/);
   assert.equal(vdd.liveSlot(first), null);
@@ -494,4 +603,29 @@ test('declining driver removal reconciles the latest Off and saved slots', async
   } finally {
     fs.rmdirSync(fixtureHome);
   }
+});
+
+
+test('verified removal retires ownership before an external driver can reappear', async () => {
+  fixture();
+  const phys = { ...display.bounds, adapter: 'Physical display' };
+  const external = { ...display.bounds, x: 1920, adapter: 'Virtual Display Driver', name: 'External', identity: 'external-connector' };
+  let active = true;
+  const commands = [];
+  fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), 'td-vdd-removed-'));
+  try {
+    elevated = async (_script, { Log }) => fs.writeFileSync(Log, 'ok');
+    const vdd = new Vdd({ onChange() {}, helper: { request: async () => ({ displays: active ? [phys, external] : [phys] }) } });
+    vdd.check = async () => vdd.find();
+    vdd.state.installed = true;
+    vdd.state.on = true;
+    vdd._task = async (on) => { commands.push(on); active = on; return true; };
+    await vdd.remove();
+    assert.equal(vdd.state.installed, false);
+    assert.equal(vdd.managed, false);
+    active = true;
+    await vdd.find();
+    assert.equal(await vdd.shutdown(), true);
+    assert.deepEqual(commands, [false], 'quit leaves the externally reactivated driver alone');
+  } finally { fs.rmSync(fixtureHome, { recursive: true, force: true }); }
 });

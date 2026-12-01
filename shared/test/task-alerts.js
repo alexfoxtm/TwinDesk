@@ -204,7 +204,9 @@ test('a server with several phones: each phone that asked gets the alert, on its
 });
 
 test('the Local API writes a launcher that runs the wrapper with this runtime', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-task-launch-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-task-launch-'));
+  const dir = path.join(root, "profile's $name & friends");
+  fs.mkdirSync(dir);
   const server = new EventEmitter();
   const sent = [];
   server.send = (ctx, m) => sent.push(m);
@@ -216,26 +218,61 @@ test('the Local API writes a launcher that runs the wrapper with this runtime', 
     await api.start();
     const launcher = api.view().notify;
     assert.ok(launcher && fs.existsSync(launcher));
+    const fixtureArgs = ['two words', 'a&b', '$name', 'literal "quote"', ''];
+    const script = path.join(dir, 'child.js');
+    fs.writeFileSync(script, `process.exit(JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(fixtureArgs))}
+      && !process.env.ELECTRON_RUN_AS_NODE && !process.env.TWINDESK_NOTIFY_ARGV ? 3 : 9)`);
+    const args = ['--title', 'Shim', process.execPath, script, ...fixtureArgs];
+    const env = { ...process.env };
+    if (process.platform === 'darwin') {
+      env.MACSHARE_PROFILE = dir;
+      env.TWINDESK_PROFILE = path.join(dir, 'different-profile');
+    }
+    const command = api.view().notifyCommand;
+    let shell, shellArgs;
+    if (process.platform === 'win32') {
+      shell = 'powershell.exe';
+      const joined = args.map(arg => "'" + arg.replaceAll("'", "''") + "'").join(' ');
+      const body = `$ErrorActionPreference = 'Stop'\n${command} ${joined}\nexit $LASTEXITCODE`;
+      shellArgs = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')];
+    } else {
+      shell = '/bin/sh';
+      shellArgs = ['-c', command + ' "$@"', 'twindesk-notify-fixture', ...args];
+    }
+    const r = await new Promise((resolve, reject) => {
+      const c = spawn(shell, shellArgs, { env, stdio: 'ignore' });
+      c.once('error', reject);
+      c.once('close', resolve);
+    });
+    assert.equal(r, 3, 'the copied command preserves its path, argv, exit code and child environment');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].title, 'Shim');
+    assert.equal(sent[0].ok, false);
     if (process.platform !== 'win32') {
-      // runs as Node here (process.execPath is node), so ELECTRON_RUN_AS_NODE is harmless; no `--`
-      const r = await new Promise((resolve) => {
-        const env = { ...process.env };
-        if (process.platform === 'darwin') {
-          env.MACSHARE_PROFILE = dir;
-          env.TWINDESK_PROFILE = path.join(dir, 'different-profile');
-        }
-        const c = spawn(launcher, ['--title', 'Shim', process.execPath, '-e', 'process.exit(process.env.ELECTRON_RUN_AS_NODE ? 9 : 3)'], { env, stdio: 'ignore' });
-        c.once('close', (code) => resolve(code));
+      // Exercise the argument bridge in the real Node entry point on this host as well.
+      env.TWINDESK_NOTIFY_ARGV = JSON.stringify(args);
+      const bridged = await new Promise((resolve, reject) => {
+        const c = spawn(process.execPath, [path.join(dir, 'bin', 'twindesk-notify.js')], { env, stdio: 'ignore' });
+        c.once('error', reject);
+        c.once('close', resolve);
       });
-      assert.equal(r, 3, 'exit code kept, and the command does not inherit ELECTRON_RUN_AS_NODE');
-      assert.equal(sent.length, 1);
-      assert.equal(sent[0].title, 'Shim');
-      assert.equal(sent[0].ok, false);
+      assert.equal(bridged, 3);
+      assert.equal(sent.length, 2);
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+      try {
+        Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+        api._launcher();
+      } finally { Object.defineProperty(process, 'platform', platform); }
+      const shim = fs.readFileSync(api.view().notify, 'utf8');
+      assert.match(api.view().notifyCommand, /Get-Content -LiteralPath .*profile''s \$name & friends/);
+      assert.match(shim, /TWINDESK_NOTIFY_ARGV'\] = ConvertTo-Json -Compress -InputObject \(\[string\[\]\]\$args\)/);
+      assert.match(shim, /\$child\.WaitForExit\(\)/);
+      assert.doesNotMatch(shim, /%\*/);
     }
     await api.stop();
     assert.equal(api.view().notify, '');
   } finally {
     await api.stop();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -489,6 +489,9 @@
         if (Object.prototype.hasOwnProperty.call(msg, 'inputEpoch')) {
           if ((!scopedInput || scopedInput.inputEpoch !== msg.inputEpoch)) cancelInput();
           scopedInput = msg;
+        } else if (scopedInput) {
+          cancelInput();
+          scopedInput = null;
         }
         inputAllowsCue = msg.on === true;
         if (!inputAllowsCue) hidePointerCue();

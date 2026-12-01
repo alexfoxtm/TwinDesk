@@ -66,17 +66,12 @@ class Sender extends EventEmitter {
     ipcMain.on('sender-ready', (e) => {
       if (!this._fromWin(e)) return;
       this.ready = true;
-      for (const m of this.queue.splice(0)) this.win.webContents.send('sender', m);
+      for (const m of this.queue.splice(0)) this._dispatch(m);
     });
     ipcMain.on('sender-native-start', async (e, session) => {
       if (!this._fromWin(e)) return;
       if (!this.live.has(session)) return e.sender.send('sender-native-ready', { session, available: false });
-      const valid = this.sourceChecks.get(session);
-      if (valid && (!await valid.check() || !this.live.has(session))) {
-        if (this.live.has(session)) {
-          this.emit('state', session, { status: 'ended', error: '' });
-          this.stop(session);
-        }
+      if (!await this._sourceCurrent(session)) {
         if (this._fromWin(e)) e.sender.send('sender-native-ready', { session, available: false });
         return;
       }
@@ -166,8 +161,27 @@ class Sender extends EventEmitter {
       if (m.t !== 'start') return; // nothing to stop
       this._create();
     }
-    if (this.ready) this.win.webContents.send('sender', m);
+    if (this.ready) this._dispatch(m);
     else this.queue.push(m);
+  }
+
+  async _sourceCurrent(session) {
+    const source = this.sourceChecks.get(session);
+    if (!source) return this.live.has(session);
+    if (source.socket === this.link.outbound() && await source.check() &&
+        source.socket === this.link.outbound() && this.live.has(session)) return true;
+    if (this.live.has(session)) {
+      this.emit('state', session, { status: 'ended', error: '' });
+      this.stop(session);
+    }
+    return false;
+  }
+
+  async _dispatch(m) {
+    const win = this.win;
+    if (m.t === 'start' && this.sourceChecks.has(m.session) && !await this._sourceCurrent(m.session)) return;
+    if (this.win !== win || win.isDestroyed() || (m.t === 'start' && !this.live.has(m.session))) return;
+    win.webContents.send('sender', m);
   }
 
   _create() {

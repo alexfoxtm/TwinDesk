@@ -7,6 +7,7 @@ import SwiftUI
 
 struct ActivityEntry: Identifiable {
     let at: Double; let kind: String; let title: String; let text: String
+    var preview: String { String(text.prefix(20_000)) }
     var id: String { "\(kind):\(at):\(title.prefix(30))" }
 }
 
@@ -49,7 +50,7 @@ struct ActivityView: View {
                     Button { if e.kind == "clip" { core.clip.write(e.text) } } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(e.title).font(.subheadline.weight(.semibold)).foregroundStyle(TDColor.text).lineLimit(1)
-                            if !e.text.isEmpty { Text(e.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                            if !e.text.isEmpty { Text(e.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
                             Text(Date(timeIntervalSince1970: e.at).formatted(date: .omitted, time: .shortened) + (e.kind == "clip" ? tr(" · tap to copy") : ""))
                                 .font(.caption).foregroundStyle(.tertiary)
                         }

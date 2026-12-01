@@ -124,7 +124,11 @@ final class Files: Feature {
             return active && send()
         }
         var cleanup: (() -> Void)? // ownership of a temporary capture, through the last read
-        deinit { cleanup?() }
+        func cleanUpData() {
+            cleanup?()
+            cleanup = nil
+        }
+        deinit { cleanUpData() }
         var stop: (() -> Void)? // the transfer under way (fx2's ranges, fx's upload)
         init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?, deadline: TimeInterval?) {
             self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route; self.deadline = deadline
@@ -596,7 +600,8 @@ final class Files: Feature {
         f.state = "sending"
         let done = { [weak self] in
             guard let self = self else { return }
-            self.outgoing.removeAll { $0 === f }
+            if f.state == "awaitingDone" { f.cleanUpData() }
+            else { self.outgoing.removeAll { $0 === f } }
             self.pumping = false
             self.pump()
         }
@@ -687,7 +692,10 @@ final class Files: Feature {
             }
             let sha = Data(h.finalize()).hex
             DispatchQueue.main.async {
-                if !self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha])) { self.cancel(f.batch) }
+                if self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha])) {
+                    // The capture can still cancel its file on the same route until files.done.
+                    if f.deadline != nil { f.state = "awaitingDone" }
+                } else { self.cancel(f.batch) }
                 done()
             }
         }
@@ -723,16 +731,19 @@ final class Files: Feature {
         guard let i = batches.firstIndex(where: { $0.id == id && $0.dir == "out" && !$0.finished }) else { return }
         if let bound = batchRoutes[id],
            m["_filesRoute"] as? Link.FileRoute != bound.route || !core.link.fileRouteCurrent(bound.route) { return }
-        if let deadline = batchRoutes[id]?.deadline {
+        let deadline = batchRoutes[id]?.deadline
+        if let deadline {
             if ProcessInfo.processInfo.systemUptime >= deadline {
                 cancel(id)
                 return
             }
-            if m.bool("ok") && outgoing.contains(where: { $0.batch == id }) { return }
+            if m.bool("ok") && !outgoing.contains(where: { $0.batch == id && $0.state == "awaitingDone" }) { return }
         }
         let recipient = batchRoutes.removeValue(forKey: id)?.name ?? core.link.host?.name ?? tr("the computer")
         let ok = m.bool("ok")
-        if !ok { stopOutgoing(id, tell: false) }
+        if !ok || deadline != nil {
+            stopOutgoing(id, tell: false)
+        }
         batches[i].finished = true
         batches[i].ok = ok
         batches[i].done = batches[i].count

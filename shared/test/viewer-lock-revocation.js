@@ -7,7 +7,7 @@ const path = require('path');
 function fixture(local = true, touch = 'direct') {
   const events = new Map(), docEvents = new Map(), videoEvents = new Map(), sent = [], timers = new Map(), frames = new Map(), videoFrames = [], videoStates = [], peers = [], detailRequests = [], videoMetrics = [];
   let now = 10000, timerId = 0, frameId = 0;
-  const video = { videoWidth: 1920, videoHeight: 1080, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
+  const video = { videoWidth: 1920, videoHeight: 1080, readyState: 2, paused: false, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
   const ctx = { setTransform() {}, clearRect() {} };
   const cue = { hidden: true, style: {} };
   const nodes = { video, 'pointer-cue': cue, audio: {}, overlay: { classList: { toggle() {} } }, kbd: { value: '', addEventListener() {}, blur() {}, focus() {} } };
@@ -32,7 +32,7 @@ function fixture(local = true, touch = 'direct') {
     }
   }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../android/app/src/main/assets/web/viewer.js'), 'utf8'), {
-    RTCPeerConnection: Peer, MediaStream: class { constructor(tracks) { this.tracks = tracks; } }, window, document, console: { log() {} }, performance: { now: () => now },
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 }, RTCPeerConnection: Peer, MediaStream: class { constructor(tracks) { this.tracks = tracks; } }, window, document, console: { log() {} }, performance: { now: () => now },
     setTimeout: (fn, delay = 0) => { const id = ++timerId; timers.set(id, { fn, at: now + delay }); return id; }, clearTimeout: (id) => timers.delete(id), requestAnimationFrame: fn => { frames.set(++frameId, fn); return frameId; }, cancelAnimationFrame: id => frames.delete(id),
   });
   const pointer = (type, id, x, y, extra = {}) => events.get(type)({ pointerId: id, pointerType: 'touch', button: 0,
@@ -109,5 +109,7 @@ async function receiveMetricsRejectLateStats() {
   assert.deepEqual(f.videoMetrics, [], 'a backgrounded viewer discards in-flight statistics');
 }
 
-detailRevokedByLock().then(trackpadCueDoesNotSurviveRevocation)
+module.exports = { fixture };
+
+if (require.main === module) detailRevokedByLock().then(trackpadCueDoesNotSurviveRevocation)
   .then(receiveMetricsRejectLateStats).catch(error => { console.error(error); process.exitCode = 1; });

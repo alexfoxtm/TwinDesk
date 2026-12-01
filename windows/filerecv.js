@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { streamPressure, receiverHook } = require('../shared/fastfile.js');
-const { receivedDir, fileIdentity, statIdentity, sameFile } = require('../shared/received.js');
+const { receivedDir, fileIdentity, statIdentity, sameFile, placedIdentity, placeFile, removePlaced } = require('../shared/received.js');
 
 const T = P.T;
 
@@ -312,10 +312,10 @@ class FileRecv {
       }
       this.bfiles.delete(f.id);
       f.removed = true;
-      this.link.send({ t: T.FILE_DONE, id: f.id, ok: true, path: f.final });
       if (batch && !batch.receipts.has(top)) {
         batch.receipts.set(top, top === f.final ? receipt : (sameFile(folder, fileIdentity(top)) ? folder : null));
       }
+      this.link.send({ t: T.FILE_DONE, id: f.id, ok: true, path: f.final });
       this._batchStep(f.batch, true);
     });
     f.out.end();
@@ -375,7 +375,7 @@ class FileRecv {
     // Files › Put received files on the clipboard: Send files and shares, ready for Ctrl+V (the helper:
     // as Explorer's Copy puts them).
     if (b.ok && !b.to && b.kind === 'send' && this.settings.files.clipReceived) this.helper.request('clipFiles', { paths: b.placed }).catch(() => {});
-    if (this.onBatch) this.onBatch({ batch, conn: b.conn, from: b.from, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
+    if (this.onBatch) this.onBatch({ batch, conn: b.conn, from: b.from, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, receipt: b.receipts.get(b.placed[0]), to: b.to });
     this.onChange();
   }
 
@@ -422,59 +422,6 @@ function safeName(name) {
 
 function removeTemp(f) {
   try { fs.unlinkSync(f.tmp); } catch (_) { /* retried when the stream closes */ }
-}
-
-function placedIdentity(file) {
-  try { return statIdentity(fs.lstatSync(file)); } catch { return null; }
-}
-
-function removePlaced(file, identity) {
-  if (!sameFile(identity, placedIdentity(file))) return;
-  try { fs.unlinkSync(file); } catch { /* already gone or in use */ }
-}
-
-async function* readChunks(file) {
-  const buffer = Buffer.allocUnsafe(256 * 1024);
-  for (;;) {
-    const { bytesRead } = await file.read(buffer);
-    if (!bytesRead) return;
-    yield buffer.subarray(0, bytesRead);
-  }
-}
-
-// A hard link keeps the completed source identity. The copy path takes its identity from the
-// exclusive destination handle, which stays open through the copy. Never adopt the pathname's inode.
-async function placeFile(f, final) {
-  let receipt = f.completedIdentity;
-  if (!sameFile(receipt, placedIdentity(f.tmp))) throw new Error('The completed file moved before placement');
-  try {
-    await fs.promises.link(f.tmp, final);
-  } catch (error) {
-    if (error.code === 'EEXIST') throw error;
-    const input = await fs.promises.open(f.tmp, 'r');
-    try {
-      if (!sameFile(receipt, statIdentity(await input.stat()))) throw new Error('The completed file moved before placement');
-      const output = await fs.promises.open(final, 'wx');
-      // Retain the descriptor on an I/O error so cleanup can check the actual partial file.
-      let writing;
-      try {
-        writing = await output.stat();
-        await output.writeFile(readChunks(input));
-        receipt = statIdentity(await output.stat());
-      } catch (error) {
-        const current = placedIdentity(final);
-        if (current && writing && current.dev === writing.dev && current.ino === writing.ino &&
-            current.birthtimeMs === writing.birthtimeMs) removePlaced(final, current);
-        throw error;
-      } finally {
-        await output.close();
-      }
-    } finally {
-      await input.close();
-    }
-  }
-  await fs.promises.unlink(f.tmp).catch(() => {});
-  return receipt;
 }
 
 // "Photos/2024/a.jpg" → safe Windows segments joined by '/', or null (.., empty, too deep).

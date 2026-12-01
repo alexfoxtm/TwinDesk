@@ -11,9 +11,10 @@ const fs = require('fs');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { streamPressure, receiverHook } = require('../shared/fastfile.js');
-const { receivedDir, fileIdentity, sameFile } = require('../shared/received.js');
+const { receivedDir, fileIdentity, sameFile, statIdentity, placedIdentity, placeFile, removePlaced } = require('../shared/received.js');
 
 const T = P.T;
+const reservedPaths = new Set(); // all receivers can share a download folder
 
 class FileRecv {
   // opts: link, helper, settings (shared), onChange()
@@ -27,7 +28,7 @@ class FileRecv {
     if (this.link && this.link.fx && this.link.fx.receiver) {
       this.link.fx.receiver(receiverHook({
         find: (id) => { const f = this.files.get(id) || this.bfiles.get(id); return f && !f.done ? f : null; },
-        open: (f) => !!f.out || (openOut(f), true),
+        open: (f) => !!f.out || this._open(f),
         progress: (f, n) => {
           const b = f.batch && this.batches.get(f.batch);
           if (!b) return;
@@ -58,10 +59,9 @@ class FileRecv {
       this._batchFail(f, null);
     });
     link.on('closed', () => {
-      for (const [batch, b] of this.batches) this._keep(batch, b);
+      for (const [batch, b] of this.batches) { this._keep(batch, b); this._retireBatch(batch, b); }
       for (const id of [...this.files.keys()]) this._drop(id);
       for (const f of [...this.bfiles.values()]) this._batchFail(f, null);
-      this.batches.clear();
       this.target = null;
     });
     // Leftovers of an earlier run, once: Multi-device has a FileRecv per device (shared/files-mesh.js),
@@ -93,10 +93,10 @@ class FileRecv {
     const name = safeName(m.name);
     fs.mkdirSync(this.dir, { recursive: true });
     const tmp = path.join(this.dir, P.randomHex(16) + '.part'); // not m.id: the other computer's string
-    const f = { id: m.id, name, size: m.size, got: 0, seq: 0, hash: crypto.createHash('sha256'), out: fs.createWriteStream(tmp), tmp, done: false };
-    f.out.on('error', (e) => { f.error = f.error || e; }); // told at file.end
+    const f = { id: m.id, name, size: m.size, got: 0, seq: 0, hash: crypto.createHash('sha256'), out: null, tmp, done: false };
     if (this.files.size === 0) this.target = null; // a new drag
     this.files.set(m.id, f);
+    if (!this._open(f)) return;
     this.link.send({ t: T.FILE_ACCEPT, id: m.id });
     this.onChange();
   }
@@ -109,7 +109,7 @@ class FileRecv {
   _chunk(m) {
     const f = this.files.get(m.id) || this.bfiles.get(m.id);
     if (!f || f.done || m.seq !== f.seq || (typeof m.data !== 'string' && !Buffer.isBuffer(m.data))) return;
-    if (!f.out) openOut(f);
+    if (!f.out && !this._open(f)) return;
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
     if (f.got + buf.length > f.size) { // more than it offered: not written (it could fill the disk)
       if (f.batch) return this._batchFail(f, 'size mismatch');
@@ -132,57 +132,77 @@ class FileRecv {
     const f = this.files.get(m.id);
     if (!f || f.done) return;
     f.done = true;
-    f.out.end((err) => {
-      if (f.error || err) return this._finish(f, false, (f.error || err).message); // a full disk: part of it is missing
+    f.out.once('close', () => {
+      if (this.files.get(f.id) !== f) return;
       const ok = f.got === f.size && (f.verified || f.hash.digest('hex') === m.sha256);
-      if (!ok) {
-        this._finish(f, false, 'checksum mismatch');
-        return;
-      }
+      if (!ok) return this._finish(f, false, 'checksum mismatch');
       f.complete = true;
-      if (this.target) this._place(f); // released already: put it where the drop was
+      if (this.target) this._place(f);
     });
+    f.out.end();
+  }
+
+  _open(f) {
+    f.out = fs.createWriteStream(f.tmp, { flags: 'wx' });
+    f.out.once('open', () => { f.ownsTemp = true; });
+    f.out.once('finish', () => {
+      try { f.completedIdentity = statIdentity(fs.fstatSync(f.out.fd)); }
+      catch { /* placement requires a completed source */ }
+    });
+    f.out.on('error', (e) => f.batch ? this._batchFail(f, e.message) : this._finish(f, false, e.message));
+    f.out.once('close', () => { if (f.removed && !f.placing) removeTemp(f); });
+    return true;
   }
 
   // The Mac's left button came up on this PC: decide the folder once, place what's complete.
   async onRelease() {
     if (!this.files.size || this.target) return;
+    const first = this.files.values().next().value;
     const r = await fm.at(this.helper);
+    if (this.files.get(first.id) !== first || this.target) return;
     const folder = (r && r.folder) || '';
     this.target = folder && fs.existsSync(folder) ? folder : receivedDir(this.settings, app.getPath('downloads'));
     this.revealed = this.target === folder; // dropped on a folder that's on screen: nothing to show
     for (const f of this.files.values()) if (f.complete) this._place(f);
   }
 
-  _place(f) {
+  async _place(f) {
+    if (this.files.get(f.id) !== f || f.placing) return;
+    f.placing = true;
+    const dest = uniquePath(this.target, f.name, reservedPaths);
+    reservedPaths.add(dest);
     try {
-      const dest = uniquePath(this.target, f.name);
-      try { fs.renameSync(f.tmp, dest); } catch (_) { fs.copyFileSync(f.tmp, dest); fs.unlinkSync(f.tmp); } // other drive
-      this._finish(f, true, dest);
+      const receipt = await placeFile(f, dest);
+      if (this.files.get(f.id) !== f) return removePlaced(dest, receipt);
+      if (!sameFile(receipt, placedIdentity(dest))) throw new Error('The received file moved during placement');
+      this._finish(f, true, dest, receipt);
       if (!this.revealed) { this.revealed = true; shell.showItemInFolder(dest); }
     } catch (e) {
       this._finish(f, false, e.message);
+    } finally {
+      if (f.removed) removeTemp(f);
+      reservedPaths.delete(dest);
     }
   }
 
-  _finish(f, ok, pathOrError) {
-    this.files.delete(f.id);
-    try { if (!ok) fs.unlinkSync(f.tmp); } catch (_) { /* gone */ }
+  _finish(f, ok, pathOrError, receipt = null) {
+    if (this.files.get(f.id) !== f) return;
+    this._drop(f.id, false);
     this.link.send(ok ? { t: T.FILE_DONE, id: f.id, ok: true, path: pathOrError } : { t: T.FILE_DONE, id: f.id, ok: false, error: pathOrError });
     this.last = { name: f.name, ok, text: ok ? 'Saved to ' + path.dirname(pathOrError) : pathOrError, at: Date.now() };
-    this._remember({ name: f.name, path: ok ? pathOrError : '', ok });
-    if (!this.files.size) this.target = null;
+    this._remember({ name: f.name, path: ok ? pathOrError : '', ok, receipt });
     this.onChange();
   }
 
-  _drop(id) {
+  _drop(id, notify = true) {
     const f = this.files.get(id);
     if (!f) return;
     this.files.delete(id);
-    f.out.destroy();
-    try { fs.unlinkSync(f.tmp); } catch (_) { /* not written yet */ }
+    f.removed = true;
+    f.out?.destroy();
+    if (!f.placing) removeTemp(f);
     if (!this.files.size) this.target = null;
-    this.onChange();
+    if (notify) this.onChange();
   }
 
   // ---- Send files / paste batches ----
@@ -212,7 +232,7 @@ class FileRecv {
       const was = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), cont: was ? m.cont : '', total, got: 0, at: Date.now() };
+      b = { conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
       this.expected.delete(m.batch);
     }
@@ -222,25 +242,35 @@ class FileRecv {
     // own name here now is another one (sent meanwhile): this one gets a new name, nothing is replaced.
     if (b.cont && segs.length === 1 && b.tops.has(segs[0])) {
       const old = path.join(b.dir, b.tops.get(segs[0]));
-      if (fs.existsSync(old)) { b.tops.delete(segs[0]); const i = b.placed.indexOf(old); if (i >= 0) b.placed.splice(i, 1); }
+      if (fs.existsSync(old) || reservedPaths.has(old)) { b.tops.delete(segs[0]); const i = b.placed.indexOf(old); if (i >= 0) b.placed.splice(i, 1); }
     }
     if (!b.tops.has(segs[0])) { // "Photos 2" when Photos is already there
-      // Not a name another batch is still writing (two "IMG_1.jpg" at once would share one .part).
-      const reserved = new Set([...this.batches.values()].filter((o) => o !== b).flatMap((o) => o.placed));
-      const top = uniquePath(b.dir, segs[0], reserved);
+      const top = uniquePath(b.dir, segs[0], reservedPaths);
       b.tops.set(segs[0], path.basename(top));
       b.placed.push(top);
     }
-    const final = path.join(b.dir, b.tops.get(segs[0]), ...segs.slice(1));
-    const tmp = final + '.macshare-part';
+    const top = path.join(b.dir, b.tops.get(segs[0]));
+    if (!fs.existsSync(top) && !reservedPaths.has(top)) {
+      reservedPaths.add(top);
+      b.reserved.add(top);
+    }
+    const final = path.join(top, ...segs.slice(1));
+    if (b.paths.has(final)) { this._batchStep(m.batch, false); return refuse('bad_message'); }
+    b.paths.add(final);
+    const tmp = path.join(path.dirname(final), '.' + P.randomHex(16) + '.macshare-part');
+    let folder;
     try {
       fs.mkdirSync(path.dirname(tmp), { recursive: true });
+      if (top !== final) {
+        if (!b.folders.has(top)) b.folders.set(top, b.receipts.has(top) ? b.receipts.get(top) : fileIdentity(top));
+        folder = b.folders.get(top);
+      }
     } catch (e) {
       this._batchStep(m.batch, false);
       return refuse('not_allowed');
     }
     // The Mac offers a whole folder at once: the file is opened with its first chunk.
-    this.bfiles.set(m.id, { id: m.id, batch: m.batch, name: segs[segs.length - 1], size, final, tmp, got: 0, seq: 0, hash: crypto.createHash('sha256'), out: null, done: false });
+    this.bfiles.set(m.id, { id: m.id, batch: m.batch, name: segs[segs.length - 1], size, final, tmp, top, folder, got: 0, seq: 0, hash: crypto.createHash('sha256'), out: null, done: false });
     this.link.send({ t: T.FILE_ACCEPT, id: m.id });
     this.onChange();
   }
@@ -248,24 +278,39 @@ class FileRecv {
   _batchEnd(f, m) {
     if (f.done) return;
     f.done = true;
-    if (!f.out) openOut(f); // an empty file
-    f.out.end((err) => {
-      if (f.error || err) return this._batchFail(f, (f.error || err).message); // a full disk: part of it is missing
+    if (!f.out && !this._open(f)) return; // an empty file
+    f.out.once('close', async () => {
+      if (this.bfiles.get(f.id) !== f) return;
       if (f.got !== f.size || (!f.verified && f.hash.digest('hex') !== m.sha256)) return this._batchFail(f, f.got !== f.size ? 'size mismatch' : 'checksum mismatch');
+      const batch = this.batches.get(f.batch);
+      if (!batch) return this._batchFail(f, null);
+      f.placing = true;
       try {
-        fs.renameSync(f.tmp, f.final);
+        const receipt = await placeFile(f, f.final);
+        if (this.bfiles.get(f.id) !== f || this.batches.get(f.batch) !== batch) {
+          removePlaced(f.final, receipt);
+          return this._batchFail(f, null);
+        }
+        if (!sameFile(receipt, placedIdentity(f.final))) throw new Error('The received file moved during placement');
+        if (!batch.receipts.has(f.top)) {
+          batch.receipts.set(f.top, f.top === f.final ? receipt : (sameFile(f.folder, fileIdentity(f.top)) ? f.folder : null));
+        }
       } catch (e) {
         return this._batchFail(f, e.message);
+      } finally {
+        f.placing = false;
+        if (f.removed) removeTemp(f);
       }
       this.bfiles.delete(f.id);
       this.link.send({ t: T.FILE_DONE, id: f.id, ok: true, path: f.final });
-      const batch = this.batches.get(f.batch);
-      if (batch) {
-        const top = path.join(batch.dir, path.relative(batch.dir, f.final).split(path.sep)[0]);
-        if (!batch.receipts.has(top)) batch.receipts.set(top, fileIdentity(top));
-      }
       this._batchStep(f.batch, true);
     });
+    f.out.end();
+  }
+
+  _retireBatch(batch, b) {
+    this.batches.delete(batch);
+    for (const top of b.reserved) reservedPaths.delete(top);
   }
 
   // A Send files batch not finished: its folders, for the rest.
@@ -280,7 +325,7 @@ class FileRecv {
   _paused(batch) {
     const b = this.batches.get(batch);
     if (!b) return;
-    this.batches.delete(batch);
+    this._retireBatch(batch, b);
     this._keep(batch, b);
     this.last = { name: b.placed.length === 1 ? path.basename(b.placed[0]) : b.placed.length + ' items', ok: true, text: 'Paused', at: Date.now() };
     const first = b.placed.find((p) => b.receipts.has(p));
@@ -290,9 +335,11 @@ class FileRecv {
 
   // error null: cancelled or disconnected (nothing to tell the sender).
   _batchFail(f, error) {
-    if (!this.bfiles.delete(f.id)) return;
-    if (f.out) f.out.destroy();
-    try { fs.unlinkSync(f.tmp); } catch (_) { /* not written */ }
+    if (this.bfiles.get(f.id) !== f) return;
+    this.bfiles.delete(f.id);
+    f.removed = true;
+    f.out?.destroy();
+    if (!f.placing) removeTemp(f);
     if (error) this.link.send({ t: T.FILE_DONE, id: f.id, ok: false, error });
     this._batchStep(f.batch, false);
   }
@@ -304,7 +351,7 @@ class FileRecv {
     b.done++;
     if (ok) b.ok++;
     if (b.done < b.count) return this.onChange();
-    this.batches.delete(batch);
+    this._retireBatch(batch, b);
     if (b.ok < b.count) this._keep(batch, b);
     else if (b.cont) this.kept.delete(b.cont);
     this.link.send({ t: T.FILES_DONE, batch, ok: b.ok === b.count, where: b.dir, files: b.ok });
@@ -316,7 +363,7 @@ class FileRecv {
     if (b.ok && b.reveal && !b.to) fm.showItems(b.placed);
     // Files › Put received files on the clipboard: Send files and shares, ready for Ctrl+V.
     if (b.ok && !b.to && b.kind === 'send' && this.settings.files.clipReceived) require('../shared/pastefiles.js').toClipboard(b.placed).catch(() => {});
-    if (this.onBatch) this.onBatch({ batch, conn: b.conn, from: b.from, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
+    if (this.onBatch) this.onBatch({ batch, conn: b.conn, from: b.from, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, receipt: b.receipts.get(b.placed[0]), to: b.to });
     this.onChange();
   }
 
@@ -327,7 +374,7 @@ class FileRecv {
     if (!name && !filePath) return;
     const files = typeof r.files === 'number' && r.files > 1 ? Math.round(r.files) : 0;
     const row = { revealId: crypto.randomUUID(), name, path: filePath, at: Date.now(), ok: r.ok !== false, from: r.from || this.link.id, ...(files > 1 ? { files } : {}) };
-    Object.defineProperty(row, 'receipt', { value: Object.hasOwn(r, 'receipt') ? r.receipt : fileIdentity(filePath) });
+    Object.defineProperty(row, 'receipt', { value: r.receipt || null });
     this.recent.unshift(row);
     if (this.recent.length > 30) this.recent.length = 30;
   }
@@ -361,9 +408,8 @@ function safeName(name) {
   return n.slice(0, 200);
 }
 
-function openOut(f) {
-  f.out = fs.createWriteStream(f.tmp);
-  f.out.on('error', (e) => { f.error = f.error || e; }); // told at file.end (the checksum is of what came, not what was written)
+function removeTemp(f) {
+  if (f.ownsTemp) try { fs.unlinkSync(f.tmp); } catch { /* already removed */ }
 }
 
 // "Photos/2024/a.jpg" → safe Windows segments joined by '/', or null (.., empty, too deep).

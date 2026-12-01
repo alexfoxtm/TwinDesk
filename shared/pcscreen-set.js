@@ -132,6 +132,7 @@ class PcScreenSet extends EventEmitter {
     const pc = this.unit(id);
     if (!pc || pc.link.id !== id || !pc.monitors().some((d) => d.id === monitor)) return null;
     if (pc.monitorId !== monitor || pc.virtualTarget) pc.stopDisplay();
+    pc.invalidateModeRequest?.();
     pc.monitorId = monitor;
     pc.virtualTarget = null;
     delete this.table[id];
@@ -149,8 +150,14 @@ class PcScreenSet extends EventEmitter {
   }
 
   // ---- the single-peer API: the active target ----
-  setMode(mode) { return this.active.setMode(mode); }
-  extend() { return this.active.extend(); }
+  setMode(mode) {
+    const pc = this.active;
+    return pc.setMode(mode, mode !== 'off' ? this.prepareMode?.(pc) : null);
+  }
+  extend() {
+    const pc = this.active;
+    return pc.extend(this.prepareMode?.(pc));
+  }
   get mode() { return this.active.mode; }
   get link() { return this.first.link; }
   applyInput() { for (const u of this.all) u.applyInput(); }

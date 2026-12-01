@@ -909,7 +909,7 @@ app.whenReady().then(() => {
       live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(peer.current, svc.phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
-      copy: (f) => copyPicture(require('electron'), f),
+      copy: (f, receipt) => copyPicture(require('electron'), f, receipt),
     });
     watchCapture(server, pp);
     svc.phonePhoto = pp;

@@ -215,7 +215,7 @@ UI.tab({
         hudSw.set(s.app.hud !== false);
         pingSw.set(s.app.keepPinging === true);
         apiRow.hidden = !s.localApi;
-        notifyCmd = s.localApi && s.localApi.on && s.localApi.notify ? (/\s/.test(s.localApi.notify) ? `"${s.localApi.notify}"` : s.localApi.notify) : '';
+        notifyCmd = s.localApi?.on ? s.localApi.notifyCommand || '' : '';
         notifyRow.hidden = !notifyCmd;
         if (notifyCmd) notifyRow.setHint(t('Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications', { cmd: notifyCmd }));
         if (s.localApi) {
