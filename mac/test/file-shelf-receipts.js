@@ -189,13 +189,11 @@ test('completed LocalSend receipts show on the shelf and in activity from histor
       assert.match(src, /localsend && localsend\.receipts/);
       assert.match(src, /fileShelf\?\.refresh\(\)/);
     }
-    for (const rel of ['mac/ui-timeline.js', 'shared/ui-timeline.js']) {
-      const src = fs.readFileSync(path.join(root, rel), 'utf8');
-      assert.match(src, /TL.revealItem/);
-      const receipts = fs.readFileSync(path.join(root, 'shared/timeline-receipts.js'), 'utf8');
-      assert.match(receipts, /if \(m\.ls\)/);
-      assert.doesNotMatch(receipts, /lsReveal\(\s*it\.path/);
-    }
+    const activity = fs.readFileSync(path.join(root, 'shared/ui-timeline.js'), 'utf8');
+    assert.match(activity, /TL.revealItem/);
+    const receipts = fs.readFileSync(path.join(root, 'shared/timeline-receipts.js'), 'utf8');
+    assert.match(receipts, /if \(m\.ls\)/);
+    assert.doesNotMatch(receipts, /lsReveal\(\s*it\.path/);
     shelf.shutdown();
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

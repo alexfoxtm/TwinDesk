@@ -1,9 +1,15 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Activity (Windows and Linux, one-to-one and Multi-device): clipboard, notifications, files and
-// calls already in this window's state, newest first. Nothing is fetched. Kept history is opened
+// Activity (Mac, Windows and Linux, one-to-one and Multi-device): clipboard, notifications, files
+// and calls already in this window's state, newest first. Nothing is fetched. Kept history is opened
 // only when this page is actually on screen (the same rule as shared/ui-history.js).
-// The Mac page is mac/ui-timeline.js (Show in Finder). This one says Explorer or the file manager.
 'use strict';
+
+// The page's own switch (at the top): off, the page reads nothing and lists nothing, and Keep history
+// isn't opened for it. Activity keeps nothing of its own, so its switch is this window's (localStorage).
+const activityStoreKey = 'td.activity.on';
+let activityOn = true;
+try { activityOn = localStorage.getItem(activityStoreKey) !== '0'; } catch (_) { /* storage is optional */ }
+let repaintActivity = () => {};
 
 UI.tab({
   id: 'activity',
@@ -13,6 +19,14 @@ UI.tab({
   title: I18n.t('Activity'),
   desc: I18n.t('Clipboard, notifications, files and calls, newest first.'),
   color: 'linear-gradient(#bf5af2, #5e5ce6)',
+  master: {
+    get: () => activityOn,
+    set: (v) => {
+      activityOn = v;
+      try { localStorage.setItem(activityStoreKey, v ? '1' : '0'); } catch (_) { /* keep the in-window state */ }
+      repaintActivity();
+    },
+  },
   build(body, page) {
     const TL = window.TDTimeline;
     const { el, api } = UI;
@@ -41,7 +55,8 @@ UI.tab({
     const bar = el('div', { class: 'tl-bar' }, [search, chipRow]);
     const list = el('div', { class: 'history tl-list' });
     const empty = el('div', { class: 'tl-empty', text: t('No activity yet') });
-    body.append(UI.card('', [bar, list, empty]));
+    const card = UI.card('', [bar, list, empty]);
+    body.append(card);
 
     // oninput, not a listener added later: a state push never rebuilds this input, so the caret stays.
     search.oninput = () => {
@@ -51,10 +66,10 @@ UI.tab({
 
     const KIND = { clip: 'Clipboard', notif: 'Notifications', file: 'Files', call: 'Calls' };
     const CALL = { in: 'Incoming', out: 'Outgoing', missed: 'Missed', rejected: 'Declined', blocked: 'Blocked', voicemail: 'Voicemail', ringing: 'Incoming', offhook: 'On a call' };
-    // Windows Explorer, otherwise the file manager. Never a path in the label.
+    // Finder, Windows Explorer, otherwise the file manager. Never a path in the label.
     const revealLabel = () => {
       const p = (typeof navigator !== 'undefined' && navigator.platform) || '';
-      return /Win/.test(p) ? 'Show in Explorer' : 'Show in folder';
+      return /Mac/.test(p) ? 'Show in Finder' : /Win/.test(p) ? 'Show in Explorer' : 'Show in folder';
     };
 
     function shown() {
@@ -159,7 +174,14 @@ UI.tab({
       ]);
     }
 
+    const offNote = el('div', { class: 'tl-empty', text: t('Activity is off: nothing is read or listed. Turn it on with the switch at the top.') });
+    body.append(offNote);
     function paint() {
+      const on = activityOn;
+      offNote.hidden = on;
+      card.hidden = !on;
+      page?.classList?.toggle('off', !on);
+      if (!on) { list.replaceChildren(); lastKey = ''; return; }
       if (!TL) return;
       const items = TL.build(UI.state || {});
       const c = TL.counts(items, query.trim());
@@ -180,10 +202,11 @@ UI.tab({
       list.replaceChildren(...shownItems.map(row));
     }
 
+    repaintActivity = () => { if (activityOn) maybeUnlock(UI.state); paint(); };
     paint();
     return (s) => {
       UI.state = s;
-      maybeUnlock(s);
+      if (activityOn) maybeUnlock(s);
       paint();
     };
   },
