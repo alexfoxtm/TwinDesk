@@ -193,6 +193,7 @@ class Route extends EventEmitter {
     if (arguments.length > 1) {
       const captured = ingress && typeof ingress === 'object' ? ingress : null;
       v.conn = ingressOf(s, captured);
+      v.ingress = v.conn;
       v.source = () => ingressOf(s, captured);
     }
     this.emit(`t:${msg.t}`, msg, v);

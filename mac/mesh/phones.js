@@ -165,6 +165,7 @@ class PhoneSet extends EventEmitter {
   get apps() { return this.active.phone.apps; }
   get assets() { return this.active.phone.assets; }
   assetsView() { return this.active.phone.assetsView(); }
+  retryApps(deviceId) { return this.active.phone.retryApps(deviceId); }
   get connected() { return !!this.active.link.current; }
   // The active phone's bridge and windows as stable objects (the rest of the app keeps one reference).
   get bridgeProxy() { return this._proxy('bridge'); }

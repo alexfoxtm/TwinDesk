@@ -33,7 +33,9 @@ function load(file, language = I18n) {
     paceRow: () => ({ render() {} }), codecImpl: (name, hw) => I18n.t(hw ? 'Hardware' : 'Software') + ` (${name})`,
     peer: (s) => ({ name: s.client.name }), icon: () => node('icon'), fill: (s) => s, ago: () => '刚刚', bytes: (v) => String(v),
   };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-adb.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '../..', file), 'utf8'), { UI, I18n: language, window: { I18n: language, addEventListener() {} } }, { filename: file });
+  const sources = ['shared/ui-adb.js', 'shared/ui-device-parts.js', file];
+  vm.runInNewContext(sources.map((source) => fs.readFileSync(path.join(__dirname, '../..', source), 'utf8')).join('\n'),
+    { UI, I18n: language, window: { I18n: language, addEventListener() {} } }, { filename: file });
   const render = tab.build(node('body'), node('page'));
   return { tab, render(s) { UI.state = s; render(s); }, rows, nodes };
 }

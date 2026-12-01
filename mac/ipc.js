@@ -923,6 +923,7 @@ function setupIpc(ctx) {
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  ipcMain.handle('phoneRetryApps', (event, id) => fromControl(event) && ctx.phone.retryApps(id));
   ipcMain.handle('qrPair', (event, route) => {
     if (!ctx.qrPair || (route === 'embedded-tailnet' && !fromControl(event))) return { url: '' };
     return ctx.qrPair(route);

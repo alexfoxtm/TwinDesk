@@ -637,5 +637,73 @@
     },
   };
 
+  // Both Mac shells fetch the same assets out of band. Fence the result to this read, including
+  // switching away from and back to a device before an earlier IPC resolves.
+  P.syncPhoneAssets = (ph, changed, retry = false) => {
+    const deviceId = ph.connected?.id || null;
+    const key = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
+    const previous = UI.phoneAssetsLoad;
+    if (!retry && previous?.key === key) return;
+    clearTimeout(previous?.timer);
+    if (previous?.deviceId !== deviceId) {
+      UI.phoneAssets = null;
+      UI.phoneWall = '';
+    }
+    const remote = retry && (ph.appsStatus === 'timeout' || ph.appsStatus === 'error');
+    const load = UI.phoneAssetsLoad = { key, deviceId, status: 'loading', retry,
+      again: () => { if (UI.state?.phone) P.syncPhoneAssets(UI.state.phone, changed, true); } };
+    function finish(assets) {
+      if (UI.phoneAssetsLoad !== load || load.status !== 'loading') return;
+      clearTimeout(load.timer);
+      if (!assets || typeof assets !== 'object' || ('deviceId' in assets && assets.deviceId !== deviceId)) {
+        load.status = 'error';
+      } else {
+        load.status = 'ready';
+        UI.phoneAssets = assets;
+        UI.phoneWall = assets.wallpaper ? `url("${assets.wallpaper}")` : '';
+      }
+      changed();
+    }
+    load.timer = setTimeout(() => finish(null), 8000);
+    Promise.resolve().then(async () => {
+      if (remote && !await UI.api.phoneRetryApps(deviceId)) return null;
+      if (UI.phoneAssetsLoad !== load) return null;
+      return UI.api.phoneAssets();
+    }).then(finish, () => finish(null));
+    if (retry) changed();
+  };
+
+  P.phoneAppsNotice = () => {
+    const label = UI.el('span', { attrs: { role: 'status' } });
+    const retry = UI.api.phoneRetryApps ? UI.button(t('Retry'), () => UI.phoneAssetsLoad?.again(), 'small') : null;
+    if (retry) retry.hidden = true;
+    const notice = UI.el('div', { class: 'note info', hidden: true }, retry ? [label, retry] : [label]);
+    return {
+      el: notice,
+      update(ph, apps, ready, setup = '') {
+        const load = UI.phoneAssetsLoad;
+        let text = setup;
+        let failed = false;
+        if (UI.api.phoneRetryApps && ph.connected?.os === 'android') {
+          if (load?.status === 'error') {
+            text = t('Couldn’t read the phone’s apps on this Mac.');
+            failed = true;
+          } else if (load?.retry && load.status === 'loading') {
+            text = t('Loading the phone’s apps…');
+          } else if (ph.appsStatus === 'timeout' || ph.appsStatus === 'error') {
+            text = t(ph.appsStatus === 'timeout' ? 'The phone took too long to send its app list.' : 'Couldn’t request the phone’s apps.');
+            failed = true;
+          } else if (!apps.length) {
+            if (ph.appsStatus === 'loading' || load?.status === 'loading') text = t('Loading the phone’s apps…');
+            else if (ph.appsStatus === 'ready') text = t('No launchable apps found on the phone.');
+          }
+        } else if (ready && !apps.length) text = t('Loading the phone’s apps…');
+        if (label.textContent !== text) label.textContent = text;
+        notice.hidden = !text;
+        if (retry) retry.hidden = !failed;
+      },
+    };
+  };
+
   UI.deviceParts = P;
 })();

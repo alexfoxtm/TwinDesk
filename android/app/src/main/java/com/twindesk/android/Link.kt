@@ -728,7 +728,12 @@ class Link(
     private fun sendOn(w: WebSocket, m: JSONObject): Boolean {
         if (w !== ws || (cableOnly() && !wired)) return false
         if (embedded && (parting || !embeddedMessageAllowed(m, outgoing = true))) return false
-        val sent = w.send(m.toString())
+        val raw = m.toString()
+        val apps = m.optString("t") == Proto.T.PHONE_APPS
+        val bytes = if (apps) raw.toByteArray(Charsets.UTF_8).size else 0
+        // OkHttp closes the socket if send() overflows its outgoing queue. Let the Mac retry.
+        val sent = (!apps || bytes <= Proto.MAX_PAYLOAD - w.queueSize()) && w.send(raw)
+        if (apps) Log.i("PhoneApps", "Inventory response bytes=$bytes queued=$sent")
         if (sent) markProbe()
         if (netemDial?.socket !== w) return sent
         val stage = when (m.optString("t")) {
@@ -1446,6 +1451,7 @@ class Link(
             }
             if (offerPhotoBackup() && h.os == "mac") put("pb", 1)
             put("pa", 1)
+            put("par", 1)
             if (netemDial?.let { it.socket === ws } == true) put("netem", 1)
             if (reclaimHello) { put("rc", 1); put("resume", "0") }
             put("cable", if (cableOnly()) 1 else 0)

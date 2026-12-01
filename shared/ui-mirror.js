@@ -174,15 +174,16 @@
       const search = el('input', { type: 'search', placeholder: tr('Search apps'), autocomplete: 'off', spellcheck: false, attrs: { 'aria-label': tr('Search apps') } });
       const count = el('span', { class: 'hint' });
       const grid = el('div', { class: 'app-grid' });
-      const note = UI.note('info', '');
+      const notice = UI.deviceParts.phoneAppsNotice();
       search.oninput = () => { key = ''; UI.state && render(UI.state); };
       const menuWord = mac ? 'add it to the Dock' : linux ? '' : 'pin it to Start';
       // Install Apps (shared/apkinstall.js): .apk files from here, over ADB; only while it's ready.
       const installBtn = api.phoneInstallApps ? UI.button(tr('+ Install Apps'), () => api.phoneInstallApps(), 'small') : null;
       if (installBtn) installBtn.title = tr('Install Android apps (.apk) from {computer} on the phone', { computer: here });
-      body.append(adb.el, el('div', { class: 'papps-bar' }, installBtn ? [search, count, installBtn] : [search, count]), note, el('div', { class: 'card' }, [grid]));
+      body.append(adb.el, el('div', { class: 'papps-bar' }, installBtn ? [search, count, installBtn] : [search, count]), notice.el, el('div', { class: 'card' }, [grid]));
 
       let key = '';
+      let renderedApps;
       function render(s) {
         adb.update(s);
         const ph = s.phone || {};
@@ -198,10 +199,11 @@
           installBtn.disabled = busy;
           installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
         }
-        note.set(ready && !apps.length ? tr('Loading the phone’s apps…') : '');
-        const k = JSON.stringify([shown.length, term, ph.assets, ready]);
-        if (k === key) return;
+        notice.update(ph, apps, ready);
+        const k = JSON.stringify([ph.connected?.id, term, ph.assets, ready]);
+        if (k === key && renderedApps === UI.phoneAssets?.apps) return;
         key = k;
+        renderedApps = UI.phoneAssets?.apps;
         grid.replaceChildren(...shown.slice(0, 400).map((a) => {
           const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
           b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });

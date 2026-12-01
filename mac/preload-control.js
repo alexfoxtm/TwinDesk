@@ -30,6 +30,7 @@ const api = {
   useOtp: (id) => ipcRenderer.invoke('useOtp', id).catch(() => ({ ok: false, mode: 'refused' })),
   googleMessages: (arg) => ipcRenderer.invoke('googleMessages', arg),
   phoneAssets: () => ipcRenderer.invoke('phoneAssets'),
+  phoneRetryApps: (id) => ipcRenderer.invoke('phoneRetryApps', id),
   deckApps: () => ipcRenderer.invoke('deckApps'), // the Deck page's app picker
   soundRoute: (o) => ipcRenderer.invoke('soundRoute', o), soundVolume: (level) => ipcRenderer.invoke('soundVolume', level), // Audio › the mixer
   deckState: (obs) => ipcRenderer.invoke('deckState', obs === true || obs === 'mix' ? obs : false), // its sound, Bluetooth and display pickers (OBS's: obs)

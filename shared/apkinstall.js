@@ -47,6 +47,7 @@ async function install(bridge, paths) {
   const files = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && /\.apk$/i.test(p) && path.isAbsolute(p))
     .filter((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } }).slice(0, MAX_FILES);
   if (!files.length) return;
+  const refresh = bridge.phone?.captureAppsRefresh?.() || (() => bridge.server.sendToClient({ t: P.T.PHONE_APPS_LIST }));
   const failed = [];
   for (let i = 0; i < files.length; i++) {
     const name = path.basename(files[i]).replace(/\.apk$/i, '');
@@ -57,7 +58,7 @@ async function install(bridge, paths) {
   }
   const ok = files.length - failed.length;
   set(bridge, { state: failed.length ? 'failed' : 'done', name: '', done: files.length, total: files.length });
-  if (ok) setTimeout(() => bridge.server.sendToClient({ t: P.T.PHONE_APPS_LIST }), 1000); // the new apps on the Apps page
+  if (ok) setTimeout(refresh, 1000); // the new apps on the Apps page
   if (!failed.length) bridge.emit('popup', 'driven', files.length === 1 ? { key: 'Installed {app} on the phone', vars: { app: path.basename(files[0]).replace(/\.apk$/i, '') } } : { key: 'Installed {count} apps on the phone', vars: { count: ok } });
   else if (failed.length === 1) bridge.emit('popup', 'home', { key: 'Couldn’t install {app} ({error})', vars: { app: failed[0].name, error: failed[0].why } });
   else bridge.emit('popup', 'home', { key: 'Couldn’t install {count} of {total} apps', vars: { count: failed.length, total: files.length } });

@@ -1024,6 +1024,7 @@ function setupIpc(ctx) {
     return net.view();
   }); // Connection: the phone pairing QR code's link
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
+  ipcMain.handle('phoneRetryApps', (event, id) => fromControl(event) && ctx.phone.retryApps(id));
   ipcMain.handle('deckApps', () => (ctx.deck ? ctx.deck.apps().catch(() => []) : [])); // the Deck page's app picker
   ipcMain.handle('deckPick', (_e, o) => (async () => { // the Deck page: a file, folder or script for a tile (its path stays here)
     const { BrowserWindow } = require('electron');

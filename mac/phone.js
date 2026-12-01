@@ -8,13 +8,18 @@
 'use strict';
 
 const { EventEmitter } = require('events');
+const { randomUUID } = require('crypto');
 const P = require('../shared/protocol.js');
+const { ingressOf } = require('../shared/hub-route.js');
 
 const T = P.T;
 const CONNECT_WAIT_MS = 8000; // an invited phone that doesn't say hello by then isn't coming
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const APPS_IDLE_MS = 4000;
 const APPS_DEADLINE_MS = 14000;
+const APPS_REPLY_MS = 8000;
+const APPS_RETRY_MS = 1000;
+const APPS_ATTEMPTS = 3;
 const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os);
 // A routed message can explicitly name no authorized ingress. Its primary socket is not evidence.
 const socketOf = (ctx) => ctx && Object.hasOwn(ctx, 'conn') ? ctx.conn : ctx?.ws;
@@ -23,6 +28,7 @@ const clearAppTimers = (session) => {
   if (!session) return;
   clearTimeout(session.timer);
   clearTimeout(session.deadline);
+  clearTimeout(session.replyTimer);
 };
 
 class Phone extends EventEmitter {
@@ -42,25 +48,20 @@ class Phone extends EventEmitter {
     this.wired = null; // wired.js: phones on a USB cable
 
     server.on('client', (ctx) => {
-      if (this.appsSession && this.appsSession.owner !== socketOf(server.current)) this._endApps();
+      this._syncApps();
       if (!isPhone(ctx)) return this._reset();
       if (ctx.os === P.OS.IOS && this.infoId && this.infoId !== ctx.deviceId) this._reset();
       this._doneConnecting('');
-      if (ctx.os === P.OS.ANDROID) this._startApps(ctx);
       this.emit('change');
     });
-    server.on('closed', (ctx) => {
-      if (this.appsSession && socketOf(ctx) === this.appsSession.owner) this._endApps();
+    server.on('closed', () => {
+      this._syncApps();
       if (isPhone(server.current)) return;
       this._reset();
     });
-    server.on('transport', () => {
-      const current = server.current;
-      if (current?.os === P.OS.ANDROID && this.appsSession && this.appsSession.owner !== socketOf(current)) {
-        this._startApps(current);
-      }
-    });
-    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && fn(m, ctx, ws));
+    server.on('transport', () => this._syncApps());
+    server.route?.onState?.(() => this._syncApps()); // includes same-transport socket replacements
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws, bytes) => isPhone(ctx) && fn(m, ctx, ws, bytes));
     on(T.PHONE_INFO, (m, ctx) => {
       if (ctx.os === P.OS.IOS && (this.server.route
         ? !ctx.conn || ctx.deviceId !== this.server.current?.deviceId
@@ -91,67 +92,111 @@ class Phone extends EventEmitter {
       this.emit('change');
     });
     on(T.SCREEN_POLICY, (m, ctx, ws) => {
-      const s = this._appsFor(ctx, ws || socketOf(ctx));
-      if (!s || s.requested) return;
+      const s = this._appsFor(ctx, ws);
+      if (!s?.deferred || s.requested || s.status !== 'loading') return;
       s.waitingForFrame = m.accept === true;
       clearTimeout(s.timer);
       if (m.accept !== true) this._idleApps(s);
     });
     on(T.PHONE_APPS_READY, (_m, ctx, ws) => {
-      const s = this._appsFor(ctx, ws || socketOf(ctx));
+      const s = this._appsFor(ctx, ws);
       if (!s?.waitingForFrame) return;
       s.waitingForFrame = false;
       this._requestApps(s);
     });
-    on(T.PHONE_APPS, (m, ctx, ws) => {
-      const source = ws || socketOf(ctx);
-      const s = this._appsFor(ctx, source);
-      if (!source || source !== socketOf(this.server.current) || ctx.released || ctx.authed === false ||
-          (!s && (this.appsSession || (source.ctx || ctx).appsPair))) return;
+    on(T.PHONE_APPS, (m, ctx, ws, bytes) => {
+      const s = this._appsFor(ctx, ws);
+      if (!s || s.status !== 'loading') return;
+      if (s.requested && !s.requestId) return;
+      if (m.requestId !== undefined || s.requireRequestId) {
+        if (!s.requestId || m.requestId !== s.requestId) return;
+      } else if (!s.requested && (!s.allowUnsolicited || (ws || ctx.ingress) !== s.owner)) return;
       const hasApps = Array.isArray(m.apps);
-      const unchanged = s && this.appsCache?.pair === s.pair && this.appsCache.version === m.version;
+      const unchanged = s.pair && this.appsCache?.pair === s.pair && this.appsCache.version === m.version;
       if (!hasApps && !unchanged) return;
-      if (s) {
-        clearAppTimers(s);
-        s.requested = true;
-        s.waitingForFrame = false;
+      clearAppTimers(s);
+      s.waitingForFrame = false;
+      s.allowUnsolicited = false;
+      s.status = 'ready';
+      if (hasApps) {
+        this.apps = m.apps.slice(0, 2000).filter((a) => a && typeof a.id === 'string' && /^[\w.]{1,200}$/.test(a.id)).map((a) => ({
+          id: a.id, name: str(a.name, 100) || a.id,
+          icon: typeof a.icon === 'string' && a.icon.startsWith('data:image/png;base64,') && a.icon.length < 60000 ? a.icon : '',
+        })).sort((a, b) => a.name.localeCompare(b.name));
+        this.appsCache = s.pair && appVersion(m.version) ? { pair: s.pair, version: m.version, apps: this.apps } : null;
+        this.assets++;
       }
-      if (!hasApps) return;
-      this.apps = m.apps.slice(0, 2000).filter((a) => a && typeof a.id === 'string' && /^[\w.]{1,200}$/.test(a.id)).map((a) => ({
-        id: a.id, name: str(a.name, 100) || a.id,
-        icon: typeof a.icon === 'string' && a.icon.startsWith('data:image/png;base64,') && a.icon.length < 60000 ? a.icon : '',
-      })).sort((a, b) => a.name.localeCompare(b.name));
-      if (s) this.appsCache = appVersion(m.version) ? { pair: s.pair, version: m.version, apps: this.apps } : null;
-      this.assets++;
+      console.log(`[phone-apps] received bytes=${bytes ?? Buffer.byteLength(JSON.stringify(m))}`);
       this.emit('change');
     });
   }
 
   _endApps() {
+    if (!this.appsSession) return;
     clearAppTimers(this.appsSession);
     this.appsSession = null;
+    this.apps = [];
+    this.assets++;
   }
 
-  _startApps(ctx) {
-    const owner = socketOf(ctx);
-    if (owner && owner !== socketOf(this.server.current)) return;
+  _appsConnection() {
+    const c = this.server.current;
+    if (c?.os !== P.OS.ANDROID || c.authed !== true || c.released) return null;
+    const route = this.server.route?.session;
+    const owner = this.server.outbound ? this.server.outbound(c) : socketOf(c);
+    const auth = route?.ctx || (route ? route.link : c);
+    if (!auth || auth.released || !this._openAppSocket(owner)) return null;
+    return { owner, auth, route, id: c.deviceId, epoch: route?.outboundEpoch };
+  }
+
+  _openAppSocket(ws) {
+    return ws && ws.readyState === (ws.OPEN ?? 1) && !ws.detached && !ws.released;
+  }
+
+  _liveApps(s, c = this._appsConnection()) {
+    return !!s && s === this.appsSession && !!c && c.owner === s.owner && c.auth === s.auth &&
+      c.route === s.route && c.id === s.id && c.epoch === s.epoch;
+  }
+
+  _syncApps() {
+    const c = this._appsConnection();
+    const previous = this.appsSession;
+    if (this._liveApps(previous, c) || (!c && !previous)) return;
     this._endApps();
-    const pair = (owner?.ctx || ctx).appsPair;
-    if (this.appsCache?.pair !== pair) this.appsCache = null;
-    if (!pair || !owner) return this.server.sendToClient({ t: T.PHONE_APPS_LIST });
-    const apps = this.appsCache?.apps || [];
-    if (this.apps !== apps) { this.apps = apps; this.assets++; }
-    const s = this.appsSession = { owner, pair, requested: false, waitingForFrame: false };
+    if (c) {
+      const pair = c.auth.appsPair;
+      if (this.appsCache?.pair !== pair) this.appsCache = null;
+      this.apps = this.appsCache?.apps || [];
+      this.assets++;
+      const previousOwner = previous?.auth === c.auth && previous.requested && previous.status !== 'ready' ? previous.owner : null;
+      const s = this.appsSession = { ...c, pair, requireRequestId: c.auth.appsRequestId === true,
+        allowUnsolicited: c.auth !== previous?.auth, previousOwner };
+      this._beginApps(s, !!pair);
+    }
+    this.emit('change');
+  }
+
+  _appsFor(ctx, ws) {
+    const s = this.appsSession;
+    const source = ws || ctx.ingress;
+    if (!this._liveApps(s) || ctx.os !== P.OS.ANDROID || ctx.deviceId !== s.id || ctx.authed !== true ||
+        ctx.released || !this._openAppSocket(source)) return null;
+    if (!s.route) return ctx === s.auth && source === s.owner ? s : null;
+    if (ingressOf(s.route, source) !== source) return null;
+    if (source === s.owner) return s;
+    // A separate Mesh ingress must be live in this route and tied to this inventory pairing.
+    // A displaced legacy sender cannot identify the request it answered.
+    return s.pair && source.ctx === s.auth && source.ctx.appsPair === s.pair &&
+      (s.requireRequestId || source !== s.previousOwner) ? s : null;
+  }
+
+  _beginApps(s, deferred) {
+    clearAppTimers(s);
+    Object.assign(s, { status: 'loading', attempts: 0, requested: false, requestId: null, waitingForFrame: false, deferred });
+    if (!deferred) return this._requestApps(s);
     s.deadline = setTimeout(() => this._requestApps(s), APPS_DEADLINE_MS);
     s.deadline.unref?.();
     this._idleApps(s);
-  }
-
-  _appsFor(ctx, source = socketOf(ctx)) {
-    const s = this.appsSession;
-    if (!s || source !== s.owner || socketOf(this.server.current) !== s.owner ||
-        s.owner.readyState !== (s.owner.OPEN ?? 1) || s.owner.ctx?.released || ctx.released || ctx.authed === false) return null;
-    return s;
   }
 
   _idleApps(s) {
@@ -160,20 +205,64 @@ class Phone extends EventEmitter {
   }
 
   _requestApps(s) {
-    if (this._appsFor(this.server.current) !== s || s.requested) return;
+    if (!this._liveApps(s) || s.status !== 'loading') return;
     clearAppTimers(s);
     s.waitingForFrame = false;
-    const version = this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
-    s.requested = this.server.sendToClient({ t: T.PHONE_APPS_LIST, version }) === true;
+    s.requested = true;
+    s.allowUnsolicited = false;
+    s.requestId = randomUUID();
+    s.attempts++;
+    const version = s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
+    const compact = s.attempts === APPS_ATTEMPTS;
+    const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}) };
+    console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))}`);
+    let sent = false;
+    try { sent = this.server.sendToClient(msg) === true; } catch { /* handled as a failed send */ }
+    if (!sent) console.warn('[phone-apps] request was not queued');
+    if (!this._liveApps(s) || s.status !== 'loading') return;
+    if (!sent) s.requestId = null;
+    s.replyTimer = setTimeout(() => {
+      if (!this._liveApps(s) || s.status !== 'loading') return;
+      if (sent) console.warn('[phone-apps] reply timed out');
+      if (s.attempts < APPS_ATTEMPTS) return this._requestApps(s);
+      s.requestId = null;
+      s.status = sent ? 'timeout' : 'error';
+      this.emit('change');
+    }, sent ? APPS_REPLY_MS : APPS_RETRY_MS);
+    s.replyTimer.unref?.();
   }
 
   // The bridge refreshes inventory after setup. It must use the same deadline and cache.
   refreshApps() {
-    const s = this._appsFor(this.server.current);
-    if (!s) return this.server.sendToClient({ t: T.PHONE_APPS_LIST });
-    s.requested = false;
+    const s = this.appsSession;
+    if (!this._liveApps(s)) return;
+    if (s.status !== 'loading') {
+      this._beginApps(s, !!s.pair);
+      this.emit('change');
+      return;
+    }
+    if (!s.deferred || s.requested) return;
     clearTimeout(s.timer);
     if (!s.waitingForFrame) this._idleApps(s);
+  }
+
+  retryApps(deviceId) {
+    const s = this.appsSession;
+    if (!this._liveApps(s) || deviceId !== s.id) return false;
+    if (s.status !== 'loading') {
+      this._beginApps(s, false);
+      this.emit('change');
+    }
+    return true;
+  }
+
+  captureAppsRefresh() {
+    const s = this.appsSession;
+    return () => {
+      if (!this._liveApps(s)) return;
+      this._beginApps(s, false);
+      this.emit('change');
+    };
   }
 
   get connected() {
@@ -275,6 +364,7 @@ class Phone extends EventEmitter {
       info: this.info && { ...this.info, wallpaper: !!this.info.wallpaper },
       adb: this.adb,
       apps: this.apps.length,
+      appsStatus: this.appsSession?.status || 'idle',
       assets: this.assets,
       iosPreviews: this.pairing.previews?.list() || [],
       bridge: this.bridge ? this.bridge.view : null,

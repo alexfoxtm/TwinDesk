@@ -72,9 +72,9 @@ UI.tab({
     // ---- apps ----
     const search = el('input', { type: 'search', placeholder: I18n.t('Search apps'), autocomplete: 'off', spellcheck: false, attrs: { 'aria-label': I18n.t('Search apps') } });
     const grid = el('div', { class: 'app-grid' });
-    const appsNote = UI.note('info', '');
+    const appsNotice = UI.deviceParts.phoneAppsNotice();
     search.oninput = () => { appsKey = ''; render(UI.state); };
-    const appsCard = UI.card(I18n.t('Apps'), [el('div', { class: 'row' }, [search]), appsNote, grid]);
+    const appsCard = UI.card(I18n.t('Apps'), [el('div', { class: 'row' }, [search]), appsNotice.el, grid]);
 
     // ---- open windows ----
     const winList = el('div');
@@ -112,6 +112,7 @@ UI.tab({
     body.append(notConnected, hero, rezume.el, viaCard, adbCard, appsCard, winCard, optsCard);
 
     let appsKey = '';
+    let renderedApps;
     let winKey = '';
     const STATES = {
       ready: ['good', I18n.t('Ready')], connecting: ['muted', I18n.t('Connecting…')], needsPair: ['bad', I18n.t('Pair once')],
@@ -192,10 +193,11 @@ UI.tab({
       const apps = (UI.phoneAssets && UI.phoneAssets.apps) || [];
       const term = search.value.trim().toLowerCase();
       const shown = term ? apps.filter((a) => a.name.toLowerCase().includes(term)) : apps;
-      appsNote.set(!ready ? I18n.t('Apps open in their own windows once wireless debugging is set up.') : !apps.length ? I18n.t('Loading the phone’s apps…') : '');
-      const ak = JSON.stringify([shown.length, term, ph.assets, ready]);
-      if (ak !== appsKey) {
+      appsNotice.update(ph, apps, ready, ready ? '' : I18n.t('Apps open in their own windows once wireless debugging is set up.'));
+      const ak = JSON.stringify([c.id, term, ph.assets, ready]);
+      if (ak !== appsKey || renderedApps !== UI.phoneAssets?.apps) {
         appsKey = ak;
+        renderedApps = UI.phoneAssets?.apps;
         grid.replaceChildren(...shown.slice(0, 400).map((a) => {
           const img = UI.appIcon(a.icon);
           const b = el('button', { class: 'app-tile', title: I18n.t('Open {app} in a window (right-click to add it to the Dock)', { app: a.name }), disabled: !ready }, [img, el('span', { text: a.name })]);

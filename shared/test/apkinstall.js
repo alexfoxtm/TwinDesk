@@ -37,12 +37,17 @@ function fakeBridge(answers, over = {}) {
   assert.strictEqual(br.sent[0].t, 'phone.apps.list');
 
   // Two, one fails: only .apk files go, the reason in words.
-  br = fakeBridge([{ out: 'Success' }, { out: '', err: 'adb: failed to install: Failure [INSTALL_FAILED_OLDER_SDK: Requires newer sdk version]' }]);
+  let refresh;
+  const refreshed = new Promise((done) => { refresh = done; });
+  br = fakeBridge([{ out: 'Success' }, { out: '', err: 'adb: failed to install: Failure [INSTALL_FAILED_OLDER_SDK: Requires newer sdk version]' }],
+    { phone: { captureAppsRefresh() { assert.equal(br.ran.length, 0); return refresh; } } });
   await A.install(br, [a, txt, b, 'relative.apk', path.join(dir, 'missing.apk')]);
   assert.strictEqual(br.ran.length, 2, 'only the two .apk files there');
   assert.strictEqual(br.appInstall.state, 'failed');
   assert.deepStrictEqual(br.popups[0], ['home', { key: 'Couldn’t install {app} ({error})', vars: { app: 'Game', error: { key: 'This app needs a newer Android.' } } }]);
   assert.strictEqual(A.reason('Failure [INSTALL_FAILED_WHATEVER]'), 'INSTALL_FAILED_WHATEVER');
+  await refreshed;
+  assert.deepStrictEqual(br.sent, [], 'the post-install refresh uses the captured phone request');
 
   // Without wireless debugging nothing runs.
   br = fakeBridge([], { state: 'connecting' });

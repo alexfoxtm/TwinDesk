@@ -266,8 +266,6 @@
   // Paired phones nearby, above Overview: the phone's wallpaper, its name and the link. Clicking
   // one connects it (the computer steps aside); the connected one opens its page.
   let phonesKey = '';
-  let assetsSeen = '';
-  let assetsDevice = null;
   // Paired computers nearby, under the phones (shared/ui-look.js): click to connect.
   function renderPcs(s) {
     const g = s.guest || { hosts: [] };
@@ -292,22 +290,10 @@
 
   function renderPhones(s) {
     const ph = s.phone || { nearby: [] };
-    const deviceId = ph.connected?.id || null;
-    const assetKey = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
-    if (assetKey !== assetsSeen) {
-      assetsSeen = assetKey;
-      if (deviceId !== assetsDevice) {
-        assetsDevice = deviceId;
-        UI.phoneWall = '';
-      }
-      api.phoneAssets().then((a) => {
-        if (assetKey !== assetsSeen || ('deviceId' in a && a.deviceId !== deviceId)) return;
-        UI.phoneAssets = a;
-        UI.phoneWall = a.wallpaper ? `url("${a.wallpaper}")` : '';
-        phonesKey = '';
-        if (UI.state) render(UI.state);
-      }, () => {});
-    }
+    UI.deviceParts.syncPhoneAssets(ph, () => {
+      phonesKey = '';
+      if (UI.state) render(UI.state);
+    });
     const info = ph.info || {};
     const colors = info.colors && info.colors.length ? info.colors : null;
     const phoneSub = (d) => {

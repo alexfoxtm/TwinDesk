@@ -271,8 +271,8 @@
       PHONE_DBG: 'phone.dbg', // {req, grant, op: 'files' | 'read', name?, from?, len?}
       PHONE_DBG_RES: 'phone.dbg.res', // {req, grant, op, files? | name?, from?, len?, size?, data? | error?}
       PHONE_INFO: 'phone.info', // phone->Mac {model, maker, sdk, release, battery?, charging?, colors: ['#rrggbb'], wallpaper?: data URL (small JPEG), app? (versionName), caps?: ['mirror.native', …] (what it can do without wireless debugging; an older app sends none)}
-      PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone {version?}
-      PHONE_APPS: 'phone.apps', // phone->Mac {version?, apps?}; only version is needed on a match
+      PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone {version?, requestId?, compact?}
+      PHONE_APPS: 'phone.apps', // phone->Mac {version?, requestId?, apps?}; apps omitted if the version matches
       PHONE_APPS_READY: 'phone.apps.ready', // negotiated: current viewer presented its first frame
       PHONE_POINTER: 'phone.pointer', // Mac->phone {on, x?, y?}: where the Mac's pointer is while it drives the phone (the app draws it)
       // Driving the phone without wireless debugging (shared/phoneinput.js): the phone applies the input itself

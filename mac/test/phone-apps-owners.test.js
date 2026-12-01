@@ -98,3 +98,54 @@ test('a stalled viewer cannot postpone inventory beyond the authenticated sessio
   await sleep(60);
   assert.equal(client.count(T.PHONE_APPS_LIST), 1, 'presentation after deadline does not replay inventory');
 });
+
+test('inventory retries send failures and a dropped reply, then accepts an empty result on explicit retry', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const server = new EventEmitter();
+  const ws = { readyState: 1 };
+  const ctx = server.current = { ws, deviceId: id, os: P.OS.ANDROID, authed: true, appsPair: 'fixture', appsRequestId: true };
+  const requests = [];
+  server.sendToClient = (msg) => requests.push(msg) > 1;
+  const registry = { list: () => [] };
+  const phone = new Phone({ server, raw: {}, discovery: registry, pairing: registry });
+  server.emit('client', ctx);
+  t.mock.timers.tick(4_000);
+  assert.equal(phone.view.appsStatus, 'loading');
+  assert.equal(requests.length, 1);
+
+  t.mock.timers.tick(1_000);
+  assert.equal(requests.length, 2);
+  t.mock.timers.tick(8_000);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].compact, true);
+  server.emit(`t:${T.PHONE_APPS}`, { requestId: requests[1].requestId, apps: [{ id: 'late.app' }] }, ctx, ws);
+  assert.equal(phone.view.appsStatus, 'loading');
+  t.mock.timers.tick(8_000);
+  assert.equal(phone.view.appsStatus, 'timeout');
+  assert.equal(phone.retryApps('other-phone'), false);
+  assert.equal(phone.retryApps(id), true);
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3].compact, undefined);
+  server.emit(`t:${T.PHONE_APPS}`, { requestId: requests[3].requestId, apps: [] }, ctx, ws);
+  assert.equal(phone.view.appsStatus, 'ready');
+  assert.deepEqual(phone.assetsView().apps, []);
+
+  const afterInstall = phone.captureAppsRefresh();
+  afterInstall();
+  assert.equal(requests.length, 5);
+  server.emit(`t:${T.PHONE_APPS}`, { requestId: requests[4].requestId, apps: [{ id: 'fixture.installed' }] }, ctx, ws);
+  assert.equal(phone.apps[0]?.id, 'fixture.installed');
+
+  server.sendToClient = () => false;
+  assert.equal(phone.retryApps(id), true);
+  for (let i = 0; i < 3; i++) t.mock.timers.tick(1_000);
+  assert.equal(phone.view.appsStatus, 'error');
+  assert.equal(phone.retryApps(id), true);
+  ctx.released = true;
+  t.mock.timers.tick(30_000);
+  server.emit(`t:${T.PHONE_APPS}`, { requestId: phone.appsSession.requestId, apps: [{ id: 'stopped.app' }] }, ctx, ws);
+  assert.equal(phone.apps[0]?.id, 'fixture.installed');
+  assert.equal(phone.retryApps(id), false);
+  afterInstall();
+  assert.equal(phone.appsSession.attempts, 1, 'a delayed post-install refresh cannot restart a stopped generation');
+});

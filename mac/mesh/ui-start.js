@@ -242,26 +242,12 @@
   let phonesKey = '';
   // A phone clicked to connect becomes the selected device once it's connected (#317), as a second
   // click did: { id, until }, given up after a minute.
-  let assetsSeen = '';
-  let assetsDevice = null;
   function renderPhones(s) {
     const ph = s.phone || { nearby: [] };
-    const deviceId = ph.connected?.id || null;
-    const assetKey = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
-    if (assetKey !== assetsSeen) {
-      assetsSeen = assetKey;
-      if (deviceId !== assetsDevice) {
-        assetsDevice = deviceId;
-        UI.phoneWall = '';
-      }
-      api.phoneAssets().then((a) => {
-        if (assetKey !== assetsSeen || ('deviceId' in a && a.deviceId !== deviceId)) return;
-        UI.phoneAssets = a;
-        UI.phoneWall = a.wallpaper ? `url("${a.wallpaper}")` : '';
-        phonesKey = '';
-        if (UI.state) render(UI.state);
-      }, () => {});
-    }
+    UI.deviceParts.syncPhoneAssets(ph, () => {
+      phonesKey = '';
+      if (UI.state) render(UI.state);
+    });
     const info = ph.info || {};
     const colors = info.colors && info.colors.length ? info.colors : null;
     // The connected phone's line (ping, battery) changes often: written in place, the tiles (and

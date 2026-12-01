@@ -1,6 +1,5 @@
 package com.twindesk.android
 
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,17 +16,47 @@ class PhoneAppsRecoveryTest {
         assertNotEquals(version, phoneAppsVersion(listOf("fr", "night", "icons"), listOf(first, other)))
 
         var builds = 0
-        fun rows(): List<JSONObject> {
+        fun rows(): List<PhoneAppRow> {
             builds++
-            return listOf(JSONObject().put("id", "fixture.a"))
+            return listOf(PhoneAppRow("fixture.a", "Fixture"))
         }
-        val unchanged = phoneAppsResponse(version, version, ::rows)
+        val unchanged = phoneAppsResponse(version, version, "fixture-request", rows = ::rows)
         assertEquals(version, unchanged.getString("version"))
+        assertEquals("fixture-request", unchanged.getString("requestId"))
         assertFalse(unchanged.has("apps"))
         assertEquals(0, builds)
-        assertEquals(1, phoneAppsResponse(version, null, ::rows).getJSONArray("apps").length())
-        assertEquals(1, phoneAppsResponse(version, "old-version", ::rows).getJSONArray("apps").length())
+        assertEquals(1, phoneAppsResponse(version, null, rows = ::rows).getJSONArray("apps").length())
+        assertEquals(1, phoneAppsResponse(version, "old-version", rows = ::rows).getJSONArray("apps").length())
         assertEquals(2, builds)
+    }
+
+    @Test fun serializedBudgetKeepsAllLabelsAndOnlyFitsOptionalIcons() {
+        val rows = List(249) { PhoneAppRow("fixture.app$it", "앱 \"quoted\" \\ 📱 $it") }
+        val icon = "data:image/png;base64," + "a/+=".repeat(32)
+        val normal = phoneAppsResponse("version", null, rows = { rows }, icon = { _, _ -> icon })
+        val normalApps = normal.getJSONArray("apps")
+        assertEquals(rows.size, normalApps.length())
+        assertEquals(icon, normalApps.getJSONObject(rows.lastIndex).getString("icon"))
+        assertFalse(normal.has("requestId"))
+
+        val oversized = "data:image/png;base64," + "a/+=".repeat(13_000)
+        val limited = phoneAppsResponse("version", null, "request", rows = { rows },
+            icon = { index, _ -> if (index == 0) oversized.repeat(2) else oversized })
+        val limitedApps = limited.getJSONArray("apps")
+        assertTrue(limited.toString().toByteArray(Charsets.UTF_8).size <= Proto.MAX_PAYLOAD / 4)
+        assertEquals(rows.size, limitedApps.length())
+        assertFalse(limitedApps.getJSONObject(0).has("icon"))
+        assertTrue((1 until rows.size).any { limitedApps.getJSONObject(it).has("icon") })
+        assertTrue((1 until rows.size).any { !limitedApps.getJSONObject(it).has("icon") })
+        rows.forEachIndexed { index, row ->
+            assertEquals(row.id, limitedApps.getJSONObject(index).getString("id"))
+            assertEquals(row.name, limitedApps.getJSONObject(index).getString("name"))
+        }
+
+        val namesOnly = phoneAppsResponse("version", null, rows = { rows })
+        assertFalse(namesOnly.getJSONArray("apps").getJSONObject(0).has("icon"))
+        val empty = phoneAppsResponse("version", null, rows = { emptyList() })
+        assertEquals(0, empty.getJSONArray("apps").length())
     }
 
     @Test fun viewerRetriesAreBoundedAndCannotSurviveRevocationOrReplacement() {

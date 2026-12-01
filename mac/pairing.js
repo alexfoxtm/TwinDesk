@@ -287,7 +287,10 @@ class Pairing extends EventEmitter {
     // A re-pair with the same install id gets a new token, and must opt in again.
     ctx.photoBackupPair = P.sha256Hex('photo backup:' + e.tokenHash);
     ctx.photoBackup = msg.pb === 1; // camera photo backup (shared/photobackup.js); missing: an older phone
-    if (e.os === P.OS.ANDROID && msg.pa === 1) ctx.appsPair = P.sha256Hex(`phone apps:${e.id}:${e.tokenHash}`);
+    if (e.os === P.OS.ANDROID && msg.pa === 1) {
+      ctx.appsPair = P.sha256Hex(`phone apps:${e.id}:${e.tokenHash}`);
+      ctx.appsRequestId = msg.par === 1;
+    }
     this.previews.authorize(ctx, e);
     this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN, cable: msg.cable }, {
       t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC,
