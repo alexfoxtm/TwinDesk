@@ -18,7 +18,7 @@ const P = require('../shared/protocol.js');
 const RemoteInput = require('./remote-input');
 const loopback = require('./loopback');
 
-const WAYLAND = process.env.XDG_SESSION_TYPE === 'wayland';
+const WAYLAND = require('./system').session().type === 'wayland';
 
 // A display's rectangle in the helper's pixels (Windows has screen.dipToScreenRect; Linux doesn't):
 // X11 works in physical pixels (Electron's DIP × the scale factor); a Wayland compositor's logical
@@ -57,6 +57,12 @@ class PcScreen {
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old path
     // never connects on the new one; the transport is part of the key, so apply() starts again.
     link.on('transport', () => this.apply());
+    link.on('screenRoute', () => {
+      ++this.modeRequest;
+      this.stateKey = '';
+      if (!WAYLAND && this.sending && this.sending.socket !== link.screenSocket()) this._stopSend(false);
+      this.apply();
+    });
     link.on(T.SCREEN_CTL, (m, ws) => {
       if (!this.mainMirror || (ws && ws === link.screenSocket())) this._onCtl(m);
     });
@@ -111,7 +117,7 @@ class PcScreen {
   _retryLater() {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     const connected = this.link.status.state === 'connected';
-    const transport = (this.link.current && this.link.current.transport) || 'ip';
+    const transport = this.link.transport || this.link.current?.transport || 'ip';
     if (!(connected && this.mode !== 'off' && !this.busy && this.mac.accept && transport !== 'ble')) return;
     const ms = Math.min(30000, RETRY_MS * 2 ** Math.min(this.retries++, 4));
     this.retryTimer = setTimeout(() => { if (!this.sending) this.apply(); }, ms);
@@ -257,7 +263,7 @@ class PcScreen {
   async _applyOnce() {
     const connected = this.link.status.state === 'connected';
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js).
-    const transport = (this.link.current && this.link.current.transport) || 'ip';
+    const transport = this.link.transport || this.link.current?.transport || 'ip';
     const want = connected && this.mode !== 'off' && !this.busy && this.mac.accept && transport !== 'ble';
     // Why nothing is sent, once per change (#256: "the virtual screen is there, the other side shows nothing").
     this._why(!want && this.mode !== 'off' ? (!connected ? 'its device isn’t connected' : this.busy ? 'the screen is starting'
@@ -310,7 +316,7 @@ class PcScreen {
     const mbps = this.cfg.mbps; // Share screen › Quality, for phones too
     const session = this.sender.start({ sourceId: src.id, width, height, detailSource: !WAYLAND ? { width: rect.width, height: rect.height } : null, mbps, fps, steady, audio: false, audioLabel: audio, offer: { kind: 'screen', width, height } }); // its size: a viewer shapes its window to it (#255)
     this.live = false;
-    this.sending = { session, displayId: d.id, rect, key, loop: !!audio };
+    this.sending = { session, socket, displayId: d.id, rect, key, loop: !!audio };
     this.stats = null;
     Object.assign(this.status, { status: 'starting', error: '', name: d.label || src.name, width: rect.width, height: rect.height });
   }

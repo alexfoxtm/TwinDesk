@@ -579,6 +579,78 @@ test('a first viewer Mirror waits for Windows topology and respects Stop, route 
   assert.equal(f.starts.length, 2);
 });
 
+test('a first viewer Mirror waits for a display-metrics observation with no driver mutation', async (t) => {
+  const f = fixture();
+  const second = { id: 2, bounds: { ...display.bounds, x: 1920 } };
+  attached = [display, second];
+  sources = async () => attached.map((d) => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  const held = deferred();
+  const requested = deferred();
+  const physical = { displays: attached.map((d) => ({ ...d.bounds, adapter: 'Physical' })) };
+  let hold = false;
+  const vdd = new Vdd({ onChange() {}, helper: { request() {
+    if (!hold) return Promise.resolve(physical);
+    requested.resolve();
+    return held.promise;
+  } } });
+  const ids = ['first', 'stopped', 'replaced', 'revoked', 'assigned'];
+  const hub = Object.assign(new EventEmitter(), {
+    _connectedIds: () => ids, sessions: new Map(),
+    scoped: (id) => Object.assign(new EventEmitter(), {
+      id, socket: { transport: 'ip' }, outbound() { return this.socket; }, status: f.link.status,
+      send: f.link.send, bind(next) { this.id = next; },
+    }),
+  });
+  f.settings.pcScreen.remote = true;
+  const set = new PcScreenSet({
+    hub, make: (link) => new MeshPcScreen({ ...f.opts, link, vdd }), model: MeshPcScreen.displayModel,
+    resolveMirror: (_choice, id) => attached.some((d) => String(d.id) === id && !vdd.blocksMirror(d)) ? null : false,
+  });
+  t.after(() => set.shutdown());
+  const [first, stopped, replaced, revoked, assigned] = ids.map((id) => set.unit(id));
+  await vdd.find();
+  vdd.onTopology = () => {
+    for (const pc of set.all) pc.validateDisplay();
+    if (!vdd.pending) set.apply();
+  };
+  hold = true;
+  displayEvents.emit('display-metrics-changed');
+  await requested.promise;
+  assert.equal(vdd.pending, 0);
+  assert.equal(vdd.observed, false);
+
+  const open = (pc) => {
+    const socket = pc.link.outbound();
+    pc.link.emit(T.SCREEN_POLICY, { accept: true }, socket);
+    pc.link.emit(T.SCREEN_CTL, { share: true, mode: 'mirror' }, socket);
+    assert.equal(pc.mode, 'off');
+  };
+  open(revoked);
+  f.settings.pcScreen.remote = false;
+  set.applyInput();
+  f.settings.pcScreen.remote = true;
+  for (const pc of [first, stopped, replaced, assigned]) open(pc);
+  stopped.link.emit(T.SCREEN_CTL, { share: false }, stopped.link.outbound());
+  const oldSocket = replaced.link.socket;
+  replaced.link.socket = { transport: 'ip' };
+  replaced.link.emit('transport');
+  replaced.link.socket = oldSocket;
+  replaced.link.emit('transport');
+  const reapply = vdd.onTopology;
+  vdd.onTopology = () => {
+    vdd.onTopology = reapply;
+    set.setTarget('assigned', { mode: 'mirror', displayId: '2' });
+    reapply();
+  };
+  hold = false;
+  held.resolve(physical);
+  await tick();
+  assert.equal(first.sending?.displayId, display.id);
+  for (const pc of [stopped, replaced, revoked]) assert.equal(pc.mode, 'off');
+  assert.equal(assigned.sending?.displayId, second.id);
+  assert.equal(f.starts.length, 2);
+});
+
 test('resizing a Windows slot requires the verified live instance before another driver change', async (t) => {
   const f = fixture();
   const initial = { slot: 1, width: 1920, height: 1080 };

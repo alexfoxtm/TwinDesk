@@ -33,7 +33,7 @@ class PcScreen {
     this.lastMode = 'mirror'; // what screen.ctl {share:true} starts (the last mode used)
     this.inputEpoch = 0;
     this.modeRequest = 0;
-    this.pendingViewerMirror = null; // the requesting socket while the driver restarts
+    this.pendingViewerMirror = null; // the requesting socket while physical displays are unavailable
     this.displayRevision = 0;
     this.stateKey = ''; // the last screen.state sent on this connection
 
@@ -301,7 +301,7 @@ class PcScreen {
       if (!connected || this.pendingViewerMirror !== socket || !this.cfg.remote || this.mode !== 'off' ||
           this.closing || this.vdd.closing) {
         this.pendingViewerMirror = null;
-      } else if (!this.vdd.pending) {
+      } else if (!this.vdd.pending && !this.vdd.observingPhysicalDisplays) {
         // Topology changes reapply the screen. Resolve the source again before assigning it.
         const start = this.mirrorFromViewer();
         if (start) {
@@ -417,7 +417,7 @@ class PcScreen {
     const canSwitch = this._modes().length > 0;
     const mirror = () => {
       if (!canSwitch || !this.mirrorFromViewer) return this.setMode('mirror');
-      if (this.vdd.pending && this.mode === 'off' && !this.monitorId && !this.virtualTarget) {
+      if ((this.vdd.pending || this.vdd.observingPhysicalDisplays) && this.mode === 'off' && !this.monitorId && !this.virtualTarget) {
         this.pendingViewerMirror = socket;
         return;
       }
@@ -522,6 +522,7 @@ class PcScreen {
   }
 
   applyInput() {
+    if (!this.cfg.remote) this.pendingViewerMirror = null;
     if (!this.input.allowed) this.input.release();
     this._syncInput();
   }

@@ -364,12 +364,18 @@ class Vdd {
     if (wasObserved && !this.pending) this.onTopology?.();
   }
 
+  get observingPhysicalDisplays() {
+    return !this.observed && !!this.observations;
+  }
+
   // A failed observation invalidates the mapping. A different device interface cannot inherit a slot.
   find() {
     const observation = (this.observations || Promise.resolve()).then(() => this._find());
     // Replay outside the observation queue. Reconciliation can make its own display queries.
     if (this.savedExtras && !this.startupCheck) observation.then(() => this._restoreSavedExtras(), () => {});
-    this.observations = observation.catch(() => {});
+    const done = () => { if (this.observations === queued) this.observations = null; };
+    const queued = observation.then(done, done);
+    this.observations = queued;
     return observation;
   }
 

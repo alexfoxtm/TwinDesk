@@ -35,6 +35,11 @@ function addTo(map, key, fn) {
   map.get(key).push(fn);
 }
 
+function screenSocket(s) {
+  if (!s?.connected || (s.hosting && (s.ctx.authed !== true || s.ctx.released))) return null;
+  return outboundOf(s);
+}
+
 // Debug › Verbose log › bus (shared/applog.js v()): a message's type, sender and size, once per type and
 // sender every 10 s (not every move: the log would be the moves).
 const busSaid = new Map();
@@ -427,9 +432,16 @@ class Hub extends EventEmitter {
   }
 
   _stateOf(s) {
-    const tr = s.transport; // onto Bluetooth or back: the device's features hear 'transport'
-    if (tr !== s.lastTransport) {
+    const tr = s.transport;
+    const socket = screenSocket(s);
+    const transportChanged = tr !== s.lastTransport;
+    if (transportChanged || socket !== s.lastScreenSocket) {
       s.lastTransport = tr;
+      s.lastScreenSocket = socket;
+      // The viewer can move to another socket without changing transport type.
+      this._peerEvent('screenRoute', s.id, {});
+    }
+    if (transportChanged) {
       this._peerEvent('transport', s.id, {});
     }
     const e = this.mesh.get(s.id);
@@ -544,7 +556,7 @@ class Hub extends EventEmitter {
       id,
       bind(next) { link.id = next; },
       on(type, fn) {
-        if (type === 'welcome' || type === 'closed') addTo(hub._peerHandlers, type, (pid, info) => pid === link.id && fn(info));
+        if (type === 'welcome' || type === 'closed' || type === 'screenRoute') addTo(hub._peerHandlers, type, (pid, info) => pid === link.id && fn(info));
         else hub.bus.on(type, (m, from, ws) => from === link.id && fn(m, ws));
       },
       onState(fn) { hub._facadeStateFns.push(fn); },
@@ -557,13 +569,7 @@ class Hub extends EventEmitter {
       },
       // The authenticated physical socket this device's session runs on now (#286: a screen's detail
       // request counts only from the socket the screen session was offered on).
-      screenSocket() {
-        const s = sess();
-        if (!s || !s.connected) return null;
-        const ctx = s.hosting ? s.ctx : null;
-        const ws = s.linkUp ? s.link.ws : ctx && ctx.authed === true && !ctx.released ? ctx.ws : null;
-        return ws && ws.readyState === 1 && !ws.released ? ws : null;
-      },
+      screenSocket() { return screenSocket(sess()); },
       inject(msg) {
         const s = sess();
         if (s && s.connected) s.inject(msg);
@@ -575,6 +581,7 @@ class Hub extends EventEmitter {
       get lastRx() { const s = sess(); return s ? s.lastRx : 0; },
       get bufferedAmount() { const s = sess(); return s ? s.bufferedAmount : 0; },
       get hosting() { const s = sess(); return !!s && s.hosting; },
+      get transport() { return sess()?.transport; },
       get peerOs() { const s = sess(); return s ? s.peerOs : P.OS.MAC; },
       get server() { return hub.server; },
       get pairing() { return hub.pairing; },
