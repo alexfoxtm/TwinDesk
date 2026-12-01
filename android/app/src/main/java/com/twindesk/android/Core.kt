@@ -995,8 +995,17 @@ class Core private constructor(val ctx: Context) : Link.Events {
         }
         // Still the socket thread. Pointer compares this with the time it runs on its overlay worker (after the main-thread hop).
         val pointerAt = if (t == Proto.T.PHONE_POINTER) SystemClock.uptimeMillis() else -1L
-        main.post {
-            if (!link.acceptsPostedMessage(source, fromEmbedded, m)) return@post
+        val posted = main.post {
+            val admitted = link.acceptsPostedMessage(source, fromEmbedded, m)
+            if (t == Proto.T.PHONE_APPS_LIST) {
+                val requestId = phoneAppsLogId(m)
+                val accepted = link.accepts(route)
+                Log.i("PhoneApps", "Inventory dispatch requestId=$requestId admitted=$admitted routeAccepted=$accepted")
+                if (admitted) apps.onMessage(m, route)
+                else Log.w("PhoneApps", "Inventory dropped reason=posted-route-rejected requestId=$requestId cableOnly=$cableOnly fromEmbedded=$fromEmbedded embedded=${link.embedded}")
+                return@post
+            }
+            if (!admitted) return@post
             if (updates.fork.onMessage(t, m, route)) return@post
             if (t == "chat.want") {
                 notifs.chatWant(m, route)
@@ -1025,7 +1034,6 @@ class Core private constructor(val ctx: Context) : Link.Events {
                         f === hub -> hub.onMessage(t, m, route)
                         f === videoHandoff -> videoHandoff.onMessage(t, m, route)
                         f === adb -> adb.onMessage(t, m, route, fromEmbedded)
-                        f === apps -> apps.onMessage(t, m, route)
                         f === share -> share.onMessage(t, m, route, fromEmbedded)
                         f === mirror -> mirror.onMessage(t, m, route, fromEmbedded)
                         f === macSound -> macSound.onMessage(t, m, route.takeIf { fromEmbedded })
@@ -1048,6 +1056,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 } catch (e: Exception) { Log.e("TwinDesk", "message $t", e); true }
                 if (mine) return@post
             }
+        }
+        if (!posted && t == Proto.T.PHONE_APPS_LIST) {
+            Log.w("PhoneApps", "Inventory dropped reason=dispatch-post-rejected requestId=${phoneAppsLogId(m)}")
         }
     }
 

@@ -732,8 +732,12 @@ class Link(
         val apps = m.optString("t") == Proto.T.PHONE_APPS
         val bytes = if (apps) raw.toByteArray(Charsets.UTF_8).size else 0
         // OkHttp closes the socket if send() overflows its outgoing queue. Let the Mac retry.
-        val sent = (!apps || bytes <= Proto.MAX_PAYLOAD - w.queueSize()) && w.send(raw)
-        if (apps) Log.i("PhoneApps", "Inventory response bytes=$bytes queued=$sent")
+        val fitsQueue = !apps || bytes <= Proto.MAX_PAYLOAD - w.queueSize()
+        val sent = fitsQueue && w.send(raw)
+        if (apps) {
+            val reason = if (sent) "ok" else if (fitsQueue) "socket-rejected" else "queue-budget"
+            Log.i("PhoneApps", "Inventory response requestId=${phoneAppsLogId(m)} bytes=$bytes queued=$sent reason=$reason")
+        }
         if (sent) markProbe()
         if (netemDial?.socket !== w) return sent
         val stage = when (m.optString("t")) {
@@ -1353,8 +1357,17 @@ class Link(
                 if (webSocket === pending) {
                     val m = runCatching { JSONObject(text) }.getOrNull()
                     if (!parting && !cableOnly() && m?.optString("t") == Proto.T.WELCOME && m.optBoolean("resumed")) promote(webSocket, m)
-                    else { pending = null; webSocket.cancel() }
-                } else if (webSocket === ws || webSocket === alt) onText(text, webSocket, receivedAt)
+                    else {
+                        if (m?.optString("t") == Proto.T.PHONE_APPS_LIST) logInventoryDrop(m, "pending-welcome")
+                        pending = null
+                        webSocket.cancel()
+                    }
+                } else if (webSocket === ws || webSocket === alt) {
+                    onText(text, webSocket, receivedAt)
+                } else if (text.length <= 512) {
+                    val m = runCatching { JSONObject(text) }.getOrNull()
+                    if (m?.optString("t") == Proto.T.PHONE_APPS_LIST) logInventoryDrop(m, "displaced-socket")
+                }
             }
         }
         // The computer closed it (Disconnect, Forget…): answer at once. OkHttp waits for us to,
@@ -1462,6 +1475,10 @@ class Link(
         helloTimer = exec.schedule({ if (state != "connected") { message = tr("No answer"); ws?.cancel() } }, if (ble) Proto.BLE_TIMEOUT_MS else Proto.TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
 
+    private fun logInventoryDrop(m: JSONObject, reason: String) {
+        Log.w("PhoneApps", "Inventory dropped reason=$reason requestId=${phoneAppsLogId(m)} routeAccepted=false")
+    }
+
     private fun onText(text: String, ingress: WebSocket, receivedAt: Long) {
         val m = runCatching { JSONObject(text) }.getOrNull() ?: return
         val t = m.optString("t")
@@ -1472,7 +1489,10 @@ class Link(
             return
         }
         if (isEmbeddedSource(ingress)) {
-            if ((parting && t != Proto.T.WELCOME) || !embeddedMessageAllowed(m, outgoing = false)) return
+            if ((parting && t != Proto.T.WELCOME) || !embeddedMessageAllowed(m, outgoing = false)) {
+                if (t == Proto.T.PHONE_APPS_LIST) logInventoryDrop(m, "embedded-ingress-rejected")
+                return
+            }
             if ((t == "rtc.offer" || t == "audio.offer") &&
                 !rewriteEmbeddedOffer(m, embeddedTurn?.port ?: 0)) return
         }
@@ -1524,7 +1544,13 @@ class Link(
         }
         if (state == "connected") {
             if (t == "rtc.offer") netemMark(ingress, "rx_rtc_offer")
-            events.onMessage(m, trustedRoute(ingress), ingress)
+            val route = trustedRoute(ingress)
+            if (t == Proto.T.PHONE_APPS_LIST) {
+                Log.i("PhoneApps", "Inventory wire requestId=${phoneAppsLogId(m)} primary=${ingress === ws} routeAccepted=${route != null} ble=$ble embedded=$embedded wired=$wired")
+            }
+            events.onMessage(m, route, ingress)
+        } else if (t == Proto.T.PHONE_APPS_LIST) {
+            logInventoryDrop(m, "not-connected")
         }
     }
 

@@ -24,6 +24,8 @@ const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os);
 // A routed message can explicitly name no authorized ingress. Its primary socket is not evidence.
 const socketOf = (ctx) => ctx && Object.hasOwn(ctx, 'conn') ? ctx.conn : ctx?.ws;
 const appVersion = (version) => typeof version === 'string' && /^[a-f0-9]{64}$/.test(version);
+const logId = (id) => typeof id === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(id) ? id : '-';
+const logRequestId = (id) => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id : '-';
 const clearAppTimers = (session) => {
   if (!session) return;
   clearTimeout(session.timer);
@@ -104,16 +106,20 @@ class Phone extends EventEmitter {
       s.waitingForFrame = false;
       this._requestApps(s);
     });
-    on(T.PHONE_APPS, (m, ctx, ws, bytes) => {
-      const s = this._appsFor(ctx, ws);
-      if (!s || s.status !== 'loading') return;
-      if (s.requested && !s.requestId) return;
+    server.on(`t:${T.PHONE_APPS}`, (m, ctx, ws, bytes) => {
+      const reject = (reason) => console.warn(`[phone-apps] reply rejected reason=${reason} requestId=${logRequestId(m.requestId)} device=${logId(ctx?.deviceId)}`);
+      const reason = this._appsRejection(ctx, ws);
+      if (reason) return reject(reason);
+      const s = this.appsSession;
+      if (s.status !== 'loading') return reject('inventory-not-loading');
+      if (s.requested && !s.requestId) return reject('no-queued-request');
       if (m.requestId !== undefined || s.requireRequestId) {
-        if (!s.requestId || m.requestId !== s.requestId) return;
-      } else if (!s.requested && (!s.allowUnsolicited || (ws || ctx.ingress) !== s.owner)) return;
+        if (m.requestId === undefined) return reject('missing-request-id');
+        if (!s.requestId || m.requestId !== s.requestId) return reject('request-id-mismatch');
+      } else if (!s.requested && (!s.allowUnsolicited || (ws || ctx.ingress) !== s.owner)) return reject('unsolicited');
       const hasApps = Array.isArray(m.apps);
       const unchanged = s.pair && this.appsCache?.pair === s.pair && this.appsCache.version === m.version;
-      if (!hasApps && !unchanged) return;
+      if (!hasApps && !unchanged) return reject('missing-inventory');
       clearAppTimers(s);
       s.waitingForFrame = false;
       s.allowUnsolicited = false;
@@ -126,14 +132,16 @@ class Phone extends EventEmitter {
         this.appsCache = s.pair && appVersion(m.version) ? { pair: s.pair, version: m.version, apps: this.apps } : null;
         this.assets++;
       }
-      console.log(`[phone-apps] received bytes=${bytes ?? Buffer.byteLength(JSON.stringify(m))}`);
+      console.log(`[phone-apps] received bytes=${bytes ?? Buffer.byteLength(JSON.stringify(m))} accepted=true requestId=${logRequestId(m.requestId)} device=${logId(s.id)} epoch=${s.epoch ?? '-'}`);
       this.emit('change');
     });
   }
 
   _endApps() {
     if (!this.appsSession) return;
-    clearAppTimers(this.appsSession);
+    const s = this.appsSession;
+    if (s.status === 'loading') console.info(`[phone-apps] inventory cancelled reason=route-changed requestId=${logRequestId(s.requestId)} device=${logId(s.id)} epoch=${s.epoch ?? '-'}`);
+    clearAppTimers(s);
     this.appsSession = null;
     this.apps = [];
     this.assets++;
@@ -177,17 +185,24 @@ class Phone extends EventEmitter {
   }
 
   _appsFor(ctx, ws) {
+    return this._appsRejection(ctx, ws) ? null : this.appsSession;
+  }
+
+  _appsRejection(ctx, ws) {
     const s = this.appsSession;
+    if (!ctx || ctx.os !== P.OS.ANDROID || ctx.authed !== true || ctx.released) return 'unauthorized-device';
+    if (!s) return 'no-inventory-session';
+    if (ctx.deviceId !== s.id) return 'wrong-device';
+    if (!this._liveApps(s)) return 'stale-session';
     const source = ws || ctx.ingress;
-    if (!this._liveApps(s) || ctx.os !== P.OS.ANDROID || ctx.deviceId !== s.id || ctx.authed !== true ||
-        ctx.released || !this._openAppSocket(source)) return null;
-    if (!s.route) return ctx === s.auth && source === s.owner ? s : null;
-    if (ingressOf(s.route, source) !== source) return null;
-    if (source === s.owner) return s;
+    if (!this._openAppSocket(source)) return 'missing-or-closed-ingress';
+    if (!s.route) return ctx === s.auth && source === s.owner ? null : 'wrong-direct-owner';
+    if (ingressOf(s.route, source) !== source) return 'stale-mesh-ingress';
+    if (source === s.owner) return null;
     // A separate Mesh ingress must be live in this route and tied to this inventory pairing.
     // A displaced legacy sender cannot identify the request it answered.
-    return s.pair && source.ctx === s.auth && source.ctx.appsPair === s.pair &&
-      (s.requireRequestId || source !== s.previousOwner) ? s : null;
+    if (!s.pair || source.ctx !== s.auth || source.ctx.appsPair !== s.pair) return 'wrong-mesh-pair';
+    return !s.requireRequestId && source === s.previousOwner ? 'displaced-legacy-owner' : null;
   }
 
   _beginApps(s, deferred) {
@@ -206,6 +221,7 @@ class Phone extends EventEmitter {
 
   _requestApps(s) {
     if (!this._liveApps(s) || s.status !== 'loading') return;
+    const target = this.server.current;
     clearAppTimers(s);
     s.waitingForFrame = false;
     s.requested = true;
@@ -215,15 +231,18 @@ class Phone extends EventEmitter {
     const version = s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
     const compact = s.attempts === APPS_ATTEMPTS;
     const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}) };
-    console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))}`);
+    const route = s.route ? 'mesh' : 'direct';
+    const via = ['ble', 'ip', 'usb'].includes(target.transport) ? target.transport : 'other';
+    console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))} requestId=${msg.requestId} compact=${compact} device=${logId(s.id)} platform=${target.os} route=${route}/${via} epoch=${s.epoch ?? '-'}`);
     let sent = false;
-    try { sent = this.server.sendToClient(msg) === true; } catch { /* handled as a failed send */ }
-    if (!sent) console.warn('[phone-apps] request was not queued');
+    try { sent = this.server.send(target, msg) === true; } catch { /* handled as a failed send */ }
+    if (sent) console.info(`[phone-apps] request queued=true requestId=${msg.requestId}`);
+    else console.warn(`[phone-apps] request queued=false requestId=${msg.requestId}`);
     if (!this._liveApps(s) || s.status !== 'loading') return;
     if (!sent) s.requestId = null;
     s.replyTimer = setTimeout(() => {
       if (!this._liveApps(s) || s.status !== 'loading') return;
-      if (sent) console.warn('[phone-apps] reply timed out');
+      if (sent) console.warn(`[phone-apps] reply timed out requestId=${msg.requestId}`);
       if (s.attempts < APPS_ATTEMPTS) return this._requestApps(s);
       s.requestId = null;
       s.status = sent ? 'timeout' : 'error';

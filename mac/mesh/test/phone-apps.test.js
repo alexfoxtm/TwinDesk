@@ -91,6 +91,11 @@ test('inventory accepts the authenticated Mesh ingress independently of the outb
     client.send({ t: T.HELLO, v: P.PROTOCOL_VERSION, os: P.OS.ANDROID, id: pair.id, token: pair.token, pa: 1, par: 1 });
     await client.until(m => m.t === T.WELCOME);
     const { link, phone } = set.unit(pair.id);
+    const duo = await pairPhone(mac, { name: 'Fixture iPhone', os: P.OS.IOS });
+    clients.push(duo.client);
+    duo.client.send({ t: T.HELLO, v: P.PROTOCOL_VERSION, os: P.OS.IOS, id: duo.id, token: duo.token });
+    await duo.client.until(m => m.t === T.WELCOME);
+    assert.equal(set.active.link.id, duo.id);
     const session = link.route.session;
     const ingress = session.ctx.ws;
     const outbound = { readyState: 1 };
@@ -106,6 +111,7 @@ test('inventory accepts the authenticated Mesh ingress independently of the outb
     await waitFor(() => phone.appsSession?.waitingForFrame, 'asymmetric viewer admission');
     client.send({ t: T.PHONE_APPS_READY });
     await waitFor(() => requests.some(m => m.t === T.PHONE_APPS_LIST), 'outbound inventory request');
+    assert.equal(duo.client.count(T.PHONE_APPS_LIST), 0, 'the selected iPhone gets no Android inventory traffic');
     const first = requests.find(m => m.t === T.PHONE_APPS_LIST);
     assert.equal(phone.appsSession.owner, outbound);
     const reply = { t: T.PHONE_APPS, requestId: first.requestId, version: 'a'.repeat(64),
@@ -118,6 +124,8 @@ test('inventory accepts the authenticated Mesh ingress independently of the outb
     client.send(reply);
     await waitFor(() => phone.apps[0]?.id === 'fixture.one', 'inventory applied from authenticated ingress');
 
+    duo.client.close();
+    await waitFor(() => !set.unit(duo.id).link.current, 'iPhone disconnected');
     assert.equal(phone.retryApps(pair.id), true);
     const second = requests.filter(m => m.t === T.PHONE_APPS_LIST).at(-1);
     assert.notEqual(first.requestId, second.requestId);

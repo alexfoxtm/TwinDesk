@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.RejectedExecutionException
 
 // Metadata and resources are read off the UI and link threads. Matching versions need no bitmaps.
 internal fun phoneAppsVersion(configuration: List<String>, packages: List<List<String>>): String {
@@ -61,21 +62,39 @@ internal fun phoneAppsResponse(
 private fun iconBytes(image: String): Int =
     JSONObject().put("icon", image).toString().toByteArray(Charsets.UTF_8).size - 1 // braces replaced by a comma
 
+private val appsLogId = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+private fun phoneAppsLogId(id: String?): String = id?.takeIf(appsLogId::matches) ?: "-"
+internal fun phoneAppsLogId(m: JSONObject): String = phoneAppsLogId(m.opt("requestId") as? String)
+
+private fun logAppsError(stage: String, id: String, error: Throwable) {
+    // Exception messages and causes can include package names or paths.
+    val safe = RuntimeException(error.javaClass.simpleName)
+    safe.stackTrace = error.stackTrace.take(8).toTypedArray()
+    Log.e("PhoneApps", "Inventory error stage=$stage requestId=$id", safe)
+}
+
 class Apps(core: Core) : Feature(core) {
-    private data class Request(val route: Link.TrustedRoute, val version: String?, val id: String?, val compact: Boolean)
-    private var pending: Request? = null
+    private data class Request(val route: Link.TrustedRoute, val version: String?, val id: String?, val compact: Boolean) {
+        val logId get() = phoneAppsLogId(id)
+    }
+    @Volatile private var pending: Request? = null
     private var running = false
 
-    fun onMessage(t: String, m: JSONObject, route: Link.TrustedRoute?): Boolean {
-        if (t != Proto.T.PHONE_APPS_LIST) return false
-        if (route != null && core.link.accepts(route)) {
-            val id = (m.opt("requestId") as? String)?.takeIf { it.length in 1..64 }
-            enqueue(Request(route, m.opt("version") as? String, id, m.opt("compact") == true))
+    fun onMessage(m: JSONObject, route: Link.TrustedRoute?) {
+        val compact = m.opt("compact") == true
+        val accepted = core.link.accepts(route)
+        val id = (m.opt("requestId") as? String)?.takeIf { it.length in 1..64 }
+        Log.i("PhoneApps", "Inventory request requestId=${phoneAppsLogId(id)} compact=$compact routeAccepted=$accepted")
+        if (route == null || !accepted) {
+            val reason = if (route == null) "missing-route" else "stale-route"
+            Log.w("PhoneApps", "Inventory dropped reason=$reason requestId=${phoneAppsLogId(id)}")
+            return
         }
-        return true
+        enqueue(Request(route, m.opt("version") as? String, id, compact))
     }
 
     @Synchronized private fun enqueue(request: Request) {
+        pending?.let { Log.i("PhoneApps", "Inventory superseded stage=pending requestId=${it.logId}") }
         pending = request
         if (!running) next()
     }
@@ -85,13 +104,30 @@ class Apps(core: Core) : Feature(core) {
         running = request != null
         if (request == null) return
         pending = null
-        core.bg.execute {
-            try { respond(request) } finally { next() }
+        try {
+            core.bg.execute {
+                try { respond(request) }
+                catch (e: Exception) { logAppsError("catalog", request.logId, e) }
+                finally { next() }
+            }
+        } catch (e: RejectedExecutionException) {
+            running = false
+            logAppsError("worker-dispatch-rejected", request.logId, e)
         }
     }
 
+    private fun working(request: Request, stage: String): Boolean {
+        if (!core.link.accepts(request.route)) {
+            Log.w("PhoneApps", "Inventory dropped reason=stale-route stage=$stage requestId=${request.logId}")
+            return false
+        }
+        if (pending == null) return true
+        Log.i("PhoneApps", "Inventory superseded stage=$stage requestId=${request.logId}")
+        return false
+    }
+
     private fun respond(request: Request) {
-        if (!core.link.accepts(request.route)) return
+        if (!working(request, "worker")) return
         val pm = core.ctx.packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(main, 0)
@@ -101,27 +137,38 @@ class Apps(core: Core) : Feature(core) {
         // If a package changes while making its response, the next request recomputes this digest.
         val config = core.ctx.resources.configuration
         val metadata = apps.map {
-            if (!core.link.accepts(request.route)) return
+            if (!working(request, "metadata")) return
             it.metadata()
         }
         val version = phoneAppsVersion(listOf("budget-v1", config.locales.toLanguageTags(), config.uiMode.toString(),
             config.densityDpi.toString(), config.colorMode.toString(), icons.toString()), metadata)
+        var labelFailure = false
+        var iconFailure = false
         val response = phoneAppsResponse(version, request.version, request.id, rows = {
             apps.map { ri ->
+                if (!working(request, "labels")) return@phoneAppsResponse emptyList()
                 val id = ri.activityInfo.packageName
-                val name = runCatching { ri.loadLabel(pm).toString().take(100) }.getOrDefault(id)
+                val name = runCatching { ri.loadLabel(pm).toString().take(100) }.getOrElse {
+                    if (!labelFailure) logAppsError("label", request.logId, it)
+                    labelFailure = true
+                    id
+                }
                 PhoneAppRow(id, name)
             }
         }, icon = if (!icons) null else { index, share ->
-            if (core.link.accepts(request.route)) runCatching {
+            if (pending == null && core.link.accepts(request.route)) runCatching {
                 val drawable = apps[index].loadIcon(pm)
                 val full = icon(drawable, 96)
                 if (iconBytes(full) <= share && full.length < ICON_FIELD_BUDGET) full else icon(drawable, 48)
-            }.getOrDefault("") else ""
+            }.getOrElse {
+                if (!iconFailure) logAppsError("icon", request.logId, it)
+                iconFailure = true
+                ""
+            } else ""
         })
-        if (!core.link.accepts(request.route)) return
+        if (!working(request, "send")) return
         val sent = core.link.sendFor(request.route, response)
-        if (!sent) Log.w("PhoneApps", "Inventory response was not queued")
+        if (!sent) Log.w("PhoneApps", "Inventory dropped reason=sendFor-false requestId=${request.logId} routeAccepted=${core.link.accepts(request.route)}")
     }
 
     @Suppress("DEPRECATION")

@@ -105,7 +105,10 @@ test('inventory retries send failures and a dropped reply, then accepts an empty
   const ws = { readyState: 1 };
   const ctx = server.current = { ws, deviceId: id, os: P.OS.ANDROID, authed: true, appsPair: 'fixture', appsRequestId: true };
   const requests = [];
-  server.sendToClient = (msg) => requests.push(msg) > 1;
+  server.send = (target, msg) => {
+    assert.equal(target, ctx);
+    return requests.push(msg) > 1;
+  };
   const registry = { list: () => [] };
   const phone = new Phone({ server, raw: {}, discovery: registry, pairing: registry });
   server.emit('client', ctx);
@@ -136,7 +139,7 @@ test('inventory retries send failures and a dropped reply, then accepts an empty
   server.emit(`t:${T.PHONE_APPS}`, { requestId: requests[4].requestId, apps: [{ id: 'fixture.installed' }] }, ctx, ws);
   assert.equal(phone.apps[0]?.id, 'fixture.installed');
 
-  server.sendToClient = () => false;
+  server.send = () => false;
   assert.equal(phone.retryApps(id), true);
   for (let i = 0; i < 3; i++) t.mock.timers.tick(1_000);
   assert.equal(phone.view.appsStatus, 'error');
