@@ -117,7 +117,15 @@ class Files(core: Core) : Feature(core) {
     private val outgoing = java.util.concurrent.ConcurrentLinkedQueue<Outgoing>()
     private val outBatches = ConcurrentHashMap<String, OutBatch>()
     private val photoOut = Any() // the photo's offer, bytes, replies and cancellation are ordered on its socket
-    val recent = java.util.concurrent.CopyOnWriteArrayList<String>() // newest first, one line each
+    data class RecentFile(val text: String, val at: Long)
+    private val recentFiles = ArrayDeque<RecentFile>()
+    fun recentActivity(): List<RecentFile> = synchronized(recentFiles) { recentFiles.toList() }
+    val recent: List<String> get() = recentActivity().map { it.text }
+
+    private fun logLine(line: String) = synchronized(recentFiles) {
+        recentFiles.addFirst(RecentFile(line, System.currentTimeMillis()))
+        if (recentFiles.size > 20) recentFiles.removeLast()
+    }
     private val drags = ConcurrentHashMap<String, Int>() // drag id -> files announced (drag.start)
     private val dropped = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>()) // batches cancelled here: the rest of their offers refused
 
@@ -252,8 +260,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     private fun cancelledSending(b: OutBatch) {
-        recent.add(0, tr("Cancelled sending {file}", "file" to b.name))
-        while (recent.size > 20) recent.removeAt(recent.size - 1)
+        logLine(tr("Cancelled sending {file}", "file" to b.name))
         core.changed()
     }
 
@@ -274,13 +281,12 @@ class Files(core: Core) : Feature(core) {
             for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled here", true)
             while (batches[batchId] === b) fileFinished(b, false) // the files not offered yet: the batch ends now
             Notify.cancelFiles(core.ctx, b.key)
-            recent[0] = tr("Cancelled receiving {files}", "files" to trCount(b.count, "file"))
             core.changed()
         }
     }
 
     fun clearRecent() {
-        recent.clear()
+        synchronized(recentFiles) { recentFiles.clear() }
         core.changed()
     }
 
@@ -711,13 +717,15 @@ class Files(core: Core) : Feature(core) {
         val what = if (b.tops.size == 1) b.tops.first() else trCount(b.tops.size, "item")
         if (b.paused) { // paused on the computer: not a failure, the rest comes on Resume there
             Notify.cancelFiles(core.ctx, b.key)
-            recent.add(0, tr("{what} from {from}: paused", "what" to what, "from" to from))
-            while (recent.size > 20) recent.removeAt(recent.size - 1)
+            logLine(tr("{what} from {from}: paused", "what" to what, "from" to from))
             core.changed()
             return
         }
-        recent.add(0, if (b.ok) tr("Received {what} from {from}", "what" to what, "from" to from) else tr("Some of {what} from {from}", "what" to what, "from" to from))
-        while (recent.size > 20) recent.removeAt(recent.size - 1)
+        logLine(when {
+            b.id in dropped -> tr("Cancelled receiving {files}", "files" to trCount(b.count, "file"))
+            b.ok -> tr("Received {what} from {from}", "what" to what, "from" to from)
+            else -> tr("Some of {what} from {from}", "what" to what, "from" to from)
+        })
         if (b.target.onDone != null) {
             Notify.cancelFiles(core.ctx, b.key)
             b.target.onDone.invoke(b)
@@ -1123,8 +1131,7 @@ class Files(core: Core) : Feature(core) {
     private fun outDone(m: JSONObject, b: OutBatch) {
         val to = b.destinationName ?: core.host?.name ?: tr("your computer")
         if (b.shown) Notify.files(core.ctx, b.key, if (m.optBoolean("ok")) tr("Sent {file}", "file" to b.name) else tr("Some files weren’t delivered"), tr("On {name}", "name" to to), null, null, up = true)
-        recent.add(0, if (m.optBoolean("ok")) tr("Sent {file} to {name}", "file" to b.name, "name" to to) else tr("{file} didn’t all arrive on {name}", "file" to b.name, "name" to to))
-        while (recent.size > 20) recent.removeAt(recent.size - 1)
+        logLine(if (m.optBoolean("ok")) tr("Sent {file} to {name}", "file" to b.name, "name" to to) else tr("{file} didn’t all arrive on {name}", "file" to b.name, "name" to to))
         core.changed()
     }
 

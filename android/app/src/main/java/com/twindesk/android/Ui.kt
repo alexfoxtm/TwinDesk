@@ -178,6 +178,7 @@ object Ico {
     val viewScale = lineIcon("viewScale", "M7 3H3v4 M13 3h4v4 M17 13v4h-4 M7 17H3v-4 M7 7h6v6H7z")
     val check = lineIcon("check", "M4.5 10l3.5 3.5 7.5-7.5")
     val about = lineIcon("about", "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z M10 9v5 M10 6.2v.1")
+    val activity = lineIcon("activity", "M3.5 5h13 M3.5 10h13 M3.5 15h8") // a short list, as on the computers
     val bell = lineIcon("bell", "M5.5 13.5V9a4.5 4.5 0 0 1 9 0v4.5l1.5 1.5h-12z M8.5 16.5a1.5 1.5 0 0 0 3 0")
     val phone = lineIcon("phone", "M6.5 2.5h7a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z M9 15h2")
     val more = lineIcon("more", "M4.5 10h.1 M10 10h.1 M15.5 10h.1")
