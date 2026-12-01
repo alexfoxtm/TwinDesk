@@ -64,28 +64,34 @@ async function testMode(mode) {
   // opens the settings window in the saved language, as startup does.
   const reload = vm.createContext({ app: { relaunch() {}, quit: () => win.loadFile(path.join(dir, 'control.html'), { query: { language: settings.ui.language } }) } });
   const channels = [];
+  const connectCalls = [];
+  let stateGate;
   const handle = ipcMain.handle;
   ipcMain.handle = function (channel, listener) {
-    handle.call(this, channel, listener);
+    handle.call(this, channel, channel === 'getState' ? async (...args) => {
+      await stateGate;
+      return listener(...args);
+    } : listener);
     channels.push(channel);
   };
   try {
     require(path.join(dir, 'ipc')).setupIpc({ settings, state, pushState: push,
       onLanguage: () => vm.runInContext('"use strict";\n' + reloadCode + '\nchangeLanguage();', reload),
-      phone: { assetsView: () => ({ apps: [], wallpaper: '' }) },
+      phone: { assetsView: () => ({ apps: [], wallpaper: '' }), connect: (id) => connectCalls.push(id) },
       server: Object.assign(new (require('events').EventEmitter)(), { current: null, server: { current: null } }), // #76's Connect by address
-      hub: Object.assign(() => ({ act() {} }), { bus: { onPeer() {} } }),
+      hub: Object.assign(() => ({ act() {} }), { wantSelect() {}, bus: { onPeer() {} } }),
       phoneHub: () => ({ act() {} }),
     });
   } finally {
     ipcMain.handle = handle;
   }
   const read = (code) => win.webContents.executeJavaScript(code);
-  const load = async (locale) => {
-    await win.loadFile(path.join(dir, 'control.html'), { query: { language: locale } });
+  const loadFile = (locale) => win.loadFile(path.join(dir, 'control.html'), { query: { language: locale } });
+  const waitForState = async () => {
     for (let i = 0; i < 100; i++) { if (await read('!!UI.state')) return; await delay(25); }
     throw new Error(`${mode} did not render initial state: ${errors.join('; ')}`);
   };
+  const load = async (locale) => { await loadFile(locale); await waitForState(); };
   const clickTab = (id) => read(`(() => {
     const id = ${JSON.stringify(id)};
     const tab = document.querySelector('#nav [aria-controls="' + id + '"]');
@@ -171,16 +177,57 @@ async function testMode(mode) {
       assert.deepStrictEqual(startup.iosWidths, scenario === 'ios' ? ['23px', '35px'] : ['35px'], `${label}: only the connected iOS tile uses live display info`);
       console.log(`${label}: visible default page, ${await clickVisibleTabs(label)} sidebar tabs, zero console errors`);
     }
-    // A sidebar sub-render can throw before show() unhides and renders the new page.
+    // Hold the first state so a phone-tile render can fail before tab visibility is initialized.
+    state.ui.tab = '';
+    state.client = null;
+    state.peers = [];
+    state.phone = { ...initialPhone, nearby: [idlePhone] };
+    state.net = initialNet;
+    let releaseState;
+    stateGate = new Promise((resolve) => { releaseState = resolve; });
+    await loadFile('en');
     await read(`(() => {
+      document.getElementById('nav').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
       const iosPic = UI.deviceParts.iosPic;
-      UI.deviceParts.iosPic = function () {
-        UI.deviceParts.iosPic = iosPic;
-        throw new Error('fixture sidebar render');
+      UI.deviceParts.iosPic = () => { throw new Error('fixture sidebar render'); };
+      window.restoreIosPic = () => { UI.deviceParts.iosPic = iosPic; };
+    })()`);
+    releaseState();
+    stateGate = undefined;
+    await waitForState();
+    const afterFailure = await read(`(() => {
+      const tab = id => document.querySelector('#nav [aria-controls="page-' + id + '"]');
+      const active = document.querySelector('#nav [aria-selected="true"]');
+      return {
+        visible: [...document.querySelectorAll('.page:not([hidden])')].map(page => page.id),
+        activeVisible: !!active && !active.closest('li').hidden,
+        inapplicableHidden: tab('android-overview').closest('li').hidden && tab('wd-overview').closest('li').hidden,
+        tiles: document.querySelector('#phones').children.length,
       };
     })()`);
-    assert.ok(await clickTab('page-connection'), `${mode}: sidebar failure cannot blank the selected page`);
-    assert.match(errors.shift() || '', /^render sidebar failed: .*fixture sidebar render/);
+    assert.deepStrictEqual(afterFailure, { visible: ['page-connection'], activeVisible: true, inapplicableHidden: true, tiles: 0 },
+      `${mode}: first-paint tile failure preserves the visible page and tab rules`);
+    assert.ok(errors.length > 0, `${mode}: failed tile render is logged`);
+    for (const message of errors.splice(0)) assert.match(message, /^render sidebar failed: .*fixture sidebar render/);
+    await read('window.restoreIosPic()');
+    push();
+    const iPhoneTile = '#phones .phone-tile';
+    for (let i = 0; i < 100 && !await read(`!!document.querySelector('${iPhoneTile} .ios-frame')`); i++) await delay(25);
+    assert.ok(await read(`!!document.querySelector('${iPhoneTile} .ios-frame')`), `${mode}: same-state render rebuilds the tile`);
+    assert.ok(await read(`(() => {
+      const nav = document.getElementById('nav');
+      const visible = [...nav.querySelectorAll('[aria-controls]')].filter(tab => !tab.closest('li').hidden);
+      const index = visible.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+      const next = visible[(index + 1) % visible.length];
+      nav.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+      return next.getAttribute('aria-selected') === 'true';
+    })()`), `${mode}: arrow navigation skips hidden tabs`);
+    if (mode === 'mac/mesh') {
+      // The second click also cancels the first pending-open timer.
+      await read(`document.querySelector('${iPhoneTile}').click(); document.querySelector('${iPhoneTile}').click()`);
+      for (let i = 0; i < 100 && connectCalls.length < 2; i++) await delay(25);
+      assert.deepStrictEqual(connectCalls, [idlePhone.id, idlePhone.id], 'both nearby iOS tile clicks reach connectPhone');
+    }
     assert.deepStrictEqual(errors, []);
     state.ui.tab = 'general';
     state.client = null;

@@ -159,48 +159,57 @@
     }
   }
 
-  function renderSidebar(s) {
-    try { updateSidebar(s); }
+  function sidebarPart(render) {
+    try { render(); }
     catch (e) { console.error('render sidebar failed:', e); }
   }
 
-  function updateSidebar(s) {
-    const c = s.client;
-    $('peer-dot').className = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
-    const gs = s.guest && s.guest.status && s.guest.status.state;
-    $('peer-text').textContent = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
-      : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
-    if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
-    renderPhones(s);
-    UI.webTiles($('webdevs'), s, (devId) => {
+  function renderSidebar(s) {
+    sidebarPart(() => {
+      const c = s.client;
+      $('peer-dot').className = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
+      const gs = s.guest && s.guest.status && s.guest.status.state;
+      $('peer-text').textContent = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
+        : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+      if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
+    });
+    sidebarPart(() => renderPhones(s));
+    sidebarPart(() => UI.webTiles($('webdevs'), s, (devId) => {
       UI.webDev = devId;
       show(devId ? (current && current.def.web ? current.def.id : 'wd-overview') : 'web', true);
-    });
+    }));
     // Tabs that don't apply to the peer (a phone has no terminal or screen to share to it…). A web
     // device picked: its own pages, then Connection, TwinDesk Web, AirPlay & SMB, General and About.
-    for (const v of views.values()) {
-      if (v.def.titleFor && v.label) {
-        const title = v.def.titleFor(s);
-        if (v.label.textContent !== title) v.label.textContent = v.h1Text.textContent = title;
+    sidebarPart(() => {
+      for (const v of views.values()) {
+        if (v.def.titleFor && v.label) {
+          const title = v.def.titleFor(s);
+          if (v.label.textContent !== title) v.label.textContent = v.h1Text.textContent = title;
+        }
+        const description = v.def.descFor?.(s);
+        if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
+        const hide = UI.tourPeek === v.def.id ? false : UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
+          : !!v.def.web || !!(v.def.hidden && v.def.hidden(s));
+        if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
+        // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
+        if (hide && current === v && UI.tourPeek !== v.def.id) { const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s); show(twin !== v.def.id ? twin : M.firstSection(kindOfState(s), availableFor(kindOfState(s))), false); }
       }
-      const description = v.def.descFor?.(s);
-      if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
-      const hide = UI.tourPeek === v.def.id ? false : UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
-        : !!v.def.web || !!(v.def.hidden && v.def.hidden(s));
-      if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
-      // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
-      if (hide && current === v && UI.tourPeek !== v.def.id) { const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s); show(twin !== v.def.id ? twin : M.firstSection(kindOfState(s), availableFor(kindOfState(s))), false); }
-    }
-    // A group with every tab hidden takes its gap with it.
-    for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
-    const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
-    if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
-    for (const v of views.values()) {
-      let b = v.def.badge ? v.def.badge(s) : v.def.phase ? `P${v.def.phase}` : '';
-      if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
-      v.stateEl.className = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
-      v.stateEl.textContent = b === 'on' || b === 'warn' ? '' : tr(b || '');
-    }
+    });
+    sidebarPart(() => {
+      // A group with every tab hidden takes its gap with it.
+      for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+      const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
+      if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
+    });
+    sidebarPart(() => {
+      // Update badges.
+      for (const v of views.values()) {
+        let b = v.def.badge ? v.def.badge(s) : v.def.phase ? `P${v.def.phase}` : '';
+        if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
+        v.stateEl.className = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
+        v.stateEl.textContent = b === 'on' || b === 'warn' ? '' : tr(b || '');
+      }
+    });
   }
 
   // The kind of the selected device: its sections follow it (shared/sidebar-model.js).
@@ -224,8 +233,8 @@
       const open = () => show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
       goAfter = M.armConnectOpen(goAfter, t.id, {
         open,
-        schedule: setTimeout,
-        cancel: clearTimeout,
+        schedule: (fn, ms) => setTimeout(fn, ms),
+        cancel: (timer) => clearTimeout(timer),
         drop: (armed) => { if (goAfter === armed) goAfter = null; },
       });
       return api.connectPhone(t.id);
@@ -284,8 +293,7 @@
       }
       return;
     }
-    phonesKey = key;
-    $('phones').replaceChildren(...tiles.map((t) => {
+    const nodes = tiles.map((t) => {
       let wall;
       if (t.kind === 'phone') {
         const mine = (ph.phones || []).find((x) => x.id === t.id) || null;
@@ -316,7 +324,9 @@
         b.oncontextmenu = (e) => { e.preventDefault(); forget(); };
       }
       return b;
-    }));
+    });
+    $('phones').replaceChildren(...nodes);
+    phonesKey = key;
     markTiles();
   }
 
@@ -447,9 +457,12 @@
 
   // ↑/↓ move between tabs while the sidebar has focus.
   nav.addEventListener('keydown', (e) => {
+    if (!current) return;
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
-    const ids = [...views.keys()];
+    const ids = [...views.values()].filter(({ navBtn }) => navBtn.parentElement && !navBtn.parentElement.hidden)
+      .map(({ def }) => def.id);
+    if (!ids.length) return;
     const i = ids.indexOf(current.def.id) + (e.key === 'ArrowDown' ? 1 : -1);
     const next = ids[(i + ids.length) % ids.length];
     show(next, true);

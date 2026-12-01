@@ -210,62 +210,71 @@
   function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
   function setClass(el, cls) { if (el && el.className !== cls) el.className = cls; }
 
-  function renderSidebar(s) {
-    try { updateSidebar(s); }
+  function sidebarPart(render) {
+    try { render(); }
     catch (e) { console.error('render sidebar failed:', e); }
   }
 
-  function updateSidebar(s) {
-    const c = s.client;
-    const gs = s.guest && s.guest.status && s.guest.status.state;
-    let dotCls = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
-    let peerText = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
-      : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
-    if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
-    // A web device's pages: the line under TwinDesk is that device (shared/ui-web.js).
-    const wl = UI.webPeerLine && UI.webPeerLine(s);
-    if (wl) { peerText = wl.text; dotCls = `dot ${wl.dot}`; }
-    setClass($('peer-dot'), dotCls);
-    setText($('peer-text'), peerText);
-    renderPhones(s);
-    renderPcs(s);
-    UI.webTiles($('webdevs'), s, (devId) => {
+  function renderSidebar(s) {
+    sidebarPart(() => {
+      const c = s.client;
+      const gs = s.guest && s.guest.status && s.guest.status.state;
+      let dotCls = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
+      let peerText = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
+        : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+      if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
+      // A web device's pages: the line under TwinDesk is that device (shared/ui-web.js).
+      const wl = UI.webPeerLine && UI.webPeerLine(s);
+      if (wl) { peerText = wl.text; dotCls = `dot ${wl.dot}`; }
+      setClass($('peer-dot'), dotCls);
+      setText($('peer-text'), peerText);
+    });
+    sidebarPart(() => renderPhones(s));
+    sidebarPart(() => renderPcs(s));
+    sidebarPart(() => UI.webTiles($('webdevs'), s, (devId) => {
       UI.webDev = devId;
       show(devId ? (current && current.def.web ? current.def.id : 'wd-overview') : 'web', true);
-    });
+    }));
     // Tabs that don't apply to the peer (a phone has no terminal or screen to share to it…). A web
     // device picked: its own pages, then TwinDesk Web, AirPlay & SMB, General and About.
-    for (const v of views.values()) {
-      if (v.def.titleFor && v.label) {
-        const title = v.def.titleFor(s);
-        if (v.label.textContent !== title) v.label.textContent = v.h1Text.textContent = title;
+    sidebarPart(() => {
+      for (const v of views.values()) {
+        if (v.def.titleFor && v.label) {
+          const title = v.def.titleFor(s);
+          if (v.label.textContent !== title) v.label.textContent = v.h1Text.textContent = title;
+        }
+        const description = v.def.descFor?.(s);
+        if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
+        const hide = UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
+          : !!v.def.web || (!!(v.def.hidden && v.def.hidden(s)) && UI.tourPeek !== v.def.id);
+        if (v.navBtn.parentElement && v.navBtn.parentElement.hidden !== hide) v.navBtn.parentElement.hidden = hide;
+        // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
+        if (hide && current === v) { const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s); show(twin !== v.def.id ? twin : home(s), false); }
       }
-      const description = v.def.descFor?.(s);
-      if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
-      const hide = UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
-        : !!v.def.web || (!!(v.def.hidden && v.def.hidden(s)) && UI.tourPeek !== v.def.id);
-      if (v.navBtn.parentElement && v.navBtn.parentElement.hidden !== hide) v.navBtn.parentElement.hidden = hide;
-      // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
-      if (hide && current === v) { const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s); show(twin !== v.def.id ? twin : home(s), false); }
-    }
-    // A group with every tab hidden takes its gap with it.
-    for (const v of views.values()) if (v.gap) {
-      const gapHide = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
-      if (v.gap.hidden !== gapHide) v.gap.hidden = gapHide;
-    }
-    const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
-    if (wdFirst && wdFirst.gap) {
-      const gapHide = wdFirst.gap.hidden || !!UI.webDev;
-      if (wdFirst.gap.hidden !== gapHide) wdFirst.gap.hidden = gapHide;
-    }
-    for (const v of views.values()) {
-      let b = v.def.badge ? v.def.badge(s) : v.def.phase ? `P${v.def.phase}` : '';
-      if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
-      const cls = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
-      const text = b === 'on' || b === 'warn' ? '' : tr(b || '');
-      setClass(v.stateEl, cls);
-      setText(v.stateEl, text);
-    }
+    });
+    sidebarPart(() => {
+      // A group with every tab hidden takes its gap with it.
+      for (const v of views.values()) if (v.gap) {
+        const gapHide = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+        if (v.gap.hidden !== gapHide) v.gap.hidden = gapHide;
+      }
+      const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
+      if (wdFirst && wdFirst.gap) {
+        const gapHide = wdFirst.gap.hidden || !!UI.webDev;
+        if (wdFirst.gap.hidden !== gapHide) wdFirst.gap.hidden = gapHide;
+      }
+    });
+    sidebarPart(() => {
+      // Update badges.
+      for (const v of views.values()) {
+        let b = v.def.badge ? v.def.badge(s) : v.def.phase ? `P${v.def.phase}` : '';
+        if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
+        const cls = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
+        const text = b === 'on' || b === 'warn' ? '' : tr(b || '');
+        setClass(v.stateEl, cls);
+        setText(v.stateEl, text);
+      }
+    });
   }
 
   // Paired phones nearby, above Overview: the phone's wallpaper, its name and the link. Clicking
@@ -315,8 +324,7 @@
       if (sub && d) setText(sub, phoneSub(d));
       return;
     }
-    phonesKey = key;
-    $('phones').replaceChildren(...ph.nearby.map((d) => {
+    const nodes = ph.nearby.map((d) => {
       const wall = el('span', { class: 'phone-wall' }, [UI.icon('phone')]);
       if (d.os === 'ios') UI.deviceParts.iosPic(wall, d.id === ph.connected?.id ? info : {}, UI.deviceParts.iosPreview(ph, d.id), 46);
       else if (d.connected && UI.phoneWall) wall.style.backgroundImage = UI.phoneWall;
@@ -331,7 +339,9 @@
       b.classList.toggle('active', !!d.connected && !UI.webDev);
       b.onclick = () => (d.connected ? show('overview', true) : api.connectPhone(d.id));
       return b;
-    }));
+    });
+    $('phones').replaceChildren(...nodes);
+    phonesKey = key;
   }
 
   // Two kinds of pairing request: someone pairs with this Mac (Allow / Deny), or this Mac pairs
@@ -467,10 +477,13 @@
 
   // ↑/↓ move between tabs while the sidebar has focus.
   nav.addEventListener('keydown', (e) => {
+    if (!current) return;
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
     ensureAllBuilt(); // the next page may still be waiting its idle turn
-    const ids = [...views.keys()];
+    const ids = [...views.values()].filter(({ navBtn }) => navBtn.parentElement && !navBtn.parentElement.hidden)
+      .map(({ def }) => def.id);
+    if (!ids.length) return;
     const i = ids.indexOf(current.def.id) + (e.key === 'ArrowDown' ? 1 : -1);
     const next = ids[(i + ids.length) % ids.length];
     show(next, true);
