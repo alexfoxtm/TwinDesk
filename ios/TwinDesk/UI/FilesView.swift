@@ -59,7 +59,7 @@ struct FilesView: View {
                         if !core.files.batches.isEmpty {
                             SectionTitle(text: tr("Transfers"))
                             VStack(spacing: 14) {
-                                ForEach(core.files.batches.prefix(30)) { b in transfer(b) }
+                                ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b) }
                             }
                             .glassCard()
                         }

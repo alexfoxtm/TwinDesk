@@ -74,7 +74,9 @@ class FileClip extends EventEmitter {
       }
       this.emit('change');
     });
-    server.on(`t:${T.FCLIP_PASTE}`, (m) => this._send(m.id));
+    server.on(`t:${T.FCLIP_PASTE}`, (m, ctx, ws) => {
+      if (source(ctx, ws)) this._send(m.id);
+    });
     // The other computer's keyboard pressed its copy/paste shortcut while the pointer is here.
     server.on(`t:${T.FCLIP_KEY}`, (m) => {
       if (m.action === 'copy') this.copy();

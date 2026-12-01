@@ -154,7 +154,7 @@ class FileDrop {
   _keepRest(batch, why, peer) {
     const b = this.batches.get(batch);
     if (!b || !b.jobs) return null;
-    const rest = b.jobs.filter((j) => !b.arrived.has(j.rel)).map((j) => ({ path: j.path, rel: j.rel, size: j.size }));
+    const rest = b.jobs.filter((j, index) => !b.arrived.has(index)).map((j) => ({ path: j.path, rel: j.rel, size: j.size }));
     return this.outbox.keep(rest, { why, cont: b.cont || batch, name: b.name, peer });
   }
 
@@ -291,7 +291,7 @@ class FileDrop {
     if (job.batch) { // listed once, on files.done
       const b = this.batches.get(job.batch);
       if (b?.arrived) {
-        b.arrived.add(job.rel);
+        b.arrived.add(job.index);
         if (b.arrived.size === b.files) this._progress();
       }
       return;

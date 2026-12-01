@@ -265,11 +265,32 @@ test('authenticated explicit batch cancellation retires incomplete PC receives',
       assert.equal(f.sent.at(-1).t, P.T.FILE_ACCEPT);
       f.link.emit(P.T.FILE_CANCEL, { id: 'paste-old', batch: paste.batch }, route);
       assert.ok(f.recv.bfiles.has('paste-new'));
+      f.link.emit(P.T.FCLIP_GONE, { id: paste.batch }, {});
+      assert.ok(f.recv.cancelledBatches.get(paste.batch).ids.has('paste-old'));
+      f.link.emit(P.T.FCLIP_GONE, { id: paste.batch }, route);
+      assert.equal(f.recv.cancelledBatches.get(paste.batch), true);
+      f.link.emit(P.T.FILE_CANCEL, { id: 'paste-old', batch: paste.batch }, route);
+      assert.ok(f.recv.bfiles.has('paste-new'));
       f.chunk('paste-new', Buffer.from('a'));
       f.end('paste-new', Buffer.from('a'));
       await until(() => f.batches.length === 1);
       assert.equal(f.batches[0].batch, paste.batch);
-      assert.deepEqual(stopped, ['partial', 'copy']);
+      f.recv.expectBatch(paste.batch, f.dir);
+      f.offer('withdrawn', 'copy.txt', 1, paste);
+      assert.equal(f.sent.at(-1).t, P.T.FILE_REFUSE);
+
+      const doc = { drop: 'rezume', batch: 'rz-document', count: 1 };
+      f.recv.expectBatch(doc.batch, f.dir);
+      f.offer('first-take', 'document', 1, doc);
+      f.link.emit(P.T.FILE_CANCEL, { id: 'first-take', batch: doc.batch }, route);
+      f.link.emit(P.T.FCLIP_GONE, { id: doc.batch }, route);
+      f.recv.expectBatch(doc.batch, f.dir);
+      f.offer('first-take', 'document', 1, doc);
+      assert.equal(f.sent.at(-1).t, P.T.FILE_REFUSE);
+      f.offer('second-take', 'document', 1, doc);
+      assert.equal(f.sent.at(-1).t, P.T.FILE_ACCEPT);
+      assert.equal(f.recv.expected.has(doc.batch), false);
+      assert.deepEqual(stopped, ['partial', 'copy', 'rz-document']);
     });
   }
 });
@@ -279,8 +300,11 @@ test('PC senders stop an early terminal failure and settle local cancellation on
     await t.test(name, async (t) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-send-'));
       t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-      const files = ['one.txt', 'two.txt'].map(file => path.join(dir, file));
-      for (const file of files) fs.writeFileSync(file, Buffer.alloc(6 * 1024 * 1024));
+      const files = ['first', 'second'].map(folder => path.join(dir, folder, 'notes.txt'));
+      for (const file of files) {
+        fs.mkdirSync(path.dirname(file));
+        fs.writeFileSync(file, Buffer.alloc(6 * 1024 * 1024));
+      }
       const pending = new Map();
       const cancelled = [];
       const fx = {
@@ -303,7 +327,7 @@ test('PC senders stop an early terminal failure and settle local cancellation on
         if (m.t === P.T.FILE_OFFER) link.emit(P.T.FILE_ACCEPT, { t: P.T.FILE_ACCEPT, id: m.id });
         return true;
       };
-      const sender = new Sender({ link, settings: { files: {} }, onProgress: view => views.push(view), onBatchProgress: b => progress.push(b) });
+      const sender = new Sender({ link, peer: () => ({ id: 'pc', name: 'PC' }), settings: { files: {} }, onProgress: view => views.push(view), onBatchProgress: b => progress.push(b) });
       t.after(() => sender.cancel());
       const { batch } = sender.sendBatch(files, 'send', 'early-failure');
       await until(() => pending.size === 2);
@@ -335,12 +359,26 @@ test('PC senders stop an early terminal failure and settle local cancellation on
       link.emit(P.T.FILES_DONE, { batch: mixed, ok: false }); // the Pause notice has already settled
       pending.clear();
 
-      const next = sender.sendBatch([files[0]], 'send', 'local-cancel').batch;
+      const [saved] = sender.outbox.entries;
+      assert.deepEqual(saved.list.map(j => j.path), [files[1]]);
+      assert.equal(sender.resume(saved.id), true);
       await until(() => pending.size === 1);
-      const id = pending.keys().next().value;
-      pending.get(id).resolve('checksum');
-      await until(() => sender.waiters.has(id));
-      link.emit(P.T.FILE_DONE, { t: P.T.FILE_DONE, id, ok: true });
+      const resumed = [...pending.keys()][0];
+      assert.equal(sender.current.id, resumed);
+      assert.equal(sent.at(-1).cont, mixed);
+      sender.cancel();
+      await until(() => sender.sending === 0);
+      const resumedBatch = sent.find(m => m.t === P.T.FILE_OFFER && m.id === resumed).batch;
+      pending.clear();
+
+      const next = sender.sendBatch(files, 'send', 'local-cancel').batch;
+      await until(() => pending.size === 2);
+      const [id, sibling] = pending.keys();
+      for (const key of [id, sibling]) {
+        pending.get(key).resolve('checksum');
+        await until(() => sender.waiters.has(key));
+        link.emit(P.T.FILE_DONE, { t: P.T.FILE_DONE, id: key, ok: true });
+      }
       await until(() => sender.active.size === 0);
       assert.equal(sender.active.size, 0);
       assert.equal(sender.view().batch.canPause, false);
@@ -349,9 +387,9 @@ test('PC senders stop an early terminal failure and settle local cancellation on
       link.emit(P.T.FILES_DONE, { batch: next, ok: false });
       assert.ok(sent.some(m => m.t === P.T.FILE_CANCEL && m.id === id && m.batch === next));
       assert.deepEqual(progress.filter(b => b.done).map(b => [b.batch, b.ok, !!b.paused]), [
-        [batch, false, false], [mixed, false, true], [next, false, false],
+        [batch, false, false], [mixed, false, true], [resumedBatch, false, false], [next, false, false],
       ]);
-      assert.equal(sender.sent.length, 2);
+      assert.equal(sender.sent.length, 3);
       assert.equal(sender.last.text, 'Cancelled');
     });
   }

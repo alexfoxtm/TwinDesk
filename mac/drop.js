@@ -26,6 +26,7 @@ const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.j
 const photoSave = require('./photo-save-as.js');
 const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
 const { DragIn } = require('./dragin');
+const receiveHistory = require('../shared/receive-history.js');
 
 const DESKTOP = path.join(os.homedir(), 'Desktop');
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
@@ -160,7 +161,7 @@ function checkReservedDirectory(dir, owned) {
 }
 
 // Web uploads, Finder pastes and explicit Web Save use the same destination claims as Drop.
-function reserveFileWrite(dir, name, { upload = false, exact = false } = {}) {
+function reserveFileWrite(dir, name, { upload = false, exact = false, tree = false } = {}) {
   checkReservedDirectory(dir);
   if (upload) fs.mkdirSync(dir, { recursive: true });
   const partFor = (dest) => dest + '.twindesk-part';
@@ -168,9 +169,27 @@ function reserveFileWrite(dir, name, { upload = false, exact = false } = {}) {
     (upload && (reservedPaths.has(photoSave.pathKey(partFor(dest))) || fs.existsSync(partFor(dest))));
   const dest = exact ? path.join(dir, name) : require('../shared/web/webhub.js').freeName(dir, name, unavailable);
   if (exact && unavailable(dest)) throw new Error('Another transfer is using the destination');
+  if (exact && !tree) checkReservedDirectory(dest);
   const keys = upload ? [photoSave.pathKey(dest), photoSave.pathKey(partFor(dest))] : [photoSave.pathKey(dest)];
+  let checkChild;
+  if (tree) {
+    // An existing directory may itself be an alias into another transfer's tree.
+    let root = dest;
+    try {
+      root = fs.realpathSync.native(dest);
+      const owned = new Set([keys[0], photoSave.pathKey(root)]);
+      // A promise can merge into an existing tree containing links to other destinations.
+      checkChild = file => checkReservedDirectory(file, owned);
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    checkReservedDirectory(root);
+    const key = photoSave.pathKey(root);
+    if (!keys.includes(key)) keys.push(key);
+    for (const other of reservedPaths.keys()) {
+      if (other.startsWith(key + path.sep)) throw new Error('Another transfer is using the destination');
+    }
+  }
   for (const key of keys) claimPath(key);
-  return { dest, release: () => { for (const key of keys) releasePath(key); } };
+  return { dest, checkChild, release: () => { for (const key of keys) releasePath(key); } };
 }
 
 function releaseStage(stage) {
@@ -289,7 +308,7 @@ class Drop extends EventEmitter {
     this.photoRequest = null;
     // Photos › Save / Files › Save (#239): one Send from the session that was asked, with Accept files off.
     this.asked = new AskedSends();
-    this.dragIn = new DragIn({ server, helper, getSettings, remember: (r) => this._remember(r) });
+    this.dragIn = new DragIn({ server, helper, getSettings, reserveFileWrite, remember: (r) => this._remember(r) });
     this.dragIn.replayOffer = (m) => this._offer(m);
     this.dragIn.onAbort = (drag) => {
       for (const t of [...this.active.values()]) if (t.drag === drag) this._abort(t.id, 'cancelled', false);
@@ -297,6 +316,16 @@ class Drop extends EventEmitter {
 
     const on = (t, fn) => server.on(`t:${t}`, fn);
     on(P.T.FILE_OFFER, (m, ctx, ws) => this._offer(m, ctx, ws));
+    on(P.T.FCLIP_GONE, (m, ctx, ws) => {
+      const route = this._batchRoute();
+      const source = connectionOf(ctx, ws ?? undefined);
+      if (!source || !route || route.conn !== source.conn || route.deviceId !== source.deviceId) return;
+      const active = this.batches.get(m.id);
+      if (active && active.owner !== route.owner) return;
+      let history = this.retired.get(route.owner);
+      if (!history && active?.kind === 'paste') this.retired.set(route.owner, history = new Map());
+      if (history && receiveHistory.withdrawPaste(history, m.id, active)) this.expected.delete(m.id);
+    });
     on(P.T.MEDIA_SAVE_AS, (m, ctx, ws) => {
       const r = this.photoRequest;
       if (r && !r.file && m.ok === false && m.batch === r.batch && this._photoSource(r, ctx, ws)) this._finishPhoto(r, 'The photo is unavailable');
@@ -307,8 +336,8 @@ class Drop extends EventEmitter {
       if (t?.photo) return this._photoSource(t.photo, ctx, ws);
       const b = batch === undefined ? t?.attempt : this.batches.get(batch);
       if (!b) return batch === undefined;
-      if (batch !== undefined && (this.retired.get(b.owner)?.get(batch)?.has?.(m.id) ||
-          (b.kind === 'paste' && !b.seen.has(m.id)))) return false;
+      if (batch !== undefined && (receiveHistory.refuses(this.retired.get(b.owner)?.get(batch), b, m.id) ||
+          ((b.kind === 'paste' || b.kind === 'rezume') && !b.seen.has(m.id)))) return false;
       // Wire delivery carries ingress; internal fast-file deliveries carry the live peer.
       const source = connectionOf(ctx, ws ?? undefined);
       if (source?.conn !== b.conn || source.deviceId !== b.from) return false;
@@ -343,7 +372,10 @@ class Drop extends EventEmitter {
       if (this.asked.open && this.asked.open.conn !== route?.conn) this.asked.clear();
       for (const [batch, expected] of this.expected) {
         const paste = expected.paste;
-        if (!paste) continue;
+        if (!paste) {
+          if (expected.owner !== route?.owner) this.expected.delete(batch);
+          continue;
+        }
         const rebound = this.rebindPasteRoute(paste.route, route);
         if (rebound) { paste.route = rebound; continue; }
         this.expected.delete(batch);
@@ -533,7 +565,7 @@ class Drop extends EventEmitter {
   // (fclip.js puts them on the clipboard), so Finder doesn't show them.
   expectBatch(batch, dir, app = false, paste = null) {
     if (this.batches.has(batch) || (paste && !this.pasteRouteIsCurrent(paste.route))) return false;
-    const expected = { dir, app, paste };
+    const expected = { dir, app, paste, owner: this._batchRoute()?.owner };
     this.expected.set(batch, expected);
     setTimeout(() => {
       if (this.expected.get(batch) !== expected) return;
@@ -592,19 +624,19 @@ class Drop extends EventEmitter {
     const route = this._batchRoute();
     const source = connectionOf(ctx, ws ?? undefined);
     const retired = route && this.retired.get(route.owner)?.get(m.batch);
-    if (retired === true || retired?.has(m.id)) return refuse('not_allowed');
     if (!route || source?.deviceId !== route.deviceId || source.conn !== route.conn) {
       return refuse('not_allowed');
     }
     let b = this.batches.get(m.batch);
+    if (receiveHistory.refuses(retired, b, m.id)) return refuse('not_allowed');
     if (b && !this._batchLive(b, route)) {
       this._interruptBatch(m.batch, b, { route });
       return refuse('not_allowed');
     }
     if (!b) {
       const expected = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
-      const pasted = expected && (!expected.paste || (m.drop === 'paste' && expected.paste.live())) ? expected : null;
-      if ((m.drop === 'paste' || m.drop === 'rezume') ? !pasted : retired) {
+      const pasted = expected?.owner === route.owner && (!expected.paste || (m.drop === 'paste' && expected.paste.live())) ? expected : null;
+      if ((retired && retired.kind !== m.drop) || ((m.drop === 'paste' || m.drop === 'rezume') && !pasted)) {
         return refuse('not_allowed');
       }
       const asked = m.drop === 'send' && this.asked.allow(ctx, m, ws ?? undefined);
@@ -746,11 +778,7 @@ class Drop extends EventEmitter {
     this._releaseBatchPaths(b);
     let retired = this.retired.get(b.owner);
     if (!retired) this.retired.set(b.owner, retired = new Map());
-    if (b.kind === 'paste') {
-      const ids = retired.get(batch);
-      if (ids) for (const id of b.seen) ids.add(id);
-      else retired.set(batch, b.seen);
-    } else retired.set(batch, true);
+    receiveHistory.retire(retired, batch, b.kind, b.seen);
     if (!cancelled) this._keep(batch, b);
     else {
       const key = b.cont || batch;

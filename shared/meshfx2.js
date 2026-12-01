@@ -30,7 +30,7 @@ class MeshFx2 {
       const v = i > 0 ? this.views.get(s.slice(0, i)) : null;
       return v ? [v, s.slice(i + 1)] : [null, s];
     };
-    this.fx2.want = (id, size) => { const [v, raw] = route(id); return v && v.want ? v.want(raw, size) : null; };
+    this.fx2.want = (id, size, submit) => { const [v, raw] = route(id); return v?.want ? v.want(raw, size, submit) : submit(null); };
     this.fx2.doneRecv = (id, hashes) => { const [v, raw] = route(id); if (v && v.doneRecv) v.doneRecv(raw, hashes); };
     this.fx2.failedRecv = (id, early, message) => { const [v, raw] = route(id); if (v && v.failedRecv) v.failedRecv(raw, early, message); };
     this.fx2.bytesRecv = (id, n) => { const [v, raw] = route(id); if (v && v.bytesRecv) v.bytesRecv(raw, n); };

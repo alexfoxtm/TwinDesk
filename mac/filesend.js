@@ -83,6 +83,9 @@ class FileSend extends EventEmitter {
     this.outbox.on('change', () => this._changed());
     this.peerDrag = true; // the PC takes drags across the edge (assumed until it says otherwise)
     server.on('client', () => {
+      for (const [batch, b] of this.batches) {
+        if (b.pasteOwner && b.pasteOwner !== server.current) this._batchDone({ batch, ok: false });
+      }
       this.peerDrag = true;
       this.sendPolicy();
       this.emit('policy');
@@ -110,7 +113,10 @@ class FileSend extends EventEmitter {
       this._next();
     });
     server.on(`t:${P.T.DRAG_END}`, (m) => this._dragEnd(m));
-    server.on(`t:${P.T.FILES_DONE}`, (m) => this._batchDone(m));
+    server.on(`t:${P.T.FILES_DONE}`, (m, ctx) => {
+      const owner = this.batches.get(m.batch)?.pasteOwner;
+      if (!owner || ctx === owner) this._batchDone(m);
+    });
     server.on(`t:${P.T.FILE_REFUSE}`, (m) => {
       const f = this.outgoing.get(m.id);
       const b = f?.state === 'offered' && f.batch && this.batches.get(f.batch);
@@ -194,6 +200,8 @@ class FileSend extends EventEmitter {
   _offerAll(list, kind, batch, { name, items, cont }) {
     const bytes = list.reduce((s, f) => s + f.size, 0);
     const b = { kind, name, items, files: list.length, bytes, at: Date.now(), list, arrived: new Set(), refused: 0, admitted: false, cont };
+    // Direct keeps its authenticated context across socket promotion. A new welcome replaces it.
+    if (kind === 'paste' && !this.server.route) Object.defineProperty(b, 'pasteOwner', { value: this.server.current });
     this.batches.set(batch, b);
     list.forEach((f, index) => {
       const id = crypto.randomUUID();

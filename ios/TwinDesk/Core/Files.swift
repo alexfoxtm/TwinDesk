@@ -64,7 +64,8 @@ final class Files: Feature {
         core.changed()
     }
 
-    struct Batch: Identifiable {
+    struct Batch {
+        let rowID = UUID()
         let id: String
         let dir: String // in | out
         var name: String
@@ -75,6 +76,7 @@ final class Files: Feature {
         var ok = true
         var finished = false
         var cancelled = false
+        var pasteWithdrawn = false
         var at = Date()
         var progress: Double { bytes > 0 ? min(1, Double(got) / Double(bytes)) : (finished ? 1 : 0) }
     }
@@ -161,9 +163,10 @@ final class Files: Feature {
         UIApplication.shared.endBackgroundTask(task)
         task = .invalid
     }
-    private var expected: Set<String> = [] // batches asked for (fclip.paste)
+    private enum Expectation { case paste, transfer }
+    private var expected: [String: Expectation] = [:]
     private var pasteFileIDs: [String: Set<String>] = [:] // includes files already acknowledged
-    private var cancelledFileIDs: [String: Set<String>] = [:] // known IDs from cancelled paste attempts
+    private var cancelledFileIDs: [String: Set<String>] = [:] // Known IDs for a retry, or an empty set for a retired batch.
     private var fxBroken = false
     private var fx2Broken = false // fx2 failed before a byte went: the fx way for the rest of the session
     private let io = DispatchQueue(label: "td.files")
@@ -216,7 +219,17 @@ final class Files: Feature {
         return newest
     }
 
-    func expect(_ batch: String) { expected.insert(batch) }
+    func expectPaste(_ batch: String) { expected[batch] = .paste }
+
+    func withdrawPaste(_ batch: String) {
+        if pasteFileIDs[batch] != nil,
+           let i = batches.firstIndex(where: { $0.id == batch && $0.dir == "in" && !$0.finished }) {
+            batches[i].pasteWithdrawn = true
+        } else if cancelledFileIDs[batch]?.isEmpty == false || expected[batch] == .paste {
+            cancelledFileIDs[batch] = []
+        }
+        if expected[batch] == .paste { expected[batch] = nil }
+    }
 
     // The computer's next batch goes into this folder (its Upload into a folder here: fs.expect),
     // done told how it went.
@@ -224,7 +237,7 @@ final class Files: Feature {
     private var uploadDestinations: [String: Set<URL>] = [:]
     func expect(_ batch: String, into dir: URL, done: @escaping (Bool) -> Void) {
         targets[batch] = (dir, done)
-        expected.insert(batch)
+        expected[batch] = .transfer
     }
 
     override func onWelcome(_ host: Computer, _ m: JSON) {
@@ -308,7 +321,7 @@ final class Files: Feature {
             let id = m.str("drag", max: 128)
             if !id.isEmpty {
                 if m.int("files") == 0 { core.send(msg("drag.end", ["drag": id, "result": "dropped", "where": "TwinDesk/Received"])) }
-                else { expect(id) }
+                else { expected[id] = .transfer }
             }
         default: return false
         }
@@ -336,14 +349,12 @@ final class Files: Feature {
         let relRaw = m.str("rel", max: 4096).isEmpty ? m.str("name", max: 4096) : m.str("rel", max: 4096)
         let rel = relRaw.split(separator: "/").map { clean(String($0)) }
         guard let name = rel.last else { return refuse(id, "bad_name") }
-        if cancelledFileIDs[batchId]?.contains(id) == true { return refuse(id, "not_allowed") }
-        if let previous = batches.firstIndex(where: { $0.id == batchId && $0.dir == "in" && $0.cancelled }) {
-            guard drop == "paste", cancelledFileIDs[batchId] != nil, expected.contains(batchId) else { return refuse(id, "not_allowed") }
-            batches.remove(at: previous)
-        }
-        if !batches.contains(where: { $0.id == batchId }) {
-            if drop == "paste" && !expected.contains(batchId) { return refuse(id, "not_expected") }
-            expected.remove(batchId)
+        if let retired = cancelledFileIDs[batchId], retired.isEmpty || retired.contains(id) { return refuse(id, "not_allowed") }
+        if !batches.contains(where: { $0.id == batchId && $0.dir == "in" && !$0.finished }) {
+            if cancelledFileIDs[batchId] != nil && (drop != "paste" || expected[batchId] != .paste) { return refuse(id, "not_allowed") }
+            if expected[batchId] == .paste && drop != "paste" { return refuse(id, "not_allowed") }
+            if drop == "paste" && expected[batchId] == nil { return refuse(id, "not_expected") }
+            expected[batchId] = nil
             let count = max(1, m.int("count", 1))
             batches.insert(Batch(id: batchId, dir: "in", name: count == 1 ? name : trCount(count, "item"), count: count, bytes: m.int64("bytes", size)), at: 0)
         }
@@ -410,10 +421,12 @@ final class Files: Feature {
               cancelledFileIDs[batch]?.contains(id) != true,
               pasteFileIDs[batch]?.contains(id) ?? true,
               incoming[id].map({ $0.batch == batch }) ?? true else { return }
-        if let ids = pasteFileIDs.removeValue(forKey: batch) {
+        if let ids = pasteFileIDs.removeValue(forKey: batch), !batches[i].pasteWithdrawn {
             cancelledFileIDs[batch, default: []].formUnion(ids)
+        } else {
+            cancelledFileIDs[batch] = []
         }
-        expected.remove(batch)
+        expected[batch] = nil
         let files = incoming.values.filter { $0.batch == batch }
         for f in files {
             incoming.removeValue(forKey: f.id)
@@ -552,7 +565,7 @@ final class Files: Feature {
     }
 
     private func addGot(_ batch: String, _ n: Int64) {
-        if let i = batches.firstIndex(where: { $0.id == batch }) { batches[i].got += n }
+        if let i = batches.firstIndex(where: { $0.id == batch && !$0.finished }) { batches[i].got += n }
         core.changed()
     }
 
@@ -578,11 +591,12 @@ final class Files: Feature {
     }
 
     private func finished(_ batch: String, _ ok: Bool) {
-        guard let i = batches.firstIndex(where: { $0.id == batch }) else { return }
+        guard let i = batches.firstIndex(where: { $0.id == batch && $0.dir == "in" && !$0.finished }) else { return }
         batches[i].done += 1
         if !ok { batches[i].ok = false }
         if batches[i].done >= batches[i].count {
             pasteFileIDs.removeValue(forKey: batch)
+            if batches[i].pasteWithdrawn { cancelledFileIDs[batch] = [] }
             batches[i].finished = true
             let b = batches[i]
             if b.dir == "in" { refreshReceivedActivity(for: [b.id]) }
@@ -920,7 +934,10 @@ final class FileClip: Feature {
             Notifier.shared.fclip(id: offer!.id, names: names, files: offer!.files, from: core.link.host?.name ?? tr("the computer"))
             core.changed()
         case Proto.T.fclipGone:
-            if offer?.id == m.str("id", max: 128) { offer = nil; Notifier.shared.cancelFclip(); core.changed() }
+            guard let route = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) else { return true }
+            let id = m.str("id", max: 128)
+            core.files.withdrawPaste(id)
+            if offer?.id == id { offer = nil; Notifier.shared.cancelFclip(); core.changed() }
         case Proto.T.fclipPaste, "fclip.key": break
         default: return false
         }
@@ -929,7 +946,7 @@ final class FileClip: Feature {
 
     func save(_ id: String? = nil) {
         guard let id = id ?? offer?.id else { return }
-        core.files.expect(id)
+        core.files.expectPaste(id)
         core.send(msg(Proto.T.fclipPaste, ["id": id]))
         offer = nil
         core.changed()

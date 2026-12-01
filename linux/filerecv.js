@@ -13,6 +13,8 @@ const P = require('../shared/protocol.js');
 const { streamPressure, receiverHook } = require('../shared/fastfile.js');
 const { receivedDir, fileIdentity, sameFile, statIdentity, placedIdentity, placeFile, removePlaced } = require('../shared/received.js');
 
+const receiveHistory = require('../shared/receive-history.js');
+
 const T = P.T;
 const reservedPaths = new Set(); // all receivers can share a download folder
 
@@ -50,6 +52,10 @@ class FileRecv {
     this.kept = new Map(); // first batch id → {dir, tops, placed, at}
     this.cancelledBatches = new Map();
     const link = this.link;
+    link.on(T.FCLIP_GONE, (m, ws) => {
+      if (!ws || ws !== link.screenSocket?.()) return;
+      if (receiveHistory.withdrawPaste(this.cancelledBatches, m.id, this.batches.get(m.id))) this.expected.delete(m.id);
+    });
     link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
     link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
     link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
@@ -58,14 +64,10 @@ class FileRecv {
       if (typeof m.batch === 'string' && m.batch) {
         const b = this.batches.get(m.batch);
         // The scoped link authenticates the peer. Ignore a cancel from a superseded route.
-        if (!b || this.cancelledBatches.get(m.batch)?.has?.(m.id) ||
-            (b.kind === 'paste' && !b.ids.has(m.id)) || (f && f.batch !== m.batch) || (ws && link.screenSocket && link.screenSocket() !== ws)) return;
+        if (!b || receiveHistory.refuses(this.cancelledBatches.get(m.batch), b, m.id) ||
+            ((b.kind === 'paste' || b.kind === 'rezume') && !b.ids.has(m.id)) || (f && f.batch !== m.batch) || (ws && link.screenSocket && link.screenSocket() !== ws)) return;
         if (m.pause) return this._paused(m.batch);
-        if (b.kind === 'paste') {
-          const retired = this.cancelledBatches.get(m.batch);
-          if (retired) for (const id of b.ids) retired.add(id);
-          else this.cancelledBatches.set(m.batch, b.ids);
-        } else this.cancelledBatches.set(m.batch, true);
+        receiveHistory.retire(this.cancelledBatches, m.batch, b.kind, b.ids);
         this._retireBatch(m.batch, b);
         if (b.cont && this.kept.get(b.cont)?.placed === b.placed) this.kept.delete(b.cont);
         for (const file of this.bfiles.values()) if (file.batch === m.batch) this._batchFail(file, null);
@@ -78,14 +80,16 @@ class FileRecv {
       if (m.pause) return this._paused(f.batch);
       this._batchFail(f, null);
     });
-    link.on('closed', () => {
+    const endSession = () => {
       this.cancelledBatches.clear();
       for (const [batch, b] of this.batches) { this._keep(batch, b); this._retireBatch(batch, b); }
       for (const id of [...this.files.keys()]) this._drop(id);
       for (const f of [...this.bfiles.values()]) this._batchFail(f, null);
       this.expected.clear();
       this.target = null;
-    });
+    };
+    link.on('closed', endSession);
+    link.on('welcome', endSession); // Direct can replace its authenticated peer before the old socket closes.
     // Leftovers of an earlier run, once: Multi-device has a FileRecv per device (shared/files-mesh.js),
     // made when each one comes, and their parts share this folder.
     if (!FileRecv.cleaned) {
@@ -247,13 +251,13 @@ class FileRecv {
     if (typeof m.batch !== 'string' || !m.batch || !Number.isInteger(count) || count < 1) return refuse('bad_message');
     if (!(size >= 0) || size > P.FILE_MAX_BYTES) return refuse('too_big');
     const retired = this.cancelledBatches.get(m.batch);
-    if (retired === true || retired?.has(m.id)) return refuse('not_allowed');
     const rel = safeRel(m.rel || m.name);
     if (!rel) return refuse('bad_message');
     let b = this.batches.get(m.batch);
+    if (receiveHistory.refuses(retired, b, m.id)) return refuse('not_allowed');
     if (!b) {
       const pasted = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
-      if (retired && !pasted) return refuse('not_allowed');
+      if (retired && retired.kind !== m.drop) return refuse('not_allowed');
       if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
       if (m.drop === 'send' && !this._accepts() && !(Date.now() < this.askedUntil)) return refuse('not_allowed');
       // total: the whole batch's bytes (file.offer `bytes`, or what fclip.offer said); 0 = unknown.

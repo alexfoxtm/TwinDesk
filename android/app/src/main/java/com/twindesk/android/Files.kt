@@ -80,6 +80,7 @@ class Files(core: Core) : Feature(core) {
 
     class Batch(val id: String, val kind: String, val count: Int, val bytes: Long, val target: Target) {
         val offeredIds = mutableSetOf<String>()
+        var priorIds: Set<String> = emptySet() // Needed until a withdrawn retry finishes.
         var done = 0
         var ok = true
         var cancelled = false
@@ -131,7 +132,8 @@ class Files(core: Core) : Feature(core) {
         if (recentFiles.size > 20) recentFiles.removeLast()
     }
     private val drags = ConcurrentHashMap<String, Int>() // drag id -> files announced (drag.start)
-    private val dropped = ConcurrentHashMap<String, Set<String>>() // Empty for a retired batch that cannot be retried.
+    private data class Retired(val kind: String, val ids: Set<String> = emptySet())
+    private val dropped = ConcurrentHashMap<String, Retired>() // Empty IDs mark a batch that cannot be retried.
 
     // Waiting to send (as the computers' shared/outbox.js): files sent while no computer is connected,
     // a paused batch's rest, and what a dropped connection cut off. They go when that computer
@@ -316,6 +318,12 @@ class Files(core: Core) : Feature(core) {
     }
 
     fun onMessage(t: String, m: JSONObject, route: Link.TrustedRoute?): Boolean {
+        if (t == Proto.T.FCLIP_GONE) {
+            if (!core.link.accepts(route)) return true
+            val batch = m.optString("id")
+            io.execute { if (core.link.accepts(route)) withdrawPaste(batch) }
+            return false // FileClip also clears the announcement.
+        }
         if (t == "files.targets") {
             if (route != null && core.link.accepts(route)) {
                 shareTargets = parseFileTargets(m, route).orEmpty()
@@ -444,12 +452,13 @@ class Files(core: Core) : Feature(core) {
         if (size < 0 || size > Proto.FILE_MAX_BYTES) return refuse(id, "too_big")
         val batchId = (if (drop == "drag") m.optString("drag") else m.optString("batch")).ifEmpty { id }
         val retired = dropped[batchId]
-        if (retired?.let { it.isEmpty() || id in it } == true) return refuse(id, "cancelled")
+        var batch = batches[batchId]
+        if (batch == null && retired?.ids?.isEmpty() == true) return refuse(id, "cancelled")
+        if (retired?.ids?.contains(id) == true || batch?.priorIds?.contains(id) == true) return refuse(id, "cancelled")
         val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::cleanSegment)
         if (rel.isEmpty()) return refuse(id, "bad_name")
-        var batch = batches[batchId]
         if (batch == null) {
-            if (retired != null && drop != "paste" && drop != "rezume") return refuse(id, "cancelled")
+            if (retired != null && drop != retired.kind) return refuse(id, "cancelled")
             val target = expected.remove(batchId) ?: when {
                 retired != null -> return refuse(id, "cancelled")
                 drop == "send" || drop == "drag" -> Target(true)
@@ -547,18 +556,33 @@ class Files(core: Core) : Feature(core) {
         core.changed()
     }
 
+    private fun withdrawPaste(batch: String) {
+        val active = batches[batch]
+        val old = dropped[batch]
+        if ((active?.kind ?: old?.kind) != "paste") return
+        if (active != null && old != null && old.ids.isNotEmpty()) active.priorIds = old.ids
+        dropped[batch] = Retired("paste")
+        expected.remove(batch)
+    }
+
     private fun retireIncoming(b: Batch) {
-        dropped[b.id] = if (b.kind == "paste" || b.kind == "rezume") dropped[b.id].orEmpty() + b.offeredIds
-            else emptySet()
+        val old = dropped[b.id]
+        if (old != null && old.ids.isEmpty()) return
+        val ids = if (b.kind == "paste" || b.kind == "rezume") old?.ids.orEmpty() + b.offeredIds else emptySet()
+        dropped[b.id] = Retired(b.kind, ids)
     }
 
     private fun cancelIncomingBatch(batchId: String, id: String, route: Link.TrustedRoute) {
         val b = batches[batchId] ?: return
-        if (dropped[batchId]?.contains(id) == true || (b.kind == "paste" && id !in b.offeredIds) || incoming[id]?.let { it.batch != batchId } == true || b.kind == "drag") return
-        batches.remove(batchId)
+        if (dropped[batchId]?.ids?.contains(id) == true || id in b.priorIds) return
+        if ((b.kind == "paste" || b.kind == "rezume") && id !in b.offeredIds) return
+        if (b.kind == "drag" || incoming[id]?.let { it.batch != batchId } == true) return
+        if (!batches.remove(batchId, b)) return
         retireIncoming(b)
         for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled", false)
         b.ok = false
+        b.cancelled = true
+        logLine(tr("Cancelled receiving {files}", "files" to trCount(b.count, "file")))
         core.link.sendFor(route, msg(Proto.T.FILES_DONE, "batch" to batchId, "ok" to false, "cancelled" to true, "files" to b.placed.size))
         Notify.cancelFiles(core.ctx, b.key)
         b.target.onDone?.invoke(b)

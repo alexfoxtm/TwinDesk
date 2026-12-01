@@ -40,8 +40,8 @@ function moveSync(from, to) {
 }
 
 class DragIn {
-  constructor({ server, helper, getSettings, remember }) {
-    Object.assign(this, { server, helper, getSettings, remember });
+  constructor({ server, helper, getSettings, reserveFileWrite, remember }) {
+    Object.assign(this, { server, helper, getSettings, reserveFileWrite, remember });
     this.cur = null; // the drag in progress (one at a time)
     this.isDriven = () => false; // set by kvm.js
     this.onStarted = () => {}; // kvm.js: the session began (or failed to), the held moves go on
@@ -95,7 +95,7 @@ class DragIn {
       if (!p || p.length !== 1 || names.has(it.name)) return fail();
       names.add(it.name);
     }
-    const files = new Map(); // rel -> {size, state: 'waiting'|'here'|'failed', id}
+    const files = new Map(); // rel -> {size, state: 'waiting'|'here'|'placed'|'failed', id}
     for (const f of list) {
       const p = splitRel(f && f.rel);
       const size = Number(f && f.size);
@@ -200,7 +200,7 @@ class DragIn {
     if (result !== 'dropped') return this._end(result === 'failed' ? 'failed' : 'cancelled');
     d.accepted = true;
     clearTimeout(d.timer);
-    d.timer = setTimeout(() => this.cur === d && this._end(d.written ? 'dropped' : 'failed'), NO_WRITE_MS);
+    d.timer = setTimeout(() => this.cur === d && this._end(d.written && !d.failed ? 'dropped' : 'failed'), NO_WRITE_MS);
   }
 
   _write(index, dest) {
@@ -220,27 +220,39 @@ class DragIn {
     d.writes.delete(index);
     const failed = mine.filter(([, f]) => f.state === 'failed');
     let error = failed.length ? `${failed.length} file(s) didn’t arrive` : null;
+    let write;
     try {
+      write = this.reserveFileWrite(path.dirname(dest), path.basename(dest), { exact: true, tree: it.dir });
       if (it.dir) {
         fs.mkdirSync(dest, { recursive: true });
-        for (const r of d.dirs) if (r.startsWith(`${it.name}/`)) fs.mkdirSync(path.join(dest, ...r.split('/').slice(1)), { recursive: true });
+        for (const r of d.dirs) if (r.startsWith(`${it.name}/`)) {
+          const dir = path.join(dest, ...r.split('/').slice(1));
+          write.checkChild?.(dir);
+          fs.mkdirSync(dir, { recursive: true });
+        }
       }
       for (const [rel, f] of mine) {
         if (f.state !== 'here') continue;
         const to = it.dir ? path.join(dest, ...rel.split('/').slice(1)) : dest;
+        write.checkChild?.(to);
         moveSync(path.join(d.root, ...rel.split('/')), to);
+        f.state = 'placed';
         this.server.sendToClient({ t: P.T.FILE_DONE, id: f.id, ok: true, path: to.replace(os.homedir(), '~') });
       }
       for (const [, f] of failed) this.server.sendToClient({ t: P.T.FILE_DONE, id: f.id, ok: false, error: 'not received' });
       this.remember({ name: it.name, size: mine.reduce((s, [, f]) => s + f.size, 0), path: dest, ok: !error, error });
     } catch (e) {
       error = e.message;
+      for (const [, f] of mine) if (f.state !== 'placed') this.server.sendToClient({ t: P.T.FILE_DONE, id: f.id, ok: false, error });
       this.remember({ name: it.name, size: 0, path: null, ok: false, error });
+    } finally {
+      write?.release();
     }
+    if (error) d.failed = true;
     this.helper.send('dragWritten', { drag: d.id, index, ...(error ? { error } : {}) });
     d.written++;
     d.where = path.dirname(dest);
-    if (d.written >= d.items.length) this._end(error ? 'failed' : 'dropped');
+    if (d.written >= d.items.length) this._end(d.failed ? 'failed' : 'dropped');
   }
 
   _end(result) {

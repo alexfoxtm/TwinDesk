@@ -948,6 +948,27 @@ test('a continuation fences sampled loose files and folders until publish', { ti
   assert.equal((await receiveFile(s, 'last')).ok, true);
   await checked.promise;
 
+  const drag = d.dragIn;
+  drag.isDriven = () => true;
+  drag.helper.request = async () => ({});
+  const written = [];
+  drag.helper.send = (op, result) => written.push({ op, ...result });
+  for (const [index, dest] of [path.join(project, 'extra'), s.dir].entries()) {
+    const tree = index === 1;
+    const item = tree ? 'Tree' : 'extra';
+    const rel = tree ? 'Tree/extra' : item;
+    const id = 'drag-' + index;
+    drag._start({ drag: id, items: [{ name: item, dir: tree }], dirs: tree ? [item] : [], list: [{ rel, size: 1 }] });
+    const file = { drag: id, id, rel, size: 1 };
+    const tmp = drag.tmpFor(file);
+    fs.mkdirSync(path.dirname(tmp), { recursive: true });
+    fs.writeFileSync(tmp, 'x');
+    drag.arrived(file, true);
+    drag.helper.emit('event', 'dragWrite', { drag: id, index: 0, path: dest });
+    assert.match(written.at(-1).error, /Another transfer/);
+    assert.equal(fs.existsSync(path.join(tree ? s.dir : project, 'extra')), false);
+  }
+
   assert.equal(d.expectBatch('overlap', project, true), true);
   const receive = (msg) => s.host.emit('message', msg, other, other.ws);
   receive({ t: T.FILE_OFFER, drop: 'paste', id: 'overlap-file', batch: 'overlap', count: 1, size: bytes.length, name: 'different.txt' });
@@ -1079,4 +1100,105 @@ test('a superseded Web shortcut cannot publish while a newer targeted paste can'
   await done;
   await intent.publication;
   assert.deepEqual(published, [{ files: [path.join(dir, 'peer.txt')], target: { app: front.front, pid: front.pid } }]);
+});
+
+test('cancelling a Mac receive during FX2 target resolution prevents engine submission', async t => {
+  for (const asked of [false, true]) {
+    const s = setup(t, false);
+    s.settings.files.acceptDrops = !asked;
+    const fx = s.drop.server.fx;
+    const engine = { client: true, cancel() {}, pull: t.mock.fn(() => Promise.resolve([])) };
+    fx.fx2 = engine;
+    fx.o.session = () => ({ host: false, token: 'fixture', fx2Port: 42 });
+    if (asked) s.drop.allowAsked(s.ctx);
+    s.offer('batch', { drop: 'send' });
+    const target = fx.hooks[0].target;
+    const held = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    fx.hooks[0].target = async (...args) => {
+      const file = await target(...args);
+      assert.ok(file);
+      entered.resolve();
+      await held.promise;
+      return file;
+    };
+    const pending = fx._pull2('file', bytes.length);
+    await entered.promise;
+    if (asked) s.drop.clearAsked();
+    else s.receive({ t: T.FILE_CANCEL, batch: 'batch', id: 'file' });
+    held.resolve();
+    await pending;
+    await s.flush();
+    assert.equal(engine.pull.mock.callCount(), 0);
+    assert.equal(fx.in2.size, 0);
+    assert.equal(s.drop.active.size, 0);
+    assert.equal(s.sent.filter(m => m.t === T.FILES_DONE && !m.ok).length, 1);
+  }
+});
+
+test('Direct Paste coalesces requests until a new authenticated session owns the copy', t => {
+  const { FileClip } = require('../fclip.js');
+  const s = setup(t, false, 'ble');
+  const server = s.drop.server;
+  const sender = new FileSend(server, () => s.settings);
+  const clip = new FileClip({ server, drop: s.drop, helper: {}, fileSend: sender, getSettings: () => s.settings });
+  const file = path.join(s.dir, 'copy.txt');
+  fs.writeFileSync(file, bytes);
+  clip.offer = { id: 'copy', paths: [file] };
+  const paste = { t: T.FCLIP_PASTE, id: 'copy' };
+  const offers = () => s.sent.filter(m => m.t === T.FILE_OFFER);
+  s.receive(paste);
+  s.move('ip');
+  s.receive(paste);
+  assert.equal(offers().length, 1);
+
+  const next = { ...s.ctx, ws: socket(), alt: null };
+  s.host.current = next;
+  s.ctx.released = true;
+  s.host.emit('client', next);
+  s.host.emit('closed', s.ctx);
+  s.receive(paste);
+  assert.equal(sender.batches.size, 0);
+  s.host.emit('message', paste, next, next.ws);
+  assert.equal(offers().length, 2);
+  assert.notEqual(offers()[0].id, offers()[1].id);
+  s.receive({ t: T.FILES_DONE, batch: 'copy', ok: false });
+  assert.ok(sender.batches.has('copy'));
+  s.host.emit('message', { t: T.FILE_REFUSE, id: offers()[1].id }, next, next.ws);
+  assert.equal(sender.batches.size, 0);
+});
+
+test('Mac retry history follows the requested copy and its authenticated owner', t => {
+  for (const mesh of [false, true]) {
+    const s = setup(t, mesh);
+    for (const kind of ['rezume', 'paste']) {
+      const batch = kind === 'rezume' ? 'rz-doc' : 'copy';
+      const offer = id => s.offer(batch, { id, drop: kind, count: 2 });
+      const cancel = id => s.receive({ t: T.FILE_CANCEL, id, batch });
+      const gone = { t: T.FCLIP_GONE, id: batch };
+      s.drop.expectBatch(batch, s.dir);
+      offer('old');
+      cancel('old');
+      s.receive(gone, s.ctx.alt);
+      if (kind === 'rezume') s.receive(gone);
+      s.drop.expectBatch(batch, s.dir);
+      offer('old');
+      assert.equal(s.sent.at(-1).t, T.FILE_REFUSE);
+      offer('fresh');
+      assert.equal(s.sent.at(-1).t, T.FILE_ACCEPT);
+      assert.equal(s.drop.expected.has(batch), false);
+      if (kind === 'paste') s.receive(gone);
+      offer('old');
+      assert.equal(s.sent.at(-1).t, T.FILE_REFUSE);
+      cancel('old');
+      assert.ok(s.drop.active.has('fresh'));
+      cancel('fresh');
+      if (kind === 'paste') {
+        assert.equal(s.drop.retired.get(s.drop.pasteRoute().owner).get(batch), true);
+        s.drop.expectBatch(batch, s.dir);
+        offer('after-withdrawal');
+        assert.equal(s.sent.at(-1).t, T.FILE_REFUSE);
+      }
+    }
+  }
 });

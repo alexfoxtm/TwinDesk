@@ -86,7 +86,7 @@ class FastFiles {
     this.hooks = [];
     this.tokens2 = '';
     if (this.fx2) {
-      this.fx2.want = (id, size) => this._target(id, size);
+      this.fx2.want = (id, size, submit) => this._target(id, size, submit);
       this.fx2.doneRecv = (id, hashes) => this._got2(id, hashes);
       this.fx2.failedRecv = (id, isEarly, message) => this._recvFailed2(id, isEarly, message);
       this.fx2.bytesRecv = (id, n) => this._progress2(id, n);
@@ -286,7 +286,7 @@ class FastFiles {
     for (const id of [...this.out2.keys()]) this._fail2(id, new Error('the other computer disconnected'));
     for (const [id, r] of [...this.in2]) {
       this.in2.delete(id);
-      try { r.hook.fail(id, 'disconnected'); } catch (_) { /* gone */ }
+      try { r.hook?.fail(id, 'disconnected'); } catch (_) { /* gone */ }
     }
     this.ends.clear();
     this.tokens2 = null;
@@ -383,17 +383,24 @@ class FastFiles {
 
   // ---- fx2: receiving ----
 
-  // Where an incoming file goes (a receiver's tmp), or null; it's then tracked until its file.end.
-  async _target(id, size) {
+  // Reserve the receive before a hook yields. Submit on the same turn as the ownership check.
+  async _target(id, size, submit) {
+    if (this.in2.has(id)) return;
+    const receive = { hook: null, hashes: null, end: null };
+    this.in2.set(id, receive);
+    const live = () => this.in2.get(id) === receive;
     for (const hook of this.hooks) {
       let p = null;
-      try { p = await hook.target(id, size); } catch (_) { p = null; }
+      try { p = await hook.target(id, size, live); } catch (_) { p = null; }
+      if (!live()) return;
       if (p) {
-        this.in2.set(id, { hook, hashes: null, end: null });
-        return p;
+        receive.hook = hook;
+        return submit(p, receive);
       }
     }
-    return null;
+    this.in2.delete(id);
+    submit(null);
+    if (receive.end) this.o.deliver(receive.end);
   }
 
   // As guest: the host said file.pull {fx2}.
@@ -402,18 +409,20 @@ class FastFiles {
     const failed = () => this.o.send({ t: T.FILE_PULL, id, failed: true, fx2: 1 });
     if (!s || s.host || !s.token || !this.fx2 || !this.fx2.client || !Number.isInteger(s.fx2Port)) return failed();
     if (this.arriving.has(id) || !Number.isSafeInteger(size) || size < 0) return failed();
-    const file = await this._target(id, size);
-    if (!file) return failed();
-    this.fx2.pull(id, file, size, this._to2(s), (n) => this._progress2(id, n)).then(
-      (hashes) => this._got2(id, hashes),
-      (e) => this._recvFailed2(id, !!e.early, e.message),
-    );
+    return this._target(id, size, (file, receive) => {
+      if (!file) return failed();
+      const live = () => this.in2.get(id) === receive;
+      this.fx2.pull(id, file, size, this._to2(s), (n) => live() && this._progress2(id, n)).then(
+        (hashes) => live() && this._got2(id, hashes),
+        (e) => live() && this._recvFailed2(id, !!e.early, e.message),
+      );
+    });
   }
 
   _progress2(id, n) {
     this._active();
     const r = this.in2.get(id);
-    if (r && r.hook.progress) try { r.hook.progress(id, n); } catch (_) { /* the receiver's */ }
+    if (r?.hook?.progress) try { r.hook.progress(id, n); } catch (_) { /* the receiver's */ }
   }
 
   _got2(id, hashes) {
@@ -429,12 +438,12 @@ class FastFiles {
     if (!r) return;
     this.in2.delete(id);
     if (isEarly) {
-      try { if (r.hook.untarget) r.hook.untarget(id); } catch (_) { /* the receiver's */ }
+      try { if (r.hook?.untarget) r.hook.untarget(id); } catch (_) { /* the receiver's */ }
       const s = this.o.session();
       if (s && !s.host) this.o.send({ t: T.FILE_PULL, id, failed: true, fx2: 1 }); // the host sends it the fx way
       return;
     }
-    try { r.hook.fail(id, message || 'the transfer stopped'); } catch (_) { /* the receiver's */ }
+    try { r.hook?.fail(id, message || 'the transfer stopped'); } catch (_) { /* the receiver's */ }
   }
 
   // Both the bytes and file.end are in: the hashes match, or the file failed.
@@ -768,12 +777,12 @@ function streamReady(out) {
 function receiverHook(o) {
   const find = (id) => { try { return o.find(id) || null; } catch (_) { return null; } };
   return {
-    async target(id, size) {
+    async target(id, size, live = () => true) {
       const f = find(id);
       if (!f || f.fx2 || f.got || f.seq || Number(f.size) !== size || !f.tmp) return null;
       if (o.open && !o.open(f)) return null;
       if (f.out && !(await streamReady(f.out))) return null; // its own open goes first: the engine's doesn't truncate
-      if (find(id) !== f || f.got || f.seq) return null;
+      if (!live() || find(id) !== f || f.got || f.seq) return null;
       f.fx2 = true;
       return o.path ? o.path(f) : f.tmp; // path: somewhere else while it lands (windows/dragrecv.js)
     },

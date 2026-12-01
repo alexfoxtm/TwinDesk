@@ -614,7 +614,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 offer["_netemDial"] = netemDial?.serial
                 offer["_netemTurn"] = netemDial?.route.turnURL
                 events?.linkMessage(t, offer)
-            } else if t == "files.targets" || t.hasPrefix("file.") || t == Proto.T.filesDone || t.hasPrefix("drop.") || t == "mesh.view" || t == Capture.T || t == Proto.T.taskAlert {
+            } else if t == "files.targets" || t.hasPrefix("file.") || t == Proto.T.filesDone || t == Proto.T.fclipGone || t.hasPrefix("drop.") || t == "mesh.view" || t == Capture.T || t == Proto.T.taskAlert {
                 var fileMessage = m
                 fileMessage["_filesRoute"] = fileRouteOnQueue()
                 events?.linkMessage(t, fileMessage)

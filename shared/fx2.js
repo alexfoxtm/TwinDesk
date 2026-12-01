@@ -38,7 +38,7 @@ class Fx2 extends EventEmitter {
     this.plainPort = 0; // our plain HTTP server's (fxPlain), while it's on
     this.plainOn = false;
     this.jobs = new Map(); // `${dir}:${id}` -> {resolve, reject, onBytes}
-    this.want = null; // (id, size) -> Promise<path|null>: where an incoming file goes (fastfile.js)
+    this.want = null; // (id, size, submit) -> submit(path|null) while still owned: where an incoming file goes (fastfile.js)
     this.failedRecv = null; // (id, early, message) for a file we receive that we didn't ask the engine for
     this.doneRecv = null; // (id, hashes)
     this.bytesRecv = null; // (id, n)
@@ -325,10 +325,12 @@ class Fx2 extends EventEmitter {
         this.plainPort = this.plainOn ? Number(m.port) || 0 : 0;
         if (this.port || !this.tls) this._settleWaiters();
         return;
-      case 'want':
-        Promise.resolve(this.want ? this.want(m.id, m.size) : null).catch(() => null)
-          .then((file) => this.post({ op: 'target', id: m.id, path: file || null }));
+      case 'want': {
+        const submit = (file) => this.post({ op: 'target', id: m.id, path: file || null });
+        if (this.want) this.want(m.id, m.size, submit);
+        else submit(null);
         return;
+      }
       case 'bytes':
         if (j && j.onBytes) j.onBytes(m.n);
         else if (m.dir === 'recv' && this.bytesRecv) this.bytesRecv(m.id, m.n);
