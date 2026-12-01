@@ -27,7 +27,9 @@ UI.tab({
     const recvOpen = UI.button(t('Open'), () => api.openReceivedFolder(), 'small');
     const recvRow = UI.row(t('Received files'), '', [recvOpen, recvReset, recvChange], { literal: true });
     const hudSw = UI.switch((v) => api.setApp({ hud: v }), { label: t('Show a popup when switching') });
-    const awakeSw = UI.switch((v) => api.setApp({ keepAwake: v }), { label: t('Keep the display awake') }); // #240, shared/keepawake.js
+    const awakeSeg = UI.segmented([
+      { value: 'off', label: t('Off') }, { value: 'connected', label: t('While connected') }, { value: 'always', label: t('Always') },
+    ], (v) => api.setApp({ keepAwake: v !== 'off', keepAwakeAlways: v === 'always' }));
     const lockTogetherSw = UI.switch((v) => api.setApp({ lockTogether: v }), { label: t('Lock together') }); // #322, shared/locksync.js
     const lockLabel = t('Lock this computer when the phone disconnects');
     const lockSw = UI.switch((v) => api.setProximityLock(v), { label: lockLabel, disabled: true });
@@ -119,7 +121,7 @@ UI.tab({
       UI.card(t('Startup'), [
         UI.row(t('Start with Windows'), t('TwinDesk waits in the tray'), [startup]),
         recvRow,
-        UI.row(t('Keep the display awake'), t('While connected'), [awakeSw]),
+        UI.row(t('Keep the display awake'), '', [awakeSeg.el]),
         UI.row(t('Lock together'), t('This computer locks when another connected computer locks, and the other way round. On each computer'), [lockTogetherSw]),
       ]),
       UI.card(t('Security'), [lockRow]),
@@ -177,7 +179,7 @@ UI.tab({
       for (const k of Object.keys(partSw)) partSw[k].set(ov[k] !== false);
       startup.set(s.startup);
       hudSw.set(s.app.hud);
-      awakeSw.set(s.app.keepAwake !== false);
+      awakeSeg.set(s.app.keepAwake === false ? 'off' : s.app.keepAwakeAlways === true ? 'always' : 'connected');
       lockTogetherSw.set(s.app.lockTogether === true);
       const canLock = s.proximityLockSupported === true;
       lockSw.disable(!canLock);

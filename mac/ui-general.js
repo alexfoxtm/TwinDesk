@@ -54,7 +54,10 @@ UI.tab({
     const deviceName = el('span', { class: 'value', attrs: { 'data-literal': '' } });
     const deviceRow = UI.row(t('Computer name'), t('How other computers see this one'), [deviceName]);
     const loginSw = UI.switch((v) => api.setApp({ openAtLogin: v }), { label: t('Open at login') });
-    const awakeSw = UI.switch((v) => api.setApp({ keepAwake: v }), { label: t('Keep the display awake') });
+    // Off, While connected, or Always: connected or not, for a computer on its own (settings.app.keepAwake, keepAwakeAlways)
+    const awakeSeg = UI.segmented([
+      { value: 'off', label: t('Off') }, { value: 'connected', label: t('While connected') }, { value: 'always', label: t('Always') },
+    ], (v) => api.setApp({ keepAwake: v !== 'off', keepAwakeAlways: v === 'always' })); // #240, shared/keepawake.js
     const lockSw = UI.switch((v) => api.setApp({ lockTogether: v }), { label: t('Lock together') }); // #322, shared/locksync.js
     const proximityLockLabel = t('Lock Mac when the phone disconnects');
     const proximityLockSw = UI.switch((v) => api.setProximityLock(v), { label: proximityLockLabel });
@@ -126,7 +129,7 @@ UI.tab({
       ]),
       UI.card(t('Startup'), [
         UI.row(t('Open at login'), '', [loginSw]),
-        UI.row(t('Keep the display awake'), t('While connected'), [awakeSw]),
+        UI.row(t('Keep the display awake'), '', [awakeSeg.el]),
         UI.row(t('Lock together'), t('This computer locks when another connected computer locks, and the other way round. On each computer'), [lockSw]),
       ]),
       UI.card(t('Security'), [
@@ -202,7 +205,7 @@ UI.tab({
       }
       if (s.app) {
         loginSw.set(s.app.openAtLogin);
-        awakeSw.set(s.app.keepAwake);
+        awakeSeg.set(s.app.keepAwake === false ? 'off' : s.app.keepAwakeAlways === true ? 'always' : 'connected');
         lockSw.set(s.app.lockTogether === true);
         proximityLockSw.set(s.app.proximityLock === true);
         hudSw.set(s.app.hud !== false);
