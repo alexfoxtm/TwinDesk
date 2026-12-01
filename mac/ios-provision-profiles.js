@@ -66,7 +66,7 @@ const execAsync = promisify(execFile);
 function execWithInput(file, argv, { input, ...options }) {
   const command = execAsync(file, argv, options);
   if (input) {
-    command.child.stdin.on('error', () => {}); // A failed or aborted plutil can close the pipe early.
+    command.child.stdin.on('error', () => {}); // A failed or aborted reader can close the pipe early.
     command.child.stdin.end(input);
   }
   return command;
@@ -81,33 +81,12 @@ function create({
   // Whether Xcode lists the pinned team for a signed-in account. Only team IDs are looked at; no
   // account names or credentials leave this function.
   async function account(signal) {
-    const key = 'IDEProvisioningTeamByIdentifier';
     try {
       const input = await fs.readFile(prefs, { signal });
-      const plutil = (...args) => run(signal, '/usr/bin/plutil', [...args, '-o', '-', '-'], input);
-      // A missing-key diagnostic is shared by dictionaries, arrays and scalars. Validate
-      // the root on the same bytes we query. XML preserves unrelated data and date values.
-      const xml = await plutil('-convert', 'xml1');
-      if (!/<plist\b[^>]*>\s*<dict\s*\/?>/.test(xml)) return null;
-      let byAccount;
-      try {
-        byAccount = JSON.parse(await plutil('-extract', key, 'json'));
-      } catch (error) {
-        signal?.throwIfAborted();
-        const missing = /No value at that key path or invalid key path: IDEProvisioningTeamByIdentifier\s*$/.test(error.stdout || error.stderr || '');
-        return error.code === 1 && missing ? false : null;
-      }
-      if (!byAccount || typeof byAccount !== 'object' || Array.isArray(byAccount)) return null;
-      let complete = true;
-      for (const teams of Object.values(byAccount)) {
-        if (!Array.isArray(teams)) { complete = false; continue; }
-        for (const record of teams) {
-          const id = record?.teamID;
-          if (id === TEAM) return true;
-          if (typeof id !== 'string' || !/^[A-Z0-9]{10}$/.test(id)) complete = false;
-        }
-      }
-      return complete ? false : null;
+      const result = (await run(signal, '/usr/bin/osascript',
+        ['-l', 'JavaScript', path.join(__dirname, 'xcode-account.js'), TEAM], input)).trim();
+      if (result === 'present') return true;
+      return result === 'absent' ? false : null;
     } catch {
       signal?.throwIfAborted();
       return null;

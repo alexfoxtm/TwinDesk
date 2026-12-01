@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { EventEmitter } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const { test } = require('node:test');
 const { create, pairedDevices, pinnedIdentity, TEAM, IDENTITY, APP } = require('../ios-developer-sign.js');
 const { IosSign, mergeDevices, T } = require('../../shared/iossign.js');
@@ -73,20 +73,30 @@ async function fixture(t) {
       stdout = JSON.stringify({ result });
     } else if (file === '/usr/bin/security') {
       stdout = args[0] === 'find-identity' ? f.valid : await fs.readFile(args.at(-1), 'utf8');
-    } else if (file === '/usr/bin/plutil' && args.at(-1) === '-' && options.input && process.platform === 'darwin') {
-      // Only disposable account bytes go through native plutil. All identity and device calls stay synthetic.
-      const command = require('node:util').promisify(require('node:child_process').execFile)(file, args, options);
-      command.child.stdin.on('error', () => {});
-      command.child.stdin.end(options.input);
-      return command;
-    } else if (file === '/usr/bin/plutil' && options.input && args[0] === '-convert') {
+    } else if (file === '/usr/bin/osascript') {
+      assert.equal(args[2], path.resolve(__dirname, '../xcode-account.js'));
+      if (process.platform === 'darwin') {
+        // Only the account reader sees native execution, with disposable bytes on stdin.
+        const command = require('node:util').promisify(require('node:child_process').execFile)(file, args, options);
+        command.child.stdin.on('error', () => {});
+        command.child.stdin.end(options.input);
+        return command;
+      }
+      // JSON stand-in for the service suite on hosts without macOS Foundation.
       const root = JSON.parse(options.input);
-      stdout = root && typeof root === 'object' && !Array.isArray(root) ? '<plist><dict/></plist>' : '<plist><array/></plist>';
+      const dict = (value) => value && typeof value === 'object' && !Array.isArray(value);
+      const mapping = root?.IDEProvisioningTeamByIdentifier;
+      stdout = 'unknown';
+      if (dict(root) && mapping === undefined) stdout = 'absent';
+      if (dict(root) && dict(mapping)) {
+        const lists = Object.values(mapping);
+        if (lists.some((list) => Array.isArray(list) && list.some((r) => r?.teamID === TEAM))) stdout = 'present';
+        else if (lists.every((list) => Array.isArray(list) && list.every((r) =>
+          typeof r?.teamID === 'string' && /^[A-Z0-9]{10}$/.test(r.teamID)))) stdout = 'absent';
+      }
     } else if (file === '/usr/bin/plutil' && args[0] === '-extract') {
-      const plist = JSON.parse(options.input || await fs.readFile(args.at(-1), 'utf8'));
-      if (!(args[1] in plist)) throw Object.assign(Error('missing plist key'), {
-        code: 1, stdout: 'No value at that key path or invalid key path: ' + args[1],
-      });
+      const plist = JSON.parse(await fs.readFile(args.at(-1), 'utf8'));
+      if (!(args[1] in plist)) throw Error('missing plist key');
       stdout = args[2] === 'json' ? JSON.stringify(plist[args[1]]) : plist[args[1]];
     } else if (file === '/usr/bin/ditto') {
       const app = path.join(args.at(-1), 'Payload', 'TwinDesk.app');
@@ -633,7 +643,7 @@ test('a portal rejection survives preference writes and failed retries until acc
   const rig = await renewRig(t, async (r) => {
     if (accepted) { await r.fresh(); return { stdout: 'ok' }; }
     // Xcode can write preferences during the failed attempt, before it reports the rejection.
-    await fs.appendFile(r.prefs, ' ');
+    if (r.xcode.length === 1) await fs.appendFile(r.prefs, ' ');
     throw Object.assign(Error('xcodebuild failed'), { code: 65, stderr: 'Check that the accounts have valid credentials' });
   });
   const { f } = rig;
@@ -677,11 +687,56 @@ test('a portal rejection survives preference writes and failed retries until acc
   assert.equal(rig.xcode.length, 1);
 
   const originalBytes = await fs.readFile(rig.prefs);
+  // The actual preferences watcher must see both snapshots without a foreground poll or wake.
+  sign.watchMs = 600_000;
+  sign.setTabWatching(true); sign.watchTimer.ref();
+  await settle();
+  for (const [bytes, status] of [[Buffer.from(' \n\t'), 'unknown'], [originalBytes, 'ready']]) {
+    const changed = once(sign, 'change', { signal: AbortSignal.timeout(8000) });
+    await fs.writeFile(rig.prefs, bytes);
+    await changed; await settle();
+    assert.equal(sign.view.accountStatus, status);
+    assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+    assert.equal(sign.view.last, original);
+    assert.equal(sign.view.devices.find((d) => d.udid === IPAD).result, original);
+    assert.equal(rig.xcode.length, 1);
+  }
+  sign.setTabWatching(false);
+
   const preferences = (teams) => ({ IDEProvisioningTeamByIdentifier: teams });
   const other = { teamID: 'OTHERTEAM1' };
   const pinned = { teamID: TEAM };
+  let recoveryBytes = originalBytes;
+  const nativeCases = [];
+  if (process.platform === 'darwin') {
+    const date = '<date>2026-12-01T00:00:00Z</date>', data = '<data>AQID</data>';
+    const record = (id) => `<dict><key>teamID</key><string>${id}</string><key>updated</key>${date}<key>opaque</key>${data}</dict>`;
+    const xml = (accounts) => Buffer.from(`<plist version="1.0"><dict><key>IDEProvisioningTeamByIdentifier</key><dict>${accounts}</dict></dict></plist>`);
+    const accounts = (id) => `<key>sibling</key>${data}<key>account</key><array>${date}${record(id)}</array>`;
+    const match = xml(accounts(TEAM));
+    const binary = (input) => require('node:child_process').execFileSync('/usr/bin/plutil',
+      ['-convert', 'binary1', '-o', '-', '-'], { input });
+    const ambiguous = xml(accounts(other.teamID));
+    const absent = xml(`<key>account</key><array>${record(other.teamID)}</array>`);
+    for (const encode of [(input) => input, binary]) {
+      nativeCases.push([encode(match), 'ready'], [encode(ambiguous), 'unknown']);
+      await fs.writeFile(rig.prefs, encode(absent));
+      assert.equal(await rig.renewer.accountStatus(), 'signedOut');
+    }
+    const openStep = `{ IDEProvisioningTeamByIdentifier = { account = ({ teamID = "${TEAM}"; }); }; }`;
+    nativeCases.push([Buffer.from('/* Xcode */ ' + openStep), 'ready'], [Buffer.from(openStep, 'utf16le'), 'ready']);
+    recoveryBytes = binary(match);
+  }
   for (const [prefs, status] of [
+    [Buffer.alloc(0), 'unknown'],
+    [Buffer.from('/*'), 'unknown'],
+    [Buffer.from('{} /*'), 'unknown'],
+    [Buffer.concat([Buffer.from('\uFEFF<plist><dict/></plist>', 'utf16le'), Buffer.of(0x78)]), 'unknown'],
+    [Buffer.concat([Buffer.from('{"key":1}', 'utf16le'), Buffer.of(0x78)]), 'unknown'],
+    [Buffer.from('<plist version="1.0"><dict/></plist><plist><dict>'), 'unknown'],
+    [Buffer.from('<?xml version="1.0" encoding="ISO-2022-JP"?><plist><dict/></plist>\x1b'), 'unknown'],
     [Buffer.from('<plist><dict>'), 'unknown'],
+    ...nativeCases,
     ['invalid root', 'unknown'],
     [[], 'unknown'],
     [[preferences({ account: [pinned] })], 'unknown'],
@@ -700,6 +755,7 @@ test('a portal rejection survives preference writes and failed retries until acc
     assert.equal(sign.view.accountStatus, status);
     assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
     assert.equal(sign.view.last, original);
+    assert.equal(sign.view.devices.find((d) => d.udid === IPAD).result, original);
     await fs.writeFile(rig.prefs, originalBytes);
     sign.wake(); await settle(); rejected();
     assert.equal(sign.view.last, original);
@@ -726,12 +782,19 @@ test('a portal rejection survives preference writes and failed retries until acc
   await fs.writeFile(rig.prefs, '{}');
   sign.wake(); await settle();
   assert.equal(sign.view.accountStatus, 'signedOut');
-  await fs.writeFile(rig.prefs, JSON.stringify(readyPrefs));
+  f.valid = '';
+  await fs.writeFile(rig.prefs, recoveryBytes);
+  sign.wake(); await settle();
+  assert.equal(sign.view.accountStatus, 'noIdentity');
+  assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+  assert.equal(sign.view.last, blocked);
+  f.valid = valid;
   sign.wake(); await settle();
   assert.equal(sign.view.accountStatus, 'ready');
   assert.equal(sign.view.accountWarning, null);
   assert.equal(sign.view.renewal.state, 'failed');
   assert.equal(sign.view.last, blocked, 'account recovery preserves the newer retry error');
+  assert.equal(rig.xcode.length, 1);
   await fs.rm(lock, { recursive: true });
 
   assert.equal(await sign.installDeveloper(IPAD), null);
