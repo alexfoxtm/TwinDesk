@@ -1640,5 +1640,10 @@
   "Diagnostics": "Диагностика",
   "Share TwinDesk diagnostic logs": "Делиться журналами диагностики TwinDesk",
   "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Сохраняет краткий журнал действий TwinDesk и разрешает подключённому компьютеру его читать. Журнал также доступен компьютерам, которым вы разрешите это в его настройках отладки.",
-  "Couldn’t save the diagnostic log setting": "Не удалось сохранить настройку журнала диагностики"
+  "Couldn’t save the diagnostic log setting": "Не удалось сохранить настройку журнала диагностики",
+  "Activity": "Активность",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Активность выключена: ничего не читается и не показывается. Включите её переключателем вверху.",
+  "Clipboard, notifications and files, newest first.": "Буфер обмена, уведомления и файлы, сначала новые.",
+  "Copied here": "Скопировано здесь",
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Включите «Хранить историю» на странице «Буфер обмена» или «Уведомления», чтобы она сохранялась после закрытия TwinDesk"
 }

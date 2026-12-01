@@ -2816,5 +2816,8 @@
   "Double-tap the shortcut to type on {device} and back": "{device} üzerinde yazmak ve geri dönmek için kısayola iki kez bas",
   "Up to {count} added virtual displays": "En fazla {count} ek sanal ekran",
   "Add virtual display": "Sanal ekran ekle",
-  "Appears while this Mac’s screen is shared": "Bu Mac’in ekranı paylaşılırken görünür"
+  "Appears while this Mac’s screen is shared": "Bu Mac’in ekranı paylaşılırken görünür",
+  "Task alerts": "Görev uyarıları",
+  "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications": "Terminalde bir komutun önüne {cmd} yazın, bittiğinde telefon size haber verir. Telefonun Bildirimler sayfasında Görev uyarılarını açın",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Etkinlik kapalı: hiçbir şey okunmaz veya listelenmez. Üstteki anahtarla açın."
 });

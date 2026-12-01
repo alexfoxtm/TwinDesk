@@ -1640,5 +1640,10 @@
   "Diagnostics": "诊断",
   "Share TwinDesk diagnostic logs": "共享 TwinDesk 诊断日志",
   "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "保留一份简短的 TwinDesk 活动日志，供已连接的电脑读取。你在该电脑的调试设置中授权的其他电脑也可以读取。",
-  "Couldn’t save the diagnostic log setting": "无法保存诊断日志设置"
+  "Couldn’t save the diagnostic log setting": "无法保存诊断日志设置",
+  "Activity": "活动",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "活动已关闭：不会读取或列出任何内容。用顶部的开关打开。",
+  "Clipboard, notifications and files, newest first.": "剪贴板、通知和文件，最新的在前。",
+  "Copied here": "在此复制",
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "在剪贴板或通知页面打开保留历史记录，即可在 TwinDesk 关闭后保留"
 }

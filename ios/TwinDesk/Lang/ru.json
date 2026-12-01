@@ -1106,5 +1106,19 @@
   "Offline": "Не в сети",
   "Delivered": "Доставлено",
   "Awaiting receipt": "Ожидается подтверждение",
-  "Retry": "Повторить"
+  "Retry": "Повторить",
+  "A page that’s off isn’t shown. Its feature keeps the switch on its own page.": "Выключенная страница не показывается. Её функция сохраняет переключатель на своей странице.",
+  "Activity": "Активность",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Активность выключена: ничего не читается и не показывается. Включите её переключателем вверху.",
+  "Clipboard, notifications and files, newest first.": "Буфер обмена, уведомления и файлы, сначала новые.",
+  "Copied here": "Скопировано здесь",
+  "Finished": "Готово",
+  "Modules": "Модули",
+  "Open TwinDesk to use the camera": "Откройте TwinDesk, чтобы использовать камеру",
+  "Receive completion alerts for tasks you start on {name}.": "Получайте оповещения о завершении задач, запущенных на {name}.",
+  "Received {file}": "Получен файл {file}",
+  "Scan document": "Сканировать документ",
+  "Take a photo": "Сделать фото",
+  "Task alerts": "Оповещения о задачах",
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Включите «Хранить историю» на странице «Буфер обмена» или «Уведомления», чтобы она сохранялась после закрытия TwinDesk"
 }

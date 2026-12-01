@@ -1640,5 +1640,10 @@
   "Diagnostics": "Diagnose",
   "Share TwinDesk diagnostic logs": "TwinDesk-Diagnoseprotokolle teilen",
   "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Speichert ein kurzes TwinDesk-Aktivitätsprotokoll und gibt es für deinen verbundenen Computer frei. Computer, die du dort in den Debug-Einstellungen zulässt, können es ebenfalls lesen.",
-  "Couldn’t save the diagnostic log setting": "Die Einstellung für das Diagnoseprotokoll konnte nicht gespeichert werden"
+  "Couldn’t save the diagnostic log setting": "Die Einstellung für das Diagnoseprotokoll konnte nicht gespeichert werden",
+  "Activity": "Aktivität",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Aktivität ist aus: Nichts wird gelesen oder aufgelistet. Schalte sie mit dem Schalter oben ein.",
+  "Clipboard, notifications and files, newest first.": "Zwischenablage, Mitteilungen und Dateien, neueste zuerst.",
+  "Copied here": "Hier kopiert",
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Schalte Verlauf behalten auf der Seite Zwischenablage oder Mitteilungen ein, um ihn nach dem Schließen von TwinDesk zu behalten"
 }

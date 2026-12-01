@@ -2816,5 +2816,8 @@
   "Double-tap the shortcut to type on {device} and back": "按两次快捷键可切换到 {device} 输入，再按两次即可切回",
   "Up to {count} added virtual displays": "最多可添加 {count} 个虚拟显示器",
   "Add virtual display": "添加虚拟显示器",
-  "Appears while this Mac’s screen is shared": "共享此 Mac 的屏幕时显示"
+  "Appears while this Mac’s screen is shared": "共享此 Mac 的屏幕时显示",
+  "Task alerts": "任务提醒",
+  "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications": "在终端命令前加上 {cmd}，命令结束时手机会提醒你。请在手机的通知中开启任务提醒",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "活动已关闭：不会读取或列出任何内容。用顶部的开关打开。"
 });

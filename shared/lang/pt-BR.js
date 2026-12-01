@@ -2816,5 +2816,8 @@
   "Double-tap the shortcut to type on {device} and back": "Pressione o atalho duas vezes para digitar em {device} e voltar",
   "Up to {count} added virtual displays": "Até {count} telas virtuais adicionais",
   "Add virtual display": "Adicionar tela virtual",
-  "Appears while this Mac’s screen is shared": "Aparece enquanto a tela deste Mac é compartilhada"
+  "Appears while this Mac’s screen is shared": "Aparece enquanto a tela deste Mac é compartilhada",
+  "Task alerts": "Alertas de tarefas",
+  "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications": "Coloque {cmd} antes de um comando no terminal e o celular avisa quando ele termina. Ative Alertas de tarefas em Notificações do celular",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Atividade está desligada: nada é lido nem listado. Ative com a chave no topo."
 });

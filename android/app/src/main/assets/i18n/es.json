@@ -1640,5 +1640,10 @@
   "Diagnostics": "Diagnóstico",
   "Share TwinDesk diagnostic logs": "Compartir los registros de diagnóstico de TwinDesk",
   "Keep a short TwinDesk activity log and let your connected computer read it. Computers you allow in its Debug settings can read it too.": "Guarda un breve registro de actividad de TwinDesk y permite que lo lea el ordenador conectado. También pueden leerlo los ordenadores que autorices en los ajustes de depuración de ese ordenador.",
-  "Couldn’t save the diagnostic log setting": "No se pudo guardar el ajuste del registro de diagnóstico"
+  "Couldn’t save the diagnostic log setting": "No se pudo guardar el ajuste del registro de diagnóstico",
+  "Activity": "Actividad",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Actividad está desactivada: no se lee ni se muestra nada. Actívala con el interruptor de arriba.",
+  "Clipboard, notifications and files, newest first.": "Portapapeles, notificaciones y archivos, lo más reciente primero.",
+  "Copied here": "Copiado aquí",
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Activa Guardar historial en la página Portapapeles o Notificaciones para conservarlo al cerrar TwinDesk"
 }

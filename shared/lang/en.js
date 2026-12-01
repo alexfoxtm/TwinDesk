@@ -2816,5 +2816,8 @@
   "Double-tap the shortcut to type on {device} and back": "Double-tap the shortcut to type on {device} and back",
   "Up to {count} added virtual displays": "Up to {count} added virtual displays",
   "Add virtual display": "Add virtual display",
-  "Appears while this Mac’s screen is shared": "Appears while this Mac’s screen is shared"
+  "Appears while this Mac’s screen is shared": "Appears while this Mac’s screen is shared",
+  "Task alerts": "Task alerts",
+  "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications": "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications",
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Activity is off: nothing is read or listed. Turn it on with the switch at the top."
 });
