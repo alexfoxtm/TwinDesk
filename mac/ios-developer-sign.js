@@ -393,7 +393,7 @@ function create({
 
   // bundled(): an IPA is there to install (stored, or the legacy copy in the app).
   return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry, forget: (udid) => expiryKnown.delete(udid.toUpperCase()),
-    accountStatus: renewer?.accountStatus, watchAccount: renewer?.watchAccount, install };
+    accountStatus: renewer?.accountStatus, accountPrefsKey: renewer?.accountPrefsKey, watchAccount: renewer?.watchAccount, install };
 }
 
 function str(v, n = 250) { return typeof v === 'string' ? v.slice(0, n) : ''; }

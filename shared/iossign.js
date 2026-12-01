@@ -123,6 +123,7 @@ class IosSign extends EventEmitter {
     this.localApps = {};
     this.devEpoch = new Map();
     this.renewals = new Map();
+    this.accountWarnings = new Map(); // UDID -> local evidence and the error belonging to that rejection
     this.devQueue = [];
     this.devBatch = [];
     this.devListError = true;
@@ -366,6 +367,7 @@ class IosSign extends EventEmitter {
     if (item) item.status = 'removed';
     this.results.delete(`true:${udid}`);
     this.renewals.delete(udid);
+    this.accountWarnings.delete(udid);
     this.tried.delete(`developer ${udid}`);
     if (this.last?.from === 'developer' && this.last.udid === udid) this.last = null;
     this.developer.forget?.(udid);
@@ -685,6 +687,15 @@ class IosSign extends EventEmitter {
     return this.scanTask;
   }
 
+  _clearAccountWarning(id) {
+    const warning = this.accountWarnings.get(id);
+    if (!warning) return;
+    this.accountWarnings.delete(id);
+    this.renewals.delete(id);
+    const key = `true:${id}`;
+    if (warning.error && this.results.get(key)?.error === warning.error) this.results.delete(key);
+  }
+
   async _scan() {
     if ((!this.bin && !this.developer) || this.stopped) return;
     if (this.cfg().on !== true) { this.accountStatus = 'unknown'; this.devListError = true; this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {}; return this._changed(); }
@@ -696,7 +707,8 @@ class IosSign extends EventEmitter {
     this._release();
     try {
       const before = this._udid();
-      const pendingAccounts = new Map(this.renewals);
+      const pendingAccounts = new Map(this.accountWarnings);
+      const prefsKey = local && pendingAccounts.size ? this.developer.accountPrefsKey?.() : null;
       const [mux, core, , accountStatus] = await Promise.all([
         this.bin && !local ? this._once({ op: 'devices' }) : null,
         this.developer ? this.developer.list(signal).catch(() => null) : [],
@@ -705,12 +717,14 @@ class IosSign extends EventEmitter {
       ]);
       if (signal.aborted) return;
       if (local) this.accountStatus = accountStatus || 'unknown';
-      if (local && accountStatus === 'ready') {
+      if (local && pendingAccounts.size && prefsKey === this.developer.accountPrefsKey?.()) {
         for (const [id, warning] of pendingAccounts) {
-          if (warning.state !== 'account' || this.renewals.get(id) !== warning) continue;
-          this.renewals.delete(id);
-          const result = this.results.get(`true:${id}`);
-          if (result?.error?.message === warning.message) this.results.delete(`true:${id}`);
+          if (this.accountWarnings.get(id) !== warning) continue;
+          if (accountStatus === 'signedOut') warning.sawSignedOut = true;
+          // A failed stat supplies no evidence of a change. Start comparing at the first readable scan.
+          warning.prefsKey ??= prefsKey;
+          const changed = prefsKey != null && prefsKey !== warning.prefsKey;
+          if (accountStatus === 'ready' && this.run?.udid !== id && (warning.sawSignedOut || changed)) this._clearAccountWarning(id);
         }
       }
       this.devListError = !Array.isArray(core);
@@ -740,7 +754,7 @@ class IosSign extends EventEmitter {
                 const receipts = { ...this.cfg().localInstalls };
                 delete receipts[d.udid];
                 this.setCfg({ localInstalls: receipts });
-                this.results.delete(`true:${d.udid}`);
+                if (this.results.get(`true:${d.udid}`)?.done) this.results.delete(`true:${d.udid}`);
               }
               await this._arm(d, installed, signal);
             } catch {
@@ -1084,7 +1098,7 @@ class IosSign extends EventEmitter {
         prior.batchItem = batchItem;
         if (prior === this.devJob) batchItem.status = 'running';
       }
-      if (!automatic && prior !== this.devJob) prior.automatic = false;
+      if (!automatic) prior.automatic = false;
       return prior.promise;
     }
     const job = { udid, automatic, epoch, batchItem };
@@ -1116,7 +1130,8 @@ class IosSign extends EventEmitter {
     this._auto();
   }
 
-  async _installDeveloper({ udid, automatic, epoch }) {
+  async _installDeveloper(job) {
+    const { udid, automatic, epoch } = job;
     const c = this.cfg();
     if (!this._local() || !c.on || this.stopped || !this._roster()[udid] || epoch !== this.devEpoch.get(udid)) return null;
     const selected = this.devices.find((d) => d.udid === udid);
@@ -1124,29 +1139,45 @@ class IosSign extends EventEmitter {
     const armed = automatic && !previous ? this._armed(udid) : null;
     if (automatic && (!(previous || armed) || c.auto === false || c.deviceAuto?.[udid] === false)) return null;
     this.tried.set(`developer ${udid}`, Date.now());
-    const note = (what) => { if (automatic) this.log(`[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`); };
-    note('started');
     const controller = new AbortController();
     const r = { from: 'developer', udid, automatic, step: 'start', seen: [], percent: 0, controller,
       wasInstalled: !!previous || this.localApps[udid]?.state === 'installed' };
+    const note = (what) => { if (r.automatic) this.log(`[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`); };
+    note('started');
     this.scan?.abort(); // discard pre-install app and profile observations
     this.run = r;
-    this.results.delete(`true:${udid}`);
+    if (!this.accountWarnings.has(udid)) this.results.delete(`true:${udid}`);
     this._changed();
     try {
       if (!selected?.coreId || ['unknown', 'offline'].includes(selected.connection)) {
         throw Object.assign(new Error('Device is unavailable'), { kind: 'device' });
       }
-      const done = await this.developer.install(selected, controller.signal, {
+      const options = {
         minExpiry: previous?.expires || 0, requireNewer: automatic,
         // Profiles are renewed (profile-only) when they run out within cfg.days, and always on Refresh now.
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
         onRenewal: (renewal) => {
           if (this.run !== r || controller.signal.aborted) return;
-          this.renewals.set(udid, { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() });
+          const notice = { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() };
+          if (notice.state === 'account') {
+            const prior = this.accountWarnings.get(udid);
+            r.accountWarning = { prefsKey: this.developer.accountPrefsKey?.(), message: notice.message,
+              error: prior?.message === notice.message ? prior.error : null };
+            this.accountWarnings.set(udid, r.accountWarning);
+          } else this._clearAccountWarning(udid);
+          this.renewals.set(udid, notice);
           this._changed();
         },
-      });
+      };
+      let done = await this.developer.install(selected, controller.signal, options);
+      // A manual request joined an automatic attempt that skipped for lack of newer profiles.
+      if (!done && automatic && !job.automatic) {
+        controller.signal.throwIfAborted();
+        note('skipped, no newer profiles');
+        r.automatic = false;
+        r.accountWarning = null;
+        done = await this.developer.install(selected, controller.signal, { ...options, requireNewer: false, force: true });
+      }
       controller.signal.throwIfAborted();
       if (!done) {
         note('skipped, no newer profiles');
@@ -1169,6 +1200,7 @@ class IosSign extends EventEmitter {
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
         : { kind: error.kind || 'other', message: error.kind === 'device' || !error.code ? str(error.message, 250) : 'Could not prepare or install TwinDesk' };
       note(`failed: ${failed.message}`);
+      if (r.accountWarning && failed.kind === 'xcode' && failed.message === r.accountWarning.message) r.accountWarning.error = failed;
       this._end(failed);
       return null;
     }

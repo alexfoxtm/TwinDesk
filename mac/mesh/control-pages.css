@@ -257,6 +257,7 @@ body.setup #sidebar { display: none; }
 .ios-managed-row { flex-wrap: wrap; }
 .ios-managed-row .text { flex: 1 1 180px; overflow-wrap: anywhere; }
 .ios-managed-row .ios-dev-focus { background: transparent; border: 0; box-shadow: none; font: inherit; color: inherit; padding: 2px 0; text-align: start; }
+.ios-managed-row .ios-dev-focus:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ios-managed-row .ios-dev-focus[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
 .ios-managed-row .ios-caution { color: var(--text); font-weight: 500; }
 .ios-remove { max-width: min(360px, 86vw); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); }

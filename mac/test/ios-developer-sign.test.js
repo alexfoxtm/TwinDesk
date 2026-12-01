@@ -26,7 +26,12 @@ const next = () => new Promise(setImmediate);
 
 async function fixture(t) {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'ios-developer-test-'));
-  t.after(() => fs.rm(temp, { force: true, recursive: true }));
+  const f = { temp };
+  t.after(async () => {
+    f.service?.close();
+    while (f.service?.scanTask) await f.service.scanTask;
+    await fs.rm(temp, { force: true, recursive: true });
+  });
   const ipa = path.join(temp, 'TwinDesk.ipa');
   const profileDir = path.join(temp, 'profiles');
   await fs.writeFile(ipa, '');
@@ -51,7 +56,7 @@ async function fixture(t) {
   }));
   await Promise.all(profiles.map((p, i) => fs.writeFile(path.join(profileDir, i + '.mobileprovision'), JSON.stringify(p))));
   const calls = [];
-  const f = { valid, devices: [device], profiles, ends, calls, profileDir, ipa, temp };
+  Object.assign(f, { valid, devices: [device], profiles, ends, calls, profileDir, ipa });
   f.exec = async (file, args, options) => {
     options.signal?.throwIfAborted();
     calls.push([file, ...args]);
@@ -70,6 +75,9 @@ async function fixture(t) {
       stdout = args[0] === 'find-identity' ? f.valid : await fs.readFile(args.at(-1), 'utf8');
     } else if (file === '/usr/bin/plutil' && args[0] === '-extract') {
       const plist = JSON.parse(await fs.readFile(args.at(-1), 'utf8'));
+      if (!(args[1] in plist)) throw Object.assign(Error('missing plist key'), {
+        stdout: 'No value at that key path or invalid key path: ' + args[1],
+      });
       stdout = args[2] === 'json' ? JSON.stringify(plist[args[1]]) : plist[args[1]];
     } else if (file === '/usr/bin/ditto') {
       const app = path.join(args.at(-1), 'Payload', 'TwinDesk.app');
@@ -114,7 +122,7 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
   const schedule = [];
   const developer = { ...f.developer, async install(d, s, opts) { schedule.push({ d, s, opts }); return null; } };
   const service = new IosSign({ link, developer, cfg: () => cfg, setCfg: (x) => { cfg = { ...cfg, ...x }; } });
-  t.after(() => service.close());
+  f.service = service;
   service._release = () => {};
   service.devices = [phone, ipad];
   service.info = {};
@@ -203,6 +211,7 @@ test('unpaired, locked, wrong certificate or wrong profile cannot start installa
     return new Promise((resolve) => { finish = () => { assert.equal(s.aborted, true); resolve({ expires: f.ends }); }; });
   } };
   const service = new IosSign({ link, developer, cfg: () => cfg, setCfg: (x) => { cfg = { ...cfg, ...x }; } });
+  f.service = service;
   service.devices = [{ ...target }, { udid: IPHONE, coreId: 'other' }];
   cfg.on = true;
   const started = service.installDeveloper(IPAD);
@@ -475,6 +484,21 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   assert.equal(installs.at(-1).requireNewer, false);
   await sign.installDeveloper(other);
   assert.equal(installs.at(-1).udid, other, 'manual install uses its row');
+  // A batch joining a conditional automatic job must still refresh if that job skips.
+  const attempts = [];
+  let finishAuto;
+  developer.install = async (d, s, opts) => {
+    attempts.push([d.udid, opts.force, opts.requireNewer]);
+    if (opts.requireNewer) return new Promise((resolve) => { finishAuto = resolve; });
+    return { udid: d.udid, expires: at(7) };
+  };
+  const auto = sign.installDeveloper(IPAD, true);
+  const batch = sign.refreshAllDeveloper();
+  assert.equal(sign.installDeveloper(IPAD), auto);
+  finishAuto(null);
+  await batch;
+  assert.deepEqual(attempts, [[IPAD, false, true], [IPAD, true, false], [other, true, false]]);
+  assert.deepEqual(sign.view.batch.map((i) => i.status), ['done', 'done']);
   // A canceled run cannot report its renewal.
   sign.renewals.clear();
   developer.install = (d, s, opts) => new Promise((resolve) => s.addEventListener('abort', () => { opts.onRenewal({ state: 'account', message: 'late' }); resolve(null); }));
@@ -594,6 +618,72 @@ async function renewRig(t, xcodebuild) {
   r.original = ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision', ...Object.keys(unrelated)].sort();
   return r;
 }
+
+test('a portal rejection survives ready scans until a later preferences change or successful renewal', async (t) => {
+  let accepted = false;
+  const rig = await renewRig(t, async (r) => {
+    if (accepted) { await r.fresh(); return { stdout: 'ok' }; }
+    // Xcode can write preferences during the failed attempt, before it reports the rejection.
+    await fs.appendFile(r.prefs, ' ');
+    throw Object.assign(Error('xcodebuild failed'), { code: 65, stderr: 'Check that the accounts have valid credentials' });
+  });
+  const { f } = rig;
+  await Promise.all(f.profiles.map((_, i) => fs.unlink(path.join(f.profileDir, i + '.mobileprovision'))));
+  const developer = create({ exec: rig.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir], renewer: rig.renewer });
+  let cfg = { mode: 'developer', localDevice: IPAD, on: false, auto: false };
+  const sign = new IosSign({ developer, link: new EventEmitter(), cfg: () => cfg, setCfg: (p) => { cfg = { ...cfg, ...p }; }, watchMs: 20 });
+  f.service = sign;
+  cfg.on = true;
+  const settle = async () => { while (sign.scanTask) await sign.scanTask; };
+  const rejected = () => {
+    const view = sign.view;
+    assert.equal(view.accountStatus, 'ready');
+    assert.equal(view.renewal.state, 'account');
+    assert.equal(view.last.error.kind, 'xcode');
+    assert.equal(view.last.error.message, rig.renew.SIGN_IN);
+    assert.equal(view.devices.find((d) => d.udid === IPAD).result, view.last);
+  };
+  await sign.look();
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  rejected();
+  sign.wake(); await settle(); rejected();
+  sign.setWindowVisible(true); sign.setTabWatching(true); sign.watchTimer.ref();
+  await settle();
+  await new Promise((resolve) => sign.once('change', resolve)); // real open-pane poll
+  rejected();
+  sign.setTabWatching(false);
+  const replacement = rig.prefs + '.new';
+  await fs.copyFile(rig.prefs, replacement);
+  await fs.rename(replacement, rig.prefs); // even identical contents can be atomically replaced
+  sign.wake(); await settle();
+  assert.equal(sign.view.accountStatus, 'ready');
+  assert.equal(sign.view.renewal, null);
+  assert.equal(sign.view.last, null);
+  assert.equal(sign.view.devices[0].result, undefined);
+
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle(); rejected();
+  f.locked = true;
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  const locked = sign.view.last;
+  assert.equal(locked.error.kind, 'device');
+  assert.equal(sign.view.renewal.state, 'account');
+  await fs.appendFile(rig.prefs, ' ');
+  sign.wake(); await settle();
+  assert.equal(sign.view.renewal, null);
+  assert.equal(sign.view.last, locked, 'account recovery preserves a newer failure on the same device');
+
+  f.locked = false;
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle(); rejected();
+  accepted = true;
+  assert.equal((await sign.installDeveloper(IPAD)).renewal.state, 'renewed');
+  await settle();
+  assert.equal(sign.view.renewal.state, 'renewed');
+  assert.equal(rig.xcode.length, 4);
+});
 
 test('post-build identity inventory failure permits only a validated profile snapshot', async (t) => {
   for (const cached of [false, true]) {
@@ -1077,7 +1167,7 @@ test('managed roster through the host: live status, independent batch results an
   // Even on a checkout with a built helper, inventory and device operations stay in the fixture.
   sign._once = async () => null;
   sign.watchMs = 30;
-  t.after(() => sign.close());
+  f.service = sign;
   const settle = async () => { await next(); while (sign.scanTask) await sign.scanTask; };
   const row = (id) => sign.view.devices.find((d) => d.udid === id);
   const dialog = (response) => ({ showMessageBox: async (owner, options) => {
@@ -1113,7 +1203,7 @@ test('managed roster through the host: live status, independent batch results an
   assert.deepEqual(jobs.map((j) => j.udid), [IPAD]);
   assert.ok(!jobs[0].signal.aborted && row(IPHONE).queued);
   const warning = require('../ios-provision-profiles.js').SIGN_IN;
-  await fs.writeFile(rig.prefs, JSON.stringify({ IDEProvisioningTeamByIdentifier: {} }));
+  await fs.writeFile(rig.prefs, '{}'); // Xcode can remove the team key on sign-out.
   jobs[0].options.onRenewal({ state: 'account', message: warning });
   jobs[0].reject(Object.assign(Error(warning), { kind: 'xcode' }));
   await next();
@@ -1142,6 +1232,7 @@ test('managed roster through the host: live status, independent batch results an
   assert.equal(sign.view.accountStatus, 'ready');
   assert.equal(sign.renewals.has(IPAD), false);
   assert.equal(row(IPAD).result, undefined);
+  assert.deepEqual(row(IPHONE).result.done, receipt(IPHONE));
 
   listFails = true; power.emit('resume'); await settle();
   assert.ok(sign.view.devices.every((d) => d.managed && d.connection === 'unknown' && d.developerMode === 'unknown' && d.appState === 'unknown'));

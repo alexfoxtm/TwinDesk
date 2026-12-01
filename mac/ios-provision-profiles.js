@@ -22,7 +22,7 @@ const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
-const { watchFile, unwatchFile } = require('node:fs');
+const { statSync, watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { pinnedIdentity, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
@@ -74,10 +74,19 @@ function create({
     try {
       const byAccount = JSON.parse(await run(signal, '/usr/bin/plutil', ['-extract', 'IDEProvisioningTeamByIdentifier', 'json', '-o', '-', prefs]));
       return Object.values(byAccount || {}).some((teams) => Array.isArray(teams) && teams.some((t) => t?.teamID === TEAM));
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      // plutil distinguishes a missing key in a readable plist from an unreadable plist.
+      if (/No value at that key path or invalid key path: IDEProvisioningTeamByIdentifier\s*$/.test(error.stdout || error.stderr || '')) return false;
       return null;
     }
+  }
+
+  function accountPrefsKey() {
+    try {
+      const { ino, size, mtimeNs } = statSync(prefs, { bigint: true });
+      return `${ino}:${size}:${mtimeNs}`;
+    } catch (error) { return error.code === 'ENOENT' ? 'missing' : null; }
   }
 
   async function identities(signal) {
@@ -285,7 +294,7 @@ function create({
     return restored ? outcome : { ...outcome, state: 'failed', message: FAILED, restoreFailed: true };
   }
 
-  return { account, accountStatus, watchAccount, renew, scan, recover };
+  return { account, accountStatus, accountPrefsKey, watchAccount, renew, scan, recover };
 }
 
 module.exports = { create, args, classify, developmentIdentities, SIGN_IN, NO_CERT, NEW_CERT, FAILED, MANAGED, PROJECT, PROFILES, TEAM, IDENTITY, IDS };
