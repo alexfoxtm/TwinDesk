@@ -571,7 +571,7 @@ function start() {
   });
   fileRecv.onBatch = (b) => {
     liveDone('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: fromName(b) }) : '');
-    if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
+    if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (rezume && rezume.received(b)) return; // a document taken here with ReZume: it opens
     if (b.kind === 'paste') fileClip.pasted(b);
     else if (b.files) hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: fromName(b) } });
@@ -912,16 +912,15 @@ function startPhone(server, pairing) {
   };
   // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
   {
-    const { PhonePhoto, copyPicture } = require('../../shared/phonephoto.js');
-    const phoneOn = () => { const c = phone.active.link.current; return !!(c && c.os === P.OS.ANDROID); };
+    const { PhonePhoto, copyPicture, captureTarget } = require('../../shared/phonephoto.js');
     phonePhoto = new PhonePhoto({
       send: (m) => phone.active.link.sendToClient(m),
-      phoneOn,
+      target: (mode) => captureTarget(phone.active.link.current, phone.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    pl.on('t:cam.capture', (m) => { if (m && m.on === false) phonePhoto.ended(); });
-    pl.on('closed', () => { if (phonePhoto && !phoneOn()) phonePhoto.ended(); }); // a phone left, and no Android remains
+    pl.on('t:cam.capture', (m, ctx) => { if (m?.on === false) phonePhoto.ended(ctx?.deviceId, m.request || ''); });
+    pl.on('closed', (ctx) => phonePhoto?.ended(ctx?.deviceId));
   }
   // Explorer's right-click › TwinDesk: Send to phone, Import / Capture from phone (the active phone).
   explorer = new Explorer({

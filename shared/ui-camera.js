@@ -177,9 +177,13 @@
         startBtn.disabled = !c.on || (!on && !!why);
         startBtn.title = !on && why ? UI.fill(why) : '';
         facingSeg.el.hidden = !phone;
-        const phoneHere = !!(phone && s.phone && s.phone.connected);
-        photoRow.hidden = !(phoneHere && api.takePhoto);
-        scanRow.hidden = !(phoneHere && api.scanDocument);
+        const connected = s.phone?.connected;
+        const caps = s.phone?.info?.caps || [];
+        const ios = connected?.os === 'ios';
+        const phoneHere = !!(phone && connected && (!ios || caps.includes('capture')));
+        const reportsModes = ios && (caps.includes('capture.photo') || caps.includes('capture.scan'));
+        photoRow.hidden = !(phoneHere && api.takePhoto && (!reportsModes || caps.includes('capture.photo')));
+        scanRow.hidden = !(phoneHere && api.scanDocument && (!reportsModes || caps.includes('capture.scan')));
         photoCard.hidden = photoRow.hidden && scanRow.hidden;
         rotate.disabled = !on;
         mirror.set(!!v.mirror);

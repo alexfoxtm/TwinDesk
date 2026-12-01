@@ -380,7 +380,7 @@ class Drop extends EventEmitter {
     if (b.ok && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(b.placed[0]);
     // Files › Put received files on the clipboard: Send files and shares, ready for ⌘V.
     if (b.ok && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(b.placed).catch(() => {});
-    this.emit('batch', { kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
+    this.emit('batch', { batch, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
   }
 
   // A file of a native drag (dragin.js): streamed into the drag's temp tree.

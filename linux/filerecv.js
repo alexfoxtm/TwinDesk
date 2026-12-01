@@ -303,7 +303,7 @@ class FileRecv {
     if (b.ok && b.reveal && !b.to) fm.showItems(b.placed);
     // Files › Put received files on the clipboard: Send files and shares, ready for Ctrl+V.
     if (b.ok && !b.to && b.kind === 'send' && this.settings.files.clipReceived) require('../shared/pastefiles.js').toClipboard(b.placed).catch(() => {});
-    if (this.onBatch) this.onBatch({ kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
+    if (this.onBatch) this.onBatch({ batch, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
     this.onChange();
   }
 

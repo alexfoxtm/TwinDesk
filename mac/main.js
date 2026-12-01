@@ -903,14 +903,14 @@ app.whenReady().then(() => {
   peer.on('closed', () => fileShelf?.refresh());
   // Camera › Take a photo with the phone (shared/phonephoto.js): its photo onto the clipboard.
   {
-    const { PhonePhoto, copyPicture } = require('../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget } = require('../shared/phonephoto.js');
     const pp = new PhonePhoto({
       send: (m) => peer.sendToClient(m),
-      phoneOn: () => !!peer.current && peer.current.os === P.OS.ANDROID,
+      target: (mode) => captureTarget(peer.current, svc.phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    peer.on('t:cam.capture', (m) => { if (m && m.on === false) pp.ended(); });
+    peer.on('t:cam.capture', (m, ctx) => { if (m?.on === false) pp.ended(ctx?.deviceId, m.request || ''); });
     peer.on('closed', () => pp.ended());
     svc.phonePhoto = pp;
     svc.takePhoto = () => pp.take();
@@ -1542,7 +1542,7 @@ app.whenReady().then(() => {
   });
   svc.drop.on('batch', (b) => {
     liveDone('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: peerLabel() }) : '');
-    if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
+    if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.rz && svc.rz.received(b)) return; // a document taken here: it opens
     if (b.kind === 'send') hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: peer.current ? peer.current.name : { key: 'the other computer' } } });
   });

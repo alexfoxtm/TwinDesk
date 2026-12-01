@@ -7,7 +7,7 @@
 'use strict';
 
 const assert = require('assert');
-const { PhonePhoto, WAIT_MS } = require('../phonephoto.js');
+const { PhonePhoto, captureTarget, WAIT_MS } = require('../phonephoto.js');
 
 (async () => {
   let on = true;
@@ -124,6 +124,23 @@ const { PhonePhoto, WAIT_MS } = require('../phonephoto.js');
   on = true;
   pp.ended();
   assert.strictEqual(pp.waiting, false);
+
+  const phone = { os: 'ios', deviceId: 'iphone', ws: {} };
+  const info = { caps: ['capture', 'capture.bound', 'capture.scan'] };
+  const requests = [];
+  const ios = new PhonePhoto({
+    send: (m) => requests.push(m),
+    target: (mode) => captureTarget(phone, info, mode),
+    copy: () => assert.fail('a scan must not be copied'),
+  });
+  assert.strictEqual(ios.take(), false);
+  assert.strictEqual(ios.scan(), true);
+  const request = requests[0].request;
+  assert.match(request, /^[a-f0-9-]{36}$/);
+  ios.ended('iphone', 'old-request');
+  assert.strictEqual(ios.arrived(['/d/other.pdf'], { from: 'iphone', batch: 'unrelated' }), false);
+  assert.strictEqual(ios.arrived(['/d/other.pdf'], { from: 'android', batch: request }), false);
+  assert.strictEqual(ios.arrived(['/d/scan.pdf'], { from: 'iphone', batch: request }), true);
 
   console.log('phonephoto: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

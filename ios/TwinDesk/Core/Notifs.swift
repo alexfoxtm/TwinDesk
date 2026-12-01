@@ -4,12 +4,18 @@
 // Bluetooth from iOS itself, ANCS, which needs no app: a separate piece of work on their side.)
 // And the phone's own details for the computer's tile (phone.info).
 import Foundation
+import CoreFoundation
 import UIKit
 
 final class Notifs: Feature {
     struct Item: Identifiable { let id = UUID(); let app: String; let title: String; let body: String; let at = Date() }
     private(set) var shown = 0
     private(set) var recent: [Item] = [] // this session's, newest first (the Overview's card)
+
+    func forget(_ id: String) {
+        core.store.setString(key(id), "")
+        if core.link.host?.id == id { sendPolicy() }
+    }
 
     func sendPolicy() {
         core.send(msg(Proto.T.notifPolicy, ["accept": core.sync.get("notifs", "in")]))
@@ -58,10 +64,72 @@ final class PhoneInfo: Feature {
         var m = msg(Proto.T.phoneInfo, [
             "model": core.store.model, "maker": "Apple", "release": d.systemVersion, "sdk": 0,
             "colors": ["#0a84ff", "#5e5ce6"], "app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
-            "platform": d.userInterfaceIdiom == .pad ? "ipados" : "ios", "caps": [String](),
+            "platform": d.userInterfaceIdiom == .pad ? "ipados" : "ios",
+            "caps": Modules.isOn(.camera, core.store) ? Capture.capabilities : [String](), // cam.capture is answered (Capture.swift)
         ])
         if level >= 0 { m["battery"] = Int(level * 100) }
         m["charging"] = d.batteryState == .charging || d.batteryState == .full
         core.send(m)
+    }
+}
+
+// Terminal task alerts (the computer's Local API › twindesk-notify, shared/task-alerts.js): the
+// computer tells this iPhone when a command it watches ends. On per computer (the computer's id and
+// certificate, so a computer paired again asks again), off by default. Only a label and the result
+// come; at most 8 a minute, each id once.
+final class TaskAlerts: Feature {
+    private var seen: [String] = []
+    private var recent: [TimeInterval] = []
+
+    private func key(_ id: String) -> String { "taskAlerts.\(id)" }
+
+    func enabled(_ host: Computer?) -> Bool {
+        guard let h = host, Modules.isOn(.notifications, core.store), paired(h) else { return false }
+        return core.store.string(key(h.id), "") == h.fp
+    }
+
+    private func paired(_ h: Computer) -> Bool {
+        guard ["mac", "win", "linux"].contains(h.os), let saved = core.store.host(h.id) else { return false }
+        return !h.fp.isEmpty && saved.fp == h.fp && saved.token == h.token && saved.os == h.os
+    }
+
+    func setEnabled(_ on: Bool) {
+        guard let h = core.link.host, core.connected, paired(h) else { return }
+        core.store.setString(key(h.id), on ? h.fp : "")
+        sendPolicy()
+        core.changed()
+    }
+
+    func forget(_ id: String) {
+        core.store.setString(key(id), "")
+        if core.link.host?.id == id { sendPolicy() }
+    }
+
+    func sendPolicy() {
+        guard let route = core.link.fileRoute(), let h = core.link.host else { return }
+        core.link.sendFile(msg(Proto.T.taskAlertPolicy, ["on": enabled(h)]), route: route)
+    }
+
+    override func onWelcome(_ host: Computer, _ m: JSON) { seen = []; recent = []; sendPolicy() }
+
+    override func onMessage(_ t: String, _ m: JSON) -> Bool {
+        guard t == Proto.T.taskAlert else { return t == Proto.T.taskAlertPolicy }
+        guard let route = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route),
+              enabled(core.link.host), let id = m["id"] as? String, Proto.isHex(id, min: 32, max: 32),
+              let title = m["title"] as? String, title.utf16.count <= 80,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              title.range(of: "[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", options: .regularExpression) == nil,
+              let value = m["ok"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(),
+              !seen.contains(id) else { return true }
+        seen.append(id)
+        if seen.count > 64 { seen.removeFirst() }
+        let now = ProcessInfo.processInfo.systemUptime
+        recent.removeAll { now - $0 >= 60 }
+        guard recent.count < 8 else { return true }
+        recent.append(now)
+        let ok = value.boolValue
+        Notifier.shared.fromComputer(id: "task." + id, app: tr("Task alerts"), title: title,
+                                     body: ok ? tr("Finished") : tr("Failed"), computer: core.link.host?.name ?? "Computer")
+        return true
     }
 }

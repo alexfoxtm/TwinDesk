@@ -29,6 +29,8 @@ final class Core: ObservableObject, LinkEvents {
     lazy var files = Files(self)
     lazy var fclip = FileClip(self)
     lazy var info = PhoneInfo(self)
+    lazy var taskAlerts = TaskAlerts(self) // terminal task alerts from the computer (Notifs.swift)
+    lazy var capture = Capture(self) // Camera › Take a photo / Scan document, asked by the computer (Capture.swift)
     lazy var mirror = Mirror(self)
     lazy var screen = Screen(self)
     lazy var sound = PcSound(self)
@@ -123,7 +125,7 @@ final class Core: ObservableObject, LinkEvents {
         discovery.wantSweep = { [unowned self] in !self.link.connected }
         discovery.onChange = { [unowned self] in self.refresh(); DispatchQueue.main.async { self.offBle(); self.ble.start() } }
         discovery.onInvite = { [unowned self] f in self.onInvite(f) }
-        features = [sync, clip, notifs, signer, files, fclip, info, mirror, screen, sound, remote, media, dev, smb, hub, camera, usb, ble, shareIn, mic, deck, videoHandoff, computers, mesh, drop, unlock]
+        features = [sync, clip, notifs, signer, files, fclip, info, capture, taskAlerts, mirror, screen, sound, remote, media, dev, smb, hub, camera, usb, ble, shareIn, mic, deck, videoHandoff, computers, mesh, drop, unlock]
         link.bleRx = { [unowned self] in self.ble.lastDown }
     }
 
@@ -518,6 +520,7 @@ final class Core: ObservableObject, LinkEvents {
         routeRevision += 1
         if resumeHost?.id == id { resumeHost = nil }
         if resumeLater?.id == id { resumeLater = nil }
+        taskAlerts.forget(id)
         link.forget(id)
     }
 
@@ -572,6 +575,10 @@ final class Core: ObservableObject, LinkEvents {
             guard session != nil, self.link.sessionID == session else { return }
             if t == "net.need" { return self.computerNeedsNetwork(m) }
             if t.hasPrefix("net.") { return } // the computers' Wi-Fi links (netlink.js): nothing more here
+            if t == "drop.route" {
+                self.capture.routeChanged()
+                self.taskAlerts.sendPolicy()
+            }
             if t == "mesh.view" {
                 guard let route = m["_filesRoute"] as? Link.FileRoute, self.link.fileRouteCurrent(route) else { return }
                 // The read-only roster and the manager share the same authenticated snapshot.

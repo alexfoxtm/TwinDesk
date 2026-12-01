@@ -112,6 +112,8 @@ final class Files: Feature {
         let id: String, url: URL, name: String, size: Int64, batch: String
         var state = "offered" // offered, accepted, sending, cancelled
         let route: Link.FileRoute?
+        var cleanup: (() -> Void)? // ownership of a temporary capture, through the last read
+        deinit { cleanup?() }
         var stop: (() -> Void)? // the transfer under way (fx2's ranges, fx's upload)
         init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?) {
             self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route
@@ -503,14 +505,15 @@ final class Files: Feature {
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.
     @discardableResult
-    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil) -> Bool {
-        guard core.connected, !urls.isEmpty else { return false }
+    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, cleanup: (() -> Void)? = nil) -> Bool {
+        guard core.connected, !urls.isEmpty, cleanup == nil || urls.count == 1 else { return false }
         if let route, !core.link.fileRouteCurrent(route) { return false }
         if !to.isEmpty {
             guard kind == "send", let route, advertisedRoute == route,
                   shareTargets.contains(where: { $0.id == to }) else { return false }
         }
-        let batch = UUID().uuidString
+        let batch = batchID ?? UUID().uuidString
+        guard !batches.contains(where: { $0.id == batch }) else { return false }
         var items: [(URL, String, Int64)] = []
         var seen = Set<String>()
         for (ui, u) in urls.enumerated() {
@@ -534,6 +537,7 @@ final class Files: Feature {
             let id = UUID().uuidString
             let leaf = (it.1 as NSString).lastPathComponent
             let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route)
+            file.cleanup = cleanup
             outgoing.append(file)
             var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
                                 "index": index, "count": items.count, "bytes": bytes]

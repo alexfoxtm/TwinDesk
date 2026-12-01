@@ -475,7 +475,7 @@ function start() {
   });
   fileRecv.onBatch = (b) => {
     liveDone('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: peerName() }) : '');
-    if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
+    if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (rezume && rezume.received(b)) return; // a document taken here: it opens
     if (b.kind === 'paste') fileClip.pasted(b);
     else if (b.files) hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: peerName() } });
@@ -629,14 +629,14 @@ async function startHost(guest) {
 function startPhone(server, pairing) {
   const pl = new PhoneLink(link, server);
   {
-    const { PhonePhoto, copyPicture } = require('../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget } = require('../shared/phonephoto.js');
     phonePhoto = new PhonePhoto({
       send: (m) => pl.sendToClient(m),
-      phoneOn: () => !!(pl.current && pl.current.os === P.OS.ANDROID),
+      target: (mode) => captureTarget(pl.current, phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    pl.on('t:cam.capture', (m) => { if (m && m.on === false) phonePhoto.ended(); });
+    pl.on('t:cam.capture', (m, ctx) => { if (m?.on === false) phonePhoto.ended(ctx?.deviceId, m.request || ''); });
     pl.on('closed', () => phonePhoto && phonePhoto.ended());
   }
   phone = new Phone({ server: pl, raw: server, discovery, pairing });

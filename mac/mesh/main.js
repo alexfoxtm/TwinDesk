@@ -1172,16 +1172,15 @@ app.whenReady().then(() => {
   svc.phoneViews.onUsbScreen = svc.ios.onUsbScreen;
   // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
   {
-    const { PhonePhoto, copyPicture } = require('../../shared/phonephoto.js');
-    const phoneOn = () => { const c = svc.phone.active.link.current; return !!(c && c.os === P.OS.ANDROID); };
+    const { PhonePhoto, copyPicture, captureTarget } = require('../../shared/phonephoto.js');
     const pp = new PhonePhoto({
       send: (m) => svc.phone.active.link.sendToClient(m),
-      phoneOn,
+      target: (mode) => captureTarget(svc.phone.active.link.current, svc.phone.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    phoneDir.on('t:cam.capture', (m) => { if (m && m.on === false) pp.ended(); });
-    phoneDir.on('closed', () => { if (!phoneOn()) pp.ended(); }); // a phone left, and no Android remains
+    phoneDir.on('t:cam.capture', (m, ctx) => { if (m?.on === false) pp.ended(ctx?.deviceId, m.request || ''); });
+    phoneDir.on('closed', (ctx) => pp.ended(ctx?.deviceId));
     svc.phonePhoto = pp;
     svc.takePhoto = () => pp.take();
     svc.scanDocument = () => pp.scan();
@@ -1464,7 +1463,7 @@ app.whenReady().then(() => {
   svc.filesRelay.notify = (key, vars) => hud.show('driven', { key: key.replace('file(s)', vars.count === 1 ? 'file' : 'files'), vars });
   svc.drop.on('batch', (b) => {
     if (svc.filesRelay.done(b)) return; // a phone's batch for another device: passed on (shared/files-relay.js)
-    if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
+    if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.rz && svc.rz.received(b)) return; // a document taken here with ReZume: it opens
     // The device it came from (dropset.js: b.from), not the selected one.
     const from = b.from ? hub.sessions.get(b.from) : null;

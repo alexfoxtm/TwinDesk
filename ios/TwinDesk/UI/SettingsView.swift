@@ -48,7 +48,12 @@ struct SettingsView: View {
                     let pages = Page.allCases.filter { !Modules.fixed.contains($0) }
                     ForEach(Array(pages.enumerated()), id: \.element) { i, p in
                         if i > 0 { Divider().padding(.leading, 46) }
-                        Toggle(isOn: Binding(get: { Modules.isOn(p, core.store) }, set: { Modules.set(p, $0, core.store); core.changed() })) {
+                        Toggle(isOn: Binding(get: { Modules.isOn(p, core.store) }, set: { on in
+                            Modules.set(p, on, core.store)
+                            if p == .notifications { core.taskAlerts.sendPolicy() }
+                            if p == .camera { core.capture.moduleChanged(); core.info.send() }
+                            core.changed()
+                        })) {
                             HStack(spacing: 12) {
                                 Image(systemName: p.icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                                     .frame(width: 28, height: 28).background(p.color, in: RoundedRectangle(cornerRadius: 7))

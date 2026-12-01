@@ -122,7 +122,7 @@ class Files(core: Core) : Feature(core) {
     fun recentActivity(): List<RecentFile> = synchronized(recentFiles) { recentFiles.toList() }
     val recent: List<String> get() = recentActivity().map { it.text }
 
-    private fun logLine(line: String) = synchronized(recentFiles) {
+    private fun logLine(line: String): Unit = synchronized(recentFiles) {
         recentFiles.addFirst(RecentFile(line, System.currentTimeMillis()))
         if (recentFiles.size > 20) recentFiles.removeLast()
     }
