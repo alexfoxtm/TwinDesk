@@ -202,6 +202,7 @@ fun DesktopOverview(
     spaceHold: String,
     onDone: () -> Unit,
     onDesktop: (String, String) -> Unit,
+    canSelectDisplay: (String) -> Boolean,
     onDisplay: (String) -> Unit,
     onMode: (String) -> Unit,
 ) {
@@ -262,6 +263,7 @@ fun DesktopOverview(
                     decodes = decodes,
                     spaceHold = spaceHold,
                     onDesktop = onDesktop,
+                    canSelectDisplay = canSelectDisplay,
                     onDisplay = onDisplay,
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
                 )
@@ -329,6 +331,7 @@ private fun OverviewList(
     decodes: PreviewDecodes,
     spaceHold: String,
     onDesktop: (String, String) -> Unit,
+    canSelectDisplay: (String) -> Boolean,
     onDisplay: (String) -> Unit,
     modifier: Modifier,
 ) {
@@ -338,9 +341,9 @@ private fun OverviewList(
     val displayCols = displayColumnCount(contentWidth, fontScale, catalog.displays.size)
     LazyColumn(modifier) {
         item(key = "displays", contentType = "displays") {
-            DisplayGrid(catalog, pendingDisplayId, displayCols, onDisplay)
+            DisplayGrid(catalog, pendingDisplayId, displayCols, canSelectDisplay, onDisplay)
         }
-        for (display in catalog.displays) {
+        for (display in catalog.displays.filter { it.desktops.isNotEmpty() }) {
             item(key = "head-${display.id}", contentType = "head") {
                 SectionLabel(display, contentWidth < 420f || fontScale >= 1.3f)
             }
@@ -440,6 +443,7 @@ private fun DisplayGrid(
     catalog: DesktopSelect.Catalog,
     pendingDisplayId: String,
     cols: Int,
+    canSelectDisplay: (String) -> Boolean,
     onDisplay: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -450,6 +454,7 @@ private fun DisplayGrid(
                         catalog = catalog,
                         display = display,
                         pendingDisplayId = pendingDisplayId,
+                        canSelectDisplay = canSelectDisplay,
                         onDisplay = onDisplay,
                         modifier = Modifier.weight(1f),
                     )
@@ -465,16 +470,22 @@ private fun DisplayCard(
     catalog: DesktopSelect.Catalog,
     display: DesktopSelect.Display,
     pendingDisplayId: String,
+    canSelectDisplay: (String) -> Boolean,
     onDisplay: (String) -> Unit,
     modifier: Modifier,
 ) {
     val position = catalog.displays.indexOf(display) + 1
     val label = display.name.ifBlank { tr("This screen") }
     val viewing = display.id == catalog.viewing
-    val switching = !viewing && display.id == pendingDisplayId
+    val switching = !viewing && (display.id == pendingDisplayId || display.selectionId == pendingDisplayId)
     val highlighted = viewing || switching
     val status = if (viewing) tr("Viewing") else if (switching) tr("Switching") else ""
-    val subtitle = if (display.primary) tr("Main display") else tr("Display {n}", "n" to position)
+    val subtitle = when {
+        display.slot != null && display.id == display.selectionId -> tr("Start virtual display")
+        display.slot != null -> tr("Virtual display")
+        display.primary -> tr("Main display")
+        else -> tr("Display {n}", "n" to position)
+    }
     val description = buildString {
         append(label).append(", ").append(subtitle)
         if (status.isNotEmpty()) append(", ").append(status)
@@ -486,7 +497,8 @@ private fun DisplayCard(
             .clip(RoundedCornerShape(16.dp))
             .background(if (highlighted) CardOn else Card)
             .border(if (highlighted) 1.5.dp else 0.dp, if (highlighted) Blue else Color.Transparent, RoundedCornerShape(16.dp))
-            .clickable(interactionSource = press, indication = ripple(color = Color.White.copy(alpha = 0.18f)), role = Role.Button) { onDisplay(display.id) }
+            .clickable(interactionSource = press, indication = ripple(color = Color.White.copy(alpha = 0.18f)),
+                enabled = !viewing && !switching && canSelectDisplay(display.selectionId), role = Role.Button) { onDisplay(display.selectionId) }
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .clearAndSetSemantics {
                 role = Role.Button

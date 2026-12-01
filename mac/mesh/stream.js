@@ -77,6 +77,7 @@ class Stream extends EventEmitter {
       this.viewer = null;
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
+      this.viewerUsesDisplayPicker = false;
       this.waitingPolicy = true;
       clearTimeout(this.policyTimer);
       this.policyTimer = setTimeout(() => {
@@ -87,23 +88,26 @@ class Stream extends EventEmitter {
     });
     server.on(`t:${P.T.SCREEN_POLICY}`, (msg, ctx) => {
       const c = this.server.current;
-      if (c?.os === P.OS.IOS && !this._currentIosMessage(ctx)) return;
+      if ((c?.os === P.OS.IOS || msg.displayPicker === true) && !this._currentViewerMessage(ctx)) return;
       const on = !!msg.accept;
       const moved = on && this.viewerSocket !== c?.conn;
       const usesInputEpoch = on && (msg.inputEpoch === true || (!moved && this.viewerUsesInputEpoch));
       const onChanged = on !== this.viewer || moved;
       const epochChanged = usesInputEpoch !== this.viewerUsesInputEpoch;
+      const picker = on && msg.displayPicker === true;
+      const pickerChanged = picker !== this.viewerUsesDisplayPicker;
       this.viewerSocket = on ? c?.conn : null;
       this.viewerUsesInputEpoch = usesInputEpoch;
+      this.viewerUsesDisplayPicker = picker;
       // A scoped viewer must not resize the shared virtual display.
-      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && !this.choice?.extra && on && msg.width > 0 && msg.height > 0) {
+      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && !this.choice?.extra && !this.viewerPicked && on && msg.width > 0 && msg.height > 0) {
         displayOverrideOwner.set(this.displays, this);
         this.displays.setOverride({ width: msg.width | 0, height: msg.height | 0 });
       }
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
       if (!onChanged) {
-        if (epochChanged) this.emit('change');
+        if (epochChanged || pickerChanged) this.emit('change');
         return;
       }
       this.viewer = on;
@@ -119,6 +123,7 @@ class Stream extends EventEmitter {
       this.viewer = null;
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
+      this.viewerUsesDisplayPicker = false;
       this.waitingPolicy = false;
       this._releaseDisplayOverride();
       if (!server.current) this._stopWindow('nothing connected');
@@ -131,13 +136,14 @@ class Stream extends EventEmitter {
     server.on('transport', () => {
       const c = server.current;
       if (!c) return;
+      if (this.pendingDisplayPick?.ws !== c.conn) this.pendingDisplayPick = null;
       const moved = this.active ? this.active.transport !== c.transport : this.view.status === 'waiting for Wi-Fi' && c.transport !== 'ble';
       if (moved) this.restart(`moved to ${c.transport === 'ble' ? 'Bluetooth' : 'Wi-Fi'}`);
     });
     for (const type of [P.T.RTC_ANSWER, P.T.RTC_ICE]) {
       server.on(`t:${type}`, (msg, ctx) => {
         if (server.current?.os === P.OS.IOS &&
-            (!this._currentIosMessage(ctx) || msg.session !== this.active?.session)) return;
+            (!this._currentViewerMessage(ctx) || msg.session !== this.active?.session)) return;
         this._toWindow('remote', msg);
       });
     }
@@ -171,7 +177,7 @@ class Stream extends EventEmitter {
     });
   }
 
-  _currentIosMessage(ctx) {
+  _currentViewerMessage(ctx) {
     const socket = this.server.current?.conn;
     return !!socket && ctx?.conn === socket;
   }
@@ -197,8 +203,9 @@ class Stream extends EventEmitter {
     this.displays.setOverride(null);
   }
 
-  targetChanged(unselected) {
-    if (this.choice?.extra) this._releaseDisplayOverride();
+  targetChanged(unselected, fromViewer) {
+    this.viewerPicked = fromViewer;
+    if (this.choice?.extra && !fromViewer) this._releaseDisplayOverride();
     if (!this.choice && this.scopeReason === 'extra' && !unselected) {
       this.scopeReason = null;
       this.scopedShare = this.scopedStop = false;
@@ -220,7 +227,7 @@ class Stream extends EventEmitter {
       this.stop();
       return;
     }
-    if (this.choice?.extra) return; // sendScreenState adds the catalog for this slot.
+    if (this.choice?.extra || this.viewerUsesDisplayPicker) return; // sendScreenState adds the catalog.
     const key = JSON.stringify(m);
     if (this.screenState?.socket === c.conn && this.screenState.key === key) return;
     if (this.server.sendToClient(m)) this.screenState = { socket: c.conn, key };
@@ -240,7 +247,7 @@ class Stream extends EventEmitter {
   }
 
   _scopedControl(msg, ctx) {
-    if ((!this.scopedScreen && !this.choice?.extra) || !this._currentIosMessage(ctx) ||
+    if ((!this.scopedScreen && !this.choice?.extra) || !this._currentViewerMessage(ctx) ||
         this.server.route.session?.inbound()?.ws !== ctx.conn) return;
     const sharing = this.getSettings().sharing;
     if (msg.share === false) {
@@ -508,12 +515,14 @@ class Stream extends EventEmitter {
   viewedDisplay() {
     const generation = this.noteViewIdentity();
     const target = this._target();
+    if (this.viewerUsesDisplayPicker && (!this.active || this.active.session !== this.session ||
+        this.active.socket !== this.server.current?.conn)) return null;
     if (this.choice?.extra && (!this._captures(target) || this.active.session !== this.session ||
         this.active.socket !== this.server.current?.conn || this.view.status !== 'live' || !this._sharing())) return null;
     const view = require('../../shared/mac-spaces.js').viewedDisplay({
       viewer: this.viewer,
       waitingPolicy: this.waitingPolicy,
-      sharing: this.getSettings().sharing.on === true,
+      sharing: this._sharing(),
       choiceMode: this.choice && this.choice.mode,
       activeId: this.active ? this.active.displayId : null,
       want: target,
@@ -543,12 +552,15 @@ class Stream extends EventEmitter {
   }
 
   _stopWindow(status, waiting = false) {
+    if (!waiting) this.pendingDisplayPick = null;
     this.session++;
     this.awaitingDisplay = false;
     if (!waiting) {
       this.displays.hold?.(this, false);
       this.displays.captureWanted?.(this, false);
     }
+    const extraHold = !waiting && this.extraPickHold;
+    if (extraHold) this.extraPickHold = null;
     clearTimeout(this.retryTimer);
     this._releaseAudio();
     this.audio.on = false;
@@ -556,6 +568,7 @@ class Stream extends EventEmitter {
     this._toWindow('stop', {});
     Object.assign(this.view, { fps: 0, mbps: 0 });
     this._setStatus(status);
+    if (extraHold) this.displays.holdExtra(extraHold, null);
   }
 
   // Sharing off: tell Windows too, so it shows "Mac is not sharing".

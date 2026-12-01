@@ -2,7 +2,8 @@
 // ../displays.js and what screen sharing per device needs of it (streams.js, shared/screen-mesh.js).
 'use strict';
 
-const { Displays } = require('../displays');
+const { Displays, MAX_EXTRA } = require('../displays');
+const Spaces = require('../../shared/mac-spaces.js');
 
 class MeshDisplays extends Displays {
   constructor(helper, getSettings) {
@@ -15,6 +16,30 @@ class MeshDisplays extends Displays {
 
   virtualTarget() {
     return this.list().find((d) => d.virtual) || null;
+  }
+
+  viewerOffer(remote, allowSlots = true) {
+    const configurations = this.wantedExtras();
+    const list = this.list();
+    const meshSlots = Array.from({ length: allowSlots ? MAX_EXTRA : 0 }, (_, index) => {
+      const slot = index + 1;
+      return { slot, name: configurations.find((v) => v.slot === slot)?.name || `TwinDesk ${slot + 1}`,
+        displayId: list.find((d) => d.extra === slot)?.id };
+    });
+    return Spaces.catalogOffer(list, { remote, held: this.holds.has('apps-open'), mesh: true, meshSlots });
+  }
+
+  async startViewerSlot(slot, save, owner) {
+    if (!Number.isInteger(slot) || slot < 1 || slot > MAX_EXTRA) return null;
+    const list = this.wantedExtras();
+    const config = list.find((v) => v.slot === slot) || { slot, name: `TwinDesk ${slot + 1}`, width: 1920, height: 1080, hiDPI: false };
+    if (!list.includes(config)) {
+      this.getSettings().virtuals = [...list, config];
+      save();
+    }
+    const applying = owner && this.holdExtra(owner, slot);
+    if (!this.extraDisplay(slot)) await (applying || this.applyVirtual());
+    return this.wantedExtras().includes(config) ? this.extraDisplay(slot) : null;
   }
 
   // This Mac's displays as the screen-mesh model (shared/screen-mesh.js): physical pixels, positions

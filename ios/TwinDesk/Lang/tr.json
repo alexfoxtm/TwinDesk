@@ -1121,5 +1121,14 @@
   "Scan document": "Belge tara",
   "Take a photo": "Fotoğraf çek",
   "Task alerts": "Görev uyarıları",
-  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "TwinDesk kapandıktan sonra da saklamak için Pano veya Bildirimler sayfasında Geçmişi sakla'yı açın"
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "TwinDesk kapandıktan sonra da saklamak için Pano veya Bildirimler sayfasında Geçmişi sakla'yı açın",
+  "Couldn’t change the desktop": "Masaüstü değiştirilemedi",
+  "Desktop {n}": "Masaüstü {n}",
+  "Displays & desktops": "Ekranlar ve masaüstleri",
+  "Main display": "Ana ekran",
+  "Start virtual display": "Sanal ekranı başlat",
+  "Switching": "Geçiliyor",
+  "The screen didn’t change": "Ekran değişmedi",
+  "This screen": "Bu ekran",
+  "Viewing": "İzleniyor"
 }

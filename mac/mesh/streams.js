@@ -15,13 +15,14 @@
 const { EventEmitter } = require('events');
 const S = require('../../shared/screen-mesh.js');
 const Spaces = require('../../shared/mac-spaces.js');
+const Picks = require('../../shared/screen-pick.js');
 const P = require('../../shared/protocol.js');
 const { IN_TYPES } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 
 class StreamSet extends EventEmitter {
   // hub: hub.js; server: the Server; make(peer) -> Stream; displays: Displays (model()).
-  constructor({ hub, server, make, displays, input, swapKeys }) {
+  constructor({ hub, server, make, displays, input, swapKeys, startSlot }) {
     super();
     Object.assign(this, { hub, server, make, displays, input, swapKeys });
     this.byId = new Map();
@@ -36,6 +37,7 @@ class StreamSet extends EventEmitter {
     for (const s of hub.sessions.list()) if (s.connected) this._ensure(s.id);
     // Publish after the hub settles selection, including a pending user Connect.
     hub.on('change', () => this.syncScopedScreens());
+    if (startSlot) hub.bus.on(P.T.SCREEN_PICK, (msg, id, source, ws) => this._onDisplayPick(msg, { id, source, ws }, startSlot));
     if (input) {
       for (const type of IN_TYPES) hub.bus.on(type, (m, id, source, ws) => this._onInput(m, id, source, ws));
       hub.bus.on(P.T.CLIP_REQUEST, (_m, id, source, ws) => {
@@ -86,6 +88,7 @@ class StreamSet extends EventEmitter {
 
   _syncScopedScreen(st) {
     const selected = this.hub.selectedId;
+    if (st.pendingDisplayPick && !this.viewerCanPick(st)) st.pendingDisplayPick = null;
     const input = this._syncScreenInput(st);
     st.syncScopedScreen?.(selected !== null && selected !== st.peer.id, input);
   }
@@ -136,7 +139,16 @@ class StreamSet extends EventEmitter {
   desktopSwitchGate({ id, source, ws }) {
     const still = Spaces.meshGate(() => this.hub.sessions.get(id), source);
     const st = this.byId.get(id);
-    if (!still || !st?.choice?.extra) return still;
+    if (!still) return null;
+    const sameViewer = () => still() && source.ws === ws && st.peer.current?.conn === ws &&
+      st.viewerSocket === ws && st.viewer === true && !!st.viewedDisplay();
+    if (st?.viewerUsesDisplayPicker && !sameViewer()) return null;
+    if (!st?.choice?.extra) return st?.viewerUsesDisplayPicker ? sameViewer : still;
+    // Android's catalog controls can switch desktops through SpaceSwitch's exact
+    // picture fence. This does not grant Android raw input on an added display.
+    if (st.peer.current?.os === P.OS.ANDROID && st.viewerUsesDisplayPicker) {
+      return sameViewer;
+    }
     const grant = st.inputGrant;
     if (!ws || source.ws !== ws || grant?.socket !== ws || !grant.epochRequired) return null;
 
@@ -236,8 +248,61 @@ class StreamSet extends EventEmitter {
     return this.active.audio;
   }
 
+  viewerOffer(st) {
+    return st?.viewerUsesDisplayPicker === true ? this.displays.viewerOffer(this.viewerCanPick(st))
+      : Spaces.catalogOffer(this.displays.list(), { mesh: true });
+  }
+
+  viewerCanPick(st) {
+    return st?.viewer === true && st.viewerSocket === st.peer.current?.conn && st._sharing() && st.choice?.mode !== 'none' &&
+      st.getSettings().sharing.remote !== false && !this.displays.holds.has('apps-open');
+  }
+
+  viewerModes(st, offer) {
+    if (!offer.offerDisplays) return [];
+    const modes = offer.named.length ? ['mirror'] : [];
+    const otherExtends = [...this.byId.values()].some((other) => other !== st && this.table[other.peer.id]?.mode === 'virtual');
+    if (!otherExtends) modes.push('extend');
+    return modes;
+  }
+
+  _onDisplayPick(msg, ctx, startSlot) {
+    const { id, source, ws } = ctx;
+    const owns = Spaces.meshGate(() => this.hub.sessions.get(id), source);
+    if (!owns || source.ws !== ws || !Number.isSafeInteger(msg.request) || msg.request <= 0) return;
+    const reply = (result) => {
+      if (owns() && source.ws === ws) this.hub.bus.send(id, { t: P.T.SCREEN_PICK_RESULT, request: msg.request, ...result });
+    };
+    this.pickForViewer(msg, ctx, startSlot).then(reply, () => reply({ ok: false, error: 'display' }));
+  }
+
+  async pickForViewer(msg, { id, source, ws }, startSlot) {
+    const st = this.byId.get(id);
+    const owns = Spaces.meshGate(() => this.hub.sessions.get(id), source);
+    const allowed = () => owns?.() && source.ws === ws && this.byId.get(id) === st &&
+      st?.peer.current?.conn === ws && st.viewerSocket === ws && st.viewerUsesDisplayPicker && this.viewerCanPick(st);
+    if (!allowed()) return { ok: false, error: 'stale' };
+    const offer = this.viewerOffer(st);
+    const choice = Picks.scopedChoice(msg, offer, this.viewerModes(st, offer));
+    if (!choice) return { ok: false, error: 'display' };
+    const pick = st.pendingDisplayPick = { ws };
+    const hold = choice.displaySlot != null && !st.getSettings().sharing.on ? pick : null;
+    try {
+      if (choice.displaySlot != null) {
+        const d = (!hold && this.displays.extraDisplay(choice.displaySlot)) || await startSlot(choice.displaySlot, hold);
+        if (!allowed() || st.pendingDisplayPick !== pick) return { ok: false, error: 'stale' };
+        if (!d) return { ok: false, error: 'display' };
+        Object.assign(choice, { displayId: d.id, displayInstance: d.extraInstance });
+      }
+      return this.setTarget(id, choice, { fromViewer: true, hold });
+    } finally {
+      if (st.pendingDisplayPick === pick) st.pendingDisplayPick = null;
+      if (hold && st.extraPickHold !== hold) this.displays.holdExtra(hold, null);
+    }
+  }
+
   // choice: { mode: 'default'|'none'|'mirror'|'virtual', displayId? }. 'default' follows the shared settings again.
-  setTarget(id, choice) {
+  setTarget(id, choice, { fromViewer = false, hold = null } = {}) {
     const st = this.byId.get(id);
     if (!st) return { ok: false, error: 'device' };
     const ids = [...this.byId.keys()];
@@ -261,14 +326,19 @@ class StreamSet extends EventEmitter {
         : choice.mode === 'mirror' ? { mode: 'mirror', displayId: extra ? `extra:${extra.extra}` : displayId } : { mode: choice.mode };
       const r = S.setChoice(this.table, id, want, ids, tableDisplays);
       if (!r.ok) return r;
-      this.table = r.table;
+      if (fromViewer) this.table = { ...this.table, [id]: r.table[id] };
+      else this.table = r.table;
       st.choice = choice.mode === 'mirror'
         ? { mode: 'mirror', ...(extra ? { extra: extra.extra } : { displayId: Number(choice.displayId) }) }
         : { mode: choice.mode };
     }
-    st.targetChanged?.(this.hub.selectedId !== null && this.hub.selectedId !== id);
+    st.pendingDisplayPick = null;
+    const previousHold = st.extraPickHold;
+    st.extraPickHold = hold;
+    st.targetChanged?.(this.hub.selectedId !== null && this.hub.selectedId !== id, fromViewer);
     if (typeof st.noteViewIdentity === 'function') st.noteViewIdentity();
     st.restart('target choice');
+    if (previousHold) this.displays.holdExtra(previousHold, null);
     this.emit('change');
     return { ok: true };
   }

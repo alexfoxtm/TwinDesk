@@ -103,11 +103,18 @@ function startWeb(o) {
     say: (title, body) => o.say(title, body),
     capture, camRecv, notifSource: o.notifs || null, devLocal: o.devLocal || null,
     smbInfo: o.smbInfo || null, media, touch: o.touch === true, extendable: () => !!(o.extend && o.extend.can()),
+    screenPicker: o.screenPicker,
   });
   fs.mkdirSync(hub.dir, { recursive: true });
 
   // The viewer's mouse, keyboard and pen; the Remote page's touchpad, keyboard and gamepad.
-  if (o.input) o.input(hub.inBus, () => target);
+  if (o.input) o.input(hub.inBus, () => {
+    if (!o.screenPicker) return target;
+    if (hub.screen.status !== 'live') return null;
+    const active = capture.active;
+    const display = active?.displayBinding ? active.displayBinding.target() : active?.target;
+    return display?.extra ? null : display;
+  });
   let remote = null;
   if (o.remote) {
     const rcfg = {

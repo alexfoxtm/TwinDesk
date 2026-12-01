@@ -47,15 +47,15 @@ function namedRows(list) {
   return out;
 }
 
-// Which displays a screen.state catalog may name. mesh never offers a switch to another
-// display: one viewer's choice must not move another viewer's picture. Names are still
-// returned so the viewed display can be labeled. They are not part of the revision.
+// Which displays a screen.state catalog may name. Multi-device callers pass their
+// slot list only when the viewer has a per-device assignment path.
 function catalogOffer(list, opts) {
   const c = opts || {};
   let named = [];
-  try { named = require('./screen-pick.js').shareable(list); } catch (_) { named = []; }
-  const offerDisplays = c.mesh !== true && c.remote !== false && c.held !== true && named.length > 0;
-  return { named, offerDisplays };
+  try { named = require('./screen-pick.js').shareable(list, Array.isArray(c.meshSlots)); } catch (_) { named = []; }
+  const meshSlots = Array.isArray(c.meshSlots) ? c.meshSlots : null;
+  const offerDisplays = (c.mesh !== true || meshSlots !== null) && c.remote !== false && c.held !== true && (named.length > 0 || meshSlots !== null);
+  return { named, offerDisplays, ...(offerDisplays && meshSlots !== null ? { meshSlots } : {}) };
 }
 
 function fnv(s) {
@@ -211,24 +211,30 @@ function desktopCatalog(look, viewed, namedDisplays, opts) {
   const byId = new Map(rows.map((r) => [r.cgId, r]));
   const picked = [];
   const seen = new Set();
-  const add = (row, name, primary) => {
-    if (!row || seen.has(row.cgId) || picked.length >= MAX_DISPLAYS) return;
+  const slots = offerDisplays && Array.isArray(opts.meshSlots) ? opts.meshSlots : null;
+  const limit = slots ? MAX_DISPLAYS + 5 : MAX_DISPLAYS;
+  const add = (row, name, primary, slot, selectable) => {
+    if (!row || seen.has(row.cgId) || picked.length >= limit) return;
     seen.add(row.cgId);
-    picked.push({ row, name: cleanLabel(name), primary: primary === true });
+    picked.push({ row, name: cleanLabel(name), primary: primary === true, slot, selectable });
   };
   const vid = viewedId(viewed);
   const labelOf = (id) => named.find((n) => n.id === id) || {};
   if (offerDisplays) {
-    for (const n of named) add(byId.get(n.id), n.name, n.primary);
+    for (const n of named) add(byId.get(n.id) || (slots && { cgId: n.id, spaces: [] }), n.name, n.primary, null, true);
+    for (const v of slots || []) {
+      const id = v.displayId == null ? `slot:${v.slot}` : String(v.displayId);
+      add(byId.get(id) || { cgId: id, spaces: [] }, v.name, false, v.slot, true);
+    }
     // Extend's virtual display is not a mirror choice, but it is the picture on screen.
     // Keep it, dropping the last mirror choice if the list is already full.
-    if (vid && !seen.has(vid) && byId.get(vid)) {
-      if (picked.length >= MAX_DISPLAYS) {
+    if (vid && !seen.has(vid) && (slots || byId.get(vid))) {
+      if (picked.length >= limit) {
         const dropped = picked.pop();
         if (dropped) seen.delete(dropped.row.cgId);
       }
       const n = labelOf(vid);
-      add(byId.get(vid), n.name, n.primary);
+      add(byId.get(vid) || { cgId: vid, spaces: [] }, n.name || (slots && viewed.label), n.primary);
     }
   } else if (vid) {
     const n = labelOf(vid);
@@ -247,6 +253,8 @@ function desktopCatalog(look, viewed, namedDisplays, opts) {
       count: spaces.length,
       truncated: spaces.length > listed.length,
       spaces: listed,
+      ...(slots && item.selectable ? { selectable: true } : {}),
+      ...(item.slot ? { slot: item.slot } : {}),
     };
   });
   let viewing = '';
@@ -266,7 +274,7 @@ function desktopCatalog(look, viewed, namedDisplays, opts) {
     viewing,
     viewGen,
     capture: capture == null ? 0 : capture,
-    displays: displays.map((d) => ({ id: d.id, current: d.current, count: d.count, truncated: d.truncated, spaces: d.spaces })),
+    displays: displays.map((d) => ({ id: d.id, current: d.current, count: d.count, truncated: d.truncated, spaces: d.spaces, slot: d.slot })),
   }));
   const out = { rev, viewing, displays };
   if (viewGen != null) out.viewGen = viewGen;
@@ -334,7 +342,7 @@ function planSelect(look, request) {
   const mine = displays.find((d) => d.cgId === displayId);
   if (!mine || !mine.current) return { ok: false, why: mine ? 'unavailable' : 'display' };
   if (mine.spaces.length !== count || mine.spaces[index] !== spaceId) return { ok: false, why: 'stale' };
-  const cat = desktopCatalog(look, request && request.viewed, request && request.named, { offerDisplays: !!(request && request.offerDisplays) });
+  const cat = desktopCatalog(look, request && request.viewed, request && request.named, request);
   if (!cat || cat.rev !== rev) return { ok: false, why: 'stale' };
   if (!cat.displays.some((d) => d.id === displayId)) return { ok: false, why: 'display' };
   const already = mine.current === spaceId;

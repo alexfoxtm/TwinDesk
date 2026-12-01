@@ -623,4 +623,12 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Laser": "Lazer",
   "Hold to point the laser": "Lazerle göstermek için basılı tutun",
   "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "{name} üzerinde ekran yakalama kullanılamıyor. Mac’in kilidini ve Ekran Kaydı ayarlarını kontrol edin. Yeniden deneniyor…",
+  "Couldn’t change the desktop": "Masaüstü değiştirilemedi",
+  "Desktop {n}": "Masaüstü {n}",
+  "Displays & desktops": "Ekranlar ve masaüstleri",
+  "Main display": "Ana ekran",
+  "Start virtual display": "Sanal ekranı başlat",
+  "The screen didn’t change": "Ekran değişmedi",
+  "This screen": "Bu ekran",
+  "Viewing": "Görüntüleniyor",
 } };

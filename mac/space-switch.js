@@ -40,7 +40,7 @@ function mapWhy(error) {
 }
 
 class SpaceSwitch {
-  constructor({ listen, helper, enabled, authorize, targetFor, reply, names, offerDisplays }) {
+  constructor({ listen, helper, enabled, authorize, targetFor, reply, names, offerDisplays, catalogOffer }) {
     this.helper = helper;
     this.enabled = enabled;
     this.authorize = authorize;
@@ -48,18 +48,20 @@ class SpaceSwitch {
     this.reply = reply;
     this.names = names || (() => []);
     this.offerDisplays = offerDisplays || (() => false);
+    this.catalogOffer = catalogOffer || (() => ({ named: this.names(), offerDisplays: this.offerDisplays() === true }));
     this.tail = Promise.resolve();
     this.seq = 0;
-    listen((msg, ctx) => {
-      // Bind the originating session, and the display it was looking at, before queuing.
-      // A later connection with the same device id must not inherit the action, and a
-      // queued action must not switch whatever display is current when it dequeues.
-      const still = this.authorize(ctx);
-      let captured = null;
-      try { captured = S.viewToken(this.targetFor(ctx)); } catch (_) { captured = null; }
-      const run = this.tail.then(() => this._one(msg, ctx, still, captured));
-      this.tail = run.catch((e) => console.error('[spaces]', e && e.message));
-    });
+    listen((msg, ctx) => this.enqueue(msg, ctx));
+  }
+
+  enqueue(msg, ctx) {
+    // Bind the session and display at receipt, before joining the shared helper queue.
+    const still = this.authorize(ctx);
+    let captured = null;
+    try { captured = S.viewToken(this.targetFor(ctx)); } catch (_) { captured = null; }
+    const run = this.tail.then(() => this._one(msg, ctx, still, captured));
+    this.tail = run.catch((e) => console.error('[spaces]', e && e.message));
+    return run;
   }
 
   handle(msg, ctx) {
@@ -99,11 +101,9 @@ class SpaceSwitch {
     }
     let plan;
     if (absolute) {
-      let named = [];
-      let offer = false;
+      let offer;
       try {
-        named = this.names();
-        offer = this.offerDisplays() === true;
+        offer = this.catalogOffer(ctx);
       } catch (_) {
         return this._reply(ctx, { ok: false, why: 'unavailable', dir });
       }
@@ -117,8 +117,7 @@ class SpaceSwitch {
         count: absolute.count,
         rev: absolute.rev,
         viewed,
-        named: Array.isArray(named) ? named : [],
-        offerDisplays: offer,
+        ...offer,
       });
     } else {
       plan = S.planSwitch(look, { displayId: resolved.displayId, dir });

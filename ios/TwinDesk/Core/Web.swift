@@ -28,6 +28,7 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         move: (kind, a, b, smooth) => post({ k: 'move', kind, a, b, smooth: !!smooth }),
         ready: () => post({ k: 'ready' }),
         playing: (w, h) => post({ k: 'playing', w, h }),
+        videoState: (_, session, playing) => post({ k: 'videoState', session, playing }),
         haptic: () => post({ k: 'haptic' }),
         tick: () => post({ k: 'tick' }),
         event: (name) => post({ k: 'event', name: String(name) }),
@@ -138,6 +139,8 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
             onEvent("ready", nil)
         case "playing":
             onEvent("playing", ["w": (o["w"] as? NSNumber)?.intValue ?? 0, "h": (o["h"] as? NSNumber)?.intValue ?? 0])
+        case "videoState":
+            if page == "viewer.html", message.frameInfo.isMainFrame { onEvent(k, o) }
         #if DEBUG
         case "netemSample":
             if page == "viewer.html", message.frameInfo.isMainFrame, NetemRoute.configured != nil { onEvent(k, o) }

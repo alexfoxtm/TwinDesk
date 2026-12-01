@@ -623,4 +623,12 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Laser": "激光笔",
   "Hold to point the laser": "按住以使用激光笔",
   "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "无法捕捉 {name} 的屏幕。请检查 Mac 的锁定状态和屏幕录制设置。正在重试…",
+  "Couldn’t change the desktop": "无法切换桌面",
+  "Desktop {n}": "桌面 {n}",
+  "Displays & desktops": "显示器与桌面",
+  "Main display": "主显示器",
+  "Start virtual display": "启动虚拟显示器",
+  "The screen didn’t change": "屏幕未切换",
+  "This screen": "此屏幕",
+  "Viewing": "正在查看",
 } };

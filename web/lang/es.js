@@ -623,4 +623,12 @@ window.TwinDeskWeb = { lang: 'es', messages: {
   "{sent} of {size}": "{sent} de {size}",
   "{what} and {last} are turned off for this {device} on {name}. Turn them on in TwinDesk there, on this device’s page.": "{what} y {last} están desactivados para este {device} en {name}. Actívalos en TwinDesk allí, en la página de este dispositivo.",
   "{what} is turned off for this {device} on {name}. Turn it on in TwinDesk there, on this device’s page.": "{what} está desactivado para este {device} en {name}. Actívalo en TwinDesk allí, en la página de este dispositivo.",
+  "Couldn’t change the desktop": "No se pudo cambiar de escritorio",
+  "Desktop {n}": "Escritorio {n}",
+  "Displays & desktops": "Pantallas y escritorios",
+  "Main display": "Pantalla principal",
+  "Start virtual display": "Iniciar pantalla virtual",
+  "The screen didn’t change": "La pantalla no cambió",
+  "This screen": "Esta pantalla",
+  "Viewing": "En pantalla",
 } };

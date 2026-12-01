@@ -1121,5 +1121,14 @@
   "Scan document": "Escanear documento",
   "Take a photo": "Hacer una foto",
   "Task alerts": "Avisos de tareas",
-  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Activa Guardar historial en la página Portapapeles o Notificaciones para conservarlo al cerrar TwinDesk"
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Activa Guardar historial en la página Portapapeles o Notificaciones para conservarlo al cerrar TwinDesk",
+  "Couldn’t change the desktop": "No se pudo cambiar el escritorio",
+  "Desktop {n}": "Escritorio {n}",
+  "Displays & desktops": "Pantallas y escritorios",
+  "Main display": "Pantalla principal",
+  "Start virtual display": "Iniciar pantalla virtual",
+  "Switching": "Cambiando",
+  "The screen didn’t change": "La pantalla no cambió",
+  "This screen": "Esta pantalla",
+  "Viewing": "Viendo"
 }

@@ -56,7 +56,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   });
   const observeNetem = process.env.TWINDESK_NETEM_PHONE && require('../netem-trace.js').observeNetemStream;
   const streamSwap = (c) => !!(c && s().keys.swapCtrlCmd !== false && P.keySwapNeeded(P.OS.MAC, c.os));
-  const stream = new StreamSet({ hub: meshHub, server, displays, input, swapKeys: streamSwap, make: (peer) => {
+  const startSlot = (slot, owner) => displays.startViewerSlot(slot, () => store.saveSettings(s()), owner);
+  const stream = new StreamSet({ hub: meshHub, server, displays, input, swapKeys: streamSwap, startSlot, make: (peer) => {
     const target = new Stream(peer, displays, s, hub);
     if (observeNetem) observeNetem(target, peer, s, meshHub);
     return target;
@@ -68,14 +69,14 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     listen: (fn) => meshHub.bus.on(P.T.SCREEN_SPACE, (msg, id, source, ws) => fn(msg, { id, source, ws })),
     helper,
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
-    authorize: (ctx) => stream.desktopSwitchGate(ctx),
+    authorize: (ctx) => ctx.web ? ctx.still : stream.desktopSwitchGate(ctx),
     targetFor: (ctx) => {
+      if (ctx.web) return ctx.view();
       const st = ctx && stream.byId.get(ctx.id);
       return st ? st.viewedDisplay() : null;
     },
-    reply: (ctx, msg) => meshHub.bus.send(ctx.id, msg),
-    names: () => Spaces.catalogOffer(displays.list(), { remote: s().sharing.remote !== false, held: displays.holds.has('apps-open'), mesh: true }).named,
-    offerDisplays: () => false,
+    reply: (ctx, msg) => ctx.web ? ctx.reply(msg) : meshHub.bus.send(ctx.id, msg),
+    catalogOffer: (ctx) => ctx.web ? ctx.offer() : stream.viewerOffer(stream.byId.get(ctx.id)),
   });
   const spaceLook = new SpaceLook(helper, pushState);
   let lookTimer = null;

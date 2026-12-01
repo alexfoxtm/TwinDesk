@@ -339,6 +339,7 @@ function publishState() {
     if (manage) manage.tick(); // the mesh manager: what this Mac can do, to every device
     if (svc) svc.stream.syncScopedScreens();
     sendScreenState();
+    if (web?.hub.screen.video) web.hub.refreshScreen();
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
     updateTray();
 }
@@ -408,8 +409,6 @@ function sendScreenState() {
     if (previewShots) previewShots.kick();
     return;
   }
-  // No display list. Mesh has one capture and one input target, and each device can be off or on
-  // its own screen. A phone pick would clear that choice and move every viewer that follows it.
   if (!settings.sharing.on) sharingBy = '';
   // by: who asked for it. Only that device's Monitor 2 opens by itself; the others' would watch too, and
   // the picture went to whichever answered (a Monitor 2 on every computer of the mesh opened).
@@ -417,7 +416,7 @@ function sendScreenState() {
   const ids = hub.bus.connectedIds();
   // Displays & desktops (#264), per device: the read covers every display (it never opens Mission Control
   // nor changes a desktop, mac-helper Spaces.swift); each device's spaces and desktops are for the display
-  // that device is shown. Another viewer's display is not a choice for it.
+  // that device is shown. New viewers also get the targets they may assign to themselves.
   const Spaces = require('../../shared/mac-spaces.js');
   const viewedBy = new Map(ids.map((pid) => {
     const st = svc.stream && svc.stream.byId ? svc.stream.byId.get(pid) : null;
@@ -434,7 +433,7 @@ function sendScreenState() {
     },
   });
   const look = svc.spaceLook ? svc.spaceLook.current() : null;
-  const offer = Spaces.catalogOffer(svc.displays.list(), { remote: settings.sharing.remote !== false, held: !!(svc.displays.holds && svc.displays.holds.has('apps-open')), mesh: true });
+  const legacyOffer = Spaces.catalogOffer(svc.displays.list(), { mesh: true });
   const spaceHold = Spaces.spaceHold(look);
   const per = [];
   const sockets = new Map();
@@ -443,12 +442,21 @@ function sendScreenState() {
     const session = hub.sessions.get(pid);
     const ios = session?.peerOs === P.OS.IOS;
     const extra = ios && st?.choice?.extra;
-    if (st?.scopedScreen && !extra) continue;
+    const picker = st?.viewerUsesDisplayPicker === true;
+    if (st?.scopedScreen && !extra && !picker) continue;
     const viewed = viewedBy.get(pid);
     const input = ios || st?.choice?.extra ? !!st?.inputGrant : !!svc.input.enabled();
-    const state = extra ? st.screenView(input) : msg;
+    const state = extra || st?.scopedScreen ? st.screenView(input) : msg;
+    const offer = picker ? svc.stream.viewerOffer(st) : legacyOffer;
+    const desktopControl = input || (picker && session?.peerOs === P.OS.ANDROID && svc.input.enabled());
     const m = { ...state, spaces: Spaces.offerSpaces(look, viewed), input };
-    const desktops = Spaces.desktopCatalog(look, viewed, offer.named, { offerDisplays: false });
+    if (picker) {
+      Object.assign(m, { displayPicker: offer.offerDisplays, desktopControl,
+        mode: st._target()?.virtual && (st.choice?.mode === 'virtual' || !svc.displays.fallbackOnly()) ? 'extend' : 'mirror',
+        modes: state.on ? svc.stream.viewerModes(st, offer) : state.modes });
+      if (st.choice?.mode === 'none') Object.assign(m, { on: false, modes: [], remote: false });
+    }
+    const desktops = Spaces.desktopCatalog(look, viewed, offer.named, offer);
     if (desktops) m.desktops = desktops;
     if (spaceHold) m.spaceHold = spaceHold;
     per.push([pid, m]);
@@ -1802,6 +1810,29 @@ function setupWeb() {
     open: (p) => shell.openPath(p),
     capture: { audio: 'helper', hub: svc.hub, worklet: path.join(__dirname, '..', 'pcm-worklet.js') },
     extend: null,
+    screenPicker: {
+      offer: (allow) => svc.displays.viewerOffer(settings.sharing.remote !== false, allow.extend),
+      look: () => svc.spaceLook.current(),
+      refresh: (view, still) => svc.spaceLook.refresh({ view, still, force: true }),
+      desktopControl: () => settings.web.control !== false && svc.input.enabled(),
+      space: (msg, ctx) => svc.spaces.enqueue(msg, ctx),
+      target: (id, instance) => {
+        const d = svc.displays.byId(id);
+        return d?.extraInstance === instance ? d : null;
+      },
+      async resolve(choice, owner) {
+        if (choice.mode === 'virtual') {
+          await svc.displays.hold(owner, true);
+          return svc.displays.virtualTarget();
+        }
+        if (choice.displaySlot != null) return svc.displays.startViewerSlot(choice.displaySlot, save, owner);
+        return svc.displays.byId(choice.displayId);
+      },
+      release(owner) {
+        svc.displays.holdExtra(owner, null);
+        svc.displays.hold(owner, false);
+      },
+    },
     input: (bus, target) => new Input(bus, svc.helper, { target: () => target() }, {
       enabled: () => settings.web.control !== false && (!svc.kvm || svc.kvm.mode === 'home'),
       swapKeys: () => !apple(bus.current) && settings.keys.swapCtrlCmd !== false,

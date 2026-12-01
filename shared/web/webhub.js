@@ -60,6 +60,8 @@ const webca = require('./webca.js');
 const { MdnsHost, ipv4s } = require('./mdnshost.js');
 const { WebPush } = require('./webpush.js');
 const { ifaceFor, kindOf, isUsbLink, refreshPorts } = require('../lantype.js');
+const Spaces = require('../mac-spaces.js');
+const Picks = require('../screen-pick.js');
 
 // ws: beside shared/ in a build (app/node_modules); in a checkout, the platform app's own.
 let WS;
@@ -174,10 +176,12 @@ class WebHub extends EventEmitter {
     this.inBus = new EventEmitter();
     this.inBus.current = null;
     if (this.capture) {
-      this.capture.on('out', (m) => this.screenDev && this._sendRtc(this.screenDev, m));
+      this.capture.on('out', (m) => this.screenDev && this._sendRtc(this.screenDev, m, this.screenPicker ? this.screenReq?.ws : null));
       this.capture.on('status', (status) => {
+        if (status === 'off' && this.screenPicker) return; // _screenStop publishes the actual Stop.
         this.screen.status = status;
-        if (this.screenDev) this._send(this.screenDev, { t: 'screen.state', status, on: status !== 'off', video: this.screen.video, audio: this.screen.audio, touch: !!this.touch });
+        this.refreshScreen();
+        if (status === 'live') this._refreshScreenDesktops();
         this.emit('change');
       });
     }
@@ -604,6 +608,7 @@ class WebHub extends EventEmitter {
     if (!this.socks.has(dev.id)) this.socks.set(dev.id, new Set());
     const before = this._primary(dev.id);
     this.socks.get(dev.id).add(ws);
+    if (this.screenPicker && before && this.screenDev === dev.id) this._cancelScreenPick();
     // It moved to the cable (or back to Wi-Fi when the cable came out) while watching: the stream
     // starts again on the new link once its old socket has closed.
     if (before && before.link !== ws.link && this.screenDev === dev.id && this.screenReq && this.screenReq.dev === dev.id) {
@@ -761,9 +766,13 @@ class WebHub extends EventEmitter {
       return this.emit('change');
     }
     if (t === 'screen.start') return this._screenStart(dev, m, ws);
-    if (t === 'screen.stop') return this.screenDev === dev.id && this._screenStop();
+    if (t === 'screen.stop') return this.screenDev === dev.id && (!this.screenPicker || this._primary(dev.id) === ws) && this._screenStop();
+    if (t === 'screen.pick') return this._screenPick(dev, m, ws);
+    if (t === 'screen.desktops' && this._ownsScreen(dev, ws)) return this._refreshScreenDesktops();
+    if (t === 'screen.space' && this._ownsScreen(dev, ws)) return this._screenSpace(dev, m, ws);
     if ((t === 'rtc.ice' || /^(cam|mic|scr)\.ice$/.test(t)) && !this._onLink(dev.id, m.candidate, true)) return;
-    if (t === 'rtc.answer' || t === 'rtc.ice') return this.screenDev === dev.id && this.capture && this.capture.remote(m);
+    if (t === 'rtc.answer' || t === 'rtc.ice') return this.screenDev === dev.id && this.capture &&
+      (!this.screenPicker || this._primary(dev.id) === ws) && this.capture.remote(m);
     if (/^(cam|mic|scr)\.(offer|ice|stop)$/.test(t)) {
       const kind = t.split('.')[0];
       const key = kind === 'cam' ? 'camera' : kind === 'mic' ? 'mic' : 'share';
@@ -771,7 +780,8 @@ class WebHub extends EventEmitter {
       return this.camRecv && this.camRecv.fromPhone(dev, m, this.allow(dev));
     }
     if (t.startsWith('in.')) {
-      if (this.screenDev === dev.id && this.screen.video && this.allow(dev).control) this.inBus.emit(`t:${t}`, m);
+      if (this.screenDev === dev.id && this.screen.video && this.allow(dev).control &&
+          (!this.screenPicker || this._ownsScreen(dev, ws))) this.inBus.emit(`t:${t}`, m);
       return;
     }
     if (t === 'rename') return this.rename(dev.id, m.name);
@@ -852,13 +862,13 @@ class WebHub extends EventEmitter {
     return ((ip & mask) >>> 0) === ((v4n(ws.local) & mask) >>> 0);
   }
 
-  _sendRtc(devId, m) {
+  _sendRtc(devId, m, only = null) {
     if (m && m.candidate && /\.ice$/.test(m.t || '') && !this._onLink(devId, m.candidate, false)) return true;
     if (m && typeof m.sdp === 'string' && /\.(offer|answer)$/.test(m.t || '')) {
       const ws = this._primary(devId);
       if (ws && ws.link === 'USB-C') m = { ...m, sdp: m.sdp.split(/\r\n/).filter((l) => !l.startsWith('a=candidate:') || this._onLink(devId, l.slice(2), false)).join('\r\n') };
     }
-    return this._send(devId, m);
+    return only ? (this._primary(devId) === only && this._sendWs(only, m)) : this._send(devId, m);
   }
 
   _sendWs(ws, m) {
@@ -870,22 +880,127 @@ class WebHub extends EventEmitter {
   }
 
   // ---- screen and sound to one phone ----
-  _screenStart(dev, m, ws) {
+  _ownsScreen(dev, ws) {
+    return !!this.screenPicker && this.screenDev === dev.id && this.screen.video &&
+      this.screenReq?.ws === ws && ws?.readyState === 1 && this._primary(dev.id) === ws && this.allow(dev).screen;
+  }
+
+  _screenView() {
+    const a = this.capture?.active;
+    if (this.screen.status !== 'live' || !a?.target) return null;
+    const d = a.displayBinding ? a.displayBinding.target() : this.screenPicker.target(a.target.id);
+    return d ? { ...d, session: a.session, generation: a.session } : null;
+  }
+
+  refreshScreen() {
+    if (!this.screenDev) return;
+    const { status, video, audio, mode } = this.screen;
+    const m = { t: 'screen.state', status, on: status !== 'off', video, audio, touch: !!this.touch };
+    if (this.screenPicker && video) {
+      const dev = this.devices.find((d) => d.id === this.screenDev);
+      const ws = this.screenReq?.ws;
+      if (!dev || !this._ownsScreen(dev, ws)) return;
+      if (this.screenBinding && !this.screenBinding.target()) return this._screenStop();
+      const al = this.allow(dev);
+      const offer = this.screenPicker.offer(al);
+      if (this.pendingScreenPick && !offer.offerDisplays) this._cancelScreenPick();
+      const look = this.screenPicker.look();
+      const viewed = this._screenView();
+      Object.assign(m, { displayPicker: offer.offerDisplays, mode, modes: this._screenModes(al, offer),
+        desktopControl: al.control && this.screenPicker.desktopControl(), spaceHold: Spaces.spaceHold(look),
+        desktops: Spaces.desktopCatalog(look, viewed, offer.named, offer) });
+      const key = JSON.stringify(m);
+      if (this.screenState?.ws !== ws || this.screenState.key !== key) this._sendWs(ws, m);
+      this.screenState = { ws, key };
+    } else this._send(this.screenDev, m);
+  }
+
+  _screenModes(al, offer) {
+    return offer.offerDisplays ? [...(offer.named.length ? ['mirror'] : []), ...(al.extend ? ['extend'] : [])] : [];
+  }
+
+  _refreshScreenDesktops() {
+    if (!this.screenPicker || !this._screenView()) return;
+    const req = this.screenReq;
+    const dev = this.devices.find((d) => d.id === req?.dev);
+    if (!dev || !this._ownsScreen(dev, req.ws)) return;
+    this.screenPicker.refresh(() => this._screenView(), () => this.screenReq === req && this._ownsScreen(dev, req.ws));
+  }
+
+  _screenSpace(dev, msg, ws) {
+    const req = this.screenReq;
+    const still = () => this.screenReq === req && this._ownsScreen(dev, ws) && this.allow(dev).control && this.screenPicker.desktopControl();
+    if (!still()) return;
+    this.screenPicker.space(msg, { web: true, still, view: () => this._screenView(),
+      offer: () => this.screenPicker.offer(this.allow(dev)), reply: (m) => {
+        if (!still()) return;
+        this._sendWs(ws, m);
+        this._refreshScreenDesktops();
+      } });
+  }
+
+  _cancelScreenPick() {
+    if (!this.pendingScreenPick) return;
+    this.screenPicker.release(this.pendingScreenPick);
+    this.pendingScreenPick = null;
+  }
+
+  async _screenPick(dev, m, ws) {
+    if (!this._ownsScreen(dev, ws) || !Number.isSafeInteger(m.request) || m.request <= 0) return;
+    const al = this.allow(dev);
+    const offer = this.screenPicker.offer(al);
+    const choice = Picks.scopedChoice(m, offer, this._screenModes(al, offer));
+    const reply = (ok) => {
+      if (this._ownsScreen(dev, ws)) this._sendWs(ws, { t: 'screen.pick.result', request: m.request, ok });
+    };
+    if (!choice) return reply(false);
+    this._cancelScreenPick();
+    const pending = this.pendingScreenPick = {};
+    const req = this.screenReq;
+    try {
+      const display = await this.screenPicker.resolve(choice, pending);
+      if (this.pendingScreenPick !== pending || this.screenReq !== req || !this._ownsScreen(dev, ws)) return;
+      const allowed = this.allow(dev);
+      const current = this.screenPicker.offer(allowed);
+      if (!display || !Picks.scopedChoice(m, current, this._screenModes(allowed, current))) return reply(false);
+      this.pendingScreenPick = null;
+      const target = () => this.screenPicker.target(display.id, display.extraInstance);
+      const binding = { target, owner: pending, extend: choice.mode === 'virtual' || choice.displaySlot != null };
+      if (!target()) { this.screenPicker.release(pending); return reply(false); }
+      this._screenStart(dev, { ...req.m, mode: choice.mode === 'virtual' ? 'extend' : 'mirror' }, ws, binding);
+      reply(true);
+    } catch (_) {
+      reply(false);
+    } finally {
+      if (this.pendingScreenPick === pending) this._cancelScreenPick();
+    }
+  }
+
+  _screenStart(dev, m, ws, binding = undefined) {
     if (!this.capture) return this._sendWs(ws, { t: 'screen.state', status: 'error: not on this computer' });
+    if (this.screenPicker && this._primary(dev.id) !== ws) return;
     const al = this.allow(dev);
     if (!al.screen && m.video !== false) return this._sendWs(ws, { t: 'screen.state', status: `error: Viewing this screen is off for ${dev.name} on ${this.self().name}` });
     if (!al.sound && m.video === false) return this._sendWs(ws, { t: 'screen.state', status: `error: Sound is off for ${dev.name} on ${this.self().name}` });
+    this._cancelScreenPick();
+    if (this.screenPicker) {
+      if (binding === undefined && this.screenDev === dev.id && m.video !== false) binding = this.screenBinding;
+      if (this.screenBinding && this.screenBinding !== binding) this.screenPicker.release(this.screenBinding.owner);
+      this.screenBinding = binding;
+      if (this.inBus.current) { this.inBus.current = null; this.inBus.emit('closed'); }
+    }
     if (this.screenDev && this.screenDev !== dev.id) this._send(this.screenDev, { t: 'screen.state', status: 'off', why: `${dev.name} is watching now` });
     this.screenDev = dev.id;
-    this.screenReq = { dev: dev.id, m };
+    this.screenReq = { dev: dev.id, m, ws };
     const video = m.video !== false;
     const audio = !!m.audio && al.sound;
-    const mode = m.mode === 'extend' && al.extend && this.extendable && this.extendable() ? 'extend' : 'mirror';
+    const mode = binding ? (binding.target()?.virtual ? 'extend' : 'mirror')
+      : m.mode === 'extend' && al.extend && this.extendable && this.extendable() ? 'extend' : 'mirror';
     this.screen = { status: 'starting', video, audio, mode };
     this._send(dev.id, { t: 'stream.info', audio });
     if (video) this.inBus.current = { id: dev.id, name: dev.name, os: dev.os };
     const maxH = Math.max(360, Math.min(al.maxH || 2160, Number(m.maxH) || 1080));
-    this.capture.start({ video, audio, mode, dev: { id: dev.id, name: dev.name, w: Number(m.w) || 0, h: Number(m.h) || 0 }, maxH, fps: al.fps || Math.max(15, Math.min(60, Number(m.fps) || 60)), mbps: al.mbps || Math.max(2, Math.min(40, Number(m.mbps) || 12)) });
+    this.capture.start({ video, audio, mode, displayBinding: binding, dev: { id: dev.id, name: dev.name, w: Number(m.w) || 0, h: Number(m.h) || 0 }, maxH, fps: al.fps || Math.max(15, Math.min(60, Number(m.fps) || 60)), mbps: al.mbps || Math.max(2, Math.min(40, Number(m.mbps) || 12)) });
     this.emit('change');
   }
 
@@ -893,6 +1008,10 @@ class WebHub extends EventEmitter {
     const dev = this.screenDev;
     this.screenDev = null;
     this.screenReq = null;
+    this._cancelScreenPick();
+    if (this.screenBinding) this.screenPicker.release(this.screenBinding.owner);
+    this.screenBinding = null;
+    this.screenState = null;
     clearTimeout(this.relinkTimer);
     this.screen = { status: 'off', video: false, audio: false };
     if (this.capture) this.capture.stop();
@@ -1119,6 +1238,13 @@ class WebHub extends EventEmitter {
     }
     dev.allow = a;
     this._saveDevices();
+    if (this.screenPicker && this.screenDev === id) {
+      if (Object.hasOwn(partial, 'extend') || Object.hasOwn(partial, 'display')) this._cancelScreenPick();
+      if (!a.extend && this.screenBinding?.extend) this._screenStop();
+      else if (Object.hasOwn(partial, 'display') && this.screenBinding && this.screenReq?.ws) {
+        this._screenStart(dev, this.screenReq.m, this.screenReq.ws, null);
+      }
+    }
     if (!a.screen && this.screenDev === id && this.screen.video) this._screenStop();
     if (!a.sound && this.screenDev === id && !this.screen.video) this._screenStop();
     if (this.camRecv) for (const [kind, key] of [['cam', 'camera'], ['mic', 'mic'], ['scr', 'share']]) if (!a[key] && this.camRecv.state[kind] && this.camRecv.state[kind].dev === id) this.camRecv._stop(kind);

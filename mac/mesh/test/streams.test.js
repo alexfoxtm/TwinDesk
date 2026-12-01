@@ -10,6 +10,7 @@ const Module = require('module');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const P = require('../../../shared/protocol.js');
+const Spaces = require('../../../shared/mac-spaces.js');
 const { StreamSet } = require('../streams.js');
 const { Input } = require('../../input.js');
 const { SpaceSwitch } = require('../../space-switch.js');
@@ -82,7 +83,7 @@ test('a stream per device, choices of their own, the single-stream API follows t
   }
 });
 
-function receiveFixture(A, { realDisplays = false } = {}) {
+function receiveFixture(A, { realDisplays = false, beforeSlotStart } = {}) {
   const screen = new EventEmitter();
   const nativeDisplays = new Map();
   const slotIds = new Map();
@@ -179,6 +180,10 @@ function receiveFixture(A, { realDisplays = false } = {}) {
   });
   const set = new StreamSet({
     hub: A.hub, server: A.server, displays, input,
+    startSlot: realDisplays ? async (slot) => {
+      if (beforeSlotStart) await beforeSlotStart(slot);
+      return displays.startViewerSlot(slot, () => {});
+    } : null,
     make: (peer) => {
       const stream = new Stream(peer, displays, () => settings, { release() {}, loopback() {} });
       if (!realDisplays) {
@@ -220,6 +225,85 @@ async function ipadFixture(A) {
 const accept = (client, inputEpoch = true) => client.send({ t: T.SCREEN_POLICY, accept: true, width: 2732, height: 2048,
   ...(inputEpoch ? { inputEpoch: true } : {}) });
 const start = (client) => client.send({ t: T.SCREEN_CTL, share: true, mode: 'mirror' });
+
+test('picker catalogs two physical displays and all slots and only reassigns the requesting capture', async () => {
+  const A = await node('A');
+  try {
+    const { set, displays, settings, nativeDisplays, makeDisplay, started, stopped } = receiveFixture(A, { realDisplays: true });
+    nativeDisplays.set(-1, makeDisplay(2, 1920, 1080, -1920, 0));
+    settings.sharing = { on: true, remote: true, displayId: 1 };
+    settings.virtuals = [{ slot: 1, name: 'Configured', width: 1920, height: 1080 }];
+    await displays.applyVirtual();
+    const { other, ipad, connect } = await ipadFixture(A);
+    const requester = await connect();
+    for (const client of [requester, other.client]) client.send({ t: T.SCREEN_POLICY, accept: true, inputEpoch: true, displayPicker: true });
+    const one = set.byId.get(ipad.id), two = set.byId.get(other.id);
+    await waitFor(() => one.viewedDisplay()?.id === 1 && two.viewedDisplay()?.id === 1, 'both viewers have a picture');
+    const row = (id, desktop) => ({ uuid: String(id), cgId: id, current: desktop, spaces: [desktop] });
+    const slot1 = displays.extraDisplay(1).id;
+    const look = { ax: true, composed: true, displays: [row(1, '11'), row(2, '22'), row(slot1, '111')] };
+    const offer = set.viewerOffer(one);
+    const catalog = Spaces.desktopCatalog(look, one.viewedDisplay(), offer.named, offer);
+    assert.strictEqual(catalog.viewing, '1');
+    assert.deepStrictEqual(catalog.displays.map(({ id, slot, spaces, selectable }) => [id, slot, spaces, selectable]), [
+      ['1', undefined, ['11'], true], ['2', undefined, ['22'], true], [String(slot1), 1, ['111'], true],
+      ['slot:2', 2, [], true], ['slot:3', 3, [], true], ['slot:4', 4, [], true],
+    ]);
+
+    // Pin the other viewer's capture to a started virtual display, then hold its
+    // exact sender and target fixed through both a physical pick and slot creation.
+    const d = displays.extraDisplay(1);
+    assert.ok(set.setTarget(other.id, { mode: 'mirror', displaySlot: 1, displayId: d.id, displayInstance: d.extraInstance }).ok);
+    await waitFor(() => two.viewedDisplay()?.id === slot1, 'second viewer is on slot one');
+    const secondCapture = two.active;
+    const secondChoice = two.choice;
+    const secondSender = two.win;
+    const secondStarts = started.filter(([id]) => id === other.id);
+    const secondStops = stopped.filter((id) => id === other.id).length;
+    for (const [request, target, id] of [[1, { displayId: '2' }, 2], [2, { displaySlot: 2 }, 102]]) {
+      requester.send({ t: T.SCREEN_PICK, request, ...target });
+      const result = await requester.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request);
+      assert.strictEqual(result.ok, true);
+      await waitFor(() => one.viewedDisplay()?.id === id, 'requester has the chosen picture');
+      assert.deepStrictEqual(started.filter(([viewer]) => viewer === ipad.id).at(-1).slice(2), [`screen:${id}:0`]);
+      assert.strictEqual(two.active, secondCapture);
+      assert.strictEqual(two.choice, secondChoice);
+      assert.strictEqual(two.win, secondSender);
+      assert.deepStrictEqual(started.filter(([viewer]) => viewer === other.id), secondStarts);
+      assert.strictEqual(stopped.filter((viewer) => viewer === other.id).length, secondStops);
+      assert.strictEqual(settings.sharing.displayId, 1);
+    }
+  } finally { close(A); }
+});
+
+test('a delayed slot pick cannot replace a newer assignment or survive Stop', async () => {
+  const A = await node('A');
+  try {
+    let release, starting;
+    const { set, settings, nativeDisplays, makeDisplay, started } = receiveFixture(A, { realDisplays: true,
+      beforeSlotStart: () => { starting = true; return new Promise((resolve) => { release = resolve; }); } });
+    nativeDisplays.set(-1, makeDisplay(2, 1920, 1080, -1920, 0));
+    settings.sharing = { on: true, remote: true, displayId: 1 };
+    const p = await pairPhone(A, { name: 'Picker' });
+    await helloPhone(p.client, p);
+    p.client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true });
+    const viewer = set.byId.get(p.id);
+    await waitFor(() => viewer.viewedDisplay()?.id === 1, 'viewer receives the initial picture');
+    for (const [request, slot, supersede] of [[1, 3, () => set.setTarget(p.id, { mode: 'mirror', displayId: 2 })],
+      [2, 4, () => { settings.sharing.on = false; set.stop('off'); }]]) {
+      starting = false;
+      p.client.send({ t: T.SCREEN_PICK, request, displaySlot: slot });
+      await waitFor(() => starting, 'slot creation is pending');
+      supersede();
+      release();
+      const result = await p.client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request);
+      assert.deepStrictEqual([result.ok, result.error], [false, 'stale']);
+      assert.deepStrictEqual(viewer.choice, { mode: 'mirror', displayId: 2 });
+      assert.ok(!started.some(([, , source]) => source === 'screen:' + (100 + slot) + ':0'));
+    }
+    assert.strictEqual(viewer.active, null);
+  } finally { close(A); }
+});
 
 test('a non-selected iPad can receive its own screen again after reconnect', async () => {
   const A = await node('A');

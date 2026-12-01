@@ -26,11 +26,11 @@ function idOf(v) {
 }
 
 // Real displays only, in the order the computer listed them. The virtual display is Extend, not a choice here.
-function shareable(list) {
+function shareable(list, physicalOnly = false) {
   const out = [];
   const seen = new Set();
   for (const d of Array.isArray(list) ? list : []) {
-    if (!d || d.virtual) continue;
+    if (!d || d.virtual || (physicalOnly && d.extra)) continue;
     const id = idOf(d.id);
     if (!id || seen.has(id)) continue;
     seen.add(id);
@@ -76,4 +76,20 @@ function viewerPick(msg, list, ctx) {
   return { ok: true, displayId: pick.displayId };
 }
 
-module.exports = { shareable, stateFields, pickDisplay, viewerPick };
+// The Multi-device picker accepts exactly one target. An added display is always
+// picked by slot, even if the catalog already knows its current native display ID.
+function scopedChoice(msg, offer, modes) {
+  if (!offer.offerDisplays || !msg || msg.share === false) return null;
+  const keys = ['mode', 'displayId', 'displaySlot'].filter((k) => Object.hasOwn(msg, k));
+  if (keys.length !== 1) return null;
+  if (keys[0] === 'displaySlot') {
+    return offer.meshSlots.some((v) => v.slot === msg.displaySlot) ? { mode: 'mirror', displaySlot: msg.displaySlot } : null;
+  }
+  if (keys[0] === 'mode' && !modes.includes(msg.mode)) return null;
+  if (msg.mode === 'extend') return { mode: 'virtual' };
+  const d = msg.mode === 'mirror' ? offer.named.find((v) => v.primary) || offer.named[0]
+    : offer.named.find((v) => v.id === idOf(msg.displayId));
+  return d ? { mode: 'mirror', displayId: d.id } : null;
+}
+
+module.exports = { shareable, stateFields, pickDisplay, viewerPick, scopedChoice };

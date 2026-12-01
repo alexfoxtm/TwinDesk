@@ -623,4 +623,12 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Laser": "Лазер",
   "Hold to point the laser": "Удерживайте для лазерной указки",
   "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "Захват экрана на {name} недоступен. Проверьте блокировку Mac и разрешение на запись экрана. Повторная попытка…",
+  "Couldn’t change the desktop": "Не удалось переключить рабочий стол",
+  "Desktop {n}": "Рабочий стол {n}",
+  "Displays & desktops": "Дисплеи и рабочие столы",
+  "Main display": "Основной дисплей",
+  "Start virtual display": "Запустить виртуальный дисплей",
+  "The screen didn’t change": "Экран не переключился",
+  "This screen": "Этот экран",
+  "Viewing": "Просмотр",
 } };

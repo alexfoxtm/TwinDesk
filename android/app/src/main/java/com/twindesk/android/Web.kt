@@ -336,7 +336,10 @@ class Screen(core: Core) : Feature(core) {
     // This Mac accepts previous/next desktop (screen.space). Older computers, Windows and Linux omit it.
     val spaces get() = state?.optBoolean("spaces") == true
     // The real display being mirrored, empty while extending or when the computer didn't say.
-    val displayId get() = state?.optString("displayId").orEmpty()
+    val displayPicker get() = state?.optBoolean("displayPicker") == true
+    val desktopControl get() = state?.optBoolean("desktopControl", inputOn) ?: inputOn
+    val displayId get() = if (displayPicker) desktopCatalog?.viewing.orEmpty() else state?.optString("displayId").orEmpty()
+    private var displayPickRequest = 0
     // Mac desktop catalog (screen.state desktops). Null on older computers, Windows, and Linux.
     val desktopCatalog: DesktopSelect.Catalog? get() = readCatalog(state)
     val pendingDisplayId: String get() = pending?.displayId.orEmpty()
@@ -468,7 +471,7 @@ class Screen(core: Core) : Feature(core) {
         if (state == null) wantStart = true else startIfNeeded()
     }
 
-    private fun acceptance(w: Int, h: Int) = msg("screen.policy", "accept" to true, "width" to w, "height" to h)
+    private fun acceptance(w: Int, h: Int) = msg("screen.policy", "accept" to true, "width" to w, "height" to h, "displayPicker" to true)
 
     internal fun noteSharingRoute(m: JSONObject, route: Link.TrustedRoute?) {
         if (route == null || !core.link.accepts(route)) return
@@ -871,7 +874,7 @@ class Screen(core: Core) : Feature(core) {
         stickyNote = false
         spaceNote = ""
         if (mode == "extend" && (!sharing || this.mode != "extend")) flushViewerSize()
-        control(share = true, mode = mode)
+        if (displayPicker && sharing) sendDisplayPick("mode", mode) else control(share = true, mode = mode)
         core.changed()
     }
 
@@ -893,13 +896,24 @@ class Screen(core: Core) : Feature(core) {
     // One display from the overview. The card stays on Switching until a later picture is
     // that display. A refusal, Stop, or a closed viewer drops the wait. This does not ask
     // for a desktop, so a late picture cannot move the workspace.
+    fun canSelectDisplay(id: String): Boolean = if (displayPicker) {
+        desktopCatalog?.displays?.any { (it.id == id || it.selectionId == id) && it.selectable } == true
+    } else displays.any { it.id == id }
+
+    private fun sendDisplayPick(key: String, target: Any): Boolean {
+        if (!viewing || !sharing || !displayPicker) return false
+        val route = core.link.currentTrustedRoute() ?: return false
+        displayPickRequest = (displayPickRequest % Int.MAX_VALUE) + 1
+        return core.link.sendFor(route, msg("screen.pick", "request" to displayPickRequest, key to target))
+    }
+
     fun selectDisplay(id: String) {
         timeoutDisplay = ""
         stickyNote = false
         val step = DesktopSelect.switchDisplay(
             desktopCatalog,
             id,
-            displays.any { it.id == id },
+            canSelectDisplay(id),
             System.currentTimeMillis(),
             sessionEpoch,
             frameFor(),
@@ -913,13 +927,14 @@ class Screen(core: Core) : Feature(core) {
     // One desktop from the catalog. A different display is mirrored first. The desktop message
     // is sent only after a later state says this viewer is capturing that display.
     fun selectDesktop(displayId: String, spaceId: String) {
+        if (!desktopControl) return
         timeoutDisplay = ""
         stickyNote = false
         val step = DesktopSelect.tap(
             desktopCatalog,
             displayId,
             spaceId,
-            displays.any { it.id == displayId },
+            canSelectDisplay(displayId),
             System.currentTimeMillis(),
             sessionEpoch,
             frameFor(),
@@ -956,7 +971,7 @@ class Screen(core: Core) : Feature(core) {
     // session, and a picture that landed on a different display all drop it here.
     private fun dropWait(sharingOn: Boolean): Boolean {
         val wait = pending ?: return false
-        val why = DesktopSelect.cancelReason(wait, sharingOn, inputOn, viewing, sessionEpoch, desktopCatalog, displayId) ?: return false
+        val why = DesktopSelect.cancelReason(wait, sharingOn, if (wait.displayOnly) inputOn || displayPicker else desktopControl, viewing, sessionEpoch, desktopCatalog, displayId) ?: return false
         cancelDesktopWait()
         if (why == "stale") {
             stickyNote = true
@@ -1022,8 +1037,19 @@ class Screen(core: Core) : Feature(core) {
                 timeoutDisplay = ""
                 stickyNote = false
                 spaceNote = transitionNote("switching", action.name)
-                if (displays.any { it.id == action.displayId }) control(share = true, displayId = action.displayId)
-                else {
+                val display = desktopCatalog?.displays?.find { it.selectionId == action.displayId || it.id == action.displayId }
+                val sent = when {
+                    displayPicker && display?.selectable == true -> {
+                        val slot = display.slot
+                        if (slot != null) sendDisplayPick("displaySlot", slot) else sendDisplayPick("displayId", display.id)
+                    }
+                    displays.any { it.id == action.displayId } -> {
+                        control(share = true, displayId = action.displayId)
+                        true
+                    }
+                    else -> false
+                }
+                if (!sent) {
                     pending = null
                     pendingTimer.removeCallbacks(pendingTick)
                     stickyNote = true
@@ -1075,8 +1101,10 @@ class Screen(core: Core) : Feature(core) {
         val viewGen = if (o.has("viewGen") && !o.isNull("viewGen")) o.optLong("viewGen", -1) else null
         val capture = if (o.has("capture") && !o.isNull("capture")) o.optLong("capture", -1) else null
         val arr = o.optJSONArray("displays") ?: return null
-        val rows = ArrayList<DesktopSelect.WireDisplay>(minOf(arr.length(), DesktopSelect.MAX_DISPLAYS))
-        val n = minOf(arr.length(), DesktopSelect.MAX_DISPLAYS)
+        val picker = source.optBoolean("displayPicker")
+        val limit = if (picker) DesktopSelect.MAX_PICKER_DISPLAYS else DesktopSelect.MAX_DISPLAYS
+        val n = minOf(arr.length(), limit)
+        val rows = ArrayList<DesktopSelect.WireDisplay>(n)
         for (i in 0 until n) {
             val d = arr.optJSONObject(i) ?: continue
             val spacesArr = d.optJSONArray("spaces") ?: continue
@@ -1095,9 +1123,11 @@ class Screen(core: Core) : Feature(core) {
                 d.optInt("count", -1),
                 d.optBoolean("truncated"),
                 spaces,
+                d.optInt("slot").takeIf { it in 1..4 },
+                d.optBoolean("selectable"),
             ))
         }
-        return DesktopSelect.accept(rev, viewing, viewGen, rows, capture)
+        return DesktopSelect.accept(rev, viewing, viewGen, rows, capture, picker)
     }
 
     private fun spaceWhy(why: String, edge: String): String = when {
@@ -1184,10 +1214,18 @@ class Screen(core: Core) : Feature(core) {
                 host?.post(msg("viewer.input", "on" to pointerInput()))
                 if (!inputOn) {
                     endPreviewSession()
-                    cancelDesktopWait()
-                    if (!stickyNote) spaceNote = ""
+                    if (!desktopControl && !(displayPicker && pending?.displayOnly == true)) cancelDesktopWait()
+                    if (!stickyNote && pending == null) spaceNote = ""
                 } else if (!wasOn) previewEpoch++
                 core.changed()
+            }
+            "screen.pick.result" -> {
+                if (viewing && m.optInt("request") == displayPickRequest && !m.optBoolean("ok")) {
+                    cancelDesktopWait()
+                    stickyNote = true
+                    spaceNote = tr("The screen didn’t change")
+                    core.changed()
+                }
             }
             "screen.space.result" -> {
                 if (!m.optBoolean("ok") && m.optString("why") == "stale") cancelDesktopWait()

@@ -1121,5 +1121,14 @@
   "Scan document": "扫描文档",
   "Take a photo": "拍照",
   "Task alerts": "任务提醒",
-  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "在剪贴板或通知页面打开保留历史记录，即可在 TwinDesk 关闭后保留"
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "在剪贴板或通知页面打开保留历史记录，即可在 TwinDesk 关闭后保留",
+  "Couldn’t change the desktop": "无法切换桌面",
+  "Desktop {n}": "桌面 {n}",
+  "Displays & desktops": "显示器和桌面",
+  "Main display": "主显示器",
+  "Start virtual display": "启动虚拟显示器",
+  "Switching": "正在切换",
+  "The screen didn’t change": "屏幕没有切换",
+  "This screen": "此屏幕",
+  "Viewing": "正在查看"
 }

@@ -291,7 +291,7 @@ internal fun BoxScope.ViewerChrome(
     val desks = s.desktopCatalog
     // A catalog from this Mac, while it is sharing and taking input, is the new sheet.
     // The bar then drops the controls that sheet already has.
-    val sheetReady = desks != null && desks.displays.isNotEmpty() && core.host?.os == "mac" && s.sharing && s.inputOn
+    val sheetReady = desks != null && desks.displays.isNotEmpty() && core.host?.os == "mac" && s.sharing && (s.inputOn || s.displayPicker)
     LaunchedEffect(overview) { if (overview) s.refreshDesktops() }
     LaunchedEffect(sheetReady, s.sharing, s.remote, s.spaces) {
         if (!sheetReady) overview = false
@@ -429,7 +429,8 @@ internal fun BoxScope.ViewerChrome(
                 spaceHold = s.state?.optString("spaceHold").orEmpty(),
                 onDone = { overview = false },
                 onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
-                onDisplay = { id -> if (id != desks.viewing && id != s.pendingDisplayId) s.selectDisplay(id) },
+                canSelectDisplay = s::canSelectDisplay,
+                onDisplay = s::selectDisplay,
                 onMode = { s.pick(it) },
             )
         }

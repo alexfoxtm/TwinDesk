@@ -10,6 +10,20 @@ import Foundation
 import UIKit
 
 final class Screen: Feature {
+    struct Display: Identifiable {
+        let id: String
+        let name: String
+        let slot: Int?
+        let primary: Bool
+        let selectable: Bool
+        let current: Int
+        let count: Int
+        let spaces: [String]
+
+        var selectionId: String { slot.map { "slot:\($0)" } ?? id }
+        var starting: Bool { slot.map { id == "slot:\($0)" } ?? false }
+    }
+
     private(set) var state: JSON? // the computer's screen.state
     private(set) var inputOn = true
     private var inputPolicy: JSON?
@@ -24,6 +38,11 @@ final class Screen: Feature {
     private var lastInfo: JSON?
     private var wantStart = false
     private var startedByUs = false
+    private var pendingDisplayRequest = 0
+    private var desktopRefresh = 0
+    private var offerCapture: Int?
+    private var decodedCapture: Int?
+    private(set) var displayNote = ""
     private var netemGeneration = 0
     private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
     // The computer started sharing by itself while we're in front: the page opens the viewer.
@@ -33,6 +52,26 @@ final class Screen: Feature {
     var mode: String { state?.str("mode") ?? "" }
     var remote: Bool { (state?["remote"] as? Bool) ?? true }
     var modes: [String] { (state?["modes"] as? [String]) ?? ["mirror", "extend"] }
+    private var displayPicker: Bool { state?.bool("displayPicker") == true }
+    private var desktopCatalog: JSON? { state?["desktops"] as? JSON }
+    var viewedDisplay: String { desktopCatalog?.str("viewing") ?? "" }
+    var displays: [Display] {
+        let legacy = (state?["displays"] as? [JSON] ?? []).map { $0.str("id") }
+        let rows = desktopCatalog?["displays"] as? [JSON] ?? []
+        return rows.prefix(13).compactMap { row in
+            let id = row.str("id", max: 16)
+            let n = row.int("slot")
+            let slot = (1...4).contains(n) ? n : nil
+            let unstarted = slot.map { id == "slot:\($0)" } ?? false
+            guard UInt64(id).map({ $0 > 0 }) == true || unstarted else { return nil }
+            let count = row.int("count")
+            let spaces = Array((row["spaces"] as? [String] ?? []).prefix(64))
+            guard (0...256).contains(count), spaces.count <= count else { return nil }
+            return Display(id: id, name: row.str("name", max: 60), slot: slot, primary: row.bool("primary"),
+                           selectable: remote && (displayPicker ? row.bool("selectable") : legacy.contains(id)),
+                           current: row.int("current", -1), count: count, spaces: spaces)
+        }
+    }
 
     // ---- options (General › Receive screen, and the viewer's bar) ----
     var touchpad: Bool { core.store.flag("screen.touchpad", false) } // off: touch screen (the pointer is where the finger is)
@@ -64,6 +103,7 @@ final class Screen: Feature {
         viewing = true
         h.onEvent = { [weak self, weak h] ev, data in
             if ev == "playing", let d = data { self?.size = (d.int("w"), d.int("h")); self?.core.changed() }
+            if ev == "videoState", let h, let data { self?.viewerFrame(h, data) }
             if ev == "netemSample", let h, let data { self?.netemSample(h, data) }
         }
         h.post(opts())
@@ -79,6 +119,9 @@ final class Screen: Feature {
     func detach(_ h: WebHost) {
         guard host === h else { return }
         host = nil
+        offerCapture = nil
+        decodedCapture = nil
+        displayNote = ""
         netemOffer = nil
         let computer = viewerComputer
         viewerComputer = nil
@@ -120,7 +163,7 @@ final class Screen: Feature {
         let px = measuredViewport ?? UIScreen.main.nativeBounds.size
         let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
         if core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
-                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true])) {
+                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true, "displayPicker": true])) {
             advertisedViewport = measuredViewport
         }
     }
@@ -152,7 +195,56 @@ final class Screen: Feature {
 
     func pick(_ mode: String) {
         if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
-        control(share: true, mode: mode)
+        if sharing, displayPicker { sendDisplayPick(["mode": mode]) }
+        else { control(share: true, mode: mode) }
+    }
+
+    func pickDisplay(_ display: Display) {
+        guard display.selectable, display.id != viewedDisplay else { return }
+        if displayPicker {
+            if let slot = display.slot { sendDisplayPick(["displaySlot": slot]) }
+            else { sendDisplayPick(["displayId": display.id]) }
+        } else {
+            sendViewer(msg("screen.ctl", ["share": true, "displayId": display.id]))
+        }
+    }
+
+    private func sendDisplayPick(_ target: JSON) {
+        pendingDisplayRequest = pendingDisplayRequest % 0x7fffffff + 1
+        var choice = target
+        choice["request"] = pendingDisplayRequest
+        displayNote = tr("Switching")
+        sendViewer(msg("screen.pick", choice))
+        core.changed()
+    }
+
+    func refreshDesktops() {
+        desktopRefresh = desktopRefresh % 0x7fffffff + 1
+        sendViewer(msg("screen.desktops", ["epoch": desktopRefresh]))
+    }
+
+    func canSwitchDesktop(_ display: Display) -> Bool {
+        guard sharing, inputOn, display.id == viewedDisplay, let capture = desktopCatalog?["capture"] as? Int,
+              decodedCapture == capture else { return false }
+        return state?.str("spaceHold").isEmpty == true
+    }
+
+    func pickDesktop(_ display: Display, index: Int) {
+        guard canSwitchDesktop(display), display.spaces.indices.contains(index), index != display.current,
+              let rev = desktopCatalog?["rev"] as? Int else { return }
+        sendViewer(msg("screen.space", ["displayId": display.id, "spaceId": display.spaces[index],
+                                         "index": index, "count": display.count, "rev": rev]))
+    }
+
+    private func sendViewer(_ m: JSON) {
+        guard viewing, viewerComputer == core.link.host?.id, let session = core.link.sessionID else { return }
+        core.link.send(m, session: session)
+    }
+
+    private func viewerFrame(_ sender: WebHost, _ m: JSON) {
+        guard host === sender, viewing, let capture = offerCapture, m.int("session") == capture else { return }
+        let decoded = m.bool("playing") ? capture : nil
+        if decodedCapture != decoded { decodedCapture = decoded; core.changed() }
     }
 
     // The viewer's Close: the computer stops sharing too.
@@ -166,6 +258,9 @@ final class Screen: Feature {
         lastInfo = nil
         wantStart = false
         startedByUs = false
+        offerCapture = nil
+        decodedCapture = nil
+        displayNote = ""
         host?.post(msg("stream.stop"))
         core.changed()
     }
@@ -201,6 +296,8 @@ final class Screen: Feature {
             core.changed()
         case "stream.info": lastInfo = m; host?.post(m)
         case "rtc.offer":
+            offerCapture = m.int("session")
+            decodedCapture = nil
             netemOffer = nil
             if let dial = m["_netemDial"] as? Int {
                 guard host != nil, viewing, core.link.netemElapsed(dial) != nil else { return true }
@@ -211,7 +308,22 @@ final class Screen: Feature {
                 offer["viewerGeneration"] = netemGeneration
                 host?.post(offer)
             } else { host?.post(m) }
-        case "stream.stop": netemOffer = nil; host?.post(m)
+        case "stream.stop":
+            netemOffer = nil
+            offerCapture = nil
+            decodedCapture = nil
+            host?.post(m)
+            core.changed()
+        case "screen.pick.result":
+            if viewing, m.int("request") == pendingDisplayRequest {
+                displayNote = m.bool("ok") ? "" : tr("The screen didn’t change")
+                core.changed()
+            }
+        case "screen.space.result":
+            displayNote = m.bool("ok") ? "" : tr("Couldn’t change the desktop")
+            refreshDesktops()
+            core.changed()
+        case "screen.desktops": break
         case "rtc.ice": host?.post(m)
         default: return false
         }

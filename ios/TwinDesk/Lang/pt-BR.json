@@ -1121,5 +1121,14 @@
   "Scan document": "Digitalizar documento",
   "Take a photo": "Tirar foto",
   "Task alerts": "Alertas de tarefas",
-  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Ative Manter histórico na página Área de transferência ou Notificações para mantê-lo depois que o TwinDesk fechar"
+  "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Ative Manter histórico na página Área de transferência ou Notificações para mantê-lo depois que o TwinDesk fechar",
+  "Couldn’t change the desktop": "Não foi possível mudar a área de trabalho",
+  "Desktop {n}": "Área de trabalho {n}",
+  "Displays & desktops": "Telas e áreas de trabalho",
+  "Main display": "Tela principal",
+  "Start virtual display": "Iniciar tela virtual",
+  "Switching": "Mudando",
+  "The screen didn’t change": "A tela não mudou",
+  "This screen": "Esta tela",
+  "Viewing": "Vendo"
 }

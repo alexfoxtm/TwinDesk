@@ -105,6 +105,7 @@ struct ViewerScreen: View {
     @State private var keyboard = false
     @State private var seenOn = false
     @State private var hide: DispatchWorkItem?
+    @State private var displaysOpen = false
     // As the computers' phone windows and Android's side rail: Auto-rotate (off: held the way it is
     // now) and Screenshot (the picture, into Photos).
     @AppStorage("viewer.autoRotate") private var autoRotate = true
@@ -177,6 +178,7 @@ struct ViewerScreen: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .animation(.easeInOut(duration: 0.2), value: bar)
+        .sheet(isPresented: $displaysOpen) { displaysSheet }
         .onDisappear {
             hide?.cancel()
             if let h = host { core.screen.detach(h); h.destroy() }
@@ -213,6 +215,12 @@ struct ViewerScreen: View {
                     }
                     if s.sharing { barButton(tr("Stop"), folded: folded) { s.control(share: false) } }
                 }
+                if s.sharing && !s.displays.isEmpty {
+                    barButton(tr("Displays & desktops"), icon: "display", folded: folded) {
+                        keyboard = false
+                        displaysOpen = true
+                    }
+                }
                 barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
                     s.setOpt("screen.touchpad", !s.touchpad)
                 }
@@ -231,6 +239,60 @@ struct ViewerScreen: View {
         .environment(\.colorScheme, .dark)
         .padding(.horizontal, 12)
         .frame(maxWidth: 720)
+    }
+
+    private var displaysSheet: some View {
+        let s = core.screen
+        return NavigationStack {
+            List {
+                if !s.displayNote.isEmpty { Text(s.displayNote).foregroundStyle(.secondary) }
+                ForEach(s.displays, id: \.selectionId) { display in
+                    Section {
+                        Button { s.pickDisplay(display) } label: {
+                            HStack {
+                                Label(display.name.isEmpty ? tr("This screen") : display.name, systemImage: "display")
+                                Spacer()
+                                if display.id == s.viewedDisplay {
+                                    Text(tr("Viewing")).font(.caption).foregroundStyle(.secondary)
+                                } else if display.starting {
+                                    Text(tr("Start virtual display")).font(.caption).foregroundStyle(.secondary)
+                                } else if display.primary {
+                                    Text(tr("Main display")).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .disabled(!s.sharing || !display.selectable || display.id == s.viewedDisplay)
+                        ForEach(display.spaces.indices, id: \.self) { index in
+                            Button { s.pickDesktop(display, index: index) } label: {
+                                HStack {
+                                    Text(tr("Desktop {n}", ["n": index + 1]))
+                                    Spacer()
+                                    if index == display.current { Image(systemName: "checkmark") }
+                                }
+                            }
+                            .disabled(!s.canSwitchDesktop(display) || index == display.current)
+                        }
+                    }
+                }
+                if s.remote && s.sharing && !s.modes.isEmpty {
+                    Section {
+                        ForEach(["mirror", "extend"].filter { s.modes.contains($0) }, id: \.self) { mode in
+                            Button { s.pick(mode) } label: {
+                                HStack {
+                                    Text(mode == "mirror" ? tr("Mirror") : tr("Extend"))
+                                    Spacer()
+                                    if s.mode == mode { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(tr("Displays & desktops"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { displaysOpen = false } } }
+            .onAppear { s.refreshDesktops() }
+        }
     }
 
     private func barButton(_ title: String, icon: String? = nil, selected: Bool = false, folded: Bool, _ run: @escaping () -> Void) -> some View {

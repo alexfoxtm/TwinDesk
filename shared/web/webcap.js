@@ -30,11 +30,16 @@ class WebCap extends EventEmitter {
     this.ses = session.fromPartition(PARTITION);
     this.ses.setDisplayMediaRequestHandler(async (req, cb) => {
       try {
-        const a = this.active || {};
-        const want = (this.display && (await this.display(a.mode || 'mirror', a.dev || null))) || screen.getPrimaryDisplay();
+        const a = this.active;
+        if (!a) return cb({});
+        const want = a.displayBinding ? a.displayBinding.target()
+          : (this.display && (await this.display(a.mode, a.dev))) || screen.getPrimaryDisplay();
+        if (!want) return cb({});
         const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-        const src = sources.find((s) => s.display_id === String(want.id)) || sources[0];
+        if (this.active !== a || (a.displayBinding && !a.displayBinding.target())) return cb({});
+        const src = sources.find((s) => s.display_id === String(want.id)) || (!a.displayBinding && sources[0]);
         if (!src) throw new Error('no screens (Screen Recording permission?)');
+        a.target = src.display_id === String(want.id) ? want : null;
         cb({ video: src, ...(req.audioRequested ? { audio: this.muteLoopback && this.muteLoopback() ? 'loopbackWithMute' : 'loopback' } : {}) });
       } catch (e) {
         console.warn('[webcap]', e.message);
@@ -57,7 +62,7 @@ class WebCap extends EventEmitter {
   }
 
   _window() {
-    if (this.win && !this.win.isDestroyed()) return Promise.resolve(this.win);
+    if (this.win && !this.win.isDestroyed()) return this.ready;
     this.win = new BrowserWindow({
       show: false, width: 320, height: 200,
       webPreferences: { preload: path.join(__dirname, 'preload-webcap.js'), partition: PARTITION, backgroundThrottling: false, contextIsolation: true },
@@ -67,10 +72,10 @@ class WebCap extends EventEmitter {
     return this.ready;
   }
 
-  async start({ video = true, audio = false, mode = 'mirror', dev = null, maxH = 1080, fps = 60, mbps = 12 }) {
+  async start({ video = true, audio = false, mode = 'mirror', dev = null, maxH = 1080, fps = 60, mbps = 12, displayBinding = null }) {
     this.stop();
     const session = ++this.session;
-    this.active = { session, audio, mode: video ? mode : 'mirror', dev };
+    this.active = { session, audio, mode: video ? mode : 'mirror', dev, displayBinding };
     this.emit('status', 'starting');
     const win = await this._window();
     if (!this.active || this.active.session !== session) return;
@@ -79,6 +84,7 @@ class WebCap extends EventEmitter {
     let label = '';
     if (sound === 'helper' && this.hub) {
       const ok = await this.hub.acquire('web', win.webContents);
+      if (this.active?.session !== session) return;
       if (!ok) console.warn('[webcap] no system sound from the helper');
     }
     if (sound === 'source' && this.source) {

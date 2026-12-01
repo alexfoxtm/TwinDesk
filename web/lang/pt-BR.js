@@ -623,4 +623,12 @@ window.TwinDeskWeb = { lang: 'pt-BR', messages: {
   "Laser": "Laser",
   "Hold to point the laser": "Segure para apontar o laser",
   "Screen capture is unavailable on {name}. Check the Mac’s lock and Screen Recording settings. Retrying…": "A captura de tela está indisponível em {name}. Verifique o bloqueio do Mac e os ajustes de Gravação da Tela. Tentando novamente…",
+  "Couldn’t change the desktop": "Não foi possível mudar de mesa",
+  "Desktop {n}": "Mesa {n}",
+  "Displays & desktops": "Telas e mesas",
+  "Main display": "Tela principal",
+  "Start virtual display": "Iniciar tela virtual",
+  "The screen didn’t change": "A tela não mudou",
+  "This screen": "Esta tela",
+  "Viewing": "Em exibição",
 } };

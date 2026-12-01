@@ -591,7 +591,7 @@
         renderNav();
         break;
       case 'screen.state':
-        S.screen = { status: m.status || 'off', on: !!m.on, why: m.why || '', touch: m.touch === true };
+        S.screen = { ...m, status: m.status || 'off', on: !!m.on, why: m.why || '', touch: m.touch === true };
         toFrame('viewer', { t: 'screen.state', on: S.screen.on, touch: S.screen.touch });
         if (m.status === 'off' && m.why) toast(m.why);
         if (S.screen.status.startsWith('error')) toast(S.screen.status.replace(/^error: /, ''));
@@ -599,9 +599,22 @@
         paintBar();
         refresh('receive', 'sound', 'overview');
         break;
+      case 'screen.pick.result':
+        if (overlay?.kind === 'viewer' && m.request === displayPickRequest && !m.ok) toast(tr('The screen didn’t change'));
+        break;
+      case 'screen.space.result':
+        if (overlay?.kind === 'viewer' && !m.ok) toast(tr('Couldn’t change the desktop'));
+        break;
       case 'rtc.offer': case 'rtc.ice': case 'stream.info': case 'stream.stop':
         if (S.listening) listenMsg(m);
-        else toFrame('viewer', m);
+        else {
+          if (m.t === 'rtc.offer' || m.t === 'stream.stop') {
+            webOfferCapture = m.t === 'rtc.offer' ? m.session : null;
+            webDecodedCapture = null;
+            paintBar();
+          }
+          toFrame('viewer', m);
+        }
         break;
       case 'remote.state': S.remote = m; toFrame('remote', m); refresh('remote'); break;
       case 'cam.answer': case 'cam.ice': answerIn('cam', m); break;
@@ -2258,6 +2271,9 @@
 
   // ---------------------------------------------------------------- the phone app's pages, full screen
   const frames = { viewer: null, remote: null };
+  let webOfferCapture = null;
+  let webDecodedCapture = null;
+  let displayPickRequest = 0;
   const queued = { viewer: [], remote: [] };
   let overlay = null;
 
@@ -2320,6 +2336,13 @@
     },
     setPad(kind, id, code) { prefs.pad[id] = code; savePrefs(); toFrame('remote', optsFor('remote')); },
     playing(kind, w, h) { S.picture = w && h ? [w, h] : null; refresh('receive'); },
+    videoState(kind, session, playing) {
+      if (kind !== 'viewer' || overlay?.kind !== 'viewer' || session !== webOfferCapture) return;
+      const value = playing ? session : null;
+      if (webDecodedCapture === value) return;
+      webDecodedCapture = value;
+      paintBar();
+    },
   };
 
   async function lockScreen(on) {
@@ -2330,6 +2353,32 @@
   }
 
   let paintBar = () => {};
+  function pickViewerDisplay(target) {
+    displayPickRequest = displayPickRequest % 0x7fffffff + 1;
+    send({ t: 'screen.pick', request: displayPickRequest, ...target });
+  }
+
+  function displayRows() {
+    const cat = S.screen.desktops;
+    return (cat?.displays || []).map((d) => {
+      const viewed = d.id === cat.viewing;
+      const available = S.screen.on && S.screen.displayPicker && d.selectable && !viewed;
+      const status = viewed ? tr('Viewing') : d.slot && d.id === `slot:${d.slot}` ? tr('Start virtual display')
+        : d.primary ? tr('Main display') : '';
+      const ready = viewed && S.screen.desktopControl && prefs.control && !S.screen.spaceHold && cat.capture === webDecodedCapture;
+      const display = el('button', { type: 'button', disabled: !available, 'aria-current': viewed ? 'true' : 'false',
+        onclick: () => pickViewerDisplay(d.slot ? { displaySlot: d.slot } : { displayId: d.id }) }, [
+        icon('display'), el('span', { text: d.name || tr('This screen') }), status && el('small', { text: status }),
+      ]);
+      const desks = d.spaces.map((spaceId, index) => el('button', { type: 'button', class: 'viewer-desktop',
+        disabled: !ready || index === d.current, 'aria-current': index === d.current ? 'true' : 'false',
+        text: tr('Desktop {n}', { n: index + 1 }),
+        onclick: () => send({ t: 'screen.space', displayId: d.id, spaceId, index, count: d.count, rev: cat.rev }),
+      }));
+      return el('section', { class: 'viewer-display-group' }, [display, ...desks]);
+    });
+  }
+
   function openOverlay(kind, mode) {
     closeOverlay(true);
     if (!needOnline()) return;
@@ -2341,17 +2390,43 @@
       let kb = false;
       let hideT = null;
       const bar = el('div', { class: 'vbar' });
+      const displayList = el('div', { class: 'viewer-display-list' });
+      const displaySheet = el('dialog', { class: 'viewer-displays', 'aria-labelledby': 'viewer-displays-title' }, [
+        el('header', {}, [el('h2', { id: 'viewer-displays-title', text: tr('Displays & desktops') }),
+          btn(tr('Done'), () => displaySheet.close(), 'small')]),
+        displayList,
+      ]);
+      let displayKey = '';
+      const openDisplays = () => {
+        displayList.replaceChildren(...displayRows());
+        displaySheet.showModal();
+        send({ t: 'screen.desktops' });
+      };
       const handle = el('button', { class: 'vhandle', 'aria-label': tr('Show the bar'), onclick: () => wake() });
       const wake = () => { bar.classList.remove('away'); clearTimeout(hideT); hideT = setTimeout(() => bar.classList.add('away'), 3500); };
       bar.onpointerdown = wake;
       const b = (ic, label, fn, cls = '') => el('button', { type: 'button', class: cls, onclick: () => { fn(); wake(); } }, [icon(ic), label ? el('span', { text: label }) : null]);
       paintBar = () => {
         if (!overlay || overlay.kind !== 'viewer') return;
-        const ext = !!(S.pc && S.pc.extend);
+        const picker = Array.isArray(S.screen.modes);
+        const ext = picker ? S.screen.modes.includes('extend') : !!(S.pc && S.pc.extend);
+        const mirror = picker ? S.screen.modes.includes('mirror') : ext;
+        const mode = picker ? S.screen.mode : prefs.mode;
+        const pickMode = (value) => {
+          if (picker) return pickViewerDisplay({ mode: value });
+          prefs.mode = value; savePrefs(); startScreen(); paintBar();
+        };
+        const shown = S.screen.on && S.screen.desktops?.displays?.length > 0;
+        if (displaySheet.open) {
+          const key = JSON.stringify([S.screen.desktops, S.screen.on, S.screen.desktopControl, S.screen.spaceHold, webDecodedCapture]);
+          if (!shown) displaySheet.close();
+          else if (key !== displayKey) { displayKey = key; displayList.replaceChildren(...displayRows()); }
+        }
         bar.replaceChildren(...[
-          ext ? b('extend', tr('Extend'), () => { prefs.mode = 'extend'; savePrefs(); startScreen(); paintBar(); }, prefs.mode === 'extend' ? 'on' : '') : null,
-          ext ? b('mirror', tr('Mirror'), () => { prefs.mode = 'mirror'; savePrefs(); startScreen(); paintBar(); }, prefs.mode !== 'extend' ? 'on' : '') : null,
-          ext ? el('span', { class: 'sep' }) : null,
+          shown ? b('display', tr('Displays & desktops'), openDisplays) : null,
+          ext ? b('extend', tr('Extend'), () => pickMode('extend'), mode === 'extend' ? 'on' : '') : null,
+          mirror ? b('mirror', tr('Mirror'), () => pickMode('mirror'), mode === 'mirror' ? 'on' : '') : null,
+          shown || ext || mirror ? el('span', { class: 'sep' }) : null,
           b('keyboard', ME.mobile ? '' : tr('Keyboard'), () => { kb = !kb; toFrame('viewer', { t: 'keyboard', on: kb }); }, kb ? 'on' : ''),
           b('audio', '', () => { prefs.sound = !prefs.sound; savePrefs(); toFrame('viewer', optsFor('viewer')); paintBar(); }, prefs.sound ? 'on' : ''),
           document.fullscreenEnabled ? b('full', '', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})) : null,
@@ -2359,7 +2434,7 @@
           b('stop', tr('Close'), () => closeOverlay(), 'stop'),
         ].filter(Boolean));
       };
-      kids.push(handle, bar);
+      kids.push(handle, bar, displaySheet);
       setTimeout(() => { paintBar(); wake(); }, 0);
       if (prefs.full && document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     }
@@ -2377,6 +2452,7 @@
     if (o.kind === 'viewer' && !quiet) send({ t: 'screen.stop' });
     if (o.kind === 'remote' && !quiet) send({ t: 'remote.release' });
     frames[o.kind] = null;
+    if (o.kind === 'viewer') { webOfferCapture = null; webDecodedCapture = null; }
     if (o.lock) o.lock.release().catch(() => {});
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     o.el.remove();

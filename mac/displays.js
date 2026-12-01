@@ -31,6 +31,7 @@ class Displays extends EventEmitter {
     this.virtualId = null; // CGDirectDisplayID of our virtual display, when it exists
     this.virtualProcess = null;
     this.extras = new Map(); // slot -> the current native instance
+    this.extraHolds = new Map(); // scoped capture owners -> slot
     this.extraInstance = 0;
     this.extraConfigs = new WeakMap();
     this.extraConfigId = 0;
@@ -291,7 +292,15 @@ class Displays extends EventEmitter {
   }
 
   _wantedExtra(slot) {
-    return this.getSettings().sharing.on ? this.wantedExtras().find((v) => v.slot === slot) : null;
+    return this.getSettings().sharing.on || [...this.extraHolds.values()].includes(slot)
+      ? this.wantedExtras().find((v) => v.slot === slot) : null;
+  }
+
+  holdExtra(owner, slot) {
+    if (this.extraHolds.get(owner) === (slot ?? undefined)) return;
+    if (slot == null) this.extraHolds.delete(owner);
+    else this.extraHolds.set(owner, slot);
+    return this.applyVirtual();
   }
 
   _trackRetirement(x) {
@@ -429,7 +438,7 @@ class Displays extends EventEmitter {
     this._retireUnwantedExtras();
     for (const x of this.retiringExtras) await this._destroyExtra(x);
     this._reconcileRetirements();
-    if (!this.getSettings().sharing.on || !this.wantedExtras().length) return;
+    if (!this.wantedExtras().some(({ slot }) => this._wantedExtra(slot))) return;
     // Older helpers would interpret a nonzero slot as slot 0. Probe before sending any slot commands.
     await this._probeExtraSupport();
     for (const { slot } of this.wantedExtras()) {

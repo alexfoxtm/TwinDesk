@@ -16,6 +16,7 @@ package com.twindesk.android
 
 object DesktopSelect {
     const val MAX_DISPLAYS = 8
+    const val MAX_PICKER_DISPLAYS = MAX_DISPLAYS + 5
     const val MAX_LISTED = 64
     const val MAX_COUNT = 256
     const val WAIT_MS = 12000L
@@ -31,6 +32,8 @@ object DesktopSelect {
         val count: Int,
         val truncated: Boolean,
         val spaces: List<String>,
+        val slot: Int? = null,
+        val selectable: Boolean = false,
     )
 
     data class Desk(val id: String, val index: Int, val current: Boolean, val selectable: Boolean)
@@ -42,7 +45,11 @@ object DesktopSelect {
         val count: Int,
         val truncated: Boolean,
         val desktops: List<Desk>,
-    )
+        val slot: Int? = null,
+        val selectable: Boolean = false,
+    ) {
+        val selectionId get() = slot?.let { "slot:$it" } ?: id
+    }
     data class Catalog(val rev: Long, val viewing: String, val viewGen: Long?, val capture: Long?, val displays: List<Display>)
     data class Pending(
         val displayId: String,
@@ -66,24 +73,26 @@ object DesktopSelect {
 
     data class Result(val pending: Pending?, val action: Action)
 
-    fun accept(rev: Long, viewing: String, viewGen: Long?, rows: List<WireDisplay>, capture: Long? = null): Catalog? {
+    fun accept(rev: Long, viewing: String, viewGen: Long?, rows: List<WireDisplay>, capture: Long? = null, picker: Boolean = false): Catalog? {
         if (rev < 0L || rev > 0xffffffffL) return null
         if (viewGen != null && (viewGen < 0L || viewGen > 0xffffffffL)) return null
         val view = cleanId(viewing)
-        val displays = ArrayList<Display>(MAX_DISPLAYS)
+        val limit = if (picker) MAX_PICKER_DISPLAYS else MAX_DISPLAYS
+        val displays = ArrayList<Display>(limit)
         for (row in rows) {
-            if (displays.size >= MAX_DISPLAYS) break
-            val id = cleanId(row.id) ?: continue
-            if (displays.any { it.id == id }) continue
+            if (displays.size >= limit) break
+            val slot = row.slot?.takeIf { it in 1..4 }
+            val id = cleanId(row.id) ?: row.id.takeIf { row.selectable && slot != null && it == "slot:$slot" } ?: continue
+            if (displays.any { it.id == id || (slot != null && it.slot == slot) }) continue
             val count = row.count
-            if (count < 1 || count > MAX_COUNT) continue
+            if (count !in 0..MAX_COUNT || (count == 0 && !(picker && (row.selectable || id == view)))) continue
             val spaces = ArrayList<String>(minOf(row.spaces.size, MAX_LISTED))
             for (space in row.spaces) {
                 if (spaces.size >= MAX_LISTED) break
                 val sid = cleanSpace(space) ?: continue
                 if (!spaces.contains(sid)) spaces.add(sid)
             }
-            if (spaces.isEmpty() || spaces.size > count) continue
+            if ((count > 0 && spaces.isEmpty()) || spaces.size > count) continue
             val current = if (row.current in 0 until count) row.current else -1
             val selectableCount = count <= MAX_COUNT
             val desktops = spaces.mapIndexed { index, sid ->
@@ -97,6 +106,8 @@ object DesktopSelect {
                 count,
                 row.truncated || spaces.size < count,
                 desktops,
+                slot,
+                row.selectable,
             ))
         }
         if (displays.isEmpty()) return null
@@ -149,7 +160,7 @@ object DesktopSelect {
         held: Pending? = null,
     ): Result {
         val cat = catalog ?: return Result(null, Action.Note("unavailable"))
-        val display = cat.displays.find { it.id == displayId } ?: return Result(null, Action.Note("display"))
+        val display = cat.displays.find { it.selectionId == displayId } ?: return Result(null, Action.Note("display"))
         val name = display.name
         if (display.id == cat.viewing) {
             if (!pictureReady(cat, frame)) {
@@ -159,8 +170,8 @@ object DesktopSelect {
             return Result(null, Action.Note("showing", name))
         }
         if (!canSwitchDisplay) return Result(null, Action.Note("display", name))
-        val pending = Pending(display.id, "", name, cat.rev, cat.viewGen, now, session, cat.viewing, displayOnly = true)
-        return Result(pending, Action.DisplayThenWait(display.id, name, pending))
+        val pending = Pending(display.selectionId, "", name, cat.rev, cat.viewGen, now, session, cat.viewing, displayOnly = true)
+        return Result(pending, Action.DisplayThenWait(display.selectionId, name, pending))
     }
 
     // Why a wait must be dropped before it can send. Null means the wait may continue.
@@ -181,7 +192,8 @@ object DesktopSelect {
         if (session != pending.session) return "session"
         if (pending.fromDisplay.isNotEmpty() && catalog != null) {
             val landed = catalog.viewing.ifEmpty { mirroredId }
-            if (landed.isNotEmpty() && landed != pending.displayId && landed != pending.fromDisplay) return "stale"
+            val target = if (pending.displayOnly) catalog.displays.find { it.selectionId == pending.displayId }?.id else pending.displayId
+            if (landed.isNotEmpty() && landed != target && landed != pending.fromDisplay) return "stale"
         }
         val gen = catalog?.viewGen
         if (gen != null && pending.sinceGen != null && gen < pending.sinceGen) return "stale"
@@ -216,11 +228,11 @@ object DesktopSelect {
     // a new revision, and a decoded frame of that capture. Success is a note. It is not a desktop.
     private fun onDisplay(wait: Pending, catalog: Catalog?, mirroredId: String, frame: Frame?): Result {
         val cat = catalog ?: return Result(wait, Action.None)
-        if (cat.viewing != wait.displayId || mirroredId != wait.displayId) return Result(wait, Action.None)
+        val display = cat.displays.find { it.selectionId == wait.displayId } ?: return Result(null, Action.Note("display", wait.name))
+        if (cat.viewing != display.id || mirroredId != display.id) return Result(wait, Action.None)
         val gen = cat.viewGen
         val genFresh = if (wait.sinceGen == null) gen != null else gen != null && gen != wait.sinceGen
         if (!genFresh || cat.rev == wait.sinceRev) return Result(wait, Action.None)
-        val display = cat.displays.find { it.id == wait.displayId } ?: return Result(null, Action.Note("display", wait.name))
         val cap = cat.capture
         val shown = cat.viewGen
         if (cap == null || shown == null || frame == null || frame.capture != cap || frame.viewGen != shown) {
@@ -233,10 +245,10 @@ object DesktopSelect {
     // send the desktop change that was no longer being waited for.
     fun afterTimeout(displayId: String, catalog: Catalog?, mirroredId: String, frame: Frame? = null): Action {
         if (displayId.isEmpty() || catalog == null) return Action.None
-        if (catalog.viewing != displayId || mirroredId != displayId) return Action.None
+        val display = catalog.displays.find { it.id == displayId || it.selectionId == displayId } ?: return Action.None
+        if (catalog.viewing != display.id || mirroredId != display.id) return Action.None
         if (!pictureReady(catalog, frame)) return Action.None
-        val name = catalog.displays.find { it.id == displayId }?.name.orEmpty()
-        return Action.Note("late", name)
+        return Action.Note("late", display.name)
     }
 
     // The decoded frame is this catalog's capture and view generation. A newer catalog
