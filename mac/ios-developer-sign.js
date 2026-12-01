@@ -372,10 +372,11 @@ function create({
         const adopt = scannedUsable && noDowngrade && meetsReceipt && renewal.state === 'current' && !identityBlocked;
         const restoredState = renewal.state === 'failed' || renewal.state === 'account' || renewal.state === 'managed' || renewal.state === 'unavailable';
         const adoptRestored = scannedUsable && aboveFloor && !identityBlocked && restoredState && scannedMin >= before;
+        const snapshotFresh = !!cachedProfiles && minimum(cachedProfiles) * 1000 > Date.now();
         if (adopt || adoptRestored) {
           selectedProfiles = scanned;
           missing = null;
-        } else if (cachedProfiles) {
+        } else if (snapshotFresh) {
           selectedProfiles = cachedProfiles;
           missing = null;
         } else {

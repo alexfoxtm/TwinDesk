@@ -108,4 +108,21 @@ let escapedDeep = JSON.stringify({ password: marker });
 for (let i = 0; i < 12; i++) escapedDeep = JSON.stringify({ wrap: escapedDeep });
 assert.equal(redactDiagnostics(escapedDeep).includes(marker), false);
 
+const bearerEscaped = `bearer\\t${marker}\nfixture reason stays visible`;
+const bearerOut = hidden(bearerEscaped);
+assert.equal(bearerOut.includes('fixture reason stays visible'), true, bearerOut);
+
+const quotedLines = `password='${marker}\nstill secret'\nfixture reason stays visible`;
+const quotedLinesOut = hidden(quotedLines);
+assert.equal(quotedLinesOut.includes('fixture reason stays visible'), true, quotedLinesOut);
+assert.equal(quotedLinesOut.includes('still secret'), false, quotedLinesOut);
+
+const authorizationEscaped = `authorization\\u0020${marker}\nfixture reason stays visible`;
+const authorizationOut = hidden(authorizationEscaped);
+assert.equal(authorizationOut.includes('fixture reason stays visible'), true, authorizationOut);
+
+const openNeighbor = `{\npassword=${marker}\nfixture reason stays visible\n`;
+const openNeighborOut = hidden(openNeighbor);
+assert.equal(openNeighborOut.includes('fixture reason stays visible'), true, openNeighborOut);
+
 console.log('redact-diagnostics: ok');

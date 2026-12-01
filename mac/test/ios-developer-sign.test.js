@@ -1850,6 +1850,9 @@ test('a simulator Code=2 is one retry, and a resolved Metal path beside an accou
   assert.equal(transientToolchain('Failed to resolve search paths for the Metal toolchain'), true);
   assert.equal(transientToolchain('Unable to resolve search paths for the Metal toolchain'), true);
   assert.equal(transientToolchain('Metal toolchain search paths (Code=0)'), false);
+  assert.equal(transientToolchain('Metal toolchain search path resolved, Metal toolchain search path failed'), true);
+  assert.equal(transientToolchain('completed without error'), false);
+  assert.equal(transientToolchain('Metal toolchain search paths (Code=0), Failed to obtain search paths for the Metal toolchain'), true);
 
   const same = await renewRig(t, async () => {
     throw Object.assign(new Error('fixture download'), {
@@ -1982,10 +1985,11 @@ test('a backup that also lists another device is kept when the replacement does 
     const id = profile.Entitlements?.['application-identifier'];
     if (!phone.has(id) || !(profile.ProvisionedDevices || []).includes(IPHONE)) continue;
     const expires = Date.parse(profile.ExpirationDate) / 1000;
-    if (expires >= shared.f.ends) phone.set(id, phone.get(id) + 1);
+    const own = Date.parse(shared.f.profiles.find((saved) => saved.Entitlements['application-identifier'] === id).ExpirationDate) / 1000;
+    if (expires === own) phone.set(id, phone.get(id) + 1);
   }
   assert.equal(result.state, 'current');
-  assert.deepEqual([...phone.values()], [1, 1, 1], 'each TwinDesk bundle keeps its original phone coverage at or above the previous expiry');
+  assert.deepEqual([...phone.values()], [1, 1, 1], 'each TwinDesk bundle keeps its original phone coverage at that component’s own expiry');
   assert.deepEqual(await shared.leftovers(), []);
 });
 
@@ -2001,4 +2005,151 @@ test('the page uses a named reason and skips a brace', async (t) => {
   await page.run();
   assert.match(page.sign.view.last.error.message, /profiles missing/);
   assert.equal(page.sign.view.last.error.message, 'ditto exited 1: profiles missing');
+});
+
+test('a single page line that fills the budget is kept', async (t) => {
+  const reason = 'profiles missing '.repeat(600).slice(0, 8192);
+  assert.equal(reason.length, 8192);
+  const page = refreshPage(t, {
+    bundled: () => true,
+    install: async () => {
+      throw Object.assign(new Error('fixture archive failure'), {
+        code: 1, cmd: '/usr/bin/ditto archive out', stderr: reason,
+      });
+    },
+  });
+  await page.run();
+  assert.match(page.sign.view.last.error.message, /profiles missing/);
+});
+
+test('a provisioning failure reports stderr rather than stdout chatter', async (t) => {
+  const r = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture renewal failure'), {
+      code: 65,
+      stdout: 'CompileC fixture chatter that is not the error',
+      stderr: 'error: No profiles for com.twindesk.ios were found',
+    });
+  });
+  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.match(result.message, /No profiles/);
+  assert.equal(result.message.includes('CompileC'), false);
+});
+
+test('profiles supplied during the final pre-attempt wait avoid a redundant build', async (t) => {
+  const r = await renewRig(t, async () => { throw new Error('unused'); });
+  let polls = 0;
+  const guard = r.renew.create({
+    exec: async (file, argv, opts) => {
+      if (file === '/usr/bin/xcrun' && argv[0] === 'xcodebuild') throw new Error('unused');
+      return r.f.exec(file, argv, opts);
+    },
+    processes: async () => (++polls === 2 ? ['/usr/bin/xcodebuild'] : []),
+    prefs: r.prefs, tmp: r.tmp, profileDir: r.f.profileDir, waitMs: 1000, pollMs: 1,
+    log: (line) => r.logs.push(line),
+    sleep: async () => { await r.fresh(); },
+  });
+  const out = await guard.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3 * 86400 });
+  assert.equal(out.state, 'current');
+  assert.ok(polls >= 2);
+});
+
+test('eligible set supplied during final wait keeps original filenames', async (t) => {
+  const r = await renewRig(t, async () => { throw new Error('unexpected build'); });
+  let polls = 0;
+  const supplied = r.f.ends + 6 * 86400;
+  const guard = r.renew.create({
+    exec: async (file, args, options) => {
+      if (args[0] === 'xcodebuild') throw new Error('unexpected build');
+      return r.f.exec(file, args, options);
+    },
+    processes: async () => (++polls === 2 ? ['/usr/bin/xcodebuild'] : []),
+    prefs: r.prefs, tmp: r.tmp, profileDir: r.f.profileDir, waitMs: 2000, pollMs: 1,
+    log: (line) => r.logs.push(line),
+    sleep: async () => {
+      await Promise.all(r.f.profiles.map((p, i) => fs.writeFile(path.join(r.f.profileDir, `${i}.mobileprovision`),
+        JSON.stringify({ ...p, ExpirationDate: new Date(supplied * 1000).toISOString() }))));
+    },
+  });
+  const result = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir], renewer: guard })
+    .install(target, new AbortController().signal, { force: true });
+  const disk = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir] }).profileExpiry(IPAD);
+  assert.equal(result.expires, supplied);
+  assert.equal(disk, supplied);
+  const body = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
+  assert.equal(Date.parse(body.ExpirationDate) / 1000, supplied);
+});
+
+test('an identity block keeps another device’s profile and restores this device’s original bytes', async (t) => {
+  const blocked = await renewRig(t, async (rig) => {
+    rig.f.valid += `\n  2) ${'B'.repeat(40)} "Apple Development: Test fixture (NEWCERT123)"`;
+    await fs.writeFile(path.join(rig.f.profileDir, 'phone-only.mobileprovision'), JSON.stringify({
+      ...rig.f.profiles[0], ProvisionedDevices: [IPHONE],
+    }));
+    await fs.writeFile(path.join(rig.f.profileDir, '0.mobileprovision'), JSON.stringify({
+      ...rig.f.profiles[0],
+      ExpirationDate: new Date((rig.f.ends + 9 * 86400) * 1000).toISOString(),
+    }));
+    return { stdout: 'ok' };
+  });
+  const stopped = await blocked.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(stopped.identityCheckFailed, true);
+  const phone = JSON.parse(await fs.readFile(path.join(blocked.f.profileDir, 'phone-only.mobileprovision'), 'utf8'));
+  assert.deepEqual(phone.ProvisionedDevices, [IPHONE]);
+  const restored = JSON.parse(await fs.readFile(path.join(blocked.f.profileDir, '0.mobileprovision'), 'utf8'));
+  assert.equal(restored.ExpirationDate, blocked.f.profiles[0].ExpirationDate);
+  const held = (await fs.readdir(blocked.f.profileDir)).filter((name) => name.includes('twindesk-held'));
+  assert.ok(held.some((name) => name.startsWith('0.mobileprovision')));
+});
+
+test('a throwing identity log still reports the blocked identity', async (t) => {
+  const blocked = await renewRig(t, async (rig) => {
+    rig.f.valid += `\n  2) ${'C'.repeat(40)} "Apple Development: Test fixture (NEWCERT123)"`;
+    return { stdout: 'ok' };
+  });
+  const quiet = blocked.renew.create({
+    exec: blocked.exec, tmp: blocked.tmp, prefs: blocked.prefs, profileDir: blocked.f.profileDir,
+    log: (line) => { if (/new Apple Development/.test(line)) throw new Error('log sink failed'); },
+    processes: async () => [], sleep: async () => {}, now: Date.now, waitMs: 0, pollMs: 1, retryWaitMs: 0,
+  });
+  const stopped = await quiet.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(stopped.identityCheckFailed, true);
+});
+
+test('recover without arguments keeps an occupied backup beside the current file', async (t) => {
+  const r = await renewRig(t, async () => ({ stdout: 'ok' }));
+  const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
+  const current = await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8');
+  await fs.writeFile(path.join(backup, '0.mobileprovision'), JSON.stringify({ ...r.f.profiles[0], Name: 'kept-original' }));
+  const ok = await r.renewer.recover();
+  assert.equal(ok, true);
+  assert.equal(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'), current);
+  const names = await fs.readdir(r.f.profileDir);
+  assert.ok(names.some((name) => name.includes('twindesk-kept') && name.endsWith('.mobileprovision')));
+});
+
+test('a snapshot that expires during renewal is not signed', async (t) => {
+  const f = await fixture(t);
+  const soon = Math.floor(Date.now() / 1000) + 1;
+  await Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `${i}.mobileprovision`),
+    JSON.stringify({ ...p, ExpirationDate: new Date(soon * 1000).toISOString() }))));
+  const calls = [];
+  const exec = async (file, args, options) => {
+    calls.push(file);
+    return f.exec(file, args, options);
+  };
+  const renewer = {
+    async renew() {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return { state: 'failed', message: 'Xcode could not renew TwinDesk’s profiles (fixture guard reason)' };
+    },
+  };
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir], renewer });
+  await assert.rejects(developer.install(target, new AbortController().signal, { force: true }), (error) => {
+    assert.match(error.message, /expired/);
+    assert.match(error.message, /fixture guard reason/);
+    assert.doesNotMatch(error.message, /needs to prepare TwinDesk/);
+    return true;
+  });
+  assert.equal(calls.includes('/usr/bin/codesign'), false);
+  assert.equal(calls.includes('/usr/bin/ditto'), false);
 });

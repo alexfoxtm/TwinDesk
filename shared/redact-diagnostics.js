@@ -14,7 +14,8 @@ const QUOTED_MASK = '"[redacted]"';
 
 function mightHide(text) {
   return SENSITIVE_NAME.test(text) || /\\u[0-9a-fA-F]{4}/.test(text) || /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text)
-    || /\bbearer\s+\S/i.test(text);
+    || /\bbearer\s+\S/i.test(text)
+    || /\b(?:authorization|cookie|set-cookie|bearer)\b[^\n]{0,8}\\/i.test(text);
 }
 
 function maskKeys(text) {
@@ -36,7 +37,6 @@ function consumeQuoted(text, start, quote) {
   while (i < text.length) {
     if (text[i] === '\\') { i += 2; continue; }
     if (text[i] === quote) return i + 1;
-    if (quote !== '"' && text[i] === '\n') return i;
     i += 1;
   }
   return -1;
@@ -140,17 +140,55 @@ function matchAssignment(text, i) {
   return valueEnd < 0 ? -1 : valueEnd - i;
 }
 
+// One decoded character, in raw JSON spelling. A failed walk is not a license to reserialize.
+function rawOffset(raw, decodedIndex) {
+  if (raw[0] !== '"') return -1;
+  let r = 1;
+  let d = 0;
+  while (d < decodedIndex) {
+    if (r >= raw.length - 1) return -1;
+    if (raw[r] === '\\') {
+      if (raw[r + 1] === 'u' && /^[0-9a-fA-F]{4}/.test(raw.slice(r + 2, r + 6))) r += 6;
+      else if (raw[r + 1] == null) return -1;
+      else r += 2;
+    } else r += 1;
+    d += 1;
+  }
+  return r;
+}
+
+function spliceMask(raw, decoded, redacted) {
+  if (!(raw.startsWith('"') && raw.endsWith('"'))) return null;
+  let pre = 0;
+  const limit = Math.min(decoded.length, redacted.length);
+  while (pre < limit && decoded[pre] === redacted[pre]) pre += 1;
+  let dEnd = decoded.length;
+  let rEnd = redacted.length;
+  while (dEnd > pre && rEnd > pre && decoded[dEnd - 1] === redacted[rEnd - 1]) {
+    dEnd -= 1;
+    rEnd -= 1;
+  }
+  const start = rawOffset(raw, pre);
+  const end = rawOffset(raw, dEnd);
+  if (start < 0 || end < start || end > raw.length - 1) return null;
+  const inserted = redacted.slice(pre, rEnd);
+  if (/[\\"\u0000-\u001f]/.test(inserted)) return null;
+  return raw.slice(0, start) + inserted + raw.slice(end);
+}
+
 function redactString(raw, depth) {
   let decoded;
-  try { decoded = JSON.parse(raw); } catch { return mightHide(raw) ? QUOTED_MASK : raw; }
-  if (typeof decoded !== 'string') return raw;
+  try { decoded = JSON.parse(raw); }
+  catch { return mightHide(raw) || /\\/.test(raw) ? QUOTED_MASK : raw; }
+  if (typeof decoded !== 'string') return mightHide(raw) || /\\/.test(raw) ? QUOTED_MASK : raw;
   const decodedMasked = maskKeys(decoded);
   const hidden = mightHide(decodedMasked) || mightHide(raw) || decodedMasked !== decoded;
   if (!hidden) return raw;
   if (depth >= MAX_DEPTH) return QUOTED_MASK;
   const inner = redactText(decodedMasked, depth + 1);
   if (inner === decoded) return raw;
-  return JSON.stringify(inner);
+  const spliced = spliceMask(raw, decoded, inner);
+  return spliced != null ? spliced : QUOTED_MASK;
 }
 
 function redactKept(text, p, depth, write) {
@@ -222,6 +260,15 @@ function redactContainer(text, start, end, depth) {
   return p <= end ? out + text.slice(p, end) : withhold();
 }
 
+// A scheme whose whitespace is still an escape is unclassified. Withhold that line and keep going.
+function ambiguousScheme(text, i) {
+  if (i > 0 && /[A-Za-z0-9_]/.test(text[i - 1])) return 0;
+  const name = /^(?:authorization|cookie|set-cookie|bearer)\b/i.exec(text.slice(i));
+  if (!name) return 0;
+  if (!/^[ \t]*\\/.test(text.slice(i + name[0].length))) return 0;
+  return headerEnd(text, i) - i;
+}
+
 function redactText(text, depth) {
   if (depth > MAX_DEPTH) return mightHide(text) ? QUOTED_MASK : text;
   let out = '';
@@ -234,6 +281,12 @@ function redactText(text, depth) {
       const prefix = head ? head[0].length : 0;
       out += text.slice(i, i + prefix) + MASK;
       i += scheme;
+      continue;
+    }
+    const ambiguous = ambiguousScheme(text, i);
+    if (ambiguous > 0) {
+      out += MASK;
+      i += ambiguous;
       continue;
     }
     const assigned = matchAssignment(text, i);
@@ -252,8 +305,13 @@ function redactText(text, depth) {
     if (c === '{' || c === '[') {
       const end = consumeJson(text, i);
       if (end < 0) {
-        if (mightHide(text.slice(i))) return out + QUOTED_MASK;
-        return out + text.slice(i);
+        const lineEnd = text.indexOf('\n', i);
+        const chunkEnd = lineEnd < 0 ? text.length : lineEnd;
+        const chunk = text.slice(i, chunkEnd);
+        out += mightHide(chunk) || /["'\\]/.test(chunk) ? QUOTED_MASK : chunk;
+        if (lineEnd < 0) return out;
+        i = lineEnd + 1;
+        continue;
       }
       const slice = text.slice(i, end);
       if (!mightHide(slice)) out += slice;
@@ -263,10 +321,7 @@ function redactText(text, depth) {
     }
     if (c === '"') {
       const end = consumeQuoted(text, i, '"');
-      if (end < 0) {
-        if (mightHide(text.slice(i))) return out + QUOTED_MASK;
-        return out + text.slice(i);
-      }
+      if (end < 0) return out + QUOTED_MASK;
       out += redactString(text.slice(i, end), depth);
       i = end;
       continue;

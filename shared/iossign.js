@@ -95,9 +95,10 @@ function namedReason(text) {
   let value;
   try { value = JSON.parse(trimmed); } catch { return ''; }
   if (typeof value === 'string') {
-    const inner = value.trim();
-    if (!/^[{\[]/.test(inner)) return substantive(value);
-    try { value = JSON.parse(inner); } catch { return substantive(value); }
+    const safe = redactLog(value);
+    const inner = safe.trim();
+    if (!/^[{\[]/.test(inner)) return substantive(safe);
+    try { value = JSON.parse(inner); } catch { return substantive(safe); }
   }
   const record = Array.isArray(value) ? value.find((item) => item && typeof item === 'object') : value;
   if (!record || typeof record !== 'object') return '';
@@ -121,25 +122,30 @@ function trimEdges(text) {
   return text.slice(start, end);
 }
 
+function choosePageLine(raw) {
+  const line = raw.trim();
+  if (!line || line === '{' || line === '}' || line === '[' || line === ']') return '';
+  const withoutMasks = line.replace(/\[(?:redacted|private key)\]/g, '');
+  const remainder = trimEdges(withoutMasks);
+  if (!remainder || /^(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\s*[:=]?$/i.test(remainder)) return '';
+  if (withoutMasks !== line) {
+    return trimEdges(withoutMasks.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, ''));
+  }
+  return line;
+}
+
 function pageLine(text) {
   const bounded = String(text || '').slice(0, PAGE_BOUND);
   const named = namedReason(bounded);
   if (named) return named;
-  let seen = 0;
-  for (const raw of bounded.split(/\r?\n/)) {
-    seen += raw.length + 1;
-    if (seen > PAGE_BOUND) break;
-    const line = raw.trim();
-    if (!line || line === '{' || line === '}' || line === '[' || line === ']') continue;
-    const withoutMasks = line.replace(/\[(?:redacted|private key)\]/g, '');
-    const remainder = trimEdges(withoutMasks);
-    if (!remainder || /^(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\s*[:=]?$/i.test(remainder)) continue;
-    if (withoutMasks !== line) {
-      const words = trimEdges(withoutMasks.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, ''));
-      if (words) return words;
-      continue;
-    }
-    return line;
+  let offset = 0;
+  while (offset < bounded.length) {
+    let end = offset;
+    while (end < bounded.length && bounded[end] !== '\n' && bounded[end] !== '\r') end += 1;
+    const chosen = choosePageLine(bounded.slice(offset, end));
+    if (chosen) return chosen;
+    if (end >= bounded.length) break;
+    offset = end + (bounded[end] === '\r' && bounded[end + 1] === '\n' ? 2 : 1);
   }
   return '';
 }
@@ -154,9 +160,40 @@ function hasCommandMeta(error) {
 
 // What Refresh now shows. A signal with no exit code, a message-only failure, and stderr are all
 // redacted before anything is selected. A numeric exit keeps the command's own reason.
+function utf8Prefix(text, budget) {
+  const source = String(text ?? '');
+  let bytes = 0;
+  let end = 0;
+  while (end < source.length) {
+    const code = source.charCodeAt(end);
+    let units = 1;
+    let width = 1;
+    if (code >= 0x80 && code < 0x800) width = 2;
+    else if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = source.charCodeAt(end + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) { width = 4; units = 2; }
+      else width = 3;
+    } else if (code >= 0x800) width = 3;
+    if (bytes + width > budget) break;
+    bytes += width;
+    end += units;
+  }
+  return { text: end === source.length ? source : source.slice(0, end), truncated: end < source.length };
+}
+
+function boundedRedacted(text, budget) {
+  const input = utf8Prefix(text, budget);
+  const clean = redactLog(input.text);
+  const output = utf8Prefix(clean, budget);
+  if (!input.truncated && !output.truncated) return output.text;
+  return `${output.text}\n[truncated]`;
+}
+
 function developerFailureMessage(error) {
   if (!error) return 'Could not prepare or install TwinDesk';
-  const line = pageLine(redactedField(error, 'stderr')) || pageLine(redactedField(error, 'message'));
+  const stderr = error && typeof error === 'object' ? error.stderr : '';
+  const message = error && typeof error === 'object' ? error.message : error;
+  const line = pageLine(boundedRedacted(stderr, PAGE_BOUND)) || pageLine(boundedRedacted(message, PAGE_BOUND));
   const cmd = typeof error.cmd === 'string' ? error.cmd.trim() : '';
   const bin = cmd ? path.basename(cmd.split(/\s+/)[0] || '') : '';
   const coded = error.code != null && error.code !== '';
@@ -171,10 +208,9 @@ function developerFailureLog(error) {
   if (!hasCommandMeta(error)) return '';
   const cmd = redactedField(error, 'cmd').trim();
   const status = error.code != null && error.code !== '' ? error.code : (error.signal || '');
-  const stderr = error.stderr != null && String(error.stderr) !== '' ? redactedField(error, 'stderr') : '';
-  const body = stderr || redactedField(error, 'message');
+  const stderr = error.stderr != null && String(error.stderr) !== '' ? String(error.stderr) : '';
   const limit = 1024 * 1024;
-  const shown = body.length > limit ? `${body.slice(0, limit)}\n[truncated]` : body;
+  const shown = boundedRedacted(stderr || error.message, limit);
   return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${shown}`;
 }
 const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), valid: info.valid === true } : null);
