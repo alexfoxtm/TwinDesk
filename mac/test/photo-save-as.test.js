@@ -989,3 +989,94 @@ test('a continuation fences sampled loose files and folders until publish', { ti
   await olderShow;
   assert.deepEqual(reveal.mock.calls.map(call => call.arguments), [[path.join(s.dir, 'later.txt')]]);
 });
+
+test('a requested Mac paste follows the same authenticated session onto IP before the first offer', async (t) => {
+  electron.globalShortcut = { unregister() {}, register: () => true };
+  t.after(() => { delete electron.globalShortcut; });
+  const { FileClip } = require('../fclip.js');
+  const { meshFileClip } = require('../../shared/fclip-mesh.js');
+  const pastefiles = require('../../shared/pastefiles.js');
+  const target = { app: 'test.paste.target', pid: 521 };
+  const published = [];
+  t.mock.method(pastefiles, 'pasteInto', async (_helper, files, opts) => {
+    assert.equal(opts.live(), true);
+    assert.deepEqual(opts.target, target);
+    published.push(files);
+  });
+  for (const mesh of [false, true]) {
+    const s = setup(t, mesh, 'ble');
+    const helper = { request: async () => ({ front: target.app, pid: target.pid }) };
+    const Clip = mesh ? meshFileClip(FileClip, { mac: true }) : FileClip;
+    const clip = new Clip({ hub: s.hub, files: s.receiver, server: s.drop.server, drop: s.drop, helper, getSettings: () => s.settings });
+    const dir = path.join(s.dir, 'for-paste');
+    fs.mkdirSync(dir);
+    t.mock.method(pastefiles, 'pasteDir', () => dir);
+    s.receive({ t: T.FCLIP_OFFER, id: 'copy', items: [{ name: 'file.txt' }], files: 1 });
+    await clip.paste();
+    const intent = clip.pasting;
+    const old = s.ctx.ws;
+    assert.equal(s.routes.get(s.sent.find(m => m.t === T.FCLIP_PASTE)), old);
+    s.move('ip');
+    assert.equal(clip.pasting, intent);
+    assert.equal(clip.incoming.route.conn, s.ctx.ws);
+    assert.equal(s.drop.expected.get('copy').paste.route.conn, s.ctx.ws);
+    s.offer('copy', { id: 'file', drop: 'paste', rel: 'file.txt' });
+    const done = batchDone(s);
+    assert.equal((await receiveFile(s, 'file')).ok, true);
+    assert.deepEqual((await done).placed, [path.join(dir, 'file.txt')]);
+    await intent.publication;
+    assert.deepEqual(published.at(-1), [path.join(dir, 'file.txt')]);
+    assert.equal(clip.pasting, null);
+  }
+  assert.equal(published.length, 2);
+});
+
+test('a superseded Web shortcut cannot publish while a newer targeted paste can', async (t) => {
+  electron.globalShortcut = { unregister() {}, register: () => true };
+  t.after(() => { delete electron.globalShortcut; });
+  const { FileClip } = require('../fclip.js');
+  const pastefiles = require('../../shared/pastefiles.js');
+  const s = setup(t, false);
+  let front = { front: 'test.web.app', pid: 610 };
+  const helper = { request: async () => front };
+  const clip = new FileClip({ server: s.drop.server, drop: s.drop, helper, getSettings: () => s.settings });
+  const web = path.join(s.dir, 'web.txt');
+  fs.writeFileSync(web, bytes);
+  clip.offerLocal([web], 'Web');
+  clip.local.at = 0; // deterministic ordering relative to the next peer copy
+  const held = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  t.after(held.resolve);
+  const access = fs.promises.access;
+  t.mock.method(fs.promises, 'access', async (file, ...args) => {
+    if (file === web) {
+      reading.resolve();
+      await held.promise;
+    }
+    return access(file, ...args);
+  });
+  const published = [];
+  t.mock.method(pastefiles, 'pasteInto', async (_helper, files, opts) => {
+    assert.equal(opts.live(), true);
+    published.push({ files, target: opts.target });
+  });
+  const older = clip.paste();
+  await reading.promise;
+  assert.deepEqual(clip.pasting.into, { app: front.front, pid: front.pid });
+  front = { front: 'test.peer.app', pid: 620 };
+  const dir = path.join(s.dir, 'for-peer');
+  fs.mkdirSync(dir);
+  t.mock.method(pastefiles, 'pasteDir', () => dir);
+  s.receive({ t: T.FCLIP_OFFER, id: 'new-copy', items: [{ name: 'peer.txt' }], files: 1 });
+  await clip.paste();
+  const intent = clip.pasting;
+  held.resolve();
+  await older;
+  assert.equal(clip.pasting, intent);
+  s.offer('new-copy', { id: 'file', drop: 'paste', rel: 'peer.txt' });
+  const done = batchDone(s);
+  assert.equal((await receiveFile(s, 'file')).ok, true);
+  await done;
+  await intent.publication;
+  assert.deepEqual(published, [{ files: [path.join(dir, 'peer.txt')], target: { app: front.front, pid: front.pid } }]);
+});

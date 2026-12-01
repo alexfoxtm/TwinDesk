@@ -116,7 +116,7 @@ class FileDrop {
 
   _queueAll(jobs, kind, batch, { name, itemCount, cont }) {
     const bytes = jobs.reduce((s, j) => s + j.size, 0);
-    this.batches.set(batch, { kind, name, itemCount, files: jobs.length, bytes, sent: 0, jobs, arrived: new Set(), cont });
+    this.batches.set(batch, { batch, kind, name, itemCount, files: jobs.length, bytes, sent: 0, jobs, arrived: new Set(), cont });
     if (this.peer) this.lastPeer = this.peer();
     jobs.forEach((j, i) => this.queue.push({ ...j, batch, kind, index: i, count: jobs.length }));
     this._progress();
@@ -142,6 +142,7 @@ class FileDrop {
       this._stopFile(c);
     }
     if (!active.length) this.link.send({ t: T.FILE_CANCEL, id: b.cancelId, batch, pause: true });
+    this.onBatchProgress?.({ ...b, done: true, ok: false, paused: true });
     this.current = [...this.active.values()].pop() || null;
     this._progress();
     return true;
@@ -289,7 +290,10 @@ class FileDrop {
     if (d.t !== T.FILE_DONE || !d.ok) throw d.error ? new Error(d.error) : localError('{Name} couldn’t save it');
     if (job.batch) { // listed once, on files.done
       const b = this.batches.get(job.batch);
-      if (b && b.arrived) b.arrived.add(job.rel);
+      if (b?.arrived) {
+        b.arrived.add(job.rel);
+        if (b.arrived.size === b.files) this._progress();
+      }
       return;
     }
     this._report(name, true, d.path ? 'Saved on {name}: ' + d.path : 'Saved on {name}',

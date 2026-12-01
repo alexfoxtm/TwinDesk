@@ -47,8 +47,9 @@ function meshFileClip(FileClip, { mac = false } = {}) {
         },
         drop: {
           expectBatch: (...a) => files.byId.get(a[3]?.route.deviceId || me.clip.incoming?.from)?.expectBatch(...a),
-          forgetPaste: (paste) => files.byId.get(paste.route.deviceId)?.forgetPaste(paste),
+          forgetPaste: (paste) => files.byId.get(paste.route?.deviceId)?.forgetPaste(paste),
           pasteRoute: (id) => files.byId.get(id)?.pasteRoute(),
+          rebindPasteRoute: (route) => files.byId.get(route.deviceId)?.rebindPasteRoute(route),
           pasteRouteIsCurrent: (route) => files.byId.get(route.deviceId)?.pasteRouteIsCurrent(route),
           on: (event, fn) => files.on(event, fn),
         },
@@ -127,7 +128,7 @@ function meshFileClip(FileClip, { mac = false } = {}) {
     _closed(id) {
       if (this.incoming?.from === id) this.incoming = null;
       if (this.mac) {
-        if (this.pasting?.route.deviceId === id) this._clearPaste(this.pasting);
+        if (this.pasting?.route?.deviceId === id) this._clearPaste(this.pasting);
       } else {
         if (this.pasting?.from === id) this.pasting = null;
         if (this.pastePending?.from === id) this.pastePending = null;

@@ -162,6 +162,8 @@ final class Files: Feature {
         task = .invalid
     }
     private var expected: Set<String> = [] // batches asked for (fclip.paste)
+    private var pasteFileIDs: [String: Set<String>] = [:] // includes files already acknowledged
+    private var cancelledFileIDs: [String: Set<String>] = [:] // known IDs from cancelled paste attempts
     private var fxBroken = false
     private var fx2Broken = false // fx2 failed before a byte went: the fx way for the rest of the session
     private let io = DispatchQueue(label: "td.files")
@@ -239,6 +241,9 @@ final class Files: Feature {
         batchRoutes.removeAll()
         batchCancelIDs.removeAll()
         pendingFileAcks.removeAll()
+        expected.removeAll()
+        pasteFileIDs.removeAll()
+        cancelledFileIDs.removeAll()
         if let prompt = sharePrompt {
             sharePrompt = nil
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
@@ -331,13 +336,18 @@ final class Files: Feature {
         let relRaw = m.str("rel", max: 4096).isEmpty ? m.str("name", max: 4096) : m.str("rel", max: 4096)
         let rel = relRaw.split(separator: "/").map { clean(String($0)) }
         guard let name = rel.last else { return refuse(id, "bad_name") }
-        if batches.contains(where: { $0.id == batchId && $0.dir == "in" && $0.cancelled }) { return refuse(id, "not_allowed") }
+        if cancelledFileIDs[batchId]?.contains(id) == true { return refuse(id, "not_allowed") }
+        if let previous = batches.firstIndex(where: { $0.id == batchId && $0.dir == "in" && $0.cancelled }) {
+            guard drop == "paste", cancelledFileIDs[batchId] != nil, expected.contains(batchId) else { return refuse(id, "not_allowed") }
+            batches.remove(at: previous)
+        }
         if !batches.contains(where: { $0.id == batchId }) {
             if drop == "paste" && !expected.contains(batchId) { return refuse(id, "not_expected") }
             expected.remove(batchId)
             let count = max(1, m.int("count", 1))
             batches.insert(Batch(id: batchId, dir: "in", name: count == 1 ? name : trCount(count, "item"), count: count, bytes: m.int64("bytes", size)), at: 0)
         }
+        if drop == "paste", !pasteFileIDs[batchId, default: []].insert(id).inserted { return refuse(id, "not_allowed") }
         // Keep both: "name 2.ext" when one is already there.
         let target0 = targets[batchId]
         var url = target0?.dir ?? Self.receivedDir
@@ -397,7 +407,13 @@ final class Files: Feature {
 
     private func cancelIncomingBatch(_ batch: String, id: String, route: Link.FileRoute) {
         guard let i = batches.firstIndex(where: { $0.id == batch && $0.dir == "in" && !$0.finished }),
+              cancelledFileIDs[batch]?.contains(id) != true,
+              pasteFileIDs[batch]?.contains(id) ?? true,
               incoming[id].map({ $0.batch == batch }) ?? true else { return }
+        if let ids = pasteFileIDs.removeValue(forKey: batch) {
+            cancelledFileIDs[batch, default: []].formUnion(ids)
+        }
+        expected.remove(batch)
         let files = incoming.values.filter { $0.batch == batch }
         for f in files {
             incoming.removeValue(forKey: f.id)
@@ -566,6 +582,7 @@ final class Files: Feature {
         batches[i].done += 1
         if !ok { batches[i].ok = false }
         if batches[i].done >= batches[i].count {
+            pasteFileIDs.removeValue(forKey: batch)
             batches[i].finished = true
             let b = batches[i]
             if b.dir == "in" { refreshReceivedActivity(for: [b.id]) }

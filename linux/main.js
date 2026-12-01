@@ -412,18 +412,28 @@ function start() {
       receiveNotice = { batch: b.batch, from: b.from };
     }
   };
+  let sendNotice;
   fileDrop.onBatchProgress = (b) => {
     if (!(b.bytes > 5 * 1024 * 1024)) return;
     const file = b.itemCount > 1 ? { key: '{count} items', vars: { count: b.itemCount } } : b.name;
     const label = b.itemCount > 1 ? t('{count} items', { count: b.itemCount }) : b.name;
     if (b.done) {
-      live.done('send', b.ok ? t('Sent {file}', { file: label }) : t('Not everything arrived'), t('On {name}', { name: peerName() }));
+      const ownsNotice = sendNotice && sendNotice.batch === b.batch;
+      if (ownsNotice) sendNotice = null;
+      if (b.paused) {
+        if (ownsNotice) live.done('send', t('Paused'), t('To {name}', { name: peerName() }));
+        return;
+      }
+      if (ownsNotice) live.done('send', b.ok ? t('Sent {file}', { file: label }) : t('Not everything arrived'), t('On {name}', { name: peerName() }));
       return progressPopup('away', { key: b.ok ? 'Sent {file} to {name}' : 'Not everything arrived on {name}', vars: { file, name: peerName() } }, true);
     }
     progressPopup('away', { key: 'Sending {file} to {name} · {percent} %', vars: { file, name: peerName(), percent: pct(b.sent, b.bytes) } });
-    live.progress('send', t('Sending {file}', { file: label }), t('To {name}', { name: peerName() }), pct(b.sent, b.bytes));
+    if (live.progress('send', t('Sending {file}', { file: label }), t('To {name}', { name: peerName() }), pct(b.sent, b.bytes))) {
+      sendNotice = { batch: b.batch };
+    }
   };
   link.on('closed', () => {
+    sendNotice = null;
     live.done('recv', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
     live.done('send', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
   });

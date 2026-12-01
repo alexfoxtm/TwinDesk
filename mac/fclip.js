@@ -19,6 +19,7 @@ const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const pastefiles = require('../shared/pastefiles.js');
 const { connectionOf } = require('../shared/asked-send.js');
+const { reserveFileWrite } = require('./drop.js');
 
 const T = P.T;
 const DESKTOP = path.join(os.homedir(), 'Desktop');
@@ -64,10 +65,10 @@ class FileClip extends EventEmitter {
     });
     server.on(`t:${T.FCLIP_GONE}`, (m, ctx, ws) => {
       const route = source(ctx, ws);
-      if (!route) return;
+      if (!route || typeof m.id !== 'string') return;
       if (this.incoming?.id === m.id && this.incoming.route.conn === route.conn) this.incoming = null;
       const p = this.pasting;
-      if (p?.id === m.id && p.route.conn === route.conn) {
+      if (p?.route && p.id === m.id && p.route.conn === route.conn) {
         this._clearPaste(p);
         this.emit('popup', 'home', { key: 'Those files aren’t there any more' });
       }
@@ -80,11 +81,17 @@ class FileClip extends EventEmitter {
       else if (m.action === 'paste') this.paste();
     });
     const routeChanged = () => {
-      if (this.incoming && !drop.pasteRouteIsCurrent(this.incoming.route)) this.incoming = null;
-      if (this.pasting && !drop.pasteRouteIsCurrent(this.pasting.route)) this._clearPaste(this.pasting);
-      this.emit('change');
+      const inc = this.incoming;
+      if (inc) {
+        const route = drop.rebindPasteRoute(inc.route);
+        if (route) inc.route = route;
+        else this.incoming = null;
+      }
+      const p = this.pasting;
+      const stopped = p?.route && !p.live() && this._clearPaste(p);
+      if (stopped || (inc && !this.incoming)) this.emit('change');
     };
-    for (const event of ['closed', 'client', 'transport']) server.on(event, routeChanged);
+    drop.on('pasteRouteChanged', routeChanged);
     drop.on('batchStopped', (b) => {
       if (b.paste && this._clearPaste(b.paste)) this.emit('change');
     });
@@ -93,13 +100,7 @@ class FileClip extends EventEmitter {
       if (b.kind !== 'paste' || !p?.live() || b.batch !== p.id || b.from !== p.route.deviceId || b.conn !== p.route.conn) return;
       const done = { key: b.ok ? (b.files === 1 ? 'Pasted {count} file' : 'Pasted {count} files') : 'Pasted {count} of {total} files', vars: { count: b.files, ...(b.ok ? {} : { total: b.count }) } };
       if (p.into && b.placed.length) {
-        const write = () => pastefiles.pasteInto(this.helper, b.placed, { verified: true, live: p.live, target: p.into });
-        p.publication = this.pasteWrite = (this.pasteWrite || Promise.resolve()).then(write)
-          .then(() => { if (p.live()) this.emit('popup', 'home', done); })
-          .catch((error) => {
-            if (p.live() && error.onClipboard) this.emit('popup', 'home', { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: done, keys: '⌘V' } });
-          })
-          .finally(() => { if (this._clearPaste(p)) this.emit('change'); });
+        this._publishPaste(p, b.placed, done);
       } else {
         this._clearPaste(p);
         this.emit('popup', 'home', done);
@@ -210,7 +211,7 @@ class FileClip extends EventEmitter {
   // Files a web device sent (shared/web/webhub.js): ⌃⌥V pastes them here, as it does the other
   // computer's. Kept 30 minutes; the other computer's newer copy goes first.
   offerLocal(paths, from) {
-    const there = (paths || []).filter((p) => fs.existsSync(p));
+    const there = (paths || []).filter((p) => typeof p === 'string' && p);
     if (!there.length) return;
     this.local = { paths: there, from: String(from || ''), at: Date.now() };
     clearTimeout(this.localTimer);
@@ -220,37 +221,74 @@ class FileClip extends EventEmitter {
     this.emit('change');
   }
 
-  async _pasteLocal() {
-    const l = this.local;
-    let dir = '';
-    let into = false;
+  async _pasteTarget(paste) {
     try {
-      const src = await this.helper.request('fileSource');
-      if (src.front === 'com.apple.finder') dir = await finderFolder();
-      else if (src.front && !ownBundle(src.front)) into = true;
+      const src = await this.helper.request('fileSource', { frontOnly: true });
+      if (!paste.live()) return '';
+      if (src.front === 'com.apple.finder') return await finderFolder();
+      if (src.front && !ownBundle(src.front)) paste.into = { app: src.front, pid: src.pid };
     } catch { /* Desktop */ }
-    const paths = [];
-    for (const p of l.paths) {
-      if (await fs.promises.access(p).then(() => true, () => false)) paths.push(p);
+    return '';
+  }
+
+  _publishPaste(paste, paths, done) {
+    const write = () => pastefiles.pasteInto(this.helper, paths, { verified: true, live: paste.live, target: paste.into });
+    paste.publication = this.pasteWrite = (this.pasteWrite || Promise.resolve()).then(write)
+      .then(() => { if (paste.live()) this.emit('popup', 'home', done); })
+      .catch((error) => {
+        if (!paste.live()) return;
+        const message = error?.onClipboard
+          ? { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: done, keys: '⌘V' } }
+          : { key: 'Couldn’t put the files on the clipboard' };
+        this.emit('popup', 'home', message);
+      })
+      .finally(() => { if (this._clearPaste(paste)) this.emit('change'); });
+    return paste.publication;
+  }
+
+  async _pasteLocal(offer) {
+    const paste = { offer, into: null };
+    paste.live = () => this.pasting === paste && this.local === offer;
+    this.pasting = paste;
+    this.emit('change');
+    try {
+      let dir = await this._pasteTarget(paste);
+      const paths = [];
+      for (const p of offer.paths) {
+        if (!paste.live()) return;
+        if (await fs.promises.access(p).then(() => true, () => false)) paths.push(p);
+      }
+      if (!paste.live()) return;
+      if (!paths.length) return this.emit('popup', 'home', { key: 'Those files aren’t there any more' });
+      const result = (count) => ({ key: count === 1 ? 'Pasted {count} file' : 'Pasted {count} files', vars: { count } });
+      if (paste.into) return await this._publishPaste(paste, paths, result(paths.length));
+
+      dir = dir && fs.existsSync(dir) ? dir.replace(/\/$/, '') : DESKTOP;
+      let copied = 0;
+      for (const p of paths) {
+        if (!paste.live()) return;
+        try {
+          const write = reserveFileWrite(dir, path.basename(p));
+          try {
+            await fs.promises.cp(p, write.dest, { recursive: true, force: false, errorOnExist: true });
+            copied++;
+          } finally {
+            write.release();
+          }
+        } catch (e) { console.warn('[fclip] paste:', e.message); }
+      }
+      if (paste.live()) this.emit('popup', 'home', copied === paths.length ? result(copied) : {
+        key: 'Pasted {count} of {total} files', vars: { count: copied, total: paths.length },
+      });
+    } finally {
+      if (this._clearPaste(paste)) this.emit('change');
     }
-    const done = { key: paths.length === 1 ? 'Pasted {count} file' : 'Pasted {count} files', vars: { count: paths.length } };
-    if (!paths.length) return this.emit('popup', 'home', { key: 'Those files aren’t there any more' });
-    if (into) {
-      return pastefiles.pasteInto(this.helper, paths, { verified: true }).then(() => this.emit('popup', 'home', done))
-        .catch(() => this.emit('popup', 'home', { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: done, keys: '⌘V' } }));
-    }
-    dir = dir && fs.existsSync(dir) ? dir.replace(/\/$/, '') : DESKTOP;
-    const { freeName } = require('../shared/web/webhub.js');
-    for (const p of paths) {
-      try { await fs.promises.cp(p, freeName(dir, path.basename(p)), { recursive: true, errorOnExist: true }); } catch (e) { console.warn('[fclip] paste:', e.message); }
-    }
-    this.emit('popup', 'home', done);
   }
 
   _clearPaste(paste) {
     if (this.pasting !== paste) return false;
     this.pasting = null;
-    this.drop.forgetPaste(paste);
+    if (paste.route) this.drop.forgetPaste(paste);
     return true;
   }
 
@@ -258,28 +296,29 @@ class FileClip extends EventEmitter {
     const inc = this.incoming;
     if (this.local && (!inc || !this.server.current || this.local.at > inc.at)) {
       if (this.pasting) this._clearPaste(this.pasting);
-      return this._pasteLocal();
+      return this._pasteLocal(this.local);
     }
     if (!this.server.current) return this.emit('popup', 'home', { key: 'Not connected' });
-    if (!inc || !this.drop.pasteRouteIsCurrent(inc.route)) {
-      return this.emit('popup', 'home', { key: 'Nothing copied on {name}', vars: { name: this.peerName } });
-    }
-    if (this.pasting?.id === inc.id && this.pasting.route.conn === inc.route.conn) return;
+    const route = inc && this.drop.rebindPasteRoute(inc.route);
+    if (!route) return this.emit('popup', 'home', { key: 'Nothing copied on {name}', vars: { name: this.peerName } });
+    inc.route = route;
+    if (this.pasting?.id === inc.id && this.pasting.route.owner === route.owner && this.pasting.live()) return;
     if (this.pasting) this._clearPaste(this.pasting);
-    const paste = { id: inc.id, route: inc.route, into: null };
-    paste.live = () => this.pasting === paste && this.drop.pasteRouteIsCurrent(paste.route);
+    const paste = { id: inc.id, route, into: null };
+    paste.live = () => {
+      if (this.pasting !== paste) return false;
+      if (paste.admitted) return this.drop.pasteRouteIsCurrent(paste.route);
+      const current = this.drop.rebindPasteRoute(paste.route);
+      if (!current) return false;
+      paste.route = current;
+      return true;
+    };
     this.pasting = paste;
-    let dir = '';
-    try {
-      const src = await this.helper.request('fileSource', { frontOnly: true });
-      if (!paste.live()) return;
-      if (src.front === 'com.apple.finder') dir = await finderFolder();
-      else if (src.front && !ownBundle(src.front)) paste.into = { app: src.front, pid: src.pid };
-    } catch { /* Desktop */ }
-    finally {
-      if (!paste.live() && this._clearPaste(paste)) this.emit('change');
+    let dir = await this._pasteTarget(paste);
+    if (!paste.live()) {
+      if (this._clearPaste(paste)) this.emit('change');
+      return;
     }
-    if (!paste.live()) return;
     if (paste.into) dir = pastefiles.pasteDir();
     dir = dir && fs.existsSync(dir) ? dir.replace(/\/$/, '') : DESKTOP;
     if (dir === DESKTOP) paste.into = null;

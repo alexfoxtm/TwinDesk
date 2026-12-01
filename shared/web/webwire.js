@@ -86,7 +86,7 @@ function startWeb(o) {
   const hub = new WebHub({
     dir: path.join(o.dir, 'web'), webRoot, tdRoot, self: o.self, getCfg: cfg,
     clipboard: { readText: () => require('electron').clipboard.readText(), writeText: (x) => require('electron').clipboard.writeText(x) },
-    receivedDir: o.receivedDir,
+    receivedDir: o.receivedDir, reserveWrite: o.reserveWrite,
     onReceived: (paths, dev) => {
       lastFiles = paths;
       if (o.fileClip) { try { o.fileClip.offerLocal(paths, dev.name); } catch (e) { console.warn('[web] paste:', e.message); } }
@@ -176,7 +176,12 @@ function startWeb(o) {
       const { dialog } = require('electron');
       const r = await dialog.showSaveDialog({ defaultPath: path.join(o.receivedDir(), item.file.name), buttonLabel: t('Save') });
       if (r.canceled || !r.filePath) return false;
-      try { await fs.promises.copyFile(item.file.path, r.filePath); } catch (_) { return false; }
+      let write;
+      try {
+        write = o.reserveWrite?.(path.dirname(r.filePath), path.basename(r.filePath), { exact: true });
+        await fs.promises.copyFile(item.file.path, r.filePath);
+      } catch (_) { return false; }
+      finally { write?.release(); }
       o.reveal(r.filePath);
       return true;
     },

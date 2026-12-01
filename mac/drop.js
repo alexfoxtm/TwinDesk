@@ -32,8 +32,18 @@ const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const MAX_RECENT = 20;
 const BATCH_IDLE_MS = 120000; // a legacy sender has no active file and still owes offers
 const VERIFY_MS = 120000;
-const reservedPaths = new Set(); // all Drop instances can receive into the same folder
+const reservedPaths = new Map(); // all Drop instances can receive into the same folder
 const stagingDirs = new Map();
+
+function claimPath(key) {
+  reservedPaths.set(key, (reservedPaths.get(key) || 0) + 1);
+}
+
+function releasePath(key) {
+  const count = reservedPaths.get(key);
+  if (count > 1) reservedPaths.set(key, count - 1);
+  else reservedPaths.delete(key);
+}
 const MAX_NUMBERED_NAMES = 10000;
 const RANDOM_NAME_ATTEMPTS = 16;
 const NAME_MAX_BYTES = 255;
@@ -147,6 +157,20 @@ function checkReservedDirectory(dir, owned) {
     } catch { /* walk up to the existing parent */ }
     dir = path.dirname(dir);
   }
+}
+
+// Web uploads, Finder pastes and explicit Web Save use the same destination claims as Drop.
+function reserveFileWrite(dir, name, { upload = false, exact = false } = {}) {
+  checkReservedDirectory(dir);
+  if (upload) fs.mkdirSync(dir, { recursive: true });
+  const partFor = (dest) => dest + '.twindesk-part';
+  const unavailable = (dest) => reservedPaths.has(photoSave.pathKey(dest)) ||
+    (upload && (reservedPaths.has(photoSave.pathKey(partFor(dest))) || fs.existsSync(partFor(dest))));
+  const dest = exact ? path.join(dir, name) : require('../shared/web/webhub.js').freeName(dir, name, unavailable);
+  if (exact && unavailable(dest)) throw new Error('Another transfer is using the destination');
+  const keys = upload ? [photoSave.pathKey(dest), photoSave.pathKey(partFor(dest))] : [photoSave.pathKey(dest)];
+  for (const key of keys) claimPath(key);
+  return { dest, release: () => { for (const key of keys) releasePath(key); } };
 }
 
 function releaseStage(stage) {
@@ -283,7 +307,7 @@ class Drop extends EventEmitter {
       if (t?.photo) return this._photoSource(t.photo, ctx, ws);
       const b = batch === undefined ? t?.attempt : this.batches.get(batch);
       if (!b) return batch === undefined;
-      if (batch !== undefined && (this.retired.get(b.owner)?.get(batch)?.has(m.id) ||
+      if (batch !== undefined && (this.retired.get(b.owner)?.get(batch)?.has?.(m.id) ||
           (b.kind === 'paste' && !b.seen.has(m.id)))) return false;
       // Wire delivery carries ingress; internal fast-file deliveries carry the live peer.
       const source = connectionOf(ctx, ws ?? undefined);
@@ -310,19 +334,25 @@ class Drop extends EventEmitter {
       if (!m.pause || !t?.attempt) return this._abort(m.id, 'cancelled', false);
       if (!t.attempt.paused) return this._completeBatch(t.batch, t.attempt, true);
     });
+    let previousRoute = this._batchRoute();
     const routeChanged = () => {
       this.checkPhotoSave();
       const route = this._batchRoute();
+      const changed = route?.owner !== previousRoute?.owner || route?.conn !== previousRoute?.conn;
+      previousRoute = route;
       if (this.asked.open && this.asked.open.conn !== route?.conn) this.asked.clear();
       for (const [batch, expected] of this.expected) {
         const paste = expected.paste;
-        if (!paste || (route?.owner === paste.route.owner && route.conn === paste.route.conn)) continue;
+        if (!paste) continue;
+        const rebound = this.rebindPasteRoute(paste.route, route);
+        if (rebound) { paste.route = rebound; continue; }
         this.expected.delete(batch);
         this.emit('batchStopped', { batch, kind: 'paste', paste });
       }
       for (const [batch, b] of this.batches) {
         if (!this._batchLive(b, route)) this._interruptBatch(batch, b, { route });
       }
+      if (changed) this.emit('pasteRouteChanged');
     };
     server.on('closed', (ctx) => {
       this.asked.release(ctx); // Stop / Forget / the session replaced: this Save is over
@@ -440,7 +470,7 @@ class Drop extends EventEmitter {
       photoSave.checkDirectory(r.target);
       const staged = stageFile(r.target.dir, name, true);
       staged.reservation = photoSave.pathKey(staged.final);
-      reservedPaths.add(staged.reservation);
+      claimPath(staged.reservation);
       this.active.set(m.id, { id: m.id, name, size, ...staged, photo: r, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
     } catch (e) {
       r.file = m.id;
@@ -493,8 +523,8 @@ class Drop extends EventEmitter {
       return refuse('not_allowed');
     }
     const reservation = photoSave.pathKey(tmp);
-    reservedPaths.add(reservation);
-    this.active.set(m.id, { id: m.id, name, size, dir, tmp, fd, release, reservation, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
+    claimPath(reservation);
+    this.active.set(m.id, { id: m.id, name, size, dir, tmp, fd, release, reservation, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() });
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
@@ -519,9 +549,12 @@ class Drop extends EventEmitter {
 
   pasteRoute() { return this._batchRoute(); }
 
+  rebindPasteRoute(route, current = this.pasteRoute()) {
+    return current && current.owner === route.owner && current.deviceId === route.deviceId ? current : null;
+  }
+
   pasteRouteIsCurrent(route) {
-    const current = this.pasteRoute();
-    return !!current && current.owner === route.owner && current.conn === route.conn && current.deviceId === route.deviceId;
+    return this.rebindPasteRoute(route)?.conn === route.conn;
   }
 
   _batchRoute() {
@@ -559,7 +592,7 @@ class Drop extends EventEmitter {
     const route = this._batchRoute();
     const source = connectionOf(ctx, ws ?? undefined);
     const retired = route && this.retired.get(route.owner)?.get(m.batch);
-    if (retired?.has(m.id)) return refuse('not_allowed');
+    if (retired === true || retired?.has(m.id)) return refuse('not_allowed');
     if (!route || source?.deviceId !== route.deviceId || source.conn !== route.conn) {
       return refuse('not_allowed');
     }
@@ -584,16 +617,11 @@ class Drop extends EventEmitter {
         bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(), seen: new Set(),
         askedGrant: asked ? this.asked.open : null, paste: pasted?.paste }; // bytes: the batch's total, when the sender says
       this.batches.set(m.batch, b);
-      if (was) {
-        for (const [file, entry] of b.placed) {
-          if (reservedPaths.has(entry.key) || this._reservedAncestor(entry.key, b)) b.placed.delete(file);
-          else this._reservePath(b, entry.key);
-        }
-        for (const { folder, topKey } of b.placed.values()) {
-          if (folder && !b.reserved.has(topKey) && this._canReserveFolder(topKey, b)) this._reservePath(b, topKey);
-        }
+      if (was) this._claimContinuation(b, was.pausedPaths);
+      if (pasted) {
+        this.expected.delete(m.batch);
+        if (b.paste) b.paste.admitted = true;
       }
-      if (pasted) this.expected.delete(m.batch);
       if (asked) this.asked.take(m.batch);
     }
     if (b.finishing || b.seen.has(m.id) || m.drop !== b.kind || b.offered >= b.count) return refuse('not_allowed');
@@ -637,11 +665,33 @@ class Drop extends EventEmitter {
       this._batchStep(m.batch, b, false, rel, folder);
       return refuse('not_allowed');
     }
-    const t = { id: m.id, name: segs.at(-1), size, ...staged, key, topKey: topKey || key, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() };
+    const t = { id: m.id, name: segs.at(-1), size, ...staged, key, topKey: topKey || key, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() };
     this.active.set(m.id, t);
     b.transfers.add(t);
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
+  }
+
+  _claimContinuation(b, pausedPaths) {
+    for (const [file, entry] of b.placed) {
+      const claimed = reservedPaths.has(entry.key) && !pausedPaths?.has(entry.key);
+      if (claimed || this._reservedAncestor(entry.key, b)) b.placed.delete(file);
+      else this._reservePath(b, entry.key);
+    }
+    // Index foreign claims once. Each saved root can then be checked without a global scan.
+    const blocked = new Set();
+    for (let key of reservedPaths.keys()) {
+      if (b.reserved.has(key)) continue;
+      while (!blocked.has(key)) {
+        blocked.add(key);
+        const parent = path.dirname(key);
+        if (parent === key) break;
+        key = parent;
+      }
+    }
+    for (const { folder, topKey } of b.placed.values()) {
+      if (folder && !blocked.has(topKey) && !this._reservedAncestor(topKey, b)) this._reservePath(b, topKey);
+    }
   }
 
   _reservedAncestor(key, b) {
@@ -656,24 +706,28 @@ class Drop extends EventEmitter {
 
   _canReserveFolder(key, b) {
     if (this._reservedAncestor(key, b)) return false;
-    for (const other of reservedPaths) {
+    for (const other of reservedPaths.keys()) {
       if ((other === key || other.startsWith(key + path.sep)) && !b.reserved.has(other)) return false;
     }
     return true;
   }
 
   _reservePath(b, key) {
-    reservedPaths.add(key);
+    if (b.reserved.has(key)) return;
+    claimPath(key);
     b.reserved.add(key);
   }
 
-  _releaseBatchPaths(b) {
+  _releaseBatchPaths(b, keep = null) {
     // Stage cleanup or an in-flight exclusive placement still owns its leaf.
     for (const t of b.transfers) {
       if (!t.settled && t.stage && b.reserved.delete(t.key)) t.reservation = t.key;
     }
-    for (const key of b.reserved) reservedPaths.delete(key);
-    b.reserved.clear();
+    for (const key of b.reserved) {
+      if (keep?.has(key)) continue;
+      releasePath(key);
+      b.reserved.delete(key);
+    }
   }
 
   _retireBatch(batch, b) {
@@ -692,9 +746,11 @@ class Drop extends EventEmitter {
     this._releaseBatchPaths(b);
     let retired = this.retired.get(b.owner);
     if (!retired) this.retired.set(b.owner, retired = new Map());
-    const ids = retired.get(batch);
-    if (ids) for (const id of b.seen) ids.add(id);
-    else retired.set(batch, b.seen);
+    if (b.kind === 'paste') {
+      const ids = retired.get(batch);
+      if (ids) for (const id of b.seen) ids.add(id);
+      else retired.set(batch, b.seen);
+    } else retired.set(batch, true);
     if (!cancelled) this._keep(batch, b);
     else {
       const key = b.cont || batch;
@@ -792,9 +848,11 @@ class Drop extends EventEmitter {
     b.finishing = true;
     b.paused = paused;
     if (paused) {
-      this._releaseBatchPaths(b);
+      const leaves = new Set([...b.placed.values()].map(({ key }) => key));
+      this._releaseBatchPaths(b, leaves);
       for (const t of b.transfers) if (!t.settled) this._discard(t);
       this._keep(batch, b); // available before a continuation can arrive
+      if (b.saved) b.saved.pausedPaths = b.reserved;
     }
     const ms = b.askedGrant ? Math.min(VERIFY_MS, Math.max(0, b.askedGrant.until - this.asked.now())) : VERIFY_MS;
     const deadline = performance.now() + ms;
@@ -857,7 +915,7 @@ class Drop extends EventEmitter {
       this.dragIn.arrived({ drag: m.drag, rel: m.rel, id: m.id }, false);
       return this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why: 'not_allowed' });
     }
-    this.active.set(m.id, { id: m.id, name, size, tmp, final, fd, drag: m.drag, rel: m.rel, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
+    this.active.set(m.id, { id: m.id, name, size, tmp, final, fd, drag: m.drag, rel: m.rel, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() });
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
@@ -1008,7 +1066,7 @@ class Drop extends EventEmitter {
       this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: false, error: e.message });
       return this._remember({ name: t.name, size: t.size, path: null, ok: false, error: e.message });
     } finally {
-      reservedPaths.delete(t.reservation);
+      releasePath(t.reservation);
     }
     this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: true, path: final.replace(os.homedir(), '~') });
     this._remember({ name: path.basename(final), size: t.size, path: final, ok: true });
@@ -1059,15 +1117,20 @@ class Drop extends EventEmitter {
     if (!t.stage) return;
     try { photoSave.discard(t.tmp); }
     finally {
-      if (t.reservation) reservedPaths.delete(t.reservation);
+      if (t.reservation) releasePath(t.reservation);
       releaseStage(t.stage);
       t.stage = null;
     }
   }
 
+  _receiveEngine() {
+    return this.server.route?.session?.fx ?? this.server.fx;
+  }
+
   _discard(t) {
     if (t.discarded) return;
     t.discarded = true;
+    t.fx?.cancel?.(t.id);
     this._wake(t);
     // After the writes in flight: closing the fd under them could hand its number to another file.
     t.q.then(() => {
@@ -1077,7 +1140,7 @@ class Drop extends EventEmitter {
       if (t.stage) this._clearStage(t);
       else if (!t.attempt) {
         try { fs.rmSync(t.tmp, { force: true }); }
-        finally { reservedPaths.delete(t.reservation); }
+        finally { releasePath(t.reservation); }
       }
     });
   }
@@ -1159,4 +1222,4 @@ class Drop extends EventEmitter {
   }
 }
 
-module.exports = { Drop };
+module.exports = { Drop, reserveFileWrite };

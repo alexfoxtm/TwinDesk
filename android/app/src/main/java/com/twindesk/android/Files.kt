@@ -82,6 +82,7 @@ class Files(core: Core) : Feature(core) {
         val offeredIds = mutableSetOf<String>()
         var done = 0
         var ok = true
+        var cancelled = false
         var got = 0L
         val placed = mutableListOf<Pair<Uri, String?>>() // (uri, mime) of each file, in order
         val tops = linkedSetOf<String>()
@@ -130,7 +131,7 @@ class Files(core: Core) : Feature(core) {
         if (recentFiles.size > 20) recentFiles.removeLast()
     }
     private val drags = ConcurrentHashMap<String, Int>() // drag id -> files announced (drag.start)
-    private val dropped = ConcurrentHashMap<String, MutableSet<String>>() // batches cancelled here: the rest of their offers refused
+    private val dropped = ConcurrentHashMap<String, Set<String>>() // Empty for a retired batch that cannot be retried.
 
     // Waiting to send (as the computers' shared/outbox.js): files sent while no computer is connected,
     // a paused batch's rest, and what a dropped connection cut off. They go when that computer
@@ -287,7 +288,8 @@ class Files(core: Core) : Feature(core) {
             cancelledSending(out)
         }
         batches[batchId]?.let { b ->
-            dropped.getOrPut(batchId) { mutableSetOf() }.addAll(b.offeredIds)
+            retireIncoming(b)
+            b.cancelled = true
             for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled here", true)
             while (batches[batchId] === b) fileFinished(b, false) // the files not offered yet: the batch ends now
             Notify.cancelFiles(core.ctx, b.key)
@@ -442,7 +444,7 @@ class Files(core: Core) : Feature(core) {
         if (size < 0 || size > Proto.FILE_MAX_BYTES) return refuse(id, "too_big")
         val batchId = (if (drop == "drag") m.optString("drag") else m.optString("batch")).ifEmpty { id }
         val retired = dropped[batchId]
-        if (retired?.contains(id) == true) return refuse(id, "cancelled")
+        if (retired?.let { it.isEmpty() || id in it } == true) return refuse(id, "cancelled")
         val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::cleanSegment)
         if (rel.isEmpty()) return refuse(id, "bad_name")
         var batch = batches[batchId]
@@ -545,11 +547,16 @@ class Files(core: Core) : Feature(core) {
         core.changed()
     }
 
+    private fun retireIncoming(b: Batch) {
+        dropped[b.id] = if (b.kind == "paste" || b.kind == "rezume") dropped[b.id].orEmpty() + b.offeredIds
+            else emptySet()
+    }
+
     private fun cancelIncomingBatch(batchId: String, id: String, route: Link.TrustedRoute) {
         val b = batches[batchId] ?: return
         if (dropped[batchId]?.contains(id) == true || (b.kind == "paste" && id !in b.offeredIds) || incoming[id]?.let { it.batch != batchId } == true || b.kind == "drag") return
         batches.remove(batchId)
-        dropped.getOrPut(batchId) { mutableSetOf() }.addAll(b.offeredIds)
+        retireIncoming(b)
         for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled", false)
         b.ok = false
         core.link.sendFor(route, msg(Proto.T.FILES_DONE, "batch" to batchId, "ok" to false, "cancelled" to true, "files" to b.placed.size))
@@ -782,7 +789,7 @@ class Files(core: Core) : Feature(core) {
         val from = core.host?.name ?: tr("your computer")
         val what = if (b.tops.size == 1) b.tops.first() else trCount(b.tops.size, "item")
         logLine(when {
-            dropped.containsKey(b.id) -> tr("Cancelled receiving {files}", "files" to trCount(b.count, "file"))
+            b.cancelled -> tr("Cancelled receiving {files}", "files" to trCount(b.count, "file"))
             b.ok -> tr("Received {what} from {from}", "what" to what, "from" to from)
             else -> tr("Some of {what} from {from}", "what" to what, "from" to from)
         })

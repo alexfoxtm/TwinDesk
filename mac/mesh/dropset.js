@@ -38,6 +38,7 @@ class DropSet extends EventEmitter {
     d.recent = this.recent;
     d.dragIn.isDriven = () => this.isDriven();
     d.on('change', () => this.emit('change'));
+    d.on('pasteRouteChanged', () => this.emit('pasteRouteChanged'));
     d.on('batch', (b) => this.emit('batch', { ...b, from: id }));
     d.on('batchStopped', (b) => this.emit('batchStopped', { ...b, from: id }));
     this.byId.set(id, d);

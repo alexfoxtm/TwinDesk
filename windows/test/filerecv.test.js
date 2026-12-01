@@ -296,14 +296,14 @@ test('PC senders stop an early terminal failure and settle local cancellation on
           pending.delete(id);
         },
       };
-      const sent = [], progress = [];
+      const sent = [], progress = [], views = [];
       const link = Object.assign(new EventEmitter(), { status: { state: 'connected' }, fx, bufferedAmount: 0 });
       link.send = m => {
         sent.push(m);
         if (m.t === P.T.FILE_OFFER) link.emit(P.T.FILE_ACCEPT, { t: P.T.FILE_ACCEPT, id: m.id });
         return true;
       };
-      const sender = new Sender({ link, settings: { files: {} }, onProgress() {}, onBatchProgress: b => progress.push(b) });
+      const sender = new Sender({ link, settings: { files: {} }, onProgress: view => views.push(view), onBatchProgress: b => progress.push(b) });
       t.after(() => sender.cancel());
       const { batch } = sender.sendBatch(files, 'send', 'early-failure');
       await until(() => pending.size === 2);
@@ -332,6 +332,7 @@ test('PC senders stop an early terminal failure and settle local cancellation on
       assert.equal(sender.view().batch.canPause, true);
       assert.equal(sender.pause(mixed), true);
       assert.deepEqual(sent.at(-1), { t: P.T.FILE_CANCEL, id: good, batch: mixed, pause: true });
+      link.emit(P.T.FILES_DONE, { batch: mixed, ok: false }); // the Pause notice has already settled
       pending.clear();
 
       const next = sender.sendBatch([files[0]], 'send', 'local-cancel').batch;
@@ -343,10 +344,13 @@ test('PC senders stop an early terminal failure and settle local cancellation on
       await until(() => sender.active.size === 0);
       assert.equal(sender.active.size, 0);
       assert.equal(sender.view().batch.canPause, false);
+      assert.equal(views.at(-1).batch.canPause, false, 'the renderer immediately loses Pause');
       sender.cancel();
       link.emit(P.T.FILES_DONE, { batch: next, ok: false });
       assert.ok(sent.some(m => m.t === P.T.FILE_CANCEL && m.id === id && m.batch === next));
-      assert.deepEqual(progress.filter(b => b.done).map(b => b.ok), [false, false]);
+      assert.deepEqual(progress.filter(b => b.done).map(b => [b.batch, b.ok, !!b.paused]), [
+        [batch, false, false], [mixed, false, true], [next, false, false],
+      ]);
       assert.equal(sender.sent.length, 2);
       assert.equal(sender.last.text, 'Cancelled');
     });

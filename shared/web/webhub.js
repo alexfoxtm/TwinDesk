@@ -127,15 +127,17 @@ function writeJson(file, value) {
 }
 
 // A name not taken in that folder: "photo.jpg", "photo 2.jpg", …
-function freeName(dir, name) {
+function freeName(dir, name, unavailable = () => false) {
   const safe = path.basename(String(name || 'file')).replace(/[\u0000-\u001f/\\:*?"<>|]/g, '_').slice(0, 180) || 'file';
   const ext = path.extname(safe);
   const stem = safe.slice(0, safe.length - ext.length);
   for (let i = 1; i < 10000; i++) {
     const p = path.join(dir, i === 1 ? safe : `${stem} ${i}${ext}`);
-    if (!fs.existsSync(p)) return p;
+    if (!fs.existsSync(p) && !unavailable(p)) return p;
   }
-  return path.join(dir, `${stem} ${Date.now()}${ext}`);
+  const fallback = path.join(dir, `${stem} ${Date.now()}${ext}`);
+  if (unavailable(fallback)) throw new Error('No unused name for the received file');
+  return fallback;
 }
 
 class WebHub extends EventEmitter {
@@ -422,29 +424,38 @@ class WebHub extends EventEmitter {
     // TwinDesk (Save puts one where it should go).
     const drop = u.searchParams.get('to') === 'drop';
     const dir = drop ? this._dropDir(dev.id) : this.allow(dev).folder || this.receivedDir();
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
     // A Shortcut may send a photo without its name: one from its type.
     let name = u.searchParams.get('name') || '';
     const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (!path.extname(name) && EXT[type]) name = (name || `From ${dev.name} ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}`) + EXT[type];
-    const dest = freeName(dir, name);
+    const fail = (e) => {
+      if (!res.headersSent && !req.aborted) { res.writeHead(500); res.end(e ? e.message : ''); }
+    };
+    let write, dest;
+    try {
+      write = this.reserveWrite?.(dir, name, { upload: true });
+      if (!write) fs.mkdirSync(dir, { recursive: true });
+      dest = write?.dest || freeName(dir, name);
+    } catch (e) { return fail(e); }
     const part = dest + '.twindesk-part';
     // Large chunks: the hub shares Electron's main thread; fewer, bigger writes keep it near the link's speed.
-    const out = fs.createWriteStream(part, { highWaterMark: 4 << 20 });
-    let size = 0;
-    req.on('data', (c) => { size += c.length; });
-    req.pipe(out);
-    const fail = (e) => {
-      out.destroy();
-      fs.rm(part, { force: true }, () => {});
-      if (!res.headersSent) { res.writeHead(500); res.end(e ? e.message : ''); }
+    const out = fs.createWriteStream(part, { highWaterMark: 4 << 20, flags: write ? 'wx' : 'w' });
+    let size = 0, opened = false, error;
+    const discard = (e) => {
+      const done = () => { write?.release(); fail(e); };
+      if (opened) fs.rm(part, { force: true }, done);
+      else done();
     };
-    req.on('aborted', () => fail());
-    out.on('error', fail);
-    out.on('finish', () => {
-      if (req.aborted) return;
+    req.on('data', (c) => { size += c.length; });
+    req.on('aborted', () => out.destroy());
+    out.on('open', () => { opened = true; });
+    out.on('error', (e) => { error = e; });
+    out.on('close', () => {
+      if (!out.writableFinished || req.aborted || error) return discard(error);
       fs.rename(part, dest, (e) => {
-        if (e) return fail(e);
+        if (e) return discard(e);
+        write?.release();
+        if (req.aborted) return;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, name: path.basename(dest), size }));
         const item = this._chatAdd(dev.id, { from: 'phone', kind: drop ? 'drop' : 'files', file: { name: path.basename(dest), size, path: dest } });
@@ -457,6 +468,7 @@ class WebHub extends EventEmitter {
         }
       });
     });
+    req.pipe(out);
   }
 
   _download(req, res, u, fid) {

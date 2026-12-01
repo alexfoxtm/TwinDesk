@@ -493,22 +493,33 @@ function start() {
     }
   };
   // Sending: Send files, drags and pastes other devices asked for, each named by the device it goes to.
+  let sendNotice;
   const sendProgress = (b, name = peerName()) => {
     if (!(b.bytes > 5 * 1024 * 1024)) return;
     const file = b.itemCount > 1 ? { key: '{count} items', vars: { count: b.itemCount } } : b.name;
     const label = b.itemCount > 1 ? t('{count} items', { count: b.itemCount }) : b.name;
     if (b.done) {
-      live.done('send', b.ok ? t('Sent {file}', { file: label }) : t('Not everything arrived'), t('On {name}', { name }));
+      const ownsNotice = sendNotice && sendNotice.batch === b.batch && sendNotice.to === b.to;
+      if (ownsNotice) sendNotice = null;
+      if (b.paused) {
+        if (ownsNotice) live.done('send', t('Paused'), t('To {name}', { name }));
+        return;
+      }
+      if (ownsNotice) live.done('send', b.ok ? t('Sent {file}', { file: label }) : t('Not everything arrived'), t('On {name}', { name }));
       return progressPopup('away', { key: b.ok ? 'Sent {file} to {name}' : 'Not everything arrived on {name}', vars: { file, name } }, true);
     }
     progressPopup('away', { key: 'Sending {file} to {name} · {percent} %', vars: { file, name, percent: pct(b.sent, b.bytes) } });
-    live.progress('send', t('Sending {file}', { file: label }), t('To {name}', { name }), pct(b.sent, b.bytes));
+    if (live.progress('send', t('Sending {file}', { file: label }), t('To {name}', { name }), pct(b.sent, b.bytes))) {
+      sendNotice = { batch: b.batch, to: b.to };
+      liveFor.send = b.to || null;
+    }
   };
-  fileDrop.onBatchProgress = (b) => { liveFor.send = b.to || null; const x = b.to ? hub.sessions.get(b.to) : null; sendProgress(b, x ? x.displayName() : peerName()); }; // b.to: the device it goes to
+  fileDrop.onBatchProgress = (b) => { const x = b.to ? hub.sessions.get(b.to) : null; sendProgress(b, x ? x.displayName() : peerName()); }; // b.to: the device it goes to
   // A device that really left (not the selection moving on: its files go on, shared/filedrop-mesh.js).
   hub.bus.onPeer('closed', (id) => {
     const x = hub.sessions.get(id);
     const name = x ? x.displayName() : peerName();
+    if (sendNotice?.to === id) sendNotice = null;
     for (const tag of ['recv', 'send']) if (!liveFor[tag] || liveFor[tag] === id) live.done(tag, t('Files stopped'), t('{name} disconnected', { name }));
   });
   const receiveDone = (b, title, text) => {

@@ -58,12 +58,14 @@ class FileRecv {
       if (typeof m.batch === 'string' && m.batch) {
         const b = this.batches.get(m.batch);
         // The scoped link authenticates the peer. Ignore a cancel from a superseded route.
-        if (!b || this.cancelledBatches.get(m.batch)?.has(m.id) ||
+        if (!b || this.cancelledBatches.get(m.batch)?.has?.(m.id) ||
             (b.kind === 'paste' && !b.ids.has(m.id)) || (f && f.batch !== m.batch) || (ws && link.screenSocket && link.screenSocket() !== ws)) return;
         if (m.pause) return this._paused(m.batch);
-        const retired = this.cancelledBatches.get(m.batch);
-        if (retired) for (const id of b.ids) retired.add(id);
-        else this.cancelledBatches.set(m.batch, b.ids);
+        if (b.kind === 'paste') {
+          const retired = this.cancelledBatches.get(m.batch);
+          if (retired) for (const id of b.ids) retired.add(id);
+          else this.cancelledBatches.set(m.batch, b.ids);
+        } else this.cancelledBatches.set(m.batch, true);
         this._retireBatch(m.batch, b);
         if (b.cont && this.kept.get(b.cont)?.placed === b.placed) this.kept.delete(b.cont);
         for (const file of this.bfiles.values()) if (file.batch === m.batch) this._batchFail(file, null);
@@ -245,7 +247,7 @@ class FileRecv {
     if (typeof m.batch !== 'string' || !m.batch || !Number.isInteger(count) || count < 1) return refuse('bad_message');
     if (!(size >= 0) || size > P.FILE_MAX_BYTES) return refuse('too_big');
     const retired = this.cancelledBatches.get(m.batch);
-    if (retired?.has(m.id)) return refuse('not_allowed');
+    if (retired === true || retired?.has(m.id)) return refuse('not_allowed');
     const rel = safeRel(m.rel || m.name);
     if (!rel) return refuse('bad_message');
     let b = this.batches.get(m.batch);

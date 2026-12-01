@@ -1948,6 +1948,7 @@ function setupWeb() {
     settings: () => settings, save: () => store.saveSettings(settings), pushState,
     self: () => ({ id: id.macId, name: id.macName, os: 'mac', version: app.getVersion() }),
     receivedDir: () => settings.files.folder || app.getPath('downloads'),
+    reserveWrite: require('./drop.js').reserveFileWrite,
     say: (title, body, onClick) => {
       if (!Notification.isSupported()) return;
       try {

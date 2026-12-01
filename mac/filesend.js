@@ -103,13 +103,23 @@ class FileSend extends EventEmitter {
       const f = this.outgoing.get(m.id);
       if (f && f.state === 'offered') {
         f.state = 'accepted';
+        const batch = f.batch && this.batches.get(f.batch);
+        if (batch) batch.admitted = true;
         this.ready.push(f.id);
       }
       this._next();
     });
     server.on(`t:${P.T.DRAG_END}`, (m) => this._dragEnd(m));
     server.on(`t:${P.T.FILES_DONE}`, (m) => this._batchDone(m));
-    server.on(`t:${P.T.FILE_REFUSE}`, (m) => this._finish(m.id, false, `refused (${m.why || 'no reason'})`));
+    server.on(`t:${P.T.FILE_REFUSE}`, (m) => {
+      const f = this.outgoing.get(m.id);
+      const b = f?.state === 'offered' && f.batch && this.batches.get(f.batch);
+      this._finish(m.id, false, `refused (${m.why || 'no reason'})`);
+      // No receiver may have opened a batch. An admitted file still owes a final receipt.
+      if (b && !b.admitted && ++b.refused === b.files && this.batches.get(f.batch) === b) {
+        this._batchDone({ batch: f.batch, ok: false });
+      }
+    });
     server.on(`t:${P.T.FILE_DONE}`, (m) => {
       const f = this.outgoing.get(m.id);
       const b = f && f.batch && this.batches.get(f.batch);
@@ -183,7 +193,7 @@ class FileSend extends EventEmitter {
 
   _offerAll(list, kind, batch, { name, items, cont }) {
     const bytes = list.reduce((s, f) => s + f.size, 0);
-    const b = { kind, name, items, files: list.length, bytes, at: Date.now(), list, arrived: new Set(), cont };
+    const b = { kind, name, items, files: list.length, bytes, at: Date.now(), list, arrived: new Set(), refused: 0, admitted: false, cont };
     this.batches.set(batch, b);
     list.forEach((f, index) => {
       const id = crypto.randomUUID();
