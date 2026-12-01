@@ -115,8 +115,8 @@ function namedReason(text) {
   if (!record || typeof record !== 'object') return '';
   for (const key of ['reason', 'message', 'detail', 'description']) {
     if (typeof record[key] === 'string') {
-      const picked = substantive(record[key]);
-      if (picked) return picked;
+      const picked = substantive(redactLog(record[key]));
+      if (picked && !/^(?:bearer|authorization)\b/i.test(picked)) return picked;
     }
   }
   return '';
@@ -148,17 +148,19 @@ function choosePageLine(raw) {
 function pageLine(text) {
   const bounded = String(text || '').slice(0, PAGE_BOUND);
   const named = namedReason(bounded);
-  if (named) return named;
+  if (named && !/^(?:bearer|authorization)\b/i.test(named)) return named;
+  let fallback = '';
   let offset = 0;
   while (offset < bounded.length) {
     let end = offset;
     while (end < bounded.length && bounded[end] !== '\n' && bounded[end] !== '\r') end += 1;
     const chosen = choosePageLine(bounded.slice(offset, end));
-    if (chosen) return chosen;
+    if (chosen && /\berror\b|\bcould not\b|\bfailed\b|\bmissing\b|\bunavailable\b|\bno profiles\b/i.test(chosen)) return chosen;
+    if (chosen && !fallback) fallback = chosen;
     if (end >= bounded.length) break;
     offset = end + (bounded[end] === '\r' && bounded[end + 1] === '\n' ? 2 : 1);
   }
-  return '';
+  return fallback;
 }
 
 function hasCommandMeta(error) {

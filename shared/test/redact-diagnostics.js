@@ -133,7 +133,7 @@ assert.equal(splitOut.includes(marker), false, splitOut);
 const cutRecord = `status before\n{"note":"profiles missing","password":\n"${marker}`;
 const cutOut = hidden(cutRecord);
 assert.equal(cutOut.includes('status before'), true, cutOut);
-assert.equal(cutOut.includes('profiles missing'), true, cutOut);
+assert.equal(cutOut.includes('profiles missing'), false, cutOut);
 assert.equal(cutOut.includes(marker), false, cutOut);
 
 console.log('redact-diagnostics: ok');

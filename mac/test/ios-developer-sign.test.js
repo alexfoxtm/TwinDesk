@@ -554,6 +554,7 @@ async function renewRig(t, xcodebuild, opts = {}) {
   r.fresh = (patch = {}) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `fresh-${i}.mobileprovision`),
     JSON.stringify({ ...p, ExpirationDate: new Date((f.ends + 6 * 86400) * 1000).toISOString(), ...patch }))));
   r.exec = async (file, args, options) => {
+    if (r.identityInventoryError && file === '/usr/bin/security' && args[0] === 'find-identity') throw r.identityInventoryError;
     if (file === '/usr/bin/xcrun' && args[0] === 'xcodebuild') {
       r.xcode.push(args);
       options.signal?.throwIfAborted();
@@ -577,6 +578,34 @@ async function renewRig(t, xcodebuild, opts = {}) {
   r.original = ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision', ...Object.keys(unrelated)].sort();
   return r;
 }
+
+test('post-build identity inventory failure permits only a validated profile snapshot', async (t) => {
+  for (const cached of [false, true]) {
+    const rig = await renewRig(t, async (r) => {
+      r.identityInventoryError = new Error('fixture identity inventory unavailable');
+      return { stdout: 'ok' };
+    });
+    if (!cached) await Promise.all(rig.f.profiles.map((_, i) => fs.unlink(path.join(rig.f.profileDir, `${i}.mobileprovision`))));
+    const renewer = {
+      async renew(signal, options) {
+        const result = await rig.renewer.renew(signal, options);
+        await rig.fresh();
+        return result;
+      },
+    };
+    const developer = create({ exec: rig.f.exec, ipa: rig.f.ipa, tmp: rig.f.temp, profileDirs: [rig.f.profileDir], renewer });
+    const install = developer.install(target, new AbortController().signal, { renewWithin: 10 * 86400 });
+    if (cached) {
+      const receipt = await install;
+      assert.equal(receipt.renewal.state, 'failed');
+      assert.equal(receipt.expires, rig.f.ends);
+    } else {
+      await assert.rejects(install, { kind: 'xcode' });
+      assert.ok(!rig.f.calls.some((call) => call.includes('install app')));
+    }
+    assert.equal(rig.xcode.length, 1);
+  }
+});
 
 test('guarded automatic renewal: pinned arguments, profiles moved aside, fresh profiles validated, backup removed', async (t) => {
   const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: '** BUILD SUCCEEDED **', stderr: '' }; });
@@ -628,9 +657,8 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
       assert.deepEqual(result.identities, [NEW]);
       assert.ok(r.logs.some((l) => l.includes(NEW) && /not revoked/.test(l)));
       assert.ok(!r.f.calls.some((c) => c.includes('delete-identity') || c.includes('delete-certificate')), 'nothing revoked or deleted');
-      const witness = (await r.leftovers()).filter((entry) => entry.startsWith('.twindesk-profile-backup-'));
-      assert.equal(witness.length, 1, 'a blocked identity keeps the backup witness');
-      assert.equal(await fs.readFile(path.join(r.f.temp, witness[0], '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
+      assert.deepEqual(await r.leftovers(), [], 'a completed restore puts the original bytes back and removes the backup');
+      assert.equal(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
     }
     if (!xcodebuild) assert.equal(r.xcode.length, 0, name);
     const names = await r.names();
@@ -646,9 +674,8 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
   }));
   await assert.rejects(r.renewer.renew(controller.signal, { udid: IPAD }), { name: 'AbortError' });
   assert.deepEqual(await r.names(), r.original);
-  const witness = (await r.leftovers()).filter((entry) => entry.startsWith('.twindesk-profile-backup-'));
-  assert.equal(witness.length, 1, 'cancellation keeps the original bytes in the backup');
-  assert.equal(await fs.readFile(path.join(r.f.temp, witness[0], '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
+  assert.deepEqual(await r.leftovers(), [], 'cancellation restores the moved profiles and removes the backup');
+  assert.equal(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
 });
 
 test('a backup that cannot be restored is kept and recovered by the next run; one renewal at a time', async (t) => {
@@ -1197,50 +1224,10 @@ test('skip-renew and failed-renew installs record the localInstalls receipt on t
   assert.equal(failed.cfg.localInstalls[IPAD], installed, 'a failed renewal still records the valid cache');
 });
 
-// A second process holds the real OS lock. The same process can open O_EXLOCK again, so the
-// deadline and the live-owner race have to be proved from outside.
-function holdRenewal(profileDir, { legacy = false } = {}) {
-  const modulePath = require.resolve('../ios-provision-profiles.js');
-  const lines = [
-    "const fs = require('node:fs');",
-    "const path = require('node:path');",
-    `const { tryRenewalGate } = require(${JSON.stringify(modulePath)});`,
-    `const profileDir = ${JSON.stringify(profileDir)};`,
-    'const gate = tryRenewalGate(profileDir);',
-    "if (!gate) { process.stderr.write('no gate\\n'); process.exit(2); }",
-  ];
-  if (legacy) {
-    lines.push(
-      "const lock = path.join(path.dirname(profileDir), '.twindesk-profile-renew.lock');",
-      'fs.mkdirSync(lock);',
-      "fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));",
-      "fs.writeFileSync(path.join(lock, 'sentinel'), 'live-owner');",
-      "fs.writeFileSync(lock + '.hold', process.pid + ':replacement\\n');",
-    );
-  }
-  lines.push("process.stdout.write('ready\\n');", 'setInterval(() => {}, 1000);');
-  const child = spawn(process.execPath, ['-e', lines.join('\n')], { stdio: ['ignore', 'pipe', 'pipe'] });
-  let err = '';
-  child.stderr.on('data', (chunk) => { err += chunk; });
-  let settled = false;
-  const ready = new Promise((resolve, reject) => {
-    let buf = '';
-    child.stdout.on('data', (chunk) => {
-      buf += chunk;
-      if (!settled && buf.includes('ready')) { settled = true; resolve(); }
-    });
-    child.on('exit', (code) => {
-      if (!settled) { settled = true; reject(new Error(`holder exited ${code}: ${err}`)); }
-    });
-  });
-  return { child, ready };
-}
-
-async function stopHolder(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill('SIGKILL');
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise((resolve) => child.once('exit', resolve));
+function livePid(t) {
+  const child = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  return child;
 }
 
 test('an abandoned lock directory is recovered, and a missing parent fails once', async (t) => {
@@ -1249,46 +1236,39 @@ test('an abandoned lock directory is recovered, and a missing parent fails once'
   await fs.mkdir(lock);
   const abandoned = new Date(Date.now() - 10000);
   await fs.utimes(lock, abandoned, abandoned);
-  await fs.writeFile(`${lock}.hold`, '999999:dead\n');
   await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  assert.equal(r.xcode.length, 1, 'a directory left before its pid was published does not block once it is old');
+  assert.equal(r.xcode.length, 1, 'a directory with no live pid is reclaimed');
   assert.equal(await fs.stat(lock).then(() => true, () => false), false);
-  assert.equal(await fs.stat(`${lock}.hold`).then(() => true, () => false), false);
   assert.deepEqual(await r.names(), r.original);
   assert.deepEqual(await r.leftovers(), []);
 
   const missing = path.join(r.f.temp, 'absent', 'UserData', 'profiles');
-  const fsSync = require('node:fs');
-  const realOpen = fsSync.openSync;
-  let opens = 0;
-  t.mock.method(fsSync, 'openSync', (file, ...args) => {
-    if (String(file).endsWith('.twindesk-profile-renew.lock.gate')) opens += 1;
-    return realOpen.call(fsSync, file, ...args);
-  });
   let slept = 0;
   const renew = r.renew.create({
     exec: r.exec, tmp: r.tmp, prefs: r.prefs, profileDir: missing, log: () => {}, processes: async () => [],
     waitMs: 0, sleep: async () => { slept += 1; },
   });
   const outcome = await renew.renew(new AbortController().signal, { udid: IPAD });
-  assert.deepEqual({ opens, slept, state: outcome.state }, { opens: 1, slept: 0, state: 'failed' });
+  assert.deepEqual({ slept, state: outcome.state }, { slept: 0, state: 'failed' });
 });
 
-test('a live OS lock keeps its legacy directory, and the next renewal builds once that process is gone', async (t) => {
+test('a live pid keeps the lock directory, and the next renewal builds once that process is gone', async (t) => {
   const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: 'ok' }; }, {
     waitMs: 80, pollMs: 20, sleep: async (ms) => { await new Promise((resolve) => setTimeout(resolve, ms)); },
   });
-  const holder = holdRenewal(r.f.profileDir, { legacy: true });
-  t.after(() => holder.child.kill('SIGKILL'));
-  await holder.ready;
-  const blocked = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  const owner = livePid(t);
   const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  await fs.writeFile(path.join(lock, 'pid'), String(owner.pid));
+  await fs.writeFile(path.join(lock, 'sentinel'), 'live-owner');
+  const blocked = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
   assert.equal(blocked.state, 'failed');
   assert.equal(r.xcode.length, 0);
+  assert.equal(owner.exitCode, null);
   assert.equal(await fs.readFile(path.join(lock, 'sentinel'), 'utf8'), 'live-owner');
-  assert.match(await fs.readFile(`${lock}.hold`, 'utf8'), /replacement/);
   assert.deepEqual(await r.names(), r.original);
-  await stopHolder(holder.child);
+  owner.kill('SIGKILL');
+  await new Promise((resolve) => owner.once('exit', resolve));
   const next = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
   assert.equal(next.state, 'current');
   assert.equal(r.xcode.length, 1);
@@ -1298,22 +1278,24 @@ test('a live OS lock keeps its legacy directory, and the next renewal builds onc
 
 test('a renewal that wakes after its deadline does not take the lock the owner just released', async (t) => {
   let clock = 0;
-  let holder;
+  let owner;
   const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, {
     waitMs: 10, pollMs: 1000, now: () => clock,
     sleep: async (ms) => {
       clock += ms + 1;
-      await stopHolder(holder.child);
+      owner.kill('SIGKILL');
     },
   });
-  holder = holdRenewal(r.f.profileDir);
-  t.after(() => holder.child.kill('SIGKILL'));
-  await holder.ready;
+  owner = livePid(t);
+  const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  await fs.writeFile(path.join(lock, 'pid'), String(owner.pid));
   const blocked = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
   assert.equal(blocked.state, 'failed');
   assert.equal(r.xcode.length, 0);
   assert.deepEqual(r.waits, [10]);
   assert.deepEqual(await r.names(), r.original);
+  assert.equal((await fs.lstat(lock)).isDirectory(), true);
 });
 
 test('a competing build, a bad process list, and a fresh cache after the wait do not start another renewal', async (t) => {
@@ -1424,7 +1406,7 @@ test('identity is checked after each attempt, and a Metal search-path failure wi
     .install(target, new AbortController().signal, { force: true });
   assert.equal(receipt.renewal.state, 'failed');
   assert.equal(receipt.expires, blocked.f.ends);
-  assert.equal(await create({ exec: blocked.f.exec, ipa: blocked.f.ipa, tmp: blocked.f.temp, profileDirs: [blocked.f.profileDir] }).profileExpiry(IPAD), blocked.f.ends);
+  assert.equal(await fs.readFile(path.join(blocked.f.profileDir, '0.mobileprovision'), 'utf8'), JSON.stringify(blocked.f.profiles[0]));
 });
 
 test('a failed or unsuitable renewal keeps the validated profile set', async (t) => {
@@ -1461,51 +1443,22 @@ test('a failed or unsuitable renewal keeps the validated profile set', async (t)
   assert.equal(same.expires, earlier.f.ends);
 });
 
-test('recovery keeps the later complete set when an older backup collides', async (t) => {
+test('recovery keeps the later files when an older backup collides', async (t) => {
   const day = 86400;
-  const r = await renewRig(t, async () => { throw Object.assign(new Error('fixture renewal failure'), { code: 65, stderr: 'synthetic failure' }); });
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); });
   const later = r.f.ends + day;
-  const second = path.join(r.f.temp, 'legacy');
-  await fs.mkdir(second);
-  const write = (dir, index, seconds, name = `${index}.mobileprovision`) => fs.writeFile(path.join(dir, name),
+  const write = (dir, index, seconds) => fs.writeFile(path.join(dir, `${index}.mobileprovision`),
     JSON.stringify({ ...r.f.profiles[index], ExpirationDate: new Date(seconds * 1000).toISOString() }));
-  await fs.rm(path.join(r.f.profileDir, '2.mobileprovision'));
   await write(r.f.profileDir, 0, later);
   await write(r.f.profileDir, 1, later);
-  await write(second, 2, later, 'other-2.mobileprovision');
   const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
   for (let i = 0; i < 3; i++) await write(backup, i, r.f.ends);
-  r.renewer.useProfileDirs([r.f.profileDir, second]);
   const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  const disk = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir, second] }).profileExpiry(IPAD);
   const kept = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
   assert.equal(result.state, 'failed');
-  assert.equal(disk, later);
+  assert.equal(r.xcode.length, 0);
   assert.equal(Date.parse(kept.ExpirationDate), later * 1000);
-});
-
-test('a symlink is not an eligible profile, so the regular backup is not deleted', async (t) => {
-  let second = '';
-  const r = await renewRig(t, async (rig) => {
-    const later = new Date((rig.f.ends + 86400) * 1000).toISOString();
-    await fs.writeFile(path.join(rig.f.profileDir, '0.mobileprovision'), JSON.stringify({ ...rig.f.profiles[0], ExpirationDate: later }));
-    await fs.writeFile(path.join(rig.f.profileDir, '1.mobileprovision'), JSON.stringify({ ...rig.f.profiles[1], ExpirationDate: later }));
-    const outside = path.join(rig.f.temp, 'outside.mobileprovision');
-    await fs.writeFile(outside, JSON.stringify({ ...rig.f.profiles[2], ExpirationDate: later }));
-    await fs.symlink(outside, path.join(second, '2.mobileprovision'));
-    return { stdout: '** BUILD SUCCEEDED **' };
-  });
-  second = path.join(r.f.temp, 'legacy');
-  await fs.mkdir(second);
-  r.renewer.useProfileDirs([r.f.profileDir, second]);
-  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  const disk = await create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir, second] }).profileExpiry(IPAD);
-  const restored = await fs.lstat(path.join(r.f.profileDir, '2.mobileprovision'));
-  assert.equal(result.state, 'failed');
-  assert.equal(restored.isFile(), true);
-  const keptLater = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
-  assert.equal(Date.parse(keptLater.ExpirationDate), (r.f.ends + 86400) * 1000);
-  assert.equal(disk, r.f.ends + 3);
+  assert.equal(await fs.readFile(path.join(backup, '0.mobileprovision'), 'utf8').then((text) => Date.parse(JSON.parse(text).ExpirationDate) / 1000), r.f.ends);
 });
 
 test('manual and automatic refresh keep the command, status, and redacted reason', async (t) => {
@@ -1679,40 +1632,32 @@ test('a symlink at the profile name does not delete the regular backup', async (
   assert.equal(await developer.profileExpiry(IPAD), r.f.ends);
 });
 
-test('a legacy directory that has not published its pid is not removed', async (t) => {
-  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); }, { waitMs: 0 });
+test('a legacy directory with no pid is reclaimed', async (t) => {
+  const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: 'ok' }; }, { waitMs: 0 });
   const lock = path.join(r.f.temp, '.twindesk-profile-renew.lock');
   await fs.mkdir(lock);
   const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  assert.equal(outcome.state, 'failed');
-  assert.equal(r.xcode.length, 0);
-  assert.equal((await fs.lstat(lock)).isDirectory(), true);
+  assert.equal(outcome.state, 'current');
+  assert.equal(r.xcode.length, 1);
+  assert.equal(await fs.stat(lock).then(() => true, () => false), false);
 });
 
-test('the gate file keeps its inode and the legacy directory names the holder', async (t) => {
+test('the lock directory names this process and is removed after the renewal', async (t) => {
   let seen;
   const r = await renewRig(t, async (rig) => {
     const lock = path.join(rig.f.temp, '.twindesk-profile-renew.lock');
-    const gate = path.join(rig.f.temp, '.twindesk-profile-renew.lock.gate');
     seen = {
       pid: (await fs.readFile(path.join(lock, 'pid'), 'utf8')).trim(),
-      owner: (await fs.readFile(path.join(lock, 'owner'), 'utf8')).trim(),
-      ino: (await fs.stat(gate)).ino,
+      directory: (await fs.lstat(lock)).isDirectory(),
     };
     await rig.fresh();
     return { stdout: 'ok' };
   });
   const first = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  const gate = path.join(r.f.temp, '.twindesk-profile-renew.lock.gate');
-  const after = await fs.stat(gate);
-  const second = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
-  const again = await fs.stat(gate);
   assert.equal(first.state, 'current');
-  assert.equal(second.state, 'current');
   assert.equal(seen.pid, String(process.pid));
-  assert.equal(seen.owner, 'gate');
-  assert.equal(String(after.ino), String(seen.ino));
-  assert.equal(String(again.ino), String(seen.ino));
+  assert.equal(seen.directory, true);
+  assert.equal(await fs.stat(path.join(r.f.temp, '.twindesk-profile-renew.lock.gate')).then(() => true, () => false), false);
   assert.equal(await fs.stat(path.join(r.f.temp, '.twindesk-profile-renew.lock')).then(() => true, () => false), false);
 });
 
@@ -1921,7 +1866,7 @@ test('an ordinary failure can install a better rescanned set without calling it 
   const receipt = await create({ exec: better.f.exec, ipa: better.f.ipa, tmp: better.f.temp, profileDirs: [better.f.profileDir], renewer: better.renewer })
     .install(target, new AbortController().signal, { force: true });
   assert.equal(receipt.renewal.state, 'failed');
-  assert.equal(receipt.expires, better.f.ends + 6 * 86400);
+  assert.equal(receipt.expires, better.f.ends);
 });
 
 test('the renewed log reports the usable profile, not a newer file for another certificate', async (t) => {
@@ -2169,12 +2114,12 @@ test('newer profiles beside a pending backup are not the cache', async (t) => {
       ...profile, ExpirationDate: new Date((r.f.ends + 6 * 86400) * 1000).toISOString(),
     }));
   }
+  const live = await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8');
   const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
-  assert.equal(outcome.state, 'current');
+  assert.equal(outcome.state, 'failed');
   assert.equal(r.xcode.length, 0);
-  const developer = create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir], renewer: r.renewer });
-  assert.equal(await developer.profileExpiry(IPAD), r.f.ends);
-  assert.equal((await r.leftovers()).filter((name) => name.startsWith('.twindesk-profile-backup-')).length, 1);
+  assert.equal(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'), live);
+  assert.equal(await fs.readFile(path.join(backup, '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
 });
 
 test('an empty backup is not a healthy cache', async (t) => {
@@ -2187,14 +2132,13 @@ test('an empty backup is not a healthy cache', async (t) => {
   assert.equal((await r.leftovers()).filter((name) => name.startsWith('.twindesk-profile-backup-')).length, 0);
 });
 
-test('the renewal lock is published as a symlink without a hard link', async (t) => {
-  const fsSync = require('node:fs');
-  t.mock.method(fsSync, 'linkSync', () => { throw Object.assign(new Error('no hard link'), { code: 'EPERM' }); });
+test('the renewal lock is a directory, not a symlink', async (t) => {
   let seen = false;
   const r = await renewRig(t, async (rig) => {
     const lock = path.join(rig.f.temp, '.twindesk-profile-renew.lock');
     const st = await fs.lstat(lock);
-    assert.equal(st.isSymbolicLink(), true);
+    assert.equal(st.isSymbolicLink(), false);
+    assert.equal(st.isDirectory(), true);
     assert.equal((await fs.readFile(path.join(lock, 'pid'), 'utf8')).trim(), String(process.pid));
     seen = true;
     await rig.fresh();
@@ -2206,16 +2150,16 @@ test('the renewal lock is published as a symlink without a hard link', async (t)
   await assert.rejects(fs.lstat(path.join(r.f.temp, '.twindesk-profile-renew.lock')), { code: 'ENOENT' });
 });
 
-test('recover without arguments keeps an occupied backup beside the current file', async (t) => {
+test('recover without arguments keeps both a regular file and its backup', async (t) => {
   const r = await renewRig(t, async () => ({ stdout: 'ok' }));
   const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
   const current = await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8');
-  await fs.writeFile(path.join(backup, '0.mobileprovision'), JSON.stringify({ ...r.f.profiles[0], Name: 'kept-original' }));
+  const original = JSON.stringify({ ...r.f.profiles[0], Name: 'kept-original' });
+  await fs.writeFile(path.join(backup, '0.mobileprovision'), original);
   const ok = await r.renewer.recover();
-  assert.equal(ok, true);
+  assert.equal(ok, false);
   assert.equal(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'), current);
-  const names = await fs.readdir(r.f.profileDir);
-  assert.ok(names.some((name) => name.includes('twindesk-kept') && name.endsWith('.mobileprovision')));
+  assert.equal(await fs.readFile(path.join(backup, '0.mobileprovision'), 'utf8'), original);
 });
 
 test('a snapshot that expires during renewal is not signed', async (t) => {

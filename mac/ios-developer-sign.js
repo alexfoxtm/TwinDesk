@@ -155,24 +155,25 @@ function create({
   }
 
   const BACKUP_MARK = '.twindesk-profile-backup-';
-  async function witnessDirs() {
-    const found = [];
-    const seen = new Set();
+  // A same-named file left in a backup is the copy this Mac moved aside. The live name is an
+  // arrival that was not allowed to replace it. Signing uses the preserved bytes.
+  async function preservedOriginals() {
+    const byName = new Map();
     for (const dir of profileDirs) {
       let names = [];
-      try { names = await fs.readdir(path.dirname(dir)); }
-      catch { continue; }
+      try { names = await fs.readdir(path.dirname(dir)); } catch { continue; }
       for (const name of names) {
         if (!name.startsWith(BACKUP_MARK)) continue;
         const full = path.join(path.dirname(dir), name);
-        if (seen.has(full)) continue;
-        seen.add(full);
-        try { await fs.lstat(path.join(full, '.identity-baseline')); }
-        catch { continue; }
-        found.push(full);
+        let entries = [];
+        try { entries = await fs.readdir(full, { withFileTypes: true }); } catch { continue; }
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.endsWith('.mobileprovision') || byName.has(entry.name)) continue;
+          byName.set(entry.name, path.join(full, entry.name));
+        }
       }
     }
-    return found;
+    return byName;
   }
 
   async function profiles(work, udid, signal) {
@@ -180,11 +181,8 @@ function create({
     let expired = false; // a profile that passed every check but has run out
     const plist = path.join(work, 'profile.plist');
     const now = Date.now();
-    // A backup is the verified snapshot of an attempt that has not passed identity check.
-    // Until it is gone, only those bytes are eligible. Live files stay where they are.
-    const witnessed = await witnessDirs();
-    const sourceDirs = witnessed.length ? witnessed : profileDirs;
-    for (const dir of sourceDirs) {
+    const preserved = await preservedOriginals();
+    for (const dir of profileDirs) {
       let files;
       try { files = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
         if (error.code === 'ENOENT') continue;
@@ -194,7 +192,7 @@ function create({
         signal.throwIfAborted();
         if (!file.isFile() || !file.name.endsWith('.mobileprovision')) continue;
         try {
-          const raw = await fs.readFile(path.join(dir, file.name));
+          const raw = await fs.readFile(preserved.get(file.name) || path.join(dir, file.name));
           const snapshot = path.join(work, 'candidate.mobileprovision');
           await fs.writeFile(snapshot, raw);
           await fs.writeFile(plist, await command(signal, '/usr/bin/security', ['cms', '-D', '-i', snapshot]));
@@ -303,8 +301,8 @@ function create({
     if (typeof udid !== 'string' || !UDID.test(udid)) return 0;
     const exact = udid.toUpperCase();
     const stamps = [];
-    const witnessed = await witnessDirs();
-    for (const dir of [...profileDirs, ...witnessed]) {
+    const preserved = await preservedOriginals();
+    for (const dir of profileDirs) {
       let files;
       try { files = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
         if (error.code === 'ENOENT') continue;
@@ -315,6 +313,10 @@ function create({
         const st = await fs.stat(path.join(dir, file.name)).catch(() => null);
         if (st) stamps.push(`${dir}/${file.name}\0${st.size}\0${st.mtimeMs}`);
       }
+    }
+    for (const file of preserved.values()) {
+      const st = await fs.stat(file).catch(() => null);
+      if (st) stamps.push(`${file}\0${st.size}\0${st.mtimeMs}`);
     }
     signal.throwIfAborted();
     const key = stamps.sort().join('\n');
@@ -353,23 +355,17 @@ function create({
       if (renewer && typeof renewer.pendingAttempt === 'function') pendingAttempt = await renewer.pendingAttempt() === true;
       let selectedProfiles = null;
       let missing = null;
-      // A pending backup is an unverified attempt. Do not treat the live directory as the snapshot
-      // until that attempt has been resolved under the renewal lock.
-      if (!pendingAttempt) {
-        try { selectedProfiles = await scan(); } catch (error) {
-          signal.throwIfAborted();
-          missing = error;
-        }
+      try { selectedProfiles = await scan(); } catch (error) {
+        signal.throwIfAborted();
+        missing = error;
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
-      // The bytes already accepted for this device. A later scan can fail or find a worse set;
-      // those bytes stay available until a complete replacement passes the same checks.
+      // Bytes accepted before this attempt. A failed command does not replace them, and an
+      // identity failure does not adopt a later scan even when this snapshot was empty.
       const cachedProfiles = selectedProfiles;
       let renewal = null;
       const windowSec = Number(renewWithin) > 0 ? Number(renewWithin) : 3 * 86400;
       const windowMs = windowSec * 1000;
-      // All three targets valid beyond the window: re-sign the stored IPA and do not run xcodebuild.
-      // A pending attempt is resolved first, for both manual and automatic refresh.
       const needsRenew = pendingAttempt || !selectedProfiles || before * 1000 - Date.now() <= windowMs;
       if (renewer && needsRenew) {
         let outcome;
@@ -377,7 +373,6 @@ function create({
           const renewOpts = { udid: target.udid, renewWithin: windowSec };
           if (before > 0) renewOpts.baselineExpiry = before;
           if (Number(minExpiry) > 0) renewOpts.minExpiry = Number(minExpiry);
-          if (typeof renewer.useProfileDirs === 'function') renewer.useProfileDirs(profileDirs);
           outcome = await renewer.renew(signal, renewOpts);
         } catch {
           signal.throwIfAborted();
@@ -392,41 +387,29 @@ function create({
           scanError = error;
         }
         const scannedMin = scanned ? minimum(scanned) : 0;
-        const noDowngrade = !cachedProfiles || scannedMin >= before;
-        const meetsReceipt = !(minExpiry > 0 && scannedMin < minExpiry && cachedProfiles && before >= minExpiry);
-        const scannedUsable = !!scanned && scannedMin * 1000 > Date.now();
-        const aboveFloor = !(minExpiry > 0) || scannedMin >= minExpiry;
+        const scannedFresh = !!scanned && scannedMin * 1000 > Date.now();
+        const meetsFloor = !(Number(minExpiry) > 0) || scannedMin >= Number(minExpiry);
+        const notWorse = !cachedProfiles || scannedMin >= before;
         const identityBlocked = renewal.identityCheckFailed === true
           || (Array.isArray(renewal.identities) && renewal.identities.length > 0);
-        // A successful renewal may replace the validated set. account, managed, unavailable and
-        // failed may use a complete rescanned set that is not worse than the snapshot and meets
-        // the receipt floor. The renewal state stays as reported unless this run renewed it.
-        // A new identity or a cancelled install is not one of these outcomes.
-        const adopt = scannedUsable && noDowngrade && meetsReceipt && renewal.state === 'current' && !identityBlocked;
-        const restoredState = renewal.state === 'failed' || renewal.state === 'account' || renewal.state === 'managed' || renewal.state === 'unavailable';
-        const adoptRestored = scannedUsable && aboveFloor && !identityBlocked && restoredState && scannedMin >= before;
-        const snapshotFresh = !!cachedProfiles && minimum(cachedProfiles) * 1000 > Date.now();
-        if (adopt || adoptRestored) {
+        const adoptedBuild = renewal.built === true && renewal.state === 'current'
+          && !identityBlocked && scannedFresh && meetsFloor && notWorse;
+        const acceptedCache = renewal.built !== true && renewal.state === 'current'
+          && !identityBlocked && scannedFresh && meetsFloor;
+        const snapshotFresh = !!cachedProfiles && minimum(cachedProfiles) * 1000 > Date.now()
+          && (!(Number(minExpiry) > 0) || minimum(cachedProfiles) >= Number(minExpiry));
+        if ((adoptedBuild || acceptedCache) && !identityBlocked) {
           selectedProfiles = scanned;
           missing = null;
         } else if (snapshotFresh) {
           selectedProfiles = cachedProfiles;
-          missing = null;
-        } else if (pendingAttempt && identityBlocked && scannedUsable) {
-          // The backup is the verified snapshot. The live files from the interrupted attempt are not.
-          selectedProfiles = scanned;
           missing = null;
         } else {
           selectedProfiles = null;
           missing = scanError || missing;
         }
         renewal.after = selectedProfiles ? minimum(selectedProfiles) : 0;
-        // A cache that was already valid, or one that appeared without this command succeeding,
-        // stays current or failed. renewed is only a build whose accepted expiry moved forward.
-        if (adopt && renewal.built === true && renewal.after > before) renewal.state = 'renewed';
-        // 'the current profiles stay in use' (managed) only holds while valid profiles remain.
-        // A new certificate keeps its own warning. An ordinary failure keeps a short cause beside
-        // the missing or expired guidance.
+        if (adoptedBuild && renewal.after > before) renewal.state = 'renewed';
         if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state) && !identityBlocked) {
           const guidance = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
           const cause = renewalCause(renewal.message);
