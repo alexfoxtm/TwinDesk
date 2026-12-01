@@ -110,18 +110,32 @@ function namedReason(text) {
   return '';
 }
 
+const PAGE_BOUND = 8192;
+const PAGE_EDGE = ' \t\r\n"\',:={}[]';
+
+function trimEdges(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && PAGE_EDGE.includes(text[start])) start += 1;
+  while (end > start && PAGE_EDGE.includes(text[end - 1])) end -= 1;
+  return text.slice(start, end);
+}
+
 function pageLine(text) {
-  const named = namedReason(text);
+  const bounded = String(text || '').slice(0, PAGE_BOUND);
+  const named = namedReason(bounded);
   if (named) return named;
-  for (const raw of String(text || '').split(/\r?\n/)) {
+  let seen = 0;
+  for (const raw of bounded.split(/\r?\n/)) {
+    seen += raw.length + 1;
+    if (seen > PAGE_BOUND) break;
     const line = raw.trim();
-    if (!line || /^[\[\]{}]$/.test(line)) continue;
-    const withoutMasks = line.replace(/\[(?:redacted|private key)\]/g, '').trim();
-    const remainder = withoutMasks.replace(/^[\s"',:={}\[\]]+|[\s"',:={}\[\]]+$/g, '').trim();
+    if (!line || line === '{' || line === '}' || line === '[' || line === ']') continue;
+    const withoutMasks = line.replace(/\[(?:redacted|private key)\]/g, '');
+    const remainder = trimEdges(withoutMasks);
     if (!remainder || /^(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\s*[:=]?$/i.test(remainder)) continue;
     if (withoutMasks !== line) {
-      const words = withoutMasks.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, '')
-        .replace(/^[\s"',:={}\[\]]+|[\s"',:={}\[\]]+$/g, '').trim();
+      const words = trimEdges(withoutMasks.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, ''));
       if (words) return words;
       continue;
     }
@@ -159,7 +173,9 @@ function developerFailureLog(error) {
   const status = error.code != null && error.code !== '' ? error.code : (error.signal || '');
   const stderr = error.stderr != null && String(error.stderr) !== '' ? redactedField(error, 'stderr') : '';
   const body = stderr || redactedField(error, 'message');
-  return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${body}`;
+  const limit = 1024 * 1024;
+  const shown = body.length > limit ? `${body.slice(0, limit)}\n[truncated]` : body;
+  return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${shown}`;
 }
 const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), valid: info.valid === true } : null);
 const b64 = (v, n) => (typeof v === 'string' && v.length <= n && /^[A-Za-z0-9+/]+=*$/.test(v) ? v : '');

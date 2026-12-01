@@ -1,19 +1,24 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// One forward pass for Refresh now diagnostics. A password, token, secret, credential,
-// authorization, API key, or cookie value is removed whole. Text that the pass classifies as
-// harmless keeps its original bytes. A span that hits a depth, closure, or decode limit is
-// replaced and never copied through.
+// One forward pass for Refresh now diagnostics. Known password, token, secret, credential,
+// authorization, API-key, cookie, bearer, and private-key forms are masked where they are
+// classified. A malformed, ambiguous, over-budget, or unsupported credential-bearing record is
+// withheld whole. Adjacent records that this pass can classify are kept. Harmless text is copied
+// unchanged. The pass does not decode a span and write its raw bytes back.
 'use strict';
 
 const SENSITIVE_NAME = /password|passwd|token|secret|authorization|credential|api[_-]?key|cookie/i;
-const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const MAX_DEPTH = 8;
 const MASK = '[redacted]';
 const KEY_MARK = '[private key]';
+const QUOTED_MASK = '"[redacted]"';
 
 function mightHide(text) {
-  return SENSITIVE_NAME.test(text) || /\\u[0-9a-fA-F]{4}/.test(text) || PRIVATE_KEY.test(text)
+  return SENSITIVE_NAME.test(text) || /\\u[0-9a-fA-F]{4}/.test(text) || /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text)
     || /\bbearer\s+\S/i.test(text);
+}
+
+function maskKeys(text) {
+  return String(text).replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, KEY_MARK);
 }
 
 function isIdent(c) {
@@ -86,8 +91,9 @@ function headerEnd(text, i) {
   return j;
 }
 
-// Authorization, Cookie, and Bearer are matched only at a token boundary, then consumed
-// through their own delimiter: the rest of the header, or one bearer token.
+// Authorization, Cookie, and Bearer are matched only at a token boundary and consumed through
+// their own delimiter. A bearer token of any length is the credential, not a prose word that
+// merely follows the letters.
 function matchScheme(text, i) {
   if (i > 0 && /[A-Za-z0-9_]/.test(text[i - 1])) return 0;
   const rest = text.slice(i);
@@ -95,129 +101,177 @@ function matchScheme(text, i) {
   if (header) return header[0].length + (headerEnd(text, i + header[0].length) - (i + header[0].length));
   const bearer = /^bearer\s+/i.exec(rest);
   if (!bearer) return 0;
-  const token = /^[A-Za-z0-9._~+/-]+=*/.exec(rest.slice(bearer[0].length));
-  if (!token || token[0].length < 8) return 0;
+  const token = /^\S+/.exec(rest.slice(bearer[0].length));
+  if (!token || !token[0]) return 0;
   return bearer[0].length + token[0].length;
 }
 
+// A quoted or bare sensitive label is consumed only together with its separator and value.
+// A label with no value is left for the caller.
 function matchAssignment(text, i) {
   if (i > 0 && isIdent(text[i - 1])) return 0;
-  let j = i;
-  if (text[j] === '"' || text[j] === "'") return 0;
-  while (j < text.length && isIdent(text[j])) j += 1;
-  if (j === i || !SENSITIVE_NAME.test(text.slice(i, j))) return 0;
-  const sep = /^\s*[:=]\s*/.exec(text.slice(j));
+  let labelEnd = i;
+  let label = '';
+  if (text[i] === '"' || text[i] === "'") {
+    const end = consumeQuoted(text, i, text[i]);
+    if (end < 0) return 0;
+    if (text[i] === '"') {
+      const decoded = decodeKey(text.slice(i, end));
+      if (decoded == null) return mightHide(text.slice(i, end)) ? -1 : 0;
+      label = decoded;
+    } else label = text.slice(i + 1, end - 1);
+    if (!SENSITIVE_NAME.test(label)) return 0;
+    labelEnd = end;
+  } else {
+    let j = i;
+    while (j < text.length && isIdent(text[j])) j += 1;
+    if (j === i || !SENSITIVE_NAME.test(text.slice(i, j))) return 0;
+    labelEnd = j;
+  }
+  const sep = /^\s*[:=]\s*/.exec(text.slice(labelEnd));
   if (!sep) return 0;
-  const valueAt = j + sep[0].length;
+  const valueAt = labelEnd + sep[0].length;
+  if (valueAt >= text.length) return -1;
   const c = text[valueAt];
-  if (c === '"' || c === "'") {
-    const end = consumeQuoted(text, valueAt, c);
-    return end < 0 ? -1 : end - i;
-  }
-  if (c === '{' || c === '[') {
-    const end = consumeJson(text, valueAt);
-    return end < 0 ? -1 : end - i;
-  }
-  return headerEnd(text, valueAt) - i;
+  let valueEnd;
+  if (c === '"' || c === "'") valueEnd = consumeQuoted(text, valueAt, c);
+  else if (c === '{' || c === '[') valueEnd = consumeJson(text, valueAt);
+  else valueEnd = headerEnd(text, valueAt);
+  return valueEnd < 0 ? -1 : valueEnd - i;
 }
 
-function advanceRaw(raw, i) {
-  if (i >= raw.length) return -1;
-  if (raw[i] !== '\\') return i + 1;
-  if (raw[i + 1] === 'u' && /^[0-9a-fA-F]{4}/.test(raw.slice(i + 2, i + 6))) return i + 6;
-  return raw[i + 1] == null ? -1 : i + 2;
+function redactString(raw, depth) {
+  let decoded;
+  try { decoded = JSON.parse(raw); } catch { return mightHide(raw) ? QUOTED_MASK : raw; }
+  if (typeof decoded !== 'string') return raw;
+  const decodedMasked = maskKeys(decoded);
+  const hidden = mightHide(decodedMasked) || mightHide(raw) || decodedMasked !== decoded;
+  if (!hidden) return raw;
+  if (depth >= MAX_DEPTH) return QUOTED_MASK;
+  const inner = redactText(decodedMasked, depth + 1);
+  if (inner === decoded) return raw;
+  return JSON.stringify(inner);
 }
 
-// Copy a JSON string literal, replacing decoded spans in one raw-cursor walk.
-function applySpans(raw, decoded, spans) {
-  let rawI = 1;
-  let decI = 0;
-  let out = '"';
-  let spanAt = 0;
-  const bodyEnd = raw.endsWith('"') ? raw.length - 1 : raw.length;
-  while (decI < decoded.length) {
-    const span = spanAt < spans.length ? spans[spanAt] : null;
-    if (span && span.start === decI) {
-      out += MASK;
-      while (decI < span.end) {
-        rawI = advanceRaw(raw, rawI);
-        if (rawI < 0) return '';
-        decI += 1;
+function redactKept(text, p, depth, write) {
+  const c = text[p];
+  if (c === '"' || c === '{' || c === '[') {
+    const end = c === '"' ? consumeQuoted(text, p, '"') : consumeJson(text, p);
+    if (end < 0) return false;
+    const slice = text.slice(p, end);
+    if (c === '"') write(redactString(slice, depth), end);
+    else if (!mightHide(slice)) write(slice, end);
+    else write(redactContainer(text, p, end, depth), end);
+    return true;
+  }
+  const lit = skipLiteral(text, p);
+  if (lit < 0) return false;
+  write(text.slice(p, lit), lit);
+  return true;
+}
+
+function redactContainer(text, start, end, depth) {
+  const slice = text.slice(start, end);
+  if (depth > MAX_DEPTH) return mightHide(slice) ? QUOTED_MASK : slice;
+  const open = text[start];
+  const close = open === '{' ? '}' : ']';
+  let out = open;
+  let p = start + 1;
+  let first = true;
+  const withhold = () => out + QUOTED_MASK + close;
+  while (p < end - 1) {
+    const lead = skipSpace(text, p);
+    if (text[lead.i] === close) return out + text.slice(p, end);
+    out += lead.raw;
+    p = lead.i;
+    if (!first) {
+      if (text[p] !== ',') return withhold();
+      out += ',';
+      p += 1;
+      const gap = skipSpace(text, p);
+      out += gap.raw;
+      p = gap.i;
+    }
+    first = false;
+    if (open === '{') {
+      if (text[p] !== '"') return withhold();
+      const keyEnd = consumeQuoted(text, p, '"');
+      if (keyEnd < 0) return withhold();
+      const keyRaw = text.slice(p, keyEnd);
+      const keyName = decodeKey(keyRaw);
+      if (keyName == null) return withhold();
+      out += keyRaw;
+      p = keyEnd;
+      const before = skipSpace(text, p);
+      if (text[before.i] !== ':') return withhold();
+      const after = skipSpace(text, before.i + 1);
+      out += before.raw + ':' + after.raw;
+      p = after.i;
+      if (SENSITIVE_NAME.test(keyName)) {
+        const valueEnd = skipValue(text, p);
+        if (valueEnd < 0 || valueEnd > end) return withhold();
+        out += QUOTED_MASK;
+        p = valueEnd;
+      } else if (!redactKept(text, p, depth + 1, (value, next) => { out += value; p = next; })) {
+        return withhold();
       }
-      spanAt += 1;
-      continue;
-    }
-    const stop = span ? span.start : decoded.length;
-    while (decI < stop) {
-      const next = advanceRaw(raw, rawI);
-      if (next < 0) return '';
-      out += raw.slice(rawI, next);
-      rawI = next;
-      decI += 1;
+    } else if (!redactKept(text, p, depth + 1, (value, next) => { out += value; p = next; })) {
+      return withhold();
     }
   }
-  if (rawI !== bodyEnd || spanAt !== spans.length) return '';
-  return out + (raw.endsWith('"') ? '"' : '');
+  return p <= end ? out + text.slice(p, end) : withhold();
 }
 
-function walk(text, depth, spans) {
-  if (depth > MAX_DEPTH) return mightHide(text) ? null : text;
+function redactText(text, depth) {
+  if (depth > MAX_DEPTH) return mightHide(text) ? QUOTED_MASK : text;
   let out = '';
   let i = 0;
   while (i < text.length) {
+    const scheme = matchScheme(text, i);
+    if (scheme < 0) return out + QUOTED_MASK;
+    if (scheme > 0) {
+      const head = /^(?:authorization|cookie|set-cookie)\b\s*[:=]\s*|^bearer\s+/i.exec(text.slice(i));
+      const prefix = head ? head[0].length : 0;
+      out += text.slice(i, i + prefix) + MASK;
+      i += scheme;
+      continue;
+    }
+    const assigned = matchAssignment(text, i);
+    if (assigned < 0) return out + MASK;
+    if (assigned > 0) {
+      const head = text.slice(i, i + assigned);
+      const split = head.search(/\s*[:=]/);
+      const keyEnd = i + (split < 0 ? 0 : split);
+      const sep = /^\s*[:=]\s*/.exec(text.slice(keyEnd));
+      const at = keyEnd + (sep ? sep[0].length : 0);
+      out += text.slice(i, at) + MASK;
+      i += assigned;
+      continue;
+    }
     const c = text[i];
     if (c === '{' || c === '[') {
       const end = consumeJson(text, i);
-      if (end < 0) return mightHide(text.slice(i)) ? null : out + text.slice(i);
-      if (!mightHide(text.slice(i, end))) {
-        out += text.slice(i, end);
-        i = end;
-        continue;
+      if (end < 0) {
+        if (mightHide(text.slice(i))) return out + QUOTED_MASK;
+        return out + text.slice(i);
       }
-      const inner = redactContainer(text, i, end, depth, spans);
-      if (inner == null) return null;
-      out += inner;
+      const slice = text.slice(i, end);
+      if (!mightHide(slice)) out += slice;
+      else out += redactContainer(text, i, end, depth);
       i = end;
       continue;
     }
     if (c === '"') {
       const end = consumeQuoted(text, i, '"');
-      if (end < 0) return mightHide(text.slice(i)) ? null : out + text.slice(i);
-      const raw = text.slice(i, end);
-      if (!mightHide(raw)) {
-        out += raw;
-        i = end;
-        continue;
+      if (end < 0) {
+        if (mightHide(text.slice(i))) return out + QUOTED_MASK;
+        return out + text.slice(i);
       }
-      const replaced = redactString(raw, depth, spans, i);
-      if (replaced == null) return null;
-      out += replaced;
+      out += redactString(text.slice(i, end), depth);
       i = end;
       continue;
     }
-    const scheme = matchScheme(text, i);
-    if (scheme < 0) return null;
-    if (scheme > 0) {
-      const valueAt = /^(?:authorization|cookie|set-cookie)\b(\s*[:=]\s*)|^bearer\s+/i.exec(text.slice(i));
-      const prefix = valueAt ? valueAt[0].length : 0;
-      if (spans) spans.push({ start: i + prefix, end: i + scheme });
-      else out += text.slice(i, i + prefix) + MASK;
-      i += scheme;
-      continue;
-    }
     if (isIdent(c)) {
-      const assigned = matchAssignment(text, i);
-      if (assigned < 0) return null;
-      if (assigned > 0) {
-        const head = text.slice(i, i + assigned);
-        const keyEnd = i + head.search(/\s*[:=]/);
-        const afterKey = /^\s*[:=]\s*/.exec(text.slice(keyEnd));
-        const at = keyEnd + afterKey[0].length;
-        if (spans) spans.push({ start: at, end: i + assigned });
-        else out += text.slice(i, at) + MASK;
-        i += assigned;
-        continue;
-      }
       let j = i + 1;
       while (j < text.length && isIdent(text[j])) j += 1;
       out += text.slice(i, j);
@@ -230,110 +284,11 @@ function walk(text, depth, spans) {
   return out;
 }
 
-function redactContainer(text, start, end, depth, spans) {
-  if (depth > MAX_DEPTH) return mightHide(text.slice(start, end)) ? null : text.slice(start, end);
-  const open = text[start];
-  const close = open === '{' ? '}' : ']';
-  let out = open;
-  let p = start + 1;
-  let first = true;
-  while (p < end - 1) {
-    const lead = skipSpace(text, p);
-    if (text[lead.i] === close) return out + text.slice(p, end);
-    out += lead.raw;
-    p = lead.i;
-    if (!first) {
-      if (text[p] !== ',') return null;
-      out += ',';
-      p += 1;
-      const gap = skipSpace(text, p);
-      out += gap.raw;
-      p = gap.i;
-    }
-    first = false;
-    if (open === '{') {
-      if (text[p] !== '"') return null;
-      const keyEnd = consumeQuoted(text, p, '"');
-      if (keyEnd < 0) return null;
-      const keyRaw = text.slice(p, keyEnd);
-      const keyName = decodeKey(keyRaw);
-      if (keyName == null) return null;
-      out += keyRaw;
-      p = keyEnd;
-      const before = skipSpace(text, p);
-      if (text[before.i] !== ':') return null;
-      const after = skipSpace(text, before.i + 1);
-      out += before.raw + ':' + after.raw;
-      p = after.i;
-      if (SENSITIVE_NAME.test(keyName)) {
-        const valueEnd = skipValue(text, p);
-        if (valueEnd < 0) return null;
-        if (spans) spans.push({ start: p, end: valueEnd });
-        else out += MASK;
-        p = valueEnd;
-      } else if (!redactKept(text, p, depth + 1, spans, (value, next) => { out += value; p = next; })) {
-        return null;
-      }
-    } else if (!redactKept(text, p, depth + 1, spans, (value, next) => { out += value; p = next; })) {
-      return null;
-    }
-  }
-  return p <= end ? out + text.slice(p, end) : null;
-}
-
-function redactKept(text, p, depth, spans, write) {
-  const c = text[p];
-  if (c === '"' || c === '{' || c === '[') {
-    const end = c === '"' ? consumeQuoted(text, p, '"') : consumeJson(text, p);
-    if (end < 0) return false;
-    const slice = text.slice(p, end);
-    if (!mightHide(slice)) { write(slice, end); return true; }
-    if (c === '"') {
-      const replaced = redactString(slice, depth, spans, p);
-      if (replaced == null) return false;
-      write(replaced, end);
-      return true;
-    }
-    const inner = redactContainer(text, p, end, depth, spans);
-    if (inner == null) return false;
-    write(inner, end);
-    return true;
-  }
-  const lit = skipLiteral(text, p);
-  if (lit < 0) return false;
-  write(text.slice(p, lit), lit);
-  return true;
-}
-
-function redactString(raw, depth, spans, base) {
-  let decoded;
-  try { decoded = JSON.parse(raw); } catch { return null; }
-  if (typeof decoded !== 'string') return raw;
-  if (!mightHide(decoded) && !mightHide(raw)) return raw;
-  const maskLiteral = () => {
-    if (spans) spans.push({ start: base, end: base + raw.length });
-    return `"${MASK}"`;
-  };
-  // A nested literal past the depth budget cannot be classified, so the whole literal goes.
-  if (depth >= MAX_DEPTH) return mightHide(decoded) || mightHide(raw) ? maskLiteral() : raw;
-  const innerSpans = [];
-  const redacted = walk(decoded, depth + 1, innerSpans);
-  if (redacted == null) return null;
-  if (innerSpans.length === 0) return redacted === decoded ? raw : maskLiteral();
-  // Spans from the decoded walk are in decoded coordinates. Apply them to this literal.
-  const applied = applySpans(raw, decoded, innerSpans);
-  if (!applied) return null;
-  if (spans && applied !== raw) spans.push({ start: base, end: base + raw.length });
-  return applied;
-}
-
 function redactDiagnostics(text) {
-  const input = String(text ?? '')
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, KEY_MARK);
-  if (!mightHide(input) && !input.includes(KEY_MARK)) return input;
-  const out = walk(input, 0, null);
-  if (out == null) return MASK;
-  return out;
+  const input = String(text ?? '');
+  const masked = maskKeys(input);
+  if (masked === input && !mightHide(masked)) return input;
+  return redactText(masked, 0);
 }
 
 module.exports = { redactDiagnostics };

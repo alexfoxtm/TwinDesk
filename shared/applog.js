@@ -127,8 +127,8 @@ function rotate() {
   }
 }
 
-function write(line) {
-  ensureStream();
+function write(line, checked) {
+  if (!checked) ensureStream();
   if (fd === null) return;
   const bytes = Buffer.byteLength(line);
   if (size + bytes > maxBytes) rotate();
@@ -232,12 +232,14 @@ function start(app, opts = {}) {
       // Reopen before classifying. The first write used to clear `last` while it replaced the
       // file, so the new file's first line was stored twice and never counted. Opening is what
       // clears it; a failed open does not, or the terminal would print the loop again.
-      if (streamStale()) ensureStream();
+      const stale = streamStale();
+      if (stale) ensureStream();
+      const checked = !stale || fd !== null;
       if (text === last) {
         if (!repeats) firstAt = stamp();
         repeats++;
         if (repeats >= 10 && milestone(repeats)) {
-          write(`${stamp()} (the line above ${repeats} more times so far, since ${firstAt})\n`);
+          write(`${stamp()} (the line above ${repeats} more times so far, since ${firstAt})\n`, checked);
           told = repeats;
         }
         return;
@@ -247,7 +249,7 @@ function start(app, opts = {}) {
       if (!consoleDead) {
         try { orig(...args); } catch (_) { consoleDead = true; /* no terminal (EPIPE) */ }
       }
-      try { write(`${stamp()} ${text}\n`); } catch (_) { /* best effort */ }
+      try { write(`${stamp()} ${text}\n`, checked); } catch (_) { /* best effort */ }
     };
   }
   write(`${stamp()} ---- TwinDesk ${app.getVersion()} started (${process.platform} ${process.arch}, Electron ${process.versions.electron || ''}) ----\n`);

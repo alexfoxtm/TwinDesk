@@ -342,7 +342,7 @@ function renewerFixture(f, outcome) {
       await fs.writeFile(path.join(f.profileDir, `renewed-${i}.mobileprovision`),
         JSON.stringify({ ...p, ExpirationDate: new Date((outcome.write + i) * 1000).toISOString() }));
     }
-    return { state: outcome.state, message: outcome.message || '' };
+    return { state: outcome.state, message: outcome.message || '', ...(outcome.state === 'current' && outcome.write ? { built: true } : {}) };
   } };
 }
 
@@ -1430,7 +1430,9 @@ test('a failed or unsuitable renewal keeps the validated profile set', async (t)
   const original = await fs.readFile(path.join(broken.f.profileDir, '0.mobileprovision'), 'utf8').catch(() => '');
   const backups = (await broken.leftovers()).filter((name) => name.includes('backup'));
   const retained = await Promise.all(backups.map((name) => fs.readFile(path.join(broken.f.temp, name, '0.mobileprovision'), 'utf8').catch(() => '')));
-  assert.ok([original, ...retained].includes(JSON.stringify(broken.f.profiles[0])), 'original validated profile is still available');
+  const keptNames = (await fs.readdir(broken.f.profileDir)).filter((name) => name.endsWith('.mobileprovision'));
+  const keptBodies = await Promise.all(keptNames.map((name) => fs.readFile(path.join(broken.f.profileDir, name), 'utf8').catch(() => '')));
+  assert.ok([original, ...retained, ...keptBodies].includes(JSON.stringify(broken.f.profiles[0])), 'original validated profile is still available');
 
   const busy = await renewRig(t, async () => { throw Object.assign(new Error('fixture renewal failure'), { code: 65 }); });
   t.mock.method(fs, 'link', async () => { throw Object.assign(new Error('fixture busy'), { code: 'EBUSY' }); });
@@ -1971,16 +1973,19 @@ test('a backup that also lists another device is kept when the replacement does 
   }
   const result = await shared.renewer.renew(new AbortController().signal, { udid: IPAD });
   const names = await fs.readdir(shared.f.profileDir);
-  let phone = false;
+  const phone = new Map(shared.f.profiles.map((profile) => [profile.Entitlements['application-identifier'], 0]));
   for (const name of names) {
     if (!name.endsWith('.mobileprovision')) continue;
     const full = path.join(shared.f.profileDir, name);
     if (!(await fs.lstat(full)).isFile()) continue;
     const profile = JSON.parse(await fs.readFile(full, 'utf8'));
-    if ((profile.ProvisionedDevices || []).includes(IPHONE)) phone = true;
+    const id = profile.Entitlements?.['application-identifier'];
+    if (!phone.has(id) || !(profile.ProvisionedDevices || []).includes(IPHONE)) continue;
+    const expires = Date.parse(profile.ExpirationDate) / 1000;
+    if (expires >= shared.f.ends) phone.set(id, phone.get(id) + 1);
   }
   assert.equal(result.state, 'current');
-  assert.equal(phone, true);
+  assert.deepEqual([...phone.values()], [1, 1, 1], 'each TwinDesk bundle keeps its original phone coverage at or above the previous expiry');
   assert.deepEqual(await shared.leftovers(), []);
 });
 

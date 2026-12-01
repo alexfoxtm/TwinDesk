@@ -21,6 +21,15 @@ const IPA = path.join(__dirname, 'ios-developer', 'TwinDesk.ipa');
 const STORED = (userData) => path.join(userData, 'ios-developer', 'TwinDesk.ipa');
 const NO_IPA = 'No TwinDesk iPad build stored yet';
 const RENEW_FAILED = 'Xcode could not renew TwinDesk’s profiles';
+
+function renewalCause(message) {
+  const text = String(message || '').trim();
+  if (!text || text === RENEW_FAILED) return '';
+  const marked = text.match(/\(([^()]*)\)\s*$/);
+  const cause = marked ? marked[1].trim() : (text.startsWith(RENEW_FAILED) ? text.slice(RENEW_FAILED.length).replace(/^[\s:.-]+/, '').trim() : '');
+  if (!cause || cause === RENEW_FAILED) return '';
+  return cause.slice(0, 180);
+}
 const EXPIRED_NOT_RENEWED = 'TwinDesk’s profiles for this device have expired and Xcode could not renew them. Renew them in Xcode, then Refresh now';
 const NONE_NOT_RENEWED = 'Xcode has no TwinDesk profiles for this device. Prepare them in Xcode, then Refresh now';
 
@@ -374,9 +383,17 @@ function create({
           missing = scanError || missing;
         }
         renewal.after = selectedProfiles ? minimum(selectedProfiles) : 0;
-        if (adopt && renewal.after > before) renewal.state = 'renewed';
+        // A cache that was already valid, or one that appeared without this command succeeding,
+        // stays current or failed. renewed is only a build whose accepted expiry moved forward.
+        if (adopt && renewal.built === true && renewal.after > before) renewal.state = 'renewed';
         // 'the current profiles stay in use' (managed) only holds while valid profiles remain.
-        if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state)) renewal.message = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
+        // A new certificate keeps its own warning. An ordinary failure keeps a short cause beside
+        // the missing or expired guidance.
+        if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state) && !identityBlocked) {
+          const guidance = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
+          const cause = renewalCause(renewal.message);
+          renewal.message = cause ? `${guidance} ${cause}` : guidance;
+        }
         onRenewal?.(renewal);
       }
       if (!selectedProfiles) {
