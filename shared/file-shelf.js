@@ -6,10 +6,10 @@
 // one received (realpath, no symlinks, same identity) and that the request is from its own frame.
 'use strict';
 
-const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { BrowserWindow, ipcMain, nativeImage, nativeTheme, screen, shell } = require('electron');
+const { fileIdentity, sameFile } = require('./received.js');
 const MAC = process.platform === 'darwin';
 
 const shelves = new Map();
@@ -17,22 +17,6 @@ let wired = false;
 const LIMIT = 8;
 
 const WIN = process.platform === 'win32';
-// The path as given is the real one (no symlink or junction on the way). Windows: case doesn't matter.
-const isReal = (file) => { const r = fs.realpathSync.native(file); return WIN ? r.toLowerCase() === file.toLowerCase() : r === file; };
-
-function fileIdentity(file) {
-  try {
-    if (typeof file !== 'string' || !path.isAbsolute(file) || !isReal(file)) return null;
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() && !stat.isDirectory()) return null;
-    return { dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs, size: stat.size, mtime: stat.mtimeMs, folder: stat.isDirectory() };
-  } catch { return null; }
-}
-
-function same(a, b) {
-  return !!a && !!b && a.dev === b.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs && a.size === b.size && a.mtime === b.mtime && a.folder === b.folder;
-}
-
 function owner(event) {
   const shelf = shelves.get(event.sender.id);
   return shelf && shelf.win && !shelf.win.isDestroyed() && event.sender === shelf.win.webContents &&
@@ -61,9 +45,10 @@ class FileShelf {
   // recent() → the received files, newest first ({path, ok}); drop: the Mac's Drop (its .recent and
   // 'change'). Without a 'change' event the app calls refresh() when its state changes (cheap while
   // the window is closed). icon: the picture under the pointer while dragging.
-  constructor({ drop, recent, icon, t = (key) => key }) {
+  constructor({ drop, recent, receiptOnly = false, icon, t = (key) => key }) {
     this.drop = drop && typeof drop.on === 'function' ? drop : null;
     this.recent = recent || (() => (drop && drop.recent) || []);
+    this.receiptOnly = receiptOnly;
     this.icon = icon || path.join(__dirname, '..', MAC ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux', 'assets', 'sidebar-icon@2x.png');
     this.t = t;
     this.win = null;
@@ -78,7 +63,10 @@ class FileShelf {
     return (this.recent() || []).slice(0, 40).filter(item => item && item.ok && typeof item.path === 'string');
   }
 
-  _identify(source) { return fileIdentity(source.path); }
+  _identify(source) {
+    const live = fileIdentity(source.path);
+    return !this.receiptOnly || sameFile(source.receipt, live) ? live : null;
+  }
 
   _sources() {
     const seen = new Set(), found = [];
@@ -88,7 +76,7 @@ class FileShelf {
       const identity = this._identify(source);
       if (!identity) continue;
       seen.add(source.path);
-      found.push({ path: source.path, name: path.basename(source.path), kind: identity.folder ? 'folder' : 'file', identity });
+      found.push({ path: source.path, from: source.from, name: path.basename(source.path), kind: identity.folder ? 'folder' : 'file', identity });
     }
     return found;
   }
@@ -97,7 +85,7 @@ class FileShelf {
     const previous = this.items;
     this.items = new Map();
     const items = this._sources().map(source => {
-      const old = [...previous.values()].find(item => item.path === source.path && item.kind === source.kind && same(item.identity, source.identity));
+      const old = [...previous.values()].find(item => item.path === source.path && item.from === source.from && item.kind === source.kind && sameFile(item.identity, source.identity));
       const item = { ...source, id: old?.id || randomUUID() };
       this.items.set(item.id, item);
       return { id: item.id, name: item.name, size: item.identity.folder ? null : item.identity.size,
@@ -112,9 +100,9 @@ class FileShelf {
   _item(id) {
     if (typeof id !== 'string') return null;
     const item = this.items.get(id);
-    if (!item || !same(item.identity, fileIdentity(item.path))) { this._publish(); return null; }
+    if (!item || !sameFile(item.identity, fileIdentity(item.path))) { this._publish(); return null; }
     // Recent may have been cleared since the sheet was drawn.
-    const current = this._sources().some(source => source.path === item.path && source.kind === item.kind && same(source.identity, item.identity));
+    const current = this._sources().some(source => source.path === item.path && source.from === item.from && source.kind === item.kind && sameFile(source.identity, item.identity));
     if (!current) this._publish();
     return current ? item : null;
   }

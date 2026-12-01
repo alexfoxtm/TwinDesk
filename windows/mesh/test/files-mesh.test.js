@@ -93,6 +93,12 @@ test('a file from a device that is not selected arrives, and the answers go to i
     assert.strictEqual(batches.length, 1);
     assert.strictEqual(batches[0].from, B.id, 'the batch says it came from B');
     assert.strictEqual(files.byId.size, 2, 'a receiver for B and one for C');
+    const recent = files.fileRecv.recent[0];
+    assert.strictEqual(recent.from, B.id);
+    assert.strictEqual(recent.path, path.join(into, 'note.bin'));
+    assert.strictEqual(recent.receipt.ino, fs.statSync(recent.path).ino);
+    files.fileRecv.clearRecent();
+    assert.deepStrictEqual(files.fileRecv.recent, []);
   } finally {
     close(A, B, C);
   }

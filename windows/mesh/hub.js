@@ -437,8 +437,10 @@ class Hub extends EventEmitter {
 
   _stateOf(s) {
     const tr = s.transport; // onto Bluetooth or back: the device's features hear 'transport'
-    if (tr !== s.lastTransport) {
+    const socket = s.outbound();
+    if (tr !== s.lastTransport || socket !== s.lastTransportSocket) {
       s.lastTransport = tr;
+      s.lastTransportSocket = socket;
       this._peerEvent('transport', s.id, {});
     }
     const e = this.mesh.get(s.id);
@@ -538,7 +540,7 @@ class Hub extends EventEmitter {
       id,
       bind(next) { link.id = next; },
       on(type, fn) {
-        if (type === 'welcome' || type === 'closed') addTo(hub._peerHandlers, type, (pid, info) => pid === link.id && fn(info));
+        if (type === 'welcome' || type === 'closed' || type === 'transport') addTo(hub._peerHandlers, type, (pid, info) => pid === link.id && fn(info));
         else hub.bus.on(type, (m, from, ws) => from === link.id && fn(m, ws));
       },
       onState(fn) { hub._facadeStateFns.push(fn); },

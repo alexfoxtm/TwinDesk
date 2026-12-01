@@ -25,7 +25,15 @@ for (const mode of ['windows', 'windows/mesh', 'linux', 'linux/mesh']) {
     save() { stored = JSON.parse(JSON.stringify(this.settings)); },
     push() { pushes++; },
     onLanguage() { reloads++; },
-    proximityLock: { supported: false, cancel() { cancels++; } },
+    proximityLock: {
+      supported: false,
+      cancel() { cancels++; },
+      setEnabled(on) {
+        if (on && !this.supported) return;
+        if (!on) this.cancel();
+        ctx.settings.app.proximityLock = on;
+      },
+    },
   };
   mod.exports(ctx);
   assert.ok(handlers.has('setLanguage'), `${mode} has the language action`);

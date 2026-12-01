@@ -41,7 +41,7 @@ class PcScreenSet extends EventEmitter {
   }
 
   _ensure(id) {
-    if (this.byId.has(id)) return;
+    if (this.closing || this.byId.has(id)) return;
     const pc = this.first.link.id === null ? this.first : this._create(this.hub.scoped(null));
     pc.link.bind(id);
     this.byId.set(id, pc);
@@ -115,7 +115,7 @@ class PcScreenSet extends EventEmitter {
   removeVirtual(slot) {
     for (const pc of this.all) {
       if (pc.virtualTarget?.slot !== slot) continue;
-      pc.virtualTarget = null;
+      // Keep the removed instance as the last choice. Resume must wait for an explicit new choice.
       pc.monitorId = null;
       delete this.table[pc.link.id];
       pc.setMode('off');
@@ -131,7 +131,7 @@ class PcScreenSet extends EventEmitter {
   apply() { return Promise.all(this.all.map((u) => u.apply())); }
   sizeExtend() { return Promise.all(this.all.map((u) => u.sizeExtend())); }
   sendState() { for (const u of this.all) u.sendState(); }
-  shutdown() { for (const u of this.all) u.shutdown(); }
+  shutdown() { this.closing = true; for (const u of this.all) u.shutdown(); }
 
   view() {
     const a = this.active;

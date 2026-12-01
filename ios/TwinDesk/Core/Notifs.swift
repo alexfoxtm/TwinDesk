@@ -12,11 +12,6 @@ final class Notifs: Feature {
     private(set) var shown = 0
     private(set) var recent: [Item] = [] // this session's, newest first (the Overview's card)
 
-    func forget(_ id: String) {
-        core.store.setString(key(id), "")
-        if core.link.host?.id == id { sendPolicy() }
-    }
-
     func sendPolicy() {
         core.send(msg(Proto.T.notifPolicy, ["accept": core.sync.get("notifs", "in")]))
     }
@@ -65,7 +60,7 @@ final class PhoneInfo: Feature {
             "model": core.store.model, "maker": "Apple", "release": d.systemVersion, "sdk": 0,
             "colors": ["#0a84ff", "#5e5ce6"], "app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
             "platform": d.userInterfaceIdiom == .pad ? "ipados" : "ios",
-            "caps": Modules.isOn(.camera, core.store) ? Capture.capabilities : [String](), // cam.capture is answered (Capture.swift)
+            "caps": Modules.isOn(.camera, core.store) && core.link.supportsCapture ? Capture.capabilities : [String](), // cam.capture is answered (Capture.swift)
         ])
         if level >= 0 { m["battery"] = Int(level * 100) }
         m["charging"] = d.batteryState == .charging || d.batteryState == .full
@@ -81,11 +76,11 @@ final class TaskAlerts: Feature {
     private var seen: [String] = []
     private var recent: [TimeInterval] = []
 
-    private func key(_ id: String) -> String { "taskAlerts.\(id)" }
+    static func preferenceKey(_ id: String) -> String { "taskAlerts.\(id)" }
 
     func enabled(_ host: Computer?) -> Bool {
         guard let h = host, Modules.isOn(.notifications, core.store), paired(h) else { return false }
-        return core.store.string(key(h.id), "") == h.fp
+        return core.store.string(Self.preferenceKey(h.id), "") == h.fp
     }
 
     private func paired(_ h: Computer) -> Bool {
@@ -95,13 +90,13 @@ final class TaskAlerts: Feature {
 
     func setEnabled(_ on: Bool) {
         guard let h = core.link.host, core.connected, paired(h) else { return }
-        core.store.setString(key(h.id), on ? h.fp : "")
+        core.store.setString(Self.preferenceKey(h.id), on ? h.fp : "")
         sendPolicy()
         core.changed()
     }
 
     func forget(_ id: String) {
-        core.store.setString(key(id), "")
+        core.store.setString(Self.preferenceKey(id), "")
         if core.link.host?.id == id { sendPolicy() }
     }
 

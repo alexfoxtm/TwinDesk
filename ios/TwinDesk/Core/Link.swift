@@ -75,6 +75,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         return FileRoute(session: sessionID, transport: fileTransport)
     }
 
+    var supportsCapture: Bool { q.sync { state == "connected" && !viaTailnet } }
+
     func fileRoute() -> FileRoute? { q.sync { fileRouteOnQueue() } }
     func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
 
@@ -654,7 +656,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         let h = Computer(id: id, name: name.isEmpty ? p.name : name, os: m.str("os").isEmpty ? "mac" : m.str("os"),
                      address: viaTailnet ? "" : p.address, port: viaTailnet ? Proto.port : p.port,
                      fp: seenFp, token: token, lastSeen: Date().timeIntervalSince1970, tailnetNode: embeddedTarget?.node)
-        if !viaTailnet { store.putHost(findable(h), list) }
+        if !viaTailnet { store.putHost(findable(h), list, newPairing: true) }
+        else if list == "hosts" { store.setString(TaskAlerts.preferenceKey(id), "") }
         pair = nil
         mode = "session"
         host = h

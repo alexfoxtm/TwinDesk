@@ -19,6 +19,7 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
         let until = ProcessInfo.processInfo.systemUptime + 300
     }
     private var request: Request?
+    private var offered: String?
     private weak var shown: UIViewController?
     private var observer: NSObjectProtocol?
     private var expiry: DispatchWorkItem?
@@ -49,12 +50,12 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
         let next = Request(route: route, scan: m.str("mode", max: 10) == "scan", batch: batch)
         request = next
         guard Modules.isOn(.camera, core.store), next.scan ? Self.canScan : Self.canPhoto else {
-            close(tell: true)
+            close(tell: true, failed: true)
             return true
         }
         let expiry = DispatchWorkItem { [weak self] in
             guard self?.request?.id == next.id else { return }
-            self?.close(tell: true)
+            self?.close(tell: true, failed: true)
         }
         self.expiry = expiry
         DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: expiry)
@@ -111,9 +112,13 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
         return p
     }
 
-    private func close(tell: Bool = false) {
+    private func close(tell: Bool = false, failed: Bool = false) {
         let last = request
         request = nil
+        if let batch = offered {
+            offered = nil
+            core.files.cancel(batch)
+        }
         expiry?.cancel()
         expiry = nil
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
@@ -123,6 +128,7 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
         if tell, let last {
             var reply = msg(Self.T, ["on": false])
             if let batch = last.batch { reply["request"] = batch }
+            if failed { reply["ok"] = false }
             core.link.sendFile(reply, route: last.route)
         }
     }
@@ -136,7 +142,7 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
 
     private func sendFile(_ data: Data?, request r: Request, ext: String) {
         guard request?.id == r.id else { return }
-        guard current(r), let data, !data.isEmpty else { close(tell: true); return }
+        guard current(r), let data, !data.isEmpty else { close(tell: true, failed: true); return }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(r.id)", isDirectory: true)
         let date = DateFormatter()
         date.locale = Locale(identifier: "en_US_POSIX")
@@ -146,16 +152,26 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
             try data.write(to: url, options: .atomic)
-            guard current(r), core.files.send([url], route: r.route, batchID: r.batch, cleanup: cleanup) else {
+            let batch = r.batch ?? r.id.uuidString
+            guard current(r), core.files.send([url], route: r.route, batchID: batch, deadline: r.until, cleanup: cleanup) else {
                 cleanup()
-                close(tell: true)
+                close(tell: true, failed: true)
                 return
             }
-            close()
+            offered = batch
+            let vc = shown
+            shown = nil
+            vc?.dismiss(animated: false)
         } catch {
             cleanup()
-            close(tell: true)
+            close(tell: true, failed: true)
         }
+    }
+
+    func fileFinished(_ batch: String, ok: Bool) {
+        guard offered == batch else { return }
+        offered = nil
+        close(tell: !ok, failed: !ok)
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {

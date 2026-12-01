@@ -5,15 +5,15 @@
 // (General › Modules) the page isn't there. A copied item is copied again with a tap.
 import SwiftUI
 
+struct ActivityEntry: Identifiable {
+    let at: Double; let kind: String; let title: String; let text: String
+    var id: String { "\(kind):\(at):\(title.prefix(30))" }
+}
+
 struct ActivityView: View {
     @EnvironmentObject var core: Core
     @State private var kind = "all"
     @AppStorage("activity.on") private var on = true // its own switch: off, nothing is read or listed
-
-    private struct Act: Identifiable {
-        let at: Double; let kind: String; let title: String; let text: String
-        var id: String { "\(kind):\(at):\(title.prefix(30))" }
-    }
 
     var body: some View {
         let _ = core.tick
@@ -28,10 +28,7 @@ struct ActivityView: View {
     }
 
     private var list: some View {
-        let name = core.host?.name ?? tr("the computer")
-        let clips = core.history.clip().map { Act(at: $0.at, kind: "clip", title: $0.dir == "in" ? tr("Copied on {name}", ["name": name]) : tr("Copied here"), text: $0.text) }
-        let notifs = core.history.notifs().map { Act(at: $0.at, kind: "notif", title: [$0.app, $0.title].filter { !$0.isEmpty }.joined(separator: ": "), text: $0.text) }
-        let all = (clips + notifs + received()).sorted { $0.at > $1.at }
+        let all = core.peerMode ? core.peer.activity : computerActivity()
         let list = Array((kind == "all" ? all : all.filter { $0.kind == kind }).prefix(200))
         return PageScroll(title: tr("Activity")) {
             Toggle(tr("Activity"), isOn: $on).font(.headline).padding(14).glassCard()
@@ -44,7 +41,7 @@ struct ActivityView: View {
             }.pickerStyle(.segmented)
             VStack(spacing: 0) {
                 if list.isEmpty {
-                    Text(tr("Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes"))
+                    Text(core.peerMode ? tr("Nothing yet") : tr("Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes"))
                         .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                 }
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
@@ -63,14 +60,29 @@ struct ActivityView: View {
         }
     }
 
+    private func computerActivity() -> [ActivityEntry] {
+        let clips = core.history.clip().map { entry in
+            let title: String
+            if entry.dir != "in" { title = tr("Copied here") }
+            else if let name = entry.sourceName, !name.isEmpty { title = tr("Copied on {name}", ["name": name]) }
+            else { title = tr("Clipboard") }
+            return ActivityEntry(at: entry.at, kind: "clip", title: title, text: entry.text)
+        }
+        let notifs = core.history.notifs().map {
+            ActivityEntry(at: $0.at, kind: "notif", title: [$0.app, $0.title].filter { !$0.isEmpty }.joined(separator: ": "), text: $0.text)
+        }
+        return (clips + notifs + received()).sorted { $0.at > $1.at }
+    }
+
     // Files received: what's in Received, by when it arrived (read when the page shows, at most 100).
-    private func received() -> [Act] {
+    private func received() -> [ActivityEntry] {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(at: Files.receivedDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles]) else { return [] }
-        return urls.prefix(100).compactMap { u in
+        let entries: [ActivityEntry] = urls.compactMap { u in
             guard let d = (try? u.resourceValues(forKeys: [.creationDateKey]))?.creationDate else { return nil }
-            return Act(at: d.timeIntervalSince1970, kind: "file", title: tr("Received {file}", ["file": u.lastPathComponent]), text: "")
+            return ActivityEntry(at: d.timeIntervalSince1970, kind: "file", title: tr("Received {file}", ["file": u.lastPathComponent]), text: "")
         }
+        return Array(entries.sorted { $0.at > $1.at }.prefix(100))
     }
 }
 

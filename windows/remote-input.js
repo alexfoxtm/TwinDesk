@@ -27,10 +27,10 @@ class RemoteInput {
   // while this computer drives the other one (it is the only place that window is used).
   // touch(list): in.tc's fingers [[id, x, y], …] normalized (P.touchesOf), [] = all lifted; without
   // it (an app window) touch is ignored (the viewer only sends it where screen.state says touch).
-  handle(m, move, before, pen, force, touch) {
+  handle(m, move, before, pen, force, touch, screen) {
     if (!force && !this.allowed) return;
     if (force) this.forced = true;
-    const ev = (e) => this.helper.send('inject', { ev: e });
+    const ev = (e) => this.helper.send('inject', { ev: e, ...screen });
     if (m.t === T.IN_TOUCH) {
       const list = touch && P.touchesOf(m.p);
       if (!list) return;

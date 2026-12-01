@@ -577,6 +577,7 @@ final class Core: ObservableObject, LinkEvents {
             if t.hasPrefix("net.") { return } // the computers' Wi-Fi links (netlink.js): nothing more here
             if t == "drop.route" {
                 self.capture.routeChanged()
+                self.info.send()
                 self.taskAlerts.sendPolicy()
             }
             if t == "mesh.view" {

@@ -31,12 +31,12 @@ import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 
-private data class Act(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "")
+internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "")
 
 @Composable
 internal fun ActivityPage(core: Core, v: Int) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change
-    val name = core.host?.name ?: core.hosts().firstOrNull()?.name ?: tr("the computer")
+    val peerMode = core.host == null && core.peer.connected
     var kind by rememberSaveable { mutableStateOf("all") }
     // Its own switch: off, nothing is read or listed (History isn't opened for it).
     var on by rememberSaveable { mutableStateOf(core.store.flag("activity.on", true)) }
@@ -45,10 +45,19 @@ internal fun ActivityPage(core: Core, v: Int) {
         MacCard { MacRow(tr("Activity is off: nothing is read or listed. Turn it on with the switch at the top."), "", first = true) }
         return
     }
-    val clips = core.history.clip().map { Act(it.at, "clip", if (it.dir == "in") tr("Copied on {name}", "name" to name) else tr("Copied here"), it.text, it.dir) }
-    val notifs = core.history.notifs().map { Act(it.at, "notif", listOf(it.app, it.title).filter { s -> s.isNotEmpty() }.joinToString(": "), it.text) }
-    val files = core.files.recentActivity().map { Act(it.at, "file", it.text, "") }
-    val all = (clips + notifs + files).sortedByDescending { it.at }
+    val all = if (peerMode) core.peer.activity() else {
+        val clips = core.history.clip().map {
+            val title = when {
+                it.dir != "in" -> tr("Copied here")
+                it.sourceName.isNotEmpty() -> tr("Copied on {name}", "name" to it.sourceName)
+                else -> tr("Clipboard")
+            }
+            ActivityEntry(it.at, "clip", title, it.text, it.dir)
+        }
+        val notifs = core.history.notifs().map { ActivityEntry(it.at, "notif", listOf(it.app, it.title).filter { s -> s.isNotEmpty() }.joinToString(": "), it.text) }
+        val files = core.files.recentActivity().map { ActivityEntry(it.at, "file", it.text, "") }
+        (clips + notifs + files).sortedByDescending { it.at }
+    }
     val opts = listOf("all" to tr("All"), "clip" to tr("Clipboard"), "notif" to tr("Notifications"), "file" to tr("Files"))
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         opts.forEachIndexed { i, (k, label) ->
@@ -57,7 +66,7 @@ internal fun ActivityPage(core: Core, v: Int) {
     }
     val list = (if (kind == "all") all else all.filter { it.kind == kind }).take(200)
     MacCard {
-        if (list.isEmpty()) MacRow(tr("Nothing yet"), tr("Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes"), first = true)
+        if (list.isEmpty()) MacRow(tr("Nothing yet"), if (peerMode) "" else tr("Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes"), first = true)
         val fmt = DateFormat.getTimeInstance(DateFormat.SHORT)
         list.forEachIndexed { i, e ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))

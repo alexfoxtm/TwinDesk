@@ -166,9 +166,10 @@ function setupIpc(ctx) {
     change('app', appSettings, () => ctx.onApp && ctx.onApp());
   });
   handle('setProximityLock', (on) => {
-    if (typeof on !== 'boolean' || (on && !ctx.proximityLock?.supported)) return;
-    if (!on) ctx.proximityLock?.cancel();
-    change('app', { proximityLock: on }, () => ctx.proximityLock?.apply?.()); // Linux: the session watcher starts or stops
+    if (typeof on !== 'boolean' || !ctx.proximityLock) return;
+    ctx.proximityLock.setEnabled(on);
+    ctx.save();
+    ctx.push();
   });
   handle('setUpdates', (partial) => {
     const p = partial || {};

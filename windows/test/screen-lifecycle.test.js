@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
 const P = require('../../shared/protocol');
+const { T } = P;
 const ipcMain = new EventEmitter();
 const powerMonitor = new EventEmitter(); // unlock-screen / resume (#81)
 const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
@@ -28,6 +29,7 @@ const PcScreen = require('../pcscreen');
 const MeshPcScreen = require('../mesh/pcscreen');
 const Screen = require('../screen');
 const Sender = require('../sender');
+const Vdd = require('../vdd');
 Module._load = load;
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(r => setImmediate(r));
@@ -36,6 +38,8 @@ function fixture() {
   powerMonitor.removeAllListeners();
   const sent = [], starts = [], stops = [];
   const link = Object.assign(new EventEmitter(), { status: { state: 'connected' }, current: { transport: 'ip' }, send: m => { sent.push(m); return true; }, snapshot: () => ({ link: {} }) });
+  const socket = { transport: 'ip' };
+  link.outbound = () => socket;
   const sender = Object.assign(new EventEmitter(), { start: o => { starts.push(o); return starts.length; }, stop: s => stops.push(s) });
   const vdd = { state: { installed: true }, addMode() {}, setOn: async () => ({ name: 'virtual' }), setMode: async () => {}, find: async () => null };
   const settings = { pcScreen: { mbps: 20, input: true, extendSize: 'mac' }, keys: {}, windows: {}, monitor: {} };
@@ -271,26 +275,93 @@ test('screen detail stays with its authenticated socket and capture session', ()
   assert.equal(delivered.length, 0, 'a stopped session stays retired');
 });
 
-test('a replaced virtual slot cannot start capture from a recycled display ID', async () => {
+test('an added display only starts capture if live identity, socket and rectangle survive enumeration', async () => {
   const f = fixture();
   const wait = deferred();
-  let instance = 1;
-  f.vdd.find = async () => null;
-  f.vdd.extrasView = () => [{ slot: 2, instance, displayId: '1' }];
+  let slot = { slot: 2, instance: 1 }, topology = 1;
+  const monitor = { ...display.bounds, identity: 'monitor-interface-1', name: 'DISPLAY1' };
+  let failed = false;
+  f.vdd.find = async () => { if (failed) throw Error('fixture enumeration failed'); };
+  f.vdd.liveSlot = (v) => v?.instance === slot.instance ? { display, monitor, topology } : null;
+  f.vdd.extras = [slot];
+  f.vdd.blocksMirror = () => false;
   const pc = new MeshPcScreen(f.opts);
   pc.mode = 'mirror';
   pc.mac.accept = true;
-  pc.virtualTarget = Object.freeze({ slot: 2, instance });
+  pc.virtualTarget = slot;
   sources = () => wait.promise;
-
   const applying = pc.apply();
   await tick();
-  instance++;
+  topology++;
   wait.resolve([{ id: 'screen:1', display_id: '1' }]);
   await applying;
-  assert.equal(f.starts.length, 0);
-
-  pc.virtualTarget = Object.freeze({ slot: 2, instance });
+  assert.equal(f.starts.length, 0, 'same Electron ID cannot hide a changed native observation');
   await pc.apply();
   assert.equal(f.starts.length, 1);
+  failed = true;
+  await pc.apply();
+  assert.deepEqual(f.stops, [1], 'a helper query failure invalidates even an already live source');
+
+  failed = false;
+  await pc.setMode('off');
+  await pc.setMode('last');
+  assert.equal(pc.virtualTarget, slot, 'Share resumes the same saved slot');
+  assert.equal(f.starts.length, 2);
+  await pc.setMode('off');
+  slot = { slot: 2, instance: 2 };
+  f.vdd.extras = [slot];
+  await pc.setMode('last');
+  assert.equal(pc.mode, 'off');
+  assert.equal(f.starts.length, 2, 'a replacement slot never falls back to a physical screen');
+});
+
+test('an added display needs a live capture, exact socket and negotiated input epoch', async () => {
+  const f = fixture();
+  const monitor = { ...display.bounds, identity: 'monitor-interface-1', name: 'DISPLAY1' };
+  const slot = { slot: 2, instance: 1 };
+  f.vdd.extras = [slot];
+  f.vdd.liveSlot = (v) => v === slot ? { display, monitor, topology: 1 } : null;
+  const injected = [];
+  f.opts.helper.send = (...args) => injected.push(args);
+  const pc = new MeshPcScreen(f.opts);
+  pc.mode = 'mirror';
+  pc.virtualTarget = slot;
+  const ws = f.link.outbound();
+  f.link.emit(T.SCREEN_POLICY, { accept: true, inputEpoch: true }, ws);
+  await tick();
+  const down = { t: T.IN_DOWN, x: 0.25, y: 0.25, b: 0, session: 1, inputEpoch: 1 };
+  f.link.emit(T.IN_DOWN, down, ws);
+  assert.deepEqual(injected, []);
+  f.sender.emit('state', 1, { status: 'live' });
+  f.link.emit(T.IN_DOWN, down, {});
+  f.link.emit(T.IN_DOWN, { ...down, inputEpoch: undefined }, ws);
+  assert.deepEqual(injected, []);
+  f.link.emit(T.IN_DOWN, down, ws);
+  assert.equal(injected[0][1].screenIdentity, monitor.identity);
+  assert.equal(injected[1][0], 'inject');
+  await pc.setMode('off');
+  const off = injected.length;
+  f.link.emit(T.IN_DOWN, down, ws);
+  assert.equal(injected.length, off);
+});
+
+test('saved Windows slots reconcile once the driver exists, and quit clears hardware last', async () => {
+  const vdd = new Vdd({ onChange() {} });
+  const calls = [];
+  const desired = [{ slot: 1, width: 1920, height: 1080 }];
+  vdd._setOn = async (on, extras) => {
+    calls.push([on, extras.map(v => v.slot)]);
+    vdd.state.on = on || extras.length > 0;
+    return true;
+  };
+  await vdd.setExtras(desired);
+  assert.deepEqual(calls, []);
+  vdd.state.installed = true;
+  await vdd.setExtras(desired);
+  await vdd.setExtras(desired);
+  assert.deepEqual(calls, [[false, [1]]]);
+  await vdd.setOn(true);
+  await vdd.shutdown();
+  await vdd.setExtras(desired);
+  assert.deepEqual(calls, [[false, [1]], [true, [1]], [false, []]]);
 });

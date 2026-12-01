@@ -21,7 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 class History(private val core: Core) {
     // dir: "in" from the computer, "out" to it (the clipboard); a notification has its app.
-    data class Entry(val at: Long, val text: String, val dir: String = "", val app: String = "", val title: String = "", val id: String = "")
+    data class Entry(val at: Long, val text: String, val dir: String = "", val app: String = "", val title: String = "", val id: String = "", val sourceId: String = "", val sourceName: String = "")
 
     companion object {
         val view = mutableStateOf<String?>(null) // the history open: "clip" or "notifs"
@@ -62,11 +62,12 @@ class History(private val core: Core) {
     fun clip(): List<Entry> { load(); return synchronized(clipList) { clipList.toList() } }
     fun notifs(): List<Entry> { load(); return synchronized(notifList) { notifList.toList() } }
 
-    fun addClip(dir: String, text: String) {
+    fun addClip(dir: String, text: String, source: Host? = null) {
         if (text.isBlank()) return
+        val sourceId = source?.id.orEmpty()
         synchronized(clipList) {
-            clipList.removeAll { it.text == text && it.dir == dir }
-            clipList.add(0, Entry(System.currentTimeMillis(), text.take(20000), dir = dir))
+            clipList.removeAll { it.text == text && it.dir == dir && it.sourceId == sourceId }
+            clipList.add(0, Entry(System.currentTimeMillis(), text.take(20000), dir = dir, sourceId = sourceId, sourceName = source?.name.orEmpty()))
             while (clipList.size > MAX) clipList.removeAt(clipList.lastIndex)
         }
         if (save) { load(); write() }
@@ -99,11 +100,11 @@ class History(private val core: Core) {
             runCatching {
                 val a = JSONArray(String(open(f.readBytes()), Charsets.UTF_8))
                 val kept = (0 until a.length()).map { a.getJSONObject(it) }.map {
-                    Entry(it.optLong("at"), it.optString("text"), it.optString("dir"), it.optString("app"), it.optString("title"), it.optString("id"))
+                    Entry(it.optLong("at"), it.optString("text"), it.optString("dir"), it.optString("app"), it.optString("title"), it.optString("id"), it.optString("sourceId"), it.optString("sourceName"))
                 }
                 synchronized(list) {
-                    val seen = list.map { it.id.ifEmpty { "${it.at}:${it.text}" } }.toHashSet()
-                    list.addAll(kept.filter { seen.add(it.id.ifEmpty { "${it.at}:${it.text}" }) })
+                    val seen = list.map { it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" } }.toHashSet()
+                    list.addAll(kept.filter { seen.add(it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" }) })
                     list.sortByDescending { it.at }
                 }
             }.onFailure { error = tr("The saved history couldn’t be opened") }
@@ -123,7 +124,7 @@ class History(private val core: Core) {
         core.bg.execute {
             for ((what, list) in snap) runCatching {
                 val a = JSONArray(list.map { e ->
-                    JSONObject().put("at", e.at).put("text", e.text).put("dir", e.dir).put("app", e.app).put("title", e.title).put("id", e.id)
+                    JSONObject().put("at", e.at).put("text", e.text).put("dir", e.dir).put("app", e.app).put("title", e.title).put("id", e.id).put("sourceId", e.sourceId).put("sourceName", e.sourceName)
                 })
                 val tmp = File(file(what).path + ".tmp")
                 tmp.writeBytes(seal(a.toString().toByteArray(Charsets.UTF_8)))

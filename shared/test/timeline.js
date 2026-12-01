@@ -555,7 +555,7 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
       // Failed batch: placed[0] was pre-reserved by _offerBatch, but ok === 0.
       recv.batches.set('b-fail', {
         kind: 'send', dir: os.tmpdir(), count: 1, done: 0, ok: 0,
-        tops: new Map(), placed: [path.join(os.tmpdir(), 'bad.txt')],
+        tops: new Map(), receipts: new Map(), placed: [path.join(os.tmpdir(), 'bad.txt')],
       });
       recv._batchStep('b-fail', false);
       assert.strictEqual(recv.recent.length, 1, rel + ': failed batch recorded');
@@ -567,7 +567,7 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
       recv.recent.length = 0;
       recv.batches.set('b-pause-0', {
         kind: 'send', dir: os.tmpdir(), count: 2, done: 0, ok: 0,
-        tops: new Map(), placed: [path.join(os.tmpdir(), 'unwritten.txt')],
+        tops: new Map(), receipts: new Map(), placed: [path.join(os.tmpdir(), 'unwritten.txt')],
       });
       recv._paused('b-pause-0');
       assert.strictEqual(recv.recent.length, 0, rel + ': paused batch with 0 ok must not record recent');
@@ -575,7 +575,7 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
       // Paused batch with >= 1 file placed records ok: true with its path.
       recv.batches.set('b-pause-1', {
         kind: 'send', dir: os.tmpdir(), count: 2, done: 1, ok: 1,
-        tops: new Map(), placed: [path.join(os.tmpdir(), 'done.txt')],
+        tops: new Map(), receipts: new Map([[path.join(os.tmpdir(), 'done.txt'), { ino: 1 }]]), placed: [path.join(os.tmpdir(), 'done.txt')],
       });
       recv._paused('b-pause-1');
       assert.strictEqual(recv.recent.length, 1, rel + ': paused batch with >=1 ok records recent');

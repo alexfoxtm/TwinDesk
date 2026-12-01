@@ -7,7 +7,4 @@ const path = require('node:path');
 const { profilePath } = require('../store');
 const { main } = require('../../shared/twindesk-notify');
 
-if (!process.env.TWINDESK_PROFILE && !process.env.MACSHARE_PROFILE) {
-  process.env.TWINDESK_PROFILE = profilePath(path.join(os.homedir(), 'Library', 'Application Support'));
-}
-main();
+main(process.argv.slice(2), profilePath(path.join(os.homedir(), 'Library', 'Application Support')));

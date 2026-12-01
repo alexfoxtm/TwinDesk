@@ -392,7 +392,7 @@ namespace MacShare
                         Injector.Wake();
                         if (Json.Str(ev, "t", "") == "k.mm" && Json.Bool(ev, "smooth", false)) { smoother.Add(Json.Num(ev, "dx", 0), Json.Num(ev, "dy", 0)); break; }
                         smoother.Flush(injector.Move); // a click or key lands where the pointer ends up
-                        injector.Apply(ev);
+                        if (Display.InputTarget(c, Json.Str(ev, "t", ""))) injector.Apply(ev);
                         break;
                     case "lane": Lane.Handle(c); break; // the input lane in the helper (Lane.cs)
                     case "releaseAll": smoother.Clear(); stylus.Leave(); touch.Leave(); injector.ReleaseAll(); break;
@@ -403,12 +403,12 @@ namespace MacShare
                         Toast.Done(Json.Str(c, "aumid", ""), Json.Str(c, "tag", "files"), Json.Str(c, "title", ""), Json.Str(c, "text", ""));
                         break;
                     case "share": Share.Files(Strings(c, "paths"), Json.Str(c, "title", "")); break; // Photos › Share: Windows' Share (Share.cs)
-                    case "moveTo": Injector.MoveTo((int)Json.Num(c, "x", 0), (int)Json.Num(c, "y", 0)); break; // The Mac's pointer on this PC's screen
+                    case "moveTo": if (Display.InputTarget(c)) Injector.MoveTo((int)Json.Num(c, "x", 0), (int)Json.Num(c, "y", 0)); break; // The Mac's pointer on this PC's screen
                     case "pen": // a phone's stylus on this PC's screen (Stylus.cs)
                         Dictionary<string, object> st = Json.Obj(c, "pen");
-                        if (st != null) stylus.At((int)Json.Num(c, "x", 0), (int)Json.Num(c, "y", 0), st);
+                        if (st != null && Display.InputTarget(c)) stylus.At((int)Json.Num(c, "x", 0), (int)Json.Num(c, "y", 0), st);
                         break;
-                    case "touch": touch.Set(Json.Str(c, "p", "")); break; // a viewer's fingers on this PC's screen (Touch.cs)
+                    case "touch": if (Display.InputTarget(c)) touch.Set(Json.Str(c, "p", "")); break; // a viewer's fingers on this PC's screen (Touch.cs)
                     case "displays": c["displays"] = Display.List(); break;
                     case "sysProxyGet": c["proxy"] = SysProxy.Get(); break; // the phone's internet here (SysProxy.cs, phonenet.js)
                     case "sysProxySet": SysProxy.Set(Json.Bool(c, "enable", false), Json.Str(c, "server", ""), Json.Str(c, "bypass", ""), Json.Str(c, "pac", "")); c["ok"] = true; break;

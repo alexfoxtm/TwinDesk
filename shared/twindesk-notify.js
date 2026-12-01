@@ -39,15 +39,15 @@ function argumentsOf(argv) {
 
 // local-api.json: beside bin/ in TwinDesk's folder; TWINDESK_PROFILE or MACSHARE_PROFILE pick
 // another profile's folder (a second dev copy, the tests).
-function apiFile() {
-  const profile = process.env.TWINDESK_PROFILE || process.env.MACSHARE_PROFILE;
+function apiFile(profileOverride) {
+  const profile = profileOverride || process.env.TWINDESK_PROFILE || process.env.MACSHARE_PROFILE;
   return path.join(profile || path.join(__dirname, '..'), 'local-api.json');
 }
 
-function endpoint() {
+function endpoint(profile) {
   let value;
   try {
-    const file = apiFile();
+    const file = apiFile(profile);
     if (fs.statSync(file).size > MAX_REPLY) throw new Error('size');
     value = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
@@ -64,8 +64,8 @@ function endpoint() {
   return { url, key: value.key };
 }
 
-function post(route, body) {
-  const { url, key } = endpoint();
+function post(profile, route, body) {
+  const { url, key } = endpoint(profile);
   const payload = Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
     const request = http.request(new URL('task-alert/' + route, url), {
@@ -96,7 +96,37 @@ function post(route, body) {
   });
 }
 
-async function run(argv) {
+function executableFile(file) {
+  try { return fs.statSync(file).isFile(); }
+  catch { return false; }
+}
+
+function windowsCommand(command, argv, env, cwd, isFile = executableFile) {
+  const variable = (name) => env[Object.keys(env).find((key) => key.toLowerCase() === name)];
+  const suffix = path.win32.extname(command);
+  const extensions = suffix ? [''] : (variable('pathext') || '.COM;.EXE;.BAT;.CMD').split(';')
+    .filter((ext) => /^\.(com|exe|bat|cmd)$/i.test(ext));
+  const dirs = /[\\/:]/.test(command) ? [cwd] : [cwd, ...(variable('path') || '').split(';')];
+  let file;
+  for (const dir of dirs) {
+    const base = path.win32.resolve(cwd, dir.replace(/^"|"$/g, ''), command);
+    file = extensions.map((ext) => base + ext).find(isFile);
+    if (file) break;
+  }
+  if (!file || !/\.(cmd|bat)$/i.test(file)) return { command: file || command, args: argv };
+  const escape = (arg) => arg.replace(/[()%!^"'<>|&;,[\] *?]/g, '^$&');
+  const shim = /\\node_modules\\\.bin\\[^\\]+\.cmd$/i.test(file);
+  const args = argv.map((arg) => {
+    const quoted = '"' + arg.replace(/\\*("|$)/g, (part, end) =>
+      end ? part.slice(0, -1).repeat(2) + '\\"' : part.repeat(2)) + '"';
+    const escaped = escape(quoted);
+    return shim ? escape(escaped) : escaped;
+  });
+  return { command: variable('comspec') || 'cmd.exe', args: ['/d', '/v:off', '/s', '/c', '"' + [escape(file), ...args].join(' ') + '"'],
+    windowsVerbatimArguments: true };
+}
+
+async function run(argv, profile) {
   const options = argumentsOf(argv);
   let child = null;
   let interrupted = null;
@@ -115,11 +145,11 @@ async function run(argv) {
     if (!id) return;
     const pending = id;
     id = null;
-    try { await post('cancel', { id: pending }); } catch { /* Best-effort slot cleanup. */ }
+    try { await post(profile, 'cancel', { id: pending }); } catch { /* Best-effort slot cleanup. */ }
   };
   try {
     try {
-      const reply = await post('start', { title: options.title });
+      const reply = await post(profile, 'start', { title: options.title });
       if (typeof reply.id !== 'string' || !/^[0-9a-f]{32}$/.test(reply.id)) throw new Error('The Local API returned an invalid task id.');
       id = reply.id;
     } catch (error) { console.error('TwinDesk task alert: ' + error.message); }
@@ -130,9 +160,10 @@ async function run(argv) {
     result = await new Promise(resolve => {
       const env = { ...process.env };
       delete env.ELECTRON_RUN_AS_NODE; // TwinDesk's runtime runs this as Node; the command gets the person's own environment
-      // Windows: npm, gradlew and other .cmd/.bat commands run only through cmd, as typed in a terminal.
-      const viaShell = process.platform === 'win32' && !/\.exe$/i.test(options.command);
-      child = spawn(options.command, options.args, { stdio: 'inherit', shell: viaShell, env });
+      const cwd = process.platform === 'win32' ? env.TWINDESK_NOTIFY_CWD || process.cwd() : process.cwd();
+      delete env.TWINDESK_NOTIFY_CWD;
+      const launch = process.platform === 'win32' ? windowsCommand(options.command, options.args, env, cwd) : options;
+      child = spawn(launch.command, launch.args, { cwd, stdio: 'inherit', windowsVerbatimArguments: launch.windowsVerbatimArguments, env });
       child.once('error', error => {
         console.error('TwinDesk task: command could not start (' + (error.code || 'spawn error') + ').');
         resolve({ code: error.code === 'ENOENT' ? 127 : 126 });
@@ -140,7 +171,7 @@ async function run(argv) {
       child.once('close', (code, signal) => resolve({ code, signal }));
     });
     if (id && !interrupted) {
-      try { await post('finish', { id, ok: result.code === 0 && !result.signal }); }
+      try { await post(profile, 'finish', { id, ok: result.code === 0 && !result.signal }); }
       catch (error) { console.error('TwinDesk task alert: ' + error.message); }
     } else if (interrupted) {
       await cancelWatch();
@@ -151,12 +182,12 @@ async function run(argv) {
   }
 }
 
-function main(argv = process.argv.slice(2)) {
-  return run(argv).then(result => {
+function main(argv = process.argv.slice(2), profile) {
+  return run(argv, profile).then(result => {
     if (result.signal) process.kill(process.pid, result.signal);
     else process.exitCode = result.code ?? 1;
   }).catch(error => { console.error(error.message); process.exitCode = 2; });
 }
 
 if (require.main === module) main();
-module.exports = { main };
+module.exports = { main, windowsCommand };

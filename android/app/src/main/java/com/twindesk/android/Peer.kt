@@ -499,6 +499,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun ended() {
         Log.i("TwinDesk", "peer: session with $peerName ended")
         role = ""
+        synchronized(recentActivity) { recentActivity.clear() }
         key = ""
         peerCaps = null
         val waiting = calls.values.toList()
@@ -601,6 +602,22 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         }
     }
 
+    // Activity for this phone session stays in memory, separated by authenticated peer.
+    private val recentActivity = ArrayDeque<Pair<String, ActivityEntry>>()
+
+    internal fun activity(): List<ActivityEntry> = synchronized(recentActivity) {
+        if (connected) recentActivity.filter { it.first == peerId }.map { it.second } else emptyList()
+    }
+
+    private fun recordActivity(id: String, kind: String, title: String, text: String = "", dir: String = "") {
+        if (!connected || id.isEmpty() || id != peerId || "activity" in core.modulesAtStart || !store.flag("activity.on", true)) return
+        synchronized(recentActivity) {
+            recentActivity.addFirst(id to ActivityEntry(System.currentTimeMillis(), kind, title, text.take(20000), dir))
+            while (recentActivity.size > 100) recentActivity.removeLast()
+        }
+        core.changed()
+    }
+
     // ---- clipboard ----
 
     @Volatile private var clipLastIn = ""
@@ -620,13 +637,14 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     fun clipOut(text: String) {
         if (!connected || !clipOn || text.isEmpty() || text == clipLastIn || text == clipLastOut || text.toByteArray().size > Proto.CLIP_MAX_BYTES) return
         clipLastOut = text
-        send(msg("clip", "text" to text))
+        if (send(msg("clip", "text" to text))) recordActivity(peerId, "clip", tr("Copied here"), text, "out")
     }
 
     private fun clipIn(m: JSONObject) {
         val text = m.optString("text")
         if (!clipOn || text.isEmpty() || text.toByteArray().size > Proto.CLIP_MAX_BYTES) return
         clipLastIn = text
+        recordActivity(peerId, "clip", tr("Copied on {name}", "name" to peerName), text, "in")
         main.post { runCatching { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("TwinDesk", text)) } }
     }
 
@@ -671,7 +689,10 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun notifIn(m: JSONObject) {
         if (!notifsOn) return
         val app = m.str("appName", 80).ifEmpty { m.str("app", 80) }
-        Notify.fromComputer(ctx, "peer:" + m.str("id", 200), app, m.str("title", 300), m.str("body", 1000), peerName.ifEmpty { "Phone" })
+        val title = m.str("title", 300)
+        val body = m.str("body", 1000)
+        recordActivity(peerId, "notif", listOf(app, title).filter { it.isNotEmpty() }.joinToString(": "), body)
+        Notify.fromComputer(ctx, "peer:" + m.str("id", 200), app, title, body, peerName.ifEmpty { "Phone" })
     }
 
     // ---- files ----
@@ -685,6 +706,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         var done = 0; var ok = true; var moved = 0L; var last = 0L
         val key = (id.hashCode() and 0x7fff) or (if (up) 0x8000 else 0)
         var only: Pair<Uri, String>? = null
+        var owner = ""
     }
     private val outFiles = ConcurrentHashMap<String, OutFile>()
     private val inFiles = ConcurrentHashMap<String, InFile>()
@@ -696,7 +718,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         if (!connected || items.isEmpty()) return false
         val batch = UUID.randomUUID().toString()
         val bytes = items.sumOf { it.size.coerceAtLeast(0) }
-        batches[batch] = Batch(batch, items.size, bytes, true, if (items.size == 1) items[0].name else Files.plural(items.size, "item"))
+        batches[batch] = Batch(batch, items.size, bytes, true, if (items.size == 1) items[0].name else Files.plural(items.size, "item")).apply { owner = peerId }
         items.forEachIndexed { i, it ->
             val id = UUID.randomUUID().toString()
             outFiles[id] = OutFile(id, it.uri, it.name, it.size, batch)
@@ -758,7 +780,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::clean)
         if (rel.isEmpty()) { send(msg("f.cancel", "id" to id)); return }
         val batchId = m.optString("batch").ifEmpty { id }
-        val b = batches.getOrPut(batchId) { Batch(batchId, m.optInt("count", 1).coerceIn(1, 100_000), m.optLong("bytes", size), false, if (m.optInt("count", 1) == 1) rel.last() else Files.plural(m.optInt("count", 1), "item")) }
+        val b = batches.getOrPut(batchId) { Batch(batchId, m.optInt("count", 1).coerceIn(1, 100_000), m.optLong("bytes", size), false, if (m.optInt("count", 1) == 1) rel.last() else Files.plural(m.optInt("count", 1), "item")).apply { owner = peerId } }
         try {
             val name = rel.last()
             val values = ContentValues().apply {
@@ -840,7 +862,8 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             if (placed != null && b.count == 1) b.only = placed
             if (b.done < b.count) return
         }
-        batches.remove(batch)
+        if (!batches.remove(batch, b)) return
+        if (b.ok) recordActivity(b.owner, "file", tr(if (b.up) "Sent {file}" else "Received {file}", "file" to b.name))
         if (b.up) Notify.files(ctx, b.key, if (b.ok) tr("Sent {file}", "file" to b.name) else tr("Not everything arrived"), tr("On {name}", "name" to peerName), null, null, up = true)
         else {
             val open = b.only?.let { Notify.viewIntent(it.first, it.second) } ?: Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -140,3 +140,22 @@ test('shelf takes a recent() list without a change event', () => {
     shelf.shutdown();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a PC receipt cannot adopt a path replaced while the Shelf was closed', () => {
+  const { fileIdentity } = require('../received.js');
+  const dir = tmp();
+  const file = path.join(dir, 'received.pdf');
+  fs.writeFileSync(file, 'original');
+  const recent = [{ path: file, from: 'phone', ok: true, receipt: fileIdentity(file) }];
+  const shelf = new FileShelf({ recent: () => recent, receiptOnly: true });
+  try {
+    shelf.show();
+    const old = read(shelf).items[0].id;
+    shelf.win.close();
+    fs.renameSync(file, path.join(dir, 'original.pdf'));
+    fs.writeFileSync(file, 'replacement');
+    shelf.show();
+    assert.deepEqual(read(shelf).items, []);
+    assert.equal(shelf._item(old), null);
+  } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

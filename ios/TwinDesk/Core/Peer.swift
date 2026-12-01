@@ -224,7 +224,13 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         }
     }
 
-    func linkMessage(_ t: String, _ m: JSON) { DispatchQueue.main.async { self.dispatch(t, m) } }
+    func linkMessage(_ t: String, _ m: JSON) {
+        let session = link.sessionID
+        DispatchQueue.main.async {
+            guard let session, self.link.sessionID == session, self.role == "guest" else { return }
+            self.dispatch(t, m)
+        }
+    }
 
     func linkClosed(_ host: Computer, _ code: String?) {
         DispatchQueue.main.async {
@@ -245,6 +251,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     private func ended() {
         NSLog("TwinDesk: peer: session with %@ ended", peerName)
         role = ""
+        recentActivity.removeAll()
         key = ""
         peerCaps = nil
         screenAsked = nil
@@ -302,6 +309,16 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         }
     }
 
+    private var recentActivity: [(peer: String, entry: ActivityEntry)] = []
+    var activity: [ActivityEntry] { connected ? recentActivity.filter { $0.peer == peerId }.map { $0.entry } : [] }
+
+    private func recordActivity(_ id: String, kind: String, title: String, text: String = "") {
+        guard connected, !id.isEmpty, id == peerId, Modules.isOn(.activity, core.store), core.store.flag("activity.on", true) else { return }
+        recentActivity.insert((id, ActivityEntry(at: Date().timeIntervalSince1970, kind: kind, title: title, text: String(text.prefix(20000)))), at: 0)
+        if recentActivity.count > 100 { recentActivity.removeLast() }
+        changed()
+    }
+
     // ---- clipboard (read while TwinDesk is in front, as iOS allows) ----
 
     private var clipLastIn = ""
@@ -320,13 +337,14 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     func clipOut(_ text: String) {
         guard connected, clipOn, !text.isEmpty, text != clipLastIn, text != clipLastOut, text.utf8.count <= Proto.clipMaxBytes else { return }
         clipLastOut = text
-        send(msg("clip", ["text": text]))
+        if send(msg("clip", ["text": text])) { recordActivity(peerId, kind: "clip", title: tr("Copied here"), text: text) }
     }
 
     private func clipIn(_ m: JSON) {
         let text = m.str("text", max: Proto.clipMaxBytes)
         guard clipOn, !text.isEmpty else { return }
         clipLastIn = text
+        recordActivity(peerId, kind: "clip", title: tr("Copied on {name}", ["name": peerName]), text: text)
         core.clip.write(text) // marked as TwinDesk's, kept on this device (Clip.put)
         clipCount = UIPasteboard.general.changeCount
     }
@@ -337,7 +355,10 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         guard notifsOn else { return }
         let app = m.str("appName", max: 80).isEmpty ? m.str("app", max: 80) : m.str("appName", max: 80)
         let title = m.str("title", max: 300)
-        Notifier.shared.note("peer:" + m.str("id", max: 200), title.isEmpty ? app : "\(app): \(title)", m.str("body", max: 1000))
+        let body = m.str("body", max: 1000)
+        let label = [app, title].filter { !$0.isEmpty }.joined(separator: ": ")
+        recordActivity(peerId, kind: "notif", title: label, text: body)
+        Notifier.shared.note("peer:" + m.str("id", max: 200), label, body)
     }
 
     // ---- files ----
@@ -350,6 +371,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         let name: String
         let count: Int
         let bytes: Int64
+        let owner: String
         var moved: Int64 = 0
         var done = 0
         var ok = true
@@ -370,7 +392,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         let batch = UUID().uuidString
         let items = urls.map { u -> (URL, Int64) in (u, Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)) }
         let bytes = items.reduce(0) { $0 + $1.1 }
-        batches[batch] = Batch(id: batch, up: true, name: items.count == 1 ? items[0].0.lastPathComponent : trCount(items.count, "item"), count: items.count, bytes: bytes)
+        batches[batch] = Batch(id: batch, up: true, name: items.count == 1 ? items[0].0.lastPathComponent : trCount(items.count, "item"), count: items.count, bytes: bytes, owner: peerId)
         for (i, it) in items.enumerated() {
             let id = UUID().uuidString
             let name = it.0.lastPathComponent
@@ -435,7 +457,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         let bid = m.str("batch", max: 128).isEmpty ? id : m.str("batch", max: 128)
         let count = max(1, m.int("count", 1))
         if batches[bid] == nil {
-            batches[bid] = Batch(id: bid, up: false, name: count == 1 ? rel.last! : trCount(count, "item"), count: count, bytes: m.int64("bytes", size))
+            batches[bid] = Batch(id: bid, up: false, name: count == 1 ? rel.last! : trCount(count, "item"), count: count, bytes: m.int64("bytes", size), owner: peerId)
         }
         var dir = Files.receivedDir
         for p in rel.dropLast() { dir.appendPathComponent(p, isDirectory: true) }
@@ -504,6 +526,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         batches[batch] = b
         guard b.done >= b.count else { return changed() }
         batches.removeValue(forKey: batch)
+        if b.ok { recordActivity(b.owner, kind: "file", title: tr(b.up ? "Sent {file}" : "Received {file}", ["file": b.name])) }
         if b.up { Notifier.shared.filesOut(b.name, ok: b.ok, to: peerName) }
         else { Notifier.shared.filesIn(b.name, ok: b.ok, from: peerName) }
         changed()

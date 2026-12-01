@@ -61,6 +61,10 @@ class FilesSet {
     return best;
   }
 
+  _recent() {
+    return this.units.flatMap((u) => u.fileRecv.recent || []).sort((a, b) => b.at - a.at).slice(0, 30);
+  }
+
   _fileFacade() {
     const set = this;
     return {
@@ -70,6 +74,14 @@ class FilesSet {
       expectBatch: (...args) => { const u = set.byId.get(set.hub.selectedId); if (u) u.fileRecv.expectBatch(...args); },
       get last() { return set._newest((u) => u.fileRecv); },
       set last(v) { for (const u of set.units) u.fileRecv.last = v; },
+      get recent() { return set._recent(); },
+      reveal(index) {
+        if (!Number.isInteger(index) || index < 0) return;
+        const item = set._recent()[index];
+        const recv = item && set.byId.get(item.from)?.fileRecv;
+        if (recv) recv.reveal(recv.recent.indexOf(item));
+      },
+      clearRecent: () => { for (const u of set.units) u.fileRecv.clearRecent(); },
       set onBatch(fn) { set.cb.onBatch = fn; },
       set onBatchProgress(fn) { set.cb.onBatchProgress = fn; },
       view: () => ({ receiving: set.units.reduce((n, u) => n + u.fileRecv.view().receiving, 0), last: set._newest((u) => u.fileRecv) }),

@@ -230,7 +230,7 @@ class Clip(core: Core) : Feature(core) {
     fun receiveText(text: String) {
         lastIn = text
         lastOut = null // … and what went out before it may go again
-        remember(Item("in", text))
+        remember(Item("in", text), core.host)
         cm.setPrimaryClip(ClipData.newPlainText("TwinDesk", text))
         core.changed()
     }
@@ -242,8 +242,8 @@ class Clip(core: Core) : Feature(core) {
         else cm.setPrimaryClip(ClipData.newPlainText("TwinDesk", item.text))
     }
 
-    private fun remember(item: Item) {
-        if (item.picture == null) core.history.addClip(item.dir, item.text) // History.kt
+    private fun remember(item: Item, source: Host? = null) {
+        if (item.picture == null) core.history.addClip(item.dir, item.text, source) // History.kt
         main.post {
             if (item.picture == null) history.removeAll { it.picture == null && it.text == item.text }
             history.addFirst(item)

@@ -60,6 +60,7 @@
     build(body) {
       const { api, el } = UI;
       const cam = (m) => api.camera(m);
+      const adbCam = (m) => cur && adbPhone(cur) && api.phoneCamera(true, m);
 
       // The picture: what the camera's window sends (a JPEG, about 12 a second). A click opens the window.
       const img = el('img', { alt: '' });
@@ -82,7 +83,7 @@
       const facingSeg = UI.segmented([{ value: 'back', label: window.I18n ? tr('camera.back') : 'Back' }, { value: 'front', label: window.I18n ? tr('camera.front') : 'Front' }], (v) => {
         facing = v;
         facingSeg.set(v);
-        if (cur && running(cur)) api.phoneCamera(true, { facing: v }); // switches in the same window
+        if (cur && running(cur)) adbCam({ facing: v }); // switches in the same window
       });
       facingSeg.set(facing);
       const rotate = UI.button(tr('Rotate'), () => cam({ do: 'rotate' }));
@@ -95,13 +96,13 @@
       // camera its quality, light and zoom; Snapshot saves the picture as it shows here.
       const mirror = UI.switch((v) => cam({ do: 'mirror', on: v }), { label: tr('Mirror') });
       const mirrorRow = UI.row(tr('Mirror'), tr('Flipped left to right, as in a mirror: here, in its window and in the virtual camera'), [mirror]);
-      const quality = UI.segmented([{ value: '1280', label: '720p' }, { value: '1920', label: '1080p' }, { value: '3840', label: '4K' }], (v) => { qual = Number(v); api.phoneCamera(true, { quality: qual }); });
+      const quality = UI.segmented([{ value: '1280', label: '720p' }, { value: '1920', label: '1080p' }, { value: '3840', label: '4K' }], (v) => { qual = Number(v); adbCam({ quality: qual }); });
       let qual = 1920;
       const qualityRow = UI.row(tr('Quality'), tr('The phone picks its nearest size. Higher needs a good connection'), [quality.el]);
-      const light = UI.button(tr('Light'), () => api.phoneCamera(true, { do: 'torch' }));
-      const zoomOut = UI.button('−', () => api.phoneCamera(true, { do: 'zoomOut' }));
+      const light = UI.button(tr('Light'), () => adbCam({ do: 'torch' }));
+      const zoomOut = UI.button('−', () => adbCam({ do: 'zoomOut' }));
       zoomOut.title = tr('Zoom out');
-      const zoomIn = UI.button('+', () => api.phoneCamera(true, { do: 'zoomIn' }));
+      const zoomIn = UI.button('+', () => adbCam({ do: 'zoomIn' }));
       zoomIn.title = tr('Zoom in');
       const snap = UI.button(tr('Snapshot'), () => {
         if (!img.src || img.hidden) return;
@@ -179,8 +180,8 @@
         facingSeg.el.hidden = !phone;
         const connected = s.phone?.connected;
         const caps = s.phone?.info?.caps || [];
-        const ios = connected?.os === 'ios';
-        const phoneHere = !!(phone && connected && (!ios || caps.includes('capture')));
+        const ios = UI.deviceKind(s) === 'ios' && connected?.os === 'ios';
+        const phoneHere = !!(connected && (phone || (ios && caps.includes('capture'))));
         const reportsModes = ios && (caps.includes('capture.photo') || caps.includes('capture.scan'));
         photoRow.hidden = !(phoneHere && api.takePhoto && (!reportsModes || caps.includes('capture.photo')));
         scanRow.hidden = !(phoneHere && api.scanDocument && (!reportsModes || caps.includes('capture.scan')));

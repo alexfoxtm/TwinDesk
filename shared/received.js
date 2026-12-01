@@ -38,4 +38,21 @@ function normalizeFolder(v) {
   return typeof v === 'string' && v.length <= 1000 && path.isAbsolute(v) ? v : '';
 }
 
-module.exports = { receivedDir, normalizeFolder, redirectTo, redirected };
+const WIN = process.platform === 'win32';
+// The path as given is the real one (no symlink or junction on the way). Windows: case doesn't matter.
+const isReal = (file) => { const r = fs.realpathSync.native(file); return WIN ? r.toLowerCase() === file.toLowerCase() : r === file; };
+
+function fileIdentity(file) {
+  try {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !isReal(file)) return null;
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() && !stat.isDirectory()) return null;
+    return { dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs, size: stat.size, mtime: stat.mtimeMs, folder: stat.isDirectory() };
+  } catch { return null; }
+}
+
+function sameFile(a, b) {
+  return !!a && !!b && a.dev === b.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs && a.folder === b.folder && (a.folder || (a.size === b.size && a.mtime === b.mtime));
+}
+
+module.exports = { fileIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };

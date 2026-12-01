@@ -307,7 +307,7 @@ async function packPortable(arch) {
       asar: false,
       npmRebuild: false,
       win: { icon: path.join(__dirname, 'icon.ico'), executableName: 'TwinDesk', forceCodeSigning: Boolean(process.env.WIN_CSC_LINK) },
-      portable: { artifactName: name, requestExecutionLevel: 'user', unpackDirName: 'TwinDesk-Portable' },
+      portable: { artifactName: name, requestExecutionLevel: 'user', unpackDirName: false },
     },
   });
   console.log('Done: ' + path.join(WIN, 'dist', name));

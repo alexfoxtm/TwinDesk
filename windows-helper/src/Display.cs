@@ -46,6 +46,18 @@ namespace MacShare
         [DllImport("user32.dll")]
         static extern int SetDisplayConfig(uint numPaths, IntPtr paths, uint numModes, IntPtr modes, uint flags);
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct MONITORINFOEX
+        {
+            public int cbSize;
+            public int left, top, right, bottom, workLeft, workTop, workRight, workBottom, flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string device;
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFOEX info);
+
+        const int GET_DEVICE_INTERFACE_NAME = 1;
         const int ATTACHED_TO_DESKTOP = 1, ENUM_CURRENT_SETTINGS = -1, CDS_UPDATEREGISTRY = 1;
         const int DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000, DM_DISPLAYORIENTATION = 0x80;
         const int DMDO_DEFAULT = 0, DMDO_90 = 1;
@@ -55,6 +67,46 @@ namespace MacShare
             DEVMODE dm = new DEVMODE();
             dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
             return dm;
+        }
+
+        static string MonitorIdentity(string name)
+        {
+            DISPLAY_DEVICE mon = new DISPLAY_DEVICE();
+            mon.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            string identity = "";
+            for (int i = 0; EnumDisplayDevices(name, i, ref mon, GET_DEVICE_INTERFACE_NAME); i++)
+            {
+                if ((mon.StateFlags & MONITOR_ACTIVE) != 0)
+                {
+                    if (!string.IsNullOrEmpty(identity)) return ""; // clone/ambiguous source
+                    identity = mon.DeviceID ?? "";
+                }
+                mon.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            }
+            return identity;
+        }
+
+        // Check the actual target when a scoped input command reaches the helper.
+        public static bool InputTarget(Dictionary<string, object> c, string action = "")
+        {
+            string name = Json.Str(c, "screenName", "");
+            if (name.Length == 0) return true; // ordinary display / app input
+            DEVMODE dm = NewMode();
+            if (!EnumDisplaySettings(name, ENUM_CURRENT_SETTINGS, ref dm) ||
+                dm.dmPositionX != Json.Num(c, "screenX", 0) || dm.dmPositionY != Json.Num(c, "screenY", 0) ||
+                dm.dmPelsWidth != Json.Num(c, "screenWidth", 0) || dm.dmPelsHeight != Json.Num(c, "screenHeight", 0) ||
+                MonitorIdentity(name) != Json.Str(c, "screenIdentity", "")) return false;
+            if (action == "k.md" || action == "k.wh")
+            {
+                Native.POINT cursor;
+                return Native.GetCursorPos(out cursor) && cursor.x >= dm.dmPositionX && cursor.y >= dm.dmPositionY &&
+                    cursor.x < dm.dmPositionX + dm.dmPelsWidth && cursor.y < dm.dmPositionY + dm.dmPelsHeight;
+            }
+            if (action != "k.kd") return true;
+            IntPtr window = Native.GetForegroundWindow();
+            MONITORINFOEX info = new MONITORINFOEX();
+            info.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+            return window != IntPtr.Zero && GetMonitorInfo(MonitorFromWindow(window, 0), ref info) && info.device == name;
         }
 
         // Monitors on the desktop: [{name, adapter, monitor, x, y, width, height}] in physical px.
@@ -75,6 +127,7 @@ namespace MacShare
                     d["name"] = dd.DeviceName;
                     d["adapter"] = dd.DeviceString;
                     d["monitor"] = monName;
+                    d["identity"] = MonitorIdentity(dd.DeviceName);
                     d["x"] = dm.dmPositionX;
                     d["y"] = dm.dmPositionY;
                     d["width"] = dm.dmPelsWidth;

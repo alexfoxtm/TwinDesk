@@ -49,19 +49,35 @@ function installProximityLock({ server, pairing, settings, i18n, occupied, onCha
     const clients = server.clients ? server.clients.values() : [server.current];
     for (const ctx of clients) if (isAuthenticatedPhone(ctx) && affected(ctx)) controller.forget(ctx.deviceId);
   };
-  // Linux: the logind watcher (a gdbus monitor process) runs only while the switch is on.
-  const apply = () => {
-    if (!linux || !nativeLock) return;
+  // Linux starts monitoring on opt-in. Only this explicit transition may arm an existing session.
+  let armOnReady = false;
+  const armCurrent = () => {
+    if (!armOnReady || !linuxSession?.supported) return;
+    armOnReady = false;
+    const clients = server.clients ? server.clients.values() : [server.current];
+    for (const ctx of clients) if (isAuthenticatedPhone(ctx) && paired(ctx) && isUnlocked()) controller.connected(ctx);
+  };
+  const apply = (explicit = false) => {
+    if (!linux || !nativeLock) return nativeLock;
     const want = settings.app.proximityLock === true;
-    if (want && !linuxSession && linuxProbe !== false) {
-      linuxSession = watchLinuxSession(reset, onChange);
+    if (want && !linuxSession && (explicit || linuxProbe !== false)) {
+      armOnReady = explicit;
+      linuxSession = watchLinuxSession(reset, () => { armCurrent(); onChange(); });
       linuxProbe = !!linuxSession;
-      if (!linuxSession) onChange();
+      if (!linuxSession) {
+        armOnReady = false;
+        if (explicit) settings.app.proximityLock = false;
+        onChange();
+        return false;
+      }
+      armCurrent();
     } else if (!want && linuxSession) {
+      armOnReady = false;
       linuxSession.stop();
       linuxSession = null;
       reset();
     }
+    return true;
   };
   apply();
 
@@ -76,18 +92,24 @@ function installProximityLock({ server, pairing, settings, i18n, occupied, onCha
     noreclaim: (id) => controller.forget(id),
   };
   const powerEvents = {
-    suspend: () => { awake = false; reset(); },
+    suspend: () => { armOnReady = false; awake = false; reset(); },
     resume: () => { awake = true; reset(); },
     shutdown: () => { awake = false; reset(); },
-    'lock-screen': () => { screenLocked = true; reset(); },
+    'lock-screen': () => { armOnReady = false; screenLocked = true; reset(); },
     'unlock-screen': () => { screenLocked = false; reset(); },
   };
   for (const [name, listener] of Object.entries(sessionEvents)) server.on(name, listener);
   for (const [name, listener] of Object.entries(powerEvents)) powerMonitor.on(name, listener);
   return {
     get supported() { return supported(); },
-    apply, // the switch changed (General › Security)
-    cancel: () => controller.cancel(),
+    apply,
+    setEnabled(on) {
+      if (on && (!nativeLock || settings.app.proximityLock)) return;
+      settings.app.proximityLock = on;
+      if (!on) reset();
+      apply(on);
+    },
+    cancel: () => { armOnReady = false; controller.cancel(); },
     forget: (id) => controller.forget(id),
     reset,
     bluetoothOff: () => disarmPhones((ctx) => ctx.transport === 'ble'),

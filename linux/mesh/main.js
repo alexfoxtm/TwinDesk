@@ -894,15 +894,15 @@ function startPhone(server, pairing) {
   };
   // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
   {
-    const { PhonePhoto, copyPicture, captureTarget } = require('../../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget, captureContext, sendCapture, watchCapture } = require('../../shared/phonephoto.js');
     phonePhoto = new PhonePhoto({
-      send: (m) => phone.active.link.sendToClient(m),
+      send: (owner, m) => sendCapture(server, owner, m),
+      live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(phone.active.link.current, phone.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    pl.on('t:cam.capture', (m, ctx) => { if (m?.on === false) phonePhoto.ended(ctx?.deviceId, m.request || ''); });
-    pl.on('closed', (ctx) => phonePhoto?.ended(ctx?.deviceId));
+    watchCapture(server, phonePhoto);
   }
   // Mount: the active phone's storage as a drive here (it was never made, so Mount did nothing, #259).
   phoneDrive = new PhoneDrive({ adb, bridge: phone.bridgeProxy, phone });
@@ -1361,7 +1361,7 @@ function applyLocalApi() {
 // File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
 function showFileShelf() {
   if (!fileRecv || modulesAtStart.includes('files')) return;
-  fileShelf ||= new (require('../../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], t });
+  fileShelf ||= new (require('../../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], receiptOnly: true, t });
   fileShelf.show();
 }
 

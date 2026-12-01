@@ -19,7 +19,8 @@ function fakeHub(ids) {
 function unit(link) {
   const calls = [];
   const fileRecv = {
-    link, last: null, receiving: 0,
+    link, last: null, receiving: 0, recent: [],
+    clearRecent() { this.recent.length = 0; },
     onRelease: async () => calls.push('release'),
     askedSends: (ms) => calls.push('asked ' + ms),
     expectBatch: (...a) => calls.push('expect ' + a.join(',')),
@@ -107,6 +108,15 @@ function unit(link) {
   assert.strictEqual(set.fileRecv.last, null);
   B.dragRecv.last = { text: 'dropped', at: 5 };
   assert.deepStrictEqual(set.dragRecv.view(), { state: '', last: { text: 'dropped', at: 5 } });
+
+  const receipt = { from: 'A', at: 100, ok: true, path: '/synthetic/a' };
+  Object.defineProperty(receipt, 'receipt', { value: { ino: 1 } });
+  A.fileRecv.recent = [receipt];
+  B.fileRecv.recent = Array.from({ length: 40 }, (_, at) => ({ from: 'B', at }));
+  assert.equal(set.fileRecv.recent.length, 30);
+  assert.equal(set.fileRecv.recent[0], receipt, 'retains authenticated owner and receipt identity');
+  set.fileRecv.clearRecent();
+  assert.deepStrictEqual(set.fileRecv.recent, []);
 
   console.log('files-mesh: ok');
 })().catch((e) => {

@@ -12,7 +12,8 @@ import Security
 final class History {
     struct Entry: Codable, Identifiable {
         var at: Double; var text: String; var dir = ""; var app = ""; var title = ""; var nid = ""
-        var id: String { "\(at):\(nid):\(text.prefix(40))" }
+        var sourceId: String? = nil; var sourceName: String? = nil
+        var id: String { "\(at):\(nid):\(dir):\(sourceId ?? ""):\(text.prefix(40))" }
     }
     static let days = [1, 7, 30, 365]
     private static let max = 1000
@@ -53,11 +54,11 @@ final class History {
     func clip() -> [Entry] { load(); return clipList }
     func notifs() -> [Entry] { load(); return notifList }
 
-    func addClip(_ dir: String, _ text: String) {
+    func addClip(_ dir: String, _ text: String, source: Computer? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if save { load() }
-        clipList.removeAll { $0.text == text && $0.dir == dir }
-        clipList.insert(Entry(at: Date().timeIntervalSince1970, text: String(text.prefix(20000)), dir: dir), at: 0)
+        clipList.removeAll { $0.text == text && $0.dir == dir && $0.sourceId == source?.id }
+        clipList.insert(Entry(at: Date().timeIntervalSince1970, text: String(text.prefix(20000)), dir: dir, sourceId: source?.id, sourceName: source?.name), at: 0)
         if clipList.count > History.max { clipList.removeLast(clipList.count - History.max) }
         write()
     }

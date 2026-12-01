@@ -7,7 +7,7 @@
 // Multi-device › Share screen › Add virtual display: more monitors from the same driver (setExtras), shared
 // to devices like real screens. The driver makes <monitors><count> of them when it starts, so a new count
 // restarts it (every one of its monitors goes and comes back). With none added, nothing here changes:
-// one monitor, on only for Extend. The first of its monitors is Extend's while Extend is on.
+// one monitor, on only for Extend. Extend uses the last connector so existing added slots can keep theirs.
 const { app, screen } = require('electron');
 const { execFile } = require('child_process');
 const fs = require('fs');
@@ -38,21 +38,32 @@ class Vdd {
     this.queue = Promise.resolve();
     this.pending = 0;
     this.findGeneration = 0;
-    this.observedGeneration = 0;
     this.driverMons = [];
+    this.topology = 0;
+    this.observed = false;
     this.nextInstance = 0;
+    this.slotBindings = new Map();
     this.extras = []; // the added monitors wanted: [{slot, width, height}] (setExtras)
     this.extraMons = []; // those on the desktop now, in slot order: [{name, x, y, width, height}]
   }
 
   // The added monitors: [{slot, width, height}]. Switches the driver on, off or restarts it to match.
   async setExtras(list) {
+    if (this.closing || this.state.busy === 'remove') return;
     const next = list.map(({ slot, width, height }) => this.extras.find((v) =>
       v.slot === slot && v.width === width && v.height === height) || { slot, width, height, instance: ++this.nextInstance })
       .sort((a, b) => a.slot - b.slot);
-    if (next.length === this.extras.length && next.every((v, i) => v === this.extras[i])) return;
-    this.extras = next;
-    return this.setOn(!!this.wanted, { force: true });
+    if (next.length !== this.extras.length || next.some((v, i) => v !== this.extras[i])) this.extras = next;
+    return this.reconcile();
+  }
+
+  reconcile() {
+    if (!this.state.installed || this.closing || this.state.busy === 'remove') return;
+    const on = !!this.wanted;
+    const applied = this.applied;
+    if (this.state.on === (on || this.extras.length > 0) && applied?.on === on && applied.extras.length === this.extras.length &&
+        applied.extras.every((v, i) => v === this.extras[i])) return;
+    if (on || this.extras.length || this.state.on || this.pending) return this.setOn(on, { force: true });
   }
 
   // <monitors><count>n</count> in the driver's settings; true when it changed (read when the device starts).
@@ -80,7 +91,10 @@ class Vdd {
     try {
       const r = JSON.parse((await script('vdd-status', {}, 30000)).trim() || '{}');
       this._set({ checked: true, installed: !!(r.device && r.tasks), on: r.status === 'OK' });
-      if (this.state.installed && this.state.on && !this.wanted && !this.extras.length) await this.setOn(false);
+      if (!this.state.installed) {
+        this.applied = null;
+        this.invalidate();
+      } else await this.reconcile();
     } catch (e) {
       this._set({ checked: true, message: 'Couldn’t check the display driver: ' + e.message });
     }
@@ -131,18 +145,26 @@ class Vdd {
     if (this.state.busy) return;
     this._set({ busy: 'remove', message: '' });
     const log = path.join(app.getPath('userData'), 'vdd-result.txt');
+    const wanted = !!this.wanted;
+    let removed = false;
     try {
-      await this.setExtras([]);
-      if (this.state.on) await this.setOn(false);
+      await this.setOn(false, { suspend: true });
+      if (this.closing) return;
       await scriptElevated('vdd-remove', { Log: log }, 120000);
       const r = readResult(log, 'error: it didn’t finish');
       if (r !== 'ok') throw new Error(r.replace(/^error: /, ''));
+      removed = true;
     } catch (e) {
       this.state.message = /cancel/i.test(e.message) ? 'The administrator prompt was declined' : 'Removing the display driver failed: ' + e.message;
     } finally {
       try { fs.unlinkSync(log); } catch (_) { /* none */ }
       this.state.busy = '';
-      await this.check();
+      if (removed) {
+        this.extras = [];
+        this.slotBindings.clear();
+        this.wanted = false;
+      } else if (!this.closing) this.wanted = wanted;
+      if (!this.closing) await this.check();
     }
   }
 
@@ -150,19 +172,39 @@ class Vdd {
     return new Promise((resolve) => execFile(SCHTASKS, ['/run', '/tn', on ? '\\MacShare\\Extend on' : '\\MacShare\\Extend off'],
       { windowsHide: true, timeout: 15000 }, (err) => {
         if (err) this.state.message = 'Couldn’t switch the virtual monitor: ' + String(err.message).split('\n')[0];
-        resolve();
+        resolve(!err);
       }));
   }
 
   // Switch Extend's virtual monitor on/off (scheduled task, no prompt). Resolves when the monitor is
   // there / gone (or after a timeout). With added monitors (setExtras) the driver stays on for them; a
   // new count, or force (a new size in its settings), restarts it.
-  setOn(on, { force = false } = {}) {
-    this.wanted = on;
-    const extras = this.extras;
+  setOn(on, { force = false, suspend = false } = {}) {
+    if (!suspend && (this.closing || this.state.busy === 'remove')) return Promise.resolve(false);
+    if (!suspend) this.wanted = on;
+    const extras = suspend ? [] : this.extras;
     this.pending++;
+    this.invalidate();
     this.onTopology?.();
-    const change = this.queue.then(() => this._setOn(on, extras, force)).finally(() => {
+    const change = this.queue.then(async () => {
+      if (this.closing && !suspend) return false;
+      this.applied = null;
+      const result = await this._setOn(on, extras, force);
+      if (result) {
+        if (!suspend) {
+          const bindings = new Map();
+          for (const [i, v] of extras.entries()) {
+            const identity = this.extraMons[i]?.identity;
+            const previous = this.slotBindings.get(v.slot);
+            if (previous?.entry === v && previous.identity !== identity) v.instance = ++this.nextInstance;
+            bindings.set(v.slot, { entry: v, identity });
+          }
+          this.slotBindings = bindings;
+        }
+        this.applied = { on, extras };
+      }
+      return result;
+    }).finally(() => {
       this.pending--;
       this.onTopology?.();
     });
@@ -170,26 +212,35 @@ class Vdd {
     return change;
   }
 
+  shutdown() {
+    if (this.closing) return this.queue;
+    this.closing = true;
+    return this.setOn(false, { suspend: true });
+  }
+
   async _setOn(on, extras, force) {
     this.appliedExtras = extras;
     this.appliedExtend = on;
     if (!this.state.installed) return false;
+    if (!on && !extras.length && !this.state.on && !this.driverMons.length && !force) return true;
+    this.identities = null;
     for (const v of extras) force = this.addMode(v.width, v.height) || force;
     if (!extras.length && !force) return this._switch(on); // as it always was: one monitor
     const count = (on ? 1 : 0) + extras.length;
     const restart = (this._writeCount(Math.max(1, count)) || force) && this.state.on && count > 0;
     if (restart || count === 0) {
-      await this._task(false);
+      if (!await this._task(false)) return false;
       if (!await this._until(() => this.driverMons.length === 0, 15000)) return false;
       if (count === 0) { this._set({ on: false }); return true; }
     }
-    await this._task(true);
+    if (!await this._task(true)) return false;
     // Not on the desktop yet: Windows may show them as a Duplicate (as _switch says): extend them.
-    const ok = await this._until(() => this.driverMons.length === count, 20000,
+    const ok = await this._until(() => this.extraMons.length === extras.length && (!on || !!this.mon), 20000,
       () => this.helper.request('displayExtend', { monitor: MONITOR_ID }).catch(() => {}));
     this._set({ on: true, ...(ok ? {} : { message: 'The virtual monitor didn’t appear' }) });
     if (!ok) return false;
     await this._sizeExtras();
+    if (!this.observed || this.extraMons.length !== extras.length) return false;
     return on ? this.mon || false : true;
   }
 
@@ -212,11 +263,11 @@ class Vdd {
   // One monitor, Extend's (no added ones): unchanged from before them.
   async _switch(on) {
     this._writeCount(1);
-    await this._task(on);
+    if (!await this._task(on)) return false;
     const until = Date.now() + 20000;
     for (;;) {
       const mon = await this.find().catch(() => null);
-      if (!!mon === on) {
+      if (this.observed && (on ? !!mon : this.driverMons.length === 0)) {
         this._set({ on });
         return mon || true;
       }
@@ -231,27 +282,52 @@ class Vdd {
     }
   }
 
-  // Extend's virtual monitor on the desktop: {name, x, y, width, height} in physical px, or null. The
-  // driver's other monitors are the added ones (extraMons), in name order.
-  async find() {
+  invalidate() {
+    ++this.findGeneration;
+    ++this.topology;
+    this.observed = false;
+    this.mon = null;
+    this.extraMons = [];
+  }
+
+  // A failed observation invalidates the mapping. A different device interface cannot inherit a slot.
+  find() {
+    const observation = (this.observations || Promise.resolve()).then(() => this._find());
+    this.observations = observation.catch(() => {});
+    return observation;
+  }
+
+  async _find() {
     const request = ++this.findGeneration;
-    const r = await this.helper.request('displays');
-    if (request < this.observedGeneration) return this.mon;
-    this.observedGeneration = request;
-    const mons = (r.displays || []).filter((d) => ADAPTER.test(d.adapter || ''))
-      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true }));
+    let r;
+    try {
+      r = await this.helper.request('displays');
+      if (!Array.isArray(r.displays)) throw new Error('Invalid display enumeration');
+    } catch (error) {
+      if (request === this.findGeneration) this.invalidate();
+      throw error;
+    }
+    if (request !== this.findGeneration) throw new Error('Display enumeration superseded');
+
+    const mons = r.displays.filter((d) => ADAPTER.test(d.adapter || ''))
+      .sort((a, b) => String(a.identity).localeCompare(String(b.identity), 'en', { numeric: true }));
     this.driverMons = mons;
     const extras = this.appliedExtras || [];
-    if (!extras.length) {
-      this.mon = mons[0] || null; // legacy single display, including crash cleanup
-      this.extraMons = [];
-    } else {
-      const count = extras.length + (this.appliedExtend ? 1 : 0);
-      const valid = mons.length === count && mons.every((m) => m.name && Number.isFinite(m.x) && Number.isFinite(m.y)
-        && Number.isFinite(m.width) && Number.isFinite(m.height)) && new Set(mons.map((m) => m.name)).size === count;
-      this.mon = valid && this.appliedExtend ? mons[0] : null;
-      this.extraMons = valid ? mons.slice(this.appliedExtend ? 1 : 0) : [];
-    }
+    const count = extras.length + (this.appliedExtend ? 1 : 0);
+    const identities = mons.map((m) => m.identity);
+    const valid = mons.length === count && mons.every((m) => m.name && m.identity &&
+      [m.x, m.y, m.width, m.height].every(Number.isInteger) && m.width > 0 && m.height > 0) &&
+      new Set(identities).size === count;
+    const signature = valid ? JSON.stringify(identities) : null;
+    if (valid && this.identities == null) this.identities = signature;
+    const bound = valid && this.identities === signature;
+    const next = bound ? mons : [];
+    const mon = this.appliedExtend ? next.at(-1) || null : null;
+    const added = next.slice(0, extras.length);
+    if (JSON.stringify([this.mon, ...this.extraMons]) !== JSON.stringify([mon, ...added])) ++this.topology;
+    this.mon = mon;
+    this.extraMons = added;
+    this.observed = true;
     return this.mon;
   }
 
@@ -268,8 +344,7 @@ class Vdd {
     if (!mon) return null;
     const matches = (d, m) => {
       const r = screen.dipToScreenRect(null, d.bounds);
-      return Math.abs(r.x - m.x) + Math.abs(r.y - m.y) <= 16
-        && Math.abs(r.width - m.width) <= 16 && Math.abs(r.height - m.height) <= 16;
+      return r.x === m.x && r.y === m.y && r.width === m.width && r.height === m.height;
     };
     const candidates = all.filter((d) => matches(d, mon));
     const d = candidates[0];
@@ -278,16 +353,23 @@ class Vdd {
 
   extrasView() {
     return this.extras.map((v) => {
-      const i = this.appliedExtras?.indexOf(v) ?? -1;
-      const d = !this.pending && this.displayFor(this.extraMons[i]);
+      const d = this.liveSlot(v)?.display;
       return { ...v, displayId: d ? String(d.id) : '' };
     });
   }
 
+  liveSlot(target, extend = false) {
+    if (this.pending || !this.observed || !this.applied) return null;
+    const i = this.applied.extras.findIndex((v) => v.slot === target?.slot && v.instance === target.instance);
+    const monitor = extend ? (this.applied.on ? this.mon : null) : this.extraMons[i];
+    const display = this.displayFor(monitor);
+    return display ? { monitor, display, topology: this.topology } : null;
+  }
+
   blocksMirror(display) {
-    if (!this.extras.length && !this.appliedExtras?.length) return false;
+    if (this.pending || (!this.observed && (this.state.on || this.extras.length || this.wanted))) return true;
     const r = screen.dipToScreenRect(null, display.bounds);
-    return this.pending > 0 || this.driverMons.some((m) => Math.abs(r.x - m.x) + Math.abs(r.y - m.y) <= 16);
+    return this.driverMons.some((m) => Math.abs(r.x - m.x) + Math.abs(r.y - m.y) <= 16);
   }
 
   blockedDisplayIds() {

@@ -903,15 +903,15 @@ app.whenReady().then(() => {
   peer.on('closed', () => fileShelf?.refresh());
   // Camera › Take a photo with the phone (shared/phonephoto.js): its photo onto the clipboard.
   {
-    const { PhonePhoto, copyPicture, captureTarget } = require('../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget, captureContext, sendCapture, watchCapture } = require('../shared/phonephoto.js');
     const pp = new PhonePhoto({
-      send: (m) => peer.sendToClient(m),
+      send: (owner, m) => sendCapture(server, owner, m),
+      live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(peer.current, svc.phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    peer.on('t:cam.capture', (m, ctx) => { if (m?.on === false) pp.ended(ctx?.deviceId, m.request || ''); });
-    peer.on('closed', () => pp.ended());
+    watchCapture(server, pp);
     svc.phonePhoto = pp;
     svc.takePhoto = () => pp.take();
     svc.scanDocument = () => pp.scan();

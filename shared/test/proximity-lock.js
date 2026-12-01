@@ -394,28 +394,32 @@ test('Linux without native locking cannot show a prompt or attempt a lock', () =
 // Light by default: while the switch is off, nothing watches the Linux session (no gdbus process);
 // turning it on starts the watcher, off stops it, and a session logind can't lock greys it out.
 test('Linux watches the session only while the switch is on', () => {
-  const { server } = hostFixture('linux', false);
+  const { server, hello, close } = hostFixture('linux', false);
   const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => 'active' });
-  let started = 0, stopped = 0, can = true;
+  let started = 0, stopped = 0, shown = 0, can = true;
   const { installProximityLock } = loadShared('proximity-lock-desktop', {
     electron: { powerMonitor },
-    './proximity-lock-prompt.js': { countdownPrompt: () => ({ show() {}, hide() {}, update() {} }) },
+    './proximity-lock-prompt.js': { countdownPrompt: () => ({ show() { shown++; }, hide() {}, update() {} }) },
     './proximity-lock-linux.js': { watchLinuxSession: () => { started++; return can ? { supported: true, unlocked: () => true, stop: () => { stopped++; } } : null; } },
   });
   const settings = { app: { proximityLock: false } };
-  const service = installProximityLock({ server, pairing: { list: () => [] }, settings, i18n: {}, occupied: () => false, onChange() {},
+  const service = installProximityLock({ server, pairing: { list: () => [{ id: 'phone', os: P.OS.ANDROID }] }, settings, i18n: {}, occupied: () => false, onChange() {},
     local: { os: 'linux', can: () => ({ lock: true }), do: async () => ({ ok: true }) } });
   try {
     assert.equal(started, 0, 'off at start: no watcher');
     assert.equal(service.supported, true, 'the switch can be turned on');
-    settings.app.proximityLock = true; service.apply();
+    const current = hello();
+    service.setEnabled(true);
     assert.equal(started, 1);
+    close(current);
+    assert.equal(shown, 1, 'explicit opt-in arms the live paired session');
     service.apply();
     assert.equal(started, 1, 'one watcher');
-    settings.app.proximityLock = false; service.apply();
+    service.setEnabled(false);
     assert.equal(stopped, 1);
     can = false;
-    settings.app.proximityLock = true; service.apply();
+    service.setEnabled(true);
+    assert.equal(settings.app.proximityLock, false, 'a failed probe rolls back opt-in');
     assert.equal(service.supported, false, 'logind cannot lock: greyed out');
     service.apply();
     assert.equal(started, 2, 'not tried again');

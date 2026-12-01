@@ -73,6 +73,37 @@ test('cancel releases pending watch slots without notifying the phone', () => {
   assert.deepEqual(sent, []);
 });
 
+test('a revoked watch cannot fill capacity for phones outside its original recipients', () => {
+  const server = new EventEmitter();
+  const a = { os: OS.IOS, deviceId: 'a', authed: true, ws: { readyState: 1 } };
+  const b = { os: OS.IOS, deviceId: 'b', authed: true, ws: { readyState: 1 } };
+  server.clients = new Map([['a', a], ['b', b]]);
+  const alerts = new TaskAlerts(server);
+  const policy = (ctx, on) => server.emit('message', { t: T.TASK_ALERT_POLICY, on }, ctx, ctx.ws);
+  policy(a, true);
+  const ids = Array.from({ length: 32 }, () => alerts.start({ title: 'Local job' }).body.id);
+  assert.equal(alerts.start({ title: 'Full' }).code, 429);
+  policy(b, true);
+  policy(a, false);
+  assert.equal(alerts.finish({ id: ids[0], ok: true }).code, 409);
+  assert.equal(alerts.tasks.size, 0);
+  assert.equal(alerts.start({ title: 'New watch' }).code, 200);
+});
+
+test('Windows launch resolves PATH executables directly and quotes argument boundaries for batch files', () => {
+  const { windowsCommand } = require('../twindesk-notify');
+  const cwd = 'C:\\work';
+  const env = { Path: 'C:\\Program Files\\Tools', PATHEXT: '.EXE;.CMD' };
+  const args = ['two words', '', 'a "quote"', 'C:\\folder with space\\'];
+  const tool = 'C:\\Program Files\\Tools\\tool.EXE';
+  assert.deepEqual(windowsCommand('tool', args, env, cwd, f => f === tool), { command: tool, args });
+  const batch = windowsCommand('run', args, env, cwd, f => f.endsWith('\\run.CMD'));
+  assert.equal(batch.command, 'cmd.exe');
+  assert.equal(batch.windowsVerbatimArguments, true);
+  assert.deepEqual(batch.args.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
+  assert.ok(batch.args[4].includes('^"two^ words^" ^"^"'));
+});
+
 function runNotify(args, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [NOTIFY_SCRIPT, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });

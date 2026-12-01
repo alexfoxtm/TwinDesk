@@ -184,8 +184,8 @@ UI.tab({
       awakeSeg.set(s.app.keepAwake === false ? 'off' : s.app.keepAwakeAlways === true ? 'always' : 'connected');
       lockTogetherSw.set(s.app.lockTogether === true);
       const canLock = s.proximityLockSupported === true;
-      lockSw.disable(!canLock);
-      lockSw.set(canLock && s.app.proximityLock === true);
+      lockSw.disable(!canLock && s.app.proximityLock !== true);
+      lockSw.set(s.app.proximityLock === true);
       lockRow.setHint(canLock ? lockHint : t('Automatic screen locking is unavailable on this desktop.'));
       pingSw.set(s.app.keepPinging === true);
       apiRow.hidden = !s.localApi;

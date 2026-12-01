@@ -24,14 +24,18 @@ class Sender extends EventEmitter {
     this.live = new Set(); // sessions started and not stopped
     this.windows = new Set(); // the live sessions that are app windows (tagged win: 'send')
     this.options = new Map();
+    this.sourceChecks = new Map();
     this.native = new Map();
     this.detailOwners = new Map();
     this.nativeFailed = false;
 
     // `win: 'send'` is the other computer's own window sender talking to our viewer (peerapps.js).
-    const ours = (m) => this.live.has(m.session) && m.win !== 'send';
-    link.on(T.RTC2_ANSWER, (m) => ours(m) && typeof m.sdp === 'string' && this._toWin(m));
-    link.on(T.RTC2_ICE, (m) => ours(m) && this._toWin(m));
+    const ours = (m, ws) => {
+      const scoped = this.sourceChecks.get(m.session);
+      return this.live.has(m.session) && m.win !== 'send' && (!scoped || ws === scoped.socket && link.outbound() === ws);
+    };
+    link.on(T.RTC2_ANSWER, (m, ws) => ours(m, ws) && typeof m.sdp === 'string' && this._toWin(m));
+    link.on(T.RTC2_ICE, (m) => ours(m, ws) && this._toWin(m));
     link.on(T.RTC_DETAIL, (m, ws) => {
       const owner = this.detailOwners.get(m.session);
       if (!owner || ws !== owner || link.outbound?.() !== owner || !this.live.has(m.session)) return;
@@ -41,6 +45,8 @@ class Sender extends EventEmitter {
 
     ipcMain.on('sender-out', (e, m) => {
       if (!this._fromWin(e) || !m || !this.live.has(m.session)) return;
+      const scoped = this.sourceChecks.get(m.session);
+      if (scoped && scoped.socket !== this.link.outbound()) return;
       if (m.t === T.RTC2_OFFER || m.t === T.RTC2_ICE) this.link.send(this.windows.has(m.session) ? { ...m, win: 'send' } : m);
     });
     ipcMain.on('sender-state', (e, s) => {
@@ -65,6 +71,15 @@ class Sender extends EventEmitter {
     ipcMain.on('sender-native-start', async (e, session) => {
       if (!this._fromWin(e)) return;
       if (!this.live.has(session)) return e.sender.send('sender-native-ready', { session, available: false });
+      const valid = this.sourceChecks.get(session);
+      if (valid && (!await valid.check() || !this.live.has(session))) {
+        if (this.live.has(session)) {
+          this.emit('state', session, { status: 'ended', error: '' });
+          this.stop(session);
+        }
+        if (this._fromWin(e)) e.sender.send('sender-native-ready', { session, available: false });
+        return;
+      }
       const opts = this.options.get(session);
       if (this.nativeFailed && this.nativeFailed !== NativeScreen.mode()) { this.nativeFailed = false; this.nativeStops = 0; } // another Capture chosen: try it
       let size = null, error = '', available = !this.nativeFailed && NativeScreen.available() && !!opts.captureRect && !this.windows.has(session);
@@ -98,10 +113,11 @@ class Sender extends EventEmitter {
   }
 
   // opts: {sourceId, width, height, follow?, mbps, fps?, audio?, offer: {kind, wid?}} → session number
-  start(opts) {
+  start(opts, checkSource) {
     const session = ++this.counter;
     this.live.add(session);
     this.options.set(session, opts);
+    if (checkSource) this.sourceChecks.set(session, { socket: this.link.outbound(), check: checkSource });
     const owner = this.link.peerOs === P.OS.ANDROID && opts.offer?.kind === 'screen' && this.link.outbound?.();
     if (owner) this.detailOwners.set(session, owner);
     if (opts.offer && opts.offer.kind === 'window') this.windows.add(session);
@@ -130,6 +146,7 @@ class Sender extends EventEmitter {
   stop(session, tellMac = true) {
     if (!this.live.delete(session)) return;
     this.options.delete(session);
+    this.sourceChecks.delete(session);
     this.detailOwners.delete(session);
     if (this.paths) this.paths.delete(session);
     const native = this.native.get(session);

@@ -49,8 +49,7 @@ class TaskAlerts {
       this.owners.set(ctx.deviceId, { ctx, ws });
     }
     else this.owners.delete(ctx.deviceId);
-    if (had && (had.ws !== ws || !msg.on)) this._prune(true);
-    else this._prune();
+    this._prune();
   }
 
   // Still the authenticated phone session on the socket the permission came on.
@@ -65,9 +64,11 @@ class TaskAlerts {
 
   // A phone that went (or changed its mind, or came on another socket): with none left, no watch
   // survives for a later session to inherit.
-  _prune(changed = false) {
-    for (const [id, o] of this.owners) if (!this.live(o.ctx, o.ws)) { this.owners.delete(id); changed = true; }
-    if (changed && !this.owners.size) this.tasks.clear();
+  _prune() {
+    for (const [id, o] of this.owners) if (!this.live(o.ctx, o.ws)) this.owners.delete(id);
+    for (const [id, task] of this.tasks) {
+      if (!task.owners.some((o) => this.owners.get(o.ctx.deviceId) === o)) this.tasks.delete(id);
+    }
   }
 
   get phones() { this._prune(); return this.owners.size; }

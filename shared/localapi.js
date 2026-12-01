@@ -85,10 +85,10 @@ class LocalApi {
       fs.mkdirSync(bin, { recursive: true });
       const script = path.join(bin, 'twindesk-notify.js');
       fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, 'twindesk-notify.js')));
-      const exe = this.runtime || process.execPath;
+      const exe = this.runtime || (process.platform === 'win32' ? process.env.PORTABLE_EXECUTABLE_FILE : process.env.APPIMAGE) || process.execPath;
       if (process.platform === 'win32') {
         this.notify = path.join(bin, 'twindesk-notify.cmd');
-        fs.writeFileSync(this.notify, `@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${exe}" "%~dp0twindesk-notify.js" %*\r\n`);
+        fs.writeFileSync(this.notify, `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset ELECTRON_RUN_AS_NODE=1\r\nset "TWINDESK_NOTIFY_CWD=%CD%"\r\n"${exe.replaceAll('%', '%%')}" "%~dp0twindesk-notify.js" %*\r\n`);
       } else {
         this.notify = path.join(bin, 'twindesk-notify');
         const q = (p) => "'" + p.replace(/'/g, "'\\''") + "'";

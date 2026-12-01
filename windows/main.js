@@ -629,15 +629,15 @@ async function startHost(guest) {
 function startPhone(server, pairing) {
   const pl = new PhoneLink(link, server);
   {
-    const { PhonePhoto, copyPicture, captureTarget } = require('../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget, captureContext, sendCapture, watchCapture } = require('../shared/phonephoto.js');
     phonePhoto = new PhonePhoto({
-      send: (m) => pl.sendToClient(m),
+      send: (owner, m) => sendCapture(server, owner, m),
+      live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(pl.current, phone?.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    pl.on('t:cam.capture', (m, ctx) => { if (m?.on === false) phonePhoto.ended(ctx?.deviceId, m.request || ''); });
-    pl.on('closed', () => phonePhoto && phonePhoto.ended());
+    watchCapture(server, phonePhoto);
   }
   phone = new Phone({ server: pl, raw: server, discovery, pairing });
   setupHub(pl);
@@ -1281,7 +1281,7 @@ let pushQueued = false;
 // File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
 function showFileShelf() {
   if (!fileRecv || modulesAtStart.includes('files')) return;
-  fileShelf ||= new (require('../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], t });
+  fileShelf ||= new (require('../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], receiptOnly: true, t });
   fileShelf.show();
 }
 

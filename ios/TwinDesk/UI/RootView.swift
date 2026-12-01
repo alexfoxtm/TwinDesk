@@ -99,7 +99,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     // iPhone's tab bar: these as tabs, everything else under More.
     // Arranged: the first pages shown, as many as chosen.
     static var bottom: [Page] {
-        guard let s = NavOrder.load() else { return [.overview, .connection, .receive, .files] }
+        guard let s = NavOrder.load() else { return [Page.overview, .connection, .receive, .files].filter { Modules.isOn($0, Core.shared.store) } }
         return Array(NavOrder.ordered().filter { $0.shown(Core.shared) }.prefix(s.bar))
     }
     var tabTitle: String {
@@ -148,6 +148,7 @@ final class AppUI: ObservableObject {
     // Open a page: iPad, in the sidebar. iPhone: a tab's own page, that tab (at its root); any
     // other, over the tab that's open, so Back returns to where it was opened from.
     func open(_ p: Page) {
+        guard Modules.isOn(p, Core.shared.store) else { return }
         page = p
         if Page.bottom.contains(p) { tab = .page(p); paths[tab] = [] }
         else if paths[tab]?.last != p { paths[tab, default: []].append(p) }
@@ -309,12 +310,12 @@ struct RootView: View {
     // clipboard, ⇧⌘S shares the screen, ⇧⌘R shows the computer's.
     private var shortcuts: some View {
         ZStack {
-            ForEach(Page.allCases.filter { $0.key != nil }) { p in
+            ForEach(Page.allCases.filter { $0.key != nil && Modules.isOn($0, core.store) }) { p in
                 Button("") { ui.open(p) }.keyboardShortcut(p.key!, modifiers: .command)
             }
             Button("") { core.clip.sendCurrent(force: true) }.keyboardShortcut("v", modifiers: [.command, .shift])
             Button("") { core.mirror.sharing ? core.mirror.stop() : ShareScreen.open() }.keyboardShortcut("s", modifiers: [.command, .shift])
-            Button("") { if core.connected { ui.cover = .viewer } }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("") { if core.connected && Modules.isOn(.receive, core.store) { ui.cover = .viewer } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("") { ui.searching = true }.keyboardShortcut("k", modifiers: .command)
         }
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
@@ -609,7 +610,9 @@ struct PageView: View {
     let page: Page
     var body: some View {
         let _ = core.tick
-        if core.peerMode && ![.connection, .signing, .general, .about].contains(page) { PeerPageView(page: page) }
+        if !Modules.isOn(page, core.store) {
+            if core.peerMode { PeerPageView(page: .overview) } else { OverviewView() }
+        } else if core.peerMode && ![.connection, .signing, .general, .about].contains(page) { PeerPageView(page: page) }
         else { pc }
     }
 

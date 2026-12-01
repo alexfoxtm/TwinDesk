@@ -16,6 +16,7 @@ const NativeScreen = require('../native-screen');
 const { StallWatch } = encoder;
 
 const T = P.T;
+const sameRect = (a, b) => !!a && !!b && ['x', 'y', 'width', 'height'].every((k) => a[k] === b[k]);
 
 class PcScreen {
   // opts: link, helper, sender, vdd, settings (shared), inputAllowed() (KVM at home), onChange(), needDriver?() (Extend asked, no driver)
@@ -29,31 +30,39 @@ class PcScreen {
     this.busy = false;
     this.monitorId = null; // this target's own Mirror monitor (else the shared setting's)
     this.lastMode = 'mirror'; // what screen.ctl {share:true} starts (the last mode used)
+    this.inputEpoch = 0;
+    this.displayRevision = 0;
     this.stateKey = ''; // the last screen.state sent on this connection
 
     const link = this.link;
     link.on('welcome', () => this.welcome());
-    link.on('closed', () => { clearTimeout(this.policyTimer); this.mac.accept = false; this.stateKey = ''; this.apply(); });
+    link.on('closed', () => { clearTimeout(this.policyTimer); this.mac.accept = false; this.stateKey = ''; this.stopDisplay(); this.apply(); });
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old path
     // never connects on the new one; the transport is part of the key, so apply() starts again.
-    link.on('transport', () => this.apply());
-    link.on(T.SCREEN_CTL, (m) => this._onCtl(m));
-    link.on(T.SCREEN_POLICY, (m) => {
+    link.on('transport', () => {
+      if (this.sending?.socket !== this.link.outbound()) this.stopDisplay();
+      this.apply();
+    });
+    link.on(T.SCREEN_CTL, (m, ws) => { if (ws && ws === link.outbound()) this._onCtl(m); });
+    link.on(T.SCREEN_POLICY, (m, ws) => {
+      if (!ws || ws !== link.outbound()) return;
+      if (!m.accept || (this.mac.inputEpoch && m.inputEpoch !== true)) this._revokeInput();
       const n = (v) => (Number.isInteger(v) && v >= 320 && v <= 7680 ? v : 0);
       const size = this.mac.width + 'x' + this.mac.height;
       // A viewer that only says accept keeps the size it told before (Windows viewers send no size).
       const width = n(m.width) || (m.width === undefined ? this.mac.width : 0);
       const height = n(m.height) || (m.height === undefined ? this.mac.height : 0);
-      this.mac = { accept: m.accept === true, width, height, told: true };
+      this.mac = { accept: m.accept === true, width, height, told: true, socket: ws, inputEpoch: m.inputEpoch === true };
       if (this.mode === 'extend' && this.cfg.extendSize === 'mac' && size !== this.mac.width + 'x' + this.mac.height) this.sizeExtend();
       else this.apply();
     });
-    for (const t of RemoteInput.TYPES) link.on(t, (m) => this._input(m));
+    for (const t of RemoteInput.TYPES) link.on(t, (m, ws) => this._input(m, ws));
 
     this.sender.on('state', (session, s) => {
       if (!this.sending || session !== this.sending.session) return;
       Object.assign(this.status, s);
       if (s.status === 'ended' || s.status === 'failed') this._stopSend(true); // apply() retries on the next change
+      this._syncInput();
       this.onChange();
     });
     this.sender.on('stats', (session, st) => {
@@ -68,11 +77,16 @@ class PcScreen {
       this.onChange();
     });
     // A monitor came or went (or changed size): the shared one may be different now.
-    for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) displays.on(ev, () => this.apply());
+    for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) displays.on(ev, () => {
+      this.displayRevision++;
+      if (this.sending?.virtual) this.stopDisplay();
+      this.apply();
+    });
   }
 
   // The device is there (a link event, or the set that made this one for a device already connected).
   welcome() {
+    this.stopDisplay();
     this.mac = { accept: false, width: 0, height: 0, told: false };
     this.stateKey = '';
     clearTimeout(this.policyTimer);
@@ -87,19 +101,26 @@ class PcScreen {
   }
 
   async setMode(mode) {
+    if (this.closing) return;
     // 'last': this side's own Share switch, in the mode last picked here (the viewer's start is Mirror: _onCtl).
     if (mode === 'last') return this.lastMode === 'extend' ? this.extend() : this.setMode('mirror');
     if (!['off', 'mirror', 'extend'].includes(mode) || (this.busy && mode !== 'off')) return;
-    if (mode === 'extend' && !this.vdd.state.installed) mode = 'mirror'; // no virtual display driver
+    if (mode === 'extend' && !this.vdd.state.installed) mode = this.virtualTarget ? 'off' : 'mirror'; // no virtual display driver
     if (mode === 'extend' && this.extendFree && !this.extendFree()) { // one virtual display, another target has it
       this.status.error = 'The virtual display is already used by another device';
       return this.onChange();
     }
     const was = this.mode;
     if (mode !== was && mode !== 'last') this._stopSend(true);
-    if (mode !== 'mirror' && this.virtualTarget) {
+    if (mode === 'extend' && this.virtualTarget) {
       this.virtualTarget = null;
       this.monitorId = null;
+    }
+    if (mode === 'mirror' && this.virtualTarget && !this.vdd.extras.some((v) =>
+      v.slot === this.virtualTarget.slot && v.instance === this.virtualTarget.instance)) {
+      this.status.error = 'That choice isn’t possible now';
+      this.onChange();
+      return;
     }
     if (mode !== 'off') this.lastMode = mode;
     this.mode = mode;
@@ -126,7 +147,7 @@ class PcScreen {
     } else if (was === 'extend' && mode !== 'extend') {
       this.vdd.setOn(false);
     }
-    this.apply();
+    return this.apply();
   }
 
   // The virtual monitor's size: chosen, or what the Mac asks for (else 1920 × 1080).
@@ -182,36 +203,20 @@ class PcScreen {
   }
 
   // The display to share: Extend → the virtual monitor; Mirror → the chosen one (else the main one).
-  async _target() {
-    const all = displays.getAllDisplays();
-    if (this.mode === 'extend') {
+  async _target(mode = this.mode, target = this.virtualTarget) {
+    if (mode === 'extend' || target) {
       if (this.vdd.pending) return null;
-      const mon = await this.vdd.find().catch(() => null);
-      if (this.vdd.pending || this.mode !== 'extend') return null;
-      if (this.vdd.extras?.length) return this.vdd.displayFor(mon, all);
-      if (!mon) return null;
-      let best = null;
-      let gap = 16;
-      for (const d of all) {
-        const r = displays.dipToScreenRect(null, d.bounds);
-        const g = Math.abs(r.x - mon.x) + Math.abs(r.y - mon.y);
-        if (g <= gap) { best = d; gap = g; }
-      }
-      return best;
+      await this.vdd.find();
+      const slot = this.vdd.liveSlot(target, mode === 'extend');
+      return slot && { display: slot.display, virtual: slot };
     }
-    if (this.virtualTarget) {
-      if (this.vdd.pending) return null;
-      await this.vdd.find().catch(() => null);
-      return all.find((d) => String(d.id) === this.virtualDisplayId()) || null;
-    }
-    const d = all.find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) || displays.getPrimaryDisplay();
-    return this.vdd.blocksMirror?.(d) ? null : d;
+    const d = displays.getAllDisplays().find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) || displays.getPrimaryDisplay();
+    return this.vdd.blocksMirror(d) ? null : { display: d };
   }
 
   virtualDisplayId() {
-    const target = this.virtualTarget;
-    if (!target) return '';
-    return this.vdd.extrasView().find((v) => v.slot === target.slot && v.instance === target.instance)?.displayId || '';
+    const d = this.virtualTarget && this.vdd.liveSlot(this.virtualTarget)?.display;
+    return d ? String(d.id) : '';
   }
 
   // After welcome, a policy, a settings or display change.
@@ -230,41 +235,60 @@ class PcScreen {
   }
 
   async _applyOnce() {
-    const connected = this.link.status.state === 'connected';
+    const socket = this.link.outbound();
+    const connected = !!socket && this.link.status.state === 'connected';
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js).
-    const transport = (this.link.current && this.link.current.transport) || 'ip';
-    const want = connected && this.mode !== 'off' && !this.busy && this.mac.accept && transport !== 'ble';
+    const transport = socket?.transport || 'ip';
+    const want = !this.closing && connected && this.mode !== 'off' && !this.busy && this.mac.accept && transport !== 'ble';
     // Why nothing is sent, once per change (#256: "the virtual screen is there, the other side shows nothing").
     this._why(!want && this.mode !== 'off' ? (!connected ? 'its device isn’t connected' : this.busy ? 'the screen is starting'
       : !this.mac.accept ? 'nobody watches there (its viewer’s screen.policy)' : 'the session is on Bluetooth') : '');
     if (!want) return this._stopSend(connected);
     const mode = this.mode;
     const target = this.virtualTarget;
-    const d = await this._target();
+    const revision = this.displayRevision;
+    const monitorId = this.monitorId || this.cfg.monitor;
+    const source = await this._target(mode, target).catch(() => null);
+    const d = source?.display;
     if (!d) this._why(this.mode === 'extend' ? 'the virtual monitor isn’t among the displays (its position as the helper sees it didn’t match any)' : 'no display to share');
     if (!d) return this._stopSend(true);
+    const virtual = source.virtual;
+    const stillCurrent = () => !this.closing && this.mode === mode && !this.busy && this.virtualTarget === target &&
+      (this.monitorId || this.cfg.monitor) === monitorId && this.link.outbound() === socket &&
+      this.mac.accept && this.displayRevision === revision;
+    if (!stillCurrent()) return this._stopSend(true);
     const rect = displays.dipToScreenRect(null, d.bounds);
     const [width, height] = this._streamSize(rect);
     const fps = PcScreen.fps(d, this.cfg.fps);
     // Playback › Steady is set up per session (shared/screencodec.js steady()): a change starts a new one.
     const steady = !!(this.settings.monitor && this.settings.monitor.pacing === 'steady');
-    const key = [d.id, rect.x, rect.y, rect.width, rect.height, width, this.cfg.mbps, this.cfg.sound, fps, transport, steady, this.cfg.capture].join(',');
-    if (this.sending && this.sending.key === key) return;
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-    if (this.mode !== mode || this.virtualTarget !== target || this.link.status.state !== 'connected'
-      || !this.mac.accept || (target && this.virtualDisplayId() !== String(d.id))
-      || (mode === 'extend' && this.vdd.pending)
-      || (mode === 'mirror' && !target && this.vdd.blocksMirror?.(d))) return this._stopSend(true);
+    const key = [virtual?.topology, d.id, rect.x, rect.y, rect.width, rect.height, width, this.cfg.mbps, this.cfg.sound, fps, transport, steady, this.cfg.capture].join(',');
+    if (this.sending?.socket === socket && this.sending.key === key) { this._syncInput(); return; }
+    this._stopSend(true);
+    let sources;
+    try {
+      sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    } catch {
+      if (stillCurrent()) this.status.error = 'Windows didn’t offer that monitor for capture';
+      return;
+    }
+    if (!stillCurrent()) return;
+    const checkSource = async () => {
+      const current = await this._target(mode, target).catch(() => null);
+      return stillCurrent() && current?.display.id === d.id &&
+        sameRect(rect, displays.dipToScreenRect(null, current.display.bounds)) &&
+        (!virtual || (current.virtual?.topology === virtual.topology && current.virtual.monitor.identity === virtual.monitor.identity));
+    };
+    if (!await checkSource()) return;
     const src = sources.find((s) => s.display_id === String(d.id));
     if (!src) {
       this.status.error = 'Windows didn’t offer that monitor for capture';
       return this._stopSend(true);
     }
-    this._stopSend(true);
     const mbps = this.cfg.mbps; // Share screen › Quality, for phones too
     const native = NativeScreen.mode() !== 'chromium' ? { captureRect: rect, captureWidth: rect.width, captureHeight: rect.height } : {};
-    const session = this.sender.start({ sourceId: src.id, ...native, detailSource: { width: rect.width, height: rect.height }, width, height, mbps, fps, steady, audio: this.cfg.sound, offer: { kind: 'screen', width, height } }); // its size: a viewer shapes its window to it (#255)
-    this.sending = { session, displayId: d.id, rect, key };
+    const session = this.sender.start({ sourceId: src.id, ...native, detailSource: { width: rect.width, height: rect.height }, width, height, mbps, fps, steady, audio: this.cfg.sound, offer: { kind: 'screen', width, height } }, virtual ? checkSource : undefined); // its size: a viewer shapes its window to it (#255)
+    this.sending = { session, displayId: d.id, rect, key, socket, virtual, target, mode };
     this.stats = null;
     Object.assign(this.status, { status: 'starting', error: '', name: d.label || src.name, width: rect.width, height: rect.height });
   }
@@ -275,7 +299,7 @@ class PcScreen {
   extend() {
     if (this.vdd.state.checked && !this.vdd.state.installed) {
       if (this.needDriver) this.needDriver();
-      return this.setMode('mirror');
+      return this.setMode(this.virtualTarget ? 'off' : 'mirror');
     }
     return this.setMode('extend');
   }
@@ -288,7 +312,8 @@ class PcScreen {
   // screen.state after welcome and whenever any of it changes (called with every state push).
   sendState() {
     if (this.link.status.state !== 'connected') return void (this.stateKey = '');
-    const msg = { t: T.SCREEN_STATE, on: this.mode !== 'off', mode: this.mode, remote: this.cfg.remote, input: !!this.input.allowed, modes: this._modes(), touch: true };
+    this._syncInput();
+    const msg = { t: T.SCREEN_STATE, on: this.mode !== 'off', mode: this.mode, remote: this.cfg.remote, input: this.virtualTarget ? !!this.inputGrant : !!this.input.allowed, modes: this._modes(), touch: true };
     const key = JSON.stringify(msg);
     if (key === this.stateKey) return;
     this.stateKey = key;
@@ -327,6 +352,7 @@ class PcScreen {
   }
 
   _stopSend(tellMac) {
+    this._revokeInput();
     this.input.release();
     if (!this.sending) return;
     const { session } = this.sending;
@@ -334,20 +360,69 @@ class PcScreen {
     this.stats = null;
     this.status.status = 'off';
     this.sender.stop(session, tellMac);
+    this._syncInput();
   }
 
-  // in.* from the Mac's PC window (no `wid`; those are app windows, pcapps.js): coordinates are
-  // normalized over the shared monitor.
-  _input(m) {
-    if (!this.sending || m.wid != null) return;
-    const r = this.sending.rect;
+  _revokeInput() {
+    if (this.inputGrant) this.input.release();
+    this.inputGrant = null;
+  }
+
+  _syncInput() {
+    const s = this.sending;
+    const socket = this.link.outbound();
+    const scoped = !!this.virtualTarget;
+    const live = scoped && s?.target === this.virtualTarget && this.vdd.liveSlot(s.target);
+    const allowed = !!(live && s.socket === socket && this.mac.socket === socket && this.mac.inputEpoch &&
+      this.mac.accept && this.input.allowed && this.status.status === 'live' &&
+      live.topology === s.virtual.topology && live.display.id === s.displayId &&
+      sameRect(s.rect, displays.dipToScreenRect(null, live.display.bounds)));
+    if (!allowed || this.inputGrant?.sending !== s) this._revokeInput();
+    if (allowed && !this.inputGrant) this.inputGrant = { sending: s, epoch: ++this.inputEpoch, point: null, clicked: false };
+    if (!socket || (!scoped && !this.lastInputState)) return;
+    const grant = this.inputGrant;
+    const msg = { t: T.STREAM_INPUT, on: scoped ? !!grant : !!this.input.allowed };
+    if (scoped) {
+      msg.session = grant?.sending.session ?? null;
+      msg.inputEpoch = grant?.epoch ?? null;
+      if (this.link.peerOs === P.OS.IOS && this.mac.socket !== socket) msg.refreshViewer = true;
+    }
+    const key = JSON.stringify(msg);
+    if (this.lastInputState?.socket !== socket || this.lastInputState.key !== key || this.lastInputState.scoped !== scoped) {
+      if (this.link.send(msg)) this.lastInputState = scoped ? { socket, key, scoped } : null;
+    }
+  }
+
+  _input(m, ws) {
+    const s = this.sending;
+    if (!s || m.wid != null) return;
+    let guard, grant;
+    if (s.target) {
+      this._syncInput();
+      grant = this.inputGrant;
+      if (!grant || ws !== s.socket || m.session !== s.session || m.inputEpoch !== grant.epoch) return;
+      const { monitor } = s.virtual;
+      guard = { screenName: monitor.name, screenIdentity: monitor.identity, screenX: monitor.x,
+        screenY: monitor.y, screenWidth: monitor.width, screenHeight: monitor.height };
+      const xy = Number.isFinite(m.x) && Number.isFinite(m.y);
+      if (xy) grant.point = [Math.max(0, Math.min(1, m.x)), Math.max(0, Math.min(1, m.y))];
+      if (m.t === T.IN_DOWN && xy) grant.clicked = true;
+      if ((m.t === T.IN_DOWN || m.t === T.IN_UP) && !xy) return;
+      if (m.t === T.IN_KEY_DOWN && !grant.clicked) return;
+      if (m.t === T.IN_KEY_UP && !this.input.keyCodes.has(m.code)) return;
+      if (m.t === T.IN_WHEEL && !grant.point) return;
+    }
+    const r = s.rect;
     const at = (x, y) => ({ x: Math.round(r.x + x * (r.width - 1)), y: Math.round(r.y + y * (r.height - 1)) });
-    this.input.handle(m, (x, y) => this.helper.send('moveTo', at(x, y)), null, (x, y, pen) => this.helper.send('pen', { ...at(x, y), pen }),
-      false, (list) => this.helper.send('touch', RemoteInput.touchCmd(list, at)));
+    const move = (x, y) => this.helper.send('moveTo', { ...at(x, y), ...guard });
+    if (grant && m.t === T.IN_WHEEL) move(...grant.point);
+    this.input.handle(m, move, null, (x, y, pen) => this.helper.send('pen', { ...at(x, y), pen, ...guard }),
+      false, (list) => this.helper.send('touch', { ...RemoteInput.touchCmd(list, at), ...guard }), guard);
   }
 
   applyInput() {
     if (!this.settings.pcScreen.input) this.input.release();
+    this._syncInput();
   }
 
   // Monitors for the Mirror picker.
@@ -370,8 +445,10 @@ class PcScreen {
 
   // Sharing ends with the app; the virtual monitor too.
   shutdown() {
+    this.closing = true;
+    clearTimeout(this.policyTimer);
+    this.mode = 'off';
     this._stopSend(true);
-    if (this.mode === 'extend') this.vdd.setOn(false);
   }
 
   view() {

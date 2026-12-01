@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { streamPressure, receiverHook } = require('../shared/fastfile.js');
-const { receivedDir } = require('../shared/received.js');
+const { receivedDir, fileIdentity, sameFile } = require('../shared/received.js');
 
 const T = P.T;
 
@@ -50,9 +50,9 @@ class FileRecv {
     // cont: the first batch's id, shared/outbox.js) goes into them, not into "Photos 2".
     this.kept = new Map(); // first batch id → {dir, tops, placed, at}
     const link = this.link;
-    link.on(T.FILE_OFFER, (m) => this._offer(m));
-    link.on(T.FILE_CHUNK, (m) => this._chunk(m));
-    link.on(T.FILE_END, (m) => this._end(m));
+    link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
+    link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
+    link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
     link.on(T.FILE_CANCEL, (m) => {
       const f = this.bfiles.get(m.id);
       if (!f) return this._drop(m.id);
@@ -86,11 +86,11 @@ class FileRecv {
     this.askedUntil = Date.now() + ms;
   }
 
-  _offer(m) {
+  _offer(m, ws) {
     if (typeof m.id !== 'string' || !m.id || m.id.length > 128 || this.files.has(m.id) || this.bfiles.has(m.id) || m.drop === 'drag') return; // drags: dragrecv.js
     if (this.claims && this.claims(m)) return; // a paste Windows copies itself (dragrecv.js)
     const refuse = (why) => this.link.send({ t: T.FILE_REFUSE, id: m.id, why });
-    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse); // rezume: a document taken here (shared/rezume.js)
+    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ws); // rezume: a document taken here (shared/rezume.js)
     if (!this._accepts()) return refuse('not_allowed');
     const size = Number(m.size);
     if (!Number.isSafeInteger(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
@@ -103,6 +103,11 @@ class FileRecv {
     if (!this._open(f)) return;
     this.link.send({ t: T.FILE_ACCEPT, id: m.id });
     this.onChange();
+  }
+
+  _batchSocket(id, ws) {
+    const b = ws && this.batches.get(this.bfiles.get(id)?.batch);
+    if (b && b.conn !== ws) b.conn = null;
   }
 
   _chunk(m) {
@@ -228,7 +233,7 @@ class FileRecv {
     setTimeout(() => { if (this.expected.get(batch) === expected) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
   }
 
-  _offerBatch(m, refuse) {
+  _offerBatch(m, refuse, ws) {
     const size = Number(m.size);
     const count = Number(m.count);
     if (typeof m.batch !== 'string' || !m.batch || m.batch.length > 128 || !Number.isInteger(count) || count < 1 || count > 10000) return refuse('bad_message');
@@ -245,11 +250,12 @@ class FileRecv {
       const was = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: was ? was.tops : new Map(), paths: new Set(), placed: was ? was.placed : [], cont: was ? m.cont : '', total, got: 0, at: Date.now() };
+      b = { conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: was ? was.tops : new Map(), paths: new Set(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), cont: was ? m.cont : '', total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
       this.expected.delete(m.batch);
     }
     if (b.count !== count || b.kind !== m.drop || b.offered >= b.count) return refuse('bad_message');
+    if (ws && b.conn !== ws) b.conn = null;
     b.offered++;
     const segs = rel.split('/');
     // The rest of a paused or cut-off batch resends only files that never arrived, so a file of its
@@ -303,6 +309,11 @@ class FileRecv {
       this.bfiles.delete(f.id);
       f.removed = true;
       this.link.send({ t: T.FILE_DONE, id: f.id, ok: true, path: f.final });
+      const batch = this.batches.get(f.batch);
+      if (batch) {
+        const top = path.join(batch.dir, path.relative(batch.dir, f.final).split(path.sep)[0]);
+        if (!batch.receipts.has(top)) batch.receipts.set(top, fileIdentity(top));
+      }
       this._batchStep(f.batch, true);
     });
     f.out.end();
@@ -311,7 +322,7 @@ class FileRecv {
   // A Send files batch not finished: its folders, for the rest.
   _keep(batch, b) {
     if (b.kind !== 'send') return;
-    this.kept.set(b.cont || batch, { dir: b.dir, tops: b.tops, placed: b.placed, at: Date.now() });
+    this.kept.set(b.cont || batch, { dir: b.dir, tops: b.tops, placed: b.placed, receipts: b.receipts, at: Date.now() });
     for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this.kept.delete(k);
   }
 
@@ -323,7 +334,8 @@ class FileRecv {
     this.batches.delete(batch);
     this._keep(batch, b);
     this.last = { name: b.placed.length === 1 ? path.basename(b.placed[0]) : b.placed.length + ' items', ok: true, text: 'Paused', at: Date.now() };
-    if (b.ok > 0 && b.placed[0]) this._remember({ name: this.last.name, path: b.placed[0], ok: true, files: b.placed.length });
+    const first = b.placed.find((p) => b.receipts.has(p));
+    if (b.ok > 0 && first) this._remember({ name: this.last.name, path: first, receipt: b.receipts.get(first), from: b.from, ok: true, files: b.placed.length });
     this.onChange();
   }
 
@@ -351,7 +363,8 @@ class FileRecv {
     this.link.send({ t: T.FILES_DONE, batch, ok: b.ok === b.count, where: b.dir, files: b.ok });
     const name = b.placed.length === 1 ? path.basename(b.placed[0]) : b.placed.length + ' items';
     this.last = { name, ok: b.ok > 0, text: b.ok === b.count ? 'Saved to ' + b.dir : (b.count - b.ok) + ' of ' + b.count + ' failed', at: Date.now() };
-    if (b.ok > 0 && b.placed[0]) this._remember({ name, path: b.placed[0], ok: true, files: b.placed.length });
+    const first = b.placed.find((p) => b.receipts.has(p));
+    if (b.ok > 0 && first) this._remember({ name, path: first, receipt: b.receipts.get(first), from: b.from, ok: true, files: b.placed.length });
     else this._remember({ name, ok: false });
     if (b.ok && !b.app && !b.to) {
       if (b.kind === 'paste') this.helper.request('selectItems', { dir: b.dir, names: b.placed.map((p) => path.basename(p)) }).catch(() => {});
@@ -360,7 +373,7 @@ class FileRecv {
     // Files › Put received files on the clipboard: Send files and shares, ready for Ctrl+V (the helper:
     // as Explorer's Copy puts them).
     if (b.ok && !b.to && b.kind === 'send' && this.settings.files.clipReceived) this.helper.request('clipFiles', { paths: b.placed }).catch(() => {});
-    if (this.onBatch) this.onBatch({ batch, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
+    if (this.onBatch) this.onBatch({ batch, conn: b.conn, from: b.from, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed: b.placed, to: b.to });
     this.onChange();
   }
 
@@ -370,7 +383,9 @@ class FileRecv {
     const filePath = r.ok !== false && typeof r.path === 'string' ? r.path : '';
     if (!name && !filePath) return;
     const files = typeof r.files === 'number' && r.files > 1 ? Math.round(r.files) : 0;
-    this.recent.unshift({ name, path: filePath, at: Date.now(), ok: r.ok !== false, ...(files > 1 ? { files } : {}) });
+    const row = { name, path: filePath, at: Date.now(), ok: r.ok !== false, from: r.from || this.link.id, ...(files > 1 ? { files } : {}) };
+    Object.defineProperty(row, 'receipt', { value: Object.hasOwn(r, 'receipt') ? r.receipt : fileIdentity(filePath) });
+    this.recent.unshift(row);
     if (this.recent.length > 30) this.recent.length = 30;
   }
 
@@ -383,9 +398,7 @@ class FileRecv {
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= this.recent.length) return;
     const r = this.recent[index];
     if (!r || r.ok === false || typeof r.path !== 'string' || !r.path) return;
-    let st;
-    try { st = fs.statSync(r.path); } catch (_) { return; }
-    if (!st.isFile() && !st.isDirectory()) return;
+    if (!sameFile(r.receipt, fileIdentity(r.path))) return;
     try {
       const { shell } = require('electron');
       if (shell && typeof shell.showItemInFolder === 'function') shell.showItemInFolder(r.path);

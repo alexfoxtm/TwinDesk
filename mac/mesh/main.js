@@ -1172,15 +1172,15 @@ app.whenReady().then(() => {
   svc.phoneViews.onUsbScreen = svc.ios.onUsbScreen;
   // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
   {
-    const { PhonePhoto, copyPicture, captureTarget } = require('../../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget, captureContext, sendCapture, watchCapture } = require('../../shared/phonephoto.js');
     const pp = new PhonePhoto({
-      send: (m) => svc.phone.active.link.sendToClient(m),
+      send: (owner, m) => sendCapture(server, owner, m),
+      live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(svc.phone.active.link.current, svc.phone.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    phoneDir.on('t:cam.capture', (m, ctx) => { if (m?.on === false) pp.ended(ctx?.deviceId, m.request || ''); });
-    phoneDir.on('closed', (ctx) => pp.ended(ctx?.deviceId));
+    watchCapture(server, pp);
     svc.phonePhoto = pp;
     svc.takePhoto = () => pp.take();
     svc.scanDocument = () => pp.scan();

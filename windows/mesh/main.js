@@ -913,15 +913,15 @@ function startPhone(server, pairing) {
   };
   // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
   {
-    const { PhonePhoto, copyPicture, captureTarget } = require('../../shared/phonephoto.js');
+    const { PhonePhoto, copyPicture, captureTarget, captureContext, sendCapture, watchCapture } = require('../../shared/phonephoto.js');
     phonePhoto = new PhonePhoto({
-      send: (m) => phone.active.link.sendToClient(m),
+      send: (owner, m) => sendCapture(server, owner, m),
+      live: (owner) => !!captureContext(server, owner),
       target: (mode) => captureTarget(phone.active.link.current, phone.info, mode),
       popup: (key, vars) => hud && hud.show('driven', { key, vars }),
       copy: (f) => copyPicture(require('electron'), f),
     });
-    pl.on('t:cam.capture', (m, ctx) => { if (m?.on === false) phonePhoto.ended(ctx?.deviceId, m.request || ''); });
-    pl.on('closed', (ctx) => phonePhoto?.ended(ctx?.deviceId));
+    watchCapture(server, phonePhoto);
   }
   // Explorer's right-click › TwinDesk: Send to phone, Import / Capture from phone (the active phone).
   explorer = new Explorer({
@@ -1351,7 +1351,7 @@ function applyLocalApi() {
 // File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
 function showFileShelf() {
   if (!fileRecv || modulesAtStart.includes('files')) return;
-  fileShelf ||= new (require('../../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], t });
+  fileShelf ||= new (require('../../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], receiptOnly: true, t });
   fileShelf.show();
 }
 
@@ -1957,7 +1957,12 @@ function loadMic() {
   return mic;
 }
 
-app.on('before-quit', () => {
+let displayShutdown;
+let displayShutdownComplete = false;
+app.on('before-quit', (event) => {
+  if (displayShutdownComplete) return;
+  if (displayShutdown) { event.preventDefault(); return; }
+  if (vdd) event.preventDefault();
   fileShelf?.shutdown();
   hub?.filesRelay?.shutdown();
   require('../syscapture').shutdown(); // a speaker mute it made, given back
@@ -1969,7 +1974,7 @@ app.on('before-quit', () => {
   saveBounds();
   if (discovery) discovery.stop();
   if (pcScreen) pcScreen.shutdown();
-  if (vdd?.extras.length) vdd.setExtras([]);
+  if (vdd) displayShutdown = vdd.shutdown();
   if (pcApps) pcApps.shutdown();
   if (peerApps) peerApps.shutdown();
   if (fileClip) fileClip.shutdown();
@@ -1983,7 +1988,13 @@ app.on('before-quit', () => {
   if (phoneHub && phoneHub.share) phoneHub.share.stop();
   if (phoneHub && phoneHub.phoneNet) phoneHub.phoneNet.close(); // this computer's proxy as it was (shared/phonenet.js)
   if (callwin) callwin.close();
-  if (kvm) kvm.shutdown(); // gives back any captured input and stops the helper
+  const finish = () => {
+    if (kvm) kvm.shutdown(); // gives back any captured input and stops the helper
+    displayShutdownComplete = true;
+    if (displayShutdown) app.quit();
+  };
+  if (displayShutdown) displayShutdown.then(finish, (e) => { console.error('[share] display shutdown:', e.message); finish(); });
+  else finish();
 });
 
 // Closing the main window only hides it; the app lives in the tray until Quit.

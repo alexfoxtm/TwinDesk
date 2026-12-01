@@ -89,9 +89,12 @@ final class Store {
 
     func host(_ id: String, _ list: String = "hosts") -> Computer? { hosts(list).first { $0.id == id } }
 
-    func putHost(_ h: Computer, _ list: String = "hosts") {
+    func putHost(_ h: Computer, _ list: String = "hosts", newPairing: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         let hosts = readHosts(list)
+        if list == "hosts", newPairing || !hosts.contains(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os && $0.token == h.token }) {
+            d.removeObject(forKey: TaskAlerts.preferenceKey(h.id))
+        }
         var saved = h
         if let old = hosts.first(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os }) {
             if saved.tailnetNode == nil { saved.tailnetNode = old.tailnetNode }
@@ -134,6 +137,7 @@ final class Store {
         lock.lock(); defer { lock.unlock() }
         writeHosts(readHosts(list).filter { $0.id != id }, list)
         d.removeObject(forKey: "sync.\(id)")
+        if list == "hosts" { d.removeObject(forKey: TaskAlerts.preferenceKey(id)) }
     }
 
     // ---- settings ----

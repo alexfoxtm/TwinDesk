@@ -98,7 +98,7 @@ final class Clip: Feature {
         lastIn = text
         lastOut = nil // what went out before may be copied and go again (#223)
         expectEcho()
-        remember(Item(dir: "in", text: text))
+        remember(Item(dir: "in", text: text), source: core.host)
         if autoCopy || UIApplication.shared.applicationState == .active { write(text) }
         if notify && UIApplication.shared.applicationState != .active {
             Notifier.shared.clipIn(text, from: core.link.host?.name ?? "Computer", copied: autoCopy)
@@ -239,8 +239,8 @@ final class Clip: Feature {
 
     func clearHistory() { history = []; core.changed() }
 
-    private func remember(_ item: Item) {
-        if !item.pic { core.history.addClip(item.dir, item.text) } // History.swift
+    private func remember(_ item: Item, source: Computer? = nil) {
+        if !item.pic { core.history.addClip(item.dir, item.text, source: source) } // History.swift
         history.removeAll { $0.text == item.text }
         history.insert(item, at: 0)
         if history.count > 20 { history.removeLast(history.count - 20) }
