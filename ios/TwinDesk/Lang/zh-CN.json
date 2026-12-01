@@ -293,6 +293,7 @@
   "Keeps the connection in the background": "在后台保持连接",
   "Kept encrypted on this device for {count} days": "在这台设备上加密保存 {count} 天",
   "Key": "按键",
+  "Hide keyboard": "隐藏键盘",
   "Keyboard": "键盘",
   "Keyboard and mouse": "键盘与鼠标",
   "Keyboard is off on {name}": "{name} 上的键盘已关闭",

@@ -293,6 +293,7 @@
   "Keeps the connection in the background": "Bağlantıyı arka planda tutar",
   "Kept encrypted on this device for {count} days": "Bu cihazda {count} gün şifreli saklanır",
   "Key": "Tuş",
+  "Hide keyboard": "Klavyeyi gizle",
   "Keyboard": "Klavye",
   "Keyboard and mouse": "Klavye ve fare",
   "Keyboard is off on {name}": "{name} üzerinde klavye kapalı",

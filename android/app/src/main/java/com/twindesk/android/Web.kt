@@ -272,6 +272,7 @@ class Screen(core: Core) : Feature(core) {
     private val pendingTimer = Handler(Looper.getMainLooper())
     private val viewerRetry = ViewerRetry(SystemClock::elapsedRealtime)
     private var viewerSize: Pair<Int, Int>? = null
+    private var captureSizePending = false
     private var sharingRoute: Any? = null
     private val pendingTick = Runnable { onPendingClock() }
     @Volatile var viewing = false; private set
@@ -354,6 +355,7 @@ class Screen(core: Core) : Feature(core) {
         viewerRetry.cancel()
         host = h
         viewerSize = w to hpx
+        captureSizePending = false
         resetVideo()
         viewing = true
         core.link.netemMark(core.link.sessionMarker(), "viewer_open")
@@ -373,11 +375,17 @@ class Screen(core: Core) : Feature(core) {
     }
 
     // The same viewer resized: update Extend's shape without restarting sharing or its controls.
-    fun resize(h: WebHost, w: Int, hpx: Int) {
+    fun resize(h: WebHost, w: Int, hpx: Int, keepCapture: Boolean = false) {
         if (host !== h || !viewing || w <= 0 || hpx <= 0) return
         viewerSize = w to hpx
         if (core.link.ble) waitWifi = w to hpx
-        else core.send(msg("screen.policy", "accept" to true, "width" to w, "height" to hpx))
+        // Resizing the Mac's active virtual display replaces the capture target and its input
+        // grant. A fold only resizes the local page. The next explicit Extend can use the new size.
+        else if (keepCapture && sharing) captureSizePending = true
+        else {
+            captureSizePending = false
+            core.send(acceptance(w, hpx))
+        }
     }
 
     private fun policy(w: Int, hpx: Int) {
@@ -511,6 +519,7 @@ class Screen(core: Core) : Feature(core) {
         if (host !== h) return
         viewerRetry.cancel()
         viewerSize = null
+        captureSizePending = false
         previewSheet(false)
         host = null
         resetVideo(keepDoctor = true)
@@ -834,6 +843,10 @@ class Screen(core: Core) : Feature(core) {
         cancelDesktopWait()
         stickyNote = false
         spaceNote = ""
+        if (captureSizePending && mode == "extend" && (!sharing || this.mode != "extend") && core.link.connected && !core.link.ble) {
+            viewerSize?.let { (w, h) -> core.send(acceptance(w, h)) }
+            captureSizePending = false
+        }
         control(share = true, mode = mode)
         core.changed()
     }

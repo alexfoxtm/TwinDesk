@@ -134,7 +134,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (!widgetEntry) TwinService.start(this)
-        setContent { Theme { App(Core.get(this), resumed.value, focusGains) } }
+        val fold = FoldWindow(this)
+        setContent { Theme { fold.Content {
+            // Keep navigation and paired-device actions together in a clear pane.
+            FoldLayout(Modifier.background(pal.content), content = { App(Core.get(this@MainActivity), resumed.value, focusGains) })
+        } } }
         openTab.value = intent?.getStringExtra("tab")
         if (intent?.getBooleanExtra("update", false) == true) Core.get(this).updates.installNow() // the update notification
     }
@@ -383,7 +387,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { tab = it; more = false }
         MainActivity.openTab.value = null
     }
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val wide = LocalConfiguration.current.screenWidthDp >= 600 && LocalWindowHinge.current.value?.splitsWindow != true
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
     if (!shell.adbOff) adbAsked = false

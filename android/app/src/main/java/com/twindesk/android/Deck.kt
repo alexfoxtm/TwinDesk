@@ -428,60 +428,70 @@ fun DeckFull(core: Core, close: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v
     val d = core.deck
     val spaces = d.spaces
+    val folded = LocalWindowHinge.current.value?.splitsWindow == true
     var touched by remember { mutableStateOf(false) } // the first touch anywhere puts the hint away
-    Box(Modifier.fillMaxSize().background(if (d.wallpaper) Color.Black.copy(alpha = 0.28f) else d.lookBg ?: pal.content).windowInsetsPadding(WindowInsets.safeDrawing).padding(6.dp)
-        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); waitForUpOrCancellation(PointerEventPass.Initial); touched = true } }) {
-        if (d.layout == null || spaces.isEmpty()) {
-            Text(tr("Waiting for {name}…", "name" to (core.host?.name ?: "")), color = pal.muted, modifier = Modifier.align(Alignment.Center))
-            CloseButton(Modifier.align(Alignment.TopEnd), close)
-            return@Box
-        }
-        // Levels, devices and the computer's use for the tiles, while it shows.
-        LaunchedEffect(Unit) { while (true) { d.askState(); delay(3000) } }
-        var spaceId by rememberSaveable { mutableStateOf(spaces.first().optString("id")) }
-        val space = spaces.firstOrNull { it.optString("id") == spaceId } ?: spaces.first()
-        val pageOf = remember { mutableStateMapOf<String, String>() } // each space's page
-        var step by remember { mutableStateOf(0 to 0) } // a three-finger page turn: (count, direction)
-        var flash by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(flash) { if (flash != null) { delay(900); flash = null } }
-        val ctx = LocalContext.current
-        val show = { to: JSONObject -> spaceId = to.optString("id"); flash = to.str("name", 30) }
-        val toSpace = { to: JSONObject -> show(to) }
-        // Along the screen's long side the next space, across it the next page; round and round.
-        val swipe = { dx: Int, dy: Int ->
-            val (sp, pg) = if (d.portrait) dy to dx else dx to dy
-            val i = spaces.indexOf(space)
-            if (sp != 0) { if (spaces.size > 1) toSpace(spaces[Math.floorMod(i + sp, spaces.size)]) }
-            else if (space.optString("kind") != "windows") step = (step.first + 1) to pg
-        }
-        val swipeNow by rememberUpdatedState(swipe) // the detector outlives recompositions
-        // Showing the way to the window space: the first time a short picture that must be followed
-        // (then a tour of it), after that a nudge and a tab each time the Deck opens elsewhere, there
-        // until the first touch (a tile, a swipe, the tab itself).
-        val win = spaces.firstOrNull { it.optString("kind") == "windows" }
-        var intro by remember { mutableStateOf(win != null && !tourDone(ctx, "intro")) }
-        var tour by remember { mutableStateOf(!tourDone(ctx, "windows")) }
-        val nudge = remember { Animatable(0f) }
-        var hint by remember { mutableStateOf(win != null && !intro && space.optString("kind") != "windows") }
-        LaunchedEffect(hint) { if (!hint) nudge.animateTo(0f, tween(200)) }
-        LaunchedEffect(touched) { if (touched) hint = false }
-        val toWindows = { win?.let { toSpace(it) }; Unit }
-        Column(Modifier.fillMaxSize().threeFingerSwipe(d.swipeSpaces) { dx, dy -> swipeNow(dx, dy) }
-            .graphicsLayer { val o = -nudge.value * 28.dp.toPx(); if (d.portrait) translationY = o else translationX = o }) {
-            if (space.optString("kind") == "windows") Column(Modifier.weight(1f)) { WindowSpace(d, space) }
-            else TileSpace(core, d, space, pageOf, editing = false, full = true, step = step, onPage = { flash = it }) { to -> spaces.firstOrNull { it.optString("id") == to }?.let(toSpace) }
-            d.done?.second?.takeIf { it.isNotEmpty() && it != "busy" }?.let { Text(tr(it), color = pal.bad, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
-        }
-        if (hint && win != null && space.optString("kind") != "windows") SwipeHint(d, win.str("name", 30).ifEmpty { tr("Windows") }, nudge, toWindows)
-        CloseButton(Modifier.align(Alignment.TopEnd).alpha(0.55f), close)
-        if (intro) DeckIntro(d) { tourSet(ctx, "intro"); intro = false; win?.let(show) }
-        else if (tour && space.optString("kind") == "windows") WindowTour { tourSet(ctx, "windows"); tour = false }
-        flash?.let {
-            Box(Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 18.dp, vertical = 10.dp)) {
-                Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    FoldLayout(
+        modifier = Modifier.background(if (d.wallpaper) Color.Black.copy(alpha = 0.28f) else d.lookBg ?: pal.content)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); waitForUpOrCancellation(PointerEventPass.Initial); touched = true } },
+        content = {
+            Box(Modifier.fillMaxSize().padding(6.dp)) {
+                if (d.layout == null || spaces.isEmpty()) {
+                    Text(tr("Waiting for {name}…", "name" to (core.host?.name ?: "")), color = pal.muted, modifier = Modifier.align(Alignment.Center))
+                    if (!folded) CloseButton(Modifier.align(Alignment.TopEnd), close)
+                    return@Box
+                }
+                // Levels, devices and the computer's use for the tiles, while it shows.
+                LaunchedEffect(Unit) { while (true) { d.askState(); delay(3000) } }
+                var spaceId by rememberSaveable { mutableStateOf(spaces.first().optString("id")) }
+                val space = spaces.firstOrNull { it.optString("id") == spaceId } ?: spaces.first()
+                val pageOf = remember { mutableStateMapOf<String, String>() } // each space's page
+                var step by remember { mutableStateOf(0 to 0) } // a three-finger page turn: (count, direction)
+                var flash by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(flash) { if (flash != null) { delay(900); flash = null } }
+                val ctx = LocalContext.current
+                val show = { to: JSONObject -> spaceId = to.optString("id"); flash = to.str("name", 30) }
+                val toSpace = { to: JSONObject -> show(to) }
+                // Along the screen's long side the next space, across it the next page; round and round.
+                val swipe = { dx: Int, dy: Int ->
+                    val (sp, pg) = if (d.portrait) dy to dx else dx to dy
+                    val i = spaces.indexOf(space)
+                    if (sp != 0) { if (spaces.size > 1) toSpace(spaces[Math.floorMod(i + sp, spaces.size)]) }
+                    else if (space.optString("kind") != "windows") step = (step.first + 1) to pg
+                }
+                val swipeNow by rememberUpdatedState(swipe) // the detector outlives recompositions
+                // Showing the way to the window space: the first time a short picture that must be followed
+                // (then a tour of it), after that a nudge and a tab each time the Deck opens elsewhere, there
+                // until the first touch (a tile, a swipe, the tab itself).
+                val win = spaces.firstOrNull { it.optString("kind") == "windows" }
+                var intro by remember { mutableStateOf(win != null && !tourDone(ctx, "intro")) }
+                var tour by remember { mutableStateOf(!tourDone(ctx, "windows")) }
+                val nudge = remember { Animatable(0f) }
+                var hint by remember { mutableStateOf(win != null && !intro && space.optString("kind") != "windows") }
+                LaunchedEffect(hint) { if (!hint) nudge.animateTo(0f, tween(200)) }
+                LaunchedEffect(touched) { if (touched) hint = false }
+                val toWindows = { win?.let { toSpace(it) }; Unit }
+                Column(Modifier.fillMaxSize().threeFingerSwipe(d.swipeSpaces) { dx, dy -> swipeNow(dx, dy) }
+                    .graphicsLayer { val o = -nudge.value * 28.dp.toPx(); if (d.portrait) translationY = o else translationX = o }) {
+                    if (space.optString("kind") == "windows") Column(Modifier.weight(1f)) { WindowSpace(d, space) }
+                    else TileSpace(core, d, space, pageOf, editing = false, full = true, step = step, onPage = { flash = it }) { to -> spaces.firstOrNull { it.optString("id") == to }?.let(toSpace) }
+                    d.done?.second?.takeIf { it.isNotEmpty() && it != "busy" }?.let { Text(tr(it), color = pal.bad, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
+                }
+                if (hint && win != null && space.optString("kind") != "windows") SwipeHint(d, win.str("name", 30).ifEmpty { tr("Windows") }, nudge, toWindows)
+                if (!folded) CloseButton(Modifier.align(Alignment.TopEnd).alpha(0.55f), close)
+                if (intro) DeckIntro(d) { tourSet(ctx, "intro"); intro = false; win?.let(show) }
+                else if (tour && space.optString("kind") == "windows") WindowTour { tourSet(ctx, "windows"); tour = false }
+                flash?.let {
+                    Box(Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
-        }
-    }
+        },
+        controls = {
+            if (folded) CloseButton(Modifier.align(Alignment.TopEnd).padding(6.dp).alpha(0.55f), close)
+        },
+    )
 }
 
 // The small × in the full-screen Deck's corner.
@@ -713,16 +723,21 @@ class DeckActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        val fold = FoldWindow(this)
         setContent {
-            Theme {
+            Theme { fold.Content {
                 val v by core.version.collectAsState()
                 @Suppress("UNUSED_EXPRESSION") v
                 // Disconnected, or the computer took the Deck away: closed.
                 if (core.host == null || !core.deck.offered) LaunchedEffect(Unit) { delay(1500); if (core.host == null || !core.deck.offered) finish() }
-                LaunchedEffect(core.deck.portrait) { hold(core.deck.portrait) }
+                val folded = LocalWindowHinge.current.value?.splitsWindow == true
+                LaunchedEffect(core.deck.portrait, folded) {
+                    if (folded) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                    else hold(core.deck.portrait)
+                }
                 LaunchedEffect(core.deck.wallpaper) { wallpaper(core.deck.wallpaper) }
                 DeckFull(core) { finish() }
-            }
+            } }
         }
     }
 

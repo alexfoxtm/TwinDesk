@@ -56,13 +56,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -71,10 +75,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 class ViewerActivity : ComponentActivity() {
     private var host: WebHost? = null
     private lateinit var rail: MirrorRail
+    private lateinit var fold: FoldWindow
     private var started by mutableStateOf(false)
     private var attached = false
     private var viewport: Pair<Int, Int>? = null
@@ -114,10 +120,11 @@ class ViewerActivity : ComponentActivity() {
                 h.view.postDelayed(resize, 250)
             }
         }
-        setContent { Theme {
+        fold = FoldWindow(this)
+        setContent { Theme { fold.Content {
             ViewerOrientationEffect(core)
             Viewer(core, h, rail, started) { finish() }
-        } }
+        } } }
         rail.attach()
         rail.showEdge(core.host?.os != "mac")
     }
@@ -152,7 +159,7 @@ class ViewerActivity : ComponentActivity() {
         val next = if (core.host?.os == "mac") w to hpx else maxOf(w, hpx) to minOf(w, hpx)
         if (viewport == next) return
         viewport = next
-        if (attached) core.screen.resize(h, next.first, next.second)
+        if (attached) core.screen.resize(h, next.first, next.second, keepCapture = fold.hasHinge)
         else { attached = true; core.screen.attach(h, next.first, next.second) }
     }
 
@@ -193,7 +200,14 @@ class ViewerActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun ViewerFrame(core: Core, host: WebHost, close: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+internal fun ViewerFrame(
+    core: Core,
+    host: WebHost,
+    close: () -> Unit,
+    pictureOverlay: @Composable BoxScope.() -> Unit = {},
+    rail: MirrorRail,
+    content: @Composable BoxScope.() -> Unit,
+) {
     val v by core.version.collectAsState()
     @Suppress("UNUSED_EXPRESSION") v
     val s = core.screen
@@ -204,10 +218,20 @@ internal fun ViewerFrame(core: Core, host: WebHost, close: () -> Unit, content: 
         else if (seenOn && s.autoOpened && s.state != null) close()
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
-        AndroidView(factory = { host.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize())
-        content()
-    }
+    val folded = LocalWindowHinge.current.value?.splitsWindow == true
+    FoldLayout(Modifier.background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout),
+        content = {
+            AndroidView(factory = { host.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize())
+            pictureOverlay()
+        },
+        controlsModifier = Modifier.onGloballyPositioned {
+            val p = it.positionInWindow()
+            val left = p.x.roundToInt()
+            val top = p.y.roundToInt()
+            rail.alignEdge(if (folded) IntRect(left, top, left + it.size.width, top + it.size.height) else null)
+        },
+        controls = content,
+    )
 }
 
 @Composable
@@ -218,6 +242,7 @@ internal fun BoxScope.ViewerChrome(
     started: Boolean,
     barState: MutableState<Boolean>,
     keyboard: Boolean,
+    overviewState: MutableState<Boolean>,
     toggleKeyboard: () -> Unit,
     stop: () -> Unit,
     close: () -> Unit,
@@ -227,7 +252,7 @@ internal fun BoxScope.ViewerChrome(
     val revision by core.version.collectAsState()
     @Suppress("UNUSED_EXPRESSION") revision
     var bar by barState
-    var overview by remember(core.host?.id) { mutableStateOf(false) }
+    var overview by overviewState
     var menu by remember(core.host?.id) { mutableStateOf("") }
     var action by remember { mutableStateOf(0) }
     val reduceMotion = android.provider.Settings.Global.getFloat(
@@ -237,6 +262,7 @@ internal fun BoxScope.ViewerChrome(
     ) == 0f
     val touchExploration = LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
     val s = core.screen
+    val folded = LocalWindowHinge.current.value?.splitsWindow == true
     val macViewer = core.host?.os == "mac"
     val modes = if (s.remote) s.modes else emptyList()
     LaunchedEffect(macViewer) {
@@ -244,8 +270,9 @@ internal fun BoxScope.ViewerChrome(
         menu = ""
     }
     BackHandler(menu.isNotEmpty()) { menu = ""; action++ }
-    LaunchedEffect(bar, s.spaceNote, menu, overview, action, keyboard, macViewer, s.sharing, touchExploration) {
-        if (bar && menu.isEmpty() && !overview && s.spaceNote.isEmpty() && !keyboard &&
+    LaunchedEffect(folded) { if (folded) bar = true }
+    LaunchedEffect(bar, s.spaceNote, menu, overview, action, keyboard, macViewer, s.sharing, touchExploration, folded) {
+        if (!folded && bar && menu.isEmpty() && !overview && s.spaceNote.isEmpty() && !keyboard &&
             (!macViewer || (s.sharing && !touchExploration))) {
             delay(4000)
             bar = false
@@ -303,7 +330,12 @@ internal fun BoxScope.ViewerChrome(
                     onResolution = { value -> if (core.link.connected && core.host?.os == "mac" && s.remote && s.sharing) core.sync.setValue("res", value) },
                     onScale = { s.setViewScale(host, it) },
                     sheetReady = sheetReady,
-                    onOverview = { overview = true; menu = ""; action++ },
+                    onOverview = {
+                        if (folded && keyboard) toggleKeyboard()
+                        overview = true
+                        menu = ""
+                        action++
+                    },
                     modes = modes,
                     mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
                     displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
@@ -395,6 +427,13 @@ internal fun BoxScope.ViewerChrome(
             )
         }
     }
+}
+
+@Composable
+internal fun OverviewPictureShield() {
+    Box(Modifier.fillMaxSize().clickable(
+        interactionSource = null, indication = null, onClick = {},
+    ).semantics { hideFromAccessibility() })
 }
 
 @Composable

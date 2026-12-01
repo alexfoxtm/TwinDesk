@@ -161,6 +161,7 @@ struct DeckView: View {
 struct DeckScreen: View {
     @EnvironmentObject var core: Core
     @EnvironmentObject var ui: AppUI
+    @Environment(\.duoHinge) private var hinge
     @State private var spaceId = ""
     @State private var pageOf: [String: String] = [:]
     @State private var step = (n: 0, dir: 0)
@@ -182,52 +183,78 @@ struct DeckScreen: View {
         let _ = core.tick
         let d = core.deck
         let spaces = d.spaces
-        ZStack(alignment: .topTrailing) {
-            (d.lookBg.isEmpty ? TDColor.bg : deckColor(d.lookBg)).ignoresSafeArea()
-            if phase != .shown {
-                DeckBusy(text: phase == .closing ? tr("Closing Deck…") : tr("Loading Deck…")).transition(.opacity)
-            } else if d.layout == nil || spaces.isEmpty || !core.connected {
-                Text(tr("Waiting for {name}…", ["name": core.host?.name ?? ""])).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                let space = spaces.first { $0.str("id") == spaceId } ?? spaces[0]
-                VStack(spacing: 4) {
-                    if space.str("kind") == "windows" { DeckWindowSpace(space: space) }
-                    else {
-                        DeckTileSpace(space: space, pageId: Binding(get: { pageOf[space.str("id")] ?? "" }, set: { pageOf[space.str("id")] = $0 }),
-                                      editing: false, full: true, step: step.n, stepDir: step.dir, onPage: { flash = $0 }, toSpace: { go(to: $0) })
+        GeometryReader { geometry in
+            let whole = CGRect(origin: .zero, size: geometry.size)
+            let panes = hinge.panes(in: geometry)
+            let picture = panes?.picture ?? whole
+            let controls = panes?.controls ?? whole
+            ZStack {
+                (d.lookBg.isEmpty ? TDColor.bg : deckColor(d.lookBg)).ignoresSafeArea()
+                ZStack {
+                    if phase != .shown {
+                        DeckBusy(text: phase == .closing ? tr("Closing Deck…") : tr("Loading Deck…")).transition(.opacity)
+                    } else if d.layout == nil || spaces.isEmpty || !core.connected {
+                        Text(tr("Waiting for {name}…", ["name": core.host?.name ?? ""])).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        let space = spaces.first { $0.str("id") == spaceId } ?? spaces[0]
+                        VStack(spacing: 4) {
+                            if space.str("kind") == "windows" { DeckWindowSpace(space: space) }
+                            else {
+                                DeckTileSpace(space: space, pageId: Binding(get: { pageOf[space.str("id")] ?? "" }, set: { pageOf[space.str("id")] = $0 }),
+                                              editing: false, full: true, step: step.n, stepDir: step.dir, onPage: { flash = $0 }, toSpace: { go(to: $0) })
+                            }
+                            if let why = d.done?.why, !why.isEmpty, why != "busy" {
+                                Text(tr(why)).font(.caption).foregroundStyle(TDColor.bad).lineLimit(1)
+                            }
+                        }
+                        .padding(6)
+                        .offset(x: d.portrait ? 0 : -nudge, y: d.portrait ? -nudge : 0)
+                        .background(ThreeFingerSwipe(enabled: d.swipeSpaces || (intro && win != nil)) { dx, dy in swipe(dx, dy) })
+                        if hint, let w = win, space.str("kind") != "windows" {
+                            DeckSwipeHint(name: w.str("name", max: 30).isEmpty ? tr("Windows") : w.str("name", max: 30), portrait: d.portrait) { hint = false; go(to: w.str("id")) }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: d.portrait ? .bottom : .trailing)
+                                .transition(.opacity)
+                        }
                     }
-                    if let why = d.done?.why, !why.isEmpty, why != "busy" {
-                        Text(tr(why)).font(.caption).foregroundStyle(TDColor.bad).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foldFrame(picture)
+                if phase == .shown {
+                    Button { close() } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(TDColor.text)
+                            .frame(width: 30, height: 30).background(TDColor.control, in: Circle())
+                    }
+                    .opacity(0.55).padding(8)
+                    .accessibilityLabel(tr("Close"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .foldFrame(controls)
+                }
+                ZStack {
+                    if phase == .shown, !(d.layout == nil || spaces.isEmpty || !core.connected), let w = win {
+                        let here = spaces.first { $0.str("id") == spaceId } ?? spaces[0]
+                        if intro { DeckIntro(portrait: d.portrait) { finishIntro(w) } }
+                        else if tour && here.str("kind") == "windows" { DeckWindowTour { DeckTourStore.set("windows"); tour = false } }
+                    }
+                    if let f = flash {
+                        Text(f).font(.headline).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
                     }
                 }
-                .padding(6)
-                .offset(x: d.portrait ? 0 : -nudge, y: d.portrait ? -nudge : 0)
-                .background(ThreeFingerSwipe(enabled: d.swipeSpaces || (intro && win != nil)) { dx, dy in swipe(dx, dy) })
-                if hint, let w = win, space.str("kind") != "windows" {
-                    DeckSwipeHint(name: w.str("name", max: 30).isEmpty ? tr("Windows") : w.str("name", max: 30), portrait: d.portrait) { hint = false; go(to: w.str("id")) }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: d.portrait ? .bottom : .trailing)
-                        .transition(.opacity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foldFrame(picture)
+            }
+            .onChange(of: panes != nil) { folded in
+                guard phase != .closing else { return }
+                if folded {
+                    turns += 1
+                    Orientation.free()
+                    phase = .shown
+                } else {
+                    holdOrientation(portrait: d.portrait)
                 }
-            }
-            if phase == .shown {
-                Button { close() } label: {
-                    Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(TDColor.text)
-                        .frame(width: 30, height: 30).background(TDColor.control, in: Circle())
-                }
-                .opacity(0.55).padding(8)
-                .accessibilityLabel(tr("Close"))
-            }
-            if phase == .shown, !(d.layout == nil || spaces.isEmpty || !core.connected), let w = win {
-                let here = spaces.first { $0.str("id") == spaceId } ?? spaces[0]
-                if intro { DeckIntro(portrait: d.portrait) { finishIntro(w) } }
-                else if tour && here.str("kind") == "windows" { DeckWindowTour { DeckTourStore.set("windows"); tour = false } }
-            }
-            if let f = flash {
-                Text(f).font(.headline).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
-                    .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
             }
         }
         // The first touch anywhere (a tile, a swipe, the tab itself) puts the hint away.
@@ -235,7 +262,8 @@ struct DeckScreen: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onAppear {
-            turn(portrait: core.deck.portrait)
+            if hinge == .partial { Orientation.free(); phase = .shown }
+            else { turn(portrait: core.deck.portrait) }
             Awake.hold("deck", true)
             core.media.page(true) // what plays there, for a media widget
         }
@@ -244,7 +272,9 @@ struct DeckScreen: View {
             Awake.hold("deck", false)
             core.media.page(false)
         }
-        .onChange(of: core.deck.portrait) { p in if phase != .closing { turn(portrait: p) } }
+        .onChange(of: core.deck.portrait) { p in
+            if phase != .closing && hinge != .partial { turn(portrait: p) }
+        }
         .task(id: "\(win?.str("id") ?? "")\(phase == .shown)") {
             // Each opening away from the window space: the tiles nudge towards it twice, a tab shows the swipe.
             guard phase == .shown, win != nil, !intro, !hint else { return }
@@ -278,11 +308,14 @@ struct DeckScreen: View {
         phase = .loading
         turns += 1
         let n = turns
-        if p { Orientation.portrait() } else { Orientation.landscape() }
+        holdOrientation(portrait: p)
         Task { @MainActor in
             await Self.settle(1.5) { let s = Orientation.size; return s.width > 0 && (s.width > s.height) != p }
             if turns == n && phase == .loading { withAnimation(.easeOut(duration: 0.2)) { phase = .shown } }
         }
+    }
+    private func holdOrientation(portrait: Bool) {
+        if portrait { Orientation.portrait() } else { Orientation.landscape() }
     }
     // The tiles away first, the phone upright again (an iPad free as it was), then the Deck gone.
     private func close() {
@@ -654,7 +687,7 @@ struct DeckTileSpace: View {
                 }
             }
         }
-        .sheet(item: $open) { t in DeckTileEditor(tileId: t.id).environmentObject(core) }
+        .sheet(item: $open) { t in DeckTileEditor(tileId: t.id).modifier(FoldClearPane(actions: true)).environmentObject(core) }
         .onChange(of: step) { _ in
             let pages = (space["pages"] as? [JSON]) ?? []
             let idx = max(0, pages.firstIndex { $0.str("id") == pageId } ?? 0)

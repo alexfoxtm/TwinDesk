@@ -93,6 +93,23 @@ class MirrorRail(
         if (::overlay.isInitialized) overlay.visibility = if (show) View.VISIBLE else View.GONE
     }
 
+    internal fun alignEdge(pane: androidx.compose.ui.unit.IntRect?) {
+        if (!::overlay.isInitialized) return
+        val parent = overlay.parent as? View ?: return
+        val location = IntArray(2)
+        parent.getLocationInWindow(location)
+        val w = pane?.width ?: ViewGroup.LayoutParams.MATCH_PARENT
+        val h = pane?.height ?: ViewGroup.LayoutParams.MATCH_PARENT
+        val x = pane?.let { it.left - location[0] } ?: 0
+        val y = pane?.let { it.top - location[1] } ?: 0
+        val params = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (params.width == w && params.height == h && params.leftMargin == x && params.topMargin == y) return
+        overlay.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.LEFT or Gravity.TOP).apply {
+            leftMargin = x
+            topMargin = y
+        }
+    }
+
     var autoRotate by mutableStateOf(true)
         private set
 

@@ -18,6 +18,8 @@ final class Screen: Feature {
     private(set) var autoOpened = false
     private var host: WebHost?
     private var viewerComputer: String?
+    private var viewerViewport: CGSize = .zero
+    private var foldAware = false
     private var lastInfo: JSON?
     private var wantStart = false
     private var startedByUs = false
@@ -52,10 +54,11 @@ final class Screen: Feature {
 
     func repost() { host?.post(opts()) }
 
-    // The viewer opened: stream to us at this screen's size in pixels, held landscape (the computer
-    // makes Extend this shape).
-    func attach(_ h: WebHost) {
+    // The computer uses the viewer's size at the start of Extend.
+    func attach(_ h: WebHost, viewport: CGSize, foldAware: Bool) {
         host = h
+        viewerViewport = viewport
+        self.foldAware = foldAware
         viewerComputer = core.link.host?.id
         viewing = true
         h.onEvent = { [weak self, weak h] ev, data in
@@ -78,6 +81,8 @@ final class Screen: Feature {
         netemOffer = nil
         let computer = viewerComputer
         viewerComputer = nil
+        viewerViewport = .zero
+        foldAware = false
         viewing = false
         size = nil
         wantStart = false
@@ -91,10 +96,23 @@ final class Screen: Feature {
         core.changed()
     }
 
+    func resize(_ h: WebHost, viewport: CGSize, foldAware: Bool) {
+        guard host === h, viewing, viewport.width > 0, viewport.height > 0 else { return }
+        let usesPane = self.foldAware || foldAware
+        let changed = viewerViewport != viewport || self.foldAware != usesPane
+        viewerViewport = viewport
+        self.foldAware = usesPane
+        // The page already uses its new bounds. Keep the Mac's live capture target and input
+        // grant through the fold even when Extend's display has a different aspect ratio.
+        if changed, usesPane, !sharing, core.connected, viewerComputer == core.link.host?.id { sendViewerPolicy() }
+    }
+
     private func sendViewerPolicy() {
-        let px = UIScreen.main.nativeBounds.size
-        core.send(msg("screen.policy", ["accept": true, "width": Int(max(px.width, px.height)),
-                                        "height": Int(min(px.width, px.height)), "inputEpoch": true]))
+        let measured = foldAware && viewerViewport.width > 0 && viewerViewport.height > 0
+        let px = measured ? viewerViewport : UIScreen.main.nativeBounds.size
+        let nativeAspect = measured && core.host?.os == "mac"
+        core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
+                                        "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true]))
     }
 
     override func onWelcome(_ computer: Computer, _ m: JSON) {
@@ -122,7 +140,11 @@ final class Screen: Feature {
         core.send(m)
     }
 
-    func pick(_ mode: String) { control(share: true, mode: mode) }
+    func pick(_ mode: String) {
+        if foldAware, mode == "extend", !sharing || self.mode != "extend", viewing,
+           core.connected, viewerComputer == core.link.host?.id { sendViewerPolicy() }
+        control(share: true, mode: mode)
+    }
 
     // The viewer's Close: the computer stops sharing too.
     func end() { if core.connected && sharing { control(share: false, close: true) } }

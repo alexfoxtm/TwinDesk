@@ -149,6 +149,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.window:window:1.3.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
     // Shizuku (General › Permissions › Without a computer), full build only: its small client API; the app itself is the person's own install.
     "fullImplementation"("dev.rikka.shizuku:api:13.1.5")

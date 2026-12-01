@@ -7,12 +7,17 @@ import androidx.compose.runtime.remember
 
 @Composable
 internal fun Viewer(core: Core, host: WebHost, rail: MirrorRail, started: Boolean, close: () -> Unit) {
-    ViewerFrame(core, host, close) {
+    val overview = remember(core.host?.id) { mutableStateOf(false) }
+    val folded = LocalWindowHinge.current.value?.splitsWindow == true
+    ViewerFrame(core, host, close, pictureOverlay = {
+        if (folded && overview.value) OverviewPictureShield()
+    }, rail = rail) {
         val bar = remember { mutableStateOf(true) }
         val keyboard = viewerKeyboardVisible()
         val toggleKeyboard: () -> Unit = { core.screen.keyboard(!keyboard) }
         val end: () -> Unit = { core.screen.end(); close() }
         ViewerChrome(core, host, rail, started, bar, keyboard,
+            overviewState = overview,
             toggleKeyboard = toggleKeyboard,
             stop = { core.screen.control(share = false) },
             close = end,

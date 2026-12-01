@@ -168,6 +168,7 @@ struct RootView: View {
 
     var body: some View {
         layout
+            .modifier(FoldClearPane())
             // A new accent: everything drawn again in it (the page open stays: AppUI keeps it).
             .id(accent)
             .environmentObject(ui)
@@ -181,7 +182,8 @@ struct RootView: View {
             .modifier(Covers(ui: ui))
             .sheet(item: Binding(get: { _ = core.tick; return core.pair == nil && ui.cover == nil ? core.mirror.prompt : nil },
                                  set: { _ in })) { request in
-                MirrorAskSheet(request: request).environmentObject(core).environmentObject(ui).presentationDetents([.large])
+                MirrorAskSheet(request: request).modifier(FoldClearPane(actions: true))
+                    .environmentObject(core).environmentObject(ui).presentationDetents([.large])
             }
             .modifier(PairPrompts())
             .sheet(item: Binding(get: {
@@ -190,7 +192,7 @@ struct RootView: View {
             }, set: { value in
                 if value == nil, let prompt = core.files.sharePrompt { core.files.dismissShare(prompt.id) }
             })) { request in
-                ShareDestinationSheet(request: request).environmentObject(core)
+                ShareDestinationSheet(request: request).modifier(FoldClearPane(actions: true)).environmentObject(core)
             }
             .alert(tr("Couldn’t send"), isPresented: Binding(get: {
                 _ = core.tick
@@ -358,7 +360,7 @@ private struct PairPrompts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: Binding(get: { core.pair != nil }, set: { if !$0 { core.cancelPairing() } })) {
-                PairSheet().environmentObject(core).presentationDetents([.medium])
+                PairSheet().modifier(FoldClearPane(actions: true)).environmentObject(core).presentationDetents([.medium])
             }
             .alert(core.invite.map { tr("{name} wants to connect", ["name": $0.name]) } ?? "",
                    isPresented: Binding(get: { core.invite != nil && core.pair == nil }, set: { if !$0 { core.dismissInvite() } })) {
@@ -372,7 +374,8 @@ private struct PairPrompts: ViewModifier {
             .sheet(isPresented: Binding(get: { _ = core.tick; return core.peer.hostPairing != nil && core.pair == nil },
                                         set: { if !$0, core.peer.hostPairing != nil { core.peer.respondPair(false) } })) {
                 if let p = core.peer.hostPairing {
-                    PeerPairAsk(p: p).padding(24).environmentObject(core).presentationDetents([.medium])
+                    PeerPairAsk(p: p).padding(24).modifier(FoldClearPane(actions: true))
+                        .environmentObject(core).presentationDetents([.medium])
                 }
             }
             // A computer found this iPhone on its USB cable (Usb.swift): link the cable to this app?

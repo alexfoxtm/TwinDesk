@@ -98,6 +98,8 @@ struct ReceiveScreenView: View {
 struct ViewerScreen: View {
     @EnvironmentObject var core: Core
     @EnvironmentObject var ui: AppUI
+    @Environment(\.duoHinge) private var hinge
+    @Environment(\.displayScale) private var displayScale
     @State private var host: WebHost?
     @State private var bar = true
     @State private var keyboard = false
@@ -109,30 +111,75 @@ struct ViewerScreen: View {
     @State private var note: String?
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-            if let h = host { WebPageView(host: h).ignoresSafeArea() }
-            if let n = note {
-                Text(n).font(.subheadline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.black.opacity(0.7), in: Capsule()).padding(.top, 80).transition(.opacity)
+        GeometryReader { geometry in
+            let whole = CGRect(origin: .zero, size: geometry.size)
+            let safe = geometry.safeAreaInsets
+            let panes = hinge.panes(in: geometry)
+            let picture = panes?.picture ?? CGRect(x: -safe.leading, y: -safe.top,
+                                                    width: whole.width + safe.leading + safe.trailing,
+                                                    height: whole.height + safe.top + safe.bottom)
+            let controls = panes?.controls ?? whole
+            let viewport = CGSize(width: (picture.width * displayScale).rounded(),
+                                  height: (picture.height * displayScale).rounded())
+            let folded = panes != nil
+            let foldAware = folded || hinge != .unknown
+            ZStack(alignment: .top) {
+                Color.black.ignoresSafeArea()
+                if let h = host { WebPageView(host: h).foldFrame(picture) }
+                if let n = note {
+                    Text(n).font(.subheadline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.black.opacity(0.7), in: Capsule()).padding(.top, 80).transition(.opacity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .foldFrame(picture)
+                        .allowsHitTesting(false)
+                }
+                if folded, keyboard, controls.minY > picture.minY {
+                    // On Duo the software keyboard can occupy the entire lower display.
+                    Button { keyboard = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel(tr("Hide keyboard"))
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .foldFrame(picture)
+                }
+                ZStack(alignment: .top) {
+                    KeyProxyView(on: $keyboard, screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
+                    Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6).padding(.top, 6)
+                        .padding(.horizontal, 30).padding(.bottom, 14).contentShape(Rectangle())
+                        .onTapGesture { bar.toggle(); autoHide(folded) }
+                    if bar { barView(folded: folded).padding(.top, 26).transition(.opacity) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .foldFrame(controls)
             }
-            KeyProxyView(on: $keyboard, screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
-            Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6).padding(.top, 6)
-                .padding(.horizontal, 30).padding(.bottom, 14).contentShape(Rectangle())
-                .onTapGesture { bar.toggle(); autoHide() }
-            if bar { barView.padding(.top, 26).transition(.opacity) }
+            .onAppear {
+                let h = host ?? WebHost("viewer.html", core: core)
+                host = h
+                core.screen.attach(h, viewport: viewport, foldAware: foldAware)
+                if !autoRotate { Orientation.lockAsNow() }
+                autoHide(folded)
+            }
+            .onChange(of: folded) { now in
+                if now { bar = true }
+                autoHide(now)
+            }
+            .task(id: ViewportUpdate(size: viewport, foldAware: foldAware)) {
+                // Layout may report several sizes during rotation. Keep the WebView and keyboard
+                // mounted while the local viewport follows every frame.
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if !Task.isCancelled, let h = host {
+                    core.screen.resize(h, viewport: viewport, foldAware: foldAware)
+                }
+            }
         }
+        .ignoresSafeArea(.keyboard)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .animation(.easeInOut(duration: 0.2), value: bar)
-        .onAppear {
-            let h = host ?? WebHost("viewer.html", core: core)
-            host = h
-            core.screen.attach(h)
-            if !autoRotate { Orientation.lockAsNow() }
-            autoHide()
-        }
         .onDisappear {
+            hide?.cancel()
             if let h = host { core.screen.detach(h); h.destroy() }
             host = nil
             if !autoRotate { Orientation.free() }
@@ -145,7 +192,12 @@ struct ViewerScreen: View {
         }
     }
 
-    private var barView: some View {
+    private struct ViewportUpdate: Equatable {
+        let size: CGSize
+        let foldAware: Bool
+    }
+
+    private func barView(folded: Bool) -> some View {
         let s = core.screen
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -155,20 +207,20 @@ struct ViewerScreen: View {
                     .background((core.link.wired ? TDColor.good.opacity(0.35) : Color.white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 6))
                 if s.remote {
                     ForEach(["mirror", "extend"].filter { s.modes.contains($0) }, id: \.self) { m in
-                        barButton(m == "mirror" ? tr("Mirror") : tr("Extend"), selected: s.sharing && s.mode == m) { s.pick(m) }
+                        barButton(m == "mirror" ? tr("Mirror") : tr("Extend"), selected: s.sharing && s.mode == m, folded: folded) { s.pick(m) }
                     }
-                    if s.sharing { barButton(tr("Stop")) { s.control(share: false) } }
+                    if s.sharing { barButton(tr("Stop"), folded: folded) { s.control(share: false) } }
                 }
-                barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up") {
+                barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
                     s.setOpt("screen.touchpad", !s.touchpad)
                 }
-                if s.inputOn { barButton(tr("Keyboard"), icon: "keyboard", selected: keyboard) { keyboard.toggle() } }
-                barButton(tr("Auto-rotate"), icon: autoRotate ? "arrow.triangle.2.circlepath" : "lock.rotation", selected: autoRotate) {
+                if s.inputOn { barButton(tr("Keyboard"), icon: "keyboard", selected: keyboard, folded: folded) { keyboard.toggle() } }
+                barButton(tr("Auto-rotate"), icon: autoRotate ? "arrow.triangle.2.circlepath" : "lock.rotation", selected: autoRotate, folded: folded) {
                     autoRotate.toggle()
                     if autoRotate { Orientation.free() } else { Orientation.lockAsNow() }
                 }
-                barButton(tr("Screenshot"), icon: "camera.viewfinder") { shot() }
-                barButton(tr("Close"), icon: "xmark") { s.end(); close() }
+                barButton(tr("Screenshot"), icon: "camera.viewfinder", folded: folded) { shot() }
+                barButton(tr("Close"), icon: "xmark", folded: folded) { s.end(); close() }
             }
             .padding(.horizontal, 6).padding(.vertical, 5)
         }
@@ -179,8 +231,8 @@ struct ViewerScreen: View {
         .frame(maxWidth: 720)
     }
 
-    private func barButton(_ title: String, icon: String? = nil, selected: Bool = false, _ run: @escaping () -> Void) -> some View {
-        Button { run(); autoHide() } label: {
+    private func barButton(_ title: String, icon: String? = nil, selected: Bool = false, folded: Bool, _ run: @escaping () -> Void) -> some View {
+        Button { run(); autoHide(folded) } label: {
             Group {
                 if let i = icon { Label(title, systemImage: i) } else { Text(title) }
             }
@@ -192,8 +244,9 @@ struct ViewerScreen: View {
         .foregroundStyle(.white)
     }
 
-    private func autoHide() {
+    private func autoHide(_ folded: Bool) {
         hide?.cancel()
+        guard !folded else { return }
         let w = DispatchWorkItem { bar = false }
         hide = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)

@@ -293,6 +293,7 @@
   "Keeps the connection in the background": "Поддерживает подключение в фоне",
   "Kept encrypted on this device for {count} days": "Хранится зашифрованной на этом устройстве {count} дн.",
   "Key": "Клавиша",
+  "Hide keyboard": "Скрыть клавиатуру",
   "Keyboard": "Клавиатура",
   "Keyboard and mouse": "Клавиатура и мышь",
   "Keyboard is off on {name}": "Клавиатура на {name} выключена",

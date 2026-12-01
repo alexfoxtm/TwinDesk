@@ -328,6 +328,7 @@
   "Keeps the connection in the background": "Mantiene la conexión en segundo plano",
   "Kept encrypted on this device for {count} days": "Se guarda cifrado en este dispositivo durante {count} días",
   "Key": "Tecla",
+  "Hide keyboard": "Ocultar teclado",
   "Keyboard": "Teclado",
   "Keyboard and mouse": "Teclado y ratón",
   "Keyboard is off on {name}": "El teclado está desactivado en {name}",

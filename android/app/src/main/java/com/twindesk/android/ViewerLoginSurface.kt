@@ -104,15 +104,19 @@ internal fun ViewerWithLogin(
     closeLogin: () -> Unit,
     close: () -> Unit,
 ) {
-    ViewerFrame(core, host, close) {
-        val bar = remember { mutableStateOf(true) }
-        val keyboard = viewerKeyboardVisible()
-        val revision by core.version.collectAsState()
-        @Suppress("UNUSED_EXPRESSION") revision
-        val fast = viewerLoginBehindVideo(core, login, lockPage)
-        val showLogin = login && !fast
-        ObserveViewerLogin(core, login, openLogin, closeLogin) { bar.value = true }
-        if (login) ViewerLoginSurface(lockPage, fast, bar.value, keyboard)
+    val bar = remember { mutableStateOf(true) }
+    val keyboard = viewerKeyboardVisible()
+    val revision by core.version.collectAsState()
+    @Suppress("UNUSED_EXPRESSION") revision
+    val fast = viewerLoginBehindVideo(core, login, lockPage)
+    val showLogin = login && !fast
+    ObserveViewerLogin(core, login, openLogin, closeLogin) { bar.value = true }
+    val folded = LocalWindowHinge.current.value?.splitsWindow == true
+    val overview = remember(core.host?.id, showLogin) { mutableStateOf(false) }
+    ViewerFrame(core, host, close, pictureOverlay = {
+        if (login) ViewerLoginSurface(lockPage, fast, bar.value && !folded, keyboard)
+        if (folded && overview.value) OverviewPictureShield()
+    }, rail = rail) {
         val stop: () -> Unit = { closeLogin(); core.screen.control(share = false) }
         val end: () -> Unit = { closeLogin(); core.screen.end(); close() }
         if (showLogin) {
@@ -159,6 +163,7 @@ internal fun ViewerWithLogin(
             } else emptyList()
             val toggleKeyboard: () -> Unit = { core.screen.keyboard(!keyboard) }
             ViewerChrome(core, host, rail, started, bar, keyboard,
+                overviewState = overview,
                 toggleKeyboard = toggleKeyboard,
                 stop = stop,
                 close = end,

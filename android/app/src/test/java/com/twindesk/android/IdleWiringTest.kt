@@ -108,6 +108,13 @@ class IdleWiringTest {
             main.idleFor(Duration.ofSeconds(10))
             assertEquals(listOf(true), first)
 
+            core.screen.resize(viewer, 640, 220, keepCapture = true)
+            core.screen.resize(viewer, 320, 480, keepCapture = true)
+            core.screen.resize(viewer, 640, 480, keepCapture = true)
+            main.idle()
+            assertEquals(listOf(true), first) // the fold does not replace the active capture target
+            assertTrue(core.screen.viewing && core.screen.sharing)
+
             dropViewerSocket(core, owner)
             val reconnect = mutableListOf<Boolean>()
             val next = viewerSocket(core, owner.copy(), reconnect)

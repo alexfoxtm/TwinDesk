@@ -35,6 +35,7 @@ struct TwinDeskApp: App {
             RootView()
                 .id(i18n.lang)
                 .environmentObject(core)
+                .modifier(ReadDuoHinge())
                 .onOpenURL { core.openURL($0) }
                 .preferredColorScheme((Appearance(rawValue: appearance) ?? .system).scheme)
         }
