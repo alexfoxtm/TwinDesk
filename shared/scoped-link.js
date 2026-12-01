@@ -27,13 +27,17 @@ function scopedLink(hub, id) {
   };
   link.welcome = () => { for (const fn of welcomes) fn({}); };
   Object.defineProperty(link, 'current', {
-    get: () => { const x = hub.sessions.get(id); return x && x.connected ? { deviceId: id, name: x.displayName(), os: x.peerOs, role: x.role, transport: x.transport, address: addressOf(x) } : null; },
+    get: () => {
+      const deviceId = link.id;
+      const x = hub.sessions.get(deviceId);
+      return x && x.connected ? { deviceId, name: x.displayName(), os: x.peerOs, role: x.role, transport: x.transport, address: addressOf(x) } : null;
+    },
   });
   // The facade's snapshot() shape, of its device (a Monitor 2 window's title reads link.macName).
   link.snapshot = () => {
     const c = link.current;
     if (!c) return { link: { state: link.status.state, rtt: null, message: '', macName: '', address: '' }, session: null };
-    return { link: { state: 'connected', rtt: link.status.rtt, message: '', macName: c.name, address: c.address }, session: { id, name: c.name, os: c.os } };
+    return { link: { state: 'connected', rtt: link.status.rtt, message: '', macName: c.name, address: c.address }, session: { id: c.deviceId, name: c.name, os: c.os } };
   };
   return link;
 }

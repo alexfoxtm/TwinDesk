@@ -1132,17 +1132,25 @@ function setupNet() {
   let shareWait = 0;
   pcScreen.prepareMode = (unit) => {
     const id = unit.link.id;
-    if (!id || netLink.id !== id || !net.onBle) return;
+    const peer = hub.sessions.get(id);
+    if (!peer?.connected || peer.transport !== 'ble') return;
     return async () => {
+      if (unit.link.id !== id || hub.sessions.get(id) !== peer || !peer.connected) return false;
+      if (peer.transport !== 'ble') return !!unit.link.outbound();
+      if (netLink.id !== id) {
+        if (netBusy() && netLink.current) return false;
+        bindNet(id);
+      }
+      if (!net.onBle) return false;
       ++shareWait;
-      hud.show('home', { key: 'Moving to Wi-Fi with {name}…', vars: { name: peerName() } });
+      hud.show('home', { key: 'Moving to Wi-Fi with {name}…', vars: { name: peer.displayName() } });
       try {
         if (!await net.need('share')) {
-          hud.show('home', net.error || { key: 'Wi-Fi with {name} didn’t come up', vars: { name: peerName() } });
+          hud.show('home', net.error || { key: 'Wi-Fi with {name} didn’t come up', vars: { name: peer.displayName() } });
           return false;
         }
         const socket = unit.link.outbound();
-        return unit.link.id === id && netLink.id === id && !!socket && socket.transport !== 'ble';
+        return unit.link.id === id && hub.sessions.get(id) === peer && netLink.id === id && !!socket && socket.transport !== 'ble';
       } finally {
         --shareWait;
       }

@@ -7,6 +7,8 @@ import SwiftUI
 
 struct ActivityEntry: Identifiable {
     let at: Double; let kind: String; let title: String; let text: String
+    var truncated = false
+    var copyable: Bool { kind == "clip" && !truncated }
     var preview: String { String(text.prefix(20_000)) }
     var id: String { "\(kind):\(at):\(title.prefix(30))" }
 }
@@ -47,15 +49,18 @@ struct ActivityView: View {
                 }
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
                     if i > 0 { Divider() }
-                    Button { if e.kind == "clip" { core.clip.write(e.text) } } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(e.title).font(.subheadline.weight(.semibold)).foregroundStyle(TDColor.text).lineLimit(1)
-                            if !e.text.isEmpty { Text(e.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                            Text(Date(timeIntervalSince1970: e.at).formatted(date: .omitted, time: .shortened) + (e.kind == "clip" ? tr(" · tap to copy") : ""))
-                                .font(.caption).foregroundStyle(.tertiary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    let row = VStack(alignment: .leading, spacing: 3) {
+                        Text(e.title).font(.subheadline.weight(.semibold)).foregroundStyle(TDColor.text).lineLimit(1)
+                        if !e.text.isEmpty { Text(e.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                        Text(Date(timeIntervalSince1970: e.at).formatted(date: .omitted, time: .shortened) + (e.copyable ? tr(" · tap to copy") : ""))
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
+                    if e.copyable {
+                        Button { core.clip.write(e.text) } label: { row.contentShape(Rectangle()) }.buttonStyle(.plain)
+                    } else {
+                        row
+                    }
                 }
             }.glassCard()
         }
@@ -67,7 +72,7 @@ struct ActivityView: View {
             if entry.dir != "in" { title = tr("Copied here") }
             else if let name = entry.sourceName, !name.isEmpty { title = tr("Copied on {name}", ["name": name]) }
             else { title = tr("Clipboard") }
-            return ActivityEntry(at: entry.at, kind: "clip", title: title, text: entry.text)
+            return ActivityEntry(at: entry.at, kind: "clip", title: title, text: entry.text, truncated: !entry.clipCopyable)
         }
         let notifs = core.history.notifs().map {
             ActivityEntry(at: $0.at, kind: "notif", title: [$0.app, $0.title].filter { !$0.isEmpty }.joined(separator: ": "), text: $0.text)

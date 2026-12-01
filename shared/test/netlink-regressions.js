@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { NetLink } = require('../netlink.js');
+const { scopedLink } = require('../scoped-link.js');
 const P = require('../protocol.js');
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -111,10 +112,18 @@ test('joining a phone hotspot keeps its hotspot switched on', async (t) => {
 });
 
 test('the session moving to IP completes all waiting features', async (t) => {
-  const { net } = fixture(t);
+  const peer = { connected: true, transport: 'ble', displayName: () => 'Peer', peerOs: P.OS.MAC };
+  const link = scopedLink({ sessions: new Map([['peer', peer]]), scoped: (id) => ({
+    id, on() {}, bind(next) { this.id = next; }, status: {},
+  }) }, null);
+  const { net } = fixture(t, { current: () => link.current });
+  assert.equal(net.onBle, false);
+  link.bind('peer');
+  assert.equal(net.onBle, true);
+  assert.equal(link.snapshot().session.id, 'peer');
   const screen = net.need('screen');
   const files = net.need('files');
-  net.o.current = () => ({ deviceId: 'peer', transport: 'ip', address: '192.168.137.2' });
+  peer.transport = 'ip';
   net._tick();
   assert.equal(await screen, true);
   assert.equal(await files, true);

@@ -31,14 +31,14 @@ class Window extends EventEmitter {
   destroy() { this.destroyed = true; this.emit('closed'); }
 }
 const original = Module._load;
-let downloads;
+let downloads, folderAt;
 Module._load = function(name) {
   if (name === 'electron') return { BrowserWindow: Window, ipcMain, app: { getPath: () => downloads },
     screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
     nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
     shell: { showItemInFolder: p => revealed.push(p) } };
   if (name === './fm' && arguments[1]?.filename === require.resolve('../../linux/filerecv.js')) {
-    return { at: async () => ({ folder: downloads }), showItems() {} };
+    return { at: () => folderAt?.() || Promise.resolve({ folder: downloads }), showItems() {} };
   }
   return original.apply(this, arguments);
 };
@@ -215,10 +215,17 @@ test('Linux receivers commit separate same-name files and pass the bound photo i
   const placed = new Promise(resolve => {
     link.send = msg => { if (msg.t === T.FILE_DONE && msg.id === 'drop') resolve(msg); };
   });
+  link.emit(T.FILE_OFFER, { id: 'first', name: 'first.txt', size: 0 }, conn);
   link.emit(T.FILE_OFFER, { id: 'drop', name: 'drop.txt', size: drop.length }, conn);
-  await recv.onRelease();
+  let foundFolder;
+  folderAt = () => new Promise(resolve => { foundFolder = resolve; });
+  const released = recv.onRelease();
+  folderAt = null;
+  link.emit(T.FILE_CANCEL, { id: 'first' }, conn);
   link.emit(T.FILE_CHUNK, { id: 'drop', seq: 0, data: drop }, conn);
   link.emit(T.FILE_END, { id: 'drop', sha256: crypto.createHash('sha256').update(drop).digest('hex') }, conn);
+  foundFolder({ folder: downloads });
+  await released;
   const result = await placed;
   assert.equal(result.ok, true);
   assert.equal(fs.readFileSync(result.path, 'utf8'), 'direct drop');

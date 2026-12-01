@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const Module = require('module');
 const { EventEmitter } = require('events');
 const P = require('../protocol.js');
+const { placedIdentity, sameFile } = require('../received.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drop-async-'));
 const load = Module._load;
@@ -81,7 +82,30 @@ const until = async (fn, ms = 5000) => {
   for (let seq = 0; seq < 4; seq++) emit({ t: P.T.FILE_CHUNK, id: 'f3', seq, data: Buffer.alloc(1024 * 1024, seq) });
   emit({ t: P.T.FILE_CANCEL, id: 'f3' });
   assert.strictEqual(pressures[0]('f3'), null, 'nothing to wait for once it is gone');
-  await until(() => !fs.readdirSync(dir).some((f) => f.includes('gone.bin')));
+  await until(() => !fs.readdirSync(dir).some((f) => f.endsWith('.macshare-part')));
+
+  // Two ordinary mesh transfers finish independently even when the file names match.
+  const otherServer = Object.assign(new EventEmitter(), { current: { name: 'other PC' }, sendToClient() {} });
+  const otherDrop = new Drop({ server: otherServer, helper: drop.helper, displays: drop.displays, getSettings: () => settings });
+  const payloads = ['first file', 'second file'];
+  const transfers = [drop, otherDrop].map((receiver, i) => {
+    const complete = new Promise(resolve => receiver.once('batch', resolve));
+    const send = m => receiver.server.emit(`t:${m.t}`, m, { deviceId: 'sender-' + i });
+    const data = Buffer.from(payloads[i]);
+    send({ t: P.T.FILE_OFFER, id: 'photo', name: 'photo.png', size: data.length, drop: 'send', batch: 'photos', count: 1 });
+    return { send, data, complete };
+  });
+  for (const { send, data } of transfers) {
+    send({ t: P.T.FILE_CHUNK, id: 'photo', seq: 0, data });
+    send({ t: P.T.FILE_END, id: 'photo', sha256: crypto.createHash('sha256').update(data).digest('hex') });
+  }
+  const results = await Promise.all(transfers.map(t => t.complete));
+  assert.notEqual(results[0].placed[0], results[1].placed[0]);
+  for (const [i, result] of results.entries()) {
+    assert.equal(result.ok, true);
+    assert.equal(fs.readFileSync(result.placed[0], 'utf8'), payloads[i]);
+    assert.ok(sameFile(result.receipt, placedIdentity(result.placed[0])));
+  }
 
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('drop-async: ok');

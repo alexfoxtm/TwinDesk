@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 
-internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "") {
+internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "", val truncated: Boolean = false) {
+    val copyable: Boolean get() = kind == "clip" && !truncated
     val preview: String get() = text.take(20_000)
 }
 
@@ -54,7 +55,7 @@ internal fun ActivityPage(core: Core, v: Int) {
                 it.sourceName.isNotEmpty() -> tr("Copied on {name}", "name" to it.sourceName)
                 else -> tr("Clipboard")
             }
-            ActivityEntry(it.at, "clip", title, it.text, it.dir)
+            ActivityEntry(it.at, "clip", title, it.text, it.dir, truncated = !it.clipCopyable)
         }
         val notifs = core.history.notifs().map { ActivityEntry(it.at, "notif", listOf(it.app, it.title).filter { s -> s.isNotEmpty() }.joinToString(": "), it.text) }
         val files = core.files.recentActivity().map { ActivityEntry(it.at, "file", it.text, "") }
@@ -74,12 +75,12 @@ internal fun ActivityPage(core: Core, v: Int) {
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .then(if (e.kind == "clip") Modifier.clickable { core.clip.copyAgain(Clip.Item(e.dir, e.text)) } else Modifier)
+                    .then(if (e.copyable) Modifier.clickable { core.clip.copyAgain(Clip.Item(e.dir, e.text)) } else Modifier)
                     .padding(horizontal = 4.dp, vertical = 10.dp),
             ) {
                 Text(e.title, color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (e.text.isNotEmpty()) Text(e.preview.replace('\n', ' '), color = pal.muted, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(fmt.format(Date(e.at)) + if (e.kind == "clip") tr(" · tap to copy") else "", color = pal.faint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(fmt.format(Date(e.at)) + if (e.copyable) tr(" · tap to copy") else "", color = pal.faint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }

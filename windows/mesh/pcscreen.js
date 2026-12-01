@@ -106,7 +106,7 @@ class PcScreen {
 
   invalidateModeRequest() { ++this.modeRequest; }
 
-  async setMode(mode, prepare) {
+  async setMode(mode, prepare, assign) {
     if (this.closing || (this.vdd.closing && mode !== 'off')) return;
     // 'last': this side's own Share switch, in the mode last picked here (the viewer's start is Mirror: _onCtl).
     if (mode === 'last') return this.lastMode === 'extend' ? this.extend(prepare) : this.setMode('mirror', prepare);
@@ -119,6 +119,7 @@ class PcScreen {
       this.status.error = 'The virtual display is already used by another device';
       return this.onChange();
     }
+    if (assign && !assign()) return;
     const was = this.mode;
     if (mode !== was && mode !== 'last') this._stopSend(true);
     if (mode === 'extend' && this.virtualTarget) {
@@ -130,6 +131,10 @@ class PcScreen {
       this.status.error = 'That choice isn’t possible now';
       this.onChange();
       return;
+    }
+    if (mode === 'mirror' && !this.virtualTarget && !this.monitorId) {
+      const display = displays.getAllDisplays().find((d) => String(d.id) === this.cfg.monitor) || displays.getPrimaryDisplay();
+      this.monitorId = String(display.id);
     }
     if (mode !== 'off') this.lastMode = mode;
     this.mode = mode;
@@ -146,6 +151,7 @@ class PcScreen {
         if (this.mode === 'extend' && mon?.name) await this.vdd.setMode(mon, w, h);
         if (!mon && this.mode === 'extend') {
           this.mode = 'off';
+          this.status.error = this.vdd.state.message || 'The virtual monitor didn’t appear';
           this.vdd.setOn(false).catch(() => {});
         }
       } catch (error) {
@@ -160,7 +166,7 @@ class PcScreen {
       // The viewer told its size meanwhile (sizeExtend doesn't wait while busy): that size now.
       if (this.mode === 'extend' && String(this._extendSize()) !== String(size)) return this.sizeExtend();
     } else if (was === 'extend' && mode !== 'extend') {
-      this.vdd.setOn(false);
+      this.vdd.setOn(false).catch((e) => { this.status.error = e.message; this.onChange(); });
     }
     return this.apply();
   }
@@ -246,6 +252,12 @@ class PcScreen {
 
   validateDisplay() {
     if (this.sending && !this._bindingCurrent(this.sending)) this.stopDisplay();
+    if (this.mode === 'extend' && !this.vdd.pending && this.vdd.extendLost) {
+      this.setMode('off');
+      this.status.error = this.vdd.state.installed ? 'The virtual monitor didn’t appear'
+        : 'Virtual display driver not installed. Install it to use Extend.';
+      return true;
+    }
   }
 
   virtualDisplayId() {

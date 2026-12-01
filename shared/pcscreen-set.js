@@ -105,27 +105,43 @@ class PcScreenSet extends EventEmitter {
     if (!pc) return { ok: false, error: 'device' };
     const mode = UI_MODE[choice && choice.mode] ? choice.mode : 'off';
     if (pc.busy && mode !== 'off') return { ok: false, error: 'busy' };
-    const ids = this.hub._connectedIds();
     const size = pc._extendSize ? pc._extendSize() : [1920, 1080];
     const want = mode === 'off' ? { mode: 'none' }
       : mode === 'mirror' ? { mode: 'mirror', displayId: String(choice.displayId || (this.displays.find((d) => d.primary) || {}).id) }
         : { mode: 'virtual', size: { w: size[0], h: size[1] } };
-    const extra = mode === 'mirror' && this.resolveMirror ? this.resolveMirror(choice, want.displayId) : undefined;
-    if (extra === false) return { ok: false, error: 'display' };
-    const r = S.setChoice(this.table, id, want, ids, this.displays);
-    if (!r.ok) {
-      pc.status.error = r.error === 'virtual-limit' ? 'The virtual display is already used by another device' : 'That choice isn’t possible now';
-      this.onChange();
+    const choose = (commit) => {
+      const extra = mode === 'mirror' && this.resolveMirror ? this.resolveMirror(choice, want.displayId) : undefined;
+      if (extra === false) return { ok: false, error: 'display' };
+      const r = S.setChoice(this.table, id, want, this.hub._connectedIds(), this.displays);
+      if (!r.ok) {
+        pc.status.error = r.error === 'virtual-limit' ? 'The virtual display is already used by another device' : 'That choice isn’t possible now';
+        this.onChange();
+        return r;
+      }
+      if (commit) {
+        this.table = r.table;
+        if (mode === 'mirror') {
+          if (pc.monitorId !== want.displayId || pc.virtualTarget?.instance !== extra?.instance) pc.stopDisplay?.();
+          pc.monitorId = want.displayId;
+          pc.virtualTarget = extra || null;
+        }
+      }
+      return r;
+    };
+    const prepare = mode !== 'off' && this.prepareMode?.(pc);
+    const r = choose(!prepare);
+    if (!r.ok) return r;
+    if (!prepare) {
+      await pc.setMode(mode);
       return r;
     }
-    this.table = r.table;
-    if (want.mode === 'mirror') {
-      if (pc.monitorId !== want.displayId || pc.virtualTarget?.instance !== extra?.instance) pc.stopDisplay?.();
-      pc.monitorId = want.displayId;
-      pc.virtualTarget = extra || null;
-    }
-    await pc.setMode(mode);
-    return r;
+    // Keep the existing assignment until this unit's preparation is confirmed.
+    let result = { ok: false, error: 'cancelled' };
+    await pc.setMode(mode, prepare, () => {
+      result = choose(true);
+      return result.ok;
+    });
+    return result;
   }
 
   selectMonitor(id, monitor) {

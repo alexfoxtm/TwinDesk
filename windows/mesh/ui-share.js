@@ -17,6 +17,7 @@ UI.tab({
   build(body) {
     const { el, api } = UI;
     const t = (...args) => I18n.t(...args);
+    const virtualLabel = (slot) => t('Virtual display') + ' ' + slot;
     const driverMessage = (message) => {
       const prefixes = ['Couldn’t check the display driver: ', 'Installing the display driver failed: ', 'Removing the display driver failed: ', 'Couldn’t switch the virtual monitor: '];
       const prefix = prefixes.find((value) => (message || '').startsWith(value));
@@ -150,9 +151,9 @@ UI.tab({
           sharing: p.sharing,
           displays: (p.displays || []).filter((d) => !addedIds.has(d.id)),
           virtual: { can: installed && !extendTo, why: !installed ? t('Needs the display driver') : extendTo ? t('In use on {name}', { name: extendTo.name }) : '' },
-          extras: added.map((x) => ({ slot: x.slot, instance: x.instance, name: t('Virtual display {number}', { number: x.slot }), w: x.width, h: x.height, displayId: x.displayId || '' })),
+          extras: added.map((x) => ({ slot: x.slot, instance: x.instance, name: virtualLabel(x.slot), w: x.width, h: x.height, displayId: x.displayId || '' })),
           extrasWhy: t('Starting…'),
-          add: { can: installed && added.length < 4, why: !installed ? t('Needs the display driver') : t('Up to {count} added virtual displays', { count: 4 }) },
+          add: { can: installed && v.addedSlots && added.length < 4, why: !installed ? t('Needs the display driver') : !v.addedSlots ? t('Not available') : t('Up to {count} added virtual displays', { count: 4 }) },
           targets: p.targets.map((x) => ({ id: x.id, name: x.name, os: x.os, mode: x.mode, displayId: x.monitor, displaySlot: x.virtualTarget?.slot, displayInstance: x.virtualTarget?.instance, status: x.status, error: x.error })),
           selected: (peers.find((x) => x.selected) || {}).id || '',
           offline: peers.filter((x) => x.state !== 'connected' && !p.targets.some((y) => y.id === x.id)).map((x) => ({ id: x.id, name: x.name, os: x.os })),
@@ -163,7 +164,7 @@ UI.tab({
       mode.el.querySelectorAll('button').forEach((b, i) => { b.disabled = p.busy || (i === 1 && !v.installed); });
       monitorTarget = p.deviceId ?? null;
       const monitors = p.monitors.map((m) => ({ value: m.id, label: UI.monitorLabel(m.label) }));
-      if (p.virtualTarget) monitors.unshift({ value: '', label: t('Virtual display {number}', { number: p.virtualTarget.slot }) });
+      if (p.virtualTarget) monitors.unshift({ value: '', label: virtualLabel(p.virtualTarget.slot) });
       monitor.options(monitors);
       monitor.set(p.virtualTarget ? '' : p.monitor || (p.monitors.find((m) => /\(main\)$/.test(m.label)) || p.monitors[0] || { id: '' }).id);
       monitorRow.hidden = p.mode === 'extend';
@@ -189,7 +190,7 @@ UI.tab({
       details.set({
         Status: (!on ? t('Off') : p.busy ? t('Starting the extra screen…') : p.status === 'live' ? t('On {device}', { device: who })
           : !connected ? t('Waiting for {device}', { device: who }) : !p.mac.accept ? t('Ready, starts when {device} opens it', { device: who }) : t('Connecting…')) + (p.error ? ': ' + t(p.error) : ''),
-        Display: !on ? '' : p.mode === 'extend' ? t('TwinDesk virtual display, {width} × {height}', { width: p.sending ? p.width : p.extendPx[0], height: p.sending ? p.height : p.extendPx[1] }) : p.virtualTarget ? t('Virtual display {number}', { number: p.virtualTarget.slot }) : mon ? UI.monitorLabel(mon.label) : '',
+        Display: !on ? '' : p.mode === 'extend' ? t('TwinDesk virtual display, {width} × {height}', { width: p.sending ? p.width : p.extendPx[0], height: p.sending ? p.height : p.extendPx[1] }) : p.virtualTarget ? virtualLabel(p.virtualTarget.slot) : mon ? UI.monitorLabel(mon.label) : '',
         Picture: st ? `${st.width} × ${st.height}, ${st.fps} fps` : '',
         Speed: st ? (st.targetMbps ? t('{mbps} Mbps sent, network allows {targetMbps}', { mbps: st.mbps, targetMbps: st.targetMbps }) : t('{mbps} Mbps sent', { mbps: st.mbps })) : '',
         'Round trip': st && st.rttMs != null ? st.rttMs + ' ms' : '',

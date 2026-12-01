@@ -218,10 +218,12 @@ test('the Local API writes a launcher that runs the wrapper with this runtime', 
     await api.start();
     const launcher = api.view().notify;
     assert.ok(launcher && fs.existsSync(launcher));
-    const fixtureArgs = ['two words', 'a&b', '$name', 'literal "quote"', ''];
+    const fixtureArgs = ['two words', 'a&b', '$name', 'literal "quote"', '', '-ErrorAction', 'literal'];
     const script = path.join(dir, 'child.js');
-    fs.writeFileSync(script, `process.exit(JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(fixtureArgs))}
-      && !process.env.ELECTRON_RUN_AS_NODE && !process.env.TWINDESK_NOTIFY_ARGV ? 3 : 9)`);
+    fs.writeFileSync(script, `const valid = JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(fixtureArgs))}
+      && !process.env.ELECTRON_RUN_AS_NODE && !process.env.TWINDESK_NOTIFY_ARGV;
+      console.log('fixture output');
+      process.exitCode = valid ? 3 : 9;`);
     const args = ['--title', 'Shim', process.execPath, script, ...fixtureArgs];
     const env = { ...process.env };
     if (process.platform === 'darwin') {
@@ -232,8 +234,16 @@ test('the Local API writes a launcher that runs the wrapper with this runtime', 
     let shell, shellArgs;
     if (process.platform === 'win32') {
       shell = 'powershell.exe';
-      const joined = args.map(arg => "'" + arg.replaceAll("'", "''") + "'").join(' ');
-      const body = `$ErrorActionPreference = 'Stop'\n${command} ${joined}\nexit $LASTEXITCODE`;
+      const quote = arg => "'" + arg.replaceAll("'", "''") + "'";
+      const joined = args.map(arg => arg === '-ErrorAction' ? arg : quote(arg)).join(' ');
+      const output = quote(path.join(root, 'stdout.txt'));
+      const body = [
+        "$ErrorActionPreference = 'Continue'",
+        `${command} ${joined} > ${output} 2>$null`,
+        '$success = $?; $code = $LASTEXITCODE',
+        `if ($success -or $code -ne 3 -or (Get-Content -LiteralPath ${output}) -ne 'fixture output') { exit 10 }`,
+        'exit $code',
+      ].join('\n');
       shellArgs = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')];
     } else {
       shell = '/bin/sh';
@@ -265,8 +275,11 @@ test('the Local API writes a launcher that runs the wrapper with this runtime', 
       } finally { Object.defineProperty(process, 'platform', platform); }
       const shim = fs.readFileSync(api.view().notify, 'utf8');
       assert.match(api.view().notifyCommand, /Get-Content -LiteralPath .*profile''s \$name & friends/);
-      assert.match(shim, /TWINDESK_NOTIFY_ARGV'\] = ConvertTo-Json -Compress -InputObject \(\[string\[\]\]\$args\)/);
-      assert.match(shim, /\$child\.WaitForExit\(\)/);
+      assert.match(api.view().notifyCommand, /\) --$/);
+      assert.match(shim, /ValueFromRemainingArguments=\$true/);
+      assert.match(shim, /TWINDESK_NOTIFY_ARGV = ConvertTo-Json -Compress -InputObject \$commandArgs/);
+      assert.match(shim, /\| Write-Output/);
+      assert.match(shim, /\$PSCmdlet\.WriteError/);
       assert.doesNotMatch(shim, /%\*/);
     }
     await api.stop();

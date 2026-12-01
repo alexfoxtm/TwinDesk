@@ -21,12 +21,16 @@ import javax.crypto.spec.GCMParameterSpec
 
 class History(private val core: Core) {
     // dir: "in" from the computer, "out" to it (the clipboard); a notification has its app.
-    data class Entry(val at: Long, val text: String, val dir: String = "", val app: String = "", val title: String = "", val id: String = "", val sourceId: String = "", val sourceName: String = "")
+    data class Entry(val at: Long, val text: String, val dir: String = "", val app: String = "", val title: String = "", val id: String = "", val sourceId: String = "", val sourceName: String = "", val truncated: Boolean? = null) {
+        // Older entries at the limit may already be a prefix.
+        val clipCopyable: Boolean get() = !(truncated ?: (text.length >= CLIP_LIMIT))
+    }
 
     companion object {
         val view = mutableStateOf<String?>(null) // the history open: "clip" or "notifs"
         val DAYS = listOf(1, 7, 30, 365)
         private const val MAX = 1000
+        private const val CLIP_LIMIT = 20_000
         private const val DAY = 86_400_000L
         private const val ALIAS = "twindesk.history"
     }
@@ -67,7 +71,7 @@ class History(private val core: Core) {
         val sourceId = source?.id.orEmpty()
         synchronized(clipList) {
             clipList.removeAll { it.text == text && it.dir == dir && it.sourceId == sourceId }
-            clipList.add(0, Entry(System.currentTimeMillis(), text.take(20000), dir = dir, sourceId = sourceId, sourceName = source?.name.orEmpty()))
+            clipList.add(0, Entry(System.currentTimeMillis(), text.take(CLIP_LIMIT), dir = dir, sourceId = sourceId, sourceName = source?.name.orEmpty(), truncated = text.length > CLIP_LIMIT))
             while (clipList.size > MAX) clipList.removeAt(clipList.lastIndex)
         }
         if (save) { load(); write() }
@@ -100,7 +104,7 @@ class History(private val core: Core) {
             runCatching {
                 val a = JSONArray(String(open(f.readBytes()), Charsets.UTF_8))
                 val kept = (0 until a.length()).map { a.getJSONObject(it) }.map {
-                    Entry(it.optLong("at"), it.optString("text"), it.optString("dir"), it.optString("app"), it.optString("title"), it.optString("id"), it.optString("sourceId"), it.optString("sourceName"))
+                    Entry(it.optLong("at"), it.optString("text"), it.optString("dir"), it.optString("app"), it.optString("title"), it.optString("id"), it.optString("sourceId"), it.optString("sourceName"), if (it.isNull("truncated")) null else it.optBoolean("truncated"))
                 }
                 synchronized(list) {
                     val seen = list.map { it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" } }.toHashSet()
@@ -124,7 +128,7 @@ class History(private val core: Core) {
         core.bg.execute {
             for ((what, list) in snap) runCatching {
                 val a = JSONArray(list.map { e ->
-                    JSONObject().put("at", e.at).put("text", e.text).put("dir", e.dir).put("app", e.app).put("title", e.title).put("id", e.id).put("sourceId", e.sourceId).put("sourceName", e.sourceName)
+                    JSONObject().put("at", e.at).put("text", e.text).put("dir", e.dir).put("app", e.app).put("title", e.title).put("id", e.id).put("sourceId", e.sourceId).put("sourceName", e.sourceName).put("truncated", e.truncated)
                 })
                 val tmp = File(file(what).path + ".tmp")
                 tmp.writeBytes(seal(a.toString().toByteArray(Charsets.UTF_8)))

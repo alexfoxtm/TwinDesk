@@ -311,6 +311,8 @@ function setupIpc(ctx) {
     if (typeof monitor !== 'string') return;
     const pc = pcScreen.selectMonitor(id, monitor);
     if (!pc) return;
+    settings.pcScreen.monitor = monitor;
+    ctx.save();
     return pc.apply();
   });
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));
@@ -447,7 +449,7 @@ function setupIpc(ctx) {
     const list = settings.pcScreen.virtuals || [];
     let slot = 1;
     while (list.some((v) => v.slot === slot)) slot++;
-    if (slot > 4 || !vdd.state.installed) return;
+    if (slot > 4 || !vdd.state.installed || !vdd.view().addedSlots) return;
     const size = VSIZES.find(([w, h]) => o && o.width === w && o.height === h) || VSIZES[1];
     settings.pcScreen.virtuals = [...list, { slot, width: size[0], height: size[1] }];
     ctx.save();
@@ -455,7 +457,7 @@ function setupIpc(ctx) {
     ctx.push();
   });
   handle('removeVirtual', (slot, instance) => {
-    if (!vdd.extrasView().some((v) => v.slot === slot && v.instance === instance)) return;
+    if (!vdd.view().addedSlots || !vdd.extrasView().some((v) => v.slot === slot && v.instance === instance)) return;
     const list = settings.pcScreen.virtuals || [];
     if (!list.some((v) => v.slot === slot)) return;
     pcScreen.removeVirtual(slot);

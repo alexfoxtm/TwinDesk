@@ -139,7 +139,7 @@ class PcScreen {
     return this.settings.pcScreen;
   }
 
-  async setMode(mode, prepare) {
+  async setMode(mode, prepare, assign) {
     if (this.closing) return;
     // 'last': this side's own Share switch, in the mode last picked here (the viewer's start is Mirror: _onCtl).
     if (mode === 'last') return this.lastMode === 'extend' ? this.extend(prepare) : this.setMode('mirror', prepare);
@@ -152,6 +152,7 @@ class PcScreen {
       this.status.error = 'The virtual display is already used by another device';
       return this.onChange();
     }
+    if (assign && !assign()) return;
     const was = this.mode;
     if (mode !== 'off') this.lastMode = mode;
     this.mode = mode;

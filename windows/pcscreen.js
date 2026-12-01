@@ -174,9 +174,7 @@ class PcScreen {
       const [w, h] = size;
       if (this.vdd.addMode(w, h)) {
         this._stopSend(true);
-        await this.vdd.setOn(false);
-        if (this.mode !== 'extend') return;
-        await this.vdd.setOn(true);
+        await this.vdd.restart();
       }
       if (this.mode !== 'extend') return;
       const mon = await this.vdd.find().catch(() => null);
@@ -229,6 +227,12 @@ class PcScreen {
 
   validateDisplay() {
     if (this.sending && !this._bindingCurrent(this.sending)) this._stopSend(true);
+    if (this.mode === 'extend' && !this.vdd.pending && this.vdd.extendLost) {
+      this.setMode('off');
+      this.status.error = this.vdd.state.installed ? 'The virtual monitor didn’t appear'
+        : 'Virtual display driver not installed. Install it to use Extend.';
+      return true;
+    }
   }
 
   // After welcome, a policy, a settings or display change.

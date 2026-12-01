@@ -60,7 +60,7 @@ class Helper extends EventEmitter {
     this.proc = proc;
     this.buf = '';
     proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', (d) => this._data(d));
+    proc.stdout.on('data', (d) => { if (this.proc === proc) this._data(d); });
     proc.stderr.on('data', (d) => console.warn('[helper]', String(d).trim()));
     proc.stdin.on('error', () => {}); // EPIPE while it exits
     proc.on('error', (e) => { this.error = e.message; });

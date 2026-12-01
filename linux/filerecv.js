@@ -94,7 +94,10 @@ class FileRecv {
     fs.mkdirSync(this.dir, { recursive: true });
     const tmp = path.join(this.dir, P.randomHex(16) + '.part'); // not m.id: the other computer's string
     const f = { id: m.id, name, size: m.size, got: 0, seq: 0, hash: crypto.createHash('sha256'), out: null, tmp, done: false };
-    if (this.files.size === 0) this.target = null; // a new drag
+    if (this.files.size === 0) {
+      this.target = null; // a new drag
+      this.drag = {};
+    }
     this.files.set(m.id, f);
     if (!this._open(f)) return;
     this.link.send({ t: T.FILE_ACCEPT, id: m.id });
@@ -157,9 +160,9 @@ class FileRecv {
   // The Mac's left button came up on this PC: decide the folder once, place what's complete.
   async onRelease() {
     if (!this.files.size || this.target) return;
-    const first = this.files.values().next().value;
+    const drag = this.drag;
     const r = await fm.at(this.helper);
-    if (this.files.get(first.id) !== first || this.target) return;
+    if (this.drag !== drag || !this.files.size || this.target) return;
     const folder = (r && r.folder) || '';
     this.target = folder && fs.existsSync(folder) ? folder : receivedDir(this.settings, app.getPath('downloads'));
     this.revealed = this.target === folder; // dropped on a folder that's on screen: nothing to show

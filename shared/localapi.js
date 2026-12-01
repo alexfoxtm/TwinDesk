@@ -90,28 +90,44 @@ class LocalApi {
       if (process.platform === 'win32') {
         this.notify = path.join(bin, 'twindesk-notify.ps1');
         const q = (p) => "'" + p.replace(/['‘’‚‛]/g, '$&$&') + "'";
-        // PowerShell owns the initial parse. Pass its argument array as JSON via the environment,
-        // so neither the portable launcher nor PowerShell's native argument quoting re-parses it.
+        // Let PowerShell own streams and the initial parse. Only the script path crosses
+        // native argument quoting; the user's arguments travel to Node as a JSON array.
         const body = [
-          '$runtime = New-Object System.Diagnostics.ProcessStartInfo',
-          `$runtime.FileName = ${q(exe)}`,
-          `$runtime.Arguments = ${q('"' + script + '"')}`,
-          '$runtime.WorkingDirectory = $PWD.ProviderPath',
-          '$runtime.UseShellExecute = $false',
-          "$runtime.EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'",
-          "$runtime.EnvironmentVariables['TWINDESK_NOTIFY_CWD'] = $runtime.WorkingDirectory",
-          "$runtime.EnvironmentVariables['TWINDESK_NOTIFY_ARGV'] = ConvertTo-Json -Compress -InputObject ([string[]]$args)",
-          '$child = [System.Diagnostics.Process]::Start($runtime)',
+          '[CmdletBinding(PositionalBinding=$false)]',
+          'param([Parameter(ValueFromRemainingArguments=$true)][string[]]$commandArgs = @())',
+          "$names = 'ELECTRON_RUN_AS_NODE', 'TWINDESK_NOTIFY_CWD', 'TWINDESK_NOTIFY_ARGV'",
+          '$saved = @{}',
+          'foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }',
           'try {',
-          '  $child.WaitForExit()',
-          '  $global:LASTEXITCODE = $child.ExitCode',
-          '} finally { $child.Dispose() }',
+          "  $env:ELECTRON_RUN_AS_NODE = '1'",
+          '  $env:TWINDESK_NOTIFY_CWD = $PWD.ProviderPath',
+          '  $env:TWINDESK_NOTIFY_ARGV = ConvertTo-Json -Compress -InputObject $commandArgs',
+          '  $PSNativeCommandUseErrorActionPreference = $false',
+          '  $global:LASTEXITCODE = 1',
+          // A downstream command keeps even a GUI-subsystem runtime in the foreground.
+          '  if ($MyInvocation.ExpectingInput) {',
+          `    $input | & ${q(exe)} ${q(script)} | Write-Output`,
+          '  } else {',
+          `    & ${q(exe)} ${q(script)} | Write-Output`,
+          '  }',
+          '} finally {',
+          '  foreach ($name in $names) {',
+          '    if ($null -eq $saved[$name]) { [Environment]::SetEnvironmentVariable($name, [NullString]::Value) }',
+          '    else { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }',
+          '  }',
+          '}',
+          'if ($LASTEXITCODE -ne 0) {',
+          '  $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(',
+          '    [System.Exception]::new("The command exited with code $LASTEXITCODE."),',
+          "    'TwinDeskNotifyExit', [System.Management.Automation.ErrorCategory]::NotSpecified, $null))",
+          '}',
         ].join('\r\n');
         // The BOM makes the literal Unicode paths readable by Windows PowerShell 5 as well.
         fs.writeFileSync(this.notify, '\uFEFF' + body + '\r\n');
         fs.rmSync(path.join(bin, 'twindesk-notify.cmd'), { force: true });
-        // An interactive script block works on Windows' default restricted script policy.
-        this.notifyCommand = `& ([ScriptBlock]::Create((Get-Content -LiteralPath ${q(this.notify)} -Raw)))`;
+        // The interactive block works under the default script policy. After --,
+        // even names of PowerShell common parameters belong to the child's argv.
+        this.notifyCommand = `& ([ScriptBlock]::Create((Get-Content -LiteralPath ${q(this.notify)} -Raw))) --`;
       } else {
         this.notify = path.join(bin, 'twindesk-notify');
         const q = (p) => "'" + p.replace(/'/g, "'\\''") + "'";

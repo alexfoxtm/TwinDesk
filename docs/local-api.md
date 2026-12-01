@@ -54,7 +54,9 @@ twindesk-notify --title "Build" -- npm run build
 General › Local API has a Copy button for the terminal command. The launcher is in TwinDesk's own
 folder and runs with its bundled runtime. On Mac and Linux, add its `bin` folder to your `PATH` to
 type just `twindesk-notify`. On Windows, paste the copied prefix into PowerShell and add your command
-and arguments after it. The prefix loads `bin/twindesk-notify.ps1` as an interactive script block.
+and arguments after its `--`. The prefix loads `bin/twindesk-notify.ps1` as an interactive script block.
+PowerShell receives the command’s output and reports a failed invocation when its exit code is nonzero.
+`$LASTEXITCODE` contains the original exit code.
 TwinDesk rewrites the launcher each time the API starts. On Mac, the bundled
 `mac/scripts/twindesk-notify.js` entry point also works with Node.js.
 

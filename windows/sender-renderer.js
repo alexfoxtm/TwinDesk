@@ -102,6 +102,7 @@ async function start(m) {
       native = reply.available;
       if (native && reply.width && reply.height) me.nativeSize = { width: reply.width, height: reply.height };
       if (!alive(me)) return;
+      if (reply.fallback === false) return stop(me.session);
       if (!native) { me.writer.close().catch(() => {}); me.generated.stop(); me.writer = null; me.generated = null; }
     }
     if (native) {

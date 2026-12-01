@@ -176,6 +176,15 @@ test('unavailable native capture releases its generator and uses the original ca
   assert.equal(constraints.video.mandatory.maxFrameRate, 60);
   assert.equal(closed, 1); assert.equal(stopped, 1);
   assert.match(f.states[0].error, /fallback reached/);
+  constraints = null;
+  f.context.window.sender.nativeStart = async () => ({ available: false, fallback: false });
+  f.context.MediaStreamTrackGenerator = class {
+    constructor() { this.writable = { getWriter: () => ({ abort: async () => closed++ }) }; }
+    stop() { stopped++; }
+  };
+  await vm.runInContext('start(command)', f.context);
+  assert.equal(constraints, null);
+  assert.equal(stopped, 2);
 });
 test('stopping during native startup releases the track and cannot start a late capture', async () => {
   const f = rtcFixture('sender-renderer.js'), ready = deferred();

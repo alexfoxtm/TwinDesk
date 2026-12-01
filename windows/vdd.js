@@ -41,6 +41,18 @@ class Vdd {
     this.driverMons = [];
     this.topology = 0;
     this.observed = false;
+    this.helperOnline = true;
+    this.helperGuardedSlots = false;
+    this.helper?.on?.('exit', () => {
+      this.helperOnline = false;
+      this.helperGuardedSlots = false;
+      this.invalidate();
+    });
+    this.helper?.on?.('ready', () => {
+      if (this.helperOnline) return; // startup runs check()
+      this.helperOnline = true;
+      this.find().catch(() => {}).finally(() => this.onChange());
+    });
     this.nextInstance = 0;
     this.slotBindings = new Map();
     this.extras = []; // the added monitors wanted: [{slot, width, height}] (setExtras)
@@ -54,6 +66,7 @@ class Vdd {
   // The added monitors: [{slot, width, height}]. Switches the driver on, off or restarts it to match.
   async setExtras(list) {
     if (this.closing) return;
+    if (list.length && !this.helperGuardedSlots) return;
     const next = list.map(({ slot, width, height }) => this.extras.find((v) =>
       v.slot === slot && v.width === width && v.height === height) || { slot, width, height, instance: ++this.nextInstance })
       .sort((a, b) => a.slot - b.slot);
@@ -82,7 +95,7 @@ class Vdd {
   }
 
   view() {
-    return { ...this.state };
+    return { ...this.state, addedSlots: this.observed && this.helperGuardedSlots };
   }
 
   _set(p) {
@@ -175,6 +188,9 @@ class Vdd {
         this.wanted = false;
         this.managed = false;
         this.state.installed = false;
+        this.extendLost = true;
+        this.invalidate();
+        this.onTopology?.();
       }
       if (!this.closing) await this.check();
     }
@@ -212,7 +228,7 @@ class Vdd {
       }
       if (result) {
         if (!suspend) {
-          if (on) this.extendIdentity ||= this.mon?.identity;
+          if (on) this.extendIdentity ||= this.layoutExtend;
           else this.extendIdentity = null;
           const bindings = new Map();
           for (const [i, v] of extras.entries()) {
@@ -224,7 +240,10 @@ class Vdd {
           this.slotBindings = bindings;
         }
         this.applied = { on, extras };
-      } else this.invalidate();
+      } else {
+        if (on && this.helperOnline) this.extendLost = true;
+        this.invalidate();
+      }
       return on && result ? this.mon || false : result;
     }).finally(() => {
       this.pending--;
@@ -251,6 +270,7 @@ class Vdd {
     this.appliedExtras = extras;
     this.appliedExtend = on;
     const count = (on ? 1 : 0) + extras.length;
+    this.extendLost = false;
     this.identities = null;
     this.rebinding = false;
     if (this.state.installed) this.managed = true;
@@ -268,7 +288,7 @@ class Vdd {
       this._set({ on: false });
       return true;
     }
-    if (!this.state.installed) return false;
+    if (!this.state.installed || (extras.length && !this.helperGuardedSlots)) return false;
     for (const v of extras) force = this.addMode(v.width, v.height) || force;
     const countChanged = this._writeCount(count);
     if ((countChanged || force) && this.state.on) {
@@ -281,12 +301,16 @@ class Vdd {
     }
     if (!await this._task(true)) return false;
     this.rebinding = true;
-    const ok = await this._until(() => this.identities !== null, 20000,
+    const extendPresent = () => !on || this.displayFor(this.mon, screen.getAllDisplays(), 16);
+    const ok = await this._until(() => this.extendLost || (this.mappingValid && extendPresent()), 20000,
       () => this.helper.request('displayExtend', { monitor: MONITOR_ID }).catch(() => {}));
-    this._set({ on: true, ...(ok ? {} : { message: 'The virtual monitor didn’t appear' }) });
-    if (!ok) return false;
-    await this._sizeExtras();
-    return this._until(() => this.mappingValid, 15000);
+    let mapped = false;
+    if (ok && !this.extendLost) {
+      await this._sizeExtras();
+      mapped = await this._until(() => this.mappingValid && extendPresent(), 15000);
+    }
+    this._set({ on: true, message: mapped ? '' : 'The virtual monitor didn’t appear' });
+    return mapped;
   }
 
   // A size added to the driver's settings is read when it starts: start it again.
@@ -324,6 +348,7 @@ class Vdd {
   }
 
   async _find() {
+    if (!this.helperOnline) throw new Error('Display helper is offline');
     const request = ++this.findGeneration;
     let r;
     try {
@@ -343,32 +368,42 @@ class Vdd {
     this.driverMons = mons;
     const extras = this.appliedExtras || [];
     const count = extras.length + (this.appliedExtend ? 1 : 0);
-    const identities = mons.map((m) => m.identity);
-    const valid = mons.length === count && mons.every((m) => m.name && m.identity &&
-      [m.x, m.y, m.width, m.height].every(Number.isInteger) && m.width > 0 && m.height > 0) &&
-      new Set(identities).size === count;
+    this.helperGuardedSlots = r.guardedDisplaySlots === true;
+    // Last-release helpers can describe the sole Extend monitor by name and geometry.
+    // Added slots require connector identities and a helper that enforces targeted input.
+    const legacyExtend = !this.helperGuardedSlots && this.appliedExtend && count === 1 &&
+      mons.length === 1 && !Object.hasOwn(mons[0], 'identity');
+    const identities = mons.map((m) => legacyExtend ? m.name : m.identity);
+    const valid = mons.length === count && (!extras.length || this.helperGuardedSlots) &&
+      mons.every((m) => typeof m.name === 'string' && m.name) &&
+      identities.every((id) => typeof id === 'string' && id) && new Set(identities).size === count;
     const signature = valid ? JSON.stringify(identities) : null;
     if (valid && this.rebinding && this.identities === null) {
-      this.identities = signature;
-      const free = new Set(identities);
-      for (const v of extras) {
-        const binding = this.slotBindings.get(v.slot);
-        if (binding?.entry === v) free.delete(binding.identity);
+      if (this.appliedExtend && this.extendIdentity && !identities.includes(this.extendIdentity)) {
+        this.extendLost = true;
+      } else {
+        this.identities = signature;
+        const free = new Set(identities);
+        for (const v of extras) {
+          const binding = this.slotBindings.get(v.slot);
+          if (binding?.entry === v) free.delete(binding.identity);
+        }
+        this.layoutExtend = this.appliedExtend ? this.extendIdentity || free.values().next().value : null;
+        free.delete(this.layoutExtend);
+        this.layoutExtras = extras.map((v) => {
+          const binding = this.slotBindings.get(v.slot);
+          if (binding?.entry === v && identities.includes(binding.identity)) return binding.identity;
+          const identity = free.values().next().value;
+          free.delete(identity);
+          return identity;
+        });
       }
-      this.layoutExtend = this.appliedExtend ? this.extendIdentity || free.values().next().value : null;
-      free.delete(this.layoutExtend);
-      this.layoutExtras = extras.map((v) => {
-        const binding = this.slotBindings.get(v.slot);
-        if (binding?.entry === v && identities.includes(binding.identity)) return binding.identity;
-        const identity = free.values().next().value;
-        free.delete(identity);
-        return identity;
-      });
     }
-    this.mappingValid = valid && this.identities === signature;
-    const byIdentity = new Map(this.mappingValid ? mons.map((mon) => [mon.identity, mon]) : []);
+    const byIdentity = new Map(valid && this.identities === signature ? mons.map((mon, i) => [identities[i], mon]) : []);
     const mon = this.appliedExtend ? byIdentity.get(this.layoutExtend) || null : null;
-    const added = this.mappingValid ? extras.map((_, i) => byIdentity.get(this.layoutExtras[i]) || null) : [];
+    const added = extras.map((_, i) => byIdentity.get(this.layoutExtras?.[i]) || null);
+    this.mappingValid = valid && this.identities === signature && (!this.appliedExtend || !!mon) && added.every(Boolean);
+    if (!this.pending && this.applied?.on && !identities.includes(this.layoutExtend)) this.extendLost = true;
     const signatureOf = (m) => m && JSON.stringify([m.name, m.identity, m.adapter, m.x, m.y, m.width, m.height]);
     const changed = JSON.stringify([this.mon, ...this.extraMons].map(signatureOf)) !== JSON.stringify([mon, ...added].map(signatureOf));
     if (changed) ++this.topology;
@@ -420,7 +455,7 @@ class Vdd {
   }
 
   liveSlot(target, extend = false, tolerance = 16) {
-    if (this.pending || !this.observed || !this.applied) return null;
+    if (this.pending || !this.observed || !this.applied || (!extend && !this.helperGuardedSlots)) return null;
     const i = this.applied.extras.findIndex((v) => v.slot === target?.slot && v.instance === target.instance);
     const monitor = extend ? (this.applied.on ? this.mon : null) : this.extraMons[i];
     const display = this.displayFor(monitor, screen.getAllDisplays(), tolerance);

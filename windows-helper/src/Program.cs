@@ -623,7 +623,11 @@ namespace MacShare
             if (error != null) reply["error"] = error;
             if (cmd == "info") { reply["cursor"] = c["cursor"]; reply["capturing"] = c["capturing"]; }
             if (cmd == "unswallow" && c.ContainsKey("held")) reply["held"] = c["held"];
-            if (cmd == "displays") reply["displays"] = c["displays"];
+            if (cmd == "displays" && error == null)
+            {
+                reply["displays"] = c["displays"];
+                reply["guardedDisplaySlots"] = true;
+            }
             if (cmd == "caps" && c.ContainsKey("on")) reply["on"] = c["on"];
             if (cmd == "lane" && c.ContainsKey("port")) reply["port"] = c["port"];
             if (cmd == "lane" && c.ContainsKey("port") && c.ContainsKey("lane")) reply["lane"] = c["lane"]; // a device lane (#273): an older helper never says it

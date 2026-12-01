@@ -70,15 +70,16 @@ class Sender extends EventEmitter {
     });
     ipcMain.on('sender-native-start', async (e, session) => {
       if (!this._fromWin(e)) return;
-      if (!this.live.has(session)) return e.sender.send('sender-native-ready', { session, available: false });
+      if (!this.live.has(session)) return e.sender.send('sender-native-ready', { session, available: false, fallback: false });
       if (!await this._sourceCurrent(session)) {
-        if (this._fromWin(e)) e.sender.send('sender-native-ready', { session, available: false });
+        if (this._fromWin(e)) e.sender.send('sender-native-ready', { session, available: false, fallback: false });
         return;
       }
       const opts = this.options.get(session);
       if (this.nativeFailed && this.nativeFailed !== NativeScreen.mode()) { this.nativeFailed = false; this.nativeStops = 0; } // another Capture chosen: try it
       let size = null, error = '', available = !this.nativeFailed && NativeScreen.available() && !!opts.captureRect && !this.windows.has(session);
-      if (available) {
+      const triedNative = available;
+      if (triedNative) {
         const capture = new NativeScreen(this.win.webContents.mainFrame, session, error => {
           // A WGC stop mid-share retries WGC on the next share; after 3, Chromium until the app restarts or Capture changes.
           this.nativeStops = (this.nativeStops || 0) + 1;
@@ -95,6 +96,12 @@ class Sender extends EventEmitter {
           if (this.native.get(session) === capture) this.native.delete(session);
           console.warn('[sender] Native screen capture unavailable:', error);
         }
+      }
+      // A native start can take seconds. Chromium (including native capture's
+      // loopback audio request) must use a source still bound at dispatch.
+      if (triedNative && (!available || opts.audio) && !await this._sourceCurrent(session)) {
+        if (this._fromWin(e)) e.sender.send('sender-native-ready', { session, available: false, fallback: false });
+        return;
       }
       available = available && this.live.has(session);
       if (this.live.has(session)) console.log('[sender-capture] ' + JSON.stringify({

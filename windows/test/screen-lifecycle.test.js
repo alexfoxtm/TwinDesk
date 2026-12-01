@@ -40,6 +40,7 @@ const MeshPcScreen = require('../mesh/pcscreen');
 const Screen = require('../screen');
 const Sender = require('../sender');
 const Vdd = require('../vdd');
+const setupMeshIpc = require('../mesh/ipc');
 const { PcScreenSet } = require('../../shared/pcscreen-set');
 const { fixture: ipadViewer } = require('../../shared/test/viewer-lock-revocation');
 Module._load = load;
@@ -437,13 +438,28 @@ test('the iPad viewer consumes a fresh Windows policy on added-slot to physical 
 
 test('a newer unit intent and a retired Chromium source both stop deferred dispatch', async () => {
   const f = fixture(), wait = deferred();
-  const pc = new MeshPcScreen(f.opts);
-  const pending = pc.setMode('mirror', () => wait.promise);
+  const id = 'viewer';
+  f.link.id = null;
+  f.link.bind = (next) => { f.link.id = next; };
+  const hub = Object.assign(new EventEmitter(), { scoped: () => f.link, _connectedIds: () => [id], sessions: new Map() });
+  const units = new PcScreenSet({ hub, make: () => new MeshPcScreen(f.opts), model: MeshPcScreen.displayModel });
+  const pc = units.unit(id);
+  units.prepareMode = (unit) => {
+    assert.equal(unit, pc);
+    return () => wait.promise;
+  };
+  const pending = units.setTarget(id, { mode: 'mirror', displayId: '1' });
+  assert.equal(pc.monitorId, null);
   f.link.emit(T.SCREEN_CTL, { share: false, close: true }, f.link.outbound());
   wait.resolve(true);
-  await pending;
+  assert.equal((await pending).ok, false);
   assert.equal(pc.mode, 'off');
   assert.deepEqual(f.starts, []);
+  units.prepareMode = () => async () => true;
+  assert.equal((await units.setTarget(id, { mode: 'mirror', displayId: '1' })).ok, true);
+  assert.equal(pc.monitorId, '1');
+  assert.equal(pc.mode, 'mirror');
+  units.shutdown();
 
   const sender = new Sender(f.link);
   const queued = new MeshPcScreen({ ...f.opts, sender });
@@ -459,10 +475,65 @@ test('a newer unit intent and a retired Chromium source both stop deferred dispa
   assert.equal(queued.sending, null);
 });
 
+test('the physical picker saves a default without rebinding a second live mirror', async (t) => {
+  const f = fixture();
+  const second = { id: 2, bounds: { ...display.bounds, x: 1920 } };
+  attached = [display, second];
+  sources = async () => attached.map(d => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  const make = link => {
+    const socket = f.link.outbound();
+    Object.assign(link, { outbound: () => socket, status: f.link.status, current: f.link.current, send: f.link.send, bind(id) { this.id = id; } });
+    return new MeshPcScreen({ ...f.opts, link });
+  };
+  const ids = ['first', 'second'];
+  const hub = Object.assign(new EventEmitter(), { _connectedIds: () => ids, scoped: id => Object.assign(new EventEmitter(), { id }), sessions: new Map() });
+  const set = new PcScreenSet({ hub, make, model: MeshPcScreen.displayModel });
+  t.after(() => set.shutdown());
+  for (const unit of set.all) { unit.mac.accept = true; await unit.setMode('mirror'); await unit.apply(); }
+  const other = set.unit('second');
+  const start = other.sending.session;
+  const handlers = new Map();
+  ipcMain.handle = (name, fn) => handlers.set(name, fn);
+  t.after(() => delete ipcMain.handle);
+  let saved;
+  setupMeshIpc({ hub, pcScreen: set, settings: f.settings, save() { saved = structuredClone(f.settings); } });
+  await handlers.get('setPcScreenMonitor')({}, 'first', '2');
+  await other.apply();
+  assert.equal(saved.pcScreen.monitor, '2');
+  assert.equal(other.sending.session, start);
+  assert.equal(other.sending.displayId, display.id);
+  const restarted = new MeshPcScreen({ ...f.opts, settings: saved });
+  restarted.mac.accept = true;
+  await restarted.setMode('mirror');
+  assert.equal(restarted.sending.displayId, second.id);
+});
+
+test('a native start failure only dispatches Chromium for a current source', async (t) => {
+  const f = fixture(), native = require('../native-screen');
+  const started = deferred(), finish = deferred();
+  t.mock.method(native, 'available', () => true);
+  t.mock.method(native.prototype, 'start', async () => { started.resolve(); await finish.promise; throw new Error('native startup failed'); });
+  t.mock.method(native.prototype, 'stop', () => {});
+  const sender = new Sender(f.link);
+  let current = true;
+  const session = sender.start({ sourceId: 'screen:1', captureRect: display.bounds }, async () => current);
+  const wc = sender.win.webContents;
+  const replies = [];
+  wc.send = (channel, msg) => { if (channel === 'sender-native-ready') replies.push(msg); };
+  ipcMain.emit('sender-native-start', { sender: wc }, session);
+  await started.promise;
+  current = false;
+  finish.resolve();
+  await tick();
+  assert.deepEqual(replies, [{ session, available: false, fallback: false }]);
+  assert.equal(sender.live.has(session), false);
+});
+
 test('saved Windows slots reconcile once the driver exists, and quit clears hardware last', async () => {
   const vdd = new Vdd({ onChange() {} });
   const calls = [];
   const desired = [{ slot: 1, width: 1920, height: 1080 }];
+  vdd.helperGuardedSlots = true;
   vdd._setOn = async (on, extras) => {
     calls.push([on, extras.map(v => v.slot)]);
     vdd.state.on = on || extras.length > 0;
@@ -518,7 +589,7 @@ test('Extend and existing slots keep their connectors and unknown observations b
   const vdd = new Vdd({ onChange() {}, helper: {
     request: async () => {
       if (queryError) throw new Error('Could not observe displays');
-      return { displays: [phys, ...observed.slice(0, active)] };
+      return { displays: [phys, ...observed.slice(0, active)], guardedDisplaySlots: true };
     },
   } });
   vdd.state.installed = true;
@@ -557,6 +628,8 @@ test('Extend and existing slots keep their connectors and unknown observations b
   await vdd.find();
   assert.equal(pc.sending, null);
   assert.deepEqual(f.stops, [1]);
+  assert.equal(pc.mode, 'off');
+  await vdd.queue;
 
   queryError = true;
   await assert.rejects(vdd.find(), /Could not observe/);
@@ -571,6 +644,97 @@ test('Extend and existing slots keep their connectors and unknown observations b
   assert.equal(vdd.closing, false);
   vdd._task = task;
   assert.equal(await vdd.shutdown(), true);
+});
+
+test('a packaged helper can start the sole Extend and must re-observe after restart', async () => {
+  const f = fixture();
+  const phys = { ...display.bounds, adapter: 'Physical display' };
+  const mon = { ...display.bounds, x: 1920, name: 'DISPLAY2', adapter: 'Virtual Display Driver' };
+  const extra = { id: 2, bounds: mon };
+  let active = false, readyObservation;
+  const commands = [];
+  const helper = Object.assign(new EventEmitter(), {
+    request: async () => {
+      if (readyObservation) await readyObservation.promise;
+      return { displays: active ? [phys, mon] : [phys] };
+    },
+    send: (...args) => commands.push(args),
+  });
+  const vdd = new Vdd({ helper, onChange() {} });
+  vdd.state.installed = true;
+  vdd.addMode = () => false;
+  vdd._writeCount = () => false;
+  vdd._task = async (on) => { active = on; attached = on ? [display, extra] : [display]; return true; };
+  sources = async () => attached.map(d => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  const pc = new MeshPcScreen({ ...f.opts, vdd, helper });
+  vdd.onTopology = () => { pc.validateDisplay(); if (!vdd.pending) pc.apply(); };
+  const ws = f.link.outbound();
+  f.link.emit(T.SCREEN_POLICY, { accept: true, inputEpoch: true }, ws);
+  await vdd.find();
+  assert.equal(vdd.view().addedSlots, false);
+  await vdd.setExtras([{ slot: 1, width: 1920, height: 1080 }]);
+  assert.deepEqual(vdd.extrasView(), []);
+  await pc.setMode('extend');
+  await pc.apply();
+  await tick();
+  assert.equal(vdd.liveSlot(null, true).monitor, mon);
+  const first = pc.sending.session;
+  f.sender.emit('state', first, { status: 'live' });
+  const grant = pc.inputGrant;
+  assert.ok(grant);
+  helper.emit('exit', 0);
+  assert.equal(pc.sending, null);
+  assert.equal(pc.inputGrant, null);
+  assert.equal(vdd.liveSlot(null, true), null);
+
+  readyObservation = deferred();
+  helper.emit('ready');
+  f.link.emit(T.IN_DOWN, { x: 0.25, y: 0.25, b: 0, session: first, inputEpoch: grant.epoch }, ws);
+  assert.deepEqual(commands, []);
+  await tick();
+  assert.equal(f.starts.length, 1, 'readiness alone cannot restart a capture');
+  readyObservation.resolve();
+  await vdd.find();
+  await tick();
+  assert.equal(f.starts.length, 2);
+  f.sender.emit('state', pc.sending.session, { status: 'live' });
+  assert.ok(pc.inputGrant.epoch > grant.epoch);
+  await pc.setMode('off');
+  await vdd.queue;
+});
+
+test('resizing the driver retires an absent Extend connector and leaves a working retry', async () => {
+  const f = fixture();
+  const phys = { ...display.bounds, adapter: 'Physical display' };
+  const mons = [1, 2].map((n) => ({ ...display.bounds, x: n * 1920, name: 'DISPLAY' + (n + 1),
+    identity: 'intf-' + n, adapter: 'Virtual Display Driver' }));
+  let count = 0, active = [];
+  const helper = { request: async () => ({ displays: [phys, ...active], guardedDisplaySlots: true }), send() {} };
+  const vdd = new Vdd({ helper, onChange() {} });
+  vdd.state.installed = true;
+  vdd.addMode = () => false;
+  vdd._writeCount = (next) => { const changed = count !== next; count = next; return changed; };
+  vdd._task = async (on) => {
+    active = on ? mons.slice(0, count) : [];
+    attached = [display, ...active.map((bounds, i) => ({ id: i + 2, bounds }))];
+    return true;
+  };
+  const pc = new MeshPcScreen({ ...f.opts, vdd, helper });
+  vdd.onTopology = () => pc.validateDisplay();
+  await vdd.find();
+  await vdd.setExtras([{ slot: 1, width: 1920, height: 1080 }]);
+  await pc.setMode('extend');
+  assert.equal(vdd.liveSlot(null, true).monitor, mons[1]);
+  assert.equal(await vdd.setExtras([]), false);
+  assert.equal(pc.mode, 'off');
+  assert.match(pc.status.error, /didn’t appear/);
+  await vdd.queue;
+  await pc.setMode('extend');
+  assert.equal(pc.mode, 'extend');
+  assert.equal(vdd.liveSlot(null, true).monitor, mons[0]);
+  assert.equal(vdd.state.message, '');
+  await pc.setMode('off');
+  await vdd.queue;
 });
 
 test('declining driver removal reconciles the latest Off and saved slots', async () => {
@@ -590,6 +754,7 @@ test('declining driver removal reconciles the latest Off and saved slots', async
       return on ? { name: 'virtual' } : true;
     };
     vdd.check = async () => vdd.reconcile();
+    vdd.helperGuardedSlots = true;
     vdd.state.installed = true;
     await vdd.setOn(true);
     const removing = vdd.remove();
@@ -606,8 +771,8 @@ test('declining driver removal reconciles the latest Off and saved slots', async
 });
 
 
-test('verified removal retires ownership before an external driver can reappear', async () => {
-  fixture();
+test('verified removal retires Extend and ownership before an external driver can reappear', async () => {
+  const f = fixture();
   const phys = { ...display.bounds, adapter: 'Physical display' };
   const external = { ...display.bounds, x: 1920, adapter: 'Virtual Display Driver', name: 'External', identity: 'external-connector' };
   let active = true;
@@ -620,7 +785,13 @@ test('verified removal retires ownership before an external driver can reappear'
     vdd.state.installed = true;
     vdd.state.on = true;
     vdd._task = async (on) => { commands.push(on); active = on; return true; };
+    const pc = new PcScreen({ ...f.opts, vdd });
+    pc.mode = 'extend';
+    vdd.onTopology = () => pc.validateDisplay();
     await vdd.remove();
+    await vdd.queue;
+    assert.equal(pc.mode, 'off');
+    assert.match(pc.status.error, /driver not installed/);
     assert.equal(vdd.state.installed, false);
     assert.equal(vdd.managed, false);
     active = true;
