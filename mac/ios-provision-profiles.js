@@ -22,6 +22,7 @@ const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
+const { watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { pinnedIdentity, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
@@ -75,12 +76,24 @@ function create({
       return Object.values(byAccount || {}).some((teams) => Array.isArray(teams) && teams.some((t) => t?.teamID === TEAM));
     } catch {
       signal?.throwIfAborted();
-      return false;
+      return null;
     }
   }
 
   async function identities(signal) {
     return run(signal, '/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning']);
+  }
+
+  async function accountStatus(signal) {
+    const team = await account(signal);
+    if (team == null) return 'unknown';
+    if (!team) return 'signedOut';
+    return pinnedIdentity(await identities(signal)) ? 'ready' : 'noIdentity';
+  }
+
+  function watchAccount(changed) {
+    watchFile(prefs, { persistent: false, interval: 2000 }, changed);
+    return () => unwatchFile(prefs, changed);
   }
 
   // One profile's facts, or null when it isn't one of TwinDesk's for this team.
@@ -117,13 +130,12 @@ function create({
       signal.throwIfAborted();
       const file = path.join(profileDir, name);
       const facts = await inspect(file, work, signal);
-      if (facts && facts.devices.includes(udid)) found.push({ name, file, ...facts });
+      if (facts && (!udid || facts.devices.includes(udid))) found.push({ name, file, ...facts });
     }
     return found;
   }
 
-  // Moves each backed-up profile back unless a file of that name is there now; a backup that
-  // can't be fully restored stays where it is.
+  // Restore every saved profile, including same-name replacements. Keep unreadable backups for recovery.
   async function restore(backup) {
     let names = [];
     try { names = await fs.readdir(backup); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
@@ -131,10 +143,23 @@ function create({
     for (const name of names.filter((n) => n.endsWith('.mobileprovision'))) {
       const target = path.join(profileDir, name);
       try {
-        await fs.link(path.join(backup, name), target); // never replaces an existing file
-        await fs.rm(path.join(backup, name));
+        const source = path.join(backup, name);
+        try {
+          await fs.link(source, target);
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+          const raw = await fs.readFile(source);
+          if (!raw.equals(await fs.readFile(target))) {
+            // Xcode reused the filename. Keep both signed profiles discoverable.
+            const hash = crypto.createHash('sha256').update(raw).digest('hex');
+            const alternate = path.join(profileDir, hash + '.mobileprovision');
+            try { await fs.link(source, alternate); } catch (e) {
+              if (e.code !== 'EEXIST' || !raw.equals(await fs.readFile(alternate))) throw e;
+            }
+          }
+        }
+        await fs.rm(source);
       } catch (error) {
-        if (error.code === 'EEXIST') { await fs.rm(path.join(backup, name)).catch(() => { ok = false; }); continue; }
         ok = false;
         log(`could not restore ${name}: ${error.code || error.message}; kept in ${backup}`);
       }
@@ -183,16 +208,20 @@ function create({
     let work;
     let backup;
     let restoreNeeded = false;
-    try {
-      if (!await recover()) return { state: 'failed', message: FAILED };
+    let restored = true;
+    async function updateProfiles() {
+      if (!await recover()) return { state: 'failed', message: FAILED, restoreFailed: true };
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
-      const current = await scan(udid, work, signal);
+      const current = await scan(null, work, signal);
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
       restoreNeeded = true;
-      for (const p of current) await fs.rename(p.file, path.join(backup, p.name)); // same volume: atomic
-      if (current.length) log(`moved aside ${current.map((p) => `${p.id} ${p.name}`).join(', ')}`);
+      for (const p of current) {
+        if (p.devices.includes(udid)) await fs.rename(p.file, path.join(backup, p.name));
+        else if (p.devices.length && p.expires * 1000 > Date.now()) await fs.copyFile(p.file, path.join(backup, p.name));
+      }
+      if (current.length) log('backed up TwinDesk profiles before renewal');
 
       let output = '';
       let code = 0;
@@ -204,7 +233,13 @@ function create({
         output = `${error.stdout || ''}\n${error.stderr || ''}\n${error.message || ''}`;
         code = typeof error.code === 'number' ? error.code : 1;
       }
-      const added = developmentIdentities(await identities(signal)).filter((sha) => !developmentIdentities(before).includes(sha));
+      let list;
+      try { list = await identities(signal); } catch (error) {
+        signal.throwIfAborted();
+        log('could not read signing identities after renewal');
+        return { state: 'failed', message: FAILED, identityCheckFailed: true };
+      }
+      const added = developmentIdentities(list).filter((sha) => !developmentIdentities(before).includes(sha));
       if (added.length) {
         log(`new Apple Development identity after renewal: ${added.join(', ')} (not revoked)`);
         return { state: 'failed', message: NEW_CERT, identities: added };
@@ -221,22 +256,36 @@ function create({
         log('the new profiles don’t list the device and the pinned certificate');
         return { state: 'failed', message: FAILED };
       }
+      // A successful target renewal says nothing about another device’s coverage.
+      // Keep its exact pre-build profiles, including any overwritten in place by Xcode.
+      for (const p of current) {
+        if (p.devices.includes(udid) && (p.devices.length === 1 || p.expires * 1000 <= Date.now())) {
+          await fs.rm(path.join(backup, p.name));
+        }
+      }
+      if (!await restore(backup)) return { state: 'failed', message: FAILED, restoreFailed: true };
       restoreNeeded = false;
-      await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
       log(`renewed ${IDS.map((id) => `${id} until ${new Date(Math.max(...fresh.filter((p) => p.id === id).map((p) => p.expires)) * 1000).toISOString()}`).join(', ')}`);
       return { state: 'current', message: '' };
+    }
+
+    let outcome;
+    try {
+      outcome = await updateProfiles();
     } catch (error) {
       signal.throwIfAborted();
       log(`renewal stopped: ${error.code || error.message}`);
-      return { state: 'failed', message: FAILED };
+      outcome = { state: 'failed', message: FAILED };
     } finally {
-      if (restoreNeeded && backup && !await restore(backup).catch(() => false)) log(`profiles kept in ${backup}`);
+      if (restoreNeeded && backup) restored = await restore(backup).catch(() => false);
+      if (!restored) log(`profiles kept in ${backup}`);
       if (work) await fs.rm(work, { recursive: true, force: true }).catch(() => {});
       await fs.rm(lock, { recursive: true, force: true }).catch(() => {});
     }
+    return restored ? outcome : { ...outcome, state: 'failed', message: FAILED, restoreFailed: true };
   }
 
-  return { account, renew, scan, recover };
+  return { account, accountStatus, watchAccount, renew, scan, recover };
 }
 
 module.exports = { create, args, classify, developmentIdentities, SIGN_IN, NO_CERT, NEW_CERT, FAILED, MANAGED, PROJECT, PROFILES, TEAM, IDENTITY, IDS };

@@ -610,6 +610,7 @@ function createWindow() {
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[window] ${e.level}: ${e.message}`);
   });
+  if (svc?.iosSign) require('../shared/iossign-host.js').watchWindow(svc.iosSign, win);
   win.loadFile(path.join(__dirname, 'control.html'), { query: { language: i18n.locale, look: Look.style(settings.ui.style), off: Mods.offQuery({ off: modulesAtStart }), tab: (settings.ui && settings.ui.tab) || '' } });
   win.once('ready-to-show', showWindow);
   // In the Dock and ⌘-Tab only while the window is open; menu bar only otherwise.
@@ -1112,7 +1113,7 @@ app.whenReady().then(() => {
   app.on('browser-window-focus', () => svc.devctl && svc.devctl.look()); // back on screen: a fresh state of the other side now
   // Sign and install TwinDesk on paired iPhones and iPads.
   if (!modulesAtStart.includes('iossign')) svc.iosSign = require('../shared/iossign-host.js').create({ // off in General › Modules: not loaded
-    app, safeStorage: require('electron').safeStorage,
+    app, powerMonitor: require('electron').powerMonitor, safeStorage: require('electron').safeStorage,
     link: {
       on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, fn)),
       send: (m) => peer.sendToClient(m),
@@ -1451,6 +1452,7 @@ app.whenReady().then(() => {
   };
   setupWeb();
   actions = setupIpc({
+    getControlWindow: () => win,
     unlocker: () => unlocker,
     state,
     settings,

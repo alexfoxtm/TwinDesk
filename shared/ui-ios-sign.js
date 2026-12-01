@@ -103,8 +103,129 @@
     return s;
   };
 
+  function developerDevices(act, search) {
+    const { el } = UI;
+    const names = { usb: 'USB', wifi: 'Wi-Fi', offline: 'Disconnected', unknown: 'Connection unknown' };
+    const modes = { on: 'Developer Mode on', off: 'Developer Mode off', unknown: 'Developer Mode unknown' };
+    const version = (v, build) => build ? v + ' (' + build + ')' : v;
+    const rows = new Map();
+    const all = UI.button(tr('Refresh all'), () => act({ a: 'refreshAllDeveloper' }), 'small');
+    const list = el('div', { attrs: { role: 'list', 'aria-label': tr('Managed devices') } });
+    const available = el('div', { attrs: { role: 'list', 'aria-label': tr('Available paired devices') } });
+    const empty = UI.row(tr('No managed devices'), tr('Add a paired iPhone or iPad to manage it here.'));
+    const managedCard = UI.card(tr('Managed devices'), [empty, list], { actions: [all, search] });
+    managedCard.classList.add('ios-managed-card');
+    const availableCard = UI.card(tr('Available paired devices'), [available]);
+    let removing;
+    let adding;
+    const title = el('h2', { id: 'ios-remove-title' });
+    const detail = el('p', { id: 'ios-remove-detail', text: tr('TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.') });
+    const cancel = UI.button(tr('Cancel'), () => dialog.close());
+    const confirm = UI.button(tr('Remove'), () => {
+      if (!removing) return;
+      const { udid, epoch } = removing;
+      dialog.close();
+      const managed = [...rows.values()].filter((r) => r.d.managed);
+      const index = managed.findIndex((r) => r.d.udid === udid);
+      const next = managed[index + 1] || managed[index - 1];
+      (next?.name || search).focus();
+      act({ a: 'removeDeveloper', udid, epoch, confirmed: true });
+    }, 'danger');
+    const dialog = el('dialog', { class: 'ios-remove', attrs: { role: 'alertdialog', 'aria-modal': 'true',
+      'aria-labelledby': title.id, 'aria-describedby': detail.id } }, [title, detail, el('div', { class: 'controls' }, [cancel, confirm])]);
+    dialog.onkeydown = (e) => {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      (document.activeElement === cancel ? confirm : cancel).focus();
+    };
+    function make(d) {
+      const name = d.managed ? UI.button('', () => act({ a: 'focusDeveloper', udid: d.udid }), 'ios-dev-focus')
+        : el('span', { class: 'label' });
+      const status = el('span', { class: 'hint' });
+      const app = el('span', { class: 'hint' });
+      const work = el('span', { class: 'hint' });
+      const primary = UI.button('', () => {
+        if (!d.managed && document.activeElement === primary) adding = d.udid;
+        act({ a: d.managed ? 'installDeveloper' : 'addDeveloper', udid: d.udid });
+      }, 'small');
+      const remove = UI.button(tr('Remove'), () => {
+        removing = rows.get(d.udid).d;
+        title.textContent = tr('Remove {name}?', { name: removing.name });
+        dialog.showModal();
+        cancel.focus();
+      }, 'small danger');
+      const node = el('div', { class: 'row ios-managed-row', attrs: { role: 'listitem' } }, [
+        el('div', { class: 'text' }, [name, status, app, work]),
+        el('div', { class: 'controls' }, d.managed ? [primary, remove] : [primary]),
+      ]);
+      (d.managed ? list : available).append(node);
+      return { node, name, status, app, work, primary, remove, d };
+    }
+    function render(v) {
+      const devs = v?.devices || [];
+      const managed = devs.filter((d) => d.managed);
+      managedCard.hidden = !v;
+      availableCard.hidden = !v || managed.length === devs.length;
+      all.disabled = !managed.length || !v?.bundled || v.stored?.valid !== true || v.batch?.some((i) => ['wait', 'running'].includes(i.status)) || managed.every((d) => d.queued || d.refreshing);
+      empty.hidden = !!managed.length;
+      for (const [id, row] of rows) {
+        const d = devs.find((d) => d.udid === id);
+        if (d && row.d.managed === d.managed && row.d.epoch === d.epoch) continue;
+        if (dialog.open && removing?.udid === id) dialog.close();
+        if (adding === id && document.activeElement !== row.primary) adding = null;
+        row.node.remove();
+        rows.delete(id);
+      }
+      for (const d of devs) {
+        const row = rows.get(d.udid) || make(d);
+        rows.set(d.udid, row);
+        row.d = d;
+        if (d.managed && adding === d.udid) { row.name.focus(); adding = null; }
+        row.name.textContent = d.name;
+        if (d.managed) row.name.setAttribute('aria-pressed', String(d.udid === v.udid));
+        row.status.textContent = [tr(names[d.connection] || names.unknown), tr(modes[d.developerMode] || modes.unknown)].join(' · ');
+        row.status.classList.toggle('ios-caution', d.developerMode === 'off');
+        const facts = [];
+        if (d.managed) {
+          if (d.appState === 'installed') facts.push(d.installedVersion ? 'TwinDesk ' + version(d.installedVersion, d.installedBuild) : tr('Installed'));
+          else if (d.appState === 'missing') facts.push(tr('Not installed'));
+          else {
+            facts.push(tr('App status unknown'));
+            if (d.recordedVersion) facts.push(tr('Last installed: {version}', { version: version(d.recordedVersion, d.recordedBuild) }));
+          }
+          if (d.expires) {
+            const date = new Date(d.expires * 1000).toLocaleDateString();
+            facts.push(tr(d.recordedExpiry ? 'Recorded expiry: {date}' : 'Cached profiles expire {date}', { date }));
+            if (d.expires * 1000 <= Date.now()) facts.push(tr('Expired'));
+          }
+        }
+        row.app.hidden = !facts.length;
+        row.app.textContent = facts.join(' · ');
+        row.work.textContent = d.refreshing ? tr('Refreshing…') : d.queued ? tr('Waiting')
+          : d.result?.error ? tr(d.result.error.message || 'The operation failed')
+            : d.result?.done && d.appState === 'installed' ? tr(d.result.refreshed ? 'Refreshed' : 'Installed') : '';
+        row.work.hidden = !row.work.textContent;
+        row.primary.textContent = tr(!d.managed ? 'Add' : d.installed ? 'Refresh' : 'Install');
+        row.primary.setAttribute('aria-label', row.primary.textContent + ' · ' + d.name);
+        row.remove.setAttribute('aria-label', tr('Remove') + ' · ' + d.name);
+        row.primary.disabled = d.managed && (!['usb', 'wifi'].includes(d.connection) || !v.bundled || v.stored?.valid !== true || !!d.refreshing || !!d.queued);
+      }
+    }
+    return { managedCard, availableCard, dialog, render };
+  }
+
+  const watchVisibility = () => UI.api.iosSign({ a: 'watch', on: document.visibilityState !== 'hidden' });
   UI.tab({
     id: 'iossign',
+    onShow() {
+      document.addEventListener('visibilitychange', watchVisibility);
+      watchVisibility();
+    },
+    onHide() {
+      document.removeEventListener('visibilitychange', watchVisibility);
+      document.querySelector('#page-iossign dialog[open]')?.close();
+      UI.api.iosSign({ a: 'watch', on: false });
+    },
     group: 7,
     order: 92,
     icon: 'phone',
@@ -130,11 +251,9 @@
       let macSigner = false;
       let peerId = '';
       let offlineUdid = '';
-      const localButton = UI.button(tr('Install TwinDesk'), () => act({ a: 'installDeveloper', udid: exact }), 'primary');
-      const localStatus = UI.row(tr('TwinDesk'), '', [localButton], { literalHint: true });
       const storedRow = UI.row(tr('Stored TwinDesk app'), '', [], { literalHint: true });
       const renewNote = UI.note('warn', '');
-      const localCard = UI.card('', [storedRow, localStatus]);
+      const localCard = UI.card('', [storedRow]);
       const bindButton = UI.button(tr('Link to this TwinDesk session'), () => act({ a: 'set', udid: exact, bind: true, session: peerId }), 'small');
       const bindRow = UI.row(tr('Refresh from the device'), '', [bindButton], { literalHint: true });
       const deviceAuto = UI.switch((v) => act({ a: 'set', udid: exact, deviceAuto: v }));
@@ -192,6 +311,7 @@
       // ---- the devices ----
       const devList = el('div');
       const lookBtn = UI.button(tr('Search again'), () => act({ a: 'look' }), 'small');
+      const roster = developerDevices(act, UI.button(tr('Search again'), () => act({ a: 'look' }), 'small'));
       const devCard = UI.card(tr('Devices'), [devList, bindRow], { actions: [lookBtn] });
 
       // ---- install (under the devices; before the options while TwinDesk isn't on the device) ----
@@ -275,7 +395,7 @@
         anisette,
       ]);
 
-      body.append(missing, modeCard, onCard, hero, warn, webNote, progCard, devCard, renewNote, localCard, installCard, refreshCard, autoCard, keepCard, how);
+      body.append(missing, modeCard, onCard, hero, warn, webNote, progCard, devCard, roster.managedCard, roster.availableCard, renewNote, localCard, installCard, refreshCard, autoCard, keepCard, how, roster.dialog);
 
       let devKey = '';
       let appKey = '';
@@ -309,24 +429,26 @@
         how.hidden = local;
         for (const c of [installCard, refreshCard, keepCard]) c.hidden = !on || local;
         for (const c of [devCard, progCard, autoCard]) c.hidden = !on;
+        devCard.hidden = !on || local;
+        roster.render(on && local ? v : null);
         localCard.hidden = !on || !local;
         // The stored build and its checked version; a legacy copy inside the app says so.
+        const storedVersion = v.stored?.build ? `${v.stored.version} (${v.stored.build})` : v.stored?.version;
         storedRow.setHint(!v.bundled ? tr('No TwinDesk iPad build stored yet')
           : !v.stored ? tr('Checking…')
             : !v.stored.valid ? tr('The stored TwinDesk iPad build is invalid')
-              : v.stored.kind === 'bundled' ? tr('TwinDesk {version}, included with this Mac build', { version: v.stored.version })
-                : tr('TwinDesk {version}', { version: v.stored.version }));
+              : v.stored.kind === 'bundled' ? tr('TwinDesk {version}, included with this Mac build', { version: storedVersion })
+                : tr('TwinDesk {version}', { version: storedVersion }));
         // The selected device's last profile renewal, when Xcode could not renew (Sign in to Xcode, …).
         const renewal = local && on ? v.renewal : null;
-        renewNote.set(renewal && ['account', 'managed', 'unavailable', 'failed'].includes(renewal.state) && renewal.message ? tr(renewal.message) : '');
+        renewNote.set(local && on && v.accountStatus === 'signedOut' ? tr('Sign in to Xcode › Settings › Accounts')
+          : renewal && ['account', 'managed', 'unavailable', 'failed'].includes(renewal.state) && renewal.message ? tr(renewal.message) : '');
         bindRow.hidden = !on || local || !v.developer || !peerId || !exact || v.session.udid === exact;
         bindRow.setHint(bindRow.hidden ? '' : tr('Use the selected device for refresh requests from {name}.', { name: v.session.name }));
         bindButton.disabled = !!run;
-        localButton.disabled = !chosen?.coreId || !v.bundled || v.stored?.valid === false || !!run;
-        localButton.textContent = chosen?.installed ? tr('Refresh now') : tr('Install TwinDesk');
-        localStatus.setHint(!chosen && eligibleCount > 1 ? tr('Select a device above')
-          : !chosen?.coreId ? connectText(chosen) : chosen.result?.done ? tr('Installed') : deviceStatus(chosen));
         deviceAutoRow.hidden = !v.developer || !chosen || !v.auto;
+        deviceAutoRow.label.textContent = local && chosen ? tr('Refresh {name} automatically', { name: chosen.name }) : tr('Refresh this device automatically');
+        deviceAuto.el.setAttribute('aria-label', deviceAutoRow.label.textContent);
         deviceAuto.set(chosen?.auto !== false);
         offlineUdid = !local && !v.session?.udid ? v.session?.boundUdid || '' : '';
         offlineAutoRow.hidden = !v.developer || !offlineUdid || !v.auto;
@@ -345,7 +467,7 @@
         const near = v.near || [];
         const sess = v.session;
         const dk = JSON.stringify([devs, near, sess, v.udid, local]);
-        if (dk !== devKey) {
+        if (!local && dk !== devKey) {
           devKey = dk;
           const pick = !!v.developer || devs.length > 1;
           const rows = devs.map((d) => {
@@ -403,7 +525,7 @@
         ipaClear.hidden = !v.ipa;
 
         // ---- progress ----
-        const shown = local ? !!run || !!last.error : run || last.done || last.error || last.info;
+        const shown = local ? !!run || !!last.error || v.batch?.length : run || last.done || last.error || last.info;
         progCard.hidden = !shown;
         // Running: at the top, under the switch. Finished: its result stays above the devices too.
         stopBtn.hidden = !run;
@@ -422,9 +544,15 @@
           const pctNow = run && (now === 'sign' || now === 'install') ? run.percent || 0 : 0;
           bar.hidden = !run || !(now === 'sign' || now === 'install');
           bar.firstChild.style.width = `${pctNow}%`;
-          const its = (run ? run.items : last.items) || [];
+          const its = local ? v.batch || [] : (run ? run.items : last.items) || [];
           items.hidden = !its.length;
           items.replaceChildren(...its.map((it) => {
+            if (local) {
+              const labels = { wait: 'Waiting', running: 'Refreshing…', done: it.installed ? 'Refreshed' : 'Installed', failed: 'Failed', removed: 'Removed', stopped: 'Stopped' };
+              const icon = it.status === 'running' ? el('span', { class: 'ios-spin' }) : it.status === 'failed' ? cross() : it.status === 'done' ? check() : dot();
+              return el('li', { class: it.status === 'failed' ? 'bad' : it.status }, [icon,
+                el('span', { class: 'name', text: it.name }), el('span', { class: 'state', text: tr(labels[it.status]) })]);
+            }
             const busy = it.status === 'profile' || it.status === 'sign';
             const bad = it.status === 'failed';
             const until = it.expires ? new Date(it.expires * 1000).toLocaleDateString() : '';
@@ -460,6 +588,7 @@
                 : [el('div', { text: tr(last.info) })]));
           }
         }
+        if (local && v.batch?.length) result.hidden = true;
         const need = run && run.from !== 'phone' ? run.need : null;
         codeRow.hidden = !(need && need.what === 'code');
         certRow.hidden = certList.hidden = !(need && need.what === 'cert');

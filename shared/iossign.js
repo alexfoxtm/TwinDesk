@@ -66,7 +66,7 @@ const RELEASE_MS = 6 * 60 * 60 * 1000;
 const { compare } = require('./updates.js');
 const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
-const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), valid: info.valid === true } : null);
+const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), build: str(info.build, 40), valid: info.valid === true } : null);
 const b64 = (v, n) => (typeof v === 'string' && v.length <= n && /^[A-Za-z0-9+/]+=*$/.test(v) ? v : '');
 
 // The canonical UDID joins the two inventories; usbmuxd's original spelling is used on its wire.
@@ -81,6 +81,7 @@ function mergeDevices(mux, core) {
       udid, muxUdid: old.muxUdid || d.muxUdid, coreId: old.coreId || d.coreId,
       name: str(d.coreId ? d.name || old.name : old.name || d.name, 80),
       klass: (classes.includes(d.klass) && d.klass) || old.klass || '',
+      developerMode: d.developerMode || 'unknown', connection: d.connection || (d.usb ? 'usb' : d.wifi ? 'wifi' : 'unknown'),
       usb: !!(old.usb || d.usb), wifi: !!(old.wifi || d.wifi),
     });
   }
@@ -110,7 +111,7 @@ function stateFacts(state) {
 class IosSign extends EventEmitter {
   // seed: a state made outside the app (ios-signer/try.sh), handed to the iPhone's app like one made here.
   // cacheDir: where the IPAs installed from here are kept (cfg.cache, on), so each can be signed again.
-  constructor({ link, near, bins, usbSerials, cfg, setCfg, vault, seed, cacheDir, developer, log }) {
+  constructor({ link, near, bins, usbSerials, cfg, setCfg, vault, seed, cacheDir, developer, log, watchMs = 10000 }) {
     super();
     Object.assign(this, { link, near: near || null, usbSerials: usbSerials || (() => []), cfg, setCfg, vault: vault || null, cacheDir: cacheDir || '' });
     this.developer = developer || null;
@@ -118,6 +119,13 @@ class IosSign extends EventEmitter {
     this.localArm = {}; // udid -> {expires, coreId}: no receipt yet, TwinDesk seen installed, cached profiles' end
     this.armFloor = {}; // udid -> {expires, coreId}: the earliest cached profiles' end it was armed with (kept in memory only)
     this.armLogged = {}; // udid -> the arming last logged, so a scan doesn't log it again
+    this.watchMs = watchMs;
+    this.localApps = {};
+    this.devEpoch = new Map();
+    this.renewals = new Map();
+    this.devQueue = [];
+    this.devBatch = [];
+    this.devListError = true;
     this.results = new Map(); // mode and UDID -> last result
     this.bin = (bins || []).find((b) => { try { return fs.statSync(b).isFile(); } catch { return false; } }) || '';
     this.info = null; // the helper's {anyIpa, anisette, version}
@@ -188,7 +196,7 @@ class IosSign extends EventEmitter {
   }
 
   _boot() {
-    if (this.stopped || (!this.bin && !this.developer)) return;
+    if (this.stopped || !this.cfg().on || (!this.bin && !this.developer)) return;
     if (this.bin && !this.booted) {
       this.booted = true;
       this._once({ op: 'info' }).then((v) => {
@@ -318,6 +326,129 @@ class IosSign extends EventEmitter {
     this.link.send(m);
   }
 
+  _roster() {
+    const c = this.cfg();
+    if (c.localDevices) return c.localDevices;
+    const roster = {};
+    for (const id of [...Object.keys(c.localInstalls || {}), c.localDevice]) {
+      if (!DEVICE_UDID.test(id)) continue;
+      const udid = id.toUpperCase();
+      roster[udid] = { udid, name: c.localInstalls?.[id]?.device || '', klass: '', coreId: '', addedAt: 0 };
+    }
+    return roster;
+  }
+
+  addDeveloper(udid) {
+    const d = this.devices.find((d) => d.udid === udid && d.coreId);
+    const roster = this._roster();
+    if (!DEVICE_UDID.test(udid) || !this._local() || !this.cfg().on || !d || roster[udid]) return;
+    this.devEpoch.set(udid, (this.devEpoch.get(udid) || 0) + 1);
+    this.setCfg({ localDevices: { ...roster, [udid]: { udid, name: d.name, klass: d.klass, coreId: d.coreId, addedAt: Date.now() } }, localDevice: udid });
+    this._refreshRoster();
+  }
+
+  focusDeveloper(udid) {
+    if (!DEVICE_UDID.test(udid) || !this._local() || !this.cfg().on || !this._roster()[udid]) return;
+    this.setCfg({ localDevice: udid });
+    this._changed();
+  }
+
+  _forgetDeveloperWork(udid) {
+    this.devEpoch.set(udid, (this.devEpoch.get(udid) || 0) + 1);
+    if (this.run?.from === 'developer' && this.run.udid === udid) this.run.controller.abort();
+    this.devQueue = this.devQueue.filter((job) => {
+      if (job.udid !== udid) return true;
+      job.resolve(null);
+      return false;
+    });
+    for (const state of [this.localApps, this.localArm, this.armFloor, this.armLogged]) delete state[udid];
+    const item = this.devBatch.find((i) => i.udid === udid);
+    if (item) item.status = 'removed';
+    this.results.delete(`true:${udid}`);
+    this.renewals.delete(udid);
+    this.tried.delete(`developer ${udid}`);
+    if (this.last?.from === 'developer' && this.last.udid === udid) this.last = null;
+    this.developer.forget?.(udid);
+  }
+
+  removeDeveloper(udid, epoch) {
+    const c = this.cfg();
+    const roster = { ...this._roster() };
+    if (!DEVICE_UDID.test(udid) || !this._local() || !c.on || !roster[udid] || (epoch != null && epoch !== (this.devEpoch.get(udid) || 0))) return;
+    delete roster[udid];
+    const receipts = { ...c.localInstalls };
+    delete receipts[udid];
+    const patch = { localDevices: roster, localInstalls: receipts };
+    if (str(c.localDevice).toUpperCase() === udid) patch.localDevice = Object.keys(roster)[0] || '';
+    const apple = [c.appleDevice, c.alone, ...Object.values(c.device || {}), ...Object.keys(c.keptFacts || {}), ...Object.keys(c.keptHash || {})];
+    if (c.deviceAuto && !apple.some((id) => str(id).toUpperCase() === udid)) {
+      patch.deviceAuto = { ...c.deviceAuto };
+      delete patch.deviceAuto[udid];
+    }
+    this.setCfg(patch);
+    this._forgetDeveloperWork(udid);
+    this._refreshRoster();
+  }
+
+  _refreshRoster() {
+    if (this.scanTask) { this.rescan = true; this.scan?.abort(); }
+    else this._look();
+    this._changed();
+  }
+
+  setTabWatching(on) { this.tabWatching = on; this._watch(); }
+  setWindowVisible(on) { this.windowVisible = on; this._watch(); }
+
+  wake() {
+    if (!this._local() || !this.cfg().on || this.stopped || this.run) return;
+    if (this.scanTask) this.rescan = true;
+    else this._look();
+  }
+
+  _watch() {
+    if (this.tabWatching && this.windowVisible && this.cfg().on && this._local() && !this.stopped) {
+      if (this.watchTimer) return;
+      this.watchTimer = setInterval(() => this.watchNow(), this.watchMs);
+      this.watchTimer.unref();
+      this.unwatchAccount = this.developer.watchAccount?.(() => this.watchNow(true));
+      this.watchNow();
+    } else {
+      clearInterval(this.watchTimer);
+      this.watchTimer = null;
+      this.unwatchAccount?.();
+      this.unwatchAccount = null;
+    }
+  }
+
+  watchNow(changed = false) {
+    if (!this.watchTimer || this.run) return;
+    if (this.scanTask) {
+      if (changed) this.rescan = true;
+    } else this._look();
+  }
+
+  _developerRows() {
+    const roster = this._roster();
+    const rows = new Map(this.devices.filter((d) => d.coreId).map((d) => [d.udid, d]));
+    for (const record of Object.values(roster)) {
+      if (!rows.has(record.udid)) rows.set(record.udid, { ...record, coreId: '', developerMode: 'unknown',
+        connection: this.devListError ? 'unknown' : 'offline' });
+    }
+    return [...rows.values()].map((d) => {
+      const id = d.udid;
+      const receipt = this.cfg().localInstalls?.[id];
+      const app = this.localApps[id];
+      const reachable = d.connection === 'usb' || d.connection === 'wifi';
+      const current = reachable && app;
+      return { ...d, name: d.name || d.klass || id, managed: !!roster[id], epoch: this.devEpoch.get(id) || 0,
+        appState: current?.state || 'unknown', installedVersion: current?.version || '', installedBuild: current?.build || '',
+        recordedVersion: receipt?.version || '', recordedBuild: receipt?.build || '', recordedExpiry: receipt?.expires || 0,
+        expires: receipt?.expires || (reachable && this.localArm[id]?.expires) || 0, installed: current?.state === 'installed' || !!receipt,
+        queued: this.devQueue.some((j) => j.udid === id), refreshing: this.run?.udid === id && !this.run.controller?.signal.aborted,
+        result: this.results.get(`true:${id}`), auto: this.cfg().deviceAuto?.[id] !== false };
+    });
+  }
+
   // ---- what the pages show ----
 
   get view() {
@@ -327,10 +458,10 @@ class IosSign extends EventEmitter {
     const local = this._local();
     const bound = this._boundUdid();
     const ipa = this._chosenIpa(udid);
-    const devices = this.devices.map((d) => {
+    const devices = local ? this._developerRows() : this.devices.map((d) => {
       const result = this.results.get(`${local}:${d.udid}`);
-      const install = local ? (c.localInstalls || {})[d.udid] : (this.apps[d.udid] || []).find((a) => a.twindesk);
-      return { ...d, expires: install?.expires || 0, installed: !!install || (local && !!this.localApps?.[d.udid]),
+      const install = (this.apps[d.udid] || []).find((a) => a.twindesk);
+      return { ...d, expires: install?.expires || 0, installed: !!install,
         refreshing: r?.udid === d.udid, result, auto: (c.deviceAuto || {})[d.udid] !== false };
     });
     return {
@@ -349,8 +480,8 @@ class IosSign extends EventEmitter {
       apps: (local ? [] : (udid && this.apps[udid]) || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })),
       phone: !this.developer || udid === this._udid({ session: true }) ? this.phone : null,
       kept: this._factsOf(udid, { exact: !!this.developer }),
-      pending: !!(this.pending && this.pending.udid === udid),
-      ids: this.ids || null, twindeskIpa: !!this._twindeskIpa(udid),
+      pending: !local && !!(this.pending && this.pending.udid === udid),
+      ids: local ? null : this.ids || null, twindeskIpa: !local && !!this._twindeskIpa(udid),
       update: this._update(udid), latest: this.latest, autoUpdate: c.update === true,
       ipa: ipa ? path.basename(ipa) : '',
       run: r ? { from: r.from, step: r.step, percent: r.percent, need: r.need, seen: r.seen.slice(), note: r.note || '', ipa: r.ipa ? path.basename(r.ipa) : '', items: r.items ? r.items.map(x => ({ ...x })) : null } : null,
@@ -358,7 +489,9 @@ class IosSign extends EventEmitter {
       // Developer mode: the stored TwinDesk build (kind 'stored' | 'bundled', its checked version) and
       // the selected device's last Xcode profile renewal.
       stored: local ? storedView(this.developer.storedInfo?.()) : null,
-      renewal: local && udid && this.renewal?.udid === udid ? { state: this.renewal.state, message: this.renewal.message, at: this.renewal.at } : null,
+      renewal: local ? this.renewals.get(udid) || null : null,
+      accountStatus: local ? this.accountStatus || 'unknown' : null,
+      batch: local ? this.devBatch : [],
     };
   }
 
@@ -373,7 +506,12 @@ class IosSign extends EventEmitter {
     const have = new Set(this.devices.filter((d) => local ? d.coreId : !this.developer || d.muxUdid).map((d) => d.udid));
     const bound = this._boundUdid();
     if (this.developer && session) return !local && have.has(bound) ? bound : '';
-    const picked = local ? c.localDevice : this.developer ? c.appleDevice || bound || c.alone : this._ios() ? bound : c.alone;
+    if (local) {
+      const roster = this._roster();
+      const focus = str(c.localDevice).toUpperCase();
+      return roster[focus] ? focus : Object.keys(roster)[0] || '';
+    }
+    const picked = this.developer ? c.appleDevice || bound || c.alone : this._ios() ? bound : c.alone;
     const exact = str(picked, 64).toUpperCase();
     if (!this.developer) {
       const wired = this.usbSerials().map((u) => u.toUpperCase()).find((u) => have.has(u));
@@ -549,7 +687,7 @@ class IosSign extends EventEmitter {
 
   async _scan() {
     if ((!this.bin && !this.developer) || this.stopped) return;
-    if (this.cfg().on !== true) { this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {}; return this._changed(); }
+    if (this.cfg().on !== true) { this.accountStatus = 'unknown'; this.devListError = true; this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {}; return this._changed(); }
     const controller = new AbortController();
     this.scan = controller;
     const { signal } = controller;
@@ -558,13 +696,27 @@ class IosSign extends EventEmitter {
     this._release();
     try {
       const before = this._udid();
-      const [mux, core] = await Promise.all([
-        this.bin ? this._once({ op: 'devices' }) : null,
-        this.developer ? this.developer.list(signal).catch(() => []) : [],
+      const pendingAccounts = new Map(this.renewals);
+      const [mux, core, , accountStatus] = await Promise.all([
+        this.bin && !local ? this._once({ op: 'devices' }) : null,
+        this.developer ? this.developer.list(signal).catch(() => null) : [],
         local && this.developer.stored ? this.developer.stored(signal).catch(() => null) : null,
+        local ? this.developer.accountStatus?.(signal).catch(() => 'unknown') : null,
       ]);
       if (signal.aborted) return;
-      this.devices = mergeDevices(Array.isArray(mux?.devices) ? mux.devices : [], core).slice(0, 20);
+      if (local) this.accountStatus = accountStatus || 'unknown';
+      if (local && accountStatus === 'ready') {
+        for (const [id, warning] of pendingAccounts) {
+          if (warning.state !== 'account' || this.renewals.get(id) !== warning) continue;
+          this.renewals.delete(id);
+          const result = this.results.get(`true:${id}`);
+          if (result?.error?.message === warning.message) this.results.delete(`true:${id}`);
+        }
+      }
+      this.devListError = !Array.isArray(core);
+      this.devices = mergeDevices(Array.isArray(mux?.devices) ? mux.devices : [], core || []);
+      if (!local) this.devices = this.devices.slice(0, 20);
+      if (local) this._recordDevices();
       const udid = this._udid();
       if (this.developer && before !== udid) this.ids = null;
       if (!local && udid && (!this.developer || udid === this._udid({ session: true })) && this.seed && !this.pending) { this.pending = { udid, state: this.seed }; this.seed = null; this._handOver(); }
@@ -572,24 +724,27 @@ class IosSign extends EventEmitter {
       for (let i = 0; i < devices.length && !signal.aborted; i += 4) {
         await Promise.all(devices.slice(i, i + 4).map(async (d) => {
           if (local) {
+            if (!this._roster()[d.udid] || !d.coreId || !['wifi', 'usb'].includes(d.connection) || this.run?.udid === d.udid) return;
+            const epoch = this.devEpoch.get(d.udid);
             const checked = this.cfg().localInstalls?.[d.udid];
-            if (!d.coreId || (d.udid !== udid && !this.cfg().localInstalls?.[d.udid])) return;
+            const current = () => !signal.aborted && this.devEpoch.get(d.udid) === epoch
+              && this.run?.udid !== d.udid && this.cfg().localInstalls?.[d.udid] === checked;
             try {
-              const installed = await this.developer.apps(d, signal);
-              if (signal.aborted || this.run?.udid === d.udid) return;
-              (this.localApps ||= {})[d.udid] = !!installed;
-              const receipts = this.cfg().localInstalls || {};
-              const receipt = receipts[d.udid];
-              if (receipt && receipt === checked && (!installed || (installed.version && installed.version !== receipt.version))) {
-                const next = { ...receipts };
-                delete next[d.udid];
-                this.setCfg({ localInstalls: next });
+              const app = await this.developer.apps(d, signal);
+              if (!current()) return;
+              const installed = app?.bundleIdentifier === DEVELOPER_APP ? app : null;
+              const version = str(installed?.version, 40);
+              const build = str(installed?.bundleVersion, 40);
+              this.localApps[d.udid] = { state: installed ? 'installed' : 'missing', version, build };
+              if (checked && (!installed || (version && checked.version && version !== checked.version) || (build && checked.build && build !== checked.build))) {
+                const receipts = { ...this.cfg().localInstalls };
+                delete receipts[d.udid];
+                this.setCfg({ localInstalls: receipts });
                 this.results.delete(`true:${d.udid}`);
               }
               await this._arm(d, installed, signal);
             } catch {
-              // A disconnected or locked device can't confirm its inventory (nor arm a refresh).
-              if (!signal.aborted) delete this.localArm[d.udid];
+              if (current()) { delete this.localApps[d.udid]; delete this.localArm[d.udid]; }
             }
             return;
           }
@@ -610,17 +765,38 @@ class IosSign extends EventEmitter {
     this._auto();
   }
 
-  // No receipt yet (TwinDesk installed some other way, or by an earlier build): the selected device,
+  _recordDevices() {
+    const c = this.cfg();
+    const roster = { ...this._roster() };
+    let changed = !c.localDevices && Object.keys(roster).length > 0;
+    for (const [id, old] of Object.entries(roster)) {
+      const d = this.devices.find((d) => d.udid === id);
+      if (!d?.coreId || !['usb', 'wifi'].includes(d.connection)) {
+        delete this.localApps[id];
+        delete this.localArm[id];
+      }
+      if (!d?.coreId) continue;
+      if (old.coreId && old.coreId !== d.coreId) this._forgetDeveloperWork(id);
+      if (old.name !== d.name || old.klass !== d.klass || old.coreId !== d.coreId) {
+        roster[id] = { ...old, name: d.name, klass: d.klass, coreId: d.coreId };
+        changed = true;
+      }
+    }
+    if (changed) this.setCfg({ localDevices: roster });
+  }
+
+  // No receipt yet (TwinDesk installed some other way, or by an earlier build): a managed device,
   // with com.twindesk.ios just seen on it, is refreshed on the schedule of the profiles an install
   // would use (developer.profileExpiry). Never written to localInstalls: only an install made here is.
   async _arm(d, installed, signal) {
     const c = this.cfg();
+    const epoch = this.devEpoch.get(d.udid);
     const here = !!installed && installed.bundleIdentifier === DEVELOPER_APP;
     let armed = null;
     if (here && !c.localInstalls?.[d.udid] && d.coreId
-        && d.udid === str(c.localDevice, 64).toUpperCase() && typeof this.developer.profileExpiry === 'function') {
+        && this._roster()[d.udid] && typeof this.developer.profileExpiry === 'function') {
       const expires = await this.developer.profileExpiry(d.udid, signal).catch(() => 0);
-      if (signal.aborted) return;
+      if (signal.aborted || epoch !== this.devEpoch.get(d.udid) || this.run?.udid === d.udid || this.cfg().localInstalls?.[d.udid]) return;
       if (Number.isInteger(expires) && expires * 1000 > Date.now()) armed = { expires, coreId: d.coreId };
     }
     // The schedule follows the earliest profiles this device was armed with: profiles renewed without
@@ -633,13 +809,13 @@ class IosSign extends EventEmitter {
   }
 
   // The armed fallback for this device, while it still holds: no receipt, the same paired device,
-  // still selected, still seen installed, profiles not yet run out.
+  // still managed, still seen installed, profiles not yet run out.
   _armed(udid) {
     const c = this.cfg();
     const a = this.localArm[udid];
     const d = this.devices.find((x) => x.udid === udid);
-    if (!a || c.localInstalls?.[udid] || !this.localApps?.[udid] || !d?.coreId || d.coreId !== a.coreId
-        || udid !== str(c.localDevice, 64).toUpperCase() || udid !== this._udid() || !(a.expires * 1000 > Date.now())) return null;
+    if (!a || c.localInstalls?.[udid] || this.localApps[udid]?.state !== 'installed' || !d?.coreId || d.coreId !== a.coreId
+        || !this._roster()[udid] || !(a.expires * 1000 > Date.now())) return null;
     return a;
   }
 
@@ -757,7 +933,7 @@ class IosSign extends EventEmitter {
     if (!r) return;
     this.run = null;
     if (r.proc && r.proc.exitCode === null) r.proc.kill();
-    if (!failed && done) {
+    if (!failed && done && r.from !== 'developer') {
       this._cache(r, done);
       const app = (this.apps[r.udid] || []).find((a) => a.bundleId === done.bundleId);
       if (app && done.expires) app.expires = done.expires;
@@ -766,6 +942,7 @@ class IosSign extends EventEmitter {
       if (r.from === 'phone' && cur && r.owner === cur && cur.id && this._ios() && r.udid) this.setCfg({ device: { ...(this.cfg().device || {}), [cur.id]: r.udid } });
     }
     this.last = failed ? { error: failed, from: r.from } : { done: done || {}, from: r.from, at: Date.now() };
+    if (r.from === 'developer' && done) this.last.refreshed = r.wasInstalled;
     if (r.items) this.last.items = r.items;
     if (this.developer) {
       this.last.udid = r.udid;
@@ -773,7 +950,7 @@ class IosSign extends EventEmitter {
     }
     if (failed && r.from === 'phone' && failed.kind === 'gone') this.last = null;
     this._changed();
-    this._look();
+    if (r.from !== 'developer') this._look();
   }
 
   // ---- runs ----
@@ -887,31 +1064,86 @@ class IosSign extends EventEmitter {
     this._start({ from: 'kept', udid, automatic }, req);
   }
 
-  // Manual use targets the current selection. The scheduler can only reuse a successful
-  // installation on this same paired device.
-  async installDeveloper(udid, automatic = false) {
+  refreshAllDeveloper() {
+    if (!this._local() || !this.cfg().on || this.stopped) return;
+    if (this.batchTask) return this.batchTask;
+    this.devBatch = Object.values(this._roster()).map(({ udid, name }) => ({ udid, name: name || udid, status: 'wait',
+      installed: !!this.cfg().localInstalls?.[udid] || this.localApps[udid]?.state === 'installed' }));
+    this.batchTask = Promise.all(this.devBatch.map((item) => this.installDeveloper(item.udid, false, item)))
+      .finally(() => { this.batchTask = null; });
+    return this.batchTask;
+  }
+
+  installDeveloper(udid, automatic = false, batchItem = null) {
+    if (!DEVICE_UDID.test(udid) || !this._local() || !this.cfg().on || this.stopped || !this._roster()[udid]) return Promise.resolve(null);
+    if (!automatic && !batchItem && !this.batchTask) this.devBatch = [];
+    const epoch = this.devEpoch.get(udid);
+    const prior = [this.devJob, ...this.devQueue].find((job) => job && job.udid === udid && job.epoch === epoch);
+    if (prior) {
+      if (batchItem) {
+        prior.batchItem = batchItem;
+        if (prior === this.devJob) batchItem.status = 'running';
+      }
+      if (!automatic && prior !== this.devJob) prior.automatic = false;
+      return prior.promise;
+    }
+    const job = { udid, automatic, epoch, batchItem };
+    job.promise = new Promise((resolve) => { job.resolve = resolve; });
+    this.devQueue.push(job);
+    this._drainDeveloper();
+    this._changed();
+    return job.promise;
+  }
+
+  async _drainDeveloper() {
+    if (this.devJob) return;
+    while (this.devQueue.length) {
+      const job = this.devQueue.shift();
+      this.devJob = job;
+      if (job.batchItem) job.batchItem.status = 'running';
+      let done = null;
+      try {
+        done = await this._installDeveloper(job);
+      } finally {
+        if (job.batchItem?.status === 'running') job.batchItem.status = done ? 'done' : 'failed';
+        this.devJob = null;
+        job.resolve(done);
+      }
+    }
+    this._changed();
+    if (this.scanTask) this.rescan = true;
+    this._look();
+    this._auto();
+  }
+
+  async _installDeveloper({ udid, automatic, epoch }) {
     const c = this.cfg();
-    if (!this._local() || c.on !== true || this.stopped || this.run) return null;
+    if (!this._local() || !c.on || this.stopped || !this._roster()[udid] || epoch !== this.devEpoch.get(udid)) return null;
     const selected = this.devices.find((d) => d.udid === udid);
-    const previous = (c.localInstalls || {})[udid];
+    const previous = c.localInstalls?.[udid];
     const armed = automatic && !previous ? this._armed(udid) : null;
-    if (!selected?.coreId || (automatic ? !(previous || armed) || c.auto === false || c.deviceAuto?.[udid] === false : udid !== this._udid())) return null;
+    if (automatic && (!(previous || armed) || c.auto === false || c.deviceAuto?.[udid] === false)) return null;
     this.tried.set(`developer ${udid}`, Date.now());
     const note = (what) => { if (automatic) this.log(`[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`); };
     note('started');
     const controller = new AbortController();
-    const r = { from: 'developer', udid, automatic, step: 'start', seen: [], percent: 0, controller };
+    const r = { from: 'developer', udid, automatic, step: 'start', seen: [], percent: 0, controller,
+      wasInstalled: !!previous || this.localApps[udid]?.state === 'installed' };
+    this.scan?.abort(); // discard pre-install app and profile observations
     this.run = r;
     this.results.delete(`true:${udid}`);
     this._changed();
     try {
+      if (!selected?.coreId || ['unknown', 'offline'].includes(selected.connection)) {
+        throw Object.assign(new Error('Device is unavailable'), { kind: 'device' });
+      }
       const done = await this.developer.install(selected, controller.signal, {
         minExpiry: previous?.expires || 0, requireNewer: automatic,
         // Profiles are renewed (profile-only) when they run out within cfg.days, and always on Refresh now.
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
         onRenewal: (renewal) => {
           if (this.run !== r || controller.signal.aborted) return;
-          this.renewal = { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() };
+          this.renewals.set(udid, { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() });
           this._changed();
         },
       });
@@ -920,16 +1152,20 @@ class IosSign extends EventEmitter {
         note('skipped, no newer profiles');
         this.run = null;
         this._changed();
-        this._auto();
         return null;
       }
-      this.setCfg({ localInstalls: { ...this.cfg().localInstalls, [udid]: done } });
+      this.setCfg({ localDevices: this._roster(), localInstalls: { ...this.cfg().localInstalls, [udid]: done } });
+      this.localApps[udid] = { state: 'installed', version: done.version, build: done.build };
       delete this.localArm[udid];
       delete this.armFloor[udid];
       note(`installed, profiles until ${new Date(done.expires * 1000).toISOString()}`);
       this._end(null, done);
       return done;
     } catch (error) {
+      if (epoch !== this.devEpoch.get(udid) || !this._roster()[udid] || !this._local() || !this.cfg().on || this.stopped) {
+        if (this.run === r) this.run = null;
+        return null;
+      }
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
         : { kind: error.kind || 'other', message: error.kind === 'device' || !error.code ? str(error.message, 250) : 'Could not prepare or install TwinDesk' };
       note(`failed: ${failed.message}`);
@@ -1018,7 +1254,11 @@ class IosSign extends EventEmitter {
   // One action from the window: {a: 'look' | 'set' | 'signin' | 'refresh' | 'answer' | 'stop' | 'ipa', …}.
   act(o) {
     if (!o || typeof o !== 'object') return;
-    if (o.a === 'look') this.look();
+    if (o.a === 'watch') this.setTabWatching(o.on === true);
+    else if (o.a === 'addDeveloper') this.addDeveloper(o.udid);
+    else if (o.a === 'focusDeveloper') this.focusDeveloper(o.udid);
+    else if (o.a === 'refreshAllDeveloper') this.refreshAllDeveloper();
+    else if (o.a === 'look') this.look();
     else if (o.a === 'set') this.set(o);
     else if (o.a === 'signin') this.signIn(o);
     else if (o.a === 'refresh' && !this._local()) this.refresh(o.udid);
@@ -1050,6 +1290,11 @@ class IosSign extends EventEmitter {
   }
 
   stop() {
+    for (const job of this.devQueue.splice(0)) {
+      this.tried.set(`developer ${job.udid}`, Date.now());
+      job.resolve(null);
+    }
+    for (const item of this.devBatch) if (['wait', 'running'].includes(item.status)) item.status = 'stopped';
     if (this.run?.controller) this.run.controller.abort();
     else if (this.run) this._end({ kind: 'stopped', message: 'Stopped' });
     this.queued = null;
@@ -1075,7 +1320,7 @@ class IosSign extends EventEmitter {
       const hours = again / 3600000;
       const iso = (seconds) => new Date(seconds * 1000).toISOString();
       for (const d of this.devices) {
-        if (!d.coreId || c.deviceAuto?.[d.udid] === false) continue;
+        if (!this._roster()[d.udid] || !d.coreId || c.deviceAuto?.[d.udid] === false) continue;
         const receipt = c.localInstalls?.[d.udid];
         const a = receipt ? null : this._armed(d.udid);
         const expires = receipt ? receipt.expires : a?.expires;
@@ -1088,7 +1333,7 @@ class IosSign extends EventEmitter {
           + `profiles until ${iso(expires)}, due ${iso(since - days * 86400)} (${days} days before`
           + `${since < expires ? ` ${iso(since)}, the profiles seen before a renewal that was not installed` : ''}), retry every ${hours} h`);
       }
-      const due = this.devices.filter((d) => d.coreId && c.deviceAuto?.[d.udid] !== false
+      const due = this.devices.filter((d) => this._roster()[d.udid] && d.coreId && !['unknown', 'offline'].includes(d.connection) && c.deviceAuto?.[d.udid] !== false
         && soon(expiresOf(d.udid)) && rested(`developer ${d.udid}`))
         .sort((a, b) => expiresOf(a.udid) - expiresOf(b.udid))[0];
       if (due) this.installDeveloper(due.udid, true);
@@ -1196,13 +1441,13 @@ class IosSign extends EventEmitter {
     }
     const selected = this.devices.find((d) => d.udid === o.udid);
     if (this.developer && typeof o.deviceAuto === 'boolean') {
-      if (this._local() ? selected?.coreId : selected?.muxUdid || (o.udid && o.udid === this._boundUdid())) {
+      if (this._local() ? this._roster()[o.udid] : selected?.muxUdid || (o.udid && o.udid === this._boundUdid())) {
         patch.deviceAuto = { ...this.cfg().deviceAuto, [o.udid]: o.deviceAuto };
       }
     } else if (selected) {
       const cur = this.link.current;
       if (this._local()) {
-        if (selected.coreId) patch.localDevice = selected.udid;
+        if (this._roster()[o.udid]) patch.localDevice = selected.udid;
       } else if (selected.muxUdid || !this.developer) {
         if (this.developer) patch.appleDevice = selected.udid;
         if (cur && cur.id && this._ios() && (!this.developer || (o.bind === true && o.session === cur.id)))
@@ -1225,13 +1470,18 @@ class IosSign extends EventEmitter {
       this.queued = null;
       this.last = null;
     }
-    if (patch.on === false || local !== this._local() || prior !== this._udid()
-        || priorSession !== this._udid({ session: true })
-        || (this.run?.automatic && (patch.auto === false || patch.deviceAuto?.[this.run.udid] === false))) this.stop();
-    if ((patch.on === false || local !== this._local() || prior !== this._udid()) && this.scan) {
+    if (patch.on === false || local !== this._local() || (!local && prior !== this._udid())
+        || priorSession !== this._udid({ session: true })) this.stop();
+    else if (this.run?.automatic && (patch.auto === false || patch.deviceAuto?.[this.run.udid] === false)) {
+      if (this.run.from === 'developer') this.run.controller.abort();
+      else this.stop();
+    }
+    if ((patch.on === false || local !== this._local() || (!local && prior !== this._udid())) && this.scan) {
       this.rescan = true;
       this.scan.abort();
     }
+    this._watch();
+    if (patch.on === false) { clearInterval(this.timer); this.timer = null; }
     if ((patch.keep || patch.on) && this._keep() && this._ios()) this._tellPhone(); // the iPhone sends its copy
     this._look();
     this._changed();
@@ -1270,6 +1520,8 @@ class IosSign extends EventEmitter {
 
   close() {
     this.stopped = true;
+    this.emit('close');
+    this._watch();
     clearInterval(this.timer);
     this.scan?.abort();
     this.stop();

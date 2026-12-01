@@ -29,8 +29,10 @@ function pairedDevices(devices) {
   const ambiguous = new Set();
   const hardware = new Map();
   for (const d of Array.isArray(devices) ? devices : []) {
-    const hw = d?.hardwareProperties;
-    const conn = d?.connectionProperties;
+    const hw = d?.properties?.hardware || d?.hardwareProperties;
+    const state = d?.properties?.state || d?.deviceProperties;
+    const conn = d?.properties?.connection || d?.connectionProperties;
+    if (hw?.reality === 'simulated' || d?.visibilityClass === 'simulators' || state?.visibilityClass === 'simulators') continue;
     const klass = hw?.deviceType;
     if (!UDID.test(hw?.udid) || !CORE_ID.test(d.identifier) || conn?.pairingState !== 'paired'
         || !['iPhone', 'iPad'].includes(klass)) continue;
@@ -44,11 +46,20 @@ function pairedDevices(devices) {
       ambiguous.add(udid);
       continue;
     }
+    // A paired LAN device can establish its tunnel on demand. "unavailable" has only cached facts.
+    const tunnel = conn.state ?? conn.tunnelState;
+    const available = tunnel == null || tunnel === 'connected' || tunnel === 'disconnected';
+    const usb = !!prior?.usb || (available && conn.transportType === 'wired');
+    const wifi = !!prior?.wifi || (available && conn.transportType === 'localNetwork');
+    const status = state?.developerModeStatus;
+    const variants = Object.keys(status || {});
+    const mode = typeof status === 'string' ? status : variants.length === 1 ? variants[0] : '';
+    const dm = available && (usb || wifi) ? (mode === 'enabled' ? 'on' : mode === 'disabled' ? 'off' : 'unknown') : 'unknown';
     paired.set(udid, {
       udid, coreId, klass,
-      name: [prior?.name, String(d.deviceProperties?.name || '').slice(0, 80)].filter(Boolean).sort()[0] || '',
-      developerMode: (!prior || prior.developerMode) && d.deviceProperties?.developerModeStatus === 'enabled',
-      usb: !!prior?.usb || conn.transportType === 'wired', wifi: !!prior?.wifi || conn.transportType === 'localNetwork',
+      name: [prior?.name, String(state?.name || '').slice(0, 80)].filter(Boolean).sort()[0] || '',
+      developerMode: prior && prior.developerMode !== dm ? 'unknown' : dm,
+      usb, wifi, connection: usb ? 'usb' : wifi ? 'wifi' : tunnel === 'unavailable' ? 'offline' : 'unknown',
     });
   }
   return [...paired.values()].filter((d) => !ambiguous.has(d.udid));
@@ -86,7 +97,9 @@ function create({
   }
 
   async function list(signal) {
-    return pairedDevices((await core(signal, ['list', 'devices']))?.devices);
+    const devices = (await core(signal, ['list', 'devices']))?.devices;
+    if (!Array.isArray(devices)) throw new Error('Could not check paired devices');
+    return pairedDevices(devices);
   }
 
   async function apps(target, signal) {
@@ -105,13 +118,20 @@ function create({
     const exact = devices.filter((d) => d.udid === selected.udid);
     if (exact.length !== 1 || exact[0].coreId !== selected.coreId) throw connectError(selected.klass);
     const target = exact[0];
-    if (!target.developerMode) throw new Error('Turn on Developer Mode on the selected device');
+    if (!target.usb && !target.wifi) throw connectError(target.klass);
+    if (target.developerMode === 'off') throw new Error('Turn on Developer Mode on the selected device');
     try {
       const lock = await core(signal, ['device', 'info', 'lockState', '--device', target.coreId]);
       if (lock?.passcodeRequired !== false) throw connectError(target.klass);
     } catch {
       signal.throwIfAborted();
       throw connectError(target.klass);
+    }
+    if (target.developerMode === 'unknown') {
+      const refreshed = await list(signal).catch(() => { signal.throwIfAborted(); return []; });
+      const again = refreshed.find((d) => d.udid === target.udid && d.coreId === target.coreId);
+      if (again?.developerMode === 'off') throw new Error('Turn on Developer Mode on the selected device');
+      if (again?.developerMode !== 'on') throw Object.assign(new Error('Could not confirm Developer Mode on the selected device'), { kind: 'device' });
     }
     return target;
   }
@@ -196,6 +216,7 @@ function create({
     if (entries.length !== EXTENSIONS.length || entries.some((e) => !e.isDirectory() || !e.name.endsWith('.appex'))) throw new Error('The bundled TwinDesk extensions are invalid');
     const targets = new Map();
     let version = '';
+    let build = '';
     for (const bundle of [...entries.map((e) => path.join(plugins, e.name)), app]) {
       const info = path.join(bundle, 'Info.plist');
       const id = await extract(signal, info, 'CFBundleIdentifier');
@@ -203,10 +224,13 @@ function create({
       const families = JSON.parse(await extract(signal, info, 'UIDeviceFamily', 'json'));
       if (!families.includes(1) || !families.includes(2)) throw new Error('The bundled TwinDesk app must support iPhone and iPad');
       targets.set(id, bundle);
-      if (id === APP) version = await extract(signal, info, 'CFBundleShortVersionString');
+      if (id === APP) {
+        version = await extract(signal, info, 'CFBundleShortVersionString');
+        try { build = await extract(signal, info, 'CFBundleVersion'); } catch { signal.throwIfAborted(); }
+      }
     }
     if (!/^\d+(?:\.\d+){0,3}$/.test(version)) throw new Error('The stored TwinDesk app has no valid version');
-    return { app, targets, version };
+    return { app, targets, version, build };
   }
 
   // The IPA the next install would use, checked with the same inventory rules: {kind, version, file,
@@ -220,8 +244,8 @@ function create({
     if (known?.key === key) return known.info;
     const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-ipa-'));
     try {
-      const { version } = await inventory(work, signal, src.file);
-      known = { key, info: { kind: src.kind, version, file: src.file, valid: true } };
+      const { version, build } = await inventory(work, signal, src.file);
+      known = { key, info: { kind: src.kind, version, build, file: src.file, valid: true } };
     } catch (error) {
       signal.throwIfAborted();
       known = { key, info: { kind: src.kind, version: '', file: src.file, valid: false, error: str(error.message) } };
@@ -243,6 +267,8 @@ function create({
   async function profileExpiry(udid, signal = new AbortController().signal) {
     if (typeof udid !== 'string' || !UDID.test(udid)) return 0;
     const exact = udid.toUpperCase();
+    const token = expiryKnown.get(exact) || {};
+    expiryKnown.set(exact, token);
     const stamps = [];
     for (const dir of profileDirs) {
       let files;
@@ -267,7 +293,8 @@ function create({
     } finally {
       await fs.rm(work, { recursive: true, force: true });
     }
-    expiryKnown.set(exact, { key, expires });
+    signal.throwIfAborted();
+    if (expiryKnown.get(exact) === token) Object.assign(token, { key, expires });
     return expires;
   }
 
@@ -297,6 +324,7 @@ function create({
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
       let renewal = null;
       if (renewer && (force || !selectedProfiles || before * 1000 - Date.now() <= renewWithin * 1000)) {
+        const cachedProfiles = selectedProfiles;
         let outcome;
         try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
           signal.throwIfAborted();
@@ -304,15 +332,24 @@ function create({
         }
         renewal = { ...outcome, before };
         signal.throwIfAborted();
-        try { selectedProfiles = await scan(); missing = null; } catch (error) {
-          signal.throwIfAborted();
-          missing = error;
-          selectedProfiles = null;
+        if (renewal.restoreFailed) {
+          onRenewal?.({ ...renewal, after: 0 });
+          throw Object.assign(new Error(renewal.message || RENEW_FAILED), { kind: 'xcode' });
+        }
+        const identityGuard = renewal.identityCheckFailed === true || !!renewal.identities?.length;
+        if (identityGuard) {
+          selectedProfiles = cachedProfiles;
+        } else {
+          try { selectedProfiles = await scan(); missing = null; } catch (error) {
+            signal.throwIfAborted();
+            missing = error;
+            selectedProfiles = null;
+          }
         }
         renewal.after = selectedProfiles ? minimum(selectedProfiles) : 0;
-        if (renewal.after > before && renewal.state !== 'account') renewal.state = 'renewed';
+        if (!identityGuard && renewal.after > before && renewal.state !== 'account') renewal.state = 'renewed';
         // 'the current profiles stay in use' (managed) only holds while valid profiles remain.
-        if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state)) renewal.message = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
+        if (!identityGuard && !selectedProfiles && ['managed', 'failed'].includes(renewal.state)) renewal.message = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
         onRenewal?.(renewal);
       }
       if (!selectedProfiles) {
@@ -323,7 +360,7 @@ function create({
       const expires = Math.min(...components.map((p) => p.expires));
       if (expires <= minExpiry && requireNewer) return null;
       if (expires < minExpiry) throw new Error('Xcode needs to prepare a newer copy of TwinDesk for the selected device');
-      const { app, targets, version } = await inventory(path.join(work, 'ipa'), signal, src.file);
+      const { app, targets, version, build } = await inventory(path.join(work, 'ipa'), signal, src.file);
       const ent = path.join(work, 'entitlements.plist');
       const requirement = `=anchor apple generic and certificate leaf = H"${IDENTITY}" and certificate leaf[subject.OU] = "${TEAM}"`;
       for (const [id, bundle] of targets) {
@@ -347,7 +384,7 @@ function create({
       if (!Array.isArray(result?.installedApplications) || !result.installedApplications.some((entry) => entry?.bundleID === APP || entry?.bundleIdentifier === APP)) {
         throw new Error('The device did not confirm that it installed TwinDesk');
       }
-      return { udid: target.udid, device: target.name || target.klass, team: TEAM, identity: IDENTITY, bundleId: APP, version, expires, components,
+      return { udid: target.udid, device: target.name || target.klass, team: TEAM, identity: IDENTITY, bundleId: APP, version, build, expires, components,
         ipa: src.kind, ...(renewal ? { renewal: { state: renewal.state, before: renewal.before, after: renewal.after } } : {}) };
     } finally {
       await fs.rm(work, { recursive: true, force: true });
@@ -355,7 +392,8 @@ function create({
   }
 
   // bundled(): an IPA is there to install (stored, or the legacy copy in the app).
-  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry, install };
+  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry, forget: (udid) => expiryKnown.delete(udid.toUpperCase()),
+    accountStatus: renewer?.accountStatus, watchAccount: renewer?.watchAccount, install };
 }
 
 function str(v, n = 250) { return typeof v === 'string' ? v.slice(0, n) : ''; }

@@ -781,7 +781,7 @@ function setupIpc(ctx) {
     },
     // TwinDesk iPhone (shared/iossign.js): one action, and Choose an IPA….
     iosSign(o) {
-      require('../shared/iossign-host.js').act(ctx.iosSign, dialog, o);
+      require('../shared/iossign-host.js').act(ctx.iosSign, dialog, o, ctx.getControlWindow?.(), t);
     },
     iosSignIpa() {
       require('../shared/iossign-host.js').pickIpa(ctx.iosSign, dialog);
@@ -963,7 +963,12 @@ function setupIpc(ctx) {
     }
     return forget(deviceId);
   };
-  for (const [name, fn] of Object.entries(actions)) ipcMain.on(name, (_e, arg) => fn(arg));
+  for (const [name, fn] of Object.entries(actions)) {
+    ipcMain.on(name, (event, arg) => {
+      if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
+      fn(arg);
+    });
+  }
   return actions;
 }
 

@@ -8,6 +8,10 @@ const assert = require('assert');
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.hidden = false; this.value = ''; this.textContent = ''; this.className = ''; this.attrs = {}; this.style = {}; this.parent = null; }
   append(...c) { for (const x of c) { if (x instanceof El) x.parent = this; this.children.push(x); } }
+  focus() { document.activeElement = this; }
+  remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
+  showModal() { this.open = true; this.opener = document.activeElement; }
+  close() { this.open = false; this.opener?.focus(); }
   replaceChildren(...c) { this.children = []; this.append(...c); }
   insertBefore(n, ref) {
     if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1);
@@ -30,7 +34,7 @@ const el = (tag, props = {}, children = []) => {
 const sent = [];
 const tabs = [];
 global.window = {};
-global.document = { createElementNS: (ns, tag) => new El(tag) };
+global.document = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, createElementNS: (ns, tag) => new El(tag) };
 Object.defineProperty(global, 'navigator', { value: { platform: 'MacIntel' }, configurable: true });
 const went = [];
 global.UI = {
@@ -52,7 +56,7 @@ assert.strictEqual(tab.hidden({}), true);
 const body = el('div');
 const update = tab.build(body);
 const find = (node, pred, out = []) => { if (node instanceof El) { if (pred(node)) out.push(node); node.children.forEach((c) => find(c, pred, out)); } return out; };
-const visible = (n) => !n.hidden && (!n.parent || visible(n.parent));
+const visible = (n) => !(n.tag === 'dialog' && !n.open) && !n.hidden && (!n.parent || visible(n.parent));
 const button = (label) => find(body, (n) => n.tag === 'button' && n.textContent === label && visible(n))[0];
 const base = { on: true, available: true, anyIpa: true, anisette: 'https://a.example', auto: true, days: 3, how: 'self', which: 'all', retry: 6, retries: [1, 3, 6, 12, 24], keep: false, canKeep: true, devices: [{ udid: 'U1', name: 'An iPhone', usb: false, wifi: true }], udid: 'U1', near: [], session: null, apps: [], phone: null, kept: null, pending: false, ipa: '', run: null, last: null };
 const soon = Math.floor(Date.now() / 1000) + 3600;
@@ -133,21 +137,21 @@ button('View app IDs').click();
 assert.deepStrictEqual(sent.pop(), { a: 'appids' });
 update({ iosSign: { ...base, keep: true, kept: { email: 'a@b.c', until: 1, signedIn: true }, ids: { list: [{ id: 'com.twindesk.ios.T', name: 'TwinDesk', expires: soon }], available: 9, teamName: 'Me' } } });
 assert.ok(/Reload/.test(keep.text) && /TwinDesk/.test(keep.text), keep.text);
-const localDevice = { ...base.devices[0], name: 'Tablet', klass: 'iPad', coreId: 'paired', expires: soon, installed: true };
-const localView = { ...base, mode: 'developer', developer: true, bundled: true, devices: [localDevice] };
+const localDevice = { ...base.devices[0], name: 'Tablet', klass: 'iPad', coreId: 'paired', managed: true, connection: 'wifi', developerMode: 'on', recordedExpiry: soon, expires: soon, installed: true };
+const localView = { ...base, mode: 'developer', developer: true, bundled: true, stored: { valid: true }, devices: [localDevice] };
 assert.strictEqual(tab.titleFor({ iosSign: localView }), 'TwinDesk for iPad');
 assert.strictEqual(tab.titleFor({ iosSign: { ...localView, devices: [{ klass: 'iPhone' }] } }), 'TwinDesk for iPhone');
 assert.strictEqual(tab.titleFor({ iosSign: { ...localView, devices: [localDevice, { klass: 'iPhone' }] } }), 'TwinDesk for iPhone & iPad');
 update({ iosSign: localView });
-assert.match(find(body, (n) => n.textContent === 'Tablet')[0].hintText, /Signed until /);
-const localRefresh = button('Refresh now');
+assert.match(body.text, /Recorded expiry:/);
+const localRefresh = button('Refresh');
 assert.strictEqual(localRefresh.disabled, false);
 localRefresh.click();
 assert.deepStrictEqual(sent.pop(), { a: 'installDeveloper', udid: 'U1' });
 update({ iosSign: { ...localView, devices: [{ ...localDevice, refreshing: true }] } });
-assert.match(find(body, (n) => n.textContent === 'Tablet')[0].hintText, /Refreshing…/);
-update({ iosSign: { ...localView, devices: [{ ...localDevice, result: { error: { kind: 'device' } } }] } });
-assert.match(find(body, (n) => n.textContent === 'Tablet')[0].hintText, /Connect or unlock the iPad/);
+assert.match(body.text, /Refreshing…/);
+update({ iosSign: { ...localView, devices: [{ ...localDevice, result: { error: { kind: 'device', message: 'Connect or unlock the iPad' } } }] } });
+assert.match(body.text, /Connect or unlock the iPad/);
 // Developer mode shows the stored fork build and its checked version, or that none is stored yet.
 const storedRow = () => find(body, (n) => n.textContent === 'Stored TwinDesk app')[0];
 const banner = () => find(body, (n) => /^note warn/.test(n.className) && visible(n)).map((n) => n.textContent);
@@ -161,14 +165,14 @@ update({ iosSign: { ...localView, bundled: false, stored: null } });
 assert.strictEqual(storedRow().hintText, 'No TwinDesk iPad build stored yet');
 assert.deepStrictEqual(banner(), ['No TwinDesk iPad build stored yet']);
 assert.ok(!/include TwinDesk/.test(body.text), 'the old missing-bundle wording is gone');
-assert.strictEqual(button('Refresh now').disabled, true);
+assert.strictEqual(button('Refresh').disabled, true);
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '', valid: false } } });
 assert.deepStrictEqual(banner(), ['The stored TwinDesk iPad build is invalid']);
-assert.strictEqual(button('Refresh now').disabled, true);
+assert.strictEqual(button('Refresh').disabled, true);
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true },
   renewal: { state: 'account', message: 'Sign in to Xcode › Settings › Accounts', at: 1 } } });
 assert.deepStrictEqual(banner(), ['Sign in to Xcode › Settings › Accounts']);
-assert.strictEqual(button('Refresh now').disabled, false, 'valid cached profiles can still be installed');
+assert.strictEqual(button('Refresh').disabled, false, 'valid cached profiles can still be installed');
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true }, renewal: { state: 'current', message: '', at: 1 } } });
 assert.deepStrictEqual(banner(), []);
 update({ iosSign: { ...localView, mode: 'apple', renewal: { state: 'account', message: 'Sign in to Xcode › Settings › Accounts', at: 1 } } });
@@ -177,8 +181,13 @@ assert.ok(!visible(storedRow()));
 for (const mode of ['apple', 'developer']) {
   const device = { ...localDevice, installed: false, muxUdid: 'U1' };
   update({ iosSign: { ...localView, mode, devices: [device] } });
-  assert.equal(button('Install TwinDesk').disabled, false);
+  assert.equal(button(mode === 'developer' ? 'Install' : 'Install TwinDesk').disabled, false);
   const row = find(body, (n) => n.textContent === 'Tablet' && visible(n))[0];
+  if (mode === 'developer') {
+    row.click();
+    assert.deepStrictEqual(sent.pop(), { a: 'focusDeveloper', udid: 'U1' });
+    continue;
+  }
   assert.equal(row.tabIndex, 0, 'a sole eligible Mac row remains selectable');
   row.onkeydown({ key: 'Enter', preventDefault() {} });
   assert.deepStrictEqual(sent.pop(), { a: 'set', udid: 'U1' });
@@ -189,4 +198,24 @@ const offline = find(body, (n) => n.label?.textContent === 'Refresh My iPhone au
 assert.equal(offline.firstChild.checked, false);
 offline.firstChild.change(true);
 assert.deepStrictEqual(sent.pop(), { a: 'set', udid: 'U2', deviceAuto: true });
+// Polling reuses interactive nodes and a removal stays bound to the membership that opened it.
+const available = { udid: 'U2', name: 'Phone', managed: false, developerMode: 'off', connection: 'usb' };
+const roster = { ...localView, devices: [localDevice, available] };
+update({ iosSign: roster });
+const trigger = button('Remove');
+trigger.focus(); trigger.click();
+const confirmDialog = find(body, (n) => n.attrs.role === 'alertdialog')[0];
+assert.ok(confirmDialog.open && confirmDialog.text.includes('Tablet'));
+assert.equal(document.activeElement.textContent, 'Cancel');
+document.activeElement.click();
+assert.equal(document.activeElement, trigger);
+update({ iosSign: { ...roster, devices: [{ ...localDevice, developerMode: 'unknown' }, available] } });
+assert.equal(button('Remove'), trigger);
+assert.ok(body.text.includes('Developer Mode unknown'));
+trigger.click();
+find(confirmDialog, (n) => n.tag === 'button' && n.textContent === 'Remove')[0].click();
+assert.deepEqual(sent.pop(), { a: 'removeDeveloper', udid: 'U1', epoch: localDevice.epoch, confirmed: true });
+button('Add').click(); assert.deepEqual(sent.pop(), { a: 'addDeveloper', udid: 'U2' });
+button('Refresh all').click(); assert.deepEqual(sent.pop(), { a: 'refreshAllDeveloper' });
+tab.onShow(); tab.onHide(); assert.deepEqual(sent.splice(-2), [{ a: 'watch', on: true }, { a: 'watch', on: false }]);
 console.log('ui-ios-sign: ok');

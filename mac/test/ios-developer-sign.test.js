@@ -77,7 +77,7 @@ async function fixture(t) {
       for (const [i, bundle] of bundles.entries()) {
         await fs.mkdir(bundle, { recursive: true });
         await fs.writeFile(path.join(bundle, 'Info.plist'), JSON.stringify({
-          CFBundleIdentifier: ids[i], CFBundleShortVersionString: '3.2.1', UIDeviceFamily: [1, 2],
+          CFBundleIdentifier: ids[i], CFBundleShortVersionString: '3.2.1', ...(f.build ? { CFBundleVersion: f.build } : {}), UIDeviceFamily: [1, 2],
         }));
       }
     }
@@ -94,7 +94,7 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
   const core = await f.developer.list();
   const [phone, ipad] = mergeDevices(mux, core);
   assert.equal(phone.udid, IPHONE);
-  assert.deepEqual(ipad, { udid: IPAD, coreId: CORE, muxUdid: IPAD.toLowerCase(), klass: 'iPad', name: 'Test Tablet', usb: true, wifi: true });
+  assert.deepEqual(ipad, { udid: IPAD, coreId: CORE, muxUdid: IPAD.toLowerCase(), klass: 'iPad', name: 'Test Tablet', usb: true, wifi: true, connection: 'wifi', developerMode: 'on' });
   const signal = new AbortController().signal;
   const receipt = await f.developer.install(ipad, signal);
   assert.equal(receipt.expires, f.ends);
@@ -145,7 +145,8 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
   service._auto();
   assert.equal(schedule.length, 1, 'bounded retry even when Xcode had no newer profile');
   assert.equal(service.view.devices.find((d) => d.udid === IPAD).expires, f.ends);
-  assert.equal(await service.installDeveloper(IPAD), null, 'manual actions must use the current selection');
+  await service.installDeveloper(IPAD);
+  assert.equal(schedule.at(-1).d.udid, IPAD, 'manual actions target the managed row regardless of focus');
   link.current = { os: 'ios', id: 'paired-session' };
   link.emit(T.SET, { on: false });
   assert.equal(cfg.on, true, 'the legacy wire cannot change developer mode');
@@ -154,6 +155,26 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
 test('unpaired, locked, wrong certificate or wrong profile cannot start installation', async (t) => {
   const f = await fixture(t);
   const signal = new AbortController().signal;
+  const raw = (status) => ({ identifier: CORE, properties: {
+    hardware: { ...device.hardwareProperties, reality: 'physical' },
+    connection: { pairingState: 'paired', transportType: 'localNetwork', state: 'disconnected' },
+    state: { developerModeStatus: status },
+  } });
+  for (const status of [undefined, { unknown: {} }, 'unrecognized']) {
+    f.devices = [raw(status)];
+    assert.equal((await f.developer.list())[0].developerMode, 'unknown');
+    await assert.rejects(f.developer.install(target, signal), /Could not confirm Developer Mode/);
+  }
+  f.devices = [raw({ disabled: {} })];
+  await assert.rejects(f.developer.install(target, signal), /Turn on Developer Mode/);
+  f.devices = [raw({ enabled: { mode: 1 } })];
+  assert.equal((await f.developer.list())[0].connection, 'wifi', 'dormant LAN tunnel is reachable');
+  f.devices[0].properties.connection.state = 'unavailable';
+  assert.equal((await f.developer.list())[0].developerMode, 'unknown');
+  assert.equal((await f.developer.list())[0].connection, 'offline');
+  f.devices[0].visibilityClass = 'simulators';
+  assert.deepEqual(await f.developer.list(), []);
+  f.devices = [device];
   f.locked = true;
   await assert.rejects(f.developer.install(target, signal), /Connect or unlock the iPad/);
   f.locked = false;
@@ -185,15 +206,15 @@ test('unpaired, locked, wrong certificate or wrong profile cannot start installa
   service.devices = [{ ...target }, { udid: IPHONE, coreId: 'other' }];
   cfg.on = true;
   const started = service.installDeveloper(IPAD);
-  service.set({ udid: IPHONE });
+  service.removeDeveloper(IPAD);
   finish();
   assert.equal(await started, null);
-  assert.equal(cfg.localInstalls, undefined, 'late result cannot report a canceled install');
+  assert.deepEqual(cfg.localInstalls, {}, 'late result cannot report a removed install');
   assert.deepEqual(calls, [IPAD]);
   service.close();
 });
 
-for (const mode of ['developer', 'apple']) test(`the sole eligible device replaces a missing ${mode} selection without inheriting it`, async (t) => {
+for (const mode of ['developer', 'apple']) test(`a sole discovered device respects ${mode} membership and session ownership`, async (t) => {
   const ipad = { ...target, muxUdid: IPAD };
   const phone = { udid: IPHONE, name: 'Remembered iPhone', coreId: 'phone', muxUdid: IPHONE };
   const ineligible = { udid: '00008111-CCCCCCCCCCCCCCCC', coreId: 'other' };
@@ -229,7 +250,7 @@ for (const mode of ['developer', 'apple']) test(`the sole eligible device replac
   sign.apps[IPAD] = [{ bundleId: APP + '.TESTTEAM12', expires: 1, twindesk: true }];
   sign.devices = [ipad, mode === 'apple' ? ineligible : { ...ineligible, coreId: '', muxUdid: ineligible.udid }];
 
-  assert.equal(sign.view.udid, IPAD, mode + ' exposes the only eligible app-install target');
+  assert.equal(sign.view.udid, mode === 'apple' ? IPAD : IPHONE, 'developer focus persists offline');
   assert.equal(sign.view.ipa, '', 'the previous device’s IPA is unavailable');
   assert.equal(sign.view.twindeskIpa, false, 'the unscoped cache has no exact device owner');
   assert.equal(sign.view.pending, false);
@@ -252,7 +273,11 @@ for (const mode of ['developer', 'apple']) test(`the sole eligible device replac
     sign._auto();
     assert.deepEqual(installs, [], 'a fallback is not automatically enrolled');
     await sign.installDeveloper(IPAD);
+    assert.deepEqual(installs, [], 'a discovered device needs explicit opt-in');
+    sign.addDeveloper(IPAD);
+    await sign.installDeveloper(IPAD);
     assert.deepEqual(installs, [IPAD]);
+    sign.focusDeveloper(IPHONE);
     assert.equal(cfg.localInstalls, undefined);
   }
 
@@ -294,13 +319,15 @@ test('the stored fork IPA wins over the legacy bundled copy and reports its chec
   assert.deepEqual(developer.source(), { file: bundled, kind: 'bundled' }, 'legacy fallback only when nothing is stored');
   assert.equal((await developer.stored()).kind, 'bundled');
   await fs.mkdir(path.dirname(stored), { recursive: true });
+  f.build = '96';
   await fs.writeFile(stored, 'fork');
   assert.deepEqual(developer.source(), { file: stored, kind: 'stored' });
-  assert.deepEqual(await developer.stored(), { kind: 'stored', version: '3.2.1', file: stored, valid: true });
-  assert.deepEqual(developer.storedInfo(), { kind: 'stored', version: '3.2.1', file: stored, valid: true });
+  assert.deepEqual(await developer.stored(), { kind: 'stored', version: '3.2.1', build: '96', file: stored, valid: true });
+  assert.deepEqual(developer.storedInfo(), { kind: 'stored', version: '3.2.1', build: '96', file: stored, valid: true });
   const from = f.calls.length;
   const receipt = await developer.install(target, new AbortController().signal);
   assert.equal(receipt.ipa, 'stored');
+  assert.equal(receipt.build, '96');
   const unpacked = f.calls.slice(from).filter((c) => c[0] === '/usr/bin/ditto').map((c) => c.at(-2));
   assert.equal(unpacked.at(-1), stored, 'the install unpacks the stored IPA');
   assert.ok(!unpacked.includes(bundled));
@@ -421,7 +448,7 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   assert.equal(installs[0].force, false);
   assert.equal(installs[0].requireNewer, true);
   assert.equal(installs[0].minExpiry, at(3.5));
-  assert.equal(sign.renewal.udid, other);
+  assert.equal(sign.renewals.get(other).udid, other);
   assert.equal(sign.view.renewal, null, 'a renewal for an unselected device is not shown for the selected one');
   await next();
   assert.deepEqual(installs.map((i) => i.udid), [other, IPAD], 'the next due device follows; the first rests');
@@ -442,19 +469,20 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   sign._auto();
   await next();
   assert.deepEqual(installs.slice(4).map((i) => i.udid), [IPAD], 'cfg.retry 1 h; a device paused on its own is skipped');
-  // Refresh now: the selected device only, always asks Xcode first.
+  // A manual refresh always asks Xcode for the row’s device.
   await sign.installDeveloper(IPAD);
   assert.equal(installs.at(-1).force, true);
   assert.equal(installs.at(-1).requireNewer, false);
-  assert.equal(await sign.installDeveloper(other), null, 'manual install keeps to the selection');
+  await sign.installDeveloper(other);
+  assert.equal(installs.at(-1).udid, other, 'manual install uses its row');
   // A canceled run cannot report its renewal.
-  sign.renewal = null;
+  sign.renewals.clear();
   developer.install = (d, s, opts) => new Promise((resolve) => s.addEventListener('abort', () => { opts.onRenewal({ state: 'account', message: 'late' }); resolve(null); }));
   const started = sign.installDeveloper(IPAD);
   sign.stop();
   await started;
   assert.equal(sign.view.renewal, null);
-  assert.deepEqual(sign.view.stored, { kind: 'stored', version: '3.2.1', valid: true });
+  assert.deepEqual(sign.view.stored, { kind: 'stored', version: '3.2.1', build: '', valid: true });
   cfg = { ...cfg, mode: 'apple' };
   assert.equal(sign.view.stored, null, 'Apple ID mode shows no developer build');
 });
@@ -549,6 +577,7 @@ async function renewRig(t, xcodebuild) {
   r.fresh = (patch = {}) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `fresh-${i}.mobileprovision`),
     JSON.stringify({ ...p, ExpirationDate: new Date((f.ends + 6 * 86400) * 1000).toISOString(), ...patch }))));
   r.exec = async (file, args, options) => {
+    if (r.identityInventoryError && file === '/usr/bin/security' && args[0] === 'find-identity') throw r.identityInventoryError;
     if (file === '/usr/bin/xcrun' && args[0] === 'xcodebuild') {
       r.xcode.push(args);
       options.signal?.throwIfAborted();
@@ -565,6 +594,36 @@ async function renewRig(t, xcodebuild) {
   r.original = ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision', ...Object.keys(unrelated)].sort();
   return r;
 }
+
+test('post-build identity inventory failure permits only a validated profile snapshot', async (t) => {
+  for (const cached of [false, true]) {
+    const rig = await renewRig(t, async (r) => {
+      r.identityInventoryError = new Error('fixture identity inventory unavailable');
+      return { stdout: 'ok' };
+    });
+    if (!cached) {
+      await Promise.all(rig.f.profiles.map((_, i) => fs.unlink(path.join(rig.f.profileDir, `${i}.mobileprovision`))));
+    }
+    const renewer = {
+      async renew(signal, options) {
+        const result = await rig.renewer.renew(signal, options);
+        await rig.fresh();
+        return result;
+      },
+    };
+    const developer = create({ exec: rig.f.exec, ipa: rig.f.ipa, tmp: rig.f.temp, profileDirs: [rig.f.profileDir], renewer });
+    const install = developer.install(target, new AbortController().signal, { renewWithin: 10 * 86400 });
+    if (cached) {
+      const receipt = await install;
+      assert.equal(receipt.renewal.state, 'failed');
+      assert.equal(receipt.expires, rig.f.ends);
+    } else {
+      await assert.rejects(install, { kind: 'xcode' });
+      assert.ok(!rig.f.calls.some((call) => call[0] === '/usr/bin/codesign' || call[3] === 'install'));
+    }
+    assert.equal(rig.xcode.length, 1);
+  }
+});
 
 test('guarded automatic renewal: pinned arguments, profiles moved aside, fresh profiles validated, backup removed', async (t) => {
   const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: '** BUILD SUCCEEDED **', stderr: '' }; });
@@ -612,6 +671,11 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
     if (name === 'no account') assert.equal(result.message, 'Sign in to Xcode › Settings › Accounts');
     if (name === 'no pinned certificate') assert.equal(result.message, 'The Mac’s TwinDesk signing certificate is unavailable');
     if (name === 'new certificate') {
+      const developer = create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir],
+        renewer: { renew: async () => { await r.fresh({ ExpirationDate: '2090-01-01' }); return result; } } });
+      const receipt = await developer.install(target, new AbortController().signal, { force: true });
+      assert.equal(receipt.renewal.state, 'failed');
+      assert.equal(receipt.expires, r.f.ends + 6 * 86400, 'only profiles validated before this attempt are used');
       assert.match(result.message, /Xcode created a new certificate/);
       assert.deepEqual(result.identities, [NEW]);
       assert.ok(r.logs.some((l) => l.includes(NEW) && /not revoked/.test(l)));
@@ -621,6 +685,25 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
     const names = await r.names();
     for (const old of r.original) assert.ok(names.includes(old), `${name}: ${old} restored`);
     assert.deepEqual(await r.leftovers(), [], name);
+  }
+
+  for (const success of [true, false]) {
+    const rig = await renewRig(t, async ({ f }) => {
+      for (const [i, profile] of f.profiles.entries()) {
+        // Xcode uses the old filename for a new profile covering only the requested iPad.
+        await fs.writeFile(path.join(f.profileDir, i + '.mobileprovision'), JSON.stringify(profile));
+      }
+      if (!success) throw new Error('fixture build failed');
+      return { stdout: '' };
+    });
+    const originals = rig.f.profiles.map((p) => JSON.stringify({ ...p, ProvisionedDevices: [IPAD, IPHONE] }));
+    for (const [i, data] of originals.entries()) await fs.writeFile(path.join(rig.f.profileDir, i + '.mobileprovision'), data);
+    const outcome = await rig.renewer.renew(new AbortController().signal, { udid: IPAD });
+    assert.equal(outcome.state, success ? 'current' : 'failed');
+    assert.equal(await rig.f.developer.profileExpiry(IPHONE), rig.f.ends);
+    const remaining = await Promise.all((await rig.names()).map((n) => fs.readFile(path.join(rig.f.profileDir, n), 'utf8')));
+    for (const data of originals) assert.ok(remaining.includes(data), 'original shared signed bytes survive same-name replacement');
+    assert.deepEqual(await rig.leftovers(), []);
   }
 
   // Abort during xcodebuild: rejects, and the profiles are back.
@@ -638,10 +721,14 @@ test('a backup that cannot be restored is kept and recovered by the next run; on
   const fsp = require('node:fs/promises');
   const r = await renewRig(t, async () => { throw Object.assign(new Error('Command failed'), { code: 65 }); });
   const link = t.mock.method(fsp, 'link', async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); });
-  assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'failed');
+  const failure = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.ok(failure.restoreFailed && failure.state === 'failed');
+  const guarded = create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir], renewer: { renew: async () => failure } });
+  await assert.rejects(guarded.install(target, new AbortController().signal, { force: true }), { kind: 'xcode' });
+  assert.ok(!r.f.calls.some((c) => c[0] === '/usr/bin/codesign' || c[3] === 'install'));
   const kept = (await r.leftovers()).filter((n) => n.startsWith('.twindesk-profile-backup-'));
   assert.equal(kept.length, 1, 'the backup is preserved');
-  assert.equal((await fs.readdir(path.join(r.f.temp, kept[0]))).length, 3);
+  assert.equal((await fs.readdir(path.join(r.f.temp, kept[0]))).length, 4);
   assert.ok(r.logs.some((l) => /kept in/.test(l)));
   link.mock.restore();
   // The next run puts them back first (then Xcode fails again and they are restored again).
@@ -688,6 +775,13 @@ test('profileExpiry: the earliest valid TwinDesk profile for the exact device, r
   assert.equal(await f.developer.profileExpiry(IPAD), 0, 'an expired profile does not count');
   await write(2, f.profiles[2]);
   assert.equal(await f.developer.profileExpiry(IPAD), f.ends, 'valid again after the change');
+  const reads = decodes();
+  f.developer.forget(IPHONE);
+  await f.developer.profileExpiry(IPAD);
+  assert.equal(decodes(), reads, 'forgetting another device preserves the cached profile facts');
+  f.developer.forget(IPAD.toLowerCase());
+  await f.developer.profileExpiry(IPAD);
+  assert.equal(decodes(), reads + 3, 'forgetting this device invalidates just its cached facts');
 });
 
 test('no receipt: the selected paired iPad with TwinDesk installed arms automatic refresh from its cached profiles', async (t) => {
@@ -750,9 +844,9 @@ test('no receipt: the selected paired iPad with TwinDesk installed arms automati
   assert.equal(installs.length, 2, 'retried after exactly 6 h');
   await settle();
 
-  // Guards: on, mode, auto, the device's own switch and the exact selection.
+  // Guards: mode, auto, the individual switch and explicit membership.
   for (const [patch, why] of [[{ auto: false }, 'auto off'], [{ deviceAuto: { [IPAD]: false } }, 'paused for this device'],
-    [{ mode: 'apple' }, 'Apple ID mode'], [{ localDevice: IPHONE }, 'another device selected'], [{ localDevice: undefined }, 'no explicit selection']]) {
+    [{ mode: 'apple' }, 'Apple ID mode'], [{ localDevices: {}, localDevice: IPHONE }, 'not managed']]) {
     const saved = cfg;
     cfg = { ...cfg, ...patch };
     assert.equal(await fires(), 0, why);
@@ -940,4 +1034,212 @@ test('no receipt: profiles renewed by a refresh that then failed to install keep
   installed = { bundleIdentifier: APP, version: '3.2.1' };
   await sign._look();
   assert.equal(sign._armed(IPAD).since, renewed);
+});
+
+test('managed roster through the host: live status, independent batch results and target-only removal', async (t) => {
+  const host = require('../../shared/iossign-host.js');
+  const rig = await renewRig(t, () => assert.fail('a status check cannot run Xcode'));
+  const { f } = rig;
+  const OFFLINE = '00008112-CCCCCCCCCCCCCCCC';
+  const FREE = '00008113-DDDDDDDDDDDDDDDD';
+  let paired = [target, { ...target, udid: IPHONE, coreId: 'phone', name: 'Fixture phone', connection: 'usb' },
+    { ...target, udid: FREE, coreId: 'available', developerMode: 'off' }];
+  const receipt = (udid) => ({ udid, bundleId: APP, version: '3.3.0', build: '96', expires: f.ends });
+  const initial = { on: false, mode: 'developer', localDevice: IPAD, auto: false,
+    localInstalls: { [IPAD]: receipt(IPAD), [OFFLINE]: receipt(OFFLINE) }, deviceAuto: { [IPAD]: true, [IPHONE]: false },
+    appleDevice: IPHONE, alone: IPHONE, device: { peer: IPHONE }, keptFacts: { [IPHONE]: { signedIn: true } }, keptHash: { [IPHONE]: 'fixture' } };
+  const settings = path.join(f.temp, 'ios-signing.json');
+  await fs.writeFile(settings, JSON.stringify(initial));
+  const cache = path.join(f.temp, 'ios-ipas', IPHONE);
+  await fs.mkdir(cache, { recursive: true });
+  const preserved = [path.join(cache, 'TwinDesk.ipa'), path.join(f.temp, 'ios-signing.bin')];
+  for (const file of preserved) await fs.writeFile(file, 'fixture');
+  const protectedFiles = [...preserved, f.ipa, ...f.profiles.map((_, i) => path.join(f.profileDir, i + '.mobileprovision'))];
+  const snapshot = () => Promise.all(protectedFiles.map((file) => fs.readFile(file)));
+  const bytes = await snapshot();
+  const power = new EventEmitter();
+  const win = Object.assign(new EventEmitter(), { visible: true, webContents: new EventEmitter(), isMinimized: () => false,
+    isDestroyed: () => false, isVisible() { return this.visible; } });
+  let listFails = false, appsFail = false, build = '96', accountChange, passes = 0;
+  let observedPrefs;
+  const changedPrefs = new Promise((resolve) => { observedPrefs = resolve; });
+  const jobs = [];
+  const developer = { ...f.developer, list: async () => { passes++; if (listFails) throw Error('fixture unavailable'); return paired; },
+    apps: async () => { if (appsFail) throw Error('fixture locked'); return { bundleIdentifier: APP, version: '3.3.0', bundleVersion: build }; },
+    install: (d, signal, options) => new Promise((resolve, reject) => jobs.push({ udid: d.udid, signal, options, resolve, reject })),
+    accountStatus: rig.renewer.accountStatus, watchAccount: (changed) => {
+      accountChange = changed;
+      const stop = rig.renewer.watchAccount(() => { observedPrefs(); changed(); });
+      return () => { stop(); accountChange = null; };
+    } };
+  const sign = host.create({ app: { getPath: () => f.temp }, link: new EventEmitter(), developer, powerMonitor: power, onChange() {},
+    safeStorage: { isEncryptionAvailable: () => assert.fail('Developer Mode opened the vault') } });
+  // Even on a checkout with a built helper, inventory and device operations stay in the fixture.
+  sign._once = async () => null;
+  sign.watchMs = 30;
+  t.after(() => sign.close());
+  const settle = async () => { await next(); while (sign.scanTask) await sign.scanTask; };
+  const row = (id) => sign.view.devices.find((d) => d.udid === id);
+  const dialog = (response) => ({ showMessageBox: async (owner, options) => {
+    assert.equal(owner, win); assert.equal(options.cancelId, 0); assert.equal(options.defaultId, 0);
+    return { response };
+  } });
+  host.watchWindow(sign, win);
+  sign.set({ on: true });
+  await settle();
+  assert.equal(row(OFFLINE).connection, 'offline');
+  assert.equal(row(OFFLINE).developerMode, 'unknown');
+  assert.equal(row(OFFLINE).appState, 'unknown');
+  assert.equal(row(OFFLINE).recordedBuild, '96');
+  assert.equal(row(FREE).managed, false);
+  assert.equal(row(FREE).developerMode, 'off');
+  assert.equal(row(IPAD).installedBuild, '96');
+  assert.equal(sign.view.devices.length, 4);
+  host.act(sign, null, { a: 'addDeveloper', udid: IPHONE });
+  await settle();
+  assert.deepEqual(sign.cfg().localInstalls[IPAD], initial.localInstalls[IPAD]);
+  assert.equal(sign.cfg().deviceAuto[IPAD], true);
+  await host.act(sign, dialog(0), { a: 'removeDeveloper', udid: IPHONE }, win);
+  assert.equal(row(IPHONE).managed, true);
+
+  // Two managed targets. Focus is independent of the ongoing job, and a duplicate shares its promise.
+  sign.removeDeveloper(OFFLINE);
+  await settle();
+  const batch = sign.refreshAllDeveloper();
+  assert.equal(sign.refreshAllDeveloper(), batch, 'Refresh All reuses the active batch');
+  const duplicate = sign.installDeveloper(IPHONE);
+  assert.equal(duplicate, sign.installDeveloper(IPHONE));
+  host.act(sign, null, { a: 'focusDeveloper', udid: IPHONE });
+  assert.deepEqual(jobs.map((j) => j.udid), [IPAD]);
+  assert.ok(!jobs[0].signal.aborted && row(IPHONE).queued);
+  const warning = require('../ios-provision-profiles.js').SIGN_IN;
+  await fs.writeFile(rig.prefs, JSON.stringify({ IDEProvisioningTeamByIdentifier: {} }));
+  jobs[0].options.onRenewal({ state: 'account', message: warning });
+  jobs[0].reject(Object.assign(Error(warning), { kind: 'xcode' }));
+  await next();
+  assert.deepEqual(jobs.map((j) => j.udid), [IPAD, IPHONE]);
+  jobs[1].resolve(receipt(IPHONE));
+  await batch; await duplicate; await settle();
+  assert.deepEqual(sign.view.batch.map((i) => i.status), ['failed', 'done']);
+  assert.equal(row(IPAD).result.error.message, warning);
+  assert.equal(sign.view.accountStatus, 'signedOut');
+  assert.deepEqual(sign.cfg().localInstalls[IPHONE], receipt(IPHONE));
+  host.act(sign, null, { a: 'watch', on: true }); await settle();
+  assert.ok(sign.watchTimer && accountChange);
+  // Let watchFile establish its initial stat for the synthetic preferences file.
+  await new Promise((r) => setTimeout(r, 30));
+  await fs.writeFile(rig.prefs, JSON.stringify({ IDEProvisioningTeamByIdentifier: { example: [{ teamID: TEAM }] } }));
+  f.valid = '';
+  accountChange(); await settle();
+  assert.equal(sign.view.accountStatus, 'noIdentity');
+  assert.equal(row(IPAD).result.error.message, warning);
+  f.valid = valid;
+  accountChange(); await settle();
+  const timeout = AbortSignal.timeout(5000);
+  sign.watchTimer.ref();
+  await Promise.race([changedPrefs, new Promise((_, reject) => timeout.addEventListener('abort', () => reject(timeout.reason), { once: true }))]);
+  await settle();
+  assert.equal(sign.view.accountStatus, 'ready');
+  assert.equal(sign.renewals.has(IPAD), false);
+  assert.equal(row(IPAD).result, undefined);
+
+  listFails = true; power.emit('resume'); await settle();
+  assert.ok(sign.view.devices.every((d) => d.managed && d.connection === 'unknown' && d.developerMode === 'unknown' && d.appState === 'unknown'));
+  listFails = false; appsFail = true; win.emit('focus'); await settle();
+  assert.equal(row(IPAD).recordedBuild, '96');
+  assert.equal(row(IPAD).appState, 'unknown');
+  appsFail = false; build = '97';
+  paired = paired.map((d) => d.udid === IPHONE ? { ...d, developerMode: 'unknown' } : d);
+  power.emit('unlock-screen'); await settle();
+  assert.equal(row(IPAD).installedBuild, '97');
+  assert.equal(row(IPAD).recordedExpiry, 0, 'confirmed build change retires its stale receipt');
+  assert.equal(row(IPHONE).developerMode, 'unknown');
+  paired = paired.map((d) => d.udid === IPHONE ? { ...d, developerMode: 'on' } : d);
+  // A timer tick without a button press updates status.
+  await new Promise((resolve) => sign.once('change', resolve));
+  assert.equal(row(IPHONE).developerMode, 'on');
+  win.visible = false; win.emit('hide'); assert.equal(sign.watchTimer, null); assert.equal(accountChange, null);
+  const hiddenPasses = passes;
+  await new Promise((r) => setTimeout(r, 75));
+  assert.equal(passes, hiddenPasses);
+  win.visible = true; win.emit('restore'); await settle(); assert.ok(sign.watchTimer);
+  win.visible = false; win.emit('minimize'); assert.equal(sign.watchTimer, null);
+  win.visible = true; win.emit('show'); await settle(); assert.ok(sign.watchTimer);
+  host.act(sign, null, { a: 'watch', on: false }); assert.equal(sign.watchTimer, null);
+  host.act(sign, null, { a: 'watch', on: true }); await settle();
+  const ipadBefore = { ...row(IPAD) };
+  await host.act(sign, dialog(1), { a: 'removeDeveloper', udid: IPHONE }, win); await settle();
+  assert.equal(row(IPHONE).managed, false);
+  assert.equal(sign.cfg().localInstalls[IPHONE], undefined);
+  assert.equal(sign.results.has('true:' + IPHONE), false);
+  assert.equal(sign.tried.has('developer ' + IPHONE), false);
+  for (const field of ['appleDevice', 'alone', 'device', 'keptFacts', 'keptHash', 'deviceAuto']) assert.deepEqual(sign.cfg()[field], initial[field]);
+  assert.deepEqual(await snapshot(), bytes);
+  assert.deepEqual(row(IPAD), ipadBefore);
+  host.act(sign, null, { a: 'addDeveloper', udid: IPHONE }); await settle();
+  assert.equal(row(IPHONE).managed, true);
+  assert.equal(row(IPHONE).recordedExpiry, 0);
+  assert.equal(sign.cfg().localInstalls[IPHONE], undefined);
+  sign.set({ on: false }); await settle(); assert.equal(sign.watchTimer, null);
+  sign.close();
+  assert.equal(power.listenerCount('resume') + power.listenerCount('unlock-screen'), 0);
+  assert.equal(sign.timer, null);
+});
+
+test('late inventory, active jobs and queued work cannot cross removal, re-add or replacement', async (t) => {
+  const phone = { ...target, udid: IPHONE, coreId: 'phone', connection: 'usb' };
+  let paired = [target, phone];
+  const pending = [];
+  let pendingApps, waitForApps, pendingExpiry;
+  const forgets = [];
+  const developer = { bundled: () => true, list: async () => paired, forget: (id) => forgets.push(id),
+    apps: async (d) => {
+      if (waitForApps && d.udid === IPAD) return new Promise((resolve) => { pendingApps = resolve; });
+      return { bundleIdentifier: APP, version: '2' };
+    },
+    profileExpiry: async (id) => id === IPAD && pendingExpiry === true
+      ? new Promise((resolve) => { pendingExpiry = resolve; }) : 0,
+    install: (d, signal, options) => new Promise((resolve) => pending.push({ id: d.udid, signal, resolve, options })) };
+  let cfg = { mode: 'developer', on: false, auto: false, localDevice: IPAD };
+  const sign = new IosSign({ developer, link: new EventEmitter(), cfg: () => cfg, setCfg: (patch) => { cfg = { ...cfg, ...patch }; } });
+  t.after(() => sign.close());
+  cfg.on = true;
+  const settle = async () => { await next(); while (sign.scanTask) await sign.scanTask; };
+  await sign.look(); sign.addDeveloper(IPHONE); await settle();
+  const receipt = (id) => ({ udid: id, version: '2', bundleId: APP, expires: Math.floor(Date.now() / 1000) + 864000 });
+  const row = (id) => sign.view.devices.find((d) => d.udid === id);
+  waitForApps = true;
+  const scan = sign.look(); await next(); assert.equal(typeof pendingApps, 'function');
+  sign.removeDeveloper(IPAD); sign.addDeveloper(IPAD);
+  waitForApps = false; pendingApps({ bundleIdentifier: APP, version: 'old' }); await scan; await settle();
+  assert.equal(row(IPAD).installedVersion, '2');
+  pendingExpiry = true; const old = sign.look(); await next(); assert.equal(typeof pendingExpiry, 'function');
+  sign.removeDeveloper(IPAD); sign.addDeveloper(IPAD); pendingExpiry(receipt(IPAD).expires); await old; await settle();
+  assert.equal(sign.localArm[IPAD], undefined);
+
+  const first = sign.installDeveloper(IPAD);
+  const queued = sign.installDeveloper(IPHONE);
+  sign.removeDeveloper(IPHONE); assert.equal(await queued, null);
+  assert.equal(pending[0].signal.aborted, false);
+  sign.addDeveloper(IPHONE); await settle();
+  const second = sign.installDeveloper(IPHONE);
+  sign.removeDeveloper(IPAD); sign.addDeveloper(IPAD);
+  assert.equal(pending[0].signal.aborted, true);
+  pending[0].options.onRenewal({ state: 'account', message: 'late' });
+  pending[0].resolve(receipt(IPAD)); assert.equal(await first, null); await next();
+  assert.deepEqual(pending.map((j) => j.id), [IPAD, IPHONE]);
+  assert.equal(cfg.localInstalls[IPAD], undefined); assert.equal(row(IPAD).result, undefined);
+  assert.equal(sign.renewals.has(IPAD), false);
+  pending[1].resolve(receipt(IPHONE)); await second; await settle();
+  assert.deepEqual(cfg.localInstalls[IPHONE], receipt(IPHONE));
+
+  const replaced = sign.installDeveloper(IPAD);
+  const staleQueue = sign.installDeveloper(IPHONE);
+  paired = paired.map((d) => ({ ...d, coreId: d.coreId + '-new' }));
+  await sign.look(); assert.equal(pending[2].signal.aborted, true);
+  assert.equal(await staleQueue, null);
+  pending[2].resolve(receipt(IPAD)); assert.equal(await replaced, null); await settle();
+  assert.equal(cfg.localInstalls[IPAD], undefined);
+  assert.deepEqual(pending.map((j) => j.id), [IPAD, IPHONE, IPAD]);
+  assert.ok(forgets.includes(IPAD) && forgets.includes(IPHONE));
 });

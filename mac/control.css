@@ -307,6 +307,19 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 .ios-warn .alt { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
   margin-top: 6px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--bad) 22%, transparent); }
 .ios-warn .alt span { color: var(--text); }
+
+.ios-managed-card .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ios-managed-row { flex-wrap: wrap; }
+.ios-managed-row .text { flex: 1 1 180px; overflow-wrap: anywhere; }
+.ios-managed-row .ios-dev-focus { background: transparent; border: 0; box-shadow: none; font: inherit; color: inherit; padding: 2px 0; text-align: start; }
+.ios-managed-row .ios-dev-focus[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
+.ios-managed-row .ios-caution { color: var(--text); font-weight: 500; }
+.ios-remove { max-width: min(360px, 86vw); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); }
+.ios-remove h2 { font-size: 16px; margin: 0; }
+.ios-remove p { line-height: 1.45; margin: 8px 0 18px; }
+.ios-remove .controls { display: flex; justify-content: flex-end; gap: 8px; }
+.ios-remove::backdrop { background: rgb(0 0 0 / 35%); }
+
 .ios-dev { cursor: default; }
 .ios-dev.pick { cursor: pointer; }
 .ios-dev .tick { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--control-line); display: inline-grid; place-items: center; }

@@ -29,7 +29,7 @@ function developerFor(userData) {
   return dev.create({ ipas: [dev.STORED(userData), dev.IPA], renewer: require('../mac/ios-provision-profiles.js').create() });
 }
 
-function create({ app, safeStorage, link, near, usbSerials, onChange, developer = process.platform === 'darwin'
+function create({ app, powerMonitor, safeStorage, link, near, usbSerials, onChange, developer = process.platform === 'darwin'
   ? developerFor(app.getPath('userData')) : null }) {
   const dir = app.getPath('userData');
   const cfgFile = path.join(dir, 'ios-signing.json');
@@ -79,9 +79,22 @@ function create({ app, safeStorage, link, near, usbSerials, onChange, developer 
     cfg: () => cfg,
     setCfg: (patch) => {
       cfg = { ...cfg, ...patch };
-      try { fs.writeFileSync(cfgFile, JSON.stringify(cfg)); } catch {}
+      const tmp = cfgFile + '.' + process.pid + '.tmp';
+      try {
+        fs.writeFileSync(tmp, JSON.stringify(cfg), { mode: 0o600 });
+        fs.renameSync(tmp, cfgFile);
+      } catch {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+      }
     },
   });
+  if (powerMonitor) {
+    const wake = () => sign.wake();
+    for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, wake);
+    sign.once('close', () => {
+      for (const event of ['resume', 'unlock-screen']) powerMonitor.removeListener(event, wake);
+    });
+  }
   sign.on('change', onChange);
   if (seed) sign.once('handed', () => { try { fs.rmSync(seedFile, { force: true }); } catch {} });
   return sign;
@@ -101,11 +114,32 @@ async function enable(sign, dialog, win) {
 }
 
 // One action from the window ({a: 'enable'} asks first).
-function act(sign, dialog, o) {
+function watchWindow(sign, win) {
+  const visible = () => sign.setWindowVisible(!win.isDestroyed() && win.isVisible() && !win.isMinimized());
+  visible();
+  for (const event of ['show', 'hide', 'restore', 'minimize']) win.on(event, visible);
+  win.on('focus', () => { visible(); sign.watchNow(true); });
+  win.webContents.on('render-process-gone', () => sign.setTabWatching(false));
+  win.webContents.on('did-start-loading', () => sign.setTabWatching(false));
+  win.on('closed', () => { sign.setTabWatching(false); sign.setWindowVisible(false); });
+}
+
+function act(sign, dialog, o, win, t = (text, vars) => text.replace('{name}', vars?.name || '')) {
   if (!sign || !o || typeof o !== 'object') return;
-  if (o.a === 'enable') return void enable(sign, dialog);
+  if (o.a === 'enable') return void enable(sign, dialog, win);
   if (o.a === 'set' && o.on === true) return; // only through the dialog
   if (o.a === 'answer' && Array.isArray(o.revoke)) return void revoke(sign, dialog, o.revoke[0]);
+  if (o.a === 'removeDeveloper') {
+    const d = sign.view.devices.find((row) => row.udid === o.udid && row.managed);
+    if (!d || (o.epoch != null && o.epoch !== d.epoch)) return;
+    if (o.confirmed === true) return sign.removeDeveloper(d.udid, d.epoch);
+    const options = { type: 'warning', message: t('Remove {name}?', { name: d.name }),
+      detail: t('TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.'),
+      buttons: [t('Cancel'), t('Remove')], defaultId: 0, cancelId: 0 };
+    return (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).then(({ response }) => {
+      if (response === 1) sign.removeDeveloper(d.udid, d.epoch);
+    });
+  }
   sign.act(o);
 }
 
@@ -158,7 +192,8 @@ async function installFromCommand(udid, { userData = FORK_USER_DATA } = {}) {
     if (!sign.view.devices.some((d) => d.udid === udid && d.coreId)) throw new Error('The selected device is not paired with Xcode');
     const receipt = await sign.installDeveloper(udid);
     if (!receipt) throw new Error(sign.view.last?.error?.message || 'TwinDesk was not installed');
-    return sign.renewal ? { ...receipt, renewal: { ...receipt.renewal, message: sign.renewal.message } } : receipt;
+    const renewal = sign.renewals.get(udid);
+    return renewal ? { ...receipt, renewal: { ...receipt.renewal, message: renewal.message } } : receipt;
   } finally {
     stop();
     process.removeListener('SIGINT', stop);
@@ -181,4 +216,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { create, pickIpa, act, installFromCommand, developerFor, BINS, FORK_USER_DATA };
+module.exports = { create, pickIpa, watchWindow, act, installFromCommand, developerFor, BINS, FORK_USER_DATA };
