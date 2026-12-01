@@ -15,7 +15,6 @@ const LINKS = {
   upstream: 'https://github.com/InukaAsith/TwinDesk/releases',
 };
 const store = require('./store');
-const { MAX_EXTRA } = require('../displays.js');
 const { createLocationRequest } = require('../location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('../connect-plan');
 
@@ -422,6 +421,7 @@ function setupIpc(ctx) {
     // Share screen › Add virtual display ({width, height}): one more screen to share to a device, there
     // while this Mac's screen is shared (displays.js). Slots 1…MAX_EXTRA; the name follows the slot.
     addVirtual(o) {
+      const { MAX_EXTRA } = require('../displays.js');
       const list = ctx.displays.wantedExtras();
       let slot = 1;
       while (list.some((v) => v.slot === slot)) slot++;
