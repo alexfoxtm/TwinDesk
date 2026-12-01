@@ -211,6 +211,11 @@
   function setClass(el, cls) { if (el && el.className !== cls) el.className = cls; }
 
   function renderSidebar(s) {
+    try { updateSidebar(s); }
+    catch (e) { console.error('render sidebar failed:', e); }
+  }
+
+  function updateSidebar(s) {
     const c = s.client;
     const gs = s.guest && s.guest.status && s.guest.status.state;
     let dotCls = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
@@ -313,7 +318,7 @@
     phonesKey = key;
     $('phones').replaceChildren(...ph.nearby.map((d) => {
       const wall = el('span', { class: 'phone-wall' }, [UI.icon('phone')]);
-      if (d.os === 'ios') UI.deviceParts.iosPic(wall, d.id === deviceId ? info : {}, UI.deviceParts.iosPreview(ph, d.id), 46);
+      if (d.os === 'ios') UI.deviceParts.iosPic(wall, d.id === ph.connected?.id ? info : {}, UI.deviceParts.iosPreview(ph, d.id), 46);
       else if (d.connected && UI.phoneWall) wall.style.backgroundImage = UI.phoneWall;
       else if (d.connected && colors) wall.style.backgroundImage = `linear-gradient(160deg, ${colors.join(', ')}${colors.length === 1 ? `, ${colors[0]}` : ''})`;
       const sub = phoneSub(d);

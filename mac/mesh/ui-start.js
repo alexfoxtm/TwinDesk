@@ -160,6 +160,11 @@
   }
 
   function renderSidebar(s) {
+    try { updateSidebar(s); }
+    catch (e) { console.error('render sidebar failed:', e); }
+  }
+
+  function updateSidebar(s) {
     const c = s.client;
     $('peer-dot').className = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
     const gs = s.guest && s.guest.status && s.guest.status.state;
@@ -286,7 +291,7 @@
         const mine = (ph.phones || []).find((x) => x.id === t.id) || null;
         const dcolors = mine && mine.colors ? mine.colors : colors;
         wall = el('span', { class: 'phone-wall' }, [UI.icon('phone')]);
-        if (t.os === 'ios') UI.deviceParts.iosPic(wall, t.id === deviceId ? info : mine || {}, UI.deviceParts.iosPreview(ph, t.id), 46);
+        if (t.os === 'ios') UI.deviceParts.iosPic(wall, t.id === ph.connected?.id ? info : mine || {}, UI.deviceParts.iosPreview(ph, t.id), 46);
         else if (t.connected && UI.phoneWall && (!ph.activeId || ph.activeId === t.id)) wall.style.backgroundImage = UI.phoneWall;
         else if (t.connected && dcolors) wall.style.backgroundImage = 'linear-gradient(160deg, ' + dcolors.join(', ') + (dcolors.length === 1 ? ', ' + dcolors[0] : '') + ')';
       } else {

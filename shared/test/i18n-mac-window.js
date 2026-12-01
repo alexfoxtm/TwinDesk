@@ -46,13 +46,15 @@ async function testMode(mode) {
     about: { app: { name: 'TwinDesk', version: '2.5.0-beta.1' }, pc: {} },
     hub: { ...settings.hub, connected: false }, updates: {}, net: { ...settings.net, radio: 'on' },
     mount: { ...settings.mount, state: 'idle' }, wake: { peers: {} }, mesh: {}, peers: [],
+    web: { cfg: settings.web, devices: [] },
+    localsend: { cfg: settings.localsend, peers: [], offers: [], transfers: [] },
   };
   const win = new BrowserWindow({ show: false, width: 1080, height: 850, webPreferences: {
     preload: path.join(dir, 'preload-control.js'), sandbox: true, contextIsolation: true,
     nodeIntegration: false, offscreen: true, backgroundThrottling: false,
   } });
-  win.webContents.on('console-message', ({ message }) => {
-    if (/Uncaught|(?:build|render) [\w-]+:/.test(message)) errors.push(message);
+  win.webContents.on('console-message', ({ level, message }) => {
+    if (level === 'error' || /Uncaught/.test(message)) errors.push(message);
   });
   win.webContents.on('preload-error', (_e, _p, e) => errors.push(String(e)));
   const push = () => win.webContents.send('state', state);
@@ -61,18 +63,44 @@ async function testMode(mode) {
   // A new language restarts TwinDesk: the real handler relaunches and quits; the "restarted" app
   // opens the settings window in the saved language, as startup does.
   const reload = vm.createContext({ app: { relaunch() {}, quit: () => win.loadFile(path.join(dir, 'control.html'), { query: { language: settings.ui.language } }) } });
-  require(path.join(dir, 'ipc')).setupIpc({ settings, state, pushState: push,
-    onLanguage: () => vm.runInContext('"use strict";\n' + reloadCode + '\nchangeLanguage();', reload),
-    phone: { assetsView: () => ({ apps: [], wallpaper: '' }) },
-    server: Object.assign(new (require('events').EventEmitter)(), { current: null, server: { current: null } }), // #76's Connect by address
-    hub: () => ({ act() {} }),
-    phoneHub: () => ({ act() {} }),
-  });
+  const channels = [];
+  const handle = ipcMain.handle;
+  ipcMain.handle = function (channel, listener) {
+    handle.call(this, channel, listener);
+    channels.push(channel);
+  };
+  try {
+    require(path.join(dir, 'ipc')).setupIpc({ settings, state, pushState: push,
+      onLanguage: () => vm.runInContext('"use strict";\n' + reloadCode + '\nchangeLanguage();', reload),
+      phone: { assetsView: () => ({ apps: [], wallpaper: '' }) },
+      server: Object.assign(new (require('events').EventEmitter)(), { current: null, server: { current: null } }), // #76's Connect by address
+      hub: Object.assign(() => ({ act() {} }), { bus: { onPeer() {} } }),
+      phoneHub: () => ({ act() {} }),
+    });
+  } finally {
+    ipcMain.handle = handle;
+  }
   const read = (code) => win.webContents.executeJavaScript(code);
   const load = async (locale) => {
     await win.loadFile(path.join(dir, 'control.html'), { query: { language: locale } });
     for (let i = 0; i < 100; i++) { if (await read('!!UI.state')) return; await delay(25); }
     throw new Error(`${mode} did not render initial state: ${errors.join('; ')}`);
+  };
+  const clickTab = (id) => read(`(() => {
+    const id = ${JSON.stringify(id)};
+    const tab = document.querySelector('#nav [aria-controls="' + id + '"]');
+    tab.click();
+    const page = document.getElementById(id);
+    return tab.getAttribute('aria-selected') === 'true' && page.getClientRects().length > 0
+      && page.textContent.trim().length > 0;
+  })()`);
+  const clickVisibleTabs = async (label) => {
+    const ids = await read(`[...document.querySelectorAll('#nav [aria-controls]')]
+      .filter(tab => !tab.closest('li').hidden).map(tab => tab.getAttribute('aria-controls'))`);
+    assert.ok(ids.length > 1, `${label}: sidebar tabs exist`);
+    for (const id of ids) assert.ok(await clickTab(id), `${label}: ${id} opens with content`);
+    assert.deepStrictEqual(errors, [], `${label}: no navigation errors`);
+    return ids.length;
   };
   const shot = async (name) => {
     if (!screenshots) return;
@@ -106,6 +134,59 @@ async function testMode(mode) {
     }
   };
   try {
+    // Reload with no saved tab to exercise sidebar rendering before the default page is shown.
+    const idlePhone = { id: 'idle-ios', name: 'Nearby iPhone', os: 'ios', connected: false };
+    const initialPhone = state.phone;
+    const initialNet = state.net;
+    for (const scenario of [null, 'ios', 'android', 'mixed']) {
+      state.ui.tab = '';
+      const mixed = scenario === 'mixed';
+      const platform = mixed ? 'android' : scenario;
+      const client = platform && { id: 'phone', name: 'Connected phone', os: platform, role: 'guest', transport: 'ip', connected: true };
+      state.client = client;
+      state.peers = client ? [{ ...client, selected: true, state: 'connected' }] : [];
+      const otherPhone = mixed ? { ...idlePhone, connected: true } : idlePhone;
+      if (mixed) {
+        state.peers.push({ ...otherPhone, state: 'connected' },
+          { id: 'desktop', name: 'Ethernet peer', os: 'mac', connected: true, state: 'connected' });
+      }
+      state.net = mixed ? { ...initialNet, lan: 'Ethernet' } : initialNet;
+      state.phone = { ...initialPhone, connected: client,
+        nearby: client ? [client, otherPhone] : [otherPhone],
+        info: client ? { display: { w: 500, h: 1000 } } : null };
+      await load('en');
+      const startup = await read(`(() => {
+        const selected = document.querySelector('#nav [aria-selected="true"]');
+        const page = selected && document.getElementById(selected.getAttribute('aria-controls'));
+        return {
+          page: page?.id,
+          visibleBody: !!page && [...page.querySelectorAll('.page-body > *, .feature-art')].some(el => el.getClientRects().length),
+          iosWidths: [...document.querySelectorAll('#phones .ios-frame')].map(frame => frame.style.getPropertyValue('--ios-width')),
+        };
+      })()`);
+      const label = `${mode} ${scenario || 'no connected phone'} first paint`;
+      assert.deepStrictEqual(errors, [], `${label}: no renderer errors`);
+      assert.strictEqual(startup.page, mode === 'mac' && platform ? `page-${platform}-overview` : 'page-connection', label);
+      assert.ok(startup.visibleBody, `${label}: selected page renders visible content`);
+      assert.deepStrictEqual(startup.iosWidths, scenario === 'ios' ? ['23px', '35px'] : ['35px'], `${label}: only the connected iOS tile uses live display info`);
+      console.log(`${label}: visible default page, ${await clickVisibleTabs(label)} sidebar tabs, zero console errors`);
+    }
+    // A sidebar sub-render can throw before show() unhides and renders the new page.
+    await read(`(() => {
+      const iosPic = UI.deviceParts.iosPic;
+      UI.deviceParts.iosPic = function () {
+        UI.deviceParts.iosPic = iosPic;
+        throw new Error('fixture sidebar render');
+      };
+    })()`);
+    assert.ok(await clickTab('page-connection'), `${mode}: sidebar failure cannot blank the selected page`);
+    assert.match(errors.shift() || '', /^render sidebar failed: .*fixture sidebar render/);
+    assert.deepStrictEqual(errors, []);
+    state.ui.tab = 'general';
+    state.client = null;
+    state.peers = [];
+    state.phone = initialPhone;
+    state.net = initialNet;
     await load('zh-CN');
     assert.strictEqual(await read('document.documentElement.lang'), 'zh-CN');
     assert.ok(await read('document.querySelector("#page-general").textContent.includes("屏幕录制")'));
@@ -177,7 +258,7 @@ async function testMode(mode) {
     console.log(`i18n-mac-window ${mode}: ${seen.size} pages, ${intros.size} introductions, switching and permissions passed`);
   } finally {
     win.destroy(); ipcMain.removeAllListeners();
-    for (const channel of ['getState', 'phoneAssets', 'qrPair']) ipcMain.removeHandler(channel);
+    for (const channel of channels) ipcMain.removeHandler(channel);
   }
 }
 app.whenReady().then(async () => {
