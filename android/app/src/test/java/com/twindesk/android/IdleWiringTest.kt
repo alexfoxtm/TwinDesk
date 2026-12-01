@@ -1,5 +1,7 @@
 package com.twindesk.android
 
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.unit.IntRect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -36,6 +38,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -183,6 +186,63 @@ class IdleWiringTest {
         }
     }
 
+    @Test fun flatResizeBeforeUnfoldPublicationAdvertisesTheSettledSizeOnce() {
+        val core = core()
+        val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
+        val main = shadowOf(Looper.getMainLooper())
+        val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+        val sent = mutableListOf<JSONObject>()
+        val socket = viewerSocket(core, owner, mutableListOf(), sent)
+        sharing(core, socket)
+        instance.set(null, core)
+        try {
+            Robolectric.buildActivity(ViewerActivity::class.java).create().use { controller ->
+                val activity = controller.get()
+                val viewer = activity.read("host") as WebHost
+                // Let the real view queue delayed publications, while controlling layout measurements.
+                activity.setContentView(viewer.view)
+                controller.start().resume().visible()
+                val measure = ViewerActivity::class.java.getDeclaredMethod("measureViewport",
+                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).apply { isAccessible = true }
+                @Suppress("UNCHECKED_CAST")
+                val hinge = (activity.read("fold") as FoldWindow).read("hinge") as MutableState<WindowHinge?>
+                val tabletop = WindowHinge(IntRect(0, 290, 800, 310), false, true, true, true)
+                fun layout(width: Int, height: Int) { measure.invoke(activity, width, height) }
+                fun sizes() = sent.filter { it.optString("t") == "screen.policy" && it.optBoolean("accept") }
+                    .map { it.optInt("width") to it.optInt("height") }
+                fun settle() = main.idleFor(Duration.ofMillis(250))
+
+                layout(800, 600)
+                settle()
+                sent.clear()
+                hinge.value = tabletop
+                layout(800, 290)
+                settle()
+                hinge.value = null
+                layout(800, 600)
+                settle()
+                assertTrue("The fold and unfold preserve active capture", sizes().isEmpty())
+
+                hinge.value = tabletop
+                layout(800, 290)
+                settle()
+                hinge.value = null
+                layout(800, 600)
+                main.idleFor(Duration.ofMillis(100))
+                layout(600, 800)
+                main.idleFor(Duration.ofMillis(150))
+                assertTrue("Only the latest measurement may publish", sizes().isEmpty())
+                settle()
+                settle()
+                assertEquals(listOf(600 to 800), sizes())
+            }
+        } finally {
+            instance.set(null, null)
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun onlyTheRetainedPairCanRenewBeforeOfferAndStopCancelsOldWork() {
         val core = core()
         val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
@@ -210,6 +270,7 @@ class IdleWiringTest {
                 sharing(core, original)
                 // A fresh explicit viewer attach grants acceptance for this exact pairing again.
                 core.screen.attach(viewer, 640, 480)
+                core.screen.measureViewerSize(viewer, 640, 220, keepCapture = true)
                 dropViewerSocket(core, owner)
                 val replacement = mutableListOf<Boolean>()
                 val otherSocket = viewerSocket(core, other, replacement)
@@ -217,6 +278,9 @@ class IdleWiringTest {
                 sharing(core, otherSocket)
                 main.idleFor(Duration.ofSeconds(14))
                 assertTrue(replacement.isEmpty())
+                core.onMessage(msg("screen.state", "on" to false), core.link.currentTrustedRoute(), otherSocket)
+                main.idle()
+                assertTrue("A replacement Mac must not receive the retained viewport on Stop", replacement.isEmpty())
             }
         } finally {
             core.screen.detach(viewer)

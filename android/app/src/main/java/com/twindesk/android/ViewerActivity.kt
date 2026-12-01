@@ -85,13 +85,11 @@ class ViewerActivity : ComponentActivity() {
     private var attached = false
     private var viewport: Pair<Int, Int>? = null
     private var previousSplit = false
-    private var paneTransition = false
     private var lockPage: LockPage? = null
     private var login by mutableStateOf(false)
     private val resize = Runnable {
         val h = host
         if (started && attached && h != null) Core.get(this).screen.publishViewerSize(h)
-        paneTransition = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -156,20 +154,18 @@ class ViewerActivity : ComponentActivity() {
         val core = Core.get(this)
         val split = fold.splitsWindow
         val changedPane = previousSplit != split
-        paneTransition = paneTransition || changedPane
         previousSplit = split
         // Mac Extend supports portrait. Other hosts expect a landscape virtual display.
         val next = if (core.host?.os == "mac") w to hpx else maxOf(w, hpx) to minOf(w, hpx)
         if (viewport == next && !changedPane) return
         viewport = next
         if (attached) {
-            core.screen.measureViewerSize(h, next.first, next.second, keepCapture = split || paneTransition)
+            core.screen.measureViewerSize(h, next.first, next.second, keepCapture = split || changedPane)
             h.view.removeCallbacks(resize)
             h.view.postDelayed(resize, 250)
         } else {
             attached = true
             core.screen.attach(h, next.first, next.second)
-            paneTransition = false
         }
     }
 
@@ -185,7 +181,6 @@ class ViewerActivity : ComponentActivity() {
         attached = false
         viewport = null
         previousSplit = false
-        paneTransition = false
     }
 
     override fun onDestroy() {

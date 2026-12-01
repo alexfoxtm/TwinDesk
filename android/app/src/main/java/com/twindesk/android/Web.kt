@@ -309,6 +309,10 @@ class Screen(core: Core) : Feature(core) {
 
     private fun clearDoctor() { doctorReading = null }
 
+    // Only the route that accepted the attached WebHost may receive automatic viewport updates.
+    private data class ViewportAdmission(val route: Link.TrustedRoute, val peer: Host)
+    private var viewportAdmission: ViewportAdmission? = null
+
     private var wantStart = false // the viewer opened before we knew whether the Mac shares
     private var wantStartRoute: Link.TrustedRoute? = null
     private data class EmbeddedViewer(
@@ -355,6 +359,8 @@ class Screen(core: Core) : Feature(core) {
     fun attach(h: WebHost, w: Int, hpx: Int) {
         viewerRetry.cancel()
         host = h
+        viewportAdmission = null
+        waitWifi = null
         viewerSize = w to hpx
         advertisedViewerSize = null
         keepCaptureSize = false
@@ -368,12 +374,12 @@ class Screen(core: Core) : Feature(core) {
         Notify.cancelScreen(core.ctx)
         // Through Bluetooth the picture needs Wi-Fi first (Netlink): asked for once it's there (onWifi).
         if (core.link.ble) {
-            waitWifi = w to hpx
+            waitWifi = core.link.host?.takeIf { core.link.currentTrustedRoute() != null }
             core.net.need("screen")
             core.changed()
             return
         }
-        policy(w, hpx)
+        policy(w, hpx, core.link.currentTrustedRoute())
     }
 
     // Record layout immediately so an Extend action need not wait for resize debounce.
@@ -382,7 +388,9 @@ class Screen(core: Core) : Feature(core) {
         val next = w to hpx
         viewerSize = next
         keepCaptureSize = keepCapture
-        if (core.link.ble) waitWifi = next
+        if (core.link.ble) viewportAdmission?.peer?.let { peer ->
+            if (core.link.host?.sameSavedPair(peer) == true) waitWifi = peer
+        }
     }
 
     fun publishViewerSize(h: WebHost) {
@@ -392,20 +400,18 @@ class Screen(core: Core) : Feature(core) {
 
     private fun flushViewerSize() {
         val size = viewerSize ?: return
-        if (size == advertisedViewerSize || !viewing || host == null || !core.link.connected || core.link.ble) return
-        sendViewerSize(size.first, size.second)
+        val admission = viewportAdmission ?: return
+        if (size == advertisedViewerSize || !viewing || core.link.ble) return
+        sendViewerSize(size.first, size.second, admission.route)
     }
 
-    private fun sendViewerSize(w: Int, h: Int, route: Link.TrustedRoute? = null): Boolean {
-        val message = acceptance(w, h)
-        val sent = if (route == null) core.send(message) else core.link.sendFor(route, message)
+    private fun sendViewerSize(w: Int, h: Int, route: Link.TrustedRoute): Boolean {
+        val sent = core.link.sendFor(route, acceptance(w, h))
         if (sent) advertisedViewerSize = w to h
         return sent
     }
 
-    private fun policy(w: Int, hpx: Int) {
-        val route = core.link.currentTrustedRoute()
-        val peer = core.link.host
+    private fun policy(w: Int, hpx: Int, route: Link.TrustedRoute?) {
         val viewer = host
         if (route != null && core.link.isEmbeddedRoute(route)) {
             if (viewer == null || core.lockView.locked) return
@@ -413,23 +419,24 @@ class Screen(core: Core) : Feature(core) {
                 waitForEmbeddedMedia(viewer, route)
                 return
             }
-            if (!acceptEmbeddedViewer(viewer, route, w, hpx)) return
+            if (!admitViewer(viewer, route, w, hpx)) return
             startWhenKnown(route)
             core.changed()
             return
         }
-        if (route != null && sendViewerSize(w, hpx, route)) {
-            if (viewer != null && peer != null && core.link.accepts(route)) viewerRetry.opened(viewer, peer, route)
-        }
+        if (viewer != null && route != null) admitViewer(viewer, route, w, hpx)
         // Show the Mac's screen = the Mac starts sharing, in the mode used last.
         if (state == null) wantStart = true else startIfNeeded()
         core.changed()
     }
 
-    private fun acceptEmbeddedViewer(viewer: WebHost, route: Link.TrustedRoute, w: Int, h: Int): Boolean {
+    private fun admitViewer(viewer: WebHost, route: Link.TrustedRoute, w: Int, h: Int): Boolean {
         val peer = core.link.host ?: return false
         if (!sendViewerSize(w, h, route)) return false
-        if (core.link.accepts(route)) viewerRetry.opened(viewer, peer, route)
+        if (core.link.accepts(route)) {
+            viewportAdmission = ViewportAdmission(route, peer)
+            viewerRetry.opened(viewer, peer, route)
+        }
         return true
     }
 
@@ -450,7 +457,7 @@ class Screen(core: Core) : Feature(core) {
         embeddedViewer = null
         val (w, h) = viewerSize ?: return
         if (!viewing || core.lockView.locked || !core.link.embeddedMediaReady(route) ||
-            !acceptEmbeddedViewer(pending.viewer, route, w, h)) return
+            !admitViewer(pending.viewer, route, w, h)) return
         if (pending.welcomedAt != null) watchOffer(pending.viewer, route, pending.welcomedAt)
         else startWhenKnown(route)
         core.changed()
@@ -487,16 +494,18 @@ class Screen(core: Core) : Feature(core) {
         }
     }
 
-    @Volatile private var waitWifi: Pair<Int, Int>? = null
+    @Volatile private var waitWifi: Host? = null
 
-    // The session moved onto Wi-Fi (Core): the viewer that was waiting for it starts now.
+    // Resume the pending viewer attach when the same pairing moves onto Wi-Fi.
     fun onWifi() {
-        val (w, hpx) = waitWifi ?: return
-        val viewer = host
-        val route = core.link.currentTrustedRoute()
-        waitWifi = null
+        val peer = waitWifi ?: return
+        val route = core.link.currentTrustedRoute() ?: return
         pendingTimer.post {
-            if (viewer != null && host === viewer && viewing && !core.link.ble && core.link.accepts(route)) policy(w, hpx)
+            if (waitWifi !== peer || !viewing || core.link.ble || !core.link.accepts(route) ||
+                core.link.host?.sameSavedPair(peer) != true) return@post
+            val (w, hpx) = viewerSize ?: return@post
+            waitWifi = null
+            policy(w, hpx, route)
         }
     }
 
@@ -533,6 +542,7 @@ class Screen(core: Core) : Feature(core) {
     fun detach(h: WebHost) {
         if (host !== h) return
         viewerRetry.cancel()
+        viewportAdmission = null
         viewerSize = null
         advertisedViewerSize = null
         keepCaptureSize = false
@@ -703,6 +713,7 @@ class Screen(core: Core) : Feature(core) {
             if (core.link.isEmbeddedRoute(route) && !core.link.embeddedMediaReady(route)) {
                 waitForEmbeddedMedia(viewer, route, welcomedAt)
             } else if (sendViewerSize(w, h, route)) {
+                viewportAdmission = ViewportAdmission(route, host)
                 watchOffer(viewer, route, welcomedAt)
             }
         }
@@ -1116,6 +1127,8 @@ class Screen(core: Core) : Feature(core) {
         Notify.cancelScreen(core.ctx)
         state = null
         sharingRoute = null
+        viewportAdmission = null
+        waitWifi = waitWifi?.takeIf { retain && peer?.sameSavedPair(it) == true }
         viewerRetry.closed(peer, retain)
         wantStart = false
         wantStartRoute = null
