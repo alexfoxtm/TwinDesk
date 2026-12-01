@@ -2,6 +2,11 @@
 package com.twindesk.android
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.os.Looper
 import okhttp3.Request
 import okhttp3.WebSocket
@@ -14,14 +19,34 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowLog
+import java.io.OutputStream
+import java.io.PrintStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PhoneAppsDispatchTest {
+    @Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+    class InventoryPackageManager : ShadowApplicationPackageManager() {
+        var catalog: (() -> List<ResolveInfo>)? = null
+
+        @Implementation
+        override fun queryIntentActivities(intent: Intent, flags: Int): List<ResolveInfo> =
+            if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+                catalog?.invoke() ?: super.queryIntentActivities(intent, flags)
+            } else super.queryIntentActivities(intent, flags)
+    }
+
     private class Socket : WebSocket {
         val replies = LinkedBlockingQueue<JSONObject>()
         override fun request() = Request.Builder().url("wss://127.0.0.1").build()
@@ -32,39 +57,157 @@ class PhoneAppsDispatchTest {
         override fun cancel() {}
     }
 
-    @Test fun postedInventoryStaysOnTheAuthenticatedSocketAndEchoesItsRequestId() {
+    @Test fun postedInventoryStaysOnTheAuthenticatedSocketAndEchoesItsRequestId() = withCore { core ->
+        val link = core.link
+        val old = Socket()
+        val current = Socket()
+        connect(link, old)
+        val staleId = "11111111-1111-4111-8111-111111111111"
+        val liveId = "22222222-2222-4222-8222-222222222222"
+        core.onMessage(request(staleId), link.currentTrustedRoute(), old)
+        setSocket(link, current)
+        core.onMessage(request(liveId), link.currentTrustedRoute(), current)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val reply = requireNotNull(current.replies.poll(5, TimeUnit.SECONDS))
+        assertEquals(Proto.T.PHONE_APPS, reply.getString("t"))
+        assertEquals(liveId, reply.getString("requestId"))
+        assertNotNull(reply.optJSONArray("apps"))
+        assertTrue(old.replies.isEmpty())
+        assertTrue(current.replies.isEmpty())
+        fun logs() = ShadowLog.getLogsForTag("PhoneApps").map { it.msg }
+        assertTrue(logs().any { "reason=stale-route requestId=$staleId" in it })
+        val bytes = reply.toString().toByteArray(Charsets.UTF_8).size
+        val queued = "requestId=$liveId bytes=$bytes queued=true"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (System.nanoTime() < deadline && logs().none { queued in it }) Thread.sleep(5)
+        assertTrue(logs().any { queued in it })
+    }
+
+    @Test
+    @Config(shadows = [InventoryPackageManager::class])
+    fun labelAbortStaysAbortedEvenWhenTheSameBluetoothSocketReturns() = withCore { core ->
+        val link = core.link
+        core.store.putHost(host)
+        val promote = Link::class.java.getDeclaredMethod("promote", WebSocket::class.java, JSONObject::class.java)
+            .apply { isAccessible = true }
+        val fallBack = Link::class.java.getDeclaredMethod("fallBack").apply { isAccessible = true }
+        val pm = Shadow.extract<InventoryPackageManager>(core.ctx.packageManager)
+        val results = listOf(true, false).map { restore ->
+            val bluetooth = Socket()
+            val wifi = Socket()
+            connect(link, bluetooth)
+            setLinkField(link, "ble", true)
+            val route = requireNotNull(link.currentTrustedRoute())
+            val id = if (restore) "33333333-3333-4333-8333-333333333333" else "44444444-4444-4444-8444-444444444444"
+            val labelDrop = "Inventory dropped reason=stale-route stage=labels requestId=$id"
+            pm.catalog = {
+                listOf(launcher("first") {
+                    promote.invoke(link, wifi, JSONObject().put("resumed", true))
+                    check(link.currentTrustedRoute()?.marker === wifi)
+                }, launcher("second"))
+            }
+
+            val savedStream = ShadowLog.stream
+            try {
+                // Simulate Wi-Fi loss after the label gate rejects, before the send gate runs.
+                ShadowLog.stream = object : PrintStream(OutputStream.nullOutputStream()) {
+                    override fun println(line: String?) {
+                        if (restore && line?.contains(labelDrop) == true) check(fallBack.invoke(link) == true)
+                    }
+                }
+                core.onMessage(request(id), route, bluetooth)
+                shadowOf(Looper.getMainLooper()).idle()
+                core.bg.submit {}.get(5, TimeUnit.SECONDS)
+            } finally {
+                ShadowLog.stream = savedStream
+            }
+
+            assertEquals(inventoryLog(), restore, link.accepts(route))
+            val drops = ShadowLog.getLogsForTag("PhoneApps").map { it.msg }.filter { it.startsWith("Inventory dropped") && id in it }
+            val replies = (bluetooth.replies + wifi.replies).filter { it.optString("requestId") == id }
+            Triple(replies, drops, labelDrop)
+        }
+        assertEquals("No response, including an empty catalog, after a label abort",
+            listOf(emptyList<JSONObject>(), emptyList()), results.map { it.first })
+        assertEquals("Each abort is logged at labels only", results.map { listOf(it.third) }, results.map { it.second })
+    }
+
+    @Test
+    @Config(shadows = [InventoryPackageManager::class])
+    fun catalogExceptionLogsAndAdvancesTheAlreadyQueuedRequest() = withCore { core ->
+        val socket = Socket()
+        connect(core.link, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        val brokenId = "55555555-5555-4555-8555-555555555555"
+        val nextId = "66666666-6666-4666-8666-666666666666"
+        val started = CountDownLatch(1)
+        val fail = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        Shadow.extract<InventoryPackageManager>(core.ctx.packageManager).catalog = {
+            if (first.getAndSet(false)) {
+                started.countDown()
+                check(fail.await(5, TimeUnit.SECONDS))
+                throw IllegalStateException("private fixture catalog error")
+            }
+            listOf(launcher("healthy"))
+        }
+
+        try {
+            core.onMessage(request(brokenId), route, socket)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            core.onMessage(request(nextId), route, socket)
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            fail.countDown()
+        }
+        val reply = checkNotNull(socket.replies.poll(5, TimeUnit.SECONDS)) { inventoryLog() }
+        assertEquals(nextId, reply.getString("requestId"))
+        assertEquals(1, reply.getJSONArray("apps").length())
+        assertTrue(socket.replies.isEmpty())
+        val error = ShadowLog.getLogsForTag("PhoneApps").single { it.msg == "Inventory error stage=catalog requestId=$brokenId" }
+        assertEquals("IllegalStateException", error.throwable.message)
+    }
+
+    private val host = Host("mac", "Mac", "mac", "192.0.2.1", 4321, "fp", "token", 0)
+    private fun request(id: String) = msg(Proto.T.PHONE_APPS_LIST, "requestId" to id, "compact" to true)
+    private fun inventoryLog() = ShadowLog.getLogsForTag("PhoneApps")
+        .joinToString("\n") { "${it.msg} ${it.throwable?.stackTraceToString().orEmpty()}" }
+
+    private fun launcher(id: String, onLabel: () -> Unit = {}): ResolveInfo = object : ResolveInfo() {
+        override fun loadLabel(pm: PackageManager): CharSequence {
+            onLabel()
+            return id
+        }
+    }.apply {
+        nonLocalizedLabel = id
+        activityInfo = ActivityInfo().apply {
+            packageName = "fixture.$id"
+            name = "Launcher"
+            applicationInfo = ApplicationInfo()
+        }
+    }
+
+    private fun connect(link: Link, socket: Socket) {
+        setLinkField(link, "host", host)
+        setLinkField(link, "state", "connected")
+        setSocket(link, socket)
+    }
+
+    private fun setLinkField(link: Link, name: String, value: Any) =
+        Link::class.java.getDeclaredField(name).apply { isAccessible = true }.set(link, value)
+
+    private fun setSocket(link: Link, socket: Socket) {
+        Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(link, socket)
+    }
+
+    private fun withCore(block: (Core) -> Unit) {
         val core = Core::class.java.getDeclaredConstructor(Context::class.java)
             .apply { isAccessible = true }.newInstance(RuntimeEnvironment.getApplication())
+        (core.bg as ScheduledThreadPoolExecutor).corePoolSize = 1
         try {
-            val link = core.link
-            val host = Host("mac", "Mac", "mac", "192.0.2.1", 4321, "fp", "token", 0)
-            val old = Socket()
-            val current = Socket()
-            val setSocket = Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }
-            Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(link, host)
-            Link::class.java.getDeclaredField("state").apply { isAccessible = true }.set(link, "connected")
-            setSocket.invoke(link, old)
-            val staleId = "11111111-1111-4111-8111-111111111111"
-            val liveId = "22222222-2222-4222-8222-222222222222"
-            fun request(id: String) = msg(Proto.T.PHONE_APPS_LIST, "requestId" to id, "compact" to true)
-            core.onMessage(request(staleId), link.currentTrustedRoute(), old)
-            setSocket.invoke(link, current)
-            core.onMessage(request(liveId), link.currentTrustedRoute(), current)
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val reply = requireNotNull(current.replies.poll(5, TimeUnit.SECONDS))
-            assertEquals(Proto.T.PHONE_APPS, reply.getString("t"))
-            assertEquals(liveId, reply.getString("requestId"))
-            assertNotNull(reply.optJSONArray("apps"))
-            assertTrue(old.replies.isEmpty())
-            assertTrue(current.replies.isEmpty())
-            fun logs() = ShadowLog.getLogsForTag("PhoneApps").map { it.msg }
-            assertTrue(logs().any { "reason=stale-route requestId=$staleId" in it })
-            val bytes = reply.toString().toByteArray(Charsets.UTF_8).size
-            val queued = "requestId=$liveId bytes=$bytes queued=true"
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (System.nanoTime() < deadline && logs().none { queued in it }) Thread.sleep(5)
-            assertTrue(logs().any { queued in it })
+            block(core)
         } finally {
             core.bg.shutdownNow()
             core.timers.shutdownNow()

@@ -144,9 +144,13 @@ class Apps(core: Core) : Feature(core) {
             config.densityDpi.toString(), config.colorMode.toString(), icons.toString()), metadata)
         var labelFailure = false
         var iconFailure = false
+        var aborted = false
         val response = phoneAppsResponse(version, request.version, request.id, rows = {
             apps.map { ri ->
-                if (!working(request, "labels")) return@phoneAppsResponse emptyList()
+                if (!working(request, "labels")) {
+                    aborted = true
+                    return@phoneAppsResponse emptyList()
+                }
                 val id = ri.activityInfo.packageName
                 val name = runCatching { ri.loadLabel(pm).toString().take(100) }.getOrElse {
                     if (!labelFailure) logAppsError("label", request.logId, it)
@@ -166,7 +170,7 @@ class Apps(core: Core) : Feature(core) {
                 ""
             } else ""
         })
-        if (!working(request, "send")) return
+        if (aborted || !working(request, "send")) return
         val sent = core.link.sendFor(request.route, response)
         if (!sent) Log.w("PhoneApps", "Inventory dropped reason=sendFor-false requestId=${request.logId} routeAccepted=${core.link.accepts(request.route)}")
     }
