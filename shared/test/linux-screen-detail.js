@@ -10,12 +10,23 @@ const path = require('node:path');
 const vm = require('node:vm');
 const codec = require('../screencodec.js');
 const P = require('../protocol.js');
+const display = { id: 1, label: 'Fixture', scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
+const screen = Object.assign(new EventEmitter(), {
+  getAllDisplays: () => [display], getPrimaryDisplay: () => display,
+});
+const source = (id) => ({ id, display_id: String(display.id) });
+let getSources = async () => [source('current')];
+const electron = {
+  BrowserWindow: class {}, ipcMain: new EventEmitter(), powerMonitor: new EventEmitter(),
+  desktopCapturer: { getSources: () => getSources() }, screen,
+};
 const originalLoad = Module._load;
 Module._load = function (name) {
-  if (name === 'electron') return { BrowserWindow: class {}, ipcMain: new EventEmitter() };
+  if (name === 'electron') return electron;
   return originalLoad.apply(this, arguments);
 };
 const Sender = require('../../linux/sender.js');
+const PcScreen = require('../../linux/pcscreen.js');
 Module._load = originalLoad;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -99,4 +110,56 @@ test('Linux detail refuses another physical connection, stopped capture and app-
   f.on({ t: 'rtc.detail', session: 9, height: 1440 });
   await tick();
   assert.equal(f.sizes.length, 0, 'unknown tier and stopped capture cannot resize');
+});
+
+test('Linux sharing survives Wi-Fi preparation and discards a lookup from a superseded route', async (t) => {
+  const ble = { transport: 'ble' }, ip = { transport: 'ip' };
+  let socket = ble;
+  const link = Object.assign(new EventEmitter(), {
+    id: 'viewer', status: { state: 'connected' },
+    screenSocket: () => socket, send() {},
+  });
+  Object.defineProperty(link, 'transport', { get: () => socket.transport });
+  const starts = [];
+  const sender = Object.assign(new EventEmitter(), {
+    start: ({ sourceId }) => starts.push({ sourceId, socket }), stop() {},
+  });
+  const pc = new PcScreen({
+    link, sender, helper: { send() {} }, inputAllowed: () => false, onChange() {},
+    settings: { pcScreen: { monitor: '1', sound: false, mbps: 20, fps: 60 } },
+  });
+  t.after(() => pc.shutdown());
+  pc.mac.accept = true;
+
+  let prepared;
+  const preparation = new Promise((resolve) => { prepared = resolve; });
+  const starting = pc.setMode('mirror', () => preparation);
+  assert.equal(pc.mode, 'off');
+  assert.equal(starts.length, 0);
+  socket = ip;
+  link.emit('screenRoute');
+  prepared(true);
+  await starting;
+  await tick();
+  assert.equal(pc.mode, 'mirror');
+  assert.deepEqual(starts, [{ sourceId: 'current', socket: ip }]);
+
+  await pc.setMode('off');
+  let complete;
+  const previousLookup = new Promise((resolve) => { complete = resolve; });
+  let lookups = 0;
+  const previousGetSources = getSources;
+  t.after(() => { getSources = previousGetSources; });
+  getSources = () => ++lookups === 1 ? previousLookup : Promise.resolve([source('fresh')]);
+  await pc.setMode('mirror');
+  await tick();
+  assert.equal(lookups, 1);
+  socket = { transport: 'ip' };
+  link.emit('screenRoute');
+  socket = ip;
+  link.emit('screenRoute');
+  complete([source('stale')]);
+  await tick();
+  assert.equal(lookups, 2);
+  assert.deepEqual(starts, [{ sourceId: 'current', socket: ip }, { sourceId: 'fresh', socket: ip }]);
 });

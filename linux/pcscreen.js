@@ -45,6 +45,7 @@ class PcScreen {
     this.input = new RemoteInput(opts);
     this.busy = false;
     this.modeRequest = 0;
+    this.routeEpoch = 0;
     this.lastMode = 'mirror'; // what screen.ctl {share:true} starts (the last mode used)
     this.stateKey = ''; // the last screen.state sent on this connection
     this.retries = 0;
@@ -58,7 +59,8 @@ class PcScreen {
     // never connects on the new one; the transport is part of the key, so apply() starts again.
     link.on('transport', () => this.apply());
     link.on('screenRoute', () => {
-      ++this.modeRequest;
+      // Invalidate capture lookups without cancelling a mode request waiting for Wi-Fi.
+      ++this.routeEpoch;
       this.stateKey = '';
       if (!WAYLAND && this.sending && this.sending.socket !== link.screenSocket()) this._stopSend(false);
       this.apply();
@@ -270,10 +272,10 @@ class PcScreen {
       : !this.mac.accept ? 'nobody watches there (its viewer’s screen.policy)' : 'the session is on Bluetooth') : '');
     if (!want) return this._stopSend(connected);
     const mode = this.mode, monitor = this.monitorId, request = this.modeRequest;
-    const socket = this.link.screenSocket?.();
+    const socket = this.link.screenSocket?.(), routeEpoch = this.routeEpoch;
     if (this.mainMirror && !socket) return this._stopSend(false);
     const current = () => !this.closing && !this.busy && this.mode === mode && this.monitorId === monitor && this.modeRequest === request &&
-      this.link.status.state === 'connected' && this.link.screenSocket?.() === socket && this.mac.accept;
+      this.routeEpoch === routeEpoch && this.link.status.state === 'connected' && this.link.screenSocket?.() === socket && this.mac.accept;
     const d = await this._target();
     if (!current()) return;
     if (!d) this._why(this.mode === 'extend' ? 'the virtual monitor isn’t among the displays (its position as the helper sees it didn’t match any)' : 'no display to share');
