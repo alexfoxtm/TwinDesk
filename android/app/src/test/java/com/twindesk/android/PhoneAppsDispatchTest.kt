@@ -170,6 +170,39 @@ class PhoneAppsDispatchTest {
         assertEquals("IllegalStateException", error.throwable.message)
     }
 
+    @Test
+    @Config(shadows = [InventoryPackageManager::class])
+    fun resourceAndLiteralLabelsProduceAStableCatalog() = withCore { core ->
+        val socket = Socket()
+        connect(core.link, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        val resource = launcher("resource").apply {
+            nonLocalizedLabel = null
+            labelRes = 0x7f010001
+        }
+        val literal = launcher("literal")
+        val pm = Shadow.extract<InventoryPackageManager>(core.ctx.packageManager)
+
+        fun inventory(id: String, catalog: List<ResolveInfo>): String {
+            pm.catalog = { catalog }
+            core.onMessage(request(id), route, socket)
+            shadowOf(Looper.getMainLooper()).idle()
+            val reply = checkNotNull(socket.replies.poll(5, TimeUnit.SECONDS)) { inventoryLog() }
+            assertEquals(Proto.T.PHONE_APPS, reply.getString("t"))
+            assertEquals(id, reply.getString("requestId"))
+            val apps = reply.getJSONArray("apps")
+            val labels = (0 until apps.length()).map { apps.getJSONObject(it) }
+                .associate { it.getString("id") to it.getString("name") }
+            assertEquals(2, apps.length())
+            assertEquals(mapOf("fixture.resource" to "resource", "fixture.literal" to "literal"), labels)
+            return reply.getString("version")
+        }
+
+        val version = inventory("77777777-7777-4777-8777-777777777777", listOf(resource, literal))
+        assertTrue(version.matches(Regex("[0-9a-f]{64}")))
+        assertEquals(version, inventory("88888888-8888-4888-8888-888888888888", listOf(literal, resource)))
+    }
+
     private val host = Host("mac", "Mac", "mac", "192.0.2.1", 4321, "fp", "token", 0)
     private fun request(id: String) = msg(Proto.T.PHONE_APPS_LIST, "requestId" to id, "compact" to true)
     private fun inventoryLog() = ShadowLog.getLogsForTag("PhoneApps")

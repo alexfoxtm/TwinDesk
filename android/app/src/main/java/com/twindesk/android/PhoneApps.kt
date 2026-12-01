@@ -131,14 +131,17 @@ class Apps(core: Core) : Feature(core) {
         val pm = core.ctx.packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(main, 0)
-            .filter { it.activityInfo.packageName != core.ctx.packageName && it.activityInfo.packageName.length <= 200 }
-            .distinctBy { it.activityInfo.packageName }.take(2000)
+            .mapNotNull { app ->
+                val id = app?.activityInfo?.packageName ?: return@mapNotNull null
+                if (id == core.ctx.packageName || id.length > 200) null else id to app
+            }
+            .distinctBy { it.first }.take(2000)
         val icons = !core.link.ble && !request.compact
         // If a package changes while making its response, the next request recomputes this digest.
         val config = core.ctx.resources.configuration
-        val metadata = apps.map {
+        val metadata = apps.map { (id, app) ->
             if (!working(request, "metadata")) return
-            it.metadata()
+            app.metadata(id)
         }
         val version = phoneAppsVersion(listOf("budget-v1", config.locales.toLanguageTags(), config.uiMode.toString(),
             config.densityDpi.toString(), config.colorMode.toString(), icons.toString()), metadata)
@@ -146,13 +149,12 @@ class Apps(core: Core) : Feature(core) {
         var iconFailure = false
         var aborted = false
         val response = phoneAppsResponse(version, request.version, request.id, rows = {
-            apps.map { ri ->
+            apps.map { (id, app) ->
                 if (!working(request, "labels")) {
                     aborted = true
                     return@phoneAppsResponse emptyList()
                 }
-                val id = ri.activityInfo.packageName
-                val name = runCatching { ri.loadLabel(pm).toString().take(100) }.getOrElse {
+                val name = runCatching { app.loadLabel(pm).toString().take(100) }.getOrElse {
                     if (!labelFailure) logAppsError("label", request.logId, it)
                     labelFailure = true
                     id
@@ -161,7 +163,7 @@ class Apps(core: Core) : Feature(core) {
             }
         }, icon = if (!icons) null else { index, share ->
             if (pending == null && core.link.accepts(request.route)) runCatching {
-                val drawable = apps[index].loadIcon(pm)
+                val drawable = apps[index].second.loadIcon(pm) ?: return@runCatching ""
                 val full = icon(drawable, 96)
                 if (iconBytes(full) <= share && full.length < ICON_FIELD_BUDGET) full else icon(drawable, 48)
             }.getOrElse {
@@ -176,13 +178,15 @@ class Apps(core: Core) : Feature(core) {
     }
 
     @Suppress("DEPRECATION")
-    private fun ResolveInfo.metadata(): List<String> {
+    private fun ResolveInfo.metadata(id: String): List<String> {
         val activity = activityInfo
+        val application = activity?.applicationInfo
         val pm = core.ctx.packageManager
-        val pkg = runCatching { pm.getPackageInfo(activity.packageName, 0) }.getOrNull()
-        return listOf(activity.packageName, activity.name, pkg?.lastUpdateTime.toString(),
-            pkg?.longVersionCode.toString(), labelRes.toString(), activity.labelRes.toString(),
-            nonLocalizedLabel.toString(), iconResource.toString(), activity.applicationInfo.icon.toString())
+        val pkg = runCatching { pm.getPackageInfo(id, 0) }.getOrNull()
+        val resolvedIcon = if (application != null) iconResource.toString() else ""
+        return listOf(id, activity?.name.orEmpty(), "${pkg?.lastUpdateTime}",
+            "${pkg?.longVersionCode}", labelRes.toString(), "${activity?.labelRes}",
+            nonLocalizedLabel?.toString().orEmpty(), resolvedIcon, "${application?.icon}")
     }
 
     private fun icon(d: Drawable, size: Int): String {
