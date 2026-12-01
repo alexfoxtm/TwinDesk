@@ -97,6 +97,23 @@ test('a file from a device that is not selected arrives, and the answers go to i
     assert.strictEqual(recent.from, B.id);
     assert.strictEqual(recent.path, path.join(into, 'note.bin'));
     assert.strictEqual(recent.receipt.ino, fs.statSync(recent.path).ino);
+    // The cross-volume placement fallback must pin the exclusive copy's own file identity.
+    const originalLink = fs.promises.link;
+    fs.promises.link = async () => { throw Object.assign(new Error('different volume'), { code: 'EXDEV' }); };
+    try {
+      toA.send({ t: T.FILE_OFFER, id: 'f2', name: 'copy.bin', rel: 'copy.bin', size: data.length, drop: 'send', batch: 'b2', count: 1, bytes: data.length });
+      await waitFor(() => atB.some((m) => m.t === T.FILE_ACCEPT && m.id === 'f2'), 'B hears A take the copy');
+      toA.send({ t: T.FILE_CHUNK, id: 'f2', seq: 0, data: data.toString('base64') });
+      toA.send({ t: T.FILE_END, id: 'f2', sha256: crypto.createHash('sha256').update(data).digest('hex') });
+      await waitFor(() => atB.some((m) => m.t === T.FILES_DONE && m.batch === 'b2'), 'B hears the copy is saved');
+      const copied = files.fileRecv.recent[0];
+      assert.strictEqual(copied.path, path.join(into, 'copy.bin'));
+      assert.ok(fs.readFileSync(copied.path).equals(data));
+      assert.strictEqual(copied.receipt.ino, fs.statSync(copied.path).ino);
+      assert.notStrictEqual(copied.receipt.ino, recent.receipt.ino);
+    } finally {
+      fs.promises.link = originalLink;
+    }
     files.fileRecv.clearRecent();
     assert.deepStrictEqual(files.fileRecv.recent, []);
   } finally {

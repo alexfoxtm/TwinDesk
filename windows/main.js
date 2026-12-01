@@ -10,7 +10,7 @@ const FolderMenu = require('../shared/foldermenu.js'); // the file manager's Sha
 let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
-const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, Notification, shell, globalShortcut, systemPreferences } = require('electron');
+const { app, BrowserWindow, Tray, Menu, dialog, nativeImage, nativeTheme, Notification, shell, globalShortcut, systemPreferences } = require('electron');
 const Look = require('../shared/look.js');
 const { Updates } = require('../shared/updates.js');
 const { aboutInfo } = require('../shared/about.js');
@@ -1752,7 +1752,24 @@ function loadMic() {
   return mic;
 }
 
-app.on('before-quit', () => {
+let displayShutdown;
+let displayShutdownComplete = false;
+app.on('before-quit', (event) => {
+  if (!displayShutdownComplete && vdd) {
+    event.preventDefault();
+    if (displayShutdown) return;
+    pcScreen?.setMode('off');
+    const failed = (message) => {
+      displayShutdown = null;
+      dialog.showErrorBox('Couldn’t stop the virtual display', message);
+    };
+    displayShutdown = vdd.shutdown().then((stopped) => {
+      if (!stopped) return failed(vdd.state.message || 'The virtual display is still active. Try quitting again.');
+      displayShutdownComplete = true;
+      app.quit();
+    }, (error) => failed(error.message));
+    return;
+  }
   fileShelf?.shutdown();
   require('./syscapture').shutdown(); // a speaker mute it made, given back
   proximityLock?.shutdown();

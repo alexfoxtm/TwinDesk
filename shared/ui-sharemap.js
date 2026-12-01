@@ -164,12 +164,12 @@
       if (!targets.length && !(m.offline || []).length) grid.append(UI.el('div', { class: 'sm-empty', text: t('No devices connected') }));
 
       bar.textContent = '';
-      const live = targets.filter((x) => gets(x));
+      const live = targets.filter((x) => opts.stopAll ? x.mode !== 'off' : gets(x));
       bar.append(UI.el('b', { text: t('Sharing now') }));
       if (!live.length) bar.append(UI.el('span', { class: 'sm-none', text: t('Nothing') }));
-      for (const x of live) bar.append(UI.el('span', { class: 'sm-chip', attrs: { 'data-literal': '' }, text: `${screenName(gets(x))} → ${x.name}` }));
+      for (const x of live) bar.append(UI.el('span', { class: 'sm-chip', attrs: { 'data-literal': '' }, text: gets(x) ? `${screenName(gets(x))} → ${x.name}` : x.name }));
       bar.append(UI.el('span', { class: 'sm-grow' }));
-      if (live.length) bar.append(UI.button(t('Stop all'), () => { for (const x of live) opts.assign(x.id, { mode: 'off' }); }, 'small danger'));
+      if (m.sharing || live.length) bar.append(UI.button(t('Stop all'), opts.stopAll || (() => { for (const x of live) opts.assign(x.id, { mode: 'off' }); }), 'small danger'));
     }
 
     // While dragging, every card says where the screen would go.

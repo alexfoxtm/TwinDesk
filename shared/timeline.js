@@ -149,7 +149,7 @@
       id, kind: 'file', at, title, subtitle: where, body: typeof r.error === 'string' ? r.error : '',
       peer: r.peerName || r.from || r.peer || '', path, copyText: '',
       meta: {
-        dir, ok: r.ok !== false, waiting: !!waiting,
+        dir, ok: r.ok !== false, waiting: !!waiting, revealId: r.revealId,
         state: typeof r.state === 'string' ? r.state : '',
         files: files ? Math.round(files) : 0,
       },
@@ -268,6 +268,7 @@
   // Reveal by index into the received list the main process already trusts.
   function revealItem(it, state, api) {
     if (!api || typeof api.revealDrop !== 'function' || !it.path) return;
+    if (it.meta?.revealId) return api.revealDrop(it.meta.revealId);
     const recent = (state && state.files && Array.isArray(state.files.recent) && state.files.recent)
       || (state && state.drop && Array.isArray(state.drop.recent) && state.drop.recent)
       || [];

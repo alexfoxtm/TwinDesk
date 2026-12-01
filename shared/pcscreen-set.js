@@ -28,6 +28,7 @@ class PcScreenSet extends EventEmitter {
     this.all = [];
     this.table = {}; // { [deviceId]: choice } of shared/screen-mesh.js
     hub.on('peerAdded', (id) => this._ensure(id));
+    hub.bus?.onPeer('forgotten', (id) => this.forget(id));
     hub.on('peerRemoved', (id) => this._gone(id));
     this.first = this._create(hub.scoped(null));
     for (const id of hub._connectedIds()) this._ensure(id);
@@ -52,6 +53,21 @@ class PcScreenSet extends EventEmitter {
   _gone(id) {
     delete this.table[id];
     this.onChange();
+  }
+
+  forget(id) {
+    const pc = this.byId.get(id);
+    if (!pc) return;
+    delete this.table[id];
+    pc.virtualTarget = null;
+    pc.monitorId = null;
+    pc.lastMode = 'mirror';
+    return pc.setMode('off');
+  }
+
+  stopAll() {
+    this.table = {};
+    return Promise.all(this.all.map((pc) => pc.setMode('off')));
   }
 
   _extendFree(pc) {
@@ -112,6 +128,16 @@ class PcScreenSet extends EventEmitter {
     return r;
   }
 
+  selectMonitor(id, monitor) {
+    const pc = this.unit(id);
+    if (!pc || pc.link.id !== id || !pc.monitors().some((d) => d.id === monitor)) return null;
+    if (pc.monitorId !== monitor || pc.virtualTarget) pc.stopDisplay();
+    pc.monitorId = monitor;
+    pc.virtualTarget = null;
+    delete this.table[id];
+    return pc;
+  }
+
   removeVirtual(slot) {
     for (const pc of this.all) {
       if (pc.virtualTarget?.slot !== slot) continue;
@@ -139,6 +165,7 @@ class PcScreenSet extends EventEmitter {
       ...a.view(),
       deviceId: a.link.id,
       displays: this.displays,
+      sharing: this.all.some((pc) => pc.mode !== 'off'),
       // Every connected device with what it gets now, for the page's per-target choice.
       targets: [...this.byId].filter(([id]) => this.hub.sessions.get(id)?.connected).map(([id, u]) => {
         const s = this.hub.sessions.get(id);

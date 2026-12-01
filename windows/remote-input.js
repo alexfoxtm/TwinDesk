@@ -5,6 +5,7 @@
 const P = require('../shared/protocol.js');
 
 const T = P.T;
+const owners = new WeakMap(); // one injector per helper
 const POINTER = new Set([T.IN_MOVE, T.IN_DOWN, T.IN_UP]);
 
 class RemoteInput {
@@ -12,6 +13,7 @@ class RemoteInput {
   constructor(opts) {
     Object.assign(this, opts);
     this.keyCodes = new Map();
+    this.buttons = new Set();
     this.held = false; // keys/buttons may be held down by the Mac
   }
 
@@ -27,8 +29,15 @@ class RemoteInput {
   // while this computer drives the other one (it is the only place that window is used).
   // touch(list): in.tc's fingers [[id, x, y], …] normalized (P.touchesOf), [] = all lifted; without
   // it (an app window) touch is ignored (the viewer only sends it where screen.state says touch).
-  handle(m, move, before, pen, force, touch, screen) {
-    if (!force && !this.allowed) return;
+  handle(m, move, before, pen, force, touch, screen, wheelPoint) {
+    if (!force && !this.allowed) { this.release(); return; }
+    const owner = owners.get(this.helper);
+    if (owner !== this) {
+      if (owner && (owner.buttons.size || owner.keyCodes.size || owner.touching || owner.penDown)) return;
+      if (m.t === T.IN_UP || m.t === T.IN_KEY_UP) return;
+      owner?.release();
+      owners.set(this.helper, this);
+    }
     if (force) this.forced = true;
     const ev = (e) => this.helper.send('inject', { ev: e, ...screen });
     if (m.t === T.IN_TOUCH) {
@@ -48,7 +57,10 @@ class RemoteInput {
         if (m.t === T.IN_DOWN && before) before();
         if (m.t === T.IN_MOVE) for (const q of P.penPoints(m.pts, st)) pen(q.x, q.y, q.pen); // the stroke's samples before this one
         pen(Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y)), st);
-        if (m.t === T.IN_DOWN) this.held = true;
+        if (m.t !== T.IN_MOVE) {
+          this.penDown = m.t === T.IN_DOWN;
+          this.held = true;
+        }
         return;
       }
       if (Number.isFinite(x) && Number.isFinite(y)) {
@@ -56,18 +68,21 @@ class RemoteInput {
         move(Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y)));
       }
       if (m.t !== T.IN_MOVE && Number.isInteger(m.b) && m.b >= 0 && m.b <= 4) {
+        if (m.t === T.IN_DOWN) this.buttons.add(m.b);
+        else if (!this.buttons.delete(m.b)) return;
         ev({ t: m.t === T.IN_DOWN ? T.K_DOWN : T.K_UP, b: m.b });
         this.held = true;
       }
     } else if (m.t === T.IN_WHEEL) {
       const dx = Number(m.dx) || 0, dy = Number(m.dy) || 0;
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      if (wheelPoint) move(...wheelPoint);
       ev({ t: T.K_WHEEL, dx, dy, mode: 'pixel' });
     } else if ((m.t === T.IN_KEY_DOWN || m.t === T.IN_KEY_UP) && typeof m.code === 'string') {
       if (m.t === T.IN_KEY_DOWN && before) before();
       const code = this.keyCodes.get(m.code) || (this.settings.keys.swapCtrlCmd && P.keySwapNeeded(P.OS.WIN, this.link.peerOs) ? P.mapKeyFromOtherPlatform(m.code) : m.code);
       if (m.t === T.IN_KEY_DOWN) this.keyCodes.set(m.code, code);
-      else this.keyCodes.delete(m.code);
+      else if (!this.keyCodes.delete(m.code)) return;
       ev({ t: m.t === T.IN_KEY_DOWN ? T.K_KEY_DOWN : T.K_KEY_UP, code });
       this.held = true;
     }
@@ -75,10 +90,14 @@ class RemoteInput {
 
   // Let go of anything the Mac still holds (a session ended, input switched off).
   release() {
+    if (owners.get(this.helper) !== this) return;
+    owners.delete(this.helper);
     this.keyCodes.clear();
-    if (!this.held) return;
+    this.buttons.clear();
+    this.touching = false;
+    this.penDown = false;
+    if (this.held && (this.inputAllowed() || this.forced)) this.helper.send('releaseAll');
     this.held = false;
-    if (this.inputAllowed() || this.forced) this.helper.send('releaseAll');
     this.forced = false;
   }
 }

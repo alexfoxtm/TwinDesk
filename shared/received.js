@@ -45,14 +45,17 @@ const isReal = (file) => { const r = fs.realpathSync.native(file); return WIN ? 
 function fileIdentity(file) {
   try {
     if (typeof file !== 'string' || !path.isAbsolute(file) || !isReal(file)) return null;
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() && !stat.isDirectory()) return null;
-    return { dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs, size: stat.size, mtime: stat.mtimeMs, folder: stat.isDirectory() };
+    return statIdentity(fs.lstatSync(file));
   } catch { return null; }
+}
+
+function statIdentity(stat) {
+  if (!stat.isFile() && !stat.isDirectory()) return null;
+  return { dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs, size: stat.size, mtime: stat.mtimeMs, folder: stat.isDirectory() };
 }
 
 function sameFile(a, b) {
   return !!a && !!b && a.dev === b.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs && a.folder === b.folder && (a.folder || (a.size === b.size && a.mtime === b.mtime));
 }
 
-module.exports = { fileIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };
+module.exports = { fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };

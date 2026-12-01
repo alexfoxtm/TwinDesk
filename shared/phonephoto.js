@@ -21,6 +21,7 @@ class PhonePhoto {
   constructor({ send, target, live, popup = () => {}, copy, now = Date.now, wait = setTimeout }) {
     Object.assign(this, { send, target, live, popup, copy, now, wait });
     this.pending = null;
+    this.generation = 0;
   }
 
   get waiting() { return !!this.pending && this.now() < this.pending.until; }
@@ -33,7 +34,8 @@ class PhonePhoto {
     const owner = this.target(mode);
     if (!owner) { this.popup('Connect your phone'); return false; }
     this._finish(true);
-    const pending = { owner, mode, request: owner.os === 'ios' ? randomUUID() : '', until: this.now() + WAIT_MS };
+    const pending = { owner, mode, request: owner.captureBound ? randomUUID() : '',
+      legacy: owner.os === 'ios' && !owner.captureBound, until: this.now() + WAIT_MS, generation: ++this.generation };
     this.pending = pending;
     if (this._send(pending, true, mode === 'scan' ? { mode: 'scan' } : { once: true }) === false) {
       this._finish();
@@ -47,11 +49,12 @@ class PhonePhoto {
     return true;
   }
 
-  arrived(placed, { from, conn, batch, ok, files } = {}) {
+  arrived(placed, { from, conn, batch, kind, ok, files, count } = {}) {
     if (!this.waiting) { this._finish(true); return false; }
     const pending = this.pending;
     if (from !== pending.owner.id || conn !== pending.owner.conn || !this.live(pending.owner)) return false;
-    if (pending.request && batch !== pending.request) return false;
+    if (pending.legacy) return false; // the normal receiver handles files without request ownership
+    if (pending.request && (batch !== pending.request || kind !== 'send' || count !== 1)) return false;
     if (ok !== true || !Number.isSafeInteger(files) || files < 1 || (pending.request && files !== 1)) {
       if (!pending.request) return false;
       this._finish(true);
@@ -60,14 +63,19 @@ class PhonePhoto {
     }
     const scan = pending.mode === 'scan';
     const file = (placed || []).find((p) => typeof p === 'string' && (scan ? PDF : PICTURE).test(p));
-    if (!file) return false;
+    if (!file || (pending.request && placed.length !== 1)) {
+      if (!pending.request) return false;
+      this._finish(true);
+      this.popup('Nothing arrived');
+      return true;
+    }
     this._finish(true);
     if (scan) {
       this.popup('Document scan saved: {name}', { name: path.basename(file) });
       return true;
     }
     Promise.resolve().then(async () => {
-      if (this.pending || this.now() >= pending.until || !this.live(pending.owner)) return;
+      if (this.generation !== pending.generation || this.now() >= pending.until || !this.live(pending.owner)) return;
       await this.copy(file);
       this.popup('Photo copied, ready to paste', { name: path.basename(file) });
     })
@@ -87,10 +95,10 @@ class PhonePhoto {
     if (stop) this._send(pending, false);
   }
 
-  ended(ctx, ws, request) {
+  ended(ctx, ws, request = '', disconnected = false) {
     const p = this.pending;
     if (!p || ctx?.deviceId !== p.owner.id || ws !== p.owner.conn) return;
-    if (request !== undefined && request !== p.request) return;
+    if (!disconnected && (request !== p.request || !this.live(p.owner))) return;
     this._finish();
     return true;
   }
@@ -117,7 +125,7 @@ function captureTarget(ctx, info, mode) {
     if (ctx.os !== 'ios' || !caps.includes('capture')) return null;
     if ((caps.includes('capture.photo') || caps.includes('capture.scan')) && !caps.includes('capture.' + mode)) return null;
   }
-  return { id: owner.deviceId, conn: owner.conn, os: ctx.os };
+  return { id: owner.deviceId, conn: owner.conn, os: ctx.os, captureBound: ctx.os === 'ios' && caps.includes('capture.bound') };
 }
 
 // The raw host route addresses the original phone even after the selected phone changes.
@@ -138,7 +146,7 @@ function watchCapture(server, capture) {
       capture.popup('Nothing arrived');
     }
   });
-  server.on('closed', (ctx) => capture.ended(ctx, ctx?.ws));
+  server.on('closed', (ctx) => capture.ended(ctx, ctx?.ws, '', true));
 }
 
 module.exports = { PhonePhoto, copyPicture, captureTarget, captureContext, sendCapture, watchCapture, WAIT_MS };

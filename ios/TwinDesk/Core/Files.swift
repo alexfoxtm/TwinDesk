@@ -36,22 +36,8 @@ final class Files: Feature {
         advertisedRoute = route
         advertisedTargets = FileShareTarget.advertised(message["targets"], excluding: core.link.host?.id)
         if oldRoute != nil && oldRoute != route {
-            for (batch, bound) in batchRoutes where bound.route != route {
-                if let index = batches.firstIndex(where: { $0.id == batch }) {
-                    batches[index].finished = true
-                    batches[index].ok = false
-                }
-                batchRoutes.removeValue(forKey: batch)
-            }
-            for file in outgoing where file.route != nil {
-                file.state = "cancelled"
-                file.stop?()
-                if let index = batches.firstIndex(where: { $0.id == file.batch }) {
-                    batches[index].finished = true
-                    batches[index].ok = false
-                }
-            }
-            outgoing.removeAll { $0.route != nil && $0.state != "sending" }
+            let stale = batchRoutes.filter { $0.value.route != route }.map { $0.key }
+            for batch in stale { cancel(batch) }
         }
         core.changed()
     }
@@ -110,14 +96,38 @@ final class Files: Feature {
 
     private final class Outgoing {
         let id: String, url: URL, name: String, size: Int64, batch: String
-        var state = "offered" // offered, accepted, sending, cancelled
+        private let sendLock = NSLock()
+        private var transferState = "offered"
+        var state: String {
+            get {
+                sendLock.lock()
+                defer { sendLock.unlock() }
+                return transferState
+            }
+            set {
+                sendLock.lock()
+                transferState = newValue
+                sendLock.unlock()
+            }
+        }
         let route: Link.FileRoute?
-        var deadline: TimeInterval?
+        let deadline: TimeInterval?
+
+        private var active: Bool {
+            transferState != "cancelled" && (deadline.map { ProcessInfo.processInfo.systemUptime < $0 } ?? true)
+        }
+
+        // Run the final authorization and write under the same lock that cancels this file.
+        func whileActive(_ send: () -> Bool) -> Bool {
+            sendLock.lock()
+            defer { sendLock.unlock() }
+            return active && send()
+        }
         var cleanup: (() -> Void)? // ownership of a temporary capture, through the last read
         deinit { cleanup?() }
         var stop: (() -> Void)? // the transfer under way (fx2's ranges, fx's upload)
-        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?) {
-            self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route
+        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?, deadline: TimeInterval?) {
+            self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route; self.deadline = deadline
         }
     }
 
@@ -183,7 +193,7 @@ final class Files: Feature {
             sharePrompt = nil
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
         }
-        for file in outgoing where file.route != nil { file.state = "cancelled"; file.stop?() }
+        for file in outgoing { file.state = "cancelled"; file.stop?() }
         for f in incoming.values { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
         incoming.removeAll()
         outgoing.removeAll()
@@ -212,7 +222,7 @@ final class Files: Feature {
             pump()
         case Proto.T.fileRefuse:
             if let file = outgoing.first(where: { $0.id == m.str("id") }), file.route != nil {
-                let recipient = batchRoutes.removeValue(forKey: file.batch)?.name ?? tr("the computer")
+                let recipient = batchRoutes[file.batch]?.name ?? tr("the computer")
                 cancel(file.batch)
                 if let index = batches.firstIndex(where: { $0.id == file.batch }) { batches[index].cancelled = false }
                 shareError = tr("Couldn’t send to {name}", ["name": recipient])
@@ -541,8 +551,7 @@ final class Files: Feature {
         for (index, it) in items.enumerated() {
             let id = UUID().uuidString
             let leaf = (it.1 as NSString).lastPathComponent
-            let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route)
-            file.deadline = deadline
+            let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route, deadline: deadline)
             file.cleanup = cleanup
             outgoing.append(file)
             var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
@@ -558,14 +567,26 @@ final class Files: Feature {
     }
 
     private func current(_ file: Outgoing) -> Bool {
-        file.state != "cancelled" && (file.deadline.map { ProcessInfo.processInfo.systemUptime < $0 } ?? true) &&
-            (file.route.map { core.link.fileRouteCurrent($0) } ?? core.link.connected)
+        file.whileActive { true } && (file.route.map { core.link.fileRouteCurrent($0) } ?? core.link.connected)
     }
 
     @discardableResult
     private func sendFor(_ file: Outgoing, _ message: JSON) -> Bool {
-        if let route = file.route { return core.link.sendFile(message, route: route) }
-        return core.send(message)
+        if let route = file.route { return core.link.sendFile(message, route: route, authorize: file.whileActive) }
+        return file.whileActive { core.send(message) }
+    }
+
+    private func stopOutgoing(_ batch: String, tell: Bool) {
+        let files = outgoing.filter { $0.batch == batch }
+        for file in files { file.state = "cancelled" }
+        outgoing.removeAll { $0.batch == batch }
+        for file in files {
+            file.stop?()
+            guard tell else { continue }
+            let cancel = msg(Proto.T.fileCancel, ["id": file.id])
+            if let route = file.route { core.link.sendFile(cancel, route: route) }
+            else { core.send(cancel) }
+        }
     }
 
     private func pump() {
@@ -642,28 +663,31 @@ final class Files: Feature {
         io.async {
             var h = SHA256()
             var seq = 0
-            guard let r = try? FileHandle(forReadingFrom: f.url) else {
-                DispatchQueue.main.async { self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id])); done() }
-                return
+            let failed = {
+                DispatchQueue.main.async { self.cancel(f.batch); done() }
             }
+            guard let r = try? FileHandle(forReadingFrom: f.url) else { failed(); return }
             defer { try? r.close() }
             while true {
-                if !self.current(f) { DispatchQueue.main.async(execute: done); return }
+                if !self.current(f) { failed(); return }
                 while self.core.link.queued() > 1 << 20 {
-                    if !self.current(f) { DispatchQueue.main.async(execute: done); return }
+                    if !self.current(f) { failed(); return }
                     usleep(5000)
                 }
                 let d = r.readData(ofLength: Proto.fileChunkBytes)
                 if d.isEmpty { break }
                 h.update(data: d)
-                self.sendFor(f, msg(Proto.T.fileChunk, ["id": f.id, "seq": seq, "data": d.base64EncodedString()]))
+                guard self.sendFor(f, msg(Proto.T.fileChunk, ["id": f.id, "seq": seq, "data": d.base64EncodedString()])) else {
+                    failed()
+                    return
+                }
                 seq += 1
                 let n = Int64(d.count)
                 DispatchQueue.main.async { self.addGot(f.batch, n) }
             }
             let sha = Data(h.finalize()).hex
             DispatchQueue.main.async {
-                if self.current(f) { self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha])) }
+                if !self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha])) { self.cancel(f.batch) }
                 done()
             }
         }
@@ -673,13 +697,7 @@ final class Files: Feature {
     // (file.cancel); the batch ends as cancelled.
     func cancel(_ batch: String) {
         guard let i = batches.firstIndex(where: { $0.id == batch && $0.dir == "out" && !$0.finished }) else { return }
-        for f in outgoing where f.batch == batch {
-            let was = f.state
-            f.state = "cancelled"
-            f.stop?()
-            sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
-            if was != "sending" { outgoing.removeAll { $0 === f } } // a sending one leaves when its transfer stops
-        }
+        stopOutgoing(batch, tell: true)
         batches[i].finished = true
         batches[i].ok = false
         batches[i].cancelled = true
@@ -702,16 +720,21 @@ final class Files: Feature {
 
     private func outDone(_ m: JSON) {
         let id = m.str("batch", max: 128)
+        guard let i = batches.firstIndex(where: { $0.id == id && $0.dir == "out" && !$0.finished }) else { return }
         if let bound = batchRoutes[id],
            m["_filesRoute"] as? Link.FileRoute != bound.route || !core.link.fileRouteCurrent(bound.route) { return }
-        if let deadline = batchRoutes[id]?.deadline, ProcessInfo.processInfo.systemUptime >= deadline {
-            cancel(id)
-            return
+        if let deadline = batchRoutes[id]?.deadline {
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                cancel(id)
+                return
+            }
+            if m.bool("ok") && outgoing.contains(where: { $0.batch == id }) { return }
         }
         let recipient = batchRoutes.removeValue(forKey: id)?.name ?? core.link.host?.name ?? tr("the computer")
-        guard let i = batches.firstIndex(where: { $0.id == id }), !batches[i].finished else { return }
+        let ok = m.bool("ok")
+        if !ok { stopOutgoing(id, tell: false) }
         batches[i].finished = true
-        batches[i].ok = m.bool("ok")
+        batches[i].ok = ok
         batches[i].done = batches[i].count
         core.capture.fileFinished(id, ok: batches[i].ok)
         Notifier.shared.filesOut(batches[i].name, ok: batches[i].ok, to: recipient)

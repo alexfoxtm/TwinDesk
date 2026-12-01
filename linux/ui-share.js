@@ -122,7 +122,7 @@ UI.tab({
       }
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
-    const shareMap = window.ShareMap ? ShareMap.create({ assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id) }) : null;
+    const shareMap = window.ShareMap ? ShareMap.create({ stopAll: api.stopAllPcScreens && (() => api.stopAllPcScreens()), assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id) }) : null;
     const screens = UI.card(t('Displays'), [map, targetsBox]);
 
     body.append(
@@ -150,6 +150,7 @@ UI.tab({
         const on = p.targets && p.targets.length ? p.targets : null;
         const extendTo = on && on.find((x) => x.mode === 'extend');
         shareMap.render(p.targets ? {
+          sharing: p.sharing,
           displays: p.displays || [],
           virtual: { can: !!(p.vdd && p.vdd.installed) && !extendTo, why: !(p.vdd && p.vdd.installed) ? t('Needs the display driver') : extendTo ? t('In use on {name}', { name: extendTo.name }) : '' },
           targets: p.targets.map((x) => ({ id: x.id, name: x.name, os: x.os, mode: x.mode, displayId: x.monitor, status: x.status, error: x.error })),

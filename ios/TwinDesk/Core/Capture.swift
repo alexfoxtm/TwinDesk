@@ -41,7 +41,8 @@ final class Capture: Feature, UIImagePickerControllerDelegate, UINavigationContr
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
         guard t == Self.T else { return false }
         guard let route = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) else { return true }
-        let batch = (m["request"] as? String).flatMap { UUID(uuidString: $0) == nil ? nil : $0 }
+        let batch = m["request"] as? String
+        if m["request"] != nil && batch.flatMap({ UUID(uuidString: $0) }) == nil { return true }
         if !m.bool("on") {
             if request?.route == route && request?.batch == batch { close() }
             return true

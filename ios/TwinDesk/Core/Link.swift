@@ -81,13 +81,16 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
 
     @discardableResult
-    func sendFile(_ message: JSON, route: FileRoute) -> Bool {
+    func sendFile(_ message: JSON, route: FileRoute, authorize: ((() -> Bool) -> Bool)? = nil) -> Bool {
         guard let text = encodeJSON(message) else { return false }
         return q.sync {
             guard fileRouteOnQueue() == route else { return false }
-            if quietSince != nil && probeAt == nil { probeAt = Date() }
-            write(text)
-            return true
+            let send = {
+                if self.quietSince != nil && self.probeAt == nil { self.probeAt = Date() }
+                self.write(text)
+                return true
+            }
+            return authorize?(send) ?? send()
         }
     }
 

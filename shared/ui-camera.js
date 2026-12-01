@@ -136,7 +136,8 @@
       // Take a photo / scan a document with the phone (shared/phonephoto.js). Each row is there
       // only where that action is wired, so a window without it never calls a missing API.
       const photoBtn = UI.button(tr('Take a photo'), () => api.takePhoto && api.takePhoto());
-      const photoRow = UI.row(tr('Take a photo with the phone'), tr('Its camera opens. The photo comes here, copied and ready to paste, and is kept with received files'), [photoBtn]);
+      const photoHint = tr('Its camera opens. The photo comes here, copied and ready to paste, and is kept with received files');
+      const photoRow = UI.row(tr('Take a photo with the phone'), photoHint, [photoBtn]);
       const scanBtn = UI.button(tr('Scan document'), () => api.scanDocument && api.scanDocument());
       const scanRow = UI.row(tr('Scan a document with the phone'), tr('The phone’s camera scans pages into a PDF. It arrives with received files'), [scanBtn]);
       const photoCard = UI.card('', [photoRow, scanRow]);
@@ -183,6 +184,7 @@
         const ios = UI.deviceKind(s) === 'ios' && connected?.os === 'ios';
         const phoneHere = !!(connected && (phone || (ios && caps.includes('capture'))));
         const reportsModes = ios && (caps.includes('capture.photo') || caps.includes('capture.scan'));
+        photoRow.setHint(ios && !caps.includes('capture.bound') ? tr('The photo arrives with received files') : photoHint);
         photoRow.hidden = !(phoneHere && api.takePhoto && (!reportsModes || caps.includes('capture.photo')));
         scanRow.hidden = !(phoneHere && api.scanDocument && (!reportsModes || caps.includes('capture.scan')));
         photoCard.hidden = photoRow.hidden && scanRow.hidden;

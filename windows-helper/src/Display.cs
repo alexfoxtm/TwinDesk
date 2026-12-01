@@ -142,8 +142,9 @@ namespace MacShare
         // Set a monitor (GDI name) to width × height at its highest refresh rate. False if it has no such mode.
         // A portrait size (height > width) is the landscape mode turned 90°: monitors (the virtual one
         // too) only offer landscape modes, and Windows turns the picture.
-        public static bool SetMode(string name, int width, int height)
+        public static bool SetMode(string name, string identity, int width, int height)
         {
+            if (string.IsNullOrEmpty(identity) || MonitorIdentity(name) != identity) return false;
             DEVMODE cur = NewMode();
             if (!EnumDisplaySettings(name, ENUM_CURRENT_SETTINGS, ref cur)) throw new Exception("no such monitor");
             int orient = height > width ? DMDO_90 : DMDO_DEFAULT;
@@ -158,7 +159,7 @@ namespace MacShare
                 if (fits && m.dmDisplayFrequency > best) best = m.dmDisplayFrequency;
                 m = NewMode();
             }
-            if (best == 0) return false;
+            if (best == 0 || MonitorIdentity(name) != identity) return false;
             cur.dmPelsWidth = width;
             cur.dmPelsHeight = height;
             cur.dmDisplayFrequency = best;

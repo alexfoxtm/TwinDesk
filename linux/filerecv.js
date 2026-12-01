@@ -326,7 +326,7 @@ class FileRecv {
     const filePath = r.ok !== false && typeof r.path === 'string' ? r.path : '';
     if (!name && !filePath) return;
     const files = typeof r.files === 'number' && r.files > 1 ? Math.round(r.files) : 0;
-    const row = { name, path: filePath, at: Date.now(), ok: r.ok !== false, from: r.from || this.link.id, ...(files > 1 ? { files } : {}) };
+    const row = { revealId: crypto.randomUUID(), name, path: filePath, at: Date.now(), ok: r.ok !== false, from: r.from || this.link.id, ...(files > 1 ? { files } : {}) };
     Object.defineProperty(row, 'receipt', { value: Object.hasOwn(r, 'receipt') ? r.receipt : fileIdentity(filePath) });
     this.recent.unshift(row);
     if (this.recent.length > 30) this.recent.length = 30;
@@ -336,8 +336,9 @@ class FileRecv {
     this.recent.length = 0;
   }
 
-  // Index only. The path is one this process saved, and only while it is still a file or a folder.
+  // Resolve the row here and recheck the file identity before handing its path to the system.
   reveal(index) {
+    if (typeof index === 'string') index = this.recent.findIndex((r) => r.revealId === index);
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= this.recent.length) return;
     const r = this.recent[index];
     if (!r || r.ok === false || typeof r.path !== 'string' || !r.path) return;

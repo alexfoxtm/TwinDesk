@@ -294,11 +294,8 @@ function setupIpc(ctx) {
   handle('pauseSend', (batch) => typeof batch === 'string' && fileDrop.pause(batch));
   handle('resumeSend', (id) => typeof id === 'string' && fileDrop.resume(id));
   handle('forgetSend', (id) => typeof id === 'string' && fileDrop.forget(id));
-  // Activity › Show in Explorer: index into the received list, never a path from the page.
-  handle('revealDrop', (index) => {
-    const recv = ctx.fileRecv;
-    if (recv && typeof recv.reveal === 'function') recv.reveal(index);
-  });
+  // Activity › Show in Explorer: opaque ID from the producing receiver.
+  handle('revealDrop', (id) => ctx.fileRecv?.reveal(id));
   handle('clearFiles', () => ctx.clearFiles && ctx.clearFiles());
   handle('showFileShelf', () => ctx.showFileShelf && ctx.showFileShelf()); // File Shelf (shared/file-shelf.js)
   // With another PC the apps come through peerapps.js (no Monitor 2 or Start pinning).
@@ -310,8 +307,16 @@ function setupIpc(ctx) {
     const size = settings.pcScreen.extendSize;
     change('pcScreen', partial, () => { pcScreen.applyInput(); if (!settings.pcScreen.input) pcApps.input.release(); if (settings.pcScreen.extendSize !== size) pcScreen.sizeExtend(); else pcScreen.apply(); });
   });
+  handle('setPcScreenMonitor', (id, monitor) => {
+    if (typeof monitor !== 'string') return;
+    const pc = pcScreen.selectMonitor(id, monitor);
+    if (!pc) return;
+    change('pcScreen', { monitor });
+    return pc.apply();
+  });
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));
   handle('setPcApps', (partial) => change('pcApps', partial, () => { pcApps.apply(); pcApps.input.release(); if (peerApps) peerApps.apply(); }));
+  handle('stopAllPcScreens', () => pcScreen.stopAll());
   handle('setPcScreenMode', (mode) => pcScreen.setMode(mode));
   // Share screen to one target: { mode: 'off'|'mirror'|'extend', displayId? } for device `id` (screen-mesh stream table).
   handle('setPcScreenTarget', (id, choice) => typeof id === 'string' && choice && typeof choice === 'object' ? pcScreen.setTarget(id, choice) : undefined);

@@ -3,12 +3,19 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const P = require('../../shared/protocol');
 const { T } = P;
 const ipcMain = new EventEmitter();
 const powerMonitor = new EventEmitter(); // unlock-screen / resume (#81)
 const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
-let sources;
+let attached = [display];
+const displayEvents = Object.assign(new EventEmitter(), {
+  getAllDisplays: () => attached, getPrimaryDisplay: () => display, dipToScreenRect: (_, r) => r,
+});
+let sources, fixtureHome, elevated;
 class BrowserWindow extends EventEmitter {
   constructor() { super(); this.webContents = Object.assign(new EventEmitter(), { send() {} }); this.visible = false; }
   loadFile() { return Promise.resolve(); }
@@ -22,7 +29,10 @@ class BrowserWindow extends EventEmitter {
 }
 const load = Module._load;
 Module._load = function (id, ...args) {
-  if (id === 'electron') return { app: { getLocale: () => 'en' }, powerMonitor, ipcMain, BrowserWindow, desktopCapturer: { getSources: () => sources() }, screen: Object.assign(new EventEmitter(), { getAllDisplays: () => [display], getPrimaryDisplay: () => display, dipToScreenRect: (_, r) => r }) };
+  if (id === 'electron') return { app: { getLocale: () => 'en', getPath: () => fixtureHome }, powerMonitor, ipcMain, BrowserWindow, desktopCapturer: { getSources: () => sources() }, screen: displayEvents };
+  if (id === './ps' && args[0]?.filename === require.resolve('../vdd')) {
+    return { scriptElevated: (...params) => elevated(...params) };
+  }
   return load.call(this, id, ...args);
 };
 const PcScreen = require('../pcscreen');
@@ -36,12 +46,14 @@ const tick = () => new Promise(r => setImmediate(r));
 function fixture() {
   ipcMain.removeAllListeners();
   powerMonitor.removeAllListeners();
+  displayEvents.removeAllListeners();
+  attached = [display];
   const sent = [], starts = [], stops = [];
   const link = Object.assign(new EventEmitter(), { status: { state: 'connected' }, current: { transport: 'ip' }, send: m => { sent.push(m); return true; }, snapshot: () => ({ link: {} }) });
   const socket = { transport: 'ip' };
   link.outbound = () => socket;
   const sender = Object.assign(new EventEmitter(), { start: o => { starts.push(o); return starts.length; }, stop: s => stops.push(s) });
-  const vdd = { state: { installed: true }, addMode() {}, setOn: async () => ({ name: 'virtual' }), setMode: async () => {}, find: async () => null };
+  const vdd = { state: { installed: true }, addMode() {}, setOn: async () => ({ name: 'virtual' }), setMode: async () => {}, find: async () => null, blocksMirror: () => false, view: () => ({}) };
   const settings = { pcScreen: { mbps: 20, input: true, extendSize: 'mac' }, keys: {}, windows: {}, monitor: {} };
   sources = async () => [{ id: 'screen:1', display_id: '1' }];
   const opts = { link, sender, settings, vdd, helper: { send() {} }, inputAllowed: () => true, onChange() {}, saveSettings() {}, isQuitting: () => false, clip: {} };
@@ -227,10 +239,12 @@ test('Capture: Original (the default) starts the share as before, without our ca
 test('normalized pointer coordinates use native screen pixels, including a negative display origin', () => {
   const f = fixture(), pc = new PcScreen(f.opts), moved = [];
   pc.helper.send = (name, point) => { if (name === 'moveTo') moved.push(point); };
-  pc.sending = { rect: { x: -2560, y: 240, width: 2560, height: 1440 } };
-  pc._input({ t: P.T.IN_MOVE, x: 0, y: 0 });
-  pc._input({ t: P.T.IN_MOVE, x: .5, y: .5 });
-  pc._input({ t: P.T.IN_MOVE, x: 1, y: 1 });
+  const socket = f.link.outbound();
+  pc.mode = 'mirror'; pc.mac.accept = true; pc.status.status = 'live';
+  pc.sending = { socket, topology: null, displayId: display.id, rect: { x: -2560, y: 240, width: 2560, height: 1440 } };
+  pc._input({ t: P.T.IN_MOVE, x: 0, y: 0 }, socket);
+  pc._input({ t: P.T.IN_MOVE, x: .5, y: .5 }, socket);
+  pc._input({ t: P.T.IN_MOVE, x: 1, y: 1 }, socket);
   assert.deepEqual(moved, [{ x: -2560, y: 240 }, { x: -1280, y: 960 }, { x: -1, y: 1679 }]);
 });
 
@@ -248,6 +262,16 @@ test('the picture gets the session network: our adapter on the peer subnet, else
     assert.equal(net({ transport: 'ble', address: 'ble:x' }), null);
     assert.equal(net(null), null);
   } finally { os.networkInterfaces = interfaces; }
+});
+
+test('ordinary screen and app-window ICE reach the sender from the link callback', () => {
+  const f = fixture(), sender = new Sender(f.link);
+  const screen = sender.start({ offer: { kind: 'screen' } });
+  const window = sender.start({ offer: { kind: 'window' } });
+  const candidates = [];
+  sender._toWin = (message) => candidates.push(message);
+  for (const session of [screen, window]) f.link.emit(T.RTC2_ICE, { t: T.RTC2_ICE, session }, f.link.outbound());
+  assert.deepEqual(candidates.map((m) => m.session), [screen, window]);
 });
 
 test('screen detail stays with its authenticated socket and capture session', () => {
@@ -327,7 +351,9 @@ test('an added display needs a live capture, exact socket and negotiated input e
   pc.mode = 'mirror';
   pc.virtualTarget = slot;
   const ws = f.link.outbound();
+  ws.nativeCallback = () => {};
   f.link.emit(T.SCREEN_POLICY, { accept: true, inputEpoch: true }, ws);
+  assert.deepEqual(structuredClone(pc.view().mac), { accept: true, inputEpoch: true, width: 0, height: 0, told: true });
   await tick();
   const down = { t: T.IN_DOWN, x: 0.25, y: 0.25, b: 0, session: 1, inputEpoch: 1 };
   f.link.emit(T.IN_DOWN, down, ws);
@@ -364,4 +390,108 @@ test('saved Windows slots reconcile once the driver exists, and quit clears hard
   await vdd.shutdown();
   await vdd.setExtras(desired);
   assert.deepEqual(calls, [[false, [1]], [true, [1]], [false, []]]);
+});
+
+test('two screens arbitrate held input on one helper and ordinary mirrors reject retired tags', async () => {
+  const a = fixture(), b = fixture();
+  b.opts.helper = a.opts.helper;
+  const commands = [];
+  a.opts.helper.send = (command) => commands.push(command);
+  const first = new MeshPcScreen(a.opts), second = new MeshPcScreen(b.opts);
+  for (const [pc, f] of [[first, a], [second, b]]) {
+    pc.mac.accept = true;
+    await pc.setMode('mirror');
+    f.sender.emit('state', 1, { status: 'live' });
+  }
+  const down = { t: T.IN_DOWN, x: 0.25, y: 0.25, b: 0 };
+  a.link.emit(T.IN_DOWN, down, a.link.outbound());
+  b.link.emit(T.IN_DOWN, down, b.link.outbound());
+  await second.setMode('off');
+  assert.deepEqual(commands, ['moveTo', 'inject']);
+  a.link.emit(T.IN_UP, { ...down, t: T.IN_UP }, a.link.outbound());
+  assert.deepEqual(commands, ['moveTo', 'inject', 'moveTo', 'inject']);
+  await first.setMode('off');
+  await first.setMode('mirror');
+  a.sender.emit('state', 2, { status: 'live' });
+  const count = commands.length;
+  a.link.emit(T.IN_DOWN, { ...down, session: 1, inputEpoch: 1 }, a.link.outbound());
+  assert.equal(commands.length, count);
+  a.link.emit(T.IN_DOWN, down, a.link.outbound());
+  assert.deepEqual(commands.slice(count), ['moveTo', 'inject']);
+});
+
+test('Extend and existing slots keep their connectors and unknown observations block sharing', async () => {
+  fixture();
+  const phys = { ...display.bounds, adapter: 'Physical display' };
+  const monitor = (n) => ({ ...display.bounds, name: 'DISPLAY' + n, identity: 'intf-' + n,
+    adapter: 'Virtual Display Driver', x: n * 1920 });
+  const virtuals = [monitor(1), monitor(2), monitor(3)];
+  let count = 0, active = 0, queryError = false;
+  const vdd = new Vdd({ onChange() {}, helper: {
+    request: async () => {
+      if (queryError) throw new Error('Could not observe displays');
+      return { displays: [phys, ...virtuals.slice(0, active)] };
+    },
+  } });
+  vdd.state.installed = true;
+  vdd._writeCount = (next) => { const changed = count !== next; count = next; return changed; };
+  vdd._task = async (on) => {
+    active = on ? count : 0;
+    attached = [display, ...virtuals.slice(0, active).map((bounds, i) => ({ id: i + 2, bounds }))];
+    return true;
+  };
+  const slot = (n) => ({ slot: n, width: 1920, height: 1080 });
+  await vdd.setOn(true);
+  await vdd.setExtras([slot(1)]);
+  const first = vdd.extrasView()[0];
+  await vdd.setExtras([slot(1), slot(2)]);
+  assert.equal(vdd.liveSlot(null, true).monitor.identity, virtuals[0].identity);
+  assert.equal(vdd.liveSlot(first).monitor.identity, virtuals[1].identity);
+  assert.equal(vdd.blocksMirror(display), false);
+  assert.equal(vdd.blocksMirror(attached[1]), true);
+  queryError = true;
+  await assert.rejects(vdd.find(), /Could not observe/);
+  assert.equal(vdd.liveSlot(first), null);
+  assert.equal(vdd.blocksMirror(display), true);
+  queryError = false;
+  await vdd.find();
+  assert.equal(vdd.blocksMirror(display), false);
+  const task = vdd._task;
+  vdd._task = async () => false;
+  assert.equal(await vdd.shutdown(), false);
+  assert.equal(vdd.closing, false);
+  vdd._task = task;
+  assert.equal(await vdd.shutdown(), true);
+});
+
+test('declining driver removal reconciles the latest Off and saved slots', async () => {
+  fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), 'td-vdd-test-'));
+  try {
+    const prompting = deferred(), answer = deferred();
+    elevated = async () => {
+      prompting.resolve();
+      await answer.promise;
+      throw new Error('cancelled');
+    };
+    const vdd = new Vdd({ onChange() {} });
+    const operations = [];
+    vdd._setOn = async (on, extras) => {
+      operations.push([on, extras.map((v) => v.slot)]);
+      vdd.state.on = on || extras.length > 0;
+      return on ? { name: 'virtual' } : true;
+    };
+    vdd.check = async () => vdd.reconcile();
+    vdd.state.installed = true;
+    await vdd.setOn(true);
+    const removing = vdd.remove();
+    await prompting.promise;
+    const off = vdd.setOn(false);
+    await vdd.setExtras([{ slot: 2, width: 1920, height: 1080 }]);
+    answer.resolve();
+    await removing;
+    assert.equal(await off, true);
+    assert.deepEqual(operations, [[true, []], [false, []], [false, [2]]]);
+  } finally {
+    fs.rmdirSync(fixtureHome);
+  }
 });

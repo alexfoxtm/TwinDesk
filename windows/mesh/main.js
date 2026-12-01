@@ -5,7 +5,7 @@
 // here too, make it in both.
 const { lanType } = require('../../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const FolderMenu = require('../../shared/foldermenu.js'); // the file manager's Share this folder
-const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, Notification, shell, globalShortcut, systemPreferences } = require('electron');
+const { app, BrowserWindow, Tray, Menu, dialog, nativeImage, nativeTheme, Notification, shell, globalShortcut, systemPreferences } = require('electron');
 const { Updates } = require('../../shared/updates.js');
 const { aboutInfo } = require('../../shared/about.js');
 const { execFile } = require('child_process');
@@ -599,7 +599,7 @@ function start() {
   vdd.onTopology = () => {
     if (vdd.pending) {
       for (const pc of pcScreen.all) {
-        if (pc.mode === 'extend' || (vdd.extras.length && pc.mode === 'mirror') || pc.virtualTarget) pc.stopDisplay();
+        if (pc.mode !== 'off') pc.stopDisplay();
       }
     } else pcScreen.apply().catch((e) => console.error("[share] display reconfiguration:", e.message));
     pushState();
@@ -1169,8 +1169,20 @@ function setupNet() {
     screenWait = true;
     waitWifi('screen', () => { screenWait = false; policy(); }, () => { screenWait = false; });
   };
+  let shareRequest = 0;
   const setMode = pcScreen.setMode.bind(pcScreen);
-  pcScreen.setMode = (mode) => (mode !== 'off' && net.onBle ? waitWifi('share', () => setMode(mode)) : setMode(mode));
+  const stopAll = pcScreen.stopAll.bind(pcScreen);
+  pcScreen.stopAll = () => { ++shareRequest; return stopAll(); };
+  hub.bus.onPeer('forgotten', () => { ++shareRequest; });
+  pcScreen.setMode = (mode) => {
+    const request = ++shareRequest;
+    if (mode === 'off' || !net.onBle) return setMode(mode);
+    const unit = pcScreen.active;
+    const id = unit.link.id;
+    return waitWifi('share', () => {
+      if (shareRequest === request && unit.link.id === id && hub.sessions.get(id)?.connected) unit.setMode(mode);
+    });
+  };
   viaWifi(peerApps, 'launch', 'apps');
   viaWifi(apps, 'launch', 'apps');
   setInterval(() => {
@@ -1960,9 +1972,21 @@ function loadMic() {
 let displayShutdown;
 let displayShutdownComplete = false;
 app.on('before-quit', (event) => {
-  if (displayShutdownComplete) return;
-  if (displayShutdown) { event.preventDefault(); return; }
-  if (vdd) event.preventDefault();
+  if (!displayShutdownComplete && vdd) {
+    event.preventDefault();
+    if (displayShutdown) return;
+    pcScreen?.stopAll();
+    const failed = (message) => {
+      displayShutdown = null;
+      dialog.showErrorBox('Couldn’t stop the virtual display', message);
+    };
+    displayShutdown = vdd.shutdown().then((stopped) => {
+      if (!stopped) return failed(vdd.state.message || 'The virtual display is still active. Try quitting again.');
+      displayShutdownComplete = true;
+      app.quit();
+    }, (error) => failed(error.message));
+    return;
+  }
   fileShelf?.shutdown();
   hub?.filesRelay?.shutdown();
   require('../syscapture').shutdown(); // a speaker mute it made, given back
@@ -1974,7 +1998,6 @@ app.on('before-quit', (event) => {
   saveBounds();
   if (discovery) discovery.stop();
   if (pcScreen) pcScreen.shutdown();
-  if (vdd) displayShutdown = vdd.shutdown();
   if (pcApps) pcApps.shutdown();
   if (peerApps) peerApps.shutdown();
   if (fileClip) fileClip.shutdown();
@@ -1988,13 +2011,7 @@ app.on('before-quit', (event) => {
   if (phoneHub && phoneHub.share) phoneHub.share.stop();
   if (phoneHub && phoneHub.phoneNet) phoneHub.phoneNet.close(); // this computer's proxy as it was (shared/phonenet.js)
   if (callwin) callwin.close();
-  const finish = () => {
-    if (kvm) kvm.shutdown(); // gives back any captured input and stops the helper
-    displayShutdownComplete = true;
-    if (displayShutdown) app.quit();
-  };
-  if (displayShutdown) displayShutdown.then(finish, (e) => { console.error('[share] display shutdown:', e.message); finish(); });
-  else finish();
+  if (kvm) kvm.shutdown(); // gives back any captured input and stops the helper
 });
 
 // Closing the main window only hides it; the app lives in the tray until Quit.

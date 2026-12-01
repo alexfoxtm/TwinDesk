@@ -283,7 +283,7 @@ for (const f of ['windows/ipc.js', 'windows/mesh/ipc.js', 'linux/ipc.js', 'linux
   const revealAt = s.indexOf("handle('revealDrop'");
   assert.ok(revealAt >= 0, f);
   const reveal = s.slice(revealAt, s.indexOf("  handle(", revealAt + 1));
-  assert.ok(reveal.includes('reveal(index)'), f);
+  assert.ok(reveal.includes(f.includes('/mesh/') ? 'reveal(id)' : 'reveal(index)'), f);
   assert.ok(!/showItemInFolder/.test(reveal), f);
 }
 for (const f of ['windows/preload-app.js', 'windows/mesh/preload-app.js', 'linux/preload-app.js', 'linux/mesh/preload-app.js']) {
@@ -503,7 +503,8 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
     history: { save: true, open: { clip: true, notifs: true } },
     notifs: { history: [{ id: 'n', at: 8, title: 'Ping', body: 'hello' }] },
     files: {
-      recent: [{ name: 'a.txt', path: '/tmp/a.txt', at: 50, ok: true }, { name: 'bad.txt', at: 49, ok: false }],
+      recent: [{ name: 'a.txt', path: '/tmp/a.txt', at: 50, ok: true, revealId: '941debe6-4828-4376-8182-f2c570239a3a' },
+        { name: 'bad.txt', at: 49, ok: false }],
       sent: [{ name: 'c.txt', at: 48, ok: true }],
     },
   });
@@ -514,7 +515,7 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.strictEqual(file.children[1].children[0].attrs['data-literal'], '');
   calls.length = 0;
   file.children.find((c) => c.tag === 'button').onclick();
-  assert.deepStrictEqual(calls, [['reveal', 0]], platform);
+  assert.deepStrictEqual(calls, [['reveal', '941debe6-4828-4376-8182-f2c570239a3a']], platform);
   const failed = h.list.children.find((r) => titleOf(r) === 'bad.txt');
   assert.ok(!buttons(failed).includes(label), platform);
   const sent = h.list.children.find((r) => titleOf(r) === 'c.txt');

@@ -130,7 +130,7 @@ const { PhonePhoto, captureTarget, WAIT_MS } = require('../phonephoto.js');
 
   const phone = { os: 'ios', authed: true, deviceId: 'iphone', ws: { readyState: 1 } };
   const older = { ...phone, deviceId: 'earlier-ios', ws: { readyState: 1 } };
-  const info = { caps: ['capture', 'capture.scan'] };
+  const info = { caps: ['capture', 'capture.bound', 'capture.scan'] };
   let selected = phone;
   let expire;
   const requests = [];
@@ -140,36 +140,37 @@ const { PhonePhoto, captureTarget, WAIT_MS } = require('../phonephoto.js');
     target: (mode) => captureTarget(selected, selected === phone ? info : { caps: ['capture'] }, mode),
     live: (owner) => owner.conn === (owner.id === phone.deviceId ? phone.ws : older.ws),
     popup: (key) => iosPops.push(key),
-    copy: () => assert.fail('a scan must not be copied'),
+    copy: () => assert.fail('an iPhone scan or a legacy file must not be copied'),
     wait: (fn) => { expire = fn; },
   });
   assert.equal(ios.take(), false);
   assert.equal(ios.scan(), true);
   const request = requests[0].m.request;
   assert.match(request, /^[a-f0-9-]{36}$/);
-  selected = older;
-  assert.equal(ios.scan(), true, 'a capture-only iPhone can still open the picker');
-  assert.deepEqual(requests[1], { owner: { id: phone.deviceId, conn: phone.ws, os: 'ios' }, m: { t: 'cam.capture', on: false, request } });
-  const batch = requests[2].m.request;
-  const row = { from: older.deviceId, conn: older.ws, batch, ok: true, files: 1 };
-  ios.ended(older, {}, batch);
-  assert.equal(ios.waiting, true, 'an old close from the same device cannot retire the request');
+  const row = { from: phone.deviceId, conn: phone.ws, batch: request, kind: 'send', count: 1, ok: true, files: 1 };
+  ios.ended(phone, phone.ws);
+  ios.ended(phone, {}, request);
+  assert.equal(ios.waiting, true);
   assert.equal(ios.arrived(['/d/other.pdf'], { ...row, batch: 'ordinary-send' }), false);
-  assert.equal(ios.arrived(['/d/other.pdf'], { ...row, conn: phone.ws }), false);
+  assert.equal(ios.arrived(['/d/other.pdf'], { ...row, count: 2 }), false);
+  assert.equal(ios.arrived(['/d/other.pdf'], { ...row, conn: older.ws }), false);
   assert.equal(ios.arrived(['/d/scan.pdf'], { ...row, ok: false, files: 0 }), true);
   assert.equal(iosPops.at(-1), 'Nothing arrived');
-  assert.equal(ios.waiting, false);
   assert.equal(ios.scan(), true);
   assert.equal(ios.arrived(['/d/scan.pdf'], { ...row, batch: requests.at(-1).m.request }), true);
   assert.equal(iosPops.at(-1), 'Document scan saved: {name}');
 
+  selected = older;
+  assert.equal(ios.take(), true, 'a capture-only iPhone can still open the picker');
+  assert.deepEqual(requests.at(-1).m, { t: 'cam.capture', on: true, once: true });
+  assert.equal(ios.arrived(['/d/legacy.jpg'], { ...row, from: older.deviceId, conn: older.ws }), false);
+  assert.equal(ios.ended(older, older.ws), true, 'the legacy picker can cancel without a request ID');
   ios.scan();
-  const expiring = requests.at(-1).m.request;
   selected = phone;
   expire();
   assert.equal(ios.waiting, false);
   assert.equal(requests.at(-1).owner.conn, older.ws);
-  assert.deepEqual(requests.at(-1).m, { t: 'cam.capture', on: false, request: expiring });
+  assert.deepEqual(requests.at(-1).m, { t: 'cam.capture', on: false });
 
   console.log('phonephoto: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

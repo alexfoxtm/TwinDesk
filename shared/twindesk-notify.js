@@ -37,10 +37,12 @@ function argumentsOf(argv) {
   return { title, command: argv[offset], args: argv.slice(offset + 1) };
 }
 
-// local-api.json: beside bin/ in TwinDesk's folder; TWINDESK_PROFILE or MACSHARE_PROFILE pick
-// another profile's folder (a second dev copy, the tests).
+// Match the Mac app's profile override. Without it the generated launcher uses the profile
+// enclosing its bin directory, and the bundled Mac script passes its resolved profile explicitly.
 function apiFile(profileOverride) {
-  const profile = profileOverride || process.env.TWINDESK_PROFILE || process.env.MACSHARE_PROFILE;
+  const override = process.platform === 'darwin' ? process.env.MACSHARE_PROFILE
+    : process.env.TWINDESK_PROFILE || process.env.MACSHARE_PROFILE;
+  const profile = profileOverride || override;
   return path.join(profile || path.join(__dirname, '..'), 'local-api.json');
 }
 

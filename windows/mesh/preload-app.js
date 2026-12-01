@@ -98,7 +98,7 @@ contextBridge.exposeInMainWorld('macshare', {
   forgetSend: call('forgetSend'),
   clearFiles: call('clearFiles'),
   showFileShelf: call('showFileShelf'),
-  revealDrop: call('revealDrop'), // Activity: show a received file by its index
+  revealDrop: call('revealDrop'), // Activity: show a received file by its receipt ID
   setShareOn: call('setShareOn'),
   chooseReceivedFolder: call('chooseReceivedFolder'),
   resetReceivedFolder: call('resetReceivedFolder'),
@@ -111,6 +111,8 @@ contextBridge.exposeInMainWorld('macshare', {
   launchApp: call('launchApp'),
   pinApp: call('pinApp'),
   setPcScreen: call('setPcScreen'),
+  stopAllPcScreens: call('stopAllPcScreens'),
+  setPcScreenMonitor: call('setPcScreenMonitor'),
   setPcScreenMode: call('setPcScreenMode'),
   setPcScreenTarget: call('setPcScreenTarget'),
   connectPhone: call('connectPhone'),

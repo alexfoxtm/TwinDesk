@@ -4,6 +4,7 @@
 'use strict';
 
 const assert = require('assert');
+const { randomUUID } = require('node:crypto');
 const { EventEmitter } = require('events');
 const { FilesSet } = require('../files-mesh.js');
 
@@ -21,6 +22,7 @@ function unit(link) {
   const fileRecv = {
     link, last: null, receiving: 0, recent: [],
     clearRecent() { this.recent.length = 0; },
+    reveal(index) { calls.push(this.recent[index]); },
     onRelease: async () => calls.push('release'),
     askedSends: (ms) => calls.push('asked ' + ms),
     expectBatch: (...a) => calls.push('expect ' + a.join(',')),
@@ -109,14 +111,22 @@ function unit(link) {
   B.dragRecv.last = { text: 'dropped', at: 5 };
   assert.deepStrictEqual(set.dragRecv.view(), { state: '', last: { text: 'dropped', at: 5 } });
 
-  const receipt = { from: 'A', at: 100, ok: true, path: '/synthetic/a' };
+  const receipt = { from: 'A', at: 100, ok: true, path: '/synthetic/a', revealId: randomUUID() };
   Object.defineProperty(receipt, 'receipt', { value: { ino: 1 } });
   A.fileRecv.recent = [receipt];
   B.fileRecv.recent = Array.from({ length: 40 }, (_, at) => ({ from: 'B', at }));
   assert.equal(set.fileRecv.recent.length, 30);
   assert.equal(set.fileRecv.recent[0], receipt, 'retains authenticated owner and receipt identity');
+  B.fileRecv.recent.unshift({ from: 'B', at: 101, ok: true, path: '/synthetic/b', revealId: randomUUID() });
+  set.fileRecv.reveal(receipt.revealId);
+  assert.equal(A.calls.at(-1), receipt);
+  assert.equal(B.calls.some((call) => typeof call === 'object'), false);
   set.fileRecv.clearRecent();
   assert.deepStrictEqual(set.fileRecv.recent, []);
+  const calls = A.calls.length;
+  set.fileRecv.reveal(receipt.revealId);
+  assert.equal(A.calls.length, calls);
+
 
   console.log('files-mesh: ok');
 })().catch((e) => {

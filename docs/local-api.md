@@ -57,8 +57,10 @@ runtime, so no Node.js is needed. Add that `bin` folder to your `PATH` to type j
 TwinDesk writes the launcher again each time the API starts, so it follows the app when it moves or updates. On Mac, the existing bundled `mac/scripts/twindesk-notify.js` entry point also works with Node.js.
 
 The label can have up to 80 characters. The command runs here with its normal input, output,
-exit code and signal. On Windows anything but an `.exe` runs through `cmd`, so `npm` and `gradlew` work
-as they do in a terminal. Only the label and success or failure go to the phone, never the command or
+exit code and signal. On Windows, executables receive their arguments directly. Resolved `.cmd` and
+`.bat` files such as `npm.cmd` and `gradlew.bat` run through the command processor. For a shell
+built-in, invoke it explicitly, for example `twindesk-notify cmd.exe /d /c dir`.
+Only the label and success or failure go to the phone, never the command or
 its output. The address and key are read from `local-api.json` on each call.
 
 Each phone that allowed Task alerts when the command started gets the alert if its session and permission are still current. A watch

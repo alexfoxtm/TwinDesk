@@ -51,6 +51,8 @@ function fakePc(log) {
         if (m === 'extend' && !extendFree()) { pc.status.error = 'taken'; return; }
         pc.mode = m;
       },
+      monitors: () => MODEL().map((d) => ({ id: d.id })),
+      stopDisplay() {},
       applyInput() {}, apply() { log.push('apply'); }, sizeExtend() {}, sendState() {}, shutdown() {},
       _extendSize: () => [1920, 1080],
       view: () => ({ mode: pc.mode }),
@@ -136,11 +138,32 @@ test('one unit per device, each on its own scoped link', async () => {
     set.byId.get(p2.id).mac = { accept: true, told: true };
     assert.strictEqual(set.active, set.byId.get(p1.id), 'both watching: the selected one');
 
-    // one leaves: its choice is dropped, the other stays
+    const one = set.byId.get(p1.id);
+    one.virtualTarget = { slot: 1, instance: 1 };
+    assert.strictEqual(set.selectMonitor(p1.id, '2'), one);
+    assert.strictEqual(one.virtualTarget, null);
+    assert.strictEqual(one.monitorId, '2');
+    one.monitorId = null;
+    // Off goes to the units, including a default mirror and an offline Extend without a map tile.
+    await set.byId.get(p1.id).setMode('mirror');
+    await set.byId.get(p2.id).setMode('extend');
     p2.client.close();
     await waitFor(() => !A.hub.sessions.get(p2.id).connected, 'device two is gone');
     assert.ok(!set.table[p2.id]);
     assert.strictEqual(set.view().targets.length, 1);
+    assert.strictEqual(set.view().sharing, true);
+    await set.stopAll();
+    assert.deepStrictEqual(set.all.map((pc) => pc.mode), ['off', 'off']);
+    const old = set.byId.get(p2.id);
+    old.monitorId = '2';
+    old.virtualTarget = { slot: 1, instance: 1 };
+    old.lastMode = 'extend';
+    await old.setMode('extend');
+    A.hub.forgetPeer(p2.id);
+    assert.strictEqual(old.mode, 'off');
+    assert.strictEqual(old.monitorId, null);
+    assert.strictEqual(old.virtualTarget, null);
+    assert.strictEqual(old.lastMode, 'mirror');
   } finally {
     for (const c of clients) { try { c.close(); } catch (_) { /* already */ } }
     close(A);

@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { streamPressure, receiverHook } = require('../shared/fastfile.js');
-const { receivedDir, fileIdentity, sameFile } = require('../shared/received.js');
+const { receivedDir, fileIdentity, statIdentity, sameFile } = require('../shared/received.js');
 
 const T = P.T;
 
@@ -153,6 +153,10 @@ class FileRecv {
   _open(f) {
     try {
       f.out = fs.createWriteStream(f.tmp, { flags: 'wx' });
+      f.out.once('finish', () => {
+        try { f.completedIdentity = statIdentity(fs.fstatSync(f.out.fd)); }
+        catch { /* placement requires a completed source */ }
+      });
       f.out.on('error', (e) => this._fileFail(f, e.message));
       f.out.once('close', () => { if (f.removed) removeTemp(f); });
       return true;
@@ -184,12 +188,10 @@ class FileRecv {
     const dest = uniquePath(this.target, f.name, reserved);
     this.placements.add(dest.toLowerCase());
     try {
-      await placeFile(f.tmp, dest);
-      if (this.files.get(f.id) !== f) {
-        await fs.promises.unlink(dest).catch(() => {});
-        return;
-      }
-      this._finish(f, true, dest);
+      const receipt = await placeFile(f, dest);
+      if (this.files.get(f.id) !== f) return removePlaced(dest, receipt);
+      if (!sameFile(receipt, placedIdentity(dest))) throw new Error('The received file moved during placement');
+      this._finish(f, true, dest, receipt);
       if (!this.revealed) { this.revealed = true; spawn('explorer.exe', ['/select,', dest], { detached: true, stdio: 'ignore' }).unref(); }
     } catch (e) {
       this._finish(f, false, e.message);
@@ -199,14 +201,14 @@ class FileRecv {
     }
   }
 
-  _finish(f, ok, pathOrError) {
+  _finish(f, ok, pathOrError, receipt = null) {
     if (this.files.get(f.id) !== f) return;
     this.files.delete(f.id);
     f.removed = true;
     if (!ok) { if (f.out) f.out.destroy(); removeTemp(f); }
     this.link.send(ok ? { t: T.FILE_DONE, id: f.id, ok: true, path: pathOrError } : { t: T.FILE_DONE, id: f.id, ok: false, error: pathOrError });
     this.last = { name: f.name, ok, text: ok ? 'Saved to ' + path.dirname(pathOrError) : pathOrError, at: Date.now() };
-    this._remember({ name: f.name, path: ok ? pathOrError : '', ok });
+    this._remember({ name: f.name, path: ok ? pathOrError : '', ok, receipt });
     if (!this.files.size) this.target = null;
     this.onChange();
   }
@@ -293,13 +295,15 @@ class FileRecv {
     f.out.once('close', async () => {
       if (this.bfiles.get(f.id) !== f) return;
       if (f.got !== f.size || (!f.verified && f.hash.digest('hex') !== m.sha256)) return this._batchFail(f, f.got !== f.size ? 'size mismatch' : 'checksum mismatch');
+      const batch = this.batches.get(f.batch);
+      const top = batch && path.join(batch.dir, path.relative(batch.dir, f.final).split(path.sep)[0]);
+      const folder = top && top !== f.final ? fileIdentity(top) : null;
+      let receipt;
       this.placements.add(f.final.toLowerCase());
       try {
-        await placeFile(f.tmp, f.final);
-        if (this.bfiles.get(f.id) !== f) {
-          await fs.promises.unlink(f.final).catch(() => {});
-          return;
-        }
+        receipt = await placeFile(f, f.final);
+        if (this.bfiles.get(f.id) !== f) return removePlaced(f.final, receipt);
+        if (!sameFile(receipt, placedIdentity(f.final))) throw new Error('The received file moved during placement');
       } catch (e) {
         return this._batchFail(f, e.message);
       } finally {
@@ -309,10 +313,8 @@ class FileRecv {
       this.bfiles.delete(f.id);
       f.removed = true;
       this.link.send({ t: T.FILE_DONE, id: f.id, ok: true, path: f.final });
-      const batch = this.batches.get(f.batch);
-      if (batch) {
-        const top = path.join(batch.dir, path.relative(batch.dir, f.final).split(path.sep)[0]);
-        if (!batch.receipts.has(top)) batch.receipts.set(top, fileIdentity(top));
+      if (batch && !batch.receipts.has(top)) {
+        batch.receipts.set(top, top === f.final ? receipt : (sameFile(folder, fileIdentity(top)) ? folder : null));
       }
       this._batchStep(f.batch, true);
     });
@@ -383,7 +385,7 @@ class FileRecv {
     const filePath = r.ok !== false && typeof r.path === 'string' ? r.path : '';
     if (!name && !filePath) return;
     const files = typeof r.files === 'number' && r.files > 1 ? Math.round(r.files) : 0;
-    const row = { name, path: filePath, at: Date.now(), ok: r.ok !== false, from: r.from || this.link.id, ...(files > 1 ? { files } : {}) };
+    const row = { revealId: crypto.randomUUID(), name, path: filePath, at: Date.now(), ok: r.ok !== false, from: r.from || this.link.id, ...(files > 1 ? { files } : {}) };
     Object.defineProperty(row, 'receipt', { value: Object.hasOwn(r, 'receipt') ? r.receipt : fileIdentity(filePath) });
     this.recent.unshift(row);
     if (this.recent.length > 30) this.recent.length = 30;
@@ -393,8 +395,9 @@ class FileRecv {
     this.recent.length = 0;
   }
 
-  // Index only. The path is one this process saved, and only while it is still a file or a folder.
+  // Resolve the row here and recheck the file identity before handing its path to the system.
   reveal(index) {
+    if (typeof index === 'string') index = this.recent.findIndex((r) => r.revealId === index);
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= this.recent.length) return;
     const r = this.recent[index];
     if (!r || r.ok === false || typeof r.path !== 'string' || !r.path) return;
@@ -421,13 +424,57 @@ function removeTemp(f) {
   try { fs.unlinkSync(f.tmp); } catch (_) { /* retried when the stream closes */ }
 }
 
-async function placeFile(tmp, final) {
-  try { await fs.promises.link(tmp, final); }
-  catch (e) {
-    if (e.code === 'EEXIST') throw e;
-    await fs.promises.copyFile(tmp, final, fs.constants.COPYFILE_EXCL);
+function placedIdentity(file) {
+  try { return statIdentity(fs.lstatSync(file)); } catch { return null; }
+}
+
+function removePlaced(file, identity) {
+  if (!sameFile(identity, placedIdentity(file))) return;
+  try { fs.unlinkSync(file); } catch { /* already gone or in use */ }
+}
+
+async function* readChunks(file) {
+  const buffer = Buffer.allocUnsafe(256 * 1024);
+  for (;;) {
+    const { bytesRead } = await file.read(buffer);
+    if (!bytesRead) return;
+    yield buffer.subarray(0, bytesRead);
   }
-  try { await fs.promises.unlink(tmp); } catch (_) { /* the saved file is complete */ }
+}
+
+// A hard link keeps the completed source identity. The copy path takes its identity from the
+// exclusive destination handle, which stays open through the copy. Never adopt the pathname's inode.
+async function placeFile(f, final) {
+  let receipt = f.completedIdentity;
+  if (!sameFile(receipt, placedIdentity(f.tmp))) throw new Error('The completed file moved before placement');
+  try {
+    await fs.promises.link(f.tmp, final);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw error;
+    const input = await fs.promises.open(f.tmp, 'r');
+    try {
+      if (!sameFile(receipt, statIdentity(await input.stat()))) throw new Error('The completed file moved before placement');
+      const output = await fs.promises.open(final, 'wx');
+      // Retain the descriptor on an I/O error so cleanup can check the actual partial file.
+      let writing;
+      try {
+        writing = await output.stat();
+        await output.writeFile(readChunks(input));
+        receipt = statIdentity(await output.stat());
+      } catch (error) {
+        const current = placedIdentity(final);
+        if (current && writing && current.dev === writing.dev && current.ino === writing.ino &&
+            current.birthtimeMs === writing.birthtimeMs) removePlaced(final, current);
+        throw error;
+      } finally {
+        await output.close();
+      }
+    } finally {
+      await input.close();
+    }
+  }
+  await fs.promises.unlink(f.tmp).catch(() => {});
+  return receipt;
 }
 
 // "Photos/2024/a.jpg" → safe Windows segments joined by '/', or null (.., empty, too deep).

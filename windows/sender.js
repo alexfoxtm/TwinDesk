@@ -35,7 +35,7 @@ class Sender extends EventEmitter {
       return this.live.has(m.session) && m.win !== 'send' && (!scoped || ws === scoped.socket && link.outbound() === ws);
     };
     link.on(T.RTC2_ANSWER, (m, ws) => ours(m, ws) && typeof m.sdp === 'string' && this._toWin(m));
-    link.on(T.RTC2_ICE, (m) => ours(m, ws) && this._toWin(m));
+    link.on(T.RTC2_ICE, (m, ws) => ours(m, ws) && this._toWin(m));
     link.on(T.RTC_DETAIL, (m, ws) => {
       const owner = this.detailOwners.get(m.session);
       if (!owner || ws !== owner || link.outbound?.() !== owner || !this.live.has(m.session)) return;

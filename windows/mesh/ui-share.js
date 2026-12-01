@@ -28,7 +28,8 @@ UI.tab({
       { value: 'extend', label: t('Extend') },
       { value: 'mirror', label: t('Mirror') },
     ], (v) => api.setPcScreenMode(v));
-    const monitor = UI.select([], (v) => set({ monitor: v }));
+    let monitorTarget = null;
+    const monitor = UI.select([], (v) => { if (v) api.setPcScreenMonitor(monitorTarget, v); });
     const extendSize = UI.select([
       { value: 'mac', label: t('Same as the other screen') },
       { value: '1920x1080', label: '1920 × 1080' },
@@ -116,7 +117,7 @@ UI.tab({
       }
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
-    const shareMap = window.ShareMap ? ShareMap.create({ assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id), add: (size) => api.addVirtual(size), remove: (slot, instance) => api.removeVirtual(slot, instance) }) : null;
+    const shareMap = window.ShareMap ? ShareMap.create({ stopAll: () => api.stopAllPcScreens(), assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id), add: (size) => api.addVirtual(size), remove: (slot, instance) => api.removeVirtual(slot, instance) }) : null;
     const screens = UI.card(t('Displays'), [map, targetsBox]);
 
     body.append(
@@ -146,6 +147,7 @@ UI.tab({
         const installed = !!(v && v.installed);
         const extendTo = p.targets?.find((x) => x.mode === 'extend');
         shareMap.render(p.targets ? {
+          sharing: p.sharing,
           displays: (p.displays || []).filter((d) => !addedIds.has(d.id)),
           virtual: { can: installed && !extendTo, why: !installed ? t('Needs the display driver') : extendTo ? t('In use on {name}', { name: extendTo.name }) : '' },
           extras: added.map((x) => ({ slot: x.slot, instance: x.instance, name: t('Virtual display {number}', { number: x.slot }), w: x.width, h: x.height, displayId: x.displayId || '' })),
@@ -159,8 +161,11 @@ UI.tab({
       }
       mode.set(p.mode);
       mode.el.querySelectorAll('button').forEach((b, i) => { b.disabled = p.busy || (i === 1 && !v.installed); });
-      monitor.options(p.monitors.map((m) => ({ value: m.id, label: UI.monitorLabel(m.label) })));
-      monitor.set(p.monitor || (p.monitors.find((m) => /\(main\)$/.test(m.label)) || p.monitors[0] || { id: '' }).id);
+      monitorTarget = p.deviceId ?? null;
+      const monitors = p.monitors.map((m) => ({ value: m.id, label: UI.monitorLabel(m.label) }));
+      if (p.virtualTarget) monitors.unshift({ value: '', label: t('Virtual display {number}', { number: p.virtualTarget.slot }) });
+      monitor.options(monitors);
+      monitor.set(p.virtualTarget ? '' : p.monitor || (p.monitors.find((m) => /\(main\)$/.test(m.label)) || p.monitors[0] || { id: '' }).id);
       monitorRow.hidden = p.mode === 'extend';
       extendRow.hidden = p.mode !== 'extend';
       customRow.hidden = p.mode !== 'extend';

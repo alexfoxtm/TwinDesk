@@ -75,11 +75,12 @@ class FilesSet {
       get last() { return set._newest((u) => u.fileRecv); },
       set last(v) { for (const u of set.units) u.fileRecv.last = v; },
       get recent() { return set._recent(); },
-      reveal(index) {
-        if (!Number.isInteger(index) || index < 0) return;
-        const item = set._recent()[index];
-        const recv = item && set.byId.get(item.from)?.fileRecv;
-        if (recv) recv.reveal(recv.recent.indexOf(item));
+      reveal(id) {
+        if (typeof id !== 'string' || id.length !== 36) return;
+        for (const { fileRecv } of set.units) {
+          const index = fileRecv.recent.findIndex((item) => item.revealId === id);
+          if (index !== -1) return fileRecv.reveal(index);
+        }
       },
       clearRecent: () => { for (const u of set.units) u.fileRecv.clearRecent(); },
       set onBatch(fn) { set.cb.onBatch = fn; },

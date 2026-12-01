@@ -524,7 +524,7 @@ namespace MacShare
                         Injector.MoveTo(wp.X, wp.Y);
                         break;
                     case "displayMode":
-                        c["changed"] = Display.SetMode(Json.Str(c, "name", ""), (int)Json.Num(c, "width", 0), (int)Json.Num(c, "height", 0));
+                        c["changed"] = Display.SetMode(Json.Str(c, "name", ""), Json.Str(c, "identity", ""), (int)Json.Num(c, "width", 0), (int)Json.Num(c, "height", 0));
                         break;
                     case "folderAt":
                         string folder; bool desktop;

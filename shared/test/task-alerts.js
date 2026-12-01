@@ -219,7 +219,12 @@ test('the Local API writes a launcher that runs the wrapper with this runtime', 
     if (process.platform !== 'win32') {
       // runs as Node here (process.execPath is node), so ELECTRON_RUN_AS_NODE is harmless; no `--`
       const r = await new Promise((resolve) => {
-        const c = spawn(launcher, ['--title', 'Shim', process.execPath, '-e', 'process.exit(process.env.ELECTRON_RUN_AS_NODE ? 9 : 3)'], { stdio: 'ignore' });
+        const env = { ...process.env };
+        if (process.platform === 'darwin') {
+          env.MACSHARE_PROFILE = dir;
+          env.TWINDESK_PROFILE = path.join(dir, 'different-profile');
+        }
+        const c = spawn(launcher, ['--title', 'Shim', process.execPath, '-e', 'process.exit(process.env.ELECTRON_RUN_AS_NODE ? 9 : 3)'], { env, stdio: 'ignore' });
         c.once('close', (code) => resolve(code));
       });
       assert.equal(r, 3, 'exit code kept, and the command does not inherit ELECTRON_RUN_AS_NODE');
