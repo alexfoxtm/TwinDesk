@@ -163,12 +163,12 @@ struct RootView: View {
     @EnvironmentObject var core: Core
     @StateObject private var ui = AppUI.shared
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.duoHinge) private var hinge
     @State private var dropping = false
     @AppStorage(Accent.key) private var accent = ""
 
     var body: some View {
         layout
-            .modifier(FoldClearPane())
             // A new accent: everything drawn again in it (the page open stays: AppUI keeps it).
             .id(accent)
             .environmentObject(ui)
@@ -215,47 +215,83 @@ struct RootView: View {
     private var layout: some View {
         // The sidebar only on an iPad (in Slide Over or a narrow split, the tab bar); every iPhone,
         // a Max sideways too, keeps the tab bar.
-        if UIDevice.current.userInterfaceIdiom == .pad && width == .regular { split } else { stack }
+        if UIDevice.current.userInterfaceIdiom == .pad && width == .regular {
+            split
+        } else {
+            phoneLayout
+        }
     }
 
     // iPhone: the tab bar (with a phone holding the session, only the tabs it can do), and Search
     // as Android's: its own round button at the bar's right end, or none (Arrange › Search button;
     // More's field stays). iOS 26: the system's bar, which draws a tab in the search role that way.
     // iOS 16 to 25, whose bar is always the full width: TwinDesk's own bar, drawn as Android's.
-    @ViewBuilder private var stack: some View {
+    private var phoneLayout: some View {
         let _ = core.tick
         let _ = ui.navVersion
         let search = NavOrder.searchButton
         // iOS 26's bar folds anything past five (Search counted) into a More of its own: no more than fit.
         let tabs = Array(Page.bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
-        Group {
-            if #available(iOS 26.0, *) {
-                TabView(selection: Binding<PhoneTab>(get: { ui.tab == .search && !search ? .page(.overview) : ui.tab }, set: select)) {
-                    ForEach(tabs) { p in
-                        Tab(p.tabTitle, systemImage: tabIcon(p), value: PhoneTab.page(p)) { pageStack(p) }
-                    }
-                    Tab(tr("More"), systemImage: "ellipsis", value: PhoneTab.more) { moreStack(tabs) }
-                    if search {
-                        Tab(tr("Search"), systemImage: "magnifyingglass", value: PhoneTab.search, role: .search) { searchStack }
-                    }
+        return Group {
+            if #available(iOS 27.1, *) {
+                GeometryReader { geometry in
+                    foldedPhoneLayout(panes: hinge.panes(in: geometry), whole: CGRect(origin: .zero, size: geometry.size),
+                                      tabs: tabs, search: search)
                 }
-                .modifier(TabBarGlass())
             } else {
-                // Only the open tab is drawn; each keeps its pages (AppUI's paths).
-                Group {
-                    switch ui.tab {
-                    case .page(let p) where tabs.contains(p): pageStack(p)
-                    case .more: moreStack(tabs)
-                    default: pageStack(.overview)
-                    }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    OwnTabBar(tabs: tabs, current: ui.tab, search: search, icon: tabIcon, pick: select) { ui.searching = true }
-                }
+                phoneStack(tabs: tabs, search: search, folded: false)
             }
         }
-        // A tab that's gone (a phone that can't do it): Overview.
         .onChange(of: tabs) { t in if case .page(let p) = ui.tab, !t.contains(p) { ui.tab = .page(.overview) } }
+    }
+
+    private func foldedPhoneLayout(panes: FoldPanes?, whole: CGRect, tabs: [Page], search: Bool) -> some View {
+        let folded = panes.map { $0.picture != $0.controls } ?? false
+        return ZStack {
+            phoneStack(tabs: tabs, search: search, folded: folded).foldFrame(panes?.picture ?? whole)
+            if folded, let controls = panes?.controls {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    OwnTabBar(tabs: tabs, current: ui.tab, search: search, icon: tabIcon, pick: select) { select(.search) }
+                        .frame(minWidth: controls.width)
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .foldFrame(controls)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func phoneStack(tabs: [Page], search: Bool, folded: Bool) -> some View {
+        if #available(iOS 26.0, *) {
+            TabView(selection: Binding<PhoneTab>(get: { ui.tab == .search && !search ? .page(.overview) : ui.tab }, set: select)) {
+                ForEach(tabs) { p in
+                    Tab(p.tabTitle, systemImage: tabIcon(p), value: PhoneTab.page(p)) {
+                        pageStack(p).toolbar(folded ? .hidden : .automatic, for: .tabBar)
+                    }
+                }
+                Tab(tr("More"), systemImage: "ellipsis", value: PhoneTab.more) {
+                    moreStack(tabs).toolbar(folded ? .hidden : .automatic, for: .tabBar)
+                }
+                if search {
+                    Tab(tr("Search"), systemImage: "magnifyingglass", value: PhoneTab.search, role: .search) {
+                        searchStack.toolbar(folded ? .hidden : .automatic, for: .tabBar)
+                    }
+                }
+            }
+            .modifier(TabBarGlass())
+        } else {
+            // Only the open tab is drawn; each keeps its pages (AppUI's paths).
+            Group {
+                switch ui.tab {
+                case .page(let p) where tabs.contains(p): pageStack(p)
+                case .more: moreStack(tabs)
+                default: pageStack(.overview)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                OwnTabBar(tabs: tabs, current: ui.tab, search: search, icon: tabIcon, pick: select) { ui.searching = true }
+            }
+        }
     }
 
     private func select(_ t: PhoneTab) {

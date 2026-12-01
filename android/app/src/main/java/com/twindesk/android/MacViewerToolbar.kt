@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -90,7 +89,7 @@ internal fun MacViewerToolbar(
                         ViewerTool(tr("Displays & desktops"), Ico.display, menu == "display") {
                             if (sheetReady) onOverview() else onMenu("display")
                         }
-                        DropdownMenu(expanded = menu == "display" && !sheetReady, onDismissRequest = { onMenu("") }) {
+                        FoldDropdownMenu(expanded = menu == "display" && !sheetReady, onDismissRequest = { onMenu("") }) {
                             for (choice in modes) {
                                 ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
                             }
@@ -107,7 +106,7 @@ internal fun MacViewerToolbar(
                     }
                     if (canScale) Box {
                         ViewerTool(tr("View options"), Ico.viewScale, menu == "view") { onMenu("view") }
-                        DropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
+                        FoldDropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
                             ViewerMenuLabel(tr("Scale"))
                             ViewerChoice(tr("Fit"), scale == "fit", onMenu) { onScale("fit") }
                             ViewerChoice(tr("Fill"), scale == "fill", onMenu) { onScale("fill") }
@@ -124,7 +123,7 @@ internal fun MacViewerToolbar(
                     ViewerTool(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), Ico.keyboard, keyboard, onKeyboard)
                     Box {
                         ViewerTool(tr("More"), Ico.more, menu == "more") { onMenu("more") }
-                        DropdownMenu(expanded = menu == "more", onDismissRequest = { onMenu("") }) {
+                        FoldDropdownMenu(expanded = menu == "more", onDismissRequest = { onMenu("") }) {
                             if (canScale) {
                                 ViewerChoice(tr("Touchpad"), touchpad, onMenu) { onTouchpad(true) }
                                 ViewerChoice(tr("Direct touch"), !touchpad, onMenu) { onTouchpad(false) }

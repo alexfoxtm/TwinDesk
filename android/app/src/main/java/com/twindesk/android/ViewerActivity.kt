@@ -84,9 +84,15 @@ class ViewerActivity : ComponentActivity() {
     private var started by mutableStateOf(false)
     private var attached = false
     private var viewport: Pair<Int, Int>? = null
+    private var previousSplit = false
+    private var paneTransition = false
     private var lockPage: LockPage? = null
     private var login by mutableStateOf(false)
-    private val resize = Runnable { updateViewport() }
+    private val resize = Runnable {
+        val h = host
+        if (started && attached && h != null) Core.get(this).screen.publishViewerSize(h)
+        paneTransition = false
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,13 +120,10 @@ class ViewerActivity : ComponentActivity() {
         }
         host = h
         lockPage = LockPage(this, core) { h.view.post { login = false; lockPage?.close() } }
-        h.view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                h.view.removeCallbacks(resize)
-                h.view.postDelayed(resize, 250)
-            }
-        }
         fold = FoldWindow(this)
+        h.view.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            measureViewport(right - left, bottom - top)
+        }
         setContent { Theme { fold.Content {
             ViewerOrientationEffect(core)
             Viewer(core, h, rail, started) { finish() }
@@ -132,7 +135,7 @@ class ViewerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         started = true
-        host?.view?.post(resize)
+        host?.view?.let { view -> measureViewport(view.width, view.height) }
     }
 
     @Composable
@@ -147,20 +150,27 @@ class ViewerActivity : ComponentActivity() {
         }, close = close)
     }
 
-    private fun updateViewport() {
-        if (!started) return
+    private fun measureViewport(w: Int, hpx: Int) {
+        if (!started || w <= 0 || hpx <= 0) return
         val h = host ?: return
-        val w = h.view.width
-        val hpx = h.view.height
-        if (w <= 0 || hpx <= 0) return
         val core = Core.get(this)
-        // The measured WebView follows folds, split windows and cutouts. Mac Extend can use
-        // portrait; other hosts keep the landscape policy their virtual monitors already expect.
+        val split = fold.splitsWindow
+        val changedPane = previousSplit != split
+        paneTransition = paneTransition || changedPane
+        previousSplit = split
+        // Mac Extend supports portrait. Other hosts expect a landscape virtual display.
         val next = if (core.host?.os == "mac") w to hpx else maxOf(w, hpx) to minOf(w, hpx)
-        if (viewport == next) return
+        if (viewport == next && !changedPane) return
         viewport = next
-        if (attached) core.screen.resize(h, next.first, next.second, keepCapture = fold.hasHinge)
-        else { attached = true; core.screen.attach(h, next.first, next.second) }
+        if (attached) {
+            core.screen.measureViewerSize(h, next.first, next.second, keepCapture = split || paneTransition)
+            h.view.removeCallbacks(resize)
+            h.view.postDelayed(resize, 250)
+        } else {
+            attached = true
+            core.screen.attach(h, next.first, next.second)
+            paneTransition = false
+        }
     }
 
     override fun onStop() {
@@ -174,6 +184,8 @@ class ViewerActivity : ComponentActivity() {
         host?.let { Core.get(this).screen.detach(it) }
         attached = false
         viewport = null
+        previousSplit = false
+        paneTransition = false
     }
 
     override fun onDestroy() {

@@ -122,7 +122,7 @@ struct ViewerScreen: View {
             let viewport = CGSize(width: (picture.width * displayScale).rounded(),
                                   height: (picture.height * displayScale).rounded())
             let folded = panes != nil
-            let foldAware = folded || hinge != .unknown
+            let measurement = ViewportUpdate(size: viewport, foldAware: folded || hinge != .unknown)
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
                 if let h = host { WebPageView(host: h).foldFrame(picture) }
@@ -149,7 +149,7 @@ struct ViewerScreen: View {
                     Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6).padding(.top, 6)
                         .padding(.horizontal, 30).padding(.bottom, 14).contentShape(Rectangle())
                         .onTapGesture { bar.toggle(); autoHide(folded) }
-                    if bar { barView(folded: folded).padding(.top, 26).transition(.opacity) }
+                    if bar { barView(folded: folded, measurement: measurement).padding(.top, 26).transition(.opacity) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .foldFrame(controls)
@@ -157,7 +157,7 @@ struct ViewerScreen: View {
             .onAppear {
                 let h = host ?? WebHost("viewer.html", core: core)
                 host = h
-                core.screen.attach(h, viewport: viewport, foldAware: foldAware)
+                core.screen.attach(h, viewport: viewport, foldAware: measurement.foldAware)
                 if !autoRotate { Orientation.lockAsNow() }
                 autoHide(folded)
             }
@@ -165,13 +165,12 @@ struct ViewerScreen: View {
                 if now { bar = true }
                 autoHide(now)
             }
-            .task(id: ViewportUpdate(size: viewport, foldAware: foldAware)) {
-                // Layout may report several sizes during rotation. Keep the WebView and keyboard
-                // mounted while the local viewport follows every frame.
+            .onChange(of: measurement) { next in
+                if let h = host { core.screen.measureViewport(h, viewport: next.size, foldAware: next.foldAware) }
+            }
+            .task(id: measurement) {
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                if !Task.isCancelled, let h = host {
-                    core.screen.resize(h, viewport: viewport, foldAware: foldAware)
-                }
+                if !Task.isCancelled, let h = host { core.screen.publishViewport(h) }
             }
         }
         .ignoresSafeArea(.keyboard)
@@ -197,7 +196,7 @@ struct ViewerScreen: View {
         let foldAware: Bool
     }
 
-    private func barView(folded: Bool) -> some View {
+    private func barView(folded: Bool, measurement: ViewportUpdate) -> some View {
         let s = core.screen
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -207,7 +206,10 @@ struct ViewerScreen: View {
                     .background((core.link.wired ? TDColor.good.opacity(0.35) : Color.white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 6))
                 if s.remote {
                     ForEach(["mirror", "extend"].filter { s.modes.contains($0) }, id: \.self) { m in
-                        barButton(m == "mirror" ? tr("Mirror") : tr("Extend"), selected: s.sharing && s.mode == m, folded: folded) { s.pick(m) }
+                        barButton(m == "mirror" ? tr("Mirror") : tr("Extend"), selected: s.sharing && s.mode == m, folded: folded) {
+                            if let h = host { s.measureViewport(h, viewport: measurement.size, foldAware: measurement.foldAware) }
+                            s.pick(m)
+                        }
                     }
                     if s.sharing { barButton(tr("Stop"), folded: folded) { s.control(share: false) } }
                 }

@@ -63,13 +63,14 @@ class IdleWiringTest {
         javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
     }
 
-    private fun viewerSocket(core: Core, host: Host, policies: MutableList<Boolean>): WebSocket {
+    private fun viewerSocket(core: Core, host: Host, policies: MutableList<Boolean>, messages: MutableList<JSONObject>? = null): WebSocket {
         val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { self, method, args ->
             when (method.name) {
                 "hashCode" -> System.identityHashCode(self)
                 "equals" -> self === args[0]
                 "send" -> {
                     val message = JSONObject(args[0] as String)
+                    messages?.add(message)
                     if (message.optString("t") == "screen.policy") policies += message.optBoolean("accept")
                     true
                 }
@@ -108,9 +109,10 @@ class IdleWiringTest {
             main.idleFor(Duration.ofSeconds(10))
             assertEquals(listOf(true), first)
 
-            core.screen.resize(viewer, 640, 220, keepCapture = true)
-            core.screen.resize(viewer, 320, 480, keepCapture = true)
-            core.screen.resize(viewer, 640, 480, keepCapture = true)
+            for ((w, h) in listOf(640 to 220, 320 to 480, 640 to 480)) {
+                core.screen.measureViewerSize(viewer, w, h, keepCapture = true)
+                core.screen.publishViewerSize(viewer)
+            }
             main.idle()
             assertEquals(listOf(true), first) // the fold does not replace the active capture target
             assertTrue(core.screen.viewing && core.screen.sharing)
@@ -124,6 +126,55 @@ class IdleWiringTest {
             core.screen.onOffer(msg("rtc.offer", "session" to 2), core.link.currentTrustedRoute())
             main.idleFor(Duration.ofSeconds(6))
             assertEquals(listOf(true), reconnect)
+        } finally {
+            core.screen.detach(viewer)
+            viewer.destroy()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun viewerPublishesLatestSizeForExtendAndStopWhileKeepingActiveFoldCapture() {
+        val core = core()
+        val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+        val viewer = WebHost(context, "viewer.html", core)
+        val sent = mutableListOf<JSONObject>()
+        val main = shadowOf(Looper.getMainLooper())
+        fun policy(width: Int, height: Int) = Triple("screen.policy", width, height)
+        fun take() = sent.filter { it.optString("t") in listOf("screen.policy", "screen.ctl") }
+            .map { Triple(it.optString("t"), it.optInt("width"), it.optInt("height")) }.also { sent.clear() }
+        try {
+            val socket = viewerSocket(core, owner, mutableListOf(), sent)
+            fun state(on: Boolean, mode: String = "extend") {
+                core.onMessage(msg("screen.state", "on" to on, "mode" to mode), core.link.currentTrustedRoute(), socket)
+                main.idle()
+            }
+            state(true, "mirror")
+            core.screen.attach(viewer, 800, 600)
+            take()
+
+            // The Extend action runs before the publish callback for the new measurement.
+            core.screen.measureViewerSize(viewer, 800, 290, keepCapture = true)
+            core.screen.pick("extend")
+            assertEquals(listOf(policy(800, 290), Triple("screen.ctl", 0, 0)), take())
+            state(true)
+            core.screen.publishViewerSize(viewer)
+            assertTrue(take().isEmpty())
+
+            // Return to flat keeps the target. A subsequent ordinary flat resize is live.
+            core.screen.measureViewerSize(viewer, 800, 600, keepCapture = true)
+            core.screen.publishViewerSize(viewer)
+            assertTrue(take().isEmpty())
+            core.screen.measureViewerSize(viewer, 600, 800, keepCapture = false)
+            core.screen.publishViewerSize(viewer)
+            assertEquals(listOf(policy(600, 800)), take())
+
+            // A remote Stop flushes even with no viewer picker action or elapsed debounce.
+            core.screen.measureViewerSize(viewer, 600, 370, keepCapture = true)
+            state(false)
+            assertEquals(listOf(policy(600, 370)), take())
+            state(false)
+            assertTrue(take().isEmpty())
         } finally {
             core.screen.detach(viewer)
             viewer.destroy()

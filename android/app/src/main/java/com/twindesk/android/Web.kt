@@ -272,7 +272,8 @@ class Screen(core: Core) : Feature(core) {
     private val pendingTimer = Handler(Looper.getMainLooper())
     private val viewerRetry = ViewerRetry(SystemClock::elapsedRealtime)
     private var viewerSize: Pair<Int, Int>? = null
-    private var captureSizePending = false
+    private var advertisedViewerSize: Pair<Int, Int>? = null
+    private var keepCaptureSize = false
     private var sharingRoute: Any? = null
     private val pendingTick = Runnable { onPendingClock() }
     @Volatile var viewing = false; private set
@@ -355,7 +356,8 @@ class Screen(core: Core) : Feature(core) {
         viewerRetry.cancel()
         host = h
         viewerSize = w to hpx
-        captureSizePending = false
+        advertisedViewerSize = null
+        keepCaptureSize = false
         resetVideo()
         viewing = true
         core.link.netemMark(core.link.sessionMarker(), "viewer_open")
@@ -374,18 +376,31 @@ class Screen(core: Core) : Feature(core) {
         policy(w, hpx)
     }
 
-    // The same viewer resized: update Extend's shape without restarting sharing or its controls.
-    fun resize(h: WebHost, w: Int, hpx: Int, keepCapture: Boolean = false) {
+    // Record layout immediately so an Extend action need not wait for resize debounce.
+    fun measureViewerSize(h: WebHost, w: Int, hpx: Int, keepCapture: Boolean) {
         if (host !== h || !viewing || w <= 0 || hpx <= 0) return
-        viewerSize = w to hpx
-        if (core.link.ble) waitWifi = w to hpx
-        // Resizing the Mac's active virtual display replaces the capture target and its input
-        // grant. A fold only resizes the local page. The next explicit Extend can use the new size.
-        else if (keepCapture && sharing) captureSizePending = true
-        else {
-            captureSizePending = false
-            core.send(acceptance(w, hpx))
-        }
+        val next = w to hpx
+        viewerSize = next
+        keepCaptureSize = keepCapture
+        if (core.link.ble) waitWifi = next
+    }
+
+    fun publishViewerSize(h: WebHost) {
+        // A fold only resizes the local page while the Mac owns a live capture target.
+        if (host === h && (!sharing || !keepCaptureSize)) flushViewerSize()
+    }
+
+    private fun flushViewerSize() {
+        val size = viewerSize ?: return
+        if (size == advertisedViewerSize || !viewing || host == null || !core.link.connected || core.link.ble) return
+        sendViewerSize(size.first, size.second)
+    }
+
+    private fun sendViewerSize(w: Int, h: Int, route: Link.TrustedRoute? = null): Boolean {
+        val message = acceptance(w, h)
+        val sent = if (route == null) core.send(message) else core.link.sendFor(route, message)
+        if (sent) advertisedViewerSize = w to h
+        return sent
     }
 
     private fun policy(w: Int, hpx: Int) {
@@ -403,7 +418,7 @@ class Screen(core: Core) : Feature(core) {
             core.changed()
             return
         }
-        if (route != null && core.link.sendFor(route, acceptance(w, hpx))) {
+        if (route != null && sendViewerSize(w, hpx, route)) {
             if (viewer != null && peer != null && core.link.accepts(route)) viewerRetry.opened(viewer, peer, route)
         }
         // Show the Mac's screen = the Mac starts sharing, in the mode used last.
@@ -413,7 +428,7 @@ class Screen(core: Core) : Feature(core) {
 
     private fun acceptEmbeddedViewer(viewer: WebHost, route: Link.TrustedRoute, w: Int, h: Int): Boolean {
         val peer = core.link.host ?: return false
-        if (!core.link.sendFor(route, acceptance(w, h))) return false
+        if (!sendViewerSize(w, h, route)) return false
         if (core.link.accepts(route)) viewerRetry.opened(viewer, peer, route)
         return true
     }
@@ -463,11 +478,11 @@ class Screen(core: Core) : Feature(core) {
             host === h && viewing && videoMarker !== route.marker && sharing && sharingRoute === route.marker &&
                 !core.lockView.locked && !core.link.ble && core.link.accepts(route)
         }, welcomedAt) {
-            val (w, height) = viewerSize ?: return@schedule
+            val (w, height) = advertisedViewerSize ?: return@schedule
             // A repeated true can be only a resize to the Mac. Renew this viewer's policy
             // without sending screen.ctl or turning host sharing back on.
             if (core.link.sendFor(route, msg("screen.policy", "accept" to false))) {
-                core.link.sendFor(route, acceptance(w, height))
+                sendViewerSize(w, height, route)
             }
         }
     }
@@ -519,7 +534,8 @@ class Screen(core: Core) : Feature(core) {
         if (host !== h) return
         viewerRetry.cancel()
         viewerSize = null
-        captureSizePending = false
+        advertisedViewerSize = null
+        keepCaptureSize = false
         previewSheet(false)
         host = null
         resetVideo(keepDoctor = true)
@@ -686,7 +702,7 @@ class Screen(core: Core) : Feature(core) {
                 !viewerRetry.reconnect(viewer, host, route, welcomedAt)) return@post
             if (core.link.isEmbeddedRoute(route) && !core.link.embeddedMediaReady(route)) {
                 waitForEmbeddedMedia(viewer, route, welcomedAt)
-            } else if (core.link.sendFor(route, acceptance(w, h))) {
+            } else if (sendViewerSize(w, h, route)) {
                 watchOffer(viewer, route, welcomedAt)
             }
         }
@@ -843,10 +859,7 @@ class Screen(core: Core) : Feature(core) {
         cancelDesktopWait()
         stickyNote = false
         spaceNote = ""
-        if (captureSizePending && mode == "extend" && (!sharing || this.mode != "extend") && core.link.connected && !core.link.ble) {
-            viewerSize?.let { (w, h) -> core.send(acceptance(w, h)) }
-            captureSizePending = false
-        }
+        if (mode == "extend" && (!sharing || this.mode != "extend")) flushViewerSize()
         control(share = true, mode = mode)
         core.changed()
     }
@@ -1135,7 +1148,10 @@ class Screen(core: Core) : Feature(core) {
                 else desktopPreviews = DesktopPreview.retain(desktopPreviews, desktopCatalog, previewSession)
                 // Off -> on, not asked for here: the person pressed Share Screen on the computer.
                 if (was != null && !was.optBoolean("on") && on && !viewing && !startedByUs) autoOpen()
-                if (!on) Notify.cancelScreen(core.ctx)
+                if (!on) {
+                    Notify.cancelScreen(core.ctx)
+                    if (was?.optBoolean("on") == true && !autoOpened) flushViewerSize()
+                }
                 val hold = m.optString("spaceHold")
                 val dropped = dropWait(on)
                 if (!on) cancelDesktopWait()

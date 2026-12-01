@@ -20,6 +20,7 @@ final class Screen: Feature {
     private var viewerComputer: String?
     private var viewerViewport: CGSize = .zero
     private var foldAware = false
+    private var advertisedViewport: CGSize?
     private var lastInfo: JSON?
     private var wantStart = false
     private var startedByUs = false
@@ -83,6 +84,7 @@ final class Screen: Feature {
         viewerComputer = nil
         viewerViewport = .zero
         foldAware = false
+        advertisedViewport = nil
         viewing = false
         size = nil
         wantStart = false
@@ -96,23 +98,31 @@ final class Screen: Feature {
         core.changed()
     }
 
-    func resize(_ h: WebHost, viewport: CGSize, foldAware: Bool) {
+    func measureViewport(_ h: WebHost, viewport: CGSize, foldAware: Bool) {
         guard host === h, viewing, viewport.width > 0, viewport.height > 0 else { return }
-        let usesPane = self.foldAware || foldAware
-        let changed = viewerViewport != viewport || self.foldAware != usesPane
         viewerViewport = viewport
-        self.foldAware = usesPane
-        // The page already uses its new bounds. Keep the Mac's live capture target and input
-        // grant through the fold even when Extend's display has a different aspect ratio.
-        if changed, usesPane, !sharing, core.connected, viewerComputer == core.link.host?.id { sendViewerPolicy() }
+        self.foldAware = self.foldAware || foldAware
     }
 
-    private func sendViewerPolicy() {
-        let measured = foldAware && viewerViewport.width > 0 && viewerViewport.height > 0
-        let px = measured ? viewerViewport : UIScreen.main.nativeBounds.size
-        let nativeAspect = measured && core.host?.os == "mac"
-        core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
-                                        "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true]))
+    func publishViewport(_ h: WebHost) {
+        if host === h, !sharing { flushViewport() }
+    }
+
+    private func flushViewport() {
+        guard foldAware, advertisedViewport != viewerViewport, viewing, host != nil,
+              core.connected, viewerComputer == core.link.host?.id else { return }
+        sendViewerPolicy()
+    }
+
+    private func sendViewerPolicy(keepCapture: Bool = false) {
+        let measuredViewport = keepCapture ? advertisedViewport :
+            (foldAware && viewerViewport.width > 0 && viewerViewport.height > 0 ? viewerViewport : nil)
+        let px = measuredViewport ?? UIScreen.main.nativeBounds.size
+        let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
+        if core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
+                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true])) {
+            advertisedViewport = measuredViewport
+        }
     }
 
     override func onWelcome(_ computer: Computer, _ m: JSON) {
@@ -141,8 +151,7 @@ final class Screen: Feature {
     }
 
     func pick(_ mode: String) {
-        if foldAware, mode == "extend", !sharing || self.mode != "extend", viewing,
-           core.connected, viewerComputer == core.link.host?.id { sendViewerPolicy() }
+        if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
         control(share: true, mode: mode)
     }
 
@@ -175,7 +184,11 @@ final class Screen: Feature {
                 if UIApplication.shared.applicationState == .active { autoOpen = true }
                 else { Notifier.shared.screen(core.host?.name ?? tr("Your computer")) }
             }
-            if !on { netemOffer = nil; Notifier.shared.cancel("screen") }
+            if !on {
+                netemOffer = nil
+                Notifier.shared.cancel("screen")
+                if was?.bool("on") == true, !autoOpened { flushViewport() }
+            }
             if wantStart { startIfNeeded() }
             core.changed()
         case "stream.input":
@@ -183,7 +196,7 @@ final class Screen: Feature {
             inputPolicy = m
             host?.post(m)
             if m.bool("refreshViewer"), viewing, viewerComputer == core.link.host?.id {
-                sendViewerPolicy()
+                sendViewerPolicy(keepCapture: sharing)
             }
             core.changed()
         case "stream.info": lastInfo = m; host?.post(m)

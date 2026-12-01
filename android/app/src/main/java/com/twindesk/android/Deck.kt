@@ -92,7 +92,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -1506,7 +1505,8 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
         picking = false
     }; return }
 
-    AlertDialog(
+    FoldAlertDialog(
+        scrollText = false,
         onDismissRequest = ::cancel,
         containerColor = pal.card,
         title = { Text(tr("Tile"), color = pal.text) },
@@ -1674,7 +1674,8 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
 @Composable
 private fun ActionPicker(d: Deck, close: () -> Unit, choose: (DeckCatalog.Entry) -> Unit) {
     var q by remember { mutableStateOf("") }
-    AlertDialog(
+    FoldAlertDialog(
+        scrollText = false,
         onDismissRequest = close,
         containerColor = pal.card,
         title = { Text(tr("Choose an action"), color = pal.text) },

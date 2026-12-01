@@ -41,7 +41,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -288,7 +287,7 @@ fun PeerDialogs(core: Core, v: Int) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     val peer = core.peer
     peer.asked?.let { f ->
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = {}, containerColor = pal.card,
             title = { Text(tr("{name} wants to connect", "name" to f.name), color = pal.text) },
             text = { Text(tr("Allow {name} to pair with this phone. Both devices will show a code to confirm.", "name" to f.name), color = pal.muted) },
@@ -297,7 +296,7 @@ fun PeerDialogs(core: Core, v: Int) {
         )
     }
     peer.pairing?.takeIf { it.code.isNotEmpty() && !it.allowed }?.let { p ->
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = {}, containerColor = pal.card,
             title = { Text(tr("Pair with {name}?", "name" to p.name), color = pal.text) },
             text = {
@@ -311,7 +310,7 @@ fun PeerDialogs(core: Core, v: Int) {
         )
     }
     peer.link.pair?.takeIf { it.phase == "code" }?.let { p ->
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = {}, containerColor = pal.card,
             title = { Text(tr("Pair with {name}?", "name" to p.name), color = pal.text) },
             text = {

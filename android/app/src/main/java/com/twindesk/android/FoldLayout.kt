@@ -45,27 +45,33 @@ internal fun WindowHinge?.panes(windowOrigin: IntOffset, width: Int, height: Int
     if (this == null || !splitsWindow) return null
     val band = bounds.translate(-windowOrigin)
     return if (vertical) {
-        if (band.top >= height || band.bottom <= 0 || band.left <= 0 || band.right >= width) return null
-        val left = IntRect(0, 0, band.left, height)
-        val right = IntRect(band.right, 0, width, height)
+        if (band.top >= height || band.bottom <= 0 || band.right <= 0 || band.left >= width) return null
+        val left = IntRect(0, 0, band.left.coerceIn(0, width), height)
+        val right = IntRect(band.right.coerceIn(0, width), 0, width, height)
+        if (left.width == 0) return FoldPanes(right, right)
+        if (right.width == 0) return FoldPanes(left, left)
         if (left.width >= right.width) FoldPanes(left, right) else FoldPanes(right, left)
     } else {
-        if (band.left >= width || band.right <= 0 || band.top <= 0 || band.bottom >= height) return null
-        FoldPanes(IntRect(0, 0, width, band.top), IntRect(0, band.bottom, width, height))
+        if (band.left >= width || band.right <= 0 || band.bottom <= 0 || band.top >= height) return null
+        val top = IntRect(0, 0, width, band.top.coerceIn(0, height))
+        val bottom = IntRect(0, band.bottom.coerceIn(0, height), width, height)
+        when {
+            top.height == 0 -> FoldPanes(bottom, bottom)
+            bottom.height == 0 -> FoldPanes(top, top)
+            else -> FoldPanes(top, bottom)
+        }
     }
 }
 
 internal class FoldWindow(activity: ComponentActivity) {
     private val hinge = mutableStateOf<WindowHinge?>(null)
-    var hasHinge = false
-        private set
+    val splitsWindow: Boolean get() = hinge.value?.splitsWindow == true
 
     init {
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).collect { layout ->
                     hinge.value = layout.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()?.let { feature ->
-                        hasHinge = true
                         val b = feature.bounds
                         WindowHinge(IntRect(b.left, b.top, b.right, b.bottom),
                             feature.orientation == FoldingFeature.Orientation.VERTICAL,
@@ -85,6 +91,8 @@ internal class FoldWindow(activity: ComponentActivity) {
 
 internal val LocalWindowHinge = staticCompositionLocalOf<State<WindowHinge?>> { mutableStateOf(null) }
 
+internal enum class FlatControls { Bottom, Start }
+
 // Each slot always occupies the same composition position. A pose change only remeasures and
 // places the existing nodes, including AndroidView, its focused editor, and any open viewer sheet.
 @Composable
@@ -92,6 +100,7 @@ internal fun FoldLayout(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
     controlsModifier: Modifier = Modifier,
+    flatControls: FlatControls? = null,
     controls: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val hinge = LocalWindowHinge.current
@@ -109,13 +118,32 @@ internal fun FoldLayout(
     ) { children, constraints ->
         val full = IntRect(0, 0, constraints.maxWidth, constraints.maxHeight)
         val panes = hinge.value.panes(origin, full.width, full.height)
-        val picture = panes?.content ?: full
-        val actions = panes?.controls ?: full
-        val a = children[0].measure(Constraints.fixed(picture.width, picture.height))
-        val b = children.getOrNull(1)?.measure(Constraints.fixed(actions.width, actions.height))
-        layout(full.width, full.height) {
-            a.place(picture.left, picture.top)
-            b?.place(actions.left, actions.top)
+        val controlsChild = children.getOrNull(1)
+        if ((panes == null || panes.content == panes.controls) && flatControls != null && controlsChild != null) {
+            val clear = panes?.content ?: full
+            val sidebar = flatControls == FlatControls.Start
+            val b = controlsChild.measure(
+                if (sidebar) Constraints(0, clear.width, clear.height, clear.height)
+                else Constraints(clear.width, clear.width, 0, clear.height)
+            )
+            val a = children[0].measure(Constraints.fixed(
+                clear.width - if (sidebar) b.width else 0,
+                clear.height - if (sidebar) 0 else b.height,
+            ))
+            layout(full.width, full.height) {
+                val rtlSidebar = sidebar && layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                a.place(clear.left + if (sidebar && !rtlSidebar) b.width else 0, clear.top)
+                b.place(if (rtlSidebar) clear.right - b.width else clear.left, clear.top + if (sidebar) 0 else a.height)
+            }
+        } else {
+            val picture = panes?.content ?: full
+            val actions = panes?.controls ?: full
+            val a = children[0].measure(Constraints.fixed(picture.width, picture.height))
+            val b = controlsChild?.measure(Constraints.fixed(actions.width, actions.height))
+            layout(full.width, full.height) {
+                a.place(picture.left, picture.top)
+                b?.place(actions.left, actions.top)
+            }
         }
     }
 }

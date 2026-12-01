@@ -1683,7 +1683,7 @@ struct DeckTileEditor: View {
                     if entry.wide && w == 1 && fits(2, h) { w = 2 }
                     if entry.k == "app" { core.deck.askApps() }
                     picking = false
-                }.environmentObject(core)
+                }.modifier(FoldClearPane(actions: true)).environmentObject(core)
             }
         }
         .onAppear(perform: load)

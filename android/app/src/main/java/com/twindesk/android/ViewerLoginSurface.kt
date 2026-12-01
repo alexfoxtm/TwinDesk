@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -21,7 +22,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.collectAsState
@@ -36,6 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -81,14 +88,32 @@ internal fun ObserveViewerLogin(core: Core, login: Boolean, openLogin: () -> Uni
 
 @Composable
 internal fun ViewerLoginSurface(lockPage: LockPage, fast: Boolean, bar: Boolean, keyboard: Boolean) {
-    val showLogin = !fast
-    // Keep the login fields below the viewer handle and toolbar, including in landscape.
     Box(Modifier.fillMaxSize().zIndex(if (fast) -1f else 0f).padding(top = if (bar && !keyboard) 92.dp else 8.dp)) {
         AndroidView(factory = { lockPage.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize())
-        if (showLogin && lockPage.credentialsRequested) AndroidView(
-            factory = { lockPage.authView.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } },
-            modifier = Modifier.align(Alignment.Center).fillMaxHeight().widthIn(max = 480.dp).fillMaxWidth().imePadding(),
-        )
+    }
+}
+
+internal fun paneImeOverlap(paneBottom: Int, paneHeight: Int, windowHeight: Int, imeHeight: Int): Int =
+    if (imeHeight == 0) 0 else (paneBottom - (windowHeight - imeHeight)).coerceIn(0, paneHeight)
+
+@Composable
+internal fun ViewerLoginEditor(editor: android.view.View, bar: Boolean, keyboard: Boolean) {
+    val decor = LocalActivity.current?.window?.decorView ?: LocalView.current.rootView
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    var bounds by remember { mutableStateOf(0 to 0) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned {
+        val height = it.size.height
+        bounds = (it.positionInWindow().y.roundToInt() + height) to height
+    }) {
+        val overlap = paneImeOverlap(bounds.first, bounds.second, decor.height, ime.getBottom(density))
+        Box(Modifier.fillMaxSize().padding(top = if (bar && !keyboard) 92.dp else 8.dp,
+            bottom = with(density) { overlap.toDp() })) {
+            AndroidView(
+                factory = { editor.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } },
+                modifier = Modifier.align(Alignment.Center).fillMaxHeight().widthIn(max = 480.dp).fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -120,6 +145,7 @@ internal fun ViewerWithLogin(
         val stop: () -> Unit = { closeLogin(); core.screen.control(share = false) }
         val end: () -> Unit = { closeLogin(); core.screen.end(); close() }
         if (showLogin) {
+            if (lockPage.credentialsRequested) ViewerLoginEditor(lockPage.authView, bar.value, keyboard)
             LaunchedEffect(rail) { rail.showEdge(true) }
             val reduceMotion = android.provider.Settings.Global.getFloat(
                 LocalContext.current.contentResolver,

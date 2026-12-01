@@ -136,8 +136,7 @@ class MainActivity : ComponentActivity() {
         if (!widgetEntry) TwinService.start(this)
         val fold = FoldWindow(this)
         setContent { Theme { fold.Content {
-            // Keep navigation and paired-device actions together in a clear pane.
-            FoldLayout(Modifier.background(pal.content), content = { App(Core.get(this@MainActivity), resumed.value, focusGains) })
+            App(Core.get(this@MainActivity), resumed.value, focusGains)
         } } }
         openTab.value = intent?.getStringExtra("tab")
         if (intent?.getBooleanExtra("update", false) == true) Core.get(this).updates.installNow() // the update notification
@@ -387,7 +386,8 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { tab = it; more = false }
         MainActivity.openTab.value = null
     }
-    val wide = LocalConfiguration.current.screenWidthDp >= 600 && LocalWindowHinge.current.value?.splitsWindow != true
+    val folded = LocalWindowHinge.current.value?.splitsWindow == true
+    val wide = LocalConfiguration.current.screenWidthDp >= 600 && !folded
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
     if (!shell.adbOff) adbAsked = false
@@ -434,7 +434,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     // A computer wants to pair, or its code is up: over whatever page is open, not only the
     // notification and the Overview.
     shell.invite?.let { inv ->
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = {},
             containerColor = pal.card,
             title = { Text(tr("{name} wants to pair", "name" to inv.name), color = pal.text) },
@@ -444,7 +444,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         )
     }
     shell.pair?.takeIf { it.phase == "code" && !it.wired && !it.qr }?.let { p ->
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = {},
             containerColor = pal.card,
             title = { Text(tr("Pair with {name}?", "name" to p.name), color = pal.text) },
@@ -480,11 +480,11 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             readItems = { SetupCheck.items(ctx, core) },
             shouldShow = { SetupCheck.shouldShow(core, it) },
         ) { items ->
-            SetupScreen(core, ctx, items, { permissionResult++ }) { setupDone = true }
+            FoldLayout(content = { SetupScreen(core, ctx, items, { permissionResult++ }) { setupDone = true } })
         }) return
     }
     // The wireless debugging guide when opened from General › Setup / Cursor (Overview has it as a card).
-    if (Guide.open.value) return CoreUpdates(core) { WirelessGuide(core, ctx, it + resumed) }
+    if (Guide.open.value) return FoldLayout(content = { CoreUpdates(core) { WirelessGuide(core, ctx, it + resumed) } })
 
     if (NavOrder.open.value) {
         val items = ordered(core).filter { it.group != "bottom" && core.moduleOn(it.name.lowercase()) }
@@ -492,67 +492,70 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         ArrangeDialog(core.store, items, NavOrder.load(core.store)?.bar ?: BOTTOM.size) { NavOrder.open.value = false }
     }
     // A history's own view (History.kt): from its page or an Overview shortcut.
-    History.view.value?.let { what -> return CoreUpdates(core) { HistoryScreen(core, it, what) } }
+    History.view.value?.let { what -> return FoldLayout(content = { CoreUpdates(core) { HistoryScreen(core, it, what) } }) }
     // Search (Search.kt): over everything; a result opens its page.
-    if (Search.open.value) return SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }) { name ->
-        Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { tab = it; more = false }
-    }
-
-    Box(Modifier.fillMaxSize().background(pal.content)) {
-        if (wide) {
-            Row(Modifier.safeDrawingPadding()) {
-                CoreUpdates(core) { Sidebar(core, it, tab) { tab = it } }
-                // the page in a rounded sheet beside the sidebar, as the phone's under its branding
-                Box(Modifier.weight(1f).fillMaxHeight().padding(top = 10.dp, end = 10.dp, bottom = 10.dp).clip(RoundedCornerShape(28.dp)).background(pal.sheet)) {
-                    Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) tab = it }
-                }
-            }
-        } else {
-            // Back: through the pages visited, in order (More counts as one); with none left,
-            // Android's own Back (leaves the app).
-            val history = remember { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
-            val go = { t: Tab, m: Boolean ->
-                if ((tab to more) != (t to m)) {
-                    history.add(tab to more)
-                    if (history.size > 40) history.removeAt(0)
-                    tab = t; more = m
-                }
-            }
-            androidx.activity.compose.BackHandler(enabled = history.isNotEmpty()) {
-                var back = history.removeAt(history.lastIndex)
-                while (!shown(core, back.first) && history.isNotEmpty()) back = history.removeAt(history.lastIndex) // Overview after a disconnect
-                if (shown(core, back.first)) { tab = back.first; more = back.second }
-            }
-            Column(Modifier.safeDrawingPadding()) {
-                if (!more && tab == BOTTOM.first()) CoreUpdates(core) { TopIdentity(core, it) } // TwinDesk on the main page only
-                else Spacer(Modifier.height(10.dp))
-                // The page in a big rounded sheet under the branding; the bar floats at its bottom.
-                Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(pal.sheet)) {
-                if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.weight(1f)) { go(it, false) } }
-                else Page(core, resumed, tab, Modifier.weight(1f)) { if (shown(core, it)) go(it, false) }
-                // Line icons, the selected one on a pill of the accent colour, a label under each.
-                // The bar floats off the edges, rounded (the tablet keeps the sidebar). Search is the
-                // round button at the right (Search.kt). Holding the bar opens Arrange.
-                val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
-                PhoneBottomChrome(buildList {
-                    for (t in BOTTOM) add(BottomDest(
-                        if (t == Tab.Connection) tr("Connect") else tr(t.title),
-                        t.icon, !more && tab == t, t in active,
-                    ) { go(t, false) })
-                    add(BottomDest(tr("More"), Ico.more, more || tab !in BOTTOM, false) { go(tab, true) })
-                }, search = if (NavOrder.searchButton(core.store)) {
-                    {
-                        Box(
-                            Modifier.size(60.dp).shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
-                                .clip(RoundedCornerShape(50)).background(pal.card).clickable { Search.open.value = true },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Ico.search, tr("Search"), tint = pal.text, modifier = Modifier.size(24.dp)) }
-                    }
-                } else null)
-                }
-            }
+    if (Search.open.value) return FoldLayout(content = {
+        SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }) { name ->
+            Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { tab = it; more = false }
         }
+    })
+
+    // Keep the open page and its back history in the same composition slots through a pose change.
+    val history = remember { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
+    val go = { t: Tab, m: Boolean ->
+        if (!wide && (tab to more) != (t to m)) {
+            history.add(tab to more)
+            if (history.size > 40) history.removeAt(0)
+        }
+        tab = t
+        more = m
     }
+    androidx.activity.compose.BackHandler(enabled = !wide && history.isNotEmpty()) {
+        var back = history.removeAt(history.lastIndex)
+        while (!shown(core, back.first) && history.isNotEmpty()) back = history.removeAt(history.lastIndex)
+        if (shown(core, back.first)) { tab = back.first; more = back.second }
+    }
+    val shape = if (wide) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    FoldLayout(
+        Modifier.background(pal.content).safeDrawingPadding(),
+        flatControls = if (wide) FlatControls.Start else FlatControls.Bottom,
+        content = {
+            Column(Modifier.fillMaxSize()) {
+                if (!wide && !more && tab == BOTTOM.first()) CoreUpdates(core) { TopIdentity(core, it) }
+                else Spacer(Modifier.height(10.dp))
+                Column(Modifier.weight(1f).fillMaxWidth()
+                    .padding(end = if (wide) 10.dp else 0.dp, bottom = if (wide) 10.dp else 0.dp)
+                    .clip(shape).background(pal.sheet)) {
+                    if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.weight(1f)) { go(it, false) } }
+                    else Page(core, resumed, tab, Modifier.weight(1f)) { if (shown(core, it)) go(it, false) }
+                }
+            }
+        },
+        controls = {
+            if (wide) {
+                CoreUpdates(core) { Sidebar(core, it, tab) { go(it, false) } }
+            } else {
+                val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
+                Box(Modifier.align(Alignment.BottomCenter).background(pal.sheet)) {
+                    PhoneBottomChrome(buildList {
+                        for (t in BOTTOM) add(BottomDest(
+                            if (t == Tab.Connection) tr("Connect") else tr(t.title),
+                            t.icon, !more && tab == t, t in active,
+                        ) { go(t, false) })
+                        add(BottomDest(tr("More"), Ico.more, more || tab !in BOTTOM, false) { go(tab, true) })
+                    }, search = if (NavOrder.searchButton(core.store)) {
+                        {
+                            Box(
+                                Modifier.size(60.dp).shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
+                                    .clip(RoundedCornerShape(50)).background(pal.card).clickable { Search.open.value = true },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Ico.search, tr("Search"), tint = pal.text, modifier = Modifier.size(24.dp)) }
+                        }
+                    } else null)
+                }
+            }
+        },
+    )
 }
 
 // The top of the sidebar: the logo, TwinDesk, and who is connected (the Mac's `.identity`).

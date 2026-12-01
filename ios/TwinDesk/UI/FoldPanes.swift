@@ -7,14 +7,22 @@ struct FoldPanes: Equatable {
 
     static func split(in size: CGSize, division: CGRect?, active: Bool) -> Self? {
         guard active, let band = division, !band.isNull, !band.isInfinite else { return nil }
+        guard band.maxX > 0, band.minX < size.width, band.maxY > 0, band.minY < size.height else { return nil }
         if band.width > band.height {
-            guard band.maxX > 0, band.minX < size.width, band.minY > 0, band.maxY < size.height else { return nil }
-            return Self(picture: CGRect(x: 0, y: 0, width: size.width, height: band.minY),
-                        controls: CGRect(x: 0, y: band.maxY, width: size.width, height: size.height - band.maxY))
+            let end = max(0, band.minY)
+            let start = min(size.height, band.maxY)
+            let top = CGRect(x: 0, y: 0, width: size.width, height: end)
+            let bottom = CGRect(x: 0, y: start, width: size.width, height: size.height - start)
+            if top.height == 0 { return Self(picture: bottom, controls: bottom) }
+            if bottom.height == 0 { return Self(picture: top, controls: top) }
+            return Self(picture: top, controls: bottom)
         }
-        guard band.maxY > 0, band.minY < size.height, band.minX > 0, band.maxX < size.width else { return nil }
-        let left = CGRect(x: 0, y: 0, width: band.minX, height: size.height)
-        let right = CGRect(x: band.maxX, y: 0, width: size.width - band.maxX, height: size.height)
+        let end = max(0, band.minX)
+        let start = min(size.width, band.maxX)
+        let left = CGRect(x: 0, y: 0, width: end, height: size.height)
+        let right = CGRect(x: start, y: 0, width: size.width - start, height: size.height)
+        if left.width == 0 { return Self(picture: right, controls: right) }
+        if right.width == 0 { return Self(picture: left, controls: left) }
         return left.width >= right.width ? Self(picture: left, controls: right) : Self(picture: right, controls: left)
     }
 }
@@ -82,14 +90,14 @@ struct FoldClearPane: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if hinge == .unknown {
-            content
-        } else {
+        if #available(iOS 27.1, *) {
             GeometryReader { geometry in
                 let panes = hinge.panes(in: geometry)
                 let rect = (actions ? panes?.controls : panes?.picture) ?? CGRect(origin: .zero, size: geometry.size)
                 content.foldFrame(rect)
             }
+        } else {
+            content
         }
     }
 }
