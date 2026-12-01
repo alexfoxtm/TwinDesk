@@ -492,6 +492,7 @@ class IosSign extends EventEmitter {
       // the selected device's last Xcode profile renewal.
       stored: local ? storedView(this.developer.storedInfo?.()) : null,
       renewal: local ? this.renewals.get(udid) || null : null,
+      accountWarning: local ? this.accountWarnings.get(udid)?.message || null : null,
       accountStatus: local ? this.accountStatus || 'unknown' : null,
       batch: local ? this.devBatch : [],
     };
@@ -691,7 +692,7 @@ class IosSign extends EventEmitter {
     const warning = this.accountWarnings.get(id);
     if (!warning) return;
     this.accountWarnings.delete(id);
-    this.renewals.delete(id);
+    if (this.renewals.get(id)?.state === 'account') this.renewals.delete(id);
     const key = `true:${id}`;
     if (warning.error && this.results.get(key)?.error === warning.error) this.results.delete(key);
   }
@@ -717,14 +718,12 @@ class IosSign extends EventEmitter {
       ]);
       if (signal.aborted) return;
       if (local) this.accountStatus = accountStatus || 'unknown';
+      // A plist rewrite invalidates an in-flight read. Only the pinned team's sign-out and return to ready count as recovery.
       if (local && pendingAccounts.size && prefsKey === this.developer.accountPrefsKey?.()) {
         for (const [id, warning] of pendingAccounts) {
           if (this.accountWarnings.get(id) !== warning) continue;
           if (accountStatus === 'signedOut') warning.sawSignedOut = true;
-          // A failed stat supplies no evidence of a change. Start comparing at the first readable scan.
-          warning.prefsKey ??= prefsKey;
-          const changed = prefsKey != null && prefsKey !== warning.prefsKey;
-          if (accountStatus === 'ready' && this.run?.udid !== id && (warning.sawSignedOut || changed)) this._clearAccountWarning(id);
+          if (accountStatus === 'ready' && warning.sawSignedOut && this.run?.udid !== id) this._clearAccountWarning(id);
         }
       }
       this.devListError = !Array.isArray(core);
@@ -1161,10 +1160,10 @@ class IosSign extends EventEmitter {
           const notice = { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() };
           if (notice.state === 'account') {
             const prior = this.accountWarnings.get(udid);
-            r.accountWarning = { prefsKey: this.developer.accountPrefsKey?.(), message: notice.message,
+            r.accountWarning = { message: notice.message,
               error: prior?.message === notice.message ? prior.error : null };
             this.accountWarnings.set(udid, r.accountWarning);
-          } else this._clearAccountWarning(udid);
+          } else if (notice.state === 'current' || notice.state === 'renewed') this._clearAccountWarning(udid);
           this.renewals.set(udid, notice);
           this._changed();
         },

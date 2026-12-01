@@ -347,7 +347,7 @@ function create({
           }
         }
         renewal.after = selectedProfiles ? minimum(selectedProfiles) : 0;
-        if (!identityGuard && renewal.after > before && renewal.state !== 'account') renewal.state = 'renewed';
+        if (!identityGuard && renewal.state === 'current' && renewal.after > before) renewal.state = 'renewed';
         // 'the current profiles stay in use' (managed) only holds while valid profiles remain.
         if (!identityGuard && !selectedProfiles && ['managed', 'failed'].includes(renewal.state)) renewal.message = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
         onRenewal?.(renewal);

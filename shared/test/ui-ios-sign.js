@@ -173,6 +173,9 @@ update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', va
   renewal: { state: 'account', message: 'Sign in to Xcode › Settings › Accounts', at: 1 } } });
 assert.deepStrictEqual(banner(), ['Sign in to Xcode › Settings › Accounts']);
 assert.strictEqual(button('Refresh').disabled, false, 'valid cached profiles can still be installed');
+update({ iosSign: { ...localView, accountWarning: 'Sign in to Xcode › Settings › Accounts',
+  renewal: { state: 'failed', message: 'Xcode could not renew TwinDesk’s profiles' } } });
+assert.match(banner().join(' '), /Sign in to Xcode › Settings › Accounts.*Xcode could not renew TwinDesk’s profiles/);
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true }, renewal: { state: 'current', message: '', at: 1 } } });
 assert.deepStrictEqual(banner(), []);
 update({ iosSign: { ...localView, mode: 'apple', renewal: { state: 'account', message: 'Sign in to Xcode › Settings › Accounts', at: 1 } } });

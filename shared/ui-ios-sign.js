@@ -439,10 +439,12 @@
             : !v.stored.valid ? tr('The stored TwinDesk iPad build is invalid')
               : v.stored.kind === 'bundled' ? tr('TwinDesk {version}, included with this Mac build', { version: storedVersion })
                 : tr('TwinDesk {version}', { version: storedVersion }));
-        // The selected device's last profile renewal, when Xcode could not renew (Sign in to Xcode, …).
+        // A failed retry can have its own guidance while the selected device still needs Xcode sign-in.
         const renewal = local && on ? v.renewal : null;
-        renewNote.set(local && on && v.accountStatus === 'signedOut' ? tr('Sign in to Xcode › Settings › Accounts')
-          : renewal && ['account', 'managed', 'unavailable', 'failed'].includes(renewal.state) && renewal.message ? tr(renewal.message) : '');
+        const accountMessage = local && on && (v.accountStatus === 'signedOut' ? tr('Sign in to Xcode › Settings › Accounts')
+          : v.accountWarning && tr(v.accountWarning));
+        const renewalMessage = renewal?.message && ['account', 'managed', 'unavailable', 'failed'].includes(renewal.state) && tr(renewal.message);
+        renewNote.set([...new Set([accountMessage, renewalMessage].filter(Boolean))].join(' · '));
         bindRow.hidden = !on || local || !v.developer || !peerId || !exact || v.session.udid === exact;
         bindRow.setHint(bindRow.hidden ? '' : tr('Use the selected device for refresh requests from {name}.', { name: v.session.name }));
         bindButton.disabled = !!run;

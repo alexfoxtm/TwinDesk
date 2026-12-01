@@ -619,7 +619,7 @@ async function renewRig(t, xcodebuild) {
   return r;
 }
 
-test('a portal rejection survives ready scans until a later preferences change or successful renewal', async (t) => {
+test('a portal rejection survives preference writes and failed retries until account recovery or target renewal', async (t) => {
   let accepted = false;
   const rig = await renewRig(t, async (r) => {
     if (accepted) { await r.fresh(); return { stdout: 'ok' }; }
@@ -638,6 +638,7 @@ test('a portal rejection survives ready scans until a later preferences change o
   const rejected = () => {
     const view = sign.view;
     assert.equal(view.accountStatus, 'ready');
+    assert.equal(view.accountWarning, rig.renew.SIGN_IN);
     assert.equal(view.renewal.state, 'account');
     assert.equal(view.last.error.kind, 'xcode');
     assert.equal(view.last.error.message, rig.renew.SIGN_IN);
@@ -647,6 +648,7 @@ test('a portal rejection survives ready scans until a later preferences change o
   assert.equal(await sign.installDeveloper(IPAD), null);
   await settle();
   rejected();
+  const original = sign.view.last;
   sign.wake(); await settle(); rejected();
   sign.setWindowVisible(true); sign.setTabWatching(true); sign.watchTimer.ref();
   await settle();
@@ -657,31 +659,74 @@ test('a portal rejection survives ready scans until a later preferences change o
   await fs.copyFile(rig.prefs, replacement);
   await fs.rename(replacement, rig.prefs); // even identical contents can be atomically replaced
   sign.wake(); await settle();
+  rejected();
+  const readyPrefs = JSON.parse(await fs.readFile(rig.prefs, 'utf8'));
+  readyPrefs.DVTTextShowLineNumbers = true;
+  await fs.writeFile(rig.prefs, JSON.stringify(readyPrefs));
+  sign.wake(); await settle(); rejected();
+  assert.equal(sign.view.last, original);
+  assert.equal(rig.xcode.length, 1);
+
+  const lock = path.join(f.temp, '.twindesk-profile-renew.lock');
+  await fs.mkdir(lock);
+  await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  const blocked = sign.view.last;
+  assert.equal(rig.xcode.length, 1, 'the busy retry never reached the portal');
+  assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+  assert.equal(sign.view.renewal.state, 'failed');
+  assert.match(blocked.error.message, /no TwinDesk profiles for this device/i);
+  assert.equal(sign.view.devices[0].result, blocked);
+
+  await fs.writeFile(rig.prefs, '{}');
+  sign.wake(); await settle();
+  assert.equal(sign.view.accountStatus, 'signedOut');
+  await fs.writeFile(rig.prefs, JSON.stringify(readyPrefs));
+  sign.wake(); await settle();
   assert.equal(sign.view.accountStatus, 'ready');
-  assert.equal(sign.view.renewal, null);
-  assert.equal(sign.view.last, null);
-  assert.equal(sign.view.devices[0].result, undefined);
+  assert.equal(sign.view.accountWarning, null);
+  assert.equal(sign.view.renewal.state, 'failed');
+  assert.equal(sign.view.last, blocked, 'account recovery preserves the newer retry error');
+  await fs.rm(lock, { recursive: true });
 
   assert.equal(await sign.installDeveloper(IPAD), null);
   await settle(); rejected();
+  await fs.mkdir(lock);
+  await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
+  // Another writer supplies valid profiles between the two scans of our locally blocked retry.
+  const renew = rig.renewer.renew;
+  const arrival = t.mock.method(rig.renewer, 'renew', async (...args) => {
+    const outcome = await renew(...args);
+    assert.equal(outcome.state, 'failed');
+    await rig.fresh();
+    return outcome;
+  });
+  const cached = await sign.installDeveloper(IPAD);
+  arrival.mock.restore();
+  assert.ok(cached.renewal.after > cached.renewal.before);
+  assert.equal(cached.renewal.state, 'failed');
+  await settle();
+  assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+  assert.equal(sign.view.renewal.state, 'failed');
+  assert.equal(rig.xcode.length, 2);
+  await fs.rm(lock, { recursive: true });
+
+  const fallback = await sign.installDeveloper(IPAD);
+  assert.equal(fallback.renewal.state, 'account');
+  await settle();
+  assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN, 'installing cached profiles cannot clear the rejection');
   f.locked = true;
   assert.equal(await sign.installDeveloper(IPAD), null);
   await settle();
-  const locked = sign.view.last;
-  assert.equal(locked.error.kind, 'device');
-  assert.equal(sign.view.renewal.state, 'account');
-  await fs.appendFile(rig.prefs, ' ');
-  sign.wake(); await settle();
-  assert.equal(sign.view.renewal, null);
-  assert.equal(sign.view.last, locked, 'account recovery preserves a newer failure on the same device');
-
+  assert.equal(sign.view.last.error.kind, 'device');
+  assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
   f.locked = false;
-  assert.equal(await sign.installDeveloper(IPAD), null);
-  await settle(); rejected();
   accepted = true;
-  assert.equal((await sign.installDeveloper(IPAD)).renewal.state, 'renewed');
+  const recovered = await sign.installDeveloper(IPAD);
   await settle();
-  assert.equal(sign.view.renewal.state, 'renewed');
+  assert.equal(recovered.renewal.state, 'current');
+  assert.equal(sign.view.accountWarning, null);
   assert.equal(rig.xcode.length, 4);
 });
 
