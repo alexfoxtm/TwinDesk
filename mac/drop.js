@@ -30,6 +30,8 @@ const { DragIn } = require('./dragin');
 const DESKTOP = path.join(os.homedir(), 'Desktop');
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const MAX_RECENT = 20;
+const BATCH_IDLE_MS = 120000; // a legacy sender has no active file and still owes offers
+const VERIFY_MS = 120000;
 const reservedPaths = new Set(); // all Drop instances can receive into the same folder
 const stagingDirs = new Map();
 const MAX_NUMBERED_NAMES = 10000;
@@ -148,10 +150,16 @@ function sameDirectory(before, after) {
     before.ctimeNs === after.ctimeNs;
 }
 
+function directoryStillMatches(dir, stamp) {
+  try { return sameDirectory(stamp, fs.lstatSync(dir, { bigint: true })); }
+  catch { return false; }
+}
+
 async function folderMembership(top, files, live) {
   try {
+    if (!live()) return null;
     const identity = await fs.promises.lstat(top, { bigint: true });
-    if (!identity.isDirectory()) return null;
+    if (!identity.isDirectory() || !live()) return null;
     const root = await fs.promises.realpath(top);
     const entries = new Set();
     const folders = new Set();
@@ -165,6 +173,7 @@ async function folderMembership(top, files, live) {
     }
 
     const complete = async (dir) => {
+      if (!live()) return false;
       for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
         if (!live()) return false;
         const file = path.join(dir, entry.name);
@@ -254,28 +263,30 @@ class Drop extends EventEmitter {
       if (t?.photo) return this._photoSource(t.photo, ctx, ws);
       const b = batch === undefined ? t?.attempt : this.batches.get(batch);
       if (!b) return batch === undefined;
+      // Wire delivery carries ingress; internal fast-file deliveries carry the live peer.
+      const source = connectionOf(ctx, ws ?? undefined);
+      if (source?.conn !== b.conn || source.deviceId !== b.from) return false;
       if (!this._batchLive(b)) {
         this._interruptBatch(batch ?? t.batch, b);
         return false;
       }
-      // Wire delivery carries ingress; internal fast-file deliveries carry the live peer.
-      const source = connectionOf(ctx, ws ?? undefined);
-      return source?.conn === b.conn && source.deviceId === b.from;
+      return true;
     };
     on(P.T.FILE_CHUNK, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._chunk(m); });
     on(P.T.FILE_END, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._end(m); });
     on(P.T.FILE_CANCEL, (m, ctx, ws) => {
-      if (typeof m.batch === 'string' && !m.pause) {
-        if (receive(m, ctx, ws, m.batch)) this._interruptBatch(m.batch, this.batches.get(m.batch), { cancelled: true });
+      const batch = typeof m.batch === 'string' && m.batch ? m.batch : undefined;
+      if (batch !== undefined) {
+        if (!receive(m, ctx, ws, batch)) return;
+        const b = this.batches.get(batch);
+        if (!m.pause) return this._interruptBatch(batch, b, { cancelled: true });
+        if (!b.paused) return this._completeBatch(batch, b, true);
         return;
       }
       if (!receive(m, ctx, ws)) return;
       const t = this.active.get(m.id);
       if (!m.pause || !t?.attempt) return this._abort(m.id, 'cancelled', false);
-      const b = t.attempt;
-      if (b.paused) return;
-      if (!b.finishing) return this._completeBatch(t.batch, b, true);
-      this._interruptBatch(t.batch, b, { reply: false });
+      if (!t.attempt.paused) return this._completeBatch(t.batch, t.attempt, true);
     });
     const routeChanged = () => {
       this.checkPhotoSave();
@@ -341,7 +352,7 @@ class Drop extends EventEmitter {
     const ws = typeof this.server.outbound === 'function' ? this.server.outbound(session) : undefined;
     const route = this._batchRoute();
     for (const [batch, b] of this.batches) {
-      if (b.askedGrant) this._interruptBatch(batch, b, { route, reply: this._batchLive(b, route) });
+      if (b.askedGrant) this._interruptBatch(batch, b, { route });
     }
     return this.asked.grant(session, ms, ws);
   }
@@ -475,8 +486,12 @@ class Drop extends EventEmitter {
     return owner ? { owner, conn, deviceId: ctx.deviceId } : null;
   }
 
+  _canReply(b, route) {
+    return !!route && route.owner === b.owner && route.deviceId === b.from && (!b.askedGrant || route.conn === b.conn);
+  }
+
   _batchLive(b, route = this._batchRoute()) {
-    return !!route && route.owner === b.owner && route.conn === b.conn && route.deviceId === b.from &&
+    return this._canReply(b, route) && route.conn === b.conn &&
       (!b.askedGrant || (this.asked.open === b.askedGrant && this.asked.now() < b.askedGrant.until));
   }
 
@@ -510,7 +525,7 @@ class Drop extends EventEmitter {
       const was = saved && saved.from === source.deviceId ? saved : null;
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { from: source.deviceId, conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
+      b = { from: source.deviceId, conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
         bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(),
         askedGrant: asked ? this.asked.open : null }; // bytes: the batch's total, when the sender says
       this.batches.set(m.batch, b);
@@ -518,6 +533,8 @@ class Drop extends EventEmitter {
       if (asked) this.asked.take(m.batch);
     }
     if (b.finishing) return refuse('not_allowed');
+    clearTimeout(b.idle);
+    b.offered++;
     const rel = String(m.rel || m.name);
     const segs = rel.split('/').filter(Boolean).map(cleanName);
     if (!segs.length) segs.push(cleanName(m.name));
@@ -569,6 +586,8 @@ class Drop extends EventEmitter {
 
   _retireBatch(batch, b) {
     this.batches.delete(batch);
+    clearTimeout(b.idle);
+    b.stopVerification?.();
     this._releaseBatchPaths(b);
     for (const t of b.transfers) {
       this.active.delete(t.id);
@@ -592,7 +611,7 @@ class Drop extends EventEmitter {
     if (b.askedGrant && this.asked.open === b.askedGrant) this.asked.clear();
     // A regular Send survives transport promotion on the same authenticated session.
     // Settle it on that session's current route. Save grants never follow a new socket.
-    if (reply && (!b.paused || cancelled) && route?.owner === b.owner && route.deviceId === b.from && (!b.askedGrant || route.conn === b.conn)) {
+    if (reply && (!b.paused || cancelled) && this._canReply(b, route)) {
       this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: false, files: b.ok, ...(cancelled ? { cancelled: true } : {}) });
     }
     this._changed();
@@ -606,33 +625,62 @@ class Drop extends EventEmitter {
       groups.get(top).files.set(file, receipt);
     }
     for (const [top, group] of groups) {
-      if (!live()) return [];
+      group.count = group.files.size;
+      if (!live()) return null;
       if (!paused && group.folder && !failedFolders.has(group.folder)) {
         group.directories = await folderMembership(top, group.files, live);
       }
     }
-    if (!live()) return [];
+    if (!live()) return null;
 
-    // Check both the leaf receipts and folder membership stamps after all group scans.
-    // All reads are asynchronous; cancellation and route changes can retire the attempt here.
-    const verified = await Promise.all([...groups].map(async ([top, { files, directories }]) => {
-      const [checks, stamps] = await Promise.all([
-        Promise.all([...files].map(async ([file, receipt]) => {
-          const stat = await fs.promises.lstat(file).catch(() => null);
-          return stat && sameFile(receipt, statIdentity(stat)) ? file : null;
-        })),
-        directories && Promise.all([...directories].map(async ([dir, stamp]) => {
+    // Keep one read queued per verification so retirement stops issuing filesystem work.
+    for (const group of groups.values()) {
+      for (const [file, receipt] of group.files) {
+        if (!live()) return null;
+        const stat = await fs.promises.lstat(file).catch(() => null);
+        if (!stat || !sameFile(receipt, statIdentity(stat))) group.files.delete(file);
+      }
+      if (group.directories) {
+        for (const [dir, stamp] of group.directories) {
+          if (!live()) return null;
           const stat = await fs.promises.lstat(dir, { bigint: true }).catch(() => null);
-          return stat && sameDirectory(stamp, stat);
-        })),
-      ]);
-      const leaves = checks.filter(Boolean);
-      return {
-        paths: stamps && stamps.every(Boolean) && leaves.length === files.size ? [top] : leaves,
-        current: leaves.some(file => b.current.has(file)),
-      };
-    }));
-    return verified.some(group => group.current) ? verified.flatMap(group => group.paths) : [];
+          if (!stat || !sameDirectory(stamp, stat)) {
+            group.directories = null;
+            break;
+          }
+        }
+      }
+    }
+    return groups;
+  }
+
+  _publicationPaths(b, groups, live) {
+    const checked = new Map();
+    let current = false;
+    for (const [top, group] of groups) {
+      // If the async pass rejected any leaf, this folder cannot be published whole.
+      let whole = group.directories && group.files.size === group.count;
+      const leaves = new Map();
+      for (const [file, receipt] of group.files) {
+        if (!live()) return new Map();
+        if (!sameFile(receipt, placedIdentity(file))) { whole = false; continue; }
+        leaves.set(file, receipt);
+        if (b.current.has(file)) current = true;
+      }
+      if (whole) {
+        for (const [dir, stamp] of group.directories) {
+          if (!live()) return new Map();
+          if (!directoryStillMatches(dir, stamp)) { whole = false; break; }
+        }
+      }
+      if (whole) {
+        checked.set(top, () => [...leaves].every(([file, receipt]) => sameFile(receipt, placedIdentity(file))) &&
+          [...group.directories].every(([dir, stamp]) => directoryStillMatches(dir, stamp)));
+      } else {
+        for (const [file, receipt] of leaves) checked.set(file, () => sameFile(receipt, placedIdentity(file)));
+      }
+    }
+    return current && live() ? checked : new Map();
   }
 
   // A batch file finished (or failed); after the last one: files.done, reveal, popup.
@@ -643,40 +691,64 @@ class Drop extends EventEmitter {
       b.ok++;
       b.failed.delete(rel);
     } else if (folder) b.failed.set(rel, folder);
-    if (b.done < b.count) return this._changed();
+    if (b.done < b.count) {
+      if (b.done === b.offered) b.idle = setTimeout(() => this._interruptBatch(batch, b), BATCH_IDLE_MS).unref();
+      return this._changed();
+    }
     return this._completeBatch(batch, b);
   }
 
   async _completeBatch(batch, b, paused = false) {
+    clearTimeout(b.idle);
+    b.stopVerification?.();
     b.finishing = true;
     b.paused = paused;
     if (paused) {
       this._releaseBatchPaths(b);
       for (const t of b.transfers) if (!t.settled) this._discard(t);
-      this._keep(batch, b);
+      this._keep(batch, b); // available before a continuation can arrive
     }
-    const live = () => this.batches.get(batch) === b && this._batchLive(b) &&
-      (!b.saved || this.kept.get(b.cont || batch) === b.saved);
-    const verified = b.ok ? await this._verifiedPaths(b, live, paused) : [];
-    if (this.batches.get(batch) !== b) return;
-    if (!this._batchLive(b)) return this._interruptBatch(batch, b, { reply: !paused });
-    const placed = live() ? verified : [];
+    const ms = b.askedGrant ? Math.min(VERIFY_MS, Math.max(0, b.askedGrant.until - this.asked.now())) : VERIFY_MS;
+    const deadline = performance.now() + ms;
+    const stopSignal = Promise.withResolvers();
+    let stopped = false;
+    const stop = () => { stopped = true; stopSignal.resolve(null); };
+    b.stopVerification = stop;
+    const timer = setTimeout(stop, ms).unref();
+    const authorized = () => this._batchLive(b) && (!b.saved || this.kept.get(b.cont || batch) === b.saved);
+    const live = () => !stopped && this.batches.get(batch) === b && b.stopVerification === stop &&
+      performance.now() < deadline && authorized();
+    const groups = b.ok ? await Promise.race([this._verifiedPaths(b, live, paused), stopSignal.promise]) : new Map();
+    clearTimeout(timer);
+    if (this.batches.get(batch) !== b || b.stopVerification !== stop) return;
+    if (!groups || !this._batchLive(b) || performance.now() >= deadline) return this._interruptBatch(batch, b);
+    // Take the final stamps in the publication turn. An early async result can go stale
+    // while a later stat is pending, even if both returned the expected identity.
+    const checked = this._publicationPaths(b, groups, live);
+    const placed = [...checked.keys()];
+    if (!this._batchLive(b) || performance.now() >= deadline) return this._interruptBatch(batch, b);
     this._retireBatch(batch, b);
     if (paused) {
-      if (placed.length) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true });
+      if (placed.length && authorized()) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true }, checked.get(placed[0]));
       return this._changed();
     }
     if (b.ok < b.count) this._keep(batch, b);
     else if (b.cont && this.kept.get(b.cont) === b.previous) this.kept.delete(b.cont);
-    if (b.ok === b.count && b.askedGrant && this.asked.open === b.askedGrant) this.asked.finish(batch, b.cont);
-    const where = b.dir.replace(os.homedir(), '~');
-    this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: b.ok === b.count, where, files: b.ok });
     const name = placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`;
-    this._remember({ name, size: 0, path: placed[0] || null, ok: !!placed.length, ...(b.ok === b.count ? {} : { error: `${b.count - b.ok} of ${b.count} failed` }) });
-    if (placed.length && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(placed[0]);
+    const where = b.dir.replace(os.homedir(), '~');
+    const ok = b.ok === b.count;
+    if (!authorized()) {
+      if (this._canReply(b, this._batchRoute())) this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: false, files: b.ok });
+      return this._changed();
+    }
+    this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok, where, files: b.ok });
+    if (placed.length && authorized() && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(placed[0]);
     // Files › Put received files on the clipboard: Send files and shares, ready for ⌘V.
-    if (placed.length && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(placed).catch(() => {});
-    this.emit('batch', { batch, from: b.from, conn: b.conn, kind: b.kind, files: b.ok, count: b.count, ok: b.ok === b.count, placed, receipt: b.receipt, to: b.to });
+    if (placed.length && authorized() && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(placed).catch(() => {});
+    if (authorized()) this._remember({ name, size: 0, path: placed[0] || null, ok: !!placed.length, ...(ok ? {} : { error: `${b.count - b.ok} of ${b.count} failed` }) }, checked.get(placed[0]), false);
+    if (authorized()) this.emit('batch', { batch, from: b.from, conn: b.conn, kind: b.kind, files: b.ok, count: b.count, ok, placed, receipt: b.receipt, to: b.to });
+    if (ok && b.askedGrant && this.asked.open === b.askedGrant) this.asked.finish(batch, b.cont);
+    this._changed();
   }
 
   // A file of a native drag (dragin.js): streamed into the drag's temp tree.
@@ -795,6 +867,10 @@ class Drop extends EventEmitter {
         return;
       }
       if (!sameFile(receipt, placedIdentity(t.final))) return this._abort(t.id, 'The received file moved during placement', true);
+      if (!this._batchLive(batch)) {
+        removePlaced(t.final, receipt);
+        return this._interruptBatch(t.batch, batch);
+      }
       batch.placed.set(t.final, { top: t.top, folder: t.folder, receipt });
       batch.current.add(t.final);
       if (singleFile) batch.receipt = receipt;
@@ -941,10 +1017,12 @@ class Drop extends EventEmitter {
     if (this._changeTimer.unref) this._changeTimer.unref();
   }
 
-  _remember(r) {
-    this.recent.unshift({ ...r, at: Date.now() });
+  _remember(r, valid, notify = true) {
+    const row = { ...r, at: Date.now() };
+    if (valid) Object.defineProperty(row, 'valid', { value: valid });
+    this.recent.unshift(row);
     this.recent.length = Math.min(this.recent.length, MAX_RECENT);
-    this._changed();
+    if (notify) this._changed();
   }
 
   // Files › Recent › Clear: only the list; the files stay where they are.
@@ -955,7 +1033,7 @@ class Drop extends EventEmitter {
 
   reveal(index) {
     const r = this.recent[index];
-    if (r && r.path && fs.existsSync(r.path)) shell.showItemInFolder(r.path);
+    if (r?.path && (r.valid ? r.valid() : fs.existsSync(r.path))) shell.showItemInFolder(r.path);
   }
 
   // Files on their way: a batch (Send files, a paste) as one entry, {count, done, bytes, got, at}; the

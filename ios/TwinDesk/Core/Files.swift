@@ -20,6 +20,7 @@ final class Files: Feature {
 
     private var batchRoutes: [String: (route: Link.FileRoute, name: String, deadline: TimeInterval?)] = [:]
     private var batchCancelIDs: [String: String] = [:]
+    private var pendingFileAcks: [String: String] = [:] // ordinary file id → batch, independent of the upload queue
     private var advertisedTargets: [ShareTarget] = []
     private var advertisedRoute: Link.FileRoute?
     private(set) var sharePrompt: SharePrompt?
@@ -237,6 +238,7 @@ final class Files: Feature {
         advertisedRoute = nil
         batchRoutes.removeAll()
         batchCancelIDs.removeAll()
+        pendingFileAcks.removeAll()
         if let prompt = sharePrompt {
             sharePrompt = nil
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
@@ -257,15 +259,25 @@ final class Files: Feature {
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
         if t == "files.targets" { receiveTargets(m); return true }
-        if let file = outgoing.first(where: { $0.id == m.str("id") }), let route = file.route,
-           m["_filesRoute"] as? Link.FileRoute != route || !core.link.fileRouteCurrent(route) { return true }
+        let fileID = m.str("id", max: 128)
+        let owner = outgoing.first(where: { $0.id == fileID })?.route
+            ?? pendingFileAcks[fileID].flatMap { batchRoutes[$0]?.route }
+        if let owner, m["_filesRoute"] as? Link.FileRoute != owner || !core.link.fileRouteCurrent(owner) { return true }
         switch t {
         case Proto.T.fileOffer: offer(m)
         case Proto.T.fileChunk: chunk(m)
         case Proto.T.fileEnd: end(m)
         case Proto.T.filePull: pull(m)
         case Proto.T.fileCancel:
-            abort(m.str("id"), "cancelled", tell: false)
+            let id = m.str("id", max: 128)
+            if !m.bool("pause"), let batch = m["batch"] as? String, !batch.isEmpty {
+                if let route = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) {
+                    cancelIncomingBatch(batch, id: id, route: route)
+                }
+                return true
+            }
+            pendingFileAcks.removeValue(forKey: id)
+            abort(id, "cancelled", tell: false)
             if let file = outgoing.first(where: { $0.id == m.str("id") && $0.deadline != nil }) {
                 cancel(file.batch)
             } else { outgoing.removeAll { $0.id == m.str("id") } }
@@ -275,6 +287,7 @@ final class Files: Feature {
             }
             pump()
         case Proto.T.fileRefuse:
+            pendingFileAcks.removeValue(forKey: m.str("id"))
             if let file = outgoing.first(where: { $0.id == m.str("id") }), file.route != nil {
                 let recipient = batchRoutes[file.batch]?.name ?? tr("the computer")
                 cancel(file.batch)
@@ -282,7 +295,7 @@ final class Files: Feature {
                 shareError = tr("Couldn’t send to {name}", ["name": recipient])
                 core.changed()
             } else { outgoing.removeAll { $0.id == m.str("id") } }
-        case Proto.T.fileDone: break
+        case Proto.T.fileDone: pendingFileAcks.removeValue(forKey: m.str("id"))
         case Proto.T.filesDone: outDone(m)
         case "drag.policy": break
         case "drag.start":
@@ -318,6 +331,7 @@ final class Files: Feature {
         let relRaw = m.str("rel", max: 4096).isEmpty ? m.str("name", max: 4096) : m.str("rel", max: 4096)
         let rel = relRaw.split(separator: "/").map { clean(String($0)) }
         guard let name = rel.last else { return refuse(id, "bad_name") }
+        if batches.contains(where: { $0.id == batchId && $0.dir == "in" && $0.cancelled }) { return refuse(id, "not_allowed") }
         if !batches.contains(where: { $0.id == batchId }) {
             if drop == "paste" && !expected.contains(batchId) { return refuse(id, "not_expected") }
             expected.remove(batchId)
@@ -379,6 +393,25 @@ final class Files: Feature {
         }
         core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": true, "path": "TwinDesk/Received/\(f.rel)"]))
         finished(f.batch, true)
+    }
+
+    private func cancelIncomingBatch(_ batch: String, id: String, route: Link.FileRoute) {
+        guard let i = batches.firstIndex(where: { $0.id == batch && $0.dir == "in" && !$0.finished }),
+              incoming[id].map({ $0.batch == batch }) ?? true else { return }
+        let files = incoming.values.filter { $0.batch == batch }
+        for f in files {
+            incoming.removeValue(forKey: f.id)
+            f.stop2?()
+            try? f.handle.close()
+            try? FileManager.default.removeItem(at: f.url)
+        }
+        batches[i].finished = true
+        batches[i].ok = false
+        batches[i].cancelled = true
+        core.link.sendFile(msg(Proto.T.filesDone, ["batch": batch, "ok": false, "cancelled": true, "files": batches[i].done]), route: route)
+        refreshReceivedActivity(for: [batch])
+        targets.removeValue(forKey: batch)?.done(false)
+        core.changed()
     }
 
     private func abort(_ id: String, _ why: String, tell: Bool) {
@@ -640,6 +673,7 @@ final class Files: Feature {
                                 "index": index, "count": items.count, "bytes": bytes]
             if !to.isEmpty { fields["to"] = to }
             if batchCancelIDs[batch] == nil { batchCancelIDs[batch] = id }
+            if deadline == nil { pendingFileAcks[id] = batch }
             guard sendFor(file, msg(Proto.T.fileOffer, fields)) else {
                 cancel(batch)
                 return false
@@ -664,14 +698,22 @@ final class Files: Feature {
         for file in files { file.state = "cancelled" }
         outgoing.removeAll { $0.batch == batch }
         let fallback = batchCancelIDs.removeValue(forKey: batch)
+        let pending = pendingFileAcks.filter { $0.value == batch }.keys
+        for id in pending { pendingFileAcks.removeValue(forKey: id) }
         for file in files { file.stop?() }
         guard tell else { return }
-        let ids = files.isEmpty ? fallback.map { [$0] } ?? [] : files.map { $0.id }
-        for id in ids {
+        let ids = Set(files.map { $0.id }).union(pending)
+        let cancelIDs = ids.isEmpty ? fallback.map { [$0] } ?? [] : Array(ids)
+        for id in cancelIDs {
             let cancel = msg(Proto.T.fileCancel, ["id": id, "batch": batch])
             if let route = batchRoutes[batch]?.route { core.link.sendFile(cancel, route: route) }
             else { core.send(cancel) }
         }
+    }
+
+    private func failOutgoingFile(_ file: Outgoing) {
+        pendingFileAcks.removeValue(forKey: file.id)
+        sendFor(file, msg(Proto.T.fileCancel, ["id": file.id]))
     }
 
     private func pump() {
@@ -702,7 +744,7 @@ final class Files: Feature {
                     self.pump()
                 case .failure(let e):
                     NSLog("TwinDesk: send %@: %@", f.name, e.why)
-                    self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
+                    self.failOutgoingFile(f)
                     done()
                 }
             }
@@ -713,7 +755,7 @@ final class Files: Feature {
                 let sha = Self.hashFile(f.url)
                 DispatchQueue.main.async {
                     guard let sha = sha else {
-                        self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
+                        self.failOutgoingFile(f)
                         return done()
                     }
                     var r = req
@@ -751,7 +793,7 @@ final class Files: Feature {
             var seq = 0
             let failed = {
                 DispatchQueue.main.async {
-                    self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
+                    self.failOutgoingFile(f)
                     done()
                 }
             }
@@ -834,6 +876,7 @@ final class Files: Feature {
             stopOutgoing(id, tell: false)
         } else {
             batchCancelIDs.removeValue(forKey: id)
+            pendingFileAcks = pendingFileAcks.filter { $0.value != id }
         }
         batches[i].finished = true
         batches[i].ok = ok

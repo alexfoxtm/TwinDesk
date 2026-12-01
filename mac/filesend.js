@@ -205,13 +205,15 @@ class FileSend extends EventEmitter {
   // arrived), the rest waits in the outbox for Resume.
   pause(batch) {
     const b = this.batches.get(batch);
-    if (!b || b.kind !== 'send' || b.arrived.size === b.files) return false;
-    this._keepRest(batch, 'paused');
-    for (const f of [...this.outgoing.values()]) {
-      if (f.batch !== batch) continue;
+    if (!b || b.kind !== 'send') return false;
+    const files = [...this.outgoing.values()].filter(f => f.batch === batch);
+    if (!files.length && (b.arrived.size === b.files || !b.cancelId)) return false;
+    for (const f of files) {
       if (this.server.fx) this.server.fx.cancel(f.id);
       this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id, pause: true });
     }
+    if (!files.length) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: b.cancelId, batch, pause: true });
+    this._keepRest(batch, 'paused');
     this._forgetBatch(batch);
     return true;
   }
@@ -405,7 +407,7 @@ class FileSend extends EventEmitter {
   // Files on their way: a batch as one entry {name, items, files, left, bytes, sent, at}; the others
   // one by one (the first few).
   get view() {
-    const batches = new Map([...this.batches].map(([id, b]) => [id, { id, kind: b.kind, name: b.name, items: b.items, files: b.files, left: 0, bytes: b.bytes, sent: b.bytes, at: b.at }]));
+    const batches = new Map([...this.batches].map(([id, b]) => [id, { id, kind: b.kind, name: b.name, items: b.items, files: b.files, left: 0, bytes: b.bytes, sent: b.bytes, at: b.at, canPause: b.kind === 'send' && b.arrived.size < b.files }]));
     const sending = [];
     let more = 0;
     for (const f of this.outgoing.values()) {

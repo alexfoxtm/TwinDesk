@@ -169,10 +169,15 @@ class FileDrop {
     if (!b) return;
     this.batches.delete(m.batch);
     this.queue = this.queue.filter((j) => j.batch !== m.batch);
+    if (!m.ok) {
+      for (const c of this.active.values()) if (c.batch === m.batch) this._stopFile(c);
+      this.current = [...this.active.values()].pop() || null;
+    }
     if (this.onBatchProgress) this.onBatchProgress({ ...b, done: true, ok: !!m.ok });
+    const failure = m.cancelled ? 'Cancelled' : 'Not everything arrived';
     const folder = typeof m.where === 'string' ? m.where.slice(0, 300) : '';
-    this._report(b.name, !!m.ok, m.ok ? 'Sent' + (folder ? ' to ' + folder : '') : 'Not everything arrived',
-      m.ok ? (folder ? 'Sent to {folder}' : 'Sent') : 'Not everything arrived', folder ? { folder } : {}, b.itemCount);
+    this._report(b.name, !!m.ok, m.ok ? 'Sent' + (folder ? ' to ' + folder : '') : failure,
+      m.ok ? (folder ? 'Sent to {folder}' : 'Sent') : failure, folder ? { folder } : {}, b.itemCount);
   }
 
   // Right after kvm.take: describe everything in `drag.start`, then send the files.
@@ -274,6 +279,7 @@ class FileDrop {
       throw e;
     }
 
+    this._check(cur);
     const sha256 = (await this._fast(job, cur)) || (await this._chunks(job, cur));
     const fx2 = this.link.fx ? this.link.fx.endFields(id) : {}; // fx2: the ranges' hashes
     this._check(cur);
@@ -322,6 +328,7 @@ class FileDrop {
     const hash = crypto.createHash('sha256');
     let seq = 0;
     const stream = fs.createReadStream(job.path, { highWaterMark: P.FILE_CHUNK_BYTES });
+    cur.stream = stream;
     try {
       for await (const chunk of stream) {
         this._check(cur);
@@ -336,6 +343,7 @@ class FileDrop {
         this._sent(job, cur, chunk.length, true);
       }
     } finally {
+      cur.stream = null;
       stream.destroy();
     }
     return hash.digest('hex');
@@ -400,29 +408,27 @@ class FileDrop {
     this.queue = [];
     this._cancelWhere(() => true);
     for (const [batch, b] of [...this.batches]) {
-      this.batches.delete(batch);
+      this._batchDone({ batch, ok: false, cancelled: true });
       if (b.cancelId) this.link.send({ t: T.FILE_CANCEL, id: b.cancelId, batch });
-      this._report(b.name, false, 'Cancelled', 'Cancelled', {}, b.itemCount);
     }
   }
 
   _cancelWhere(matches) {
     for (const c of [...this.active.values()]) {
       if (!matches(c)) continue;
-      const w = this.waiters.get(c.id);
-      const b = c.batch && this.batches.get(c.batch);
-      if (b) {
-        this.batches.delete(c.batch);
-        this.queue = this.queue.filter((j) => j.batch !== c.batch);
-        this._report(b.name, false, 'Cancelled', 'Cancelled', {}, b.itemCount);
-      }
+      this._stopFile(c);
+      if (c.batch) this._batchDone({ batch: c.batch, ok: false, cancelled: true });
       this.link.send({ t: T.FILE_CANCEL, id: c.id, ...(c.batch ? { batch: c.batch } : {}) });
-      this.active.delete(c.id); // the chunk loop stops at its next check
-      if (this.link.fx) this.link.fx.cancel(c.id);
-      if (w) w.reject(localError('Cancelled'));
     }
     this.current = [...this.active.values()].pop() || null;
     this._progress();
+  }
+
+  _stopFile(c) {
+    if (!this.active.delete(c.id)) return; // the chunk loop stops at its next check
+    this.waiters.get(c.id)?.reject(localError('Cancelled'));
+    c.stream?.destroy();
+    if (this.link.fx) this.link.fx.cancel(c.id);
   }
 
   _abortAll(why) {

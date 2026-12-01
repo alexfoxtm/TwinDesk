@@ -301,6 +301,8 @@ test('sender Cancel at 100% retires the batch during final receipt checks', { ti
   const { batch } = sender.sendBatch([sourceFile], 'send');
   await entered.promise;
   assert.equal(sender.outgoing.size, 0);
+  assert.equal(sender.view.outBatches[0].canPause, false);
+  assert.equal(sender.pause(batch), false);
   assert.deepEqual(sender.view.outBatches.map(b => [b.id, b.sent, b.bytes]), [[batch, bytes.length, bytes.length]]);
 
   sender.cancelSending();
@@ -493,7 +495,7 @@ test('Send files continuation publishes earlier receipts only with a verified cu
 test('an interrupted attempt stays retired through folder verification', { timeout: 5000 }, async (t) => {
   const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
   const clipboard = t.mock.method(require('../../shared/pastefiles.js'), 'toClipboard', async () => {});
-  for (const interruption of ['disconnect', 'handoff', 'round trip', 'cancel', 'superseding Save']) {
+  for (const interruption of ['disconnect', 'handoff', 'round trip', 'cancel', 'superseding Save', 'superseding expired Save']) {
     const s = setup(t, interruption !== 'disconnect');
     Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
     const project = path.join(s.dir, 'Project');
@@ -512,7 +514,7 @@ test('an interrupted attempt stays retired through folder verification', { timeo
     t.mock.method(s.drop, '_completeBatch', (...args) => (finishing = completeBatch(...args)));
     let published = false;
     s.drop.on('batch', () => { published = true; });
-    if (interruption === 'superseding Save') {
+    if (interruption.startsWith('superseding')) {
       require('../../shared/asked-send.js').wireAsked(s.phone, s.drop);
       s.settings.files.acceptDrops = false;
       assert.equal(s.phone.act({ do: 'send', msg: { t: T.MEDIA_SAVE, ids: ['first'] } }), true);
@@ -527,7 +529,12 @@ test('an interrupted attempt stays retired through folder verification', { timeo
     if (interruption === 'disconnect') s.close();
     else if (interruption === 'cancel') {
       s.receive({ t: T.FILE_CANCEL, id: 'file', batch: 'verifying' });
-    } else if (interruption === 'superseding Save') {
+    } else if (interruption.startsWith('superseding')) {
+      if (interruption === 'superseding expired Save') {
+        const { until } = s.drop.asked.open;
+        s.drop.asked.now = () => until;
+        s.drop.asked.clear(); // the grant timer already fired, but the original socket is current
+      }
       assert.equal(s.phone.act({ do: 'send', msg: { t: T.MEDIA_SAVE, ids: ['second'] } }), true);
     }
     else s.move('ip');
@@ -587,15 +594,165 @@ test('changes after enumeration publish only verified leaves and intact folders'
   for (const id of ['edited', 'loose', 'inside']) fs.appendFileSync(path.join(s.dir, files[id]), 'edited in place');
   const lstatSync = t.mock.method(fs, 'lstatSync');
   const statSync = t.mock.method(fs, 'statSync');
-  blocked.resolve();
-  const expected = [path.join(a, 'design.txt'), b];
-  assert.deepEqual((await complete).placed, expected);
+  await new Promise(resolve => setImmediate(resolve));
   for (const stat of [lstatSync, statSync]) {
     assert.ok(!stat.mock.calls.some(c => String(c.arguments[0]).startsWith(s.dir)));
   }
+  blocked.resolve();
+  const expected = [path.join(a, 'design.txt'), b];
+  assert.deepEqual((await complete).placed, expected);
   assert.equal(s.drop.recent[0].path, expected[0]);
   assert.deepEqual(reveal.mock.calls.map(c => c.arguments), [[expected[0]]]);
   assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[expected]]);
+});
+
+test('publication rechecks an early leaf and folder after a later async stat', { timeout: 5000 }, async (t) => {
+  const s = setup(t, false);
+  Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
+  const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
+  const clipboard = t.mock.method(require('../../shared/pastefiles.js'), 'toClipboard', async () => {});
+  const folder = path.join(s.dir, 'Project');
+  const inside = path.join(folder, 'inside.txt');
+  const loose = path.join(s.dir, 'loose.txt');
+  const last = path.join(s.dir, 'last.txt');
+  const entered = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  t.after(held.resolve);
+  const lstat = fs.promises.lstat;
+  const checked = [];
+  t.mock.method(fs.promises, 'lstat', async (file, ...args) => {
+    if (file === last) {
+      entered.resolve();
+      await held.promise;
+    }
+    const stat = await lstat(file, ...args);
+    checked.push(file);
+    return stat;
+  });
+  const complete = batchDone(s);
+  for (const [id, rel] of [['loose', 'loose.txt'], ['inside', 'Project/inside.txt'], ['last', 'last.txt']]) {
+    s.offer('late-change', { id, drop: 'send', count: 3, rel });
+    assert.equal((await receiveFile(s, id)).ok, true);
+  }
+  await entered.promise;
+  assert.ok(checked.includes(loose));
+  assert.equal(checked.filter(file => file === folder).length, 2, 'both folder stamps already returned');
+  fs.appendFileSync(loose, 'locally edited');
+  fs.writeFileSync(path.join(folder, 'personal.txt'), 'locally added');
+  held.resolve();
+
+  assert.deepEqual((await complete).placed, [inside, last]);
+  assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[[inside, last]]]);
+  assert.equal(s.drop.recent[0].path, inside);
+  fs.appendFileSync(inside, 'another local edit');
+  s.drop.reveal(0);
+  assert.deepEqual(reveal.mock.calls.map(c => c.arguments), [[inside]]);
+});
+
+test('verification times out with only one stat in flight and leaves no queued work', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup(t, false);
+  s.settings.files.acceptDrops = true;
+  const entered = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  t.after(held.resolve);
+  const lstat = fs.promises.lstat;
+  const stats = t.mock.method(fs.promises, 'lstat', async (...args) => {
+    entered.resolve();
+    await held.promise;
+    return lstat(...args);
+  });
+  const complete = s.drop._completeBatch.bind(s.drop);
+  const finish = t.mock.method(s.drop, '_completeBatch', (...args) => complete(...args));
+  const publish = t.mock.fn();
+  s.drop.on('batch', publish);
+  for (const id of ['first', 'second', 'third']) {
+    s.offer('timed', { id, drop: 'send', count: 3, rel: id + '.txt' });
+    assert.equal((await receiveFile(s, id)).ok, true);
+  }
+  await entered.promise;
+  assert.equal(stats.mock.callCount(), 1);
+  t.mock.timers.tick(120000);
+  await finish.mock.calls[0].result;
+  assert.equal(s.drop.batches.size, 0);
+  assert.deepEqual(s.sent.filter(m => m.t === T.FILES_DONE), [{ t: T.FILES_DONE, batch: 'timed', ok: false, files: 3 }]);
+  held.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stats.mock.callCount(), 1);
+  assert.equal(publish.mock.callCount(), 0);
+});
+
+test('a quiet partly offered legacy batch expires while later healthy offers can finish', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup(t, false);
+  s.settings.files.acceptDrops = true;
+  s.offer('abandoned', { id: 'old', drop: 'send', count: 3, rel: 'abandoned.txt' });
+  const abandoned = s.drop.batches.get('abandoned');
+  assert.equal(abandoned.reserved.size, 1);
+  s.receive({ t: T.FILE_CANCEL, id: 'old' });
+  s.offer('healthy', { id: 'first', drop: 'send', count: 2, rel: 'first.txt' });
+  assert.equal((await receiveFile(s, 'first')).ok, true);
+  t.mock.timers.tick(119999);
+  assert.equal(s.drop.batches.size, 2);
+  s.offer('healthy', { id: 'second', drop: 'send', count: 2, rel: 'second.txt' });
+  t.mock.timers.tick(1);
+  assert.deepEqual([...s.drop.batches.keys()], ['healthy']);
+  assert.equal(s.drop.active.has('old'), false);
+  assert.equal(abandoned.reserved.size, 0);
+  const complete = batchDone(s);
+  assert.equal((await receiveFile(s, 'second')).ok, true);
+  assert.equal((await complete).ok, true);
+  assert.deepEqual(s.sent.filter(m => m.t === T.FILES_DONE).map(m => [m.batch, m.ok, m.cancelled]),
+    [['abandoned', false, undefined], ['healthy', true, undefined]]);
+});
+
+test('real sender Pause during mixed verification saves the continuation before Resume', { timeout: 5000 }, async (t) => {
+  const s = setup(t, false);
+  const { sender, sent, source } = senderFor(t, s);
+  s.settings.files.acceptDrops = true;
+  const project = path.join(source, 'Project');
+  fs.mkdirSync(project);
+  const missing = path.join(project, 'missing.txt');
+  const good = path.join(project, 'good.txt');
+  const received = path.join(s.dir, 'Project', 'good.txt');
+  fs.writeFileSync(missing, bytes);
+  fs.writeFileSync(good, bytes);
+  s.host.on('sent', m => {
+    const offer = sent.find(offer => offer.t === T.FILE_OFFER && offer.id === m.id);
+    if (m.t === T.FILE_ACCEPT && offer?.name === 'missing.txt' && !offer.cont) fs.unlinkSync(missing);
+  });
+
+  const entered = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  t.after(held.resolve);
+  const lstat = fs.promises.lstat;
+  let blocked = false;
+  t.mock.method(fs.promises, 'lstat', async (file, ...args) => {
+    if (file === received && !blocked) {
+      blocked = true;
+      entered.resolve();
+      await held.promise;
+    }
+    return lstat(file, ...args);
+  });
+
+  const { batch } = sender.sendBatch([project], 'send');
+  await entered.promise;
+  assert.equal(sender.outgoing.size, 0);
+  assert.equal(sender.view.outBatches[0].canPause, true);
+  assert.equal(sender.pause(batch), true);
+  assert.equal(sent.at(-1).pause, true);
+  assert.equal(sent.at(-1).batch, batch);
+  assert.ok(s.drop.kept.has(batch));
+  assert.equal(sender.outbox.view.length, 1);
+  fs.writeFileSync(missing, bytes);
+  const complete = batchDone(s);
+  assert.equal(sender.resume(sender.outbox.view[0].id), true);
+  held.resolve();
+  const result = await complete;
+  assert.deepEqual(result.placed, [path.join(s.dir, 'Project')]);
+  assert.equal(result.ok, true);
+  assert.equal(s.sent.some(m => m.t === T.FILES_DONE && m.batch === batch), false);
 });
 
 test('an explicit Save cannot adopt a new route during final placement', { timeout: 5000 }, async (t) => {

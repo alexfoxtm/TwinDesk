@@ -18,18 +18,21 @@ Module._load = function (id, ...args) {
   return load.call(this, id, ...args);
 };
 const FileRecv = require('../filerecv.js');
+const LinuxFileRecv = require('../../linux/filerecv.js');
+const FileDrop = require('../filedrop.js');
+const LinuxFileDrop = require('../../linux/filedrop.js');
 Module._load = load;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 15));
 // Real files: their close, link and rename can take longer than a tick on a busy machine.
 const until = async (done, ms = 2000) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await tick(); };
 const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
-function fixture(t) {
+function fixture(t, Receiver = FileRecv) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-recv-'));
   activeDir = dir;
   const sent = [], batches = [];
   const link = Object.assign(new EventEmitter(), { send: (m) => sent.push(m) });
-  const recv = new FileRecv({ link, settings: { files: { acceptFromMac: true } }, helper: { request: async () => ({ path: dir }) }, onChange() {}, onBatch: (b) => batches.push(b) });
+  const recv = new Receiver({ link, settings: { files: { acceptFromMac: true } }, helper: { request: async () => ({ path: dir }) }, onChange() {}, onBatch: (b) => batches.push(b) });
   t.after(async () => { link.emit('closed'); await tick(); fs.rmSync(dir, { recursive: true, force: true }); });
   const offer = (id, name, size, extra = {}) => link.emit(P.T.FILE_OFFER, { id, name, size, ...extra });
   const chunk = (id, data, seq = 0) => link.emit(P.T.FILE_CHUNK, { id, data, seq });
@@ -218,4 +221,94 @@ test('files the phone was asked for are taken with Take files from off (#239)', 
   await until(() => f.sent.some((m) => m.t === P.T.FILES_DONE && m.batch === 'p'));
   assert.ok(f.sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'photo'), 'the asked-for photo is accepted');
   assert.ok(fs.existsSync(path.join(f.dir, 'PXL_1.jpg')));
+});
+
+test('authenticated explicit batch cancellation retires incomplete PC receives', async (t) => {
+  for (const [name, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]]) {
+    await t.test(name, async (t) => {
+      const f = fixture(t, Receiver);
+      const route = {};
+      f.link.outbound = f.link.screenSocket = () => route;
+      const batch = { drop: 'send', batch: 'partial', count: 3 };
+      f.offer('first', 'one.txt', 1, batch);
+      f.offer('second', 'two.txt', 1, batch);
+      f.link.emit(P.T.FILE_CANCEL, { id: 'first' }, route);
+      assert.equal(f.recv.batches.has(batch.batch), true, 'a plain failure affects one file');
+      assert.equal(f.recv.bfiles.has('second'), true);
+      f.link.emit(P.T.FILE_CANCEL, { id: 'first', batch: batch.batch }, {});
+      assert.equal(f.recv.batches.has(batch.batch), true, 'a stale ingress cannot cancel it');
+      f.link.emit(P.T.FILE_CANCEL, { id: 'first', batch: batch.batch }, route);
+      f.link.emit(P.T.FILE_CANCEL, { id: 'second', batch: batch.batch }, route);
+      f.offer('late', 'three.txt', 1, batch);
+      assert.equal(f.recv.batches.has(batch.batch), false);
+      assert.equal(f.recv.bfiles.size, 0);
+      assert.deepEqual(f.batches, []);
+      assert.deepEqual(f.sent.filter(m => m.t === P.T.FILES_DONE),
+        [{ t: P.T.FILES_DONE, batch: batch.batch, ok: false, cancelled: true, files: 0 }]);
+      assert.equal(f.sent.at(-1).t, P.T.FILE_REFUSE);
+    });
+  }
+});
+
+test('PC senders stop an early terminal failure and settle local cancellation once', async (t) => {
+  for (const [name, Sender] of [['Windows', FileDrop], ['Linux', LinuxFileDrop]]) {
+    await t.test(name, async (t) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-send-'));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const files = ['one.txt', 'two.txt'].map(file => path.join(dir, file));
+      for (const file of files) fs.writeFileSync(file, Buffer.alloc(6 * 1024 * 1024));
+      const pending = new Map();
+      const cancelled = [];
+      const fx = {
+        parallelFor: () => 2, usable: () => true, endFields: () => ({}),
+        send(id) {
+          const transfer = Promise.withResolvers();
+          pending.set(id, transfer);
+          return transfer.promise;
+        },
+        cancel(id) {
+          cancelled.push(id);
+          pending.get(id)?.reject(new Error('stopped'));
+          pending.delete(id);
+        },
+      };
+      const sent = [], progress = [];
+      const link = Object.assign(new EventEmitter(), { status: { state: 'connected' }, fx, bufferedAmount: 0 });
+      link.send = m => {
+        sent.push(m);
+        if (m.t === P.T.FILE_OFFER) link.emit(P.T.FILE_ACCEPT, { t: P.T.FILE_ACCEPT, id: m.id });
+        return true;
+      };
+      const sender = new Sender({ link, settings: { files: {} }, onProgress() {}, onBatchProgress: b => progress.push(b) });
+      t.after(() => sender.cancel());
+      const { batch } = sender.sendBatch(files, 'send', 'early-failure');
+      await until(() => pending.size === 2);
+      const [fast, waiting] = [...pending.keys()];
+      pending.get(waiting).resolve('checksum');
+      await until(() => sender.waiters.has(waiting));
+      assert.ok(sender.waiters.has(waiting), 'an active file awaits its own acknowledgement');
+      link.emit(P.T.FILES_DONE, { batch, ok: false });
+      await until(() => sender.sending === 0);
+      assert.equal(sender.sending, 0);
+      assert.equal(sender.active.size, 0);
+      assert.equal(sender.waiters.size, 0);
+      assert.deepEqual(new Set(cancelled), new Set([fast, waiting]));
+      assert.equal(sent.some(m => m.t === P.T.FILE_END && m.id === fast), false);
+
+      const next = sender.sendBatch([files[0]], 'send', 'local-cancel').batch;
+      await until(() => pending.size === 1);
+      const id = pending.keys().next().value;
+      pending.get(id).resolve('checksum');
+      await until(() => sender.waiters.has(id));
+      link.emit(P.T.FILE_DONE, { t: P.T.FILE_DONE, id, ok: true });
+      await until(() => sender.active.size === 0);
+      assert.equal(sender.active.size, 0);
+      sender.cancel();
+      link.emit(P.T.FILES_DONE, { batch: next, ok: false });
+      assert.ok(sent.some(m => m.t === P.T.FILE_CANCEL && m.id === id && m.batch === next));
+      assert.deepEqual(progress.filter(b => b.done).map(b => b.ok), [false, false]);
+      assert.equal(sender.sent.length, 2);
+      assert.equal(sender.last.text, 'Cancelled');
+    });
+  }
 });

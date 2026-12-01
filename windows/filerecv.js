@@ -49,17 +49,31 @@ class FileRecv {
     // Send files batches that didn't finish (paused, cut off): their folders, so the rest (file.offer
     // cont: the first batch's id, shared/outbox.js) goes into them, not into "Photos 2".
     this.kept = new Map(); // first batch id → {dir, tops, placed, at}
+    this.cancelledBatches = new Set();
     const link = this.link;
     link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
     link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
     link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
-    link.on(T.FILE_CANCEL, (m) => {
+    link.on(T.FILE_CANCEL, (m, ws) => {
       const f = this.bfiles.get(m.id);
+      if (!m.pause && typeof m.batch === 'string' && m.batch) {
+        const b = this.batches.get(m.batch);
+        // The scoped link authenticates the peer. Ignore a cancel from a superseded route.
+        if (!b || (f && f.batch !== m.batch) || (ws && link.outbound && link.outbound() !== ws)) return;
+        this.cancelledBatches.add(m.batch);
+        this.batches.delete(m.batch);
+        if (b.cont && this.kept.get(b.cont)?.placed === b.placed) this.kept.delete(b.cont);
+        for (const file of this.bfiles.values()) if (file.batch === m.batch) this._batchFail(file, null);
+        link.send({ t: T.FILES_DONE, batch: m.batch, ok: false, cancelled: true, files: b.ok });
+        this.onChange();
+        return;
+      }
       if (!f) return this._drop(m.id);
       if (m.pause) this._paused(f.batch); // the sender paused it: the batch ends here quietly
       this._batchFail(f, null);
     });
     link.on('closed', () => {
+      this.cancelledBatches.clear();
       for (const [batch, b] of this.batches) this._keep(batch, b);
       for (const id of [...this.files.keys()]) this._drop(id);
       for (const f of [...this.bfiles.values()]) this._batchFail(f, null);
@@ -240,6 +254,7 @@ class FileRecv {
     const count = Number(m.count);
     if (typeof m.batch !== 'string' || !m.batch || m.batch.length > 128 || !Number.isInteger(count) || count < 1 || count > 10000) return refuse('bad_message');
     if (!Number.isSafeInteger(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
+    if (this.cancelledBatches.has(m.batch)) return refuse('not_allowed');
     const rel = safeRel(m.rel || m.name);
     if (!rel) return refuse('bad_message');
     let b = this.batches.get(m.batch);
@@ -302,7 +317,7 @@ class FileRecv {
       this.placements.add(f.final.toLowerCase());
       try {
         receipt = await placeFile(f, f.final);
-        if (this.bfiles.get(f.id) !== f) return removePlaced(f.final, receipt);
+        if (this.bfiles.get(f.id) !== f || this.batches.get(f.batch) !== batch) return removePlaced(f.final, receipt);
         if (!sameFile(receipt, placedIdentity(f.final))) throw new Error('The received file moved during placement');
       } catch (e) {
         return this._batchFail(f, e.message);
