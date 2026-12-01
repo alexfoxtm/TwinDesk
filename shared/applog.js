@@ -30,10 +30,6 @@ let folder = '';
 let fd = null; // TwinDesk.log, written in order with crash()'s lines (a stream's end() is too late to rename on Windows)
 let size = 0;
 let started = false;
-let last = ''; // the previous console line; a count belongs to the file that holds it
-let repeats = 0; // the same line again since it was written
-let told = 0; // … of which the log already has a count
-let firstAt = '';
 let terminal = console.error.bind(console); // the console before start(): the terminal only
 let consoleDead = false; // its pipe is gone (no terminal when launched from the menu): nothing more goes out to it
 const crashes = new Map(); // kind + the first line of the stack -> how often it came back, and when it started
@@ -46,16 +42,6 @@ function dir() {
 const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');
 const stamp = () => new Date().toISOString();
 
-function ensureFolder() {
-  if (!folder) return false;
-  try {
-    fs.mkdirSync(folder, { recursive: true });
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
 function openStream() {
   try {
     size = fs.statSync(file(0)).size;
@@ -63,48 +49,6 @@ function openStream() {
     size = 0;
   }
   fd = fs.openSync(file(0), 'a');
-}
-
-// Mole and other cleaners delete ~/Library/Logs/<app> while this process still holds TwinDesk.log.
-// The old descriptor keeps a deleted inode (nlink 0); writing there never recreates the path.
-// A replacement at the same path has a different inode, so the stale descriptor is closed first.
-function streamStale() {
-  if (fd === null) return true;
-  let openStat;
-  try { openStat = fs.fstatSync(fd); } catch (_) { return true; }
-  if (!openStat || openStat.nlink === 0) return true;
-  try {
-    const pathStat = fs.statSync(file(0));
-    if (openStat.ino && pathStat.ino && (openStat.dev !== pathStat.dev || String(openStat.ino) !== String(pathStat.ino))) return true;
-  } catch (_) {
-    return true;
-  }
-  return false;
-}
-
-// A pending "line above" belongs to the file that was just replaced. Reset when that descriptor
-// closes or a new one opens. A log that cannot be opened leaves the count alone, so the terminal
-// still suppresses a looping line.
-function resetRepeat() {
-  last = '';
-  repeats = told = 0;
-  firstAt = '';
-}
-
-function ensureStream() {
-  if (!folder || !streamStale()) return;
-  const hadDescriptor = fd !== null;
-  if (hadDescriptor) {
-    closeFd();
-    resetRepeat();
-  }
-  try {
-    if (!ensureFolder()) return;
-    openStream();
-    if (!hadDescriptor) resetRepeat();
-  } catch (_) {
-    fd = null;
-  }
 }
 
 function closeFd() {
@@ -116,7 +60,6 @@ function closeFd() {
 // TwinDesk.log -> .1.log -> .2.log; the oldest goes.
 function rotate() {
   closeFd(); // closed before the rename: Windows doesn't rename an open file
-  ensureFolder();
   for (let i = KEEP - 1; i > 0; i--) {
     try { fs.renameSync(file(i - 1), file(i)); } catch (_) { /* not there yet */ }
   }
@@ -127,8 +70,7 @@ function rotate() {
   }
 }
 
-function write(line, checked) {
-  if (!checked) ensureStream();
+function write(line) {
   if (fd === null) return;
   const bytes = Buffer.byteLength(line);
   if (size + bytes > maxBytes) rotate();
@@ -164,7 +106,6 @@ function watchPipe(stream) {
 // crash.log (what people send with a bug report) is kept to crashMax × 2 (crash.log, crash.1.log),
 // TwinDesk.log keeps the same line under its own cap.
 function crashLine(line) {
-  ensureFolder();
   const f = path.join(folder, 'crash.log');
   try {
     if (fs.statSync(f).size + Buffer.byteLength(line) > crashMax) fs.renameSync(f, path.join(folder, 'crash.1.log'));
@@ -218,6 +159,10 @@ function start(app, opts = {}) {
   // own log (the journal, ~/.xsession-errors, which nothing caps), a second copy of TwinDesk.log.
   // #239: 52 GB of it during a reconnect loop. Only TwinDesk.log then.
   if (opts.quietConsole !== undefined ? opts.quietConsole : (app.isPackaged && process.platform === 'linux' && !(process.stdout && process.stdout.isTTY))) consoleDead = true;
+  let last = '';
+  let repeats = 0; // the same line again since it was written
+  let told = 0; // … of which the log already has a count
+  let firstAt = '';
   const flush = () => {
     if (repeats > told) write(`${stamp()} (the line above ${repeats} more time${repeats === 1 ? '' : 's'} since ${firstAt})\n`);
     repeats = told = 0;
@@ -228,18 +173,11 @@ function start(app, opts = {}) {
       let text;
       try { text = `${level === 'log' || level === 'info' ? '' : level.toUpperCase() + ' '}${util.format(...args)}`; } catch (_) { return; }
       // The same line over and over (a loop): written once, then counted; the count at 10, 100, 1000…
-      // A new file (the log was removed or replaced) is not a repeat of the previous destination.
-      // Reopen before classifying. The first write used to clear `last` while it replaced the
-      // file, so the new file's first line was stored twice and never counted. Opening is what
-      // clears it; a failed open does not, or the terminal would print the loop again.
-      const stale = streamStale();
-      if (stale) ensureStream();
-      const checked = !stale || fd !== null;
       if (text === last) {
         if (!repeats) firstAt = stamp();
         repeats++;
         if (repeats >= 10 && milestone(repeats)) {
-          write(`${stamp()} (the line above ${repeats} more times so far, since ${firstAt})\n`, checked);
+          write(`${stamp()} (the line above ${repeats} more times so far, since ${firstAt})\n`);
           told = repeats;
         }
         return;
@@ -249,7 +187,7 @@ function start(app, opts = {}) {
       if (!consoleDead) {
         try { orig(...args); } catch (_) { consoleDead = true; /* no terminal (EPIPE) */ }
       }
-      try { write(`${stamp()} ${text}\n`, checked); } catch (_) { /* best effort */ }
+      try { write(`${stamp()} ${text}\n`); } catch (_) { /* best effort */ }
     };
   }
   write(`${stamp()} ---- TwinDesk ${app.getVersion()} started (${process.platform} ${process.arch}, Electron ${process.versions.electron || ''}) ----\n`);
@@ -282,7 +220,6 @@ function pct(sorted, p) {
 // a log full of measurements hid what happened). Before start() (no folder): the console.
 function statsLine(line) {
   if (!folder) return void console.log(line);
-  ensureFolder();
   const f = path.join(folder, 'link-stats.log');
   try {
     let n = 0;

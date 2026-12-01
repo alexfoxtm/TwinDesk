@@ -64,168 +64,86 @@ const MAX_IPA = 4 * 1024 * 1024 * 1024;
 const RELEASE_API = 'https://api.github.com/repos/InukaAsith/TwinDesk/releases/latest';
 const RELEASE_MS = 6 * 60 * 60 * 1000;
 const { compare } = require('./updates.js');
-const { redactDiagnostics: redactLog } = require('./redact-diagnostics.js');
 const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+const RENEW_FAILED_TEXT = 'Xcode could not renew TwinDesk’s profiles';
+const CAUSE_CAP = 8192;
+const SECRET_WORD = /\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie|bearer)\b/i;
+const SECRET_ASSIGN = /\b(password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/i;
 
-// The log and the page can show a command failure. They cannot show a password, token, key, or
-// authorization value that a tool printed beside it. The shared sanitizer removes complete
-// structured and serialized values before a line is chosen or the text is formatted.
-// One error's stderr and message are sanitized once. Stdout is never emitted.
-const redactedFields = new WeakMap();
-function redactedField(error, field) {
-  if (!error || typeof error !== 'object') return redactLog(error == null ? '' : String(error));
-  let bag = redactedFields.get(error);
-  if (!bag) { bag = new Map(); redactedFields.set(error, bag); }
-  if (!bag.has(field)) bag.set(field, redactLog(error[field] == null ? '' : String(error[field])));
-  return bag.get(field);
+function writeLog(log, line) {
+  try { log(line); } catch { /* a log failure must not change the refresh result */ }
 }
 
-const CREDENTIAL_LABEL = /^(?:(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*)+$/i;
+function safeCommand(cmd) {
+  const text = String(cmd || '').trim();
+  if (!text) return '';
+  const base = path.basename(text.split(/\s+/)[0] || '');
+  if (/[{\[]/.test(text) || (text.match(/"/g) || []).length % 2 || SECRET_WORD.test(text)) return base;
+  return text;
+}
 
-function substantive(value) {
-  const text = String(value || '').replace(/\s+/g, ' ').trim();
-  if (!text || text === '[redacted]' || text === '[private key]') return '';
-  const masked = /\[(?:redacted|private key)\]/.test(text);
-  let visible = text.replace(/\[(?:redacted|private key)\]/g, '').replace(/\s+/g, ' ').trim();
-  visible = visible.replace(/^[\s"'{},:[\]]+|[\s"'{},:[\]]+$/g, '').trim();
-  if (!visible || CREDENTIAL_LABEL.test(visible)) return '';
-  if (masked) {
-    visible = visible.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, '');
-    visible = visible.replace(/^[\s"'{},:[\]]+|[\s"'{},:[\]]+$/g, '').trim();
+// A serialized, quoted-open, cut, or unfinished record is not a cause. Complete plain lines can be.
+function redactCause(text) {
+  const raw = String(text ?? '');
+  if (!raw.trim() || raw.includes('\0') || raw.includes('\u2026') || raw.includes('[truncated]')) return '';
+  if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(raw)) return '';
+  let body = raw.length > CAUSE_CAP ? raw.slice(0, raw.lastIndexOf('\n', CAUSE_CAP) + 1) : raw;
+  if (!body.trim()) return '';
+  const trimmed = body.trim();
+  if (/^[{\[<"]/.test(trimmed) || (trimmed.match(/"/g) || []).length % 2) return '';
+  const ended = body.endsWith('\n');
+  const lines = body.split('\n');
+  if (ended) lines.pop();
+  else if (lines.length > 1) lines.pop();
+  const kept = [];
+  for (const line of lines) {
+    const item = line.trim();
+    if (!item) continue;
+    if (/^[{\[<"]/.test(item) || (item.match(/"/g) || []).length % 2) return '';
+    if (/'/.test(item) && SECRET_WORD.test(item) && (item.match(/'/g) || []).length % 2) return '';
+    if (SECRET_WORD.test(item) && !SECRET_ASSIGN.test(item)) return '';
+    const redacted = item.replace(new RegExp(SECRET_ASSIGN.source, 'gi'), '$1$2[redacted]').replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]');
+    if (/\bBearer\s+(?!\[redacted\])/i.test(redacted)) return '';
+    const visible = redacted.replace(/\[redacted\]/g, '').replace(SECRET_WORD, '').replace(/[:=]/g, '').trim();
+    if (!visible) continue;
+    kept.push(redacted);
   }
-  if (!visible || CREDENTIAL_LABEL.test(visible)) return '';
-  return visible;
+  const cause = kept.join(' ').replace(/\s+/g, ' ').trim();
+  if (!cause || !/[a-z]/i.test(cause.replace(/\[redacted\]/g, ''))) return '';
+  return cause.slice(0, 180);
 }
 
-// A sanitized record may be decoded once, and a standalone JSON string once more, only to choose
-// the page line. The stored diagnostic is not rewritten.
-function namedReason(text) {
-  const trimmed = String(text || '').trim();
-  if (!/^[{\["]/.test(trimmed)) return '';
-  let value;
-  try { value = JSON.parse(trimmed); } catch { return ''; }
-  if (typeof value === 'string') {
-    const safe = redactLog(value);
-    const inner = safe.trim();
-    if (!/^[{\[]/.test(inner)) return substantive(safe);
-    try { value = JSON.parse(inner); } catch { return substantive(safe); }
+function statusOf(failure) {
+  const signal = typeof failure.signal === 'string' ? failure.signal.trim() : '';
+  if (signal) return { page: `signal ${signal}`, log: `signal: ${signal}` };
+  if (typeof failure.code === 'number') return { page: `exited ${failure.code}`, log: `exit: ${failure.code}` };
+  if (typeof failure.code === 'string' && failure.code) return { page: `status ${failure.code}`, log: `status: ${failure.code}` };
+  return null;
+}
+
+function describeCommandFailure(failure) {
+  if (!failure || typeof failure !== 'object') return null;
+  const command = safeCommand(failure.cmd);
+  if (!command) return null;
+  const status = statusOf(failure);
+  const bin = path.basename(command.split(/\s+/)[0]);
+  if (failure.truncated) {
+    return { page: `${bin}${status ? ` ${status.page}` : ''}`.slice(0, 250), log: `command: ${command}; ${status ? status.log : 'status: unknown'}`, cause: '' };
   }
-  const record = Array.isArray(value) ? value.find((item) => item && typeof item === 'object') : value;
-  if (!record || typeof record !== 'object') return '';
-  for (const key of ['reason', 'message', 'detail', 'description']) {
-    if (typeof record[key] === 'string') {
-      const picked = substantive(redactLog(record[key]));
-      if (picked && !/^(?:bearer|authorization)\b/i.test(picked)) return picked;
-    }
-  }
-  return '';
+  const stderr = Buffer.isBuffer(failure.stderr) ? failure.stderr.toString('utf8') : String(failure.stderr ?? '');
+  const cause = redactCause(stderr);
+  const page = `${bin}${status ? ` ${status.page}` : ''}${cause ? `: ${cause}` : ''}`;
+  const log = `command: ${command}; ${status ? status.log : 'status: unknown'}${cause ? `; cause: ${cause}` : ''}`;
+  return { page: page.slice(0, 250), log, cause };
 }
 
-const PAGE_BOUND = 8192;
-const PAGE_EDGE = ' \t\r\n"\',:={}[]';
-
-function trimEdges(text) {
-  let start = 0;
-  let end = text.length;
-  while (start < end && PAGE_EDGE.includes(text[start])) start += 1;
-  while (end > start && PAGE_EDGE.includes(text[end - 1])) end -= 1;
-  return text.slice(start, end);
+function curatedMessage(error) {
+  const message = typeof error?.message === 'string' ? error.message.trim() : '';
+  if (!message || message.startsWith('Command failed') || message.includes('\n') || /^[{\[<"]/.test(message)) return '';
+  return str(message, 250);
 }
 
-function choosePageLine(raw) {
-  const line = raw.trim();
-  if (!line || line === '{' || line === '}' || line === '[' || line === ']') return '';
-  const withoutMasks = line.replace(/\[(?:redacted|private key)\]/g, '');
-  const remainder = trimEdges(withoutMasks);
-  if (!remainder || /^(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\s*[:=]?$/i.test(remainder)) return '';
-  if (withoutMasks !== line) {
-    return trimEdges(withoutMasks.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, ''));
-  }
-  return line;
-}
-
-function pageLine(text) {
-  const bounded = String(text || '').slice(0, PAGE_BOUND);
-  const named = namedReason(bounded);
-  if (named && !/^(?:bearer|authorization)\b/i.test(named)) return named;
-  let fallback = '';
-  let offset = 0;
-  while (offset < bounded.length) {
-    let end = offset;
-    while (end < bounded.length && bounded[end] !== '\n' && bounded[end] !== '\r') end += 1;
-    const chosen = choosePageLine(bounded.slice(offset, end));
-    if (chosen && /\berror\b|\bcould not\b|\bfailed\b|\bmissing\b|\bunavailable\b|\bno profiles\b/i.test(chosen)) return chosen;
-    if (chosen && !fallback) fallback = chosen;
-    if (end >= bounded.length) break;
-    offset = end + (bounded[end] === '\r' && bounded[end + 1] === '\n' ? 2 : 1);
-  }
-  return fallback;
-}
-
-function hasCommandMeta(error) {
-  if (!error || typeof error !== 'object') return false;
-  if (typeof error.cmd === 'string' && error.cmd.trim()) return true;
-  if (error.stderr != null && String(error.stderr) !== '') return true;
-  if (error.signal != null && String(error.signal) !== '') return true;
-  return error.code != null && error.code !== '';
-}
-
-// What Refresh now shows. A signal with no exit code, a message-only failure, and stderr are all
-// redacted before anything is selected. A numeric exit keeps the command's own reason.
-function utf8Prefix(text, budget) {
-  const source = String(text ?? '');
-  let bytes = 0;
-  let end = 0;
-  while (end < source.length) {
-    const code = source.charCodeAt(end);
-    let units = 1;
-    let width = 1;
-    if (code >= 0x80 && code < 0x800) width = 2;
-    else if (code >= 0xD800 && code <= 0xDBFF) {
-      const next = source.charCodeAt(end + 1);
-      if (next >= 0xDC00 && next <= 0xDFFF) { width = 4; units = 2; }
-      else width = 3;
-    } else if (code >= 0x800) width = 3;
-    if (bytes + width > budget) break;
-    bytes += width;
-    end += units;
-  }
-  return { text: end === source.length ? source : source.slice(0, end), truncated: end < source.length };
-}
-
-function boundedRedacted(text, budget) {
-  const input = utf8Prefix(text, budget);
-  const clean = redactLog(input.text);
-  const output = utf8Prefix(clean, budget);
-  if (!input.truncated && !output.truncated) return output.text;
-  return `${output.text}\n[truncated]`;
-}
-
-function developerFailureMessage(error) {
-  if (!error) return 'Could not prepare or install TwinDesk';
-  const stderr = error && typeof error === 'object' ? error.stderr : '';
-  const message = error && typeof error === 'object' ? error.message : error;
-  const line = pageLine(boundedRedacted(stderr, PAGE_BOUND)) || pageLine(boundedRedacted(message, PAGE_BOUND));
-  const cmd = typeof error.cmd === 'string' ? error.cmd.trim() : '';
-  const bin = cmd ? path.basename(cmd.split(/\s+/)[0] || '') : '';
-  const coded = error.code != null && error.code !== '';
-  if (!coded) return str(line || 'Could not prepare or install TwinDesk', 250);
-  if (typeof error.code === 'number' && bin) return str(line ? `${bin} exited ${error.code}: ${line}` : `${bin} exited ${error.code}`, 250);
-  return str(line || String(error.code), 250);
-}
-
-// TwinDesk.log: the command, the real exit, OS code, or signal, and the complete redacted stderr
-// or message. Not stdout. The page summary stays short.
-function developerFailureLog(error) {
-  if (!hasCommandMeta(error)) return '';
-  const cmd = redactedField(error, 'cmd').trim();
-  const status = error.code != null && error.code !== '' ? error.code : (error.signal || '');
-  const stderr = error.stderr != null && String(error.stderr) !== '' ? String(error.stderr) : '';
-  const limit = 1024 * 1024;
-  const shown = boundedRedacted(stderr || error.message, limit);
-  return `command: ${cmd || '(none)'}; status: ${status}; ${stderr ? 'stderr' : 'message'}: ${shown}`;
-}
 const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), valid: info.valid === true } : null);
 const b64 = (v, n) => (typeof v === 'string' && v.length <= n && /^[A-Za-z0-9+/]+=*$/.test(v) ? v : '');
 
@@ -1058,8 +976,8 @@ class IosSign extends EventEmitter {
     if (!selected?.coreId || (automatic ? !(previous || armed) || c.auto === false || c.deviceAuto?.[udid] === false : udid !== this._udid())) return null;
     this.tried.set(`developer ${udid}`, Date.now());
     const note = (what) => {
-      const why = automatic ? (previous ? 'install receipt' : 'cached profiles') : 'manual';
-      this.log(`[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid} (${why}): ${what}`);
+      if (!automatic) return;
+      writeLog(this.log, `[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`);
     };
     note('started');
     const controller = new AbortController();
@@ -1070,12 +988,17 @@ class IosSign extends EventEmitter {
     try {
       const done = await this.developer.install(selected, controller.signal, {
         minExpiry: previous?.expires || 0, requireNewer: automatic,
-        // Profiles are renewed when they are missing, expired, or inside cfg.days. Refresh now uses
-        // that same rule: a cache still valid beyond cfg.days is re-signed without xcodebuild.
+        // Profiles are renewed (profile-only) when they run out within cfg.days, and always on Refresh now.
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
         onRenewal: (renewal) => {
           if (this.run !== r || controller.signal.aborted) return;
-          this.renewal = { udid, state: str(renewal?.state, 20), message: str(redactLog(renewal?.message), 250), at: Date.now() };
+          const detail = describeCommandFailure(renewal?.commandFailure);
+          const message = detail && renewal?.message === RENEW_FAILED_TEXT ? detail.page : renewal?.message;
+          this.renewal = { udid, state: str(renewal?.state, 20), message: str(message, 250), at: Date.now() };
+          if (detail) {
+            r.loggedCommand = true;
+            writeLog(this.log, `[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid}: ${detail.log}`);
+          }
           this._changed();
         },
       });
@@ -1091,21 +1014,20 @@ class IosSign extends EventEmitter {
       delete this.localArm[udid];
       delete this.armFloor[udid];
       note(`installed, profiles until ${new Date(done.expires * 1000).toISOString()}`);
-      if (!done.renewal && this.renewal && this.renewal.udid === udid) this.renewal = null;
       this._end(null, done);
       return done;
     } catch (error) {
-      const connectHint = selected.klass === 'iPad' ? 'Connect or unlock the iPad' : 'Connect or unlock the iPhone';
-      const plain = !hasCommandMeta(error) && error?.kind === 'xcode';
-      const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
-        : error?.kind === 'device' ? { kind: 'device', message: connectHint }
-          : plain ? { kind: 'xcode', message: str(redactLog(error.message), 250) }
-            : { kind: error?.kind || 'other', message: developerFailureMessage(error) };
-      note(`failed: ${failed.message}`);
-      if (!controller.signal.aborted) {
-        const detail = developerFailureLog(error);
-        if (detail) this.log(`[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid}: ${detail}`);
-      }
+      const hint = selected?.klass === 'iPad' ? 'Connect or unlock the iPad' : 'Connect or unlock the iPhone';
+      const detail = error?.kind === 'device' || controller.signal.aborted ? null : describeCommandFailure(error);
+      const curated = curatedMessage(error);
+      const message = controller.signal.aborted ? 'Stopped'
+        : error?.kind === 'device' ? hint
+          : detail ? detail.page
+            : curated || 'Could not prepare or install TwinDesk';
+      const failed = { kind: controller.signal.aborted ? 'stopped' : (error?.kind || 'other'), message: str(message, 250) };
+      const why = automatic ? (previous ? 'install receipt' : 'cached profiles') : 'manual';
+      writeLog(this.log, `[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid} (${why}): failed: ${failed.message}`);
+      if (detail && !r.loggedCommand) writeLog(this.log, `[ios-developer] ${automatic ? 'automatic' : 'manual'} refresh for ${udid}: ${detail.log}`);
       this._end(failed);
       return null;
     }

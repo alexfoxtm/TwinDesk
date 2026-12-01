@@ -21,15 +21,6 @@ const IPA = path.join(__dirname, 'ios-developer', 'TwinDesk.ipa');
 const STORED = (userData) => path.join(userData, 'ios-developer', 'TwinDesk.ipa');
 const NO_IPA = 'No TwinDesk iPad build stored yet';
 const RENEW_FAILED = 'Xcode could not renew TwinDesk’s profiles';
-
-function renewalCause(message) {
-  const text = String(message || '').trim();
-  if (!text || text === RENEW_FAILED) return '';
-  const marked = text.match(/\(([^()]*)\)\s*$/);
-  const cause = marked ? marked[1].trim() : (text.startsWith(RENEW_FAILED) ? text.slice(RENEW_FAILED.length).replace(/^[\s:.-]+/, '').trim() : '');
-  if (!cause || cause === RENEW_FAILED) return '';
-  return cause.slice(0, 180);
-}
 const EXPIRED_NOT_RENEWED = 'TwinDesk’s profiles for this device have expired and Xcode could not renew them. Renew them in Xcode, then Refresh now';
 const NONE_NOT_RENEWED = 'Xcode has no TwinDesk profiles for this device. Prepare them in Xcode, then Refresh now';
 
@@ -74,16 +65,6 @@ function connectError(klass) {
   return Object.assign(new Error(klass === 'iPad' ? 'Connect or unlock the iPad' : 'Connect or unlock the iPhone'), { kind: 'device' });
 }
 
-// An exec or filesystem failure already carries the command, exit, signal, or stderr. Replacing it
-// with a generic sentence drops the only diagnostic Refresh now can show.
-function commandFailure(error) {
-  if (!error || typeof error !== 'object') return false;
-  if (typeof error.cmd === 'string' && error.cmd.trim()) return true;
-  if (error.stderr != null && String(error.stderr) !== '') return true;
-  if (error.signal != null && String(error.signal) !== '') return true;
-  return error.code != null && error.code !== '';
-}
-
 function create({
   exec = promisify(execFile), ipa, ipas = ipa ? [ipa] : [IPA], tmp = os.tmpdir(), renewer = null,
   profileDirs = [
@@ -99,7 +80,7 @@ function create({
       return stdout;
     } catch (error) {
       signal?.throwIfAborted();
-      if (error && typeof error === 'object' && typeof error.cmd !== 'string') error.cmd = [file, ...args.map(String)].join(' ');
+      if (error && typeof error === 'object' && typeof error.cmd !== 'string') error.cmd = [file, ...args.map((arg) => String(arg))].join(' ');
       throw error;
     }
   }
@@ -123,12 +104,8 @@ function create({
 
   async function verifyTarget(selected, signal) {
     let devices;
-    try { devices = await list(signal); } catch (error) {
+    try { devices = await list(signal); } catch {
       signal.throwIfAborted();
-      if (commandFailure(error)) {
-        error.kind = 'device';
-        throw error;
-      }
       throw connectError(selected.klass);
     }
     const exact = devices.filter((d) => d.udid === selected.udid);
@@ -138,13 +115,8 @@ function create({
     try {
       const lock = await core(signal, ['device', 'info', 'lockState', '--device', target.coreId]);
       if (lock?.passcodeRequired !== false) throw connectError(target.klass);
-    } catch (error) {
+    } catch {
       signal.throwIfAborted();
-      if (error?.kind === 'device') throw error;
-      if (commandFailure(error)) {
-        error.kind = 'device';
-        throw error;
-      }
       throw connectError(target.klass);
     }
     return target;
@@ -154,34 +126,11 @@ function create({
     return (await command(signal, '/usr/bin/plutil', ['-extract', key, format, '-o', '-', plist])).trim();
   }
 
-  const BACKUP_MARK = '.twindesk-profile-backup-';
-  // A same-named file left in a backup is the copy this Mac moved aside. The live name is an
-  // arrival that was not allowed to replace it. Signing uses the preserved bytes.
-  async function preservedOriginals() {
-    const byName = new Map();
-    for (const dir of profileDirs) {
-      let names = [];
-      try { names = await fs.readdir(path.dirname(dir)); } catch { continue; }
-      for (const name of names) {
-        if (!name.startsWith(BACKUP_MARK)) continue;
-        const full = path.join(path.dirname(dir), name);
-        let entries = [];
-        try { entries = await fs.readdir(full, { withFileTypes: true }); } catch { continue; }
-        for (const entry of entries) {
-          if (!entry.isFile() || !entry.name.endsWith('.mobileprovision') || byName.has(entry.name)) continue;
-          byName.set(entry.name, path.join(full, entry.name));
-        }
-      }
-    }
-    return byName;
-  }
-
   async function profiles(work, udid, signal) {
     const chosen = new Map();
     let expired = false; // a profile that passed every check but has run out
     const plist = path.join(work, 'profile.plist');
     const now = Date.now();
-    const preserved = await preservedOriginals();
     for (const dir of profileDirs) {
       let files;
       try { files = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
@@ -192,7 +141,7 @@ function create({
         signal.throwIfAborted();
         if (!file.isFile() || !file.name.endsWith('.mobileprovision')) continue;
         try {
-          const raw = await fs.readFile(preserved.get(file.name) || path.join(dir, file.name));
+          const raw = await fs.readFile(path.join(dir, file.name));
           const snapshot = path.join(work, 'candidate.mobileprovision');
           await fs.writeFile(snapshot, raw);
           await fs.writeFile(plist, await command(signal, '/usr/bin/security', ['cms', '-D', '-i', snapshot]));
@@ -301,7 +250,6 @@ function create({
     if (typeof udid !== 'string' || !UDID.test(udid)) return 0;
     const exact = udid.toUpperCase();
     const stamps = [];
-    const preserved = await preservedOriginals();
     for (const dir of profileDirs) {
       let files;
       try { files = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
@@ -313,10 +261,6 @@ function create({
         const st = await fs.stat(path.join(dir, file.name)).catch(() => null);
         if (st) stamps.push(`${dir}/${file.name}\0${st.size}\0${st.mtimeMs}`);
       }
-    }
-    for (const file of preserved.values()) {
-      const st = await fs.stat(file).catch(() => null);
-      if (st) stamps.push(`${file}\0${st.size}\0${st.mtimeMs}`);
     }
     signal.throwIfAborted();
     const key = stamps.sort().join('\n');
@@ -333,11 +277,10 @@ function create({
     return expires;
   }
 
-  // renewWithin (seconds): missing, expired, or sooner than this are renewed through Xcode first
-  // (guarded, mac/ios-provision-profiles.js). force is what Refresh now passes; it does not renew a
-  // cache that is still valid beyond renewWithin. onRenewal({state, message, before, after}) hears
-  // the outcome; a blocked renewal still installs with valid cached profiles.
-  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force: _force = false, onRenewal } = {}) {
+  // renewWithin (seconds): profiles running out sooner are renewed through Xcode first (guarded,
+  // mac/ios-provision-profiles.js); force: Refresh now always asks. onRenewal({state, message,
+  // before, after}) hears the outcome; a blocked renewal still installs with valid cached profiles.
+  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force = false, onRenewal } = {}) {
     if (!selected || !UDID.test(selected.udid) || !CORE_ID.test(selected.coreId)) throw connectError(selected?.klass);
     const src = source();
     if (!src) throw new Error(NO_IPA);
@@ -351,8 +294,6 @@ function create({
         const dir = await fs.mkdtemp(path.join(work, 'profiles-'));
         try { return await profiles(dir, target.udid, signal); } finally { await fs.rm(dir, { recursive: true, force: true }); }
       };
-      let pendingAttempt = false;
-      if (renewer && typeof renewer.pendingAttempt === 'function') pendingAttempt = await renewer.pendingAttempt() === true;
       let selectedProfiles = null;
       let missing = null;
       try { selectedProfiles = await scan(); } catch (error) {
@@ -360,65 +301,38 @@ function create({
         missing = error;
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
-      // Bytes accepted before this attempt. A failed command does not replace them, and an
-      // identity failure does not adopt a later scan even when this snapshot was empty.
-      const cachedProfiles = selectedProfiles;
       let renewal = null;
-      const windowSec = Number(renewWithin) > 0 ? Number(renewWithin) : 3 * 86400;
-      const windowMs = windowSec * 1000;
-      const needsRenew = pendingAttempt || !selectedProfiles || before * 1000 - Date.now() <= windowMs;
-      if (renewer && needsRenew) {
+      if (renewer && (force || !selectedProfiles || before * 1000 - Date.now() <= renewWithin * 1000)) {
         let outcome;
-        try {
-          const renewOpts = { udid: target.udid, renewWithin: windowSec };
-          if (before > 0) renewOpts.baselineExpiry = before;
-          if (Number(minExpiry) > 0) renewOpts.minExpiry = Number(minExpiry);
-          outcome = await renewer.renew(signal, renewOpts);
-        } catch {
+        // The renew argument stays {udid}. The recorded check is not an approval: renew() runs it
+        // only after recover() succeeds, under the lock, and a read failure continues the renewal.
+        if (typeof renewer.recordProfileCheck === 'function') renewer.recordProfileCheck(signal, { renewWithin, minExpiry, validate: () => scan() });
+        try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
           signal.throwIfAborted();
           outcome = { state: 'failed', message: RENEW_FAILED };
         }
         renewal = { ...outcome, before };
         signal.throwIfAborted();
-        let scanned = null;
-        let scanError = null;
-        try { scanned = await scan(); } catch (error) {
+        const cachedProfiles = selectedProfiles;
+        try { selectedProfiles = await scan(); missing = null; } catch (error) {
           signal.throwIfAborted();
-          scanError = error;
-        }
-        const scannedMin = scanned ? minimum(scanned) : 0;
-        const scannedFresh = !!scanned && scannedMin * 1000 > Date.now();
-        const meetsFloor = !(Number(minExpiry) > 0) || scannedMin >= Number(minExpiry);
-        const notWorse = !cachedProfiles || scannedMin >= before;
-        const identityBlocked = renewal.identityCheckFailed === true
-          || (Array.isArray(renewal.identities) && renewal.identities.length > 0);
-        const adoptedBuild = renewal.built === true && renewal.state === 'current'
-          && !identityBlocked && scannedFresh && meetsFloor && notWorse;
-        const acceptedCache = renewal.built !== true && renewal.state === 'current'
-          && !identityBlocked && scannedFresh && meetsFloor;
-        const snapshotFresh = !!cachedProfiles && minimum(cachedProfiles) * 1000 > Date.now()
-          && (!(Number(minExpiry) > 0) || minimum(cachedProfiles) >= Number(minExpiry));
-        if ((adoptedBuild || acceptedCache) && !identityBlocked) {
-          selectedProfiles = scanned;
-          missing = null;
-        } else if (snapshotFresh) {
-          selectedProfiles = cachedProfiles;
-          missing = null;
-        } else {
+          missing = error;
           selectedProfiles = null;
-          missing = scanError || missing;
         }
+        // A blocked identity keeps the validated pre-attempt bytes and refuses output discovered later.
+        if (outcome.identityCheckFailed === true || (Array.isArray(outcome.identities) && outcome.identities.length > 0)) selectedProfiles = cachedProfiles;
         renewal.after = selectedProfiles ? minimum(selectedProfiles) : 0;
-        if (adoptedBuild && renewal.after > before) renewal.state = 'renewed';
-        if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state) && !identityBlocked) {
-          const guidance = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
-          const cause = renewalCause(renewal.message);
-          renewal.message = cause ? `${guidance} ${cause}` : guidance;
-        }
+        if (renewal.after > before && renewal.state !== 'account') renewal.state = 'renewed';
+        // 'the current profiles stay in use' (managed) only holds while valid profiles remain.
+        if (!selectedProfiles && ['managed', 'failed'].includes(renewal.state)) renewal.message = missing?.expired ? EXPIRED_NOT_RENEWED : NONE_NOT_RENEWED;
         onRenewal?.(renewal);
       }
       if (!selectedProfiles) {
-        if (renewal && renewal.state !== 'renewed' && renewal.message) throw Object.assign(new Error(renewal.message), { kind: 'xcode' });
+        if (renewal && renewal.state !== 'renewed' && renewal.message) {
+          const failure = Object.assign(new Error(renewal.message), { kind: 'xcode' });
+          if (renewal.commandFailure) Object.assign(failure, renewal.commandFailure);
+          throw failure;
+        }
         throw missing;
       }
       const components = [APP, ...EXTENSIONS].map((bundleId) => ({ bundleId, expires: selectedProfiles.get(bundleId).expires }));
@@ -442,9 +356,8 @@ function create({
       let result;
       try {
         result = await core(signal, ['device', 'install', 'app', '--device', target.coreId, app], 120);
-      } catch (error) {
+      } catch {
         signal.throwIfAborted();
-        if (commandFailure(error)) throw error;
         throw new Error('The device didn’t install TwinDesk');
       }
       if (!Array.isArray(result?.installedApplications) || !result.installedApplications.some((entry) => entry?.bundleID === APP || entry?.bundleIdentifier === APP)) {
@@ -463,7 +376,16 @@ function create({
 
 function str(v, n = 250) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 
-module.exports = { create, pairedDevices, pinnedIdentity, TEAM, IDENTITY, APP, IPA, STORED, NO_IPA };
+// The selected device's validated minimum expiry is past the renewal window and the receipt floor.
+function profilesCover(expires, renewWithin, minExpiry, now = Date.now()) {
+  const expiry = Number(expires);
+  const window = Number(renewWithin);
+  const floor = Number(minExpiry) || 0;
+  return Number.isFinite(expiry) && expiry > 0 && Number.isFinite(window)
+    && expiry * 1000 - now > window * 1000 && expiry >= floor;
+}
+
+module.exports = { create, pairedDevices, pinnedIdentity, profilesCover, TEAM, IDENTITY, APP, IPA, STORED, NO_IPA };
 
 // node mac/ios-developer-sign.js --verify FILE.ipa: the staging script's check, same inventory rules.
 if (require.main === module) {
