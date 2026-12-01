@@ -6,9 +6,9 @@
 // Stop all in the bar below. Devices not connected are shown with Wake. Mac, Windows and Linux; each page
 // maps its own state into the model below (docs/screen-mesh.md, the stream table).
 //
-//   const m = ShareMap.create({ assign(id, {mode: 'off'|'mirror'|'extend'|'default', displayId, displaySlot?, displayInstance?}), wake(id), add?(size), remove?(slot) })
+//   const m = ShareMap.create({ assign(id, {mode: 'off'|'mirror'|'extend'|'default', displayId, displaySlot?, displayInstance?}), wake(id), add?(size), remove?(slot, instance), main?: { mirror(id), size(value) } })
 //   body.append(m.el)
-//   m.render({ displays: [{id, name, w, h, primary}], virtual: {can, why},
+//   m.render({ displays: [{id, name, w, h, primary}], virtual: {can, why}, main?: {mirror, size, sizes, chooseMirror?},
 //              extras?: [{slot, instance, name, w, h, displayId}], add?: {can, why},
 //              targets: [{id, name, os, mode, displayId, status, canUseDefault?}], offline: [{id, name, os}], selected: id })
 // extras: virtual displays added on this page (Mac, Multi-device): each is a screen like the others once
@@ -30,6 +30,8 @@
     const bar = UI.el('div', { class: 'sm-bar' });
     el.append(UI.el('div', { class: 'sm-body' }, [side, main]), bar);
     let m = null, key = '', picked = null, dragging = null;
+    let mainMode = 'mirror';
+    let localMirror;
 
     const extraKey = (x) => `\u0000extra:${x.slot}:${x.instance}`;
     const findExtra = (key) => (m.extras || []).find((x) => extraKey(x) === key);
@@ -62,18 +64,71 @@
       picked = null;
     };
 
-    // o: {off, why, virtual}: a tile that can't be shared now (and why), drawn as a virtual display.
-    function tile(screen, label, sub, to, o = {}) {
-      const off = o.off !== undefined ? o.off : screen === VIRTUAL && !m.virtual.can;
-      const why = o.why !== undefined ? o.why : (m.virtual && m.virtual.why) || '';
-      const b = UI.el('button', { class: 'sm-tile' + (screen === VIRTUAL || o.virtual ? ' virtual' : '') + (to.length ? ' on' : '') + (picked === screen ? ' picked' : ''), attrs: { draggable: off ? 'false' : 'true', 'data-literal': '', 'aria-pressed': String(picked === screen) }, disabled: off }, [
+    function bindSource(b, screen, onPick) {
+      b.addEventListener('dragstart', (e) => {
+        if (b.disabled) { e.preventDefault(); return; }
+        dragging = screen;
+        e.dataTransfer.setData('text/plain', 'td-screen');
+        e.dataTransfer.effectAllowed = 'copy';
+        el.classList.add('dragging');
+      });
+      b.addEventListener('dragend', () => { dragging = null; el.classList.remove('dragging'); grid.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
+      b.onclick = onPick;
+      return b;
+    }
+
+    function tile(screen, label, sub, to, { off = false, why = '', virtual = false } = {}) {
+      const b = UI.el('button', { class: 'sm-tile' + (virtual ? ' virtual' : '') + (to.length ? ' on' : '') + (picked === screen ? ' picked' : ''), attrs: { draggable: off ? 'false' : 'true', 'data-literal': '', 'aria-pressed': String(picked === screen) }, disabled: off }, [
         UI.el('span', { class: 'sm-screen' }, [UI.el('b', { text: label })]),
         UI.el('small', { text: off ? why : to.length ? t('Shared to {devices}', { devices: to.join(', ') }) : sub }),
       ]);
-      b.addEventListener('dragstart', (e) => { dragging = screen; e.dataTransfer.setData('text/plain', 'td-screen'); e.dataTransfer.effectAllowed = 'copy'; el.classList.add('dragging'); });
-      b.addEventListener('dragend', () => { dragging = null; el.classList.remove('dragging'); grid.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
-      b.onclick = () => { picked = picked === screen ? null : screen; draw(); };
-      return b;
+      return bindSource(b, screen, () => { picked = picked === screen ? null : screen; draw(); });
+    }
+
+    function mainCard(mirror, displays, sharedTo) {
+      const config = m.main || {};
+      const half = (type, screen, label, detail, why) => {
+        const to = screen ? sharedTo(screen) : [];
+        const canConfigure = type === 'extend' && to.length && config.sizes?.length;
+        const b = UI.el('button', {
+          class: 'sm-tile sm-half' + (to.length ? ' on' : '') + (screen && picked === screen ? ' picked' : ''),
+          attrs: { draggable: why ? 'false' : 'true', 'data-literal': '', 'aria-pressed': String(!!screen && picked === screen) },
+          disabled: !!why && !canConfigure,
+        }, [
+          UI.el('b', { text: t(type === 'mirror' ? 'Mirror' : 'Extend') }),
+          UI.el('span', { text: label }),
+          UI.el('small', { text: why || (to.length ? t('Shared to {devices}', { devices: to.join(', ') }) : detail) }),
+        ]);
+        return bindSource(b, screen, () => {
+          mainMode = type;
+          picked = why || picked === screen ? null : screen;
+          draw().querySelectorAll('.sm-half')[type === 'mirror' ? 0 : 1].focus();
+        });
+      };
+      const halves = UI.el('div', { class: 'sm-halves' }, [
+        half('mirror', mirror?.id, mirror ? UI.monitorLabel(mirror.name) : t('Screen'), mirror ? `${mirror.w} × ${mirror.h}` : '', mirror ? '' : t('Not available')),
+        half('extend', VIRTUAL, t('TwinDesk Extend'), t('A new screen beside these'), m.virtual?.can ? '' : m.virtual?.why || t('Not available')),
+      ]);
+      const wrap = UI.el('div', { class: 'sm-maincard' }, [halves]);
+      const extend = mainMode === 'extend';
+      const mirrors = displays.map((d) => ({ value: d.id, label: UI.monitorLabel(d.name) + (d.primary ? t(' (main)') : '') }));
+      const options = extend ? config.sizes : config.chooseMirror !== false && mirrors.length > 1 ? mirrors : null;
+      const change = extend ? opts.main?.size : (id) => {
+        picked = null;
+        if (opts.main?.mirror) opts.main.mirror(id);
+        else {
+          localMirror = id;
+          draw().querySelector('select')?.focus();
+        }
+      };
+      if (options?.length && change) {
+        const picker = UI.select(options, change);
+        picker.set(extend ? config.size : mirror.id);
+        const input = picker.el || picker;
+        input.setAttribute('aria-label', t(extend ? 'Size' : 'Display'));
+        wrap.append(input);
+      }
+      return wrap;
     }
 
     function card(x) {
@@ -141,19 +196,23 @@
       const sharedTo = (screen) => targets.filter((x) => gets(x) === screen).map((x) => x.name);
       side.textContent = '';
       side.append(UI.el('div', { class: 'sm-side-title', text: t('Screens on this computer') }), UI.el('div', { class: 'sm-tip', text: t('Drag a screen onto a device.') }));
-      for (const d of m.displays || []) side.append(tile(d.id, UI.monitorLabel(d.name) + (d.primary ? t(' (main)') : ''), `${d.w} × ${d.h}`, sharedTo(d.id)));
-      if (m.virtual) side.append(tile(VIRTUAL, t('TwinDesk Virtual Display'), t('A new screen beside these'), sharedTo(VIRTUAL)));
+      const displays = m.displays || [];
+      const mirror = displays.find((d) => d.id === (localMirror || m.main?.mirror)) || displays.find((d) => d.primary) || displays[0];
+      const mainTile = mainCard(mirror, displays, sharedTo);
+      side.append(mainTile);
+      const tiles = UI.el('div', { class: 'sm-tiles' });
+      for (const d of displays) if (d !== mirror) tiles.append(tile(d.id, UI.monitorLabel(d.name) + (d.primary ? t(' (main)') : ''), `${d.w} × ${d.h}`, sharedTo(d.id)));
       for (const x of m.extras || []) {
-        side.append(tile(extraKey(x), x.name, `${x.w} × ${x.h}`, x.displayId ? sharedTo(extraKey(x)) : [],
-          { virtual: true, off: !x.displayId, why: m.extrasWhy || t('Appears while this Mac’s screen is shared') }));
+        const extra = UI.el('div', { class: 'sm-extra' }, [tile(extraKey(x), x.name, `${x.w} × ${x.h}`, x.displayId ? sharedTo(extraKey(x)) : [],
+          { virtual: true, off: !x.displayId, why: m.extrasWhy || t('Appears while this Mac’s screen is shared') })]);
         if (opts.remove) {
           const rm = UI.button(t('Remove'), () => opts.remove(x.slot, x.instance), 'small');
           rm.setAttribute('data-literal', '');
-          rm.style.alignSelf = 'flex-end';
-          rm.style.marginTop = '-6px';
-          side.append(rm);
+          extra.append(rm);
         }
+        tiles.append(extra);
       }
+      if (displays.length > 1 || m.extras?.length) side.append(tiles);
       if (opts.add && m.add) side.append(addRow());
 
       grid.textContent = '';
@@ -170,6 +229,7 @@
       for (const x of live) bar.append(UI.el('span', { class: 'sm-chip', attrs: { 'data-literal': '' }, text: gets(x) ? `${screenName(gets(x))} → ${x.name}` : x.name }));
       bar.append(UI.el('span', { class: 'sm-grow' }));
       if (m.sharing || live.length) bar.append(UI.button(t('Stop all'), opts.stopAll || (() => { for (const x of live) opts.assign(x.id, { mode: 'off' }); }), 'small danger'));
+      return mainTile;
     }
 
     // While dragging, every card says where the screen would go.
@@ -184,7 +244,8 @@
         if (k === key || dragging) return;
         key = k;
         m = model || {};
-        if (picked && picked !== VIRTUAL && !findExtra(picked) && !(m.displays || []).some((d) => d.id === picked)) picked = null;
+        if (picked === VIRTUAL && !m.virtual?.can) picked = null;
+        if (picked && picked !== VIRTUAL && !findExtra(picked)?.displayId && !(m.displays || []).some((d) => d.id === picked)) picked = null;
         el.hidden = !model;
         if (model) draw();
       },

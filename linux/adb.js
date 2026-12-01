@@ -27,7 +27,7 @@ function findAdb() {
     process.env.ANDROID_SDK_ROOT && path.join(process.env.ANDROID_SDK_ROOT, 'platform-tools', 'adb'),
     path.join(os.homedir(), 'Android', 'Sdk', 'platform-tools', 'adb'),
     ...onPath.filter(sdk),
-    path.join(__dirname, 'vendor', 'adb', 'adb'),
+    process.arch === 'x64' && path.join(__dirname, 'vendor', 'adb', 'adb'),
     ...onPath.filter((p) => !sdk(p)),
     '/usr/bin/adb',
     '/usr/lib/android-sdk/platform-tools/adb',

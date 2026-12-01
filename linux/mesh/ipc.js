@@ -309,6 +309,7 @@ function setupIpc(ctx) {
   });
   handle('stopAllPcScreens', () => pcScreen.stopAll());
   handle('setPcScreenMode', (mode) => pcScreen.setMode(mode));
+  handle('setMainMirror', (id) => pcScreen.setMainMirror(id));
   // Share screen to one target: { mode: 'off'|'mirror'|'extend', displayId? } for device `id` (screen-mesh stream table).
   handle('setPcScreenTarget', (id, choice) => typeof id === 'string' && choice && typeof choice === 'object' ? pcScreen.setTarget(id, choice) : undefined);
   // A phone as the peer (phone.js, phone-bridge.js, phoneview.js; there once our server runs)

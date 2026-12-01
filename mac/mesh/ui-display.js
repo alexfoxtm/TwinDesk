@@ -23,6 +23,9 @@ UI.tab({
       { label: '1920 × 1080 HiDPI (3840 × 2160 px)', width: 1920, height: 1080, hiDPI: true },
       { label: '2560 × 1440 HiDPI (5120 × 2880 px)', width: 2560, height: 1440, hiDPI: true },
     ];
+    const presetOptions = PRESETS.map((p, i) => ({ value: i, label: p.label }));
+    const presetIndex = (v) => PRESETS.findIndex((p) => p.width === v.width && p.height === v.height && p.hiDPI === !!v.hiDPI);
+    const sizeLabel = (v) => `${v.width} × ${v.height}${v.hiDPI ? ' HiDPI' : ''}`;
     const STATUS = {
       off: I18n.t('Off'), starting: I18n.t('Starting…'), 'waiting for answer': I18n.t('Waiting for {name}…'), new: I18n.t('Connecting…'),
       connecting: I18n.t('Connecting…'), live: I18n.t('Live'), 'no viewer': I18n.t('Ready — starts when {name} opens it'), 'waiting for Wi-Fi': I18n.t('Waiting for Wi-Fi'), 'nothing connected': I18n.t('Waiting for {name}'), 'no display to share': I18n.t('No display to share'), disconnected: I18n.t('Reconnecting…'), failed: I18n.t('Retrying…'), closed: I18n.t('Closed'),
@@ -39,14 +42,14 @@ UI.tab({
     const displayRow = UI.row(I18n.t('Display'), '', [display]);
 
     const virtOn = UI.switch((v) => api.setVirtual({ enabled: v }), { label: I18n.t('Virtual display') });
-    const preset = UI.select(PRESETS.map((p, i) => ({ value: i, label: p.label })), () => { presetDirty = true; applyBtn.disabled = false; });
+    const preset = UI.select(presetOptions, () => { presetDirty = true; applyBtn.disabled = false; });
     let presetDirty = false;
     const applyBtn = UI.button(I18n.t('Apply'), () => {
       const p = PRESETS[Number(preset.el.value)];
       presetDirty = false;
       api.setVirtual({ enabled: true, width: p.width, height: p.height, hiDPI: p.hiDPI });
     }, 'small');
-    const virtRow = UI.row(I18n.t('TwinDesk virtual display'), '', [virtOn], { literalHint: true });
+    const virtRow = UI.row(I18n.t('TwinDesk Extend'), '', [virtOn], { literalHint: true });
     const sizeRow = UI.row(I18n.t('Size'), '', [preset, applyBtn]);
 
     const streamSize = UI.select([
@@ -141,15 +144,39 @@ UI.tab({
       wake: (id) => api.wakePeer(id),
       add: (size) => api.addVirtual(size),
       remove: (slot) => api.removeVirtual(slot),
+      main: { size: (i) => { const p = PRESETS[Number(i)]; if (p) api.setVirtual({ width: p.width, height: p.height, hiDPI: p.hiDPI }); } },
     }) : null;
     const screens = UI.card(I18n.t('Displays'), [map, targetsBox]);
+    const virtualList = el('div');
+    const virtualCard = UI.card(I18n.t('Virtual displays'), [virtRow, sizeRow, virtualList]);
+    const addedPresets = [...PRESETS, { label: '3840 × 2160', width: 3840, height: 2160, hiDPI: false }];
+    let virtualKey = '';
+    function drawVirtuals(added) {
+      const key = JSON.stringify(added.map((v) => [v.slot, v.configId, v.width, v.height, v.hiDPI, v.name]));
+      if (key === virtualKey) return;
+      virtualKey = key;
+      virtualList.textContent = '';
+      for (const v of added) {
+        const name = v.name || I18n.t('Virtual display') + ' ' + v.slot;
+        const values = addedPresets.map((p, i) => ({ value: i, label: p.label }));
+        const at = addedPresets.findIndex((p) => p.width === v.width && p.height === v.height && p.hiDPI === !!v.hiDPI);
+        if (at < 0) values.unshift({ value: -1, label: sizeLabel(v) });
+        const sel = UI.select(values, (i) => {
+          const p = addedPresets[Number(i)];
+          if (p) api.resizeVirtual({ slot: v.slot, configId: v.configId, width: p.width, height: p.height, hiDPI: p.hiDPI });
+        });
+        sel.set(at);
+        (sel.el || sel).setAttribute('aria-label', `${name}, ${I18n.t('Size')}`);
+        virtualList.append(UI.row(name, '', [sel], { literal: true }));
+      }
+    }
 
     body.append(
       helperNote,
       ...(shareMap ? [shareMap.el] : []),
       screens,
       UI.card(I18n.t('Screen'), [modeRow, displayRow]),
-      UI.card(I18n.t('Virtual display'), [virtRow, sizeRow]),
+      virtualCard,
       UI.card(I18n.t('screen.picture'), [
         UI.row(I18n.t('Resolution'), '', [streamSize]),
         UI.row(I18n.t('Quality'), '', [quality]),
@@ -167,6 +194,9 @@ UI.tab({
       const sd = s.stream && s.stream.displays;
       const added = Array.isArray(sh.virtuals) ? sh.virtuals : [];
       const addedIds = new Set(added.filter((v) => v.displayId != null).map((v) => String(v.displayId)));
+      const virtualIds = new Set(sh.displays.filter((d) => d.virtual || d.extra).map((d) => String(d.id)));
+      const size = presetIndex(sh.virtual);
+      drawVirtuals(added);
       screens.hidden = !(sd && sd.length);
       if (sd && sd.length) {
         drawMap(sd, s.stream.targets || []);
@@ -177,7 +207,7 @@ UI.tab({
         const st = s.stream || {};
         // A target on 'default' follows Screen › Extend or Mirror: Extend is the virtual display, Mirror the
         // main screen, a screen picked under Display that one.
-        const displays = (sd || []).filter((d) => !addedIds.has(String(d.id)));
+        const displays = (sd || []).filter((d) => !addedIds.has(String(d.id)) && !virtualIds.has(String(d.id)));
         const main = displays.find((d) => d.primary) || displays[0];
         const picked = sh.displayId == null ? '' : String(sh.displayId);
         const extend = { mode: 'extend' };
@@ -195,6 +225,7 @@ UI.tab({
         shareMap.render(sd && st.targets ? {
           selected: ((s.peers || []).find((x) => x.selected) || {}).id || '',
           displays, virtual: { can: !extendTo, why: extendTo ? I18n.t('In use on {name}', { name: extendTo.name }) : '' }, targets,
+          main: { mirror: picked, size, sizes: size < 0 ? [{ value: -1, label: sizeLabel(sh.virtual) }, ...presetOptions] : presetOptions },
           extras: added.map((v) => ({ slot: v.slot, instance: v.instance, name: v.name || I18n.t('Virtual display'), w: v.width, h: v.height, displayId: v.displayId != null ? String(v.displayId) : '' })),
           add: { can: added.length < max, why: I18n.t('Up to {count} added virtual displays', { count: max }) },
           offline: (s.peers || []).filter((x) => !x.connected && x.state !== 'connected' && !targets.some((y) => y.id === x.id)).map((x) => ({ id: x.id, name: x.name, os: x.os })),
@@ -214,8 +245,7 @@ UI.tab({
       const v = sh.virtual;
       virtOn.set(v.enabled);
       if (!presetDirty) {
-        const i = PRESETS.findIndex((p) => p.width === v.width && p.height === v.height && p.hiDPI === !!v.hiDPI);
-        preset.set(i < 0 ? 1 : i);
+        preset.set(size < 0 ? 1 : size);
         applyBtn.disabled = true;
       }
       const vd = sh.displays.find((d) => d.virtual);

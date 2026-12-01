@@ -2845,5 +2845,7 @@
   "Appears while this Mac’s screen is shared": "Erscheint, solange der Bildschirm dieses Mac geteilt wird",
   "Task alerts": "Aufgabenhinweise",
   "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications": "Setze {cmd} vor einen Befehl im Terminal, und das Telefon meldet, wenn er fertig ist. Schalte Aufgabenhinweise in den Mitteilungen des Telefons ein",
-  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Aktivität ist aus: Nichts wird gelesen oder aufgelistet. Schalte sie mit dem Schalter oben ein."
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Aktivität ist aus: Nichts wird gelesen oder aufgelistet. Schalte sie mit dem Schalter oben ein.",
+  "TwinDesk Extend": "TwinDesk Extend",
+  "Virtual displays": "Virtuelle Displays"
 });

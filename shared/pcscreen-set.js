@@ -37,6 +37,11 @@ class PcScreenSet extends EventEmitter {
   _create(link) {
     const pc = this.make(link, () => this._extendFree(pc));
     pc.link = link;
+    pc.mainMirror = () => this._mainMirror(pc);
+    pc.mirrorFromViewer = () => {
+      const displayId = pc.mainMirror();
+      if (displayId) return this.setTarget(link.id, { mode: 'mirror', displayId }, { fromViewer: true });
+    };
     this.all.push(pc);
     return pc;
   }
@@ -99,8 +104,22 @@ class PcScreenSet extends EventEmitter {
     ];
   }
 
+  _mainMirror(pc) {
+    const available = new Set(pc.monitors().map((d) => d.id));
+    const physical = this.displays.filter((d) => available.has(d.id));
+    const choice = this.mainMonitor ?? pc.cfg?.monitor;
+    return (physical.find((d) => d.id === choice) || physical.find((d) => d.primary) || physical[0])?.id;
+  }
+
+  setMainMirror(id) {
+    if (!this.active.monitors().some((d) => d.id === id)) return false;
+    this.mainMonitor = id;
+    this.onChange();
+    return true;
+  }
+
   // ---- the per-target choice (the page): choice = { mode: 'off'|'mirror'|'extend', displayId? } ----
-  async setTarget(id, choice) {
+  async setTarget(id, choice, { fromViewer = false } = {}) {
     const pc = this.byId.get(id);
     if (!pc) return { ok: false, error: 'device' };
     const mode = UI_MODE[choice && choice.mode] ? choice.mode : 'off';
@@ -128,7 +147,7 @@ class PcScreenSet extends EventEmitter {
       }
       return r;
     };
-    const prepare = mode !== 'off' && this.prepareMode?.(pc);
+    const prepare = !fromViewer && mode !== 'off' && this.prepareMode?.(pc);
     const r = choose(!prepare);
     if (!r.ok) return r;
     if (!prepare) {
@@ -188,6 +207,7 @@ class PcScreenSet extends EventEmitter {
       ...a.view(),
       deviceId: a.link.id,
       displays: this.displays,
+      mainMirror: a.monitors && this._mainMirror(a),
       sharing: this.all.some((pc) => pc.mode !== 'off'),
       // Every connected device with what it gets now, for the page's per-target choice.
       targets: [...this.byId].filter(([id]) => this.hub.sessions.get(id)?.connected).map(([id, u]) => {

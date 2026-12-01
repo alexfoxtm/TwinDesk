@@ -69,12 +69,18 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
 
 ## The sharing map (Share screen page, Multi-device)
 
-`shared/ui-sharemap.js`: this computer's screens (from the display model) and TwinDesk Virtual Display
-on the left, one card per connected device on the right, plus paired devices that aren't connected
-(Wake). Dropping a screen on a card, or selecting a screen and then a card, sets that device's entry in
-the stream table (Windows and Linux `setPcScreenTarget`, the Mac `setStreamTarget`): a real screen is
-`mirror`, the virtual display `virtual` (taken while another device has it). The bar lists every
-active share and stops them all. Each page maps its own state into the map's model.
+`shared/ui-sharemap.js` shows Mirror and Extend in one card, with a display or size picker and tiles for
+the remaining screens. Connected devices have assignment cards. Paired devices that are offline keep
+their Wake action. Dragging a screen onto a device, or selecting a screen and then the device, sets
+its own entry through `setPcScreenTarget` on Windows and Linux and `setStreamTarget` on Mac. The bar
+lists every active share and can stop all of them.
+
+On Windows and Linux X11, a viewer's Mirror request selects the main card's physical screen for that
+viewer. Changing the card's source leaves existing device assignments in place. A viewer assigned to
+another monitor or an added display has no mode switch. The Wayland compositor still asks which
+screen to capture. Windows and Mac can resize added displays from Virtual displays. Windows retires
+the resized slot's old assignment before restarting the driver. Mac retires the old capture and input
+grant before re-creating the display for that slot.
 
 ## Out of scope for this change
 

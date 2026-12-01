@@ -237,8 +237,9 @@ class PcScreen {
       const slot = this.vdd.liveSlot(target, mode === 'extend');
       return slot && { display: slot.display, virtual: slot };
     }
-    const display = displays.getAllDisplays().find((d) => String(d.id) === this.mirrorMonitor) || displays.getPrimaryDisplay();
-    if (this.vdd.blocksMirror(display)) return null;
+    const display = displays.getAllDisplays().find((d) => String(d.id) === this.mirrorMonitor) ||
+      (!this.monitorId && !this.mirrorPin ? displays.getPrimaryDisplay() : null);
+    if (!display || this.vdd.blocksMirror(display)) return null;
     return { display, physical: this.vdd.physicalMonitor?.(display) };
   }
 
@@ -361,8 +362,11 @@ class PcScreen {
     return this.setMode('extend', prepare);
   }
 
-  // Both, always: the viewer keeps its Extend button even before the driver is here (extend()).
   _modes() {
+    if (this.mainMirror) {
+      const monitor = this.mode === 'mirror' ? this.mirrorMonitor : this.monitorId;
+      if (this.virtualTarget || (this.mode !== 'extend' && monitor && monitor !== this.mainMirror())) return [];
+    }
     return ['extend', 'mirror'];
   }
 
@@ -388,10 +392,17 @@ class PcScreen {
     }
     const mode = m.mode === 'extend' || m.mode === 'mirror' ? m.mode : null;
     if (m.share === false) return this.setMode('off');
-    if (mode && (m.share === true || this.mode !== 'off')) return mode === 'extend' ? this.extend() : this.setMode(mode);
+    const canSwitch = this._modes().length > 0;
+    const mirror = () => canSwitch && this.mirrorFromViewer ? this.mirrorFromViewer() : this.setMode('mirror');
+    if (mode && !canSwitch) {
+      // Older viewers can send Mirror when opening an assigned screen. Resume only that assignment.
+      if (mode === 'mirror' && m.share === true && this.mode === 'off') return mirror();
+      return;
+    }
+    if (mode && (m.share === true || this.mode !== 'off')) return mode === 'extend' ? this.extend() : mirror();
     if (mode) { ++this.modeRequest; this.lastMode = mode; return this.onChange(); }
     // Started from the viewer: Mirror (a virtual display doesn't always start); Extend is its switch.
-    if (m.share === true && this.mode === 'off') return this.setMode('mirror');
+    if (m.share === true && this.mode === 'off') return mirror();
   }
 
   // Frames per second to send: the display's refresh rate (30–120), so motion is never decimated.

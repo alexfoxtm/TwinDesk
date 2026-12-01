@@ -1,11 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Builds the Linux packages (`npm run dist`): the helper, a staging folder with the same
 // layout as the repo (linux/, shared/, linux-helper/bin/), then electron-builder → AppImage and
-// .deb (x64). Same approach as windows/installer/build.js: the layout is kept so
+// .deb (x64 or arm64). Same approach as windows/installer/build.js: the layout is kept so
 // '../shared/protocol.js' and the helper path work unchanged; no asar, so the helper is a real file.
 // Run it on Linux (or in WSL) with the X11 dev packages installed. For a phone as the peer it also
-// carries adb (downloaded, scripts/fetch-adb.js) and the scrcpy server (mac/vendor/scrcpy-server)
-// in linux/vendor/.
+// carries the scrcpy server (mac/vendor/scrcpy-server) in linux/vendor/. x64 also bundles adb.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -17,6 +16,7 @@ const ROOT = path.join(LIN, '..');
 const STAGE = path.join(LIN, 'dist', 'stage');
 const pkg = require(path.join(LIN, 'package.json'));
 const electronVersion = require(path.join(LIN, 'node_modules', 'electron', 'package.json')).version;
+const ARCH = process.env.TWINDESK_ARCH || process.arch;
 
 // The Full KVM build (docs/full-kvm.md): `TWINDESK_EDITION=full-kvm npm run dist`. Only it carries
 // linux/fullkvm and shared/fullkvm (the service); the normal packages have none of it, and the
@@ -47,6 +47,9 @@ function copyDeps(names, seen = new Set()) {
 }
 
 async function main() {
+  if (ARCH !== 'x64' && ARCH !== 'arm64') throw new Error(`Unsupported Linux package architecture: ${ARCH}`);
+  if (ARCH !== process.arch) throw new Error(`Build ${ARCH} packages on a ${ARCH} Linux host; the helpers are built natively`);
+
   // CI builds the helpers on an old glibc first (build-linux.yml, issue #149) and sets this: keep those.
   if (process.env.TWINDESK_HELPERS_PREBUILT) {
     console.log('Using the helpers already in linux-helper/bin');
@@ -61,7 +64,11 @@ async function main() {
 
   console.log('Staging…');
   fs.rmSync(STAGE, { recursive: true, force: true });
-  copy(LIN, path.join(STAGE, 'linux'), (name) => !SKIP.has(name));
+  copy(LIN, path.join(STAGE, 'linux'), (name) => !SKIP.has(name) && (ARCH === 'x64' || name !== 'vendor'));
+  const vendor = path.join(LIN, 'vendor');
+  if (ARCH === 'arm64' && fs.existsSync(vendor)) {
+    copy(vendor, path.join(STAGE, 'linux', 'vendor'), (name) => name !== 'adb');
+  }
   // Every shared module (a list missed new ones: the app then failed on its first require), and the
   // pages' styles and the call window (phonehub.css, callpop.html).
   for (const name of fs.readdirSync(path.join(ROOT, 'shared'))) {
@@ -72,12 +79,12 @@ async function main() {
   copy(path.join(ROOT, 'web'), path.join(STAGE, 'web'), (name) => name !== 'shortcuts-src');
   copy(path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'web'), path.join(STAGE, 'android-web'));
   copy(path.join(ROOT, 'linux-helper', 'bin', 'macshare-linuxhelper'), path.join(STAGE, 'linux-helper', 'bin', 'macshare-linuxhelper'));
-  if (fs.existsSync(path.join(ROOT, 'ios-signer', 'bin'))) copy(path.join(ROOT, 'ios-signer', 'bin'), path.join(STAGE, 'ios-signer', 'bin'));
-  else console.log('note: no ios-signer/bin — iPhone app signing is left out (ios-signer/build.sh, with cargo)');
-  // Its own binary only: Windows' .exe is built in the same folder.
-  const iosControl = ['x64', 'arm64'].filter((a) => fs.existsSync(path.join(ROOT, 'ios-control', 'bin', a, 'twindesk-ios-control')));
-  for (const a of iosControl) copy(path.join(ROOT, 'ios-control', 'bin', a, 'twindesk-ios-control'), path.join(STAGE, 'ios-control', 'bin', a, 'twindesk-ios-control'));
-  if (!iosControl.length) console.log('note: no ios-control/bin/*/twindesk-ios-control — an iPhone on the cable shows nothing (ios-control/build.sh, with cargo)');
+  // Stage the Linux binary for this architecture; other builds can use the same checkout.
+  for (const name of ['ios-signer', 'ios-control']) {
+    const bin = path.join(name, 'bin', ARCH, `twindesk-${name}`);
+    if (fs.existsSync(path.join(ROOT, bin))) copy(path.join(ROOT, bin), path.join(STAGE, bin));
+    else console.log(`note: no ${bin} — optional helper is left out (${name}/build.sh, with cargo)`);
+  }
   // Multi-device's helper (several watched edges, docs/multi-device.md): the same sources built with -DMULTI.
   copy(path.join(ROOT, 'linux-helper', 'bin', 'macshare-linuxhelper-multi'), path.join(STAGE, 'linux-helper', 'bin', 'macshare-linuxhelper-multi'));
   copy(path.join(ROOT, 'linux-helper', 'bin', 'twindesk-wifiap'), path.join(STAGE, 'linux-helper', 'bin', 'twindesk-wifiap'));
@@ -93,7 +100,7 @@ async function main() {
   if (!fs.existsSync(path.join(LIN, 'vendor', 'twindesk-relay.jar'))) {
     copy(path.join(ROOT, 'mac', 'vendor', 'twindesk-relay.jar'), path.join(STAGE, 'linux', 'vendor', 'twindesk-relay.jar'));
   }
-  await fetchAdb(path.join(STAGE, 'linux', 'vendor', 'adb'));
+  if (ARCH === 'x64') await fetchAdb(path.join(STAGE, 'linux', 'vendor', 'adb'));
   // The Android app with notification access, installed over the phone's through wireless debugging
   // (phone-bridge.js installFull).
   const dist = path.join(ROOT, 'android', 'dist');
@@ -123,7 +130,7 @@ async function main() {
 
   console.log('Packaging…');
   await builder.build({
-    targets: builder.Platform.LINUX.createTarget(['AppImage', 'deb'], builder.Arch.x64),
+    targets: builder.Platform.LINUX.createTarget(['AppImage', 'deb'], builder.Arch[ARCH]),
     projectDir: LIN,
     config: {
       appId: 'org.macshare.linux',
@@ -150,7 +157,7 @@ async function main() {
         depends: ['libgtk-3-0 | libgtk-3-0t64', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils',
           'libatspi2.0-0 | libatspi2.0-0t64', 'libuuid1', 'libsecret-1-0', 'libxi6', 'libxrandr2', 'libxfixes3',
           'openssl', 'dbus', 'pulseaudio-utils | pipewire-pulse', 'policykit-1 | pkexec', 'libglib2.0-0 | libglib2.0-0t64'],
-        recommends: ['bluez', 'network-manager'],
+        recommends: ['bluez', 'network-manager', ...(ARCH === 'arm64' ? ['adb'] : [])],
         priority: 'optional',
         fpm: systemFiles,
       },

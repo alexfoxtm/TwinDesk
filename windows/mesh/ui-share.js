@@ -31,12 +31,13 @@ UI.tab({
     ], (v) => api.setPcScreenMode(v));
     let monitorTarget = null;
     const monitor = UI.select([], (v) => { if (v) api.setPcScreenMonitor(monitorTarget, v); });
-    const extendSize = UI.select([
+    const EXTEND_SIZES = [
       { value: 'mac', label: t('Same as the other screen') },
       { value: '1920x1080', label: '1920 × 1080' },
       { value: '2560x1440', label: '2560 × 1440' },
       { value: '3840x2160', label: '3840 × 2160' },
-    ], (v) => set({ extendSize: v }));
+    ];
+    const extendSize = UI.select(EXTEND_SIZES, (v) => set({ extendSize: v }));
     const customSize = UI.customSize((v) => set({ extendSize: v }));
     const customRow = UI.row(t('Custom size'), t('Width and height in pixels, from 320 to 7680 each.'), [customSize]);
     const streamSizes = [
@@ -118,14 +119,46 @@ UI.tab({
       }
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
-    const shareMap = window.ShareMap ? ShareMap.create({ stopAll: () => api.stopAllPcScreens(), assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id), add: (size) => api.addVirtual(size), remove: (slot, instance) => api.removeVirtual(slot, instance) }) : null;
+    const shareMap = window.ShareMap ? ShareMap.create({
+      stopAll: () => api.stopAllPcScreens(), assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id),
+      add: (size) => api.addVirtual(size), remove: (slot, instance) => api.removeVirtual(slot, instance),
+      main: { mirror: (id) => api.setMainMirror(id), size: (v) => set({ extendSize: v }) },
+    }) : null;
     const screens = UI.card(t('Displays'), [map, targetsBox]);
+    const ADD_SIZES = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
+    const extendListSize = UI.select(EXTEND_SIZES, (v) => set({ extendSize: v }));
+    (extendListSize.el || extendListSize).setAttribute('aria-label', `${t('TwinDesk Extend')}, ${t('Size')}`);
+    const virtualList = el('div');
+    const virtualCard = UI.card(t('Virtual displays'), [UI.row(t('TwinDesk Extend'), '', [extendListSize]), virtualList]);
+    let virtualKey = '';
+    function drawVirtuals(added, enabled) {
+      const key = JSON.stringify([added, enabled]);
+      if (key === virtualKey) return;
+      virtualKey = key;
+      virtualList.textContent = '';
+      for (const v of added) {
+        const name = virtualLabel(v.slot);
+        const options = ADD_SIZES.map(([w, h], i) => ({ value: i, label: `${w} × ${h}` }));
+        const at = ADD_SIZES.findIndex(([w, h]) => w === v.width && h === v.height);
+        if (at < 0) options.unshift({ value: -1, label: `${v.width} × ${v.height}` });
+        const sel = UI.select(options, (i) => {
+          const size = ADD_SIZES[Number(i)];
+          if (size) api.resizeVirtual({ slot: v.slot, instance: v.instance, width: size[0], height: size[1] });
+        });
+        sel.set(at);
+        const input = sel.el || sel;
+        input.disabled = !enabled;
+        input.setAttribute('aria-label', `${name}, ${t('Size')}`);
+        virtualList.append(UI.row(name, '', [sel], { literal: true }));
+      }
+    }
 
     body.append(
       ...(shareMap ? [shareMap.el] : []),
       missing,
       screens,
       UI.card(t('Screen'), [UI.row(t('Mode'), '', [mode]), monitorRow, extendRow, customRow]),
+      virtualCard,
       UI.card(t('screen.picture'), [UI.row(t('Resolution'), t('Limits video height, preserving aspect ratio. Full size sends the original pixels.'), [streamSize]), UI.row(t('Quality'), '', [quality]), UI.row(t('Frame rate'), '', [frameRate]), paceRow, captureRow], { cls: 'keep-on' }),
       UI.card(t('Sound and control'), [UI.row(t('Include sound'), '', [sound]), inputRow], { cls: 'keep-on' }),
       UI.card(t('Remote'), [remoteRow], { cls: 'keep-on' }),
@@ -136,6 +169,15 @@ UI.tab({
     return (s) => {
       const p = s.pcScreen;
       const v = p.vdd;
+      const added = Array.isArray(p.virtuals) ? p.virtuals : [];
+      const sizes = EXTEND_SIZES.some((o) => o.value === p.extendSize) ? EXTEND_SIZES
+        : [...EXTEND_SIZES, { value: p.extendSize, label: p.extendPx.join(' × ') }];
+      virtualCard.hidden = !p.targets || !v.installed;
+      if (!virtualCard.hidden) {
+        extendListSize.options(sizes);
+        extendListSize.set(p.extendSize);
+        drawVirtuals(added, v.addedSlots);
+      }
       const connected = s.link.state === 'connected';
       screens.hidden = !(p.displays && p.displays.length);
       drawMap(p.displays || [], p.targets || []);
@@ -143,14 +185,14 @@ UI.tab({
       if (!targetsBox.hidden) drawTargets(p);
       if (shareMap) {
         const peers = s.peers || [];
-        const added = Array.isArray(p.virtuals) ? p.virtuals : [];
-        const addedIds = new Set(p.virtualDisplayIds || []);
+        const own = new Set(p.monitors.map((m) => m.id));
         const installed = !!(v && v.installed);
         const extendTo = p.targets?.find((x) => x.mode === 'extend');
         shareMap.render(p.targets ? {
           sharing: p.sharing,
-          displays: (p.displays || []).filter((d) => !addedIds.has(d.id)),
+          displays: (p.displays || []).filter((d) => own.has(d.id)),
           virtual: { can: installed && !extendTo, why: !installed ? t('Needs the display driver') : extendTo ? t('In use on {name}', { name: extendTo.name }) : '' },
+          main: { mirror: p.mainMirror, size: p.extendSize, sizes },
           extras: added.map((x) => ({ slot: x.slot, instance: x.instance, name: virtualLabel(x.slot), w: x.width, h: x.height, displayId: x.displayId || '' })),
           extrasWhy: t('Starting…'),
           add: { can: installed && v.addedSlots && added.length < 4, why: !installed ? t('Needs the display driver') : !v.addedSlots ? t('Not available') : t('Up to {count} added virtual displays', { count: 4 }) },

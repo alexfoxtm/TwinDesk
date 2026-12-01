@@ -2845,5 +2845,7 @@
   "Appears while this Mac’s screen is shared": "Появляется во время трансляции экрана этого Mac",
   "Task alerts": "Оповещения о задачах",
   "Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications": "Добавьте {cmd} перед командой в терминале, и телефон сообщит, когда она завершится. Включите «Оповещения о задачах» в уведомлениях телефона",
-  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Активность выключена: ничего не читается и не показывается. Включите её переключателем вверху."
+  "Activity is off: nothing is read or listed. Turn it on with the switch at the top.": "Активность выключена: ничего не читается и не показывается. Включите её переключателем вверху.",
+  "TwinDesk Extend": "TwinDesk Extend",
+  "Virtual displays": "Виртуальные дисплеи"
 });

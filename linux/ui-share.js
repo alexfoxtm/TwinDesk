@@ -31,12 +31,13 @@ UI.tab({
       { value: 'mirror', label: t('Mirror') },
     ], (v) => api.setPcScreenMode(v));
     const monitor = UI.select([], (v) => set({ monitor: v }));
-    const extendSize = UI.select([
+    const EXTEND_SIZES = [
       { value: 'mac', label: t('Same as the other screen') },
       { value: '1920x1080', label: '1920 × 1080' },
       { value: '2560x1440', label: '2560 × 1440' },
       { value: '3840x2160', label: '3840 × 2160' },
-    ], (v) => set({ extendSize: v }));
+    ];
+    const extendSize = UI.select(EXTEND_SIZES, (v) => set({ extendSize: v }));
     const streamSize = UI.select([
       { value: 1080, label: t('1080p (1920 × 1080), fastest') },
       { value: 1440, label: t('1440p (2560 × 1440), sharper') },
@@ -122,7 +123,11 @@ UI.tab({
       }
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
-    const shareMap = window.ShareMap ? ShareMap.create({ stopAll: api.stopAllPcScreens && (() => api.stopAllPcScreens()), assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id) }) : null;
+    const shareMap = window.ShareMap ? ShareMap.create({
+      stopAll: api.stopAllPcScreens && (() => api.stopAllPcScreens()),
+      assign: (id, c) => api.setPcScreenTarget(id, c), wake: (id) => api.wakePeer(id),
+      main: { mirror: (id) => api.setMainMirror(id), size: (v) => set({ extendSize: v }) },
+    }) : null;
     const screens = UI.card(t('Displays'), [map, targetsBox]);
 
     body.append(
@@ -141,6 +146,7 @@ UI.tab({
     return (s) => {
       const p = s.pcScreen;
       const connected = s.link.state === 'connected';
+      const wayland = s.session && s.session.type === 'wayland';
       screens.hidden = !(p.displays && p.displays.length);
       if (!screens.hidden) drawMap(p.displays, p.targets || []);
       targetsBox.hidden = !p.targets || p.targets.length < 2; // one device: the Screen card below does it all
@@ -149,10 +155,12 @@ UI.tab({
         const peers = s.peers || [];
         const on = p.targets && p.targets.length ? p.targets : null;
         const extendTo = on && on.find((x) => x.mode === 'extend');
+        const own = new Set(p.monitors.map((m) => m.id));
         shareMap.render(p.targets ? {
           sharing: p.sharing,
-          displays: p.displays || [],
+          displays: (p.displays || []).filter((d) => own.has(d.id)),
           virtual: { can: !!(p.vdd && p.vdd.installed) && !extendTo, why: !(p.vdd && p.vdd.installed) ? t('Needs the display driver') : extendTo ? t('In use on {name}', { name: extendTo.name }) : '' },
+          main: { mirror: p.mainMirror, size: p.extendSize, sizes: EXTEND_SIZES, chooseMirror: !wayland },
           targets: p.targets.map((x) => ({ id: x.id, name: x.name, os: x.os, mode: x.mode, displayId: x.monitor, status: x.status, error: x.error })),
           selected: (peers.find((x) => x.selected) || {}).id || '',
           offline: peers.filter((x) => x.state !== 'connected' && !p.targets.some((y) => y.id === x.id)).map((x) => ({ id: x.id, name: x.name, os: x.os })),
@@ -196,7 +204,6 @@ UI.tab({
       inputRow.label.textContent = t('Receive input from {device}', { device: UI.peer(s).them });
       remoteRow.label.textContent = t('Let {device} start and switch this screen', { device: UI.peer(s).the });
       remoteRow.setHint(p.remote ? t('Opening the screen window there starts sharing; Extend and Mirror can be switched from there.') : '');
-      const wayland = s.session && s.session.type === 'wayland';
       kdeCard.hidden = !(wayland && /kde/i.test(s.session.desktop || ''));
       monitorRow.hidden = wayland || p.mode === 'extend';
       driverCard.hidden = !(v.setup || v.removable || v.busy);

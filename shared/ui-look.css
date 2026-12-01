@@ -75,24 +75,33 @@
 /* Share screen › the sharing map (shared/ui-sharemap.js) */
 .sm { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
 .sm-body { display: flex; gap: 16px; align-items: stretch; flex-wrap: wrap; }
-.sm-side { flex: 0 1 240px; min-width: 200px; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: rgba(127, 127, 127, 0.07); }
+.sm-side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: rgba(127, 127, 127, 0.07); }
 .sm-side-title { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted, #888); }
 .sm-tip { font-size: 12px; color: var(--muted, #888); }
 .sm-tile { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 10px; border-radius: 12px; border: 1.5px solid transparent; background: var(--card, rgba(127, 127, 127, 0.1)); color: inherit; font: inherit; cursor: grab; }
 .sm-tile:active { cursor: grabbing; }
 .sm-tile .sm-screen { display: flex; align-items: center; justify-content: center; height: 64px; border-radius: 8px; background: rgba(127, 127, 127, 0.16); }
-.sm-tile.on .sm-screen, .sm-tile.picked .sm-screen { background: var(--accent-soft, rgba(10, 132, 255, 0.18)); color: var(--accent, #0a84ff); }
-.sm-tile.on, .sm-tile.picked { border-color: var(--accent, #0a84ff); }
+.sm-tile.on { border-color: var(--good, #30d158); }
 .sm-tile.virtual { border-style: dashed; border-color: rgba(127, 127, 127, 0.35); }
-.sm-tile.virtual.on { border-style: solid; border-color: var(--accent, #0a84ff); }
+.sm-tile.virtual.on { border-style: solid; border-color: var(--good, #30d158); }
+.sm-tile.picked, .sm-tile.virtual.picked { border-color: var(--accent, #0a84ff); background: var(--accent-soft, rgba(10, 132, 255, 0.18)); }
+.sm-tile:focus-visible { outline: 2px solid var(--accent, #0a84ff); outline-offset: 2px; }
 .sm-tile small { font-size: 12px; color: var(--muted, #888); }
-.sm-tile.on small { color: var(--accent, #0a84ff); }
 .sm-tile:disabled { opacity: 0.55; cursor: default; }
+.sm-maincard { display: grid; gap: 8px; }
+.sm-maincard select { max-width: 100%; }
+.sm-halves, .sm-tiles { display: grid; gap: 8px; }
+.sm-halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sm-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); }
+.sm-half { min-width: 0; overflow-wrap: anywhere; }
+.sm-half[draggable='false']:not(:disabled) { cursor: pointer; }
+.sm-extra { display: grid; align-content: start; gap: 6px; }
+.sm-extra > :last-child:not(.sm-tile) { justify-self: end; }
 .sm-main { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .sm-head { display: flex; align-items: baseline; gap: 10px; }
 .sm-head h3 { margin: 0; font-size: 17px; }
 .sm-count { color: var(--muted, #888); font-size: 13px; }
-.sm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+.sm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 12px; }
 .sm-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: var(--card, rgba(127, 127, 127, 0.08)); border: 1.5px solid transparent; }
 .sm-card.sharing { border-color: var(--accent, #0a84ff); }
 .sm-card.over, .sm-card.target { border-color: var(--accent, #0a84ff); border-style: dashed; }

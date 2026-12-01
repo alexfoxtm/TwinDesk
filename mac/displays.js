@@ -32,6 +32,8 @@ class Displays extends EventEmitter {
     this.virtualProcess = null;
     this.extras = new Map(); // slot -> the current native instance
     this.extraInstance = 0;
+    this.extraConfigs = new WeakMap();
+    this.extraConfigId = 0;
     this.retiringExtras = new Set(); // native instances awaiting teardown and Electron removal
     this.extraSupport = null;
     this.holds = new Set(); // reasons it is needed without screen sharing ('apps': app windows streamed from it)
@@ -483,9 +485,14 @@ class Displays extends EventEmitter {
   extrasView() {
     return this.wantedExtras().map((v) => {
       const d = this.extraDisplay(v.slot);
+      if (!this.extraConfigs.has(v)) this.extraConfigs.set(v, ++this.extraConfigId);
       return { slot: v.slot, name: v.name || '', width: v.width, height: v.height, hiDPI: !!v.hiDPI,
-        displayId: d?.id ?? null, instance: d?.extraInstance ?? null };
+        displayId: d?.id ?? null, instance: d?.extraInstance ?? null, configId: this.extraConfigs.get(v) };
     });
+  }
+
+  extraConfig(slot, id) {
+    return Number.isSafeInteger(id) ? this.wantedExtras().find((v) => v.slot === slot && this.extraConfigs.get(v) === id) : null;
   }
 
   // Needed (or not any more) without screen sharing. Resolves once it is applied.

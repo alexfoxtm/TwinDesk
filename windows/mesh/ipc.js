@@ -315,6 +315,7 @@ function setupIpc(ctx) {
     ctx.save();
     return pc.apply();
   });
+  handle('setMainMirror', (id) => pcScreen.setMainMirror(id));
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));
   handle('setPcApps', (partial) => change('pcApps', partial, () => { pcApps.apply(); pcApps.input.release(); if (peerApps) peerApps.apply(); }));
   handle('stopAllPcScreens', () => pcScreen.stopAll());
@@ -455,6 +456,20 @@ function setupIpc(ctx) {
     ctx.save();
     vdd.setExtras(settings.pcScreen.virtuals).then(() => ctx.push());
     ctx.push();
+  });
+  handle('resizeVirtual', async (o) => {
+    const { slot, instance, width, height } = o || {};
+    if (!vdd.view().addedSlots || !vdd.extras.some((v) => v.slot === slot && v.instance === instance)) return;
+    const list = settings.pcScreen.virtuals || [];
+    const v = list.find((x) => x.slot === slot);
+    if (!v || !VSIZES.some(([w, h]) => width === w && height === h) || (v.width === width && v.height === height)) return;
+    // setExtras creates a new instance for a resized slot. Revoke the old capture and input first.
+    pcScreen.removeVirtual(slot);
+    settings.pcScreen.virtuals = list.map((x) => x === v ? { ...v, width, height } : x);
+    ctx.save();
+    const resize = vdd.setExtras(settings.pcScreen.virtuals);
+    ctx.push();
+    try { await resize; } finally { ctx.push(); }
   });
   handle('removeVirtual', (slot, instance) => {
     if (!vdd.view().addedSlots || !vdd.extrasView().some((v) => v.slot === slot && v.instance === instance)) return;

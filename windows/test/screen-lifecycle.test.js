@@ -476,6 +476,68 @@ test('a newer unit intent and a retired Chromium source both stop deferred dispa
   assert.equal(queued.sending, null);
 });
 
+test('the main card supplies Mirror to the requesting viewer while another monitor stays assigned', async (t) => {
+  const f = fixture();
+  const second = { id: 2, bounds: { ...display.bounds, x: 1920 } };
+  attached = [display, second];
+  sources = async () => attached.map((d) => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  f.settings.pcScreen.remote = true;
+  const ids = ['requesting', 'other'];
+  const hub = Object.assign(new EventEmitter(), {
+    _connectedIds: () => ids, sessions: new Map(),
+    scoped: (id) => {
+      const socket = { transport: 'ip' };
+      return Object.assign(new EventEmitter(), {
+        id, outbound: () => socket, status: f.link.status, send: f.link.send, bind(next) { this.id = next; },
+      });
+    },
+  });
+  const set = new PcScreenSet({ hub, make: (link) => new MeshPcScreen({ ...f.opts, link }), model: MeshPcScreen.displayModel });
+  t.after(() => set.shutdown());
+  const requesting = set.unit('requesting'), other = set.unit('other');
+  for (const unit of set.all) unit.link.emit(T.SCREEN_POLICY, { accept: true }, unit.link.outbound());
+  await set.setTarget('other', { mode: 'mirror', displayId: '1' });
+  await tick();
+  const pinned = other.sending;
+  assert.ok(pinned);
+  assert.equal(set.setMainMirror('2'), true);
+  assert.deepEqual(other._modes(), []);
+
+  const start = { share: true, mode: 'mirror' };
+  requesting.link.emit(T.SCREEN_CTL, start, other.link.outbound());
+  assert.equal(requesting.mode, 'off');
+  requesting.link.emit(T.SCREEN_CTL, start, requesting.link.outbound());
+  await tick();
+  assert.equal(requesting.sending.displayId, second.id);
+  assert.deepEqual(requesting._modes(), ['extend', 'mirror']);
+  other.link.emit(T.SCREEN_CTL, { share: true, mode: 'extend' }, other.link.outbound());
+  await tick();
+  assert.equal(other.sending, pinned);
+  assert.equal(other.sending.displayId, display.id);
+});
+
+test('resizing a Windows slot invalidates stale controls before another driver change', async (t) => {
+  const f = fixture();
+  const initial = { slot: 1, width: 1920, height: 1080 };
+  f.settings.pcScreen.virtuals = [initial];
+  const vdd = { extras: [{ ...initial, instance: 4 }], view: () => ({ addedSlots: true }) };
+  const events = [];
+  vdd.setExtras = async ([slot]) => {
+    events.push('driver');
+    vdd.extras = [{ ...slot, instance: 5 }];
+  };
+  const handlers = new Map();
+  ipcMain.handle = (name, fn) => handlers.set(name, fn);
+  t.after(() => delete ipcMain.handle);
+  setupMeshIpc({ pcScreen: { removeVirtual: (slot) => events.push(['retire', slot]) }, vdd, settings: f.settings,
+    save: () => events.push('save'), push() {} });
+  const resize = handlers.get('resizeVirtual');
+  await resize({}, { slot: 1, instance: 4, width: 2560, height: 1440 });
+  await resize({}, { slot: 1, instance: 4, width: 1280, height: 720 });
+  assert.deepEqual(events, [['retire', 1], 'save', 'driver']);
+  assert.deepEqual(f.settings.pcScreen.virtuals, [{ slot: 1, width: 2560, height: 1440 }]);
+});
+
 test('the physical picker saves a default without rebinding a second live mirror', async (t) => {
   const f = fixture();
   const second = { id: 2, bounds: { ...display.bounds, x: 1920 } };

@@ -22,14 +22,51 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  android-full:
     runs-on: ubuntu-24.04
-
+    outputs:
+      apk: ${{ steps.apk.outputs.artifact-id }}
+      source: ${{ steps.source.outputs.sha }}
     steps:
-      # main unless another branch is asked for (ref), whichever branch the run was started from.
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || 'main' }}
+
+      - name: Record the source revision
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Both Linux packages carry the same APK. Android's build tools run on the x64 runner.
+      - uses: ./.github/actions/android-full
+        with:
+          keystore: ${{ secrets.ANDROID_KEYSTORE }}
+
+      - uses: actions/upload-artifact@v4
+        id: apk
+        if: hashFiles('android/dist/*-full.apk') != ''
+        with:
+          name: twindesk-linux-full-apk
+          path: android/dist/*-full.apk
+
+  build:
+    needs: android-full
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            elf: 'Advanced Micro Devices X86-64'
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            elf: AArch64
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      # Package the same revision that supplied the APK even if the branch has moved.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.android-full.outputs.source }}
 
       - uses: actions/setup-node@v4
         with:
@@ -69,8 +106,18 @@ jobs:
 
       # Fails the build if a helper needs a newer glibc than 2.27, or went without the tdfast lane.
       - name: Check the helpers
+        env:
+          EXPECTED_MACHINE: ${{ matrix.elf }}
         run: |
           bad=0
+          shopt -s nullglob
+          for f in linux-helper/bin/* linux/fullkvm/bin/*.so ios-signer/bin/*/twindesk-ios-signer ios-control/bin/*/twindesk-ios-control; do
+            machine=$(LC_ALL=C readelf -h "$f" | sed -n 's/^ *Machine: *//p')
+            if [ "$machine" != "$EXPECTED_MACHINE" ]; then
+              echo "$f is $machine, expected $EXPECTED_MACHINE"
+              bad=1
+            fi
+          done
           for f in linux-helper/bin/*; do
             max=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
             echo "$f needs $max"
@@ -79,9 +126,11 @@ jobs:
           nm linux-helper/bin/macshare-linuxhelper | grep -q tdfast || { echo "no tdfast lane in the helper"; bad=1; }
           exit $bad
 
-      - uses: ./.github/actions/android-full
+      - uses: actions/download-artifact@v4
+        if: needs.android-full.outputs.apk != ''
         with:
-          keystore: ${{ secrets.ANDROID_KEYSTORE }}
+          name: twindesk-linux-full-apk
+          path: android/dist
 
       - name: Install dependencies
         working-directory: linux
@@ -91,13 +140,14 @@ jobs:
         working-directory: linux
         env:
           TWINDESK_HELPERS_PREBUILT: '1'
+          TWINDESK_ARCH: ${{ matrix.arch }}
           TWINDESK_EDITION: ${{ inputs.edition == 'full-kvm' && 'full-kvm' || '' }}
         run: npm run dist
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: twindesk-linux-x64
+          name: twindesk-linux-${{ matrix.arch }}
           path: linux/dist/TwinDesk-*
 
       # Straight onto the release, no download and re-upload.

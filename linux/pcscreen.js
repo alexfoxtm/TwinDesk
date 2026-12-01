@@ -57,7 +57,9 @@ class PcScreen {
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old path
     // never connects on the new one; the transport is part of the key, so apply() starts again.
     link.on('transport', () => this.apply());
-    link.on(T.SCREEN_CTL, (m) => this._onCtl(m));
+    link.on(T.SCREEN_CTL, (m, ws) => {
+      if (!this.mainMirror || (ws && ws === link.screenSocket())) this._onCtl(m);
+    });
     link.on(T.SCREEN_POLICY, (m) => {
       const n = (v) => (Number.isInteger(v) && v >= 320 && v <= 7680 ? v : 0);
       const size = this.mac.width + 'x' + this.mac.height;
@@ -229,7 +231,8 @@ class PcScreen {
       return all.find((d) => { const r = screenRect(d); return r.x === mon.x && r.y === mon.y; })
         || (WAYLAND ? { id: mon.name, label: 'Virtual remote monitor', bounds: { x: mon.x, y: mon.y, width: mon.width, height: mon.height }, scaleFactor: 1 } : null);
     }
-    return all.find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) || displays.getPrimaryDisplay();
+    return all.find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) ||
+      (!this.monitorId || WAYLAND ? displays.getPrimaryDisplay() : null);
   }
 
   // After welcome, a policy, a settings or display change.
@@ -256,10 +259,22 @@ class PcScreen {
     this._why(!want && this.mode !== 'off' ? (!connected ? 'its device isn’t connected' : this.busy ? 'the screen is starting'
       : !this.mac.accept ? 'nobody watches there (its viewer’s screen.policy)' : 'the session is on Bluetooth') : '');
     if (!want) return this._stopSend(connected);
+    const mode = this.mode, monitor = this.monitorId, request = this.modeRequest;
+    const socket = this.link.screenSocket?.();
+    if (this.mainMirror && !socket) return this._stopSend(false);
+    const current = () => !this.closing && !this.busy && this.mode === mode && this.monitorId === monitor && this.modeRequest === request &&
+      this.link.status.state === 'connected' && this.link.screenSocket?.() === socket && this.mac.accept;
     const d = await this._target();
+    if (!current()) return;
     if (!d) this._why(this.mode === 'extend' ? 'the virtual monitor isn’t among the displays (its position as the helper sees it didn’t match any)' : 'no display to share');
     if (!d) return this._stopSend(true);
     const rect = screenRect(d);
+    const assignedMirror = mode === 'mirror' && monitor;
+    const sourceCurrent = () => current() && (WAYLAND || !assignedMirror || displays.getAllDisplays().some((display) => {
+      if (String(display.id) !== monitor) return false;
+      const r = screenRect(display);
+      return r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height;
+    }));
     const [width, height] = this._streamSize(rect);
     const fps = PcScreen.fps(d, this.cfg.fps);
     // Playback › Steady is set up per session (shared/screencodec.js steady()): a change starts a new one.
@@ -274,8 +289,9 @@ class PcScreen {
     } catch (e) {
       sources = [];
     }
+    if (!sourceCurrent()) return;
     // Wayland: the portal hands back the one screen the person picked (no display ids).
-    const src = sources.find((s) => s.display_id === String(d.id)) || (WAYLAND || sources.length === 1 ? sources[0] : null);
+    const src = sources.find((s) => s.display_id === String(d.id)) || (WAYLAND || (!assignedMirror && sources.length === 1) ? sources[0] : null);
     if (!src) {
       const why = WAYLAND ? 'No screen was picked to share' : 'The desktop didn’t offer that monitor for capture';
       this.status.error = why;
@@ -285,7 +301,7 @@ class PcScreen {
     }
     let audio = '';
     if (this.cfg.sound) audio = await loopback.acquire().catch((e) => { this.status.error = 'Sound: ' + e.message; return ''; });
-    if (!this.mode || this.mode === 'off' || !this.mac.accept) { if (audio) loopback.release(); return; }
+    if (!sourceCurrent()) { if (audio) loopback.release(); return; }
     this._stopSend(true);
     const mbps = this.cfg.mbps; // Share screen › Quality, for phones too
     const session = this.sender.start({ sourceId: src.id, width, height, detailSource: !WAYLAND ? { width: rect.width, height: rect.height } : null, mbps, fps, steady, audio: false, audioLabel: audio, offer: { kind: 'screen', width, height } }); // its size: a viewer shapes its window to it (#255)
@@ -314,8 +330,11 @@ class PcScreen {
     return this.setMode('extend', prepare);
   }
 
-  // Both, always: the viewer keeps its Extend button even before the driver is here (extend()).
   _modes() {
+    if (this.mainMirror && !WAYLAND && this.mode !== 'extend') {
+      const monitor = this.monitorId || (this.mode === 'mirror' && this.sending && String(this.sending.displayId));
+      if (monitor && monitor !== this.mainMirror()) return [];
+    }
     return ['extend', 'mirror'];
   }
 
@@ -339,10 +358,17 @@ class PcScreen {
     }
     const mode = m.mode === 'extend' || m.mode === 'mirror' ? m.mode : null;
     if (m.share === false) return this.setMode('off');
-    if (mode && (m.share === true || this.mode !== 'off')) return mode === 'extend' ? this.extend() : this.setMode(mode);
+    const canSwitch = this._modes().length > 0;
+    const mirror = () => canSwitch && this.mirrorFromViewer && !WAYLAND ? this.mirrorFromViewer() : this.setMode('mirror');
+    if (mode && !canSwitch) {
+      // Older viewers can send Mirror when opening an assigned screen. Resume only that assignment.
+      if (mode === 'mirror' && m.share === true && this.mode === 'off') return mirror();
+      return;
+    }
+    if (mode && (m.share === true || this.mode !== 'off')) return mode === 'extend' ? this.extend() : mirror();
     if (mode) { ++this.modeRequest; this.lastMode = mode; return this.onChange(); }
     // Started from the viewer: Mirror (a virtual display doesn't always start); Extend is its switch.
-    if (m.share === true && this.mode === 'off') return this.setMode('mirror');
+    if (m.share === true && this.mode === 'off') return mirror();
   }
 
   // Frames per second to send: the display's refresh rate (30–120), so motion is never decimated.
@@ -376,6 +402,10 @@ class PcScreen {
 
   applyInput() {
     if (!this.settings.pcScreen.input) this.input.release();
+  }
+
+  stopDisplay() {
+    this._stopSend(true);
   }
 
   // Monitors for the Mirror picker.

@@ -11,6 +11,14 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 (unreleased)
 
+### Fork upstream sync, December 1
+
+- **Linux on ARM:** AppImage and Debian packages build on native x64 and arm64 runners. The arm64
+  package uses the distribution's `adb`. Thanks to [@Spifey](https://github.com/Spifey) for [#384](https://github.com/InukaAsith/TwinDesk/pull/384).
+- **Multi-device Share screen:** Mirror and Extend share a card. Windows and Linux X11 offer that
+  card's Mirror to each viewer independently. Mac and Windows list added virtual displays with size controls.
+  See [upstream ports and credits](UPSTREAMS.md).
+
 ### Fork build 094
 
 - **Multi-device Android screen:** open a paired Android phone from a second computer on the local
