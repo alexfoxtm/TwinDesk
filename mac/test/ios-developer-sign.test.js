@@ -638,6 +638,51 @@ async function renewRig(t, xcodebuild) {
   return r;
 }
 
+test('native team evidence uses unique dictionary paths in every supported format', { skip: process.platform !== 'darwin' }, async (t) => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ios-account-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const prefs = path.join(tmp, 'fixture.plist');
+  const { account } = require('../ios-provision-profiles.js').create({ prefs });
+  const { execFileSync } = require('node:child_process');
+  const key = 'IDEProvisioningTeamByIdentifier';
+  const mapping = (accounts) => ({ [key]: accounts });
+  const pinned = { teamID: TEAM }, other = { teamID: 'OTHERTEAM1' };
+  function openStep(value) {
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (Array.isArray(value)) return '(' + value.map(openStep).join(',') + ')';
+    return '{' + Object.entries(value).map(([k, v]) => JSON.stringify(k) + '=' + openStep(v) + ';').join('') + '}';
+  }
+  function encode(value, format) {
+    if (format === 'openstep') return Buffer.from(openStep(value));
+    const json = JSON.stringify(value);
+    if (format === 'json') return Buffer.from(json);
+    return execFileSync('/usr/bin/plutil', ['-convert', format, '-o', '-', '-'], { input: json });
+  }
+  // Serialize distinct equal-length keys first. Change only the alias bytes, even in the
+  // binary object table, so no dictionary writer can silently deduplicate the fixture.
+  for (const [name, wrap, yes, no, expected] of [
+    [key, (v) => v, { me: [pinned] }, {}, null],
+    ['account', mapping, [pinned], [other], null],
+    ['teamID', (v) => mapping({ me: [v] }), TEAM, other.teamID, null],
+    ['teamID', (v) => mapping({ me: [v, pinned] }), TEAM, other.teamID, true],
+    ['opaque', (v) => ({ ...v, ...mapping({ incomplete: [{}], me: [pinned] }) }), 'a', 'b', true],
+  ]) {
+    const alias = 'Z' + name.slice(1);
+    for (const [first, last] of [[yes, no], [no, yes]]) {
+      const value = wrap({ [name]: first, [alias]: last });
+      for (const format of ['json', 'openstep', 'xml1', 'binary1']) {
+        const raw = encode(value, format);
+        const at = raw.indexOf(alias);
+        assert.ok(at >= 0 && raw.lastIndexOf(alias) === at);
+        raw.write(name, at, 'ascii');
+        execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', '-'], { input: raw, stdio: ['pipe', 'ignore', 'pipe'] });
+        await fs.writeFile(prefs, raw);
+        assert.equal(await account(), expected, format + ' ' + name);
+      }
+    }
+  }
+});
+
 test('a portal rejection survives preference writes and failed retries until account recovery or target renewal', async (t) => {
   let accepted = false;
   const rig = await renewRig(t, async (r) => {
@@ -663,7 +708,23 @@ test('a portal rejection survives preference writes and failed retries until acc
     assert.equal(view.last.error.message, rig.renew.SIGN_IN);
     assert.equal(view.devices.find((d) => d.udid === IPAD).result, view.last);
   };
+  const initial = await fs.readFile(rig.prefs);
+  await fs.writeFile(rig.prefs, '<plist><dict>');
   await sign.look();
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  const retry = sign.view.last;
+  assert.equal(sign.view.accountStatus, 'unknown');
+  assert.equal(sign.view.accountWarning, null);
+  assert.equal(sign.view.renewal.state, 'unavailable');
+  assert.match(retry.error.message, /Try again/);
+  await fs.writeFile(rig.prefs, initial);
+  sign.wake(); await settle();
+  assert.equal(sign.view.accountStatus, 'ready');
+  assert.equal(sign.view.accountWarning, null);
+  assert.equal(sign.view.devices.find((d) => d.udid === IPAD).result, retry);
+  assert.equal(rig.xcode.length, 0);
+
   assert.equal(await sign.installDeveloper(IPAD), null);
   await settle();
   rejected();
@@ -691,7 +752,11 @@ test('a portal rejection survives preference writes and failed retries until acc
   sign.watchMs = 600_000;
   sign.setTabWatching(true); sign.watchTimer.ref();
   await settle();
-  for (const [bytes, status] of [[Buffer.from(' \n\t'), 'unknown'], [originalBytes, 'ready']]) {
+  const mappingKey = 'IDEProvisioningTeamByIdentifier';
+  const conflict = Buffer.from(`<plist><dict><key>${mappingKey}</key><dict><key>me</key><array><dict>
+    <key>teamID</key><string>${TEAM}</string></dict></array></dict><key>${mappingKey}</key><dict/></dict></plist>`);
+  const watched = [Buffer.from(' \n\t'), ...(process.platform === 'darwin' ? [conflict] : [])];
+  for (const [bytes, status] of watched.flatMap((bytes) => [[bytes, 'unknown'], [originalBytes, 'ready']])) {
     const changed = once(sign, 'change', { signal: AbortSignal.timeout(8000) });
     await fs.writeFile(rig.prefs, bytes);
     await changed; await settle();
@@ -725,7 +790,14 @@ test('a portal rejection survives preference writes and failed retries until acc
     }
     const openStep = `{ IDEProvisioningTeamByIdentifier = { account = ({ teamID = "${TEAM}"; }); }; }`;
     nativeCases.push([Buffer.from('/* Xcode */ ' + openStep), 'ready'], [Buffer.from(openStep, 'utf16le'), 'ready']);
-    recoveryBytes = binary(match);
+    const largeField = '<key>unrelated</key><data>' + Buffer.alloc(8 * 1024 * 1024).toString('base64') + '</data>';
+    const large = (document) => Buffer.from(document.toString().replace('<dict>', '<dict>' + largeField));
+    recoveryBytes = large(match);
+    for (const document of [absent, xml(''), Buffer.from('<plist><dict></dict></plist>')]) {
+      await fs.writeFile(rig.prefs, large(document));
+      assert.equal(await rig.renewer.accountStatus(), 'signedOut');
+    }
+    nativeCases.push([recoveryBytes, 'ready']);
   }
   for (const [prefs, status] of [
     [Buffer.alloc(0), 'unknown'],
@@ -767,6 +839,14 @@ test('a portal rejection survives preference writes and failed retries until acc
   }
   await fs.writeFile(rig.prefs, originalBytes);
 
+  await fs.writeFile(rig.prefs, '<plist><dict>');
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  assert.match(sign.view.last.error.message, /Try again/);
+  assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+  assert.equal(rig.xcode.length, 1);
+  await fs.writeFile(rig.prefs, originalBytes);
+
   const lock = path.join(f.temp, '.twindesk-profile-renew.lock');
   await fs.mkdir(lock);
   await fs.writeFile(path.join(lock, 'pid'), String(process.pid));
@@ -782,6 +862,13 @@ test('a portal rejection survives preference writes and failed retries until acc
   await fs.writeFile(rig.prefs, '{}');
   sign.wake(); await settle();
   assert.equal(sign.view.accountStatus, 'signedOut');
+  if (process.platform === 'darwin') {
+    await fs.writeFile(rig.prefs, conflict);
+    sign.wake(); await settle();
+    assert.equal(sign.view.accountStatus, 'unknown');
+    assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+    assert.equal(sign.view.last, blocked);
+  }
   f.valid = '';
   await fs.writeFile(rig.prefs, recoveryBytes);
   sign.wake(); await settle();

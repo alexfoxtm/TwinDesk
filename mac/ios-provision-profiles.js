@@ -201,7 +201,9 @@ function create({
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
     udid = udid.toUpperCase();
-    if (!await account(signal)) return { state: 'account', message: SIGN_IN };
+    const team = await account(signal);
+    if (team === false) return { state: 'account', message: SIGN_IN };
+    if (team === null) return { state: 'unavailable', message: 'Could not read Xcode’s account settings. Try again' };
     let before;
     try { before = await identities(signal); } catch { signal.throwIfAborted(); return { state: 'failed', message: NO_CERT }; }
     if (!pinnedIdentity(before)) return { state: 'failed', message: NO_CERT };
