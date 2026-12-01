@@ -158,7 +158,7 @@ test('stale socket and destination revocation cannot deliver or fall back to the
   const forwarded = await until(() => next.replies(next.target, T.FILE_OFFER)[0]);
   next.phone.ws = socket();
   next.host.emit('transport', next.phone);
-  assert.deepEqual(next.replies(next.target, T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: forwarded.id }]);
+  assert.deepEqual(next.replies(next.target, T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: forwarded.id, batch: forwarded.batch }]);
   assert.equal(next.replies(next.phone, T.FILES_DONE).length, 0, 'never send the previous socket’s receipt to the replacement');
 });
 
@@ -293,7 +293,7 @@ test('Linux relay cancellation cleans up staging while the recipient socket stay
     }
     assert.equal(target.ctx.ws, ws);
     assert.equal(ws.readyState, ws.OPEN);
-    assert.deepEqual(messages(target, T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: forwarded.id }]);
+    assert.deepEqual(messages(target, T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: forwarded.id, batch: forwarded.batch }]);
     assert.equal(messages(target, T.FILE_CHUNK).length, 0);
     assert.equal(messages(target, T.FILE_END).length, 0);
     assert.deepEqual(messages(phone, T.FILES_DONE), [{ t: T.FILES_DONE, batch: offer.batch, ok: false, files: 0 }]);

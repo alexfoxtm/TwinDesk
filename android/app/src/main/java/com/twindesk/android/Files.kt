@@ -96,6 +96,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     class OutBatch(val id: String, val kind: String, val name: String, val files: Int, val bytes: Long, val photoSocket: okhttp3.WebSocket? = null, val route: Link.TrustedRoute? = null, val destinationName: String? = null) {
+        @Volatile var cancelId: String? = null
         var sent = 0L
         val key = (id.hashCode() and 0x7fff) or 0x8000 // its notification (apart from the incoming ones')
         var shown = false // big enough for one (the progress bar while it goes)
@@ -202,6 +203,7 @@ class Files(core: Core) : Feature(core) {
             cancelFiles(batchId)
             return@execute
         }
+        if ((arrived[batchId]?.size ?: 0) == b.files) return@execute
         keepRest(batchId, true)
         outBatches.remove(batchId)
         for (f in outgoing.filter { it.batch == batchId }) {
@@ -248,8 +250,8 @@ class Files(core: Core) : Feature(core) {
         offered.values.removeIf { it.first == batch }
     }
 
-    // Cancel (the notification, the Files page): stops a batch either way. Each file gets file.cancel,
-    // which the computer already takes as cancelled here (as when one end disconnects).
+    // Cancel (the notification, the Files page): keep an offered ID through files.done,
+    // even after the upload thread has sent its last file.end.
     fun cancel(batchId: String) {
         val b = outBatches[batchId]
         if (b?.photoSocket != null) {
@@ -267,10 +269,17 @@ class Files(core: Core) : Feature(core) {
     private fun cancelFiles(batchId: String) {
         if (batchId.isEmpty()) return
         val out = outBatches[batchId]
-        if (out != null && out.photoSocket == null && outBatches.remove(batchId, out)) {
-            for (f in outgoing.filter { it.photoSocket == null && it.batch == batchId }) {
-                outgoing.remove(f) // its upload thread sees it gone and stops
-                sendOutgoing(f, msg(Proto.T.FILE_CANCEL, "id" to f.id))
+        if (out != null && out.photoSocket == null && synchronized(out) { outBatches.remove(batchId, out) }) {
+            val files = outgoing.filter { it.photoSocket == null && it.batch == batchId }
+            for (f in files) outgoing.remove(f) // the upload thread sees it gone and stops
+            if (files.isEmpty()) {
+                out.cancelId?.let { id ->
+                    val cancel = msg(Proto.T.FILE_CANCEL, "id" to id, "batch" to batchId)
+                    if (out.route != null) core.link.sendFor(out.route, cancel)
+                    else core.send(cancel)
+                }
+            } else {
+                for (f in files) sendOutgoing(f, msg(Proto.T.FILE_CANCEL, "id" to f.id, "batch" to batchId))
             }
             forgetOut(batchId)
             Notify.cancelFiles(core.ctx, out.key)
@@ -810,9 +819,14 @@ class Files(core: Core) : Feature(core) {
             val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null }, destination?.route)
             val offer = msg(Proto.T.FILE_OFFER, "id" to id, "name" to it.name, "size" to it.size, "drop" to kind, "batch" to batch, "rel" to rel, "index" to index, "count" to unique.size, "bytes" to bytes, *more)
             if (photoSocket == null) {
-                outgoing.add(file)
-                if (kind == "send" && destination == null) offered[id] = batch to rel
-                if (!sendOutgoing(file, offer) && destination != null) {
+                val sent = synchronized(out) {
+                    if (outBatches[batch] !== out) return false
+                    if (out.cancelId == null) out.cancelId = id
+                    outgoing.add(file)
+                    if (kind == "send" && destination == null) offered[id] = batch to rel
+                    sendOutgoing(file, offer)
+                }
+                if (!sent && destination != null) {
                     cancelFiles(batch)
                     return false
                 }
@@ -883,6 +897,15 @@ class Files(core: Core) : Feature(core) {
         true
     }
 
+    private fun failOutgoingFile(file: Outgoing) {
+        val batch = outBatches[file.batch] ?: return
+        synchronized(batch) {
+            if (outBatches[file.batch] === batch && outgoing.remove(file)) {
+                core.send(msg(Proto.T.FILE_CANCEL, "id" to file.id))
+            }
+        }
+    }
+
     private fun pumpNext() {
         while (true) {
             val f = outgoing.firstOrNull { it.state == "accepted" } ?: return
@@ -901,8 +924,7 @@ class Files(core: Core) : Feature(core) {
                     null
                 } catch (e: Exception) {
                     Log.w("TwinDesk", "send ${f.name}: ${e.message}")
-                    core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
-                    outgoing.remove(f)
+                    failOutgoingFile(f)
                     continue
                 }
                 if (hashes != null) {
@@ -920,8 +942,7 @@ class Files(core: Core) : Feature(core) {
                     null
                 } catch (e: Exception) {
                     Log.w("TwinDesk", "send ${f.name}: ${e.message}")
-                    core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
-                    outgoing.remove(f)
+                    failOutgoingFile(f)
                     continue
                 }
                 if (sha != null) {
@@ -959,7 +980,7 @@ class Files(core: Core) : Feature(core) {
             } catch (e: Exception) {
                 Log.w("TwinDesk", "send ${f.name}: ${e.message}")
                 if (f.route != null) failRouted(f.batch)
-                else if (f.photoSocket == null) core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
+                else if (f.photoSocket == null) failOutgoingFile(f)
                 else f.photoBatch?.let { abortPhoto(it, tell = true) }
             }
             if (f.photoSocket == null) outgoing.remove(f)

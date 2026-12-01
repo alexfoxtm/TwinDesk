@@ -178,7 +178,7 @@
       FILE_CHUNK: 'file.chunk', // W->M {id, seq, data (base64)}
       FILE_END: 'file.end', // W->M {id, sha256}
       FILE_DONE: 'file.done', // M->W {id, ok, path?, error?}
-      FILE_CANCEL: 'file.cancel', // either {id, pause?} (pause: the sender paused its batch; it ends quietly)
+      FILE_CANCEL: 'file.cancel', // either {id, pause?, batch?}; batch names an intentional batch cancel, pause ends quietly
       // TwinDesk Drive (docs/drive.md, shared/drive-link.js): one folder kept the same on every device
       // that turns it on. An app without it never answers drive.hello, so it never starts.
       DRIVE_HELLO: 'drive.hello', // either {v: 1, have?: {e, n}, again?}: Drive is on here (have: where I last had all of yours; again: send it once more)

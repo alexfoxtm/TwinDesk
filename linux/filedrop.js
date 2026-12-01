@@ -131,7 +131,7 @@ class FileDrop {
   // Pause on a batch on its way: the files on their way stop, the rest waits for Resume.
   pause(batch) {
     const b = this.batches.get(batch);
-    if (!b || b.kind !== 'send') return false;
+    if (!b || b.kind !== 'send' || b.arrived.size === b.files) return false;
     this._keepRest(batch, 'paused', this.peer ? this.peer() : null);
     this.batches.delete(batch);
     this.queue = this.queue.filter((j) => j.batch !== batch);
@@ -205,7 +205,7 @@ class FileDrop {
   _stopDrag(drag, tellMac) {
     if (tellMac) this.link.send({ t: T.DRAG_CANCEL, drag });
     this.queue = this.queue.filter((j) => j.drag !== drag);
-    if ([...this.active.values()].some((c) => c.drag === drag)) this.cancel();
+    if ([...this.active.values()].some((c) => c.drag === drag)) this.cancel(false);
   }
 
   _next() {
@@ -257,6 +257,7 @@ class FileDrop {
     if (job.drag) Object.assign(offer, { drop: 'drag', drag: job.drag, rel: job.rel });
     else if (job.batch) {
       const b = this.batches.get(job.batch) || {};
+      b.cancelId ||= id;
       Object.assign(offer, { drop: job.kind, batch: job.batch, rel: job.rel, bytes: b.bytes, ...(b.cont ? { cont: b.cont } : {}) }); // bytes: the batch, for the receiver's progress
     }
     else if (job.release) offer.drop = 'release';
@@ -363,7 +364,7 @@ class FileDrop {
   // Drag is cancelled on the Mac.
   cancelRelease() {
     this.queue = this.queue.filter((j) => !j.release);
-    if ([...this.active.values()].some((c) => c.release)) this.cancel();
+    if ([...this.active.values()].some((c) => c.release)) this.cancel(false);
     if (this.drag) {
       const d = this.drag;
       this.drag = null;
@@ -372,11 +373,9 @@ class FileDrop {
   }
 
   // Stop what's being sent (with fast files, every file in flight).
-  cancel() {
-    if (!this.active.size) return;
+  cancel(allBatches = true) {
     let all = false;
     for (const c of [...this.active.values()]) {
-      this.link.send({ t: T.FILE_CANCEL, id: c.id });
       const w = this.waiters.get(c.id);
       const b = c.batch && this.batches.get(c.batch);
       if (b) {
@@ -384,12 +383,20 @@ class FileDrop {
         this._report(b.name, false, 'Cancelled', 'Cancelled', {}, b.itemCount);
       }
       if (!c.drag) all = true;
+      this.link.send({ t: T.FILE_CANCEL, id: c.id, ...(allBatches && c.batch ? { batch: c.batch } : {}) });
       this.active.delete(c.id); // the chunk loop stops at its next check
       if (this.link.fx) this.link.fx.cancel(c.id);
       if (w) w.reject(localError('Cancelled'));
     }
-    if (all) this.queue = [];
+    if (all || allBatches) this.queue = [];
     this.current = null;
+    if (!allBatches) return;
+    for (const [batch, b] of [...this.batches]) {
+      this.batches.delete(batch);
+      if (b.cancelId) this.link.send({ t: T.FILE_CANCEL, id: b.cancelId, batch });
+      this._report(b.name, false, 'Cancelled', 'Cancelled', {}, b.itemCount);
+    }
+    this._progress();
   }
 
   _abortAll(why) {
@@ -413,11 +420,12 @@ class FileDrop {
 
   view() {
     const c = this.current;
-    const b = c && c.batch && this.batches.get(c.batch);
+    const batch = c?.batch ?? (c ? undefined : this.batches.keys().next().value);
+    const b = this.batches.get(batch);
     return {
       current: c ? { name: c.name, size: c.size, sent: c.sent, index: c.index, count: c.count } : null,
       // The Send files / paste batch being sent, for the Files tab's progress bar
-      batch: b ? { id: c.batch, name: b.name, files: b.files, index: c.index, bytes: b.bytes, sent: b.sent, kind: b.kind } : null,
+      batch: b ? { id: batch, name: b.name, files: b.files, index: c ? c.index : b.files - 1, bytes: b.bytes, sent: b.sent, kind: b.kind } : null,
       queued: this.queue.length,
       outbox: this.outbox.view,
       outboxPeer: this.outbox.last ? this.outbox.last.name : '',

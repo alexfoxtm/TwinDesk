@@ -390,7 +390,9 @@ final class Hub: Feature {
             guard let n = name else { return done(false, "That name won’t do", path) }
             let d = f.appendingPathComponent(n, isDirectory: true)
             if fm.fileExists(atPath: d.path) { return done(false, "\(n) is already there", path) }
-            return done((try? fm.createDirectory(at: d, withIntermediateDirectories: true)) != nil, "", path)
+            let created = (try? fm.createDirectory(at: d, withIntermediateDirectories: true)) != nil
+            if created && Files.affectsReceivedActivity(d) { invalidateActivity() }
+            return done(created, "", path)
         case "rename":
             let parent = (path as NSString).deletingLastPathComponent
             guard let n = name, f.standardizedFileURL != root.standardizedFileURL else { return done(false, "That name won’t do", parent) }

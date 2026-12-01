@@ -183,9 +183,11 @@ class FileSend extends EventEmitter {
 
   _offerAll(list, kind, batch, { name, items, cont }) {
     const bytes = list.reduce((s, f) => s + f.size, 0);
-    this.batches.set(batch, { kind, name, items, files: list.length, bytes, at: Date.now(), list, arrived: new Set(), cont });
+    const b = { kind, name, items, files: list.length, bytes, at: Date.now(), list, arrived: new Set(), cont };
+    this.batches.set(batch, b);
     list.forEach((f, index) => {
       const id = crypto.randomUUID();
+      b.cancelId ||= id;
       const fname = f.rel.slice(f.rel.lastIndexOf('/') + 1);
       this.outgoing.set(id, { id, name: fname, size: f.size, path: f.path, rel: f.rel, sent: 0, state: 'offered', batch });
       this.server.sendToClient({ t: P.T.FILE_OFFER, id, name: fname, size: f.size, drop: kind, batch, rel: f.rel, index, count: list.length, bytes, ...(cont ? { cont } : {}) }); // bytes: batch total, for the receiver's progress
@@ -203,7 +205,7 @@ class FileSend extends EventEmitter {
   // arrived), the rest waits in the outbox for Resume.
   pause(batch) {
     const b = this.batches.get(batch);
-    if (!b || b.kind !== 'send') return false;
+    if (!b || b.kind !== 'send' || b.arrived.size === b.files) return false;
     this._keepRest(batch, 'paused');
     for (const f of [...this.outgoing.values()]) {
       if (f.batch !== batch) continue;
@@ -233,16 +235,20 @@ class FileSend extends EventEmitter {
     this._changed();
   }
 
-  // Files › Send files › Cancel: every file on its way that isn't a drag (a drag ends with its
-  // own drag.cancel): the other side is told (file.cancel), and each batch is listed as cancelled.
+  // Files › Cancel: on older receivers every outstanding file still needs its own cancel.
   cancelSending() {
+    const notified = new Set();
     for (const f of [...this.outgoing.values()]) {
       if (f.drag) continue;
       if (this.server.fx) this.server.fx.cancel(f.id);
-      this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id });
+      if (f.batch) notified.add(f.batch);
+      this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id, ...(f.batch ? { batch: f.batch } : {}) });
       this._finish(f.id, false, 'cancelled');
     }
-    for (const batch of [...this.batches.keys()]) this._batchDone({ batch, ok: false, cancelled: true });
+    for (const [batch, b] of [...this.batches]) {
+      if (!notified.has(batch) && b.cancelId) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: b.cancelId, batch });
+      this._batchDone({ batch, ok: false, cancelled: true });
+    }
   }
 
   _batchDone(m) {
@@ -362,6 +368,7 @@ class FileSend extends EventEmitter {
       }
       if (this.outgoing.has(id)) this.server.sendToClient({ t: P.T.FILE_END, id, sha256: hash.digest('hex') });
     } catch (e) {
+      if (!this.outgoing.has(id)) return;
       this.server.sendToClient({ t: P.T.FILE_CANCEL, id });
       this._finish(id, false, e.message);
     }

@@ -19,6 +19,7 @@ final class Files: Feature {
     }
 
     private var batchRoutes: [String: (route: Link.FileRoute, name: String, deadline: TimeInterval?)] = [:]
+    private var batchCancelIDs: [String: String] = [:]
     private var advertisedTargets: [ShareTarget] = []
     private var advertisedRoute: Link.FileRoute?
     private(set) var sharePrompt: SharePrompt?
@@ -235,6 +236,7 @@ final class Files: Feature {
         advertisedTargets = []
         advertisedRoute = nil
         batchRoutes.removeAll()
+        batchCancelIDs.removeAll()
         if let prompt = sharePrompt {
             sharePrompt = nil
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
@@ -243,13 +245,13 @@ final class Files: Feature {
         for f in incoming.values { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
         incoming.removeAll()
         outgoing.removeAll()
-        var receivedChanged = false
+        var interrupted = [String]()
         for i in batches.indices where !batches[i].finished {
-            if batches[i].dir == "in", takeReceivedActivityChange(batches[i].id) { receivedChanged = true }
+            if batches[i].dir == "in" { interrupted.append(batches[i].id) }
             batches[i].finished = true
             batches[i].ok = false
         }
-        if receivedChanged { receivedActivityChanged() }
+        refreshReceivedActivity(for: interrupted)
         core.changed()
     }
 
@@ -326,8 +328,11 @@ final class Files: Feature {
         let target0 = targets[batchId]
         var url = target0?.dir ?? Self.receivedDir
         for seg in rel.dropLast() { url.appendPathComponent(seg, isDirectory: true) }
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if target0 != nil { uploadDestinations[batchId, default: []].insert(url) }
+        let fm = FileManager.default
+        let existing = target0 == nil || fm.fileExists(atPath: url.path)
+        if (try? fm.createDirectory(at: url, withIntermediateDirectories: true)) != nil, !existing, target0 != nil {
+            uploadDestinations[batchId, default: []].insert(url)
+        }
         var target = url.appendingPathComponent(name)
         if rel.count == 1 || target0 != nil {
             let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
@@ -337,7 +342,9 @@ final class Files: Feature {
                 i += 1
             }
         }
-        guard FileManager.default.createFile(atPath: target.path, contents: nil), let h = try? FileHandle(forWritingTo: target) else {
+        let created = fm.createFile(atPath: target.path, contents: nil)
+        if created, target0 != nil { uploadDestinations[batchId, default: []].insert(url) }
+        guard created, let h = try? FileHandle(forWritingTo: target) else {
             refuse(id, "not_allowed")
             return finished(batchId, false)
         }
@@ -500,10 +507,25 @@ final class Files: Feature {
         core.changed()
     }
 
-    private func takeReceivedActivityChange(_ batch: String) -> Bool {
-        guard let target = targets[batch] else { return true }
-        guard let destinations = uploadDestinations.removeValue(forKey: batch) else { return false }
-        return Self.affectsReceivedActivity(target.dir) || destinations.contains(where: Self.affectsReceivedActivity)
+    private func refreshReceivedActivity(for batches: [String]) {
+        var changed = false
+        var destinations = [Set<URL>]()
+        for batch in batches {
+            if targets[batch] == nil { changed = true }
+            if let upload = uploadDestinations.removeValue(forKey: batch) {
+                destinations.append(upload)
+            }
+        }
+        if changed { receivedActivityChanged(); return }
+        guard !destinations.isEmpty else { return }
+        let pending = destinations
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard pending.contains(where: { $0.contains(where: Self.affectsReceivedActivity) }) else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.receivedActivityChanged()
+                self?.core.changed()
+            }
+        }
     }
 
     private func finished(_ batch: String, _ ok: Bool) {
@@ -513,7 +535,7 @@ final class Files: Feature {
         if batches[i].done >= batches[i].count {
             batches[i].finished = true
             let b = batches[i]
-            if b.dir == "in", takeReceivedActivityChange(b.id) { receivedActivityChanged() }
+            if b.dir == "in" { refreshReceivedActivity(for: [b.id]) }
             if b.dir == "in", let t = targets.removeValue(forKey: b.id) {
                 core.send(msg(Proto.T.filesDone, ["batch": b.id, "ok": b.ok, "where": "TwinDesk", "files": b.done]))
                 t.done(b.ok)
@@ -617,6 +639,7 @@ final class Files: Feature {
             var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
                                 "index": index, "count": items.count, "bytes": bytes]
             if !to.isEmpty { fields["to"] = to }
+            if batchCancelIDs[batch] == nil { batchCancelIDs[batch] = id }
             guard sendFor(file, msg(Proto.T.fileOffer, fields)) else {
                 cancel(batch)
                 return false
@@ -640,11 +663,13 @@ final class Files: Feature {
         let files = outgoing.filter { $0.batch == batch }
         for file in files { file.state = "cancelled" }
         outgoing.removeAll { $0.batch == batch }
-        for file in files {
-            file.stop?()
-            guard tell else { continue }
-            let cancel = msg(Proto.T.fileCancel, ["id": file.id])
-            if let route = file.route { core.link.sendFile(cancel, route: route) }
+        let fallback = batchCancelIDs.removeValue(forKey: batch)
+        for file in files { file.stop?() }
+        guard tell else { return }
+        let ids = files.isEmpty ? fallback.map { [$0] } ?? [] : files.map { $0.id }
+        for id in ids {
+            let cancel = msg(Proto.T.fileCancel, ["id": id, "batch": batch])
+            if let route = batchRoutes[batch]?.route { core.link.sendFile(cancel, route: route) }
             else { core.send(cancel) }
         }
     }
@@ -725,21 +750,29 @@ final class Files: Feature {
             var h = SHA256()
             var seq = 0
             let failed = {
+                DispatchQueue.main.async {
+                    self.sendFor(f, msg(Proto.T.fileCancel, ["id": f.id]))
+                    done()
+                }
+            }
+            let disconnected = {
                 DispatchQueue.main.async { self.cancel(f.batch); done() }
             }
             guard let r = try? FileHandle(forReadingFrom: f.url) else { failed(); return }
             defer { try? r.close() }
             while true {
-                if !self.current(f) { failed(); return }
+                if !self.current(f) { disconnected(); return }
                 while self.core.link.queued() > 1 << 20 {
-                    if !self.current(f) { failed(); return }
+                    if !self.current(f) { disconnected(); return }
                     usleep(5000)
                 }
-                let d = r.readData(ofLength: Proto.fileChunkBytes)
+                let d: Data
+                do { d = try r.read(upToCount: Proto.fileChunkBytes) ?? Data() }
+                catch { failed(); return }
                 if d.isEmpty { break }
                 h.update(data: d)
                 guard self.sendFor(f, msg(Proto.T.fileChunk, ["id": f.id, "seq": seq, "data": d.base64EncodedString()])) else {
-                    failed()
+                    disconnected()
                     return
                 }
                 seq += 1
@@ -799,6 +832,8 @@ final class Files: Feature {
         let ok = m.bool("ok")
         if !ok || deadline != nil {
             stopOutgoing(id, tell: false)
+        } else {
+            batchCancelIDs.removeValue(forKey: id)
         }
         batches[i].finished = true
         batches[i].ok = ok

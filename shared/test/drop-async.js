@@ -85,7 +85,7 @@ const until = async (fn, ms = 5000) => {
   const staging = drop.active.get('f3').stage.dir;
   assert.ok(fs.existsSync(staging));
   assert.match(path.basename(staging), /^\.twindesk-incoming-/);
-  emit({ t: P.T.FILE_CANCEL, id: 'f3' });
+  emit({ t: P.T.FILE_CANCEL, id: 'f3', batch: 'b3' });
   assert.strictEqual(pressures[0]('f3'), null, 'nothing to wait for once it is gone');
   await until(() => !fs.existsSync(staging));
 
