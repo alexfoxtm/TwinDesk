@@ -150,9 +150,18 @@ function sameDirectory(before, after) {
     before.ctimeNs === after.ctimeNs;
 }
 
-function directoryStillMatches(dir, stamp) {
-  try { return sameDirectory(stamp, fs.lstatSync(dir, { bigint: true })); }
-  catch { return false; }
+async function fileStillMatches(file, receipt) {
+  const stat = await fs.promises.lstat(file).catch(() => null);
+  return !!stat && sameFile(receipt, statIdentity(stat));
+}
+
+async function directoriesStillMatch(directories, live) {
+  for (const [dir, stamp] of directories) {
+    if (!live()) return false;
+    const stat = await fs.promises.lstat(dir, { bigint: true }).catch(() => null);
+    if (!stat || !sameDirectory(stamp, stat)) return false;
+  }
+  return live();
 }
 
 async function folderMembership(top, files, live) {
@@ -637,50 +646,44 @@ class Drop extends EventEmitter {
     for (const group of groups.values()) {
       for (const [file, receipt] of group.files) {
         if (!live()) return null;
-        const stat = await fs.promises.lstat(file).catch(() => null);
-        if (!stat || !sameFile(receipt, statIdentity(stat))) group.files.delete(file);
+        if (!await fileStillMatches(file, receipt)) group.files.delete(file);
       }
-      if (group.directories) {
-        for (const [dir, stamp] of group.directories) {
-          if (!live()) return null;
-          const stat = await fs.promises.lstat(dir, { bigint: true }).catch(() => null);
-          if (!stat || !sameDirectory(stamp, stat)) {
-            group.directories = null;
-            break;
-          }
-        }
+      if (group.directories && !await directoriesStillMatch(group.directories, live)) {
+        group.directories = null;
       }
     }
     return groups;
   }
 
-  _publicationPaths(b, groups, live) {
+  async _publicationPaths(b, live, paused) {
+    const groups = await this._verifiedPaths(b, live, paused);
+    if (!groups || !live()) return null;
     const checked = new Map();
     let current = false;
     for (const [top, group] of groups) {
-      // If the async pass rejected any leaf, this folder cannot be published whole.
+      // Resample the recorded paths once. An earlier observation may have gone stale
+      // while another read was pending. Each stat observes one path at a time.
       let whole = group.directories && group.files.size === group.count;
       const leaves = new Map();
       for (const [file, receipt] of group.files) {
-        if (!live()) return new Map();
-        if (!sameFile(receipt, placedIdentity(file))) { whole = false; continue; }
+        if (!live()) return null;
+        if (!await fileStillMatches(file, receipt)) { whole = false; continue; }
         leaves.set(file, receipt);
         if (b.current.has(file)) current = true;
       }
-      if (whole) {
-        for (const [dir, stamp] of group.directories) {
-          if (!live()) return new Map();
-          if (!directoryStillMatches(dir, stamp)) { whole = false; break; }
-        }
-      }
-      if (whole) {
-        checked.set(top, () => [...leaves].every(([file, receipt]) => sameFile(receipt, placedIdentity(file))) &&
-          [...group.directories].every(([dir, stamp]) => directoryStillMatches(dir, stamp)));
+      if (whole && await directoriesStillMatch(group.directories, live)) {
+        checked.set(top, async (stillRecent) => {
+          for (const [file, receipt] of leaves) {
+            if (!stillRecent() || !await fileStillMatches(file, receipt)) return false;
+          }
+          return directoriesStillMatch(group.directories, stillRecent);
+        });
       } else {
-        for (const [file, receipt] of leaves) checked.set(file, () => sameFile(receipt, placedIdentity(file)));
+        for (const [file, receipt] of leaves) checked.set(file, () => fileStillMatches(file, receipt));
       }
     }
-    return current && live() ? checked : new Map();
+    if (!live()) return null;
+    return current ? checked : new Map();
   }
 
   // A batch file finished (or failed); after the last one: files.done, reveal, popup.
@@ -718,15 +721,12 @@ class Drop extends EventEmitter {
     const authorized = () => this._batchLive(b) && (!b.saved || this.kept.get(b.cont || batch) === b.saved);
     const live = () => !stopped && this.batches.get(batch) === b && b.stopVerification === stop &&
       performance.now() < deadline && authorized();
-    const groups = b.ok ? await Promise.race([this._verifiedPaths(b, live, paused), stopSignal.promise]) : new Map();
+    const checked = b.ok ? await Promise.race([this._publicationPaths(b, live, paused), stopSignal.promise]) : new Map();
     clearTimeout(timer);
     if (this.batches.get(batch) !== b || b.stopVerification !== stop) return;
-    if (!groups || !this._batchLive(b) || performance.now() >= deadline) return this._interruptBatch(batch, b);
-    // Take the final stamps in the publication turn. An early async result can go stale
-    // while a later stat is pending, even if both returned the expected identity.
-    const checked = this._publicationPaths(b, groups, live);
+    if (!checked) return this._interruptBatch(batch, b);
     const placed = [...checked.keys()];
-    if (!this._batchLive(b) || performance.now() >= deadline) return this._interruptBatch(batch, b);
+    if (!live()) return this._interruptBatch(batch, b);
     this._retireBatch(batch, b);
     if (paused) {
       if (placed.length && authorized()) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true }, checked.get(placed[0]));
@@ -1031,9 +1031,11 @@ class Drop extends EventEmitter {
     this._changed();
   }
 
-  reveal(index) {
+  async reveal(index) {
     const r = this.recent[index];
-    if (r?.path && (r.valid ? r.valid() : fs.existsSync(r.path))) shell.showItemInFolder(r.path);
+    if (!r?.path) return;
+    const stillRecent = () => this.recent.includes(r);
+    if ((r.valid ? await r.valid(stillRecent) : fs.existsSync(r.path)) && stillRecent()) shell.showItemInFolder(r.path);
   }
 
   // Files on their way: a batch (Send files, a paste) as one entry, {count, done, bytes, got, at}; the

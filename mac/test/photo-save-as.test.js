@@ -286,12 +286,14 @@ test('sender Cancel at 100% retires the batch during final receipt checks', { ti
   const blocked = Promise.withResolvers();
   t.after(blocked.resolve);
   const lstat = fs.promises.lstat;
+  let reads = 0;
   t.mock.method(fs.promises, 'lstat', async (file, ...args) => {
-    if (file === final) {
+    const stat = await lstat(file, ...args);
+    if (file === final && ++reads === 2) {
       entered.resolve();
       await blocked.promise;
     }
-    return lstat(file, ...args);
+    return stat;
   });
   const completeBatch = s.drop._completeBatch.bind(s.drop);
   let finishing;
@@ -306,7 +308,6 @@ test('sender Cancel at 100% retires the batch during final receipt checks', { ti
   assert.deepEqual(sender.view.outBatches.map(b => [b.id, b.sent, b.bytes]), [[batch, bytes.length, bytes.length]]);
 
   sender.cancelSending();
-  blocked.resolve();
   await finishing;
   const offer = sent.find(m => m.t === T.FILE_OFFER);
   assert.deepEqual(sent.filter(m => m.t === T.FILE_CANCEL), [{ t: T.FILE_CANCEL, id: offer.id, batch }]);
@@ -318,6 +319,9 @@ test('sender Cancel at 100% retires the batch during final receipt checks', { ti
   assert.equal(published.mock.callCount(), 0);
   assert.equal(reveal.mock.callCount(), 0);
   assert.equal(clipboard.mock.callCount(), 0);
+  blocked.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(published.mock.callCount(), 0);
 });
 
 test('partial batches keep a complete folder and publish only verified leaves of an incomplete folder', async (t) => {
@@ -351,6 +355,10 @@ test('partial batches keep a complete folder and publish only verified leaves of
   assert.equal(fs.readFileSync(claimed, 'utf8'), 'a local file');
   for (const id of ['note', 'design', 'sibling']) assert.deepEqual(fs.readFileSync(path.join(s.dir, files[id])), bytes);
   assert.deepEqual(fs.readdirSync(path.join(s.dir, 'Incomplete')), ['sibling.jpg']);
+  await s.drop.reveal(0);
+  fs.appendFileSync(path.join(s.dir, files.design), 'edited after publication');
+  await s.drop.reveal(0);
+  assert.deepEqual(reveal.mock.calls.map(c => c.arguments), [[project], [project]]);
 });
 
 test('pending equivalent names through directory aliases reserve independent paths', async (t) => {
@@ -606,7 +614,7 @@ test('changes after enumeration publish only verified leaves and intact folders'
   assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[expected]]);
 });
 
-test('publication rechecks an early leaf and folder after a later async stat', { timeout: 5000 }, async (t) => {
+test('publication rechecks late mutations without synchronous batch reads', { timeout: 5000 }, async (t) => {
   const s = setup(t, false);
   Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
   const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
@@ -639,14 +647,18 @@ test('publication rechecks an early leaf and folder after a later async stat', {
   assert.equal(checked.filter(file => file === folder).length, 2, 'both folder stamps already returned');
   fs.appendFileSync(loose, 'locally edited');
   fs.writeFileSync(path.join(folder, 'personal.txt'), 'locally added');
+  const syncReads = [t.mock.method(fs, 'lstatSync'), t.mock.method(fs, 'statSync'), t.mock.method(fs, 'readdirSync')];
   held.resolve();
 
   assert.deepEqual((await complete).placed, [inside, last]);
   assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[[inside, last]]]);
   assert.equal(s.drop.recent[0].path, inside);
   fs.appendFileSync(inside, 'another local edit');
-  s.drop.reveal(0);
+  await s.drop.reveal(0);
   assert.deepEqual(reveal.mock.calls.map(c => c.arguments), [[inside]]);
+  for (const read of syncReads) {
+    assert.deepEqual(read.mock.calls.filter(c => String(c.arguments[0]).startsWith(s.dir)).map(c => c.arguments[0]), []);
+  }
 });
 
 test('verification times out with only one stat in flight and leaves no queued work', { timeout: 5000 }, async (t) => {
@@ -657,10 +669,14 @@ test('verification times out with only one stat in flight and leaves no queued w
   const held = Promise.withResolvers();
   t.after(held.resolve);
   const lstat = fs.promises.lstat;
+  let reads = 0;
   const stats = t.mock.method(fs.promises, 'lstat', async (...args) => {
-    entered.resolve();
-    await held.promise;
-    return lstat(...args);
+    const stat = await lstat(...args);
+    if (++reads === 4) { // first resample, after the initial stats of all three files
+      entered.resolve();
+      await held.promise;
+    }
+    return stat;
   });
   const complete = s.drop._completeBatch.bind(s.drop);
   const finish = t.mock.method(s.drop, '_completeBatch', (...args) => complete(...args));
@@ -671,14 +687,14 @@ test('verification times out with only one stat in flight and leaves no queued w
     assert.equal((await receiveFile(s, id)).ok, true);
   }
   await entered.promise;
-  assert.equal(stats.mock.callCount(), 1);
+  assert.equal(stats.mock.callCount(), 4);
   t.mock.timers.tick(120000);
   await finish.mock.calls[0].result;
   assert.equal(s.drop.batches.size, 0);
   assert.deepEqual(s.sent.filter(m => m.t === T.FILES_DONE), [{ t: T.FILES_DONE, batch: 'timed', ok: false, files: 3 }]);
   held.resolve();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(stats.mock.callCount(), 1);
+  assert.equal(stats.mock.callCount(), 4);
   assert.equal(publish.mock.callCount(), 0);
 });
 
