@@ -399,6 +399,7 @@ function start() {
   };
   // …and in a notification with a live progress bar (liveprogress.js), one each way.
   const live = new LiveProgress(path.join(__dirname, 'assets', 'icon.png'));
+  let receiveNotice;
   fileRecv.onBatchProgress = (b) => {
     if (Date.now() - b.at < 400) return; // small batches: only the "Pasted" / "Received" popup
     const part = b.total ? pct(b.got, b.total) : pct(b.done, b.count);
@@ -407,7 +408,9 @@ function start() {
       : b.count === 1 ? 'Receiving {count} file from {name}' : 'Receiving {count} files from {name}';
     const vars = { count: b.count, name: peerName(), percent: part };
     progressPopup('driven', { key: key + ' · {percent} %', vars });
-    live.progress('recv', t(key, vars), t('From {name}', { name: peerName() }), part);
+    if (live.progress('recv', t(key, vars), t('From {name}', { name: peerName() }), part)) {
+      receiveNotice = { batch: b.batch, from: b.from };
+    }
   };
   fileDrop.onBatchProgress = (b) => {
     if (!(b.bytes > 5 * 1024 * 1024)) return;
@@ -424,8 +427,17 @@ function start() {
     live.done('recv', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
     live.done('send', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
   });
+  const receiveDone = (b, title, text) => {
+    if (receiveNotice?.batch !== b.batch || receiveNotice.from !== b.from) return;
+    receiveNotice = null;
+    live.done('recv', title, text);
+  };
+  fileRecv.onBatchStopped = (b) => {
+    receiveDone(b, t('Files stopped'), '');
+    if (b.kind === 'paste') fileClip?.pasteStopped(b);
+  };
   fileRecv.onBatch = (b) => {
-    live.done('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), t('From {name}', { name: peerName() }));
+    receiveDone(b, b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), t('From {name}', { name: peerName() }));
     if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (rezume && rezume.received(b)) return; // a document taken here: it opens
     if (b.kind === 'paste') fileClip.pasted(b);

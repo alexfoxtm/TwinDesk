@@ -14,20 +14,26 @@ class LiveProgress {
     this.icon = icon;
     this.ids = {}; // tag -> the notification's id (0: none yet)
     this.busy = {}; // tag -> a call is running (updates in between are dropped; the next one says it all)
-    this.at = {}; // tag -> when it was last updated
+    this.at = {};
+    this.pendingDone = {}; // tag -> when it was last updated
   }
 
   // value: 0..100, or -1 when it isn't known.
   progress(tag, title, body, value) {
-    if (this.busy[tag] || Date.now() - (this.at[tag] || 0) < 500) return;
+    if (this.busy[tag] || Date.now() - (this.at[tag] || 0) < 500) return false;
     this.at[tag] = Date.now();
     const hints = value >= 0 ? `{'value': <int32 ${Math.round(value)}>, 'transient': <true>}` : "{'transient': <true>}";
     this._notify(tag, title, value >= 0 ? `${body} · ${Math.round(value)} %` : body, hints, 0);
+    return true;
   }
 
   // The bar's notification says how it ended ('' title: it goes).
   done(tag, title, body) {
-    if (!this.ids[tag] && !this.busy[tag]) return;
+    if (this.busy[tag]) {
+      this.pendingDone[tag] ||= [title, body];
+      return;
+    }
+    if (!this.ids[tag]) return;
     const id = this.ids[tag];
     this.ids[tag] = 0;
     this.at[tag] = 0;
@@ -44,6 +50,9 @@ class LiveProgress {
       this.busy[tag] = false;
       const m = /uint32 (\d+)/.exec(out || '');
       if (m && !last) this.ids[tag] = Number(m[1]);
+      const done = this.pendingDone[tag];
+      delete this.pendingDone[tag];
+      if (done) this.done(tag, ...done);
     });
   }
 

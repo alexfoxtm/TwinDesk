@@ -37,15 +37,15 @@ class FileClip {
     this.busy = false;
 
     const link = this.link;
-    link.on(T.FCLIP_OFFER, (m) => {
+    link.on(T.FCLIP_OFFER, (m, from) => {
       if (typeof m.id !== 'string' || !Array.isArray(m.items)) return;
       const items = m.items.slice(0, 1000).map((i) => ({ name: String((i && i.name) || '').slice(0, 200), dir: !!(i && i.dir), size: Number(i && i.size) || 0 }));
-      this.incoming = { id: m.id, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now() };
+      this.incoming = { id: m.id, from: typeof from === 'string' ? from : undefined, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now() };
       this.onChange();
     });
-    link.on(T.FCLIP_GONE, (m) => {
-      if (this.incoming && this.incoming.id === m.id) this.incoming = null;
-      if (this.pasting && this.pasting.id === m.id) {
+    link.on(T.FCLIP_GONE, (m, from) => {
+      if (this.incoming && this.incoming.id === m.id && (typeof from !== 'string' || from === this.incoming.from)) this.incoming = null;
+      if (this.pasting && this.pasting.id === m.id && (typeof from !== 'string' || from === this.pasting.from)) {
         this.pasting = null;
         this.popup('home', 'Those files aren’t there any more');
       }
@@ -87,8 +87,16 @@ class FileClip {
   }
 
   // The paste batch landed (filerecv.js onBatch).
+  pasteStopped(b) {
+    const p = this.pasting;
+    if (!p || b.batch !== p.id || (p.from && b.from !== p.from)) return;
+    this.pasting = null;
+    this.onChange();
+  }
+
   pasted(b) {
     const p = this.pasting;
+    if (!p || b.batch !== p.id || (p.from && b.from !== p.from)) return;
     this.pasting = null;
     const done = b.ok ? 'Pasted ' + plural(b.files, 'file') : 'Pasted ' + b.files + ' of ' + b.count + ' files';
     if (p && p.into && b.files && b.placed && b.placed.length) {
@@ -219,12 +227,17 @@ class FileClip {
     if (!this.connected) return this.popup('home', 'Not connected');
     if (!inc) return this.popup('home', 'Nothing copied on ' + this.peerName());
     if (this.pasting) return;
-    this.pasting = { id: inc.id, files: inc.files };
+    const paste = this.pasting = { id: inc.id, from: inc.from, files: inc.files };
     const win = await fm.front(this.helper);
+    if (this.pasting !== paste) return;
+    if (this.incoming !== inc || !this.connected) {
+      this.pasteStopped({ batch: inc.id, from: inc.from });
+      return;
+    }
     const front = win && win.folder && fs.existsSync(win.folder) ? win.folder : '';
     // An app in front (not a file manager, the desktop or TwinDesk itself): the files go into it.
     const into = !front && win && win.app && !win.fm && !win.desktop && !/twindesk/i.test(win.app) ? pastefiles.pasteDir() : '';
-    if (into) this.pasting.into = { app: win.app };
+    if (into) paste.into = { app: win.app };
     this.fileRecv.expectBatch(inc.id, front || into || receivedDir(this.settings, app.getPath('downloads')), inc.bytes, !front && !into);
     this.link.send({ t: T.FCLIP_PASTE, id: inc.id });
     this.popup('driven', 'Pasting ' + plural(inc.files, 'file') + '…');

@@ -21,10 +21,9 @@ function pasteDir() {
       if (Date.now() - fs.statSync(p).mtimeMs > KEEP_MS) fs.rmSync(p, { recursive: true, force: true });
     }
   } catch (_) { /* none yet */ }
-  const dir = path.join(root, String(Date.now()));
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
+    fs.mkdirSync(root, { recursive: true });
+    return fs.mkdtempSync(path.join(root, 'paste-'));
   } catch (_) {
     return '';
   }
@@ -49,15 +48,26 @@ async function toClipboard(paths) {
 }
 
 // On the clipboard, then the paste keys through the helper's injector. Resolves when pressed.
-async function pasteInto(helper, paths) {
-  const there = paths.filter((p) => fs.existsSync(p));
+async function pasteInto(helper, paths, { verified = false, live = () => true, target = null } = {}) {
+  const there = verified ? paths : [];
+  if (!verified) {
+    for (const p of paths) {
+      if (!live()) return;
+      if (await fs.promises.access(p).then(() => true, () => false)) there.push(p);
+    }
+  }
   if (!there.length) throw new Error('nothing to paste');
+  if (!live()) return;
   await toClipboard(there);
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+  if (!live()) return;
+  if (target) {
+    const result = await helper.request('pasteFilesHere', target).catch(() => null);
+    if (!result?.pasted) throw Object.assign(new Error('The paste target changed'), { onClipboard: true });
+    return;
+  }
   const mod = process.platform === 'darwin' ? 'MetaLeft' : 'ControlLeft';
-  return new Promise((resolve) => setTimeout(() => {
-    for (const [t, code] of [['k.kd', mod], ['k.kd', 'KeyV'], ['k.ku', 'KeyV'], ['k.ku', mod]]) helper.send('inject', { ev: { t, code } });
-    resolve();
-  }, SETTLE_MS));
+  for (const [t, code] of [['k.kd', mod], ['k.kd', 'KeyV'], ['k.ku', 'KeyV'], ['k.ku', mod]]) helper.send('inject', { ev: { t, code } });
 }
 
 module.exports = { pasteDir, pasteInto, toClipboard };

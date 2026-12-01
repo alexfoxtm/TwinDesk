@@ -48,27 +48,32 @@ class FileRecv {
     // Send files batches that didn't finish (paused, cut off): their folders, so the rest (file.offer
     // cont: the first batch's id, shared/outbox.js) goes into them, not into "Photos 2".
     this.kept = new Map(); // first batch id → {dir, tops, placed, at}
-    this.cancelledBatches = new Set();
+    this.cancelledBatches = new Map();
     const link = this.link;
     link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
     link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
     link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
     link.on(T.FILE_CANCEL, (m, ws) => {
       const f = this.bfiles.get(m.id);
-      if (!m.pause && typeof m.batch === 'string' && m.batch) {
+      if (typeof m.batch === 'string' && m.batch) {
         const b = this.batches.get(m.batch);
         // The scoped link authenticates the peer. Ignore a cancel from a superseded route.
-        if (!b || (f && f.batch !== m.batch) || (ws && link.screenSocket && link.screenSocket() !== ws)) return;
-        this.cancelledBatches.add(m.batch);
+        if (!b || this.cancelledBatches.get(m.batch)?.has(m.id) ||
+            (b.kind === 'paste' && !b.ids.has(m.id)) || (f && f.batch !== m.batch) || (ws && link.screenSocket && link.screenSocket() !== ws)) return;
+        if (m.pause) return this._paused(m.batch);
+        const retired = this.cancelledBatches.get(m.batch);
+        if (retired) for (const id of b.ids) retired.add(id);
+        else this.cancelledBatches.set(m.batch, b.ids);
         this._retireBatch(m.batch, b);
         if (b.cont && this.kept.get(b.cont)?.placed === b.placed) this.kept.delete(b.cont);
         for (const file of this.bfiles.values()) if (file.batch === m.batch) this._batchFail(file, null);
         link.send({ t: T.FILES_DONE, batch: m.batch, ok: false, cancelled: true, files: b.ok });
+        this.onBatchStopped?.(b);
         this.onChange();
         return;
       }
       if (!f) return this._drop(m.id);
-      if (m.pause) this._paused(f.batch); // the sender paused it: the batch ends here quietly
+      if (m.pause) return this._paused(f.batch);
       this._batchFail(f, null);
     });
     link.on('closed', () => {
@@ -76,6 +81,7 @@ class FileRecv {
       for (const [batch, b] of this.batches) { this._keep(batch, b); this._retireBatch(batch, b); }
       for (const id of [...this.files.keys()]) this._drop(id);
       for (const f of [...this.bfiles.values()]) this._batchFail(f, null);
+      this.expected.clear();
       this.target = null;
     });
     // Leftovers of an earlier run, once: Multi-device has a FileRecv per device (shared/files-mesh.js),
@@ -228,8 +234,9 @@ class FileRecv {
   // fclip.offer, for the progress popup. reveal: show them afterwards (not when `dir` is the file
   // manager window in front, where they appear anyway).
   expectBatch(batch, dir, bytes = 0, reveal = false) {
-    this.expected.set(batch, { dir, bytes, reveal });
-    setTimeout(() => this.expected.delete(batch), 10 * 60 * 1000);
+    const expected = { dir, bytes, reveal };
+    this.expected.set(batch, expected);
+    setTimeout(() => { if (this.expected.get(batch) === expected) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
   }
 
   _offerBatch(m, refuse, ws) {
@@ -237,12 +244,14 @@ class FileRecv {
     const count = Number(m.count);
     if (typeof m.batch !== 'string' || !m.batch || !Number.isInteger(count) || count < 1) return refuse('bad_message');
     if (!(size >= 0) || size > P.FILE_MAX_BYTES) return refuse('too_big');
-    if (this.cancelledBatches.has(m.batch)) return refuse('not_allowed');
+    const retired = this.cancelledBatches.get(m.batch);
+    if (retired?.has(m.id)) return refuse('not_allowed');
     const rel = safeRel(m.rel || m.name);
     if (!rel) return refuse('bad_message');
     let b = this.batches.get(m.batch);
     if (!b) {
-      const pasted = this.expected.get(m.batch);
+      const pasted = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
+      if (retired && !pasted) return refuse('not_allowed');
       if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
       if (m.drop === 'send' && !this._accepts() && !(Date.now() < this.askedUntil)) return refuse('not_allowed');
       // total: the whole batch's bytes (file.offer `bytes`, or what fclip.offer said); 0 = unknown.
@@ -250,10 +259,12 @@ class FileRecv {
       const was = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', total, got: 0, at: Date.now() };
+      b = { batch: m.batch, ids: new Set(), conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
-      this.expected.delete(m.batch);
+      if (pasted) this.expected.delete(m.batch);
     }
+    if (b.kind !== m.drop || b.ids.has(m.id)) return refuse('bad_message');
+    b.ids.add(m.id);
     if (ws && b.conn !== ws) b.conn = null;
     const segs = rel.split('/');
     // The rest of a paused or cut-off batch resends only files that never arrived, so a file of its
@@ -345,6 +356,8 @@ class FileRecv {
     if (!b) return;
     this._retireBatch(batch, b);
     this._keep(batch, b);
+    for (const f of this.bfiles.values()) if (f.batch === batch) this._batchFail(f, null);
+    this.onBatchStopped?.(b);
     this.last = { name: b.placed.length === 1 ? path.basename(b.placed[0]) : b.placed.length + ' items', ok: true, text: 'Paused', at: Date.now() };
     const first = b.placed.find((p) => b.receipts.has(p));
     if (b.ok > 0 && first) this._remember({ name: this.last.name, path: first, receipt: b.receipts.get(first), from: b.from, ok: true, files: b.placed.length });

@@ -503,7 +503,7 @@ test('Send files continuation publishes earlier receipts only with a verified cu
 test('an interrupted attempt stays retired through folder verification', { timeout: 5000 }, async (t) => {
   const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
   const clipboard = t.mock.method(require('../../shared/pastefiles.js'), 'toClipboard', async () => {});
-  for (const interruption of ['disconnect', 'handoff', 'round trip', 'cancel', 'superseding Save', 'superseding expired Save']) {
+  for (const interruption of ['disconnect', 'handoff', 'round trip', 'cancel', 'superseding Save', 'superseding expired Save', 'phone selection']) {
     const s = setup(t, interruption !== 'disconnect');
     Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
     const project = path.join(s.dir, 'Project');
@@ -522,10 +522,22 @@ test('an interrupted attempt stays retired through folder verification', { timeo
     t.mock.method(s.drop, '_completeBatch', (...args) => (finishing = completeBatch(...args)));
     let published = false;
     s.drop.on('batch', () => { published = true; });
-    if (interruption.startsWith('superseding')) {
-      require('../../shared/asked-send.js').wireAsked(s.phone, s.drop);
+    let selection;
+    if (interruption.startsWith('superseding') || interruption === 'phone selection') {
+      let phone = s.phone;
+      if (interruption === 'phone selection') {
+        const { PhoneDir } = require('../mesh/phones.js');
+        const phones = new PhoneDir(s.hub, s.host);
+        Object.defineProperty(phones, 'current', { get: () => phones.ctxOf(s.hub.selectedId) });
+        selection = require('../../shared/phonehub-link.js').hubLink({
+          phones, ctxOf: id => phones.ctxOf(id), sendTo: (id, msg) => s.hub.bus.send(id, msg), log() {},
+        });
+        selection.refresh();
+        phone = new PhoneHub({ server: selection, getSettings: () => s.settings });
+      }
+      require('../../shared/asked-send.js').wireAsked(phone, s.receiver);
       s.settings.files.acceptDrops = false;
-      assert.equal(s.phone.act({ do: 'send', msg: { t: T.MEDIA_SAVE, ids: ['first'] } }), true);
+      assert.equal(phone.act({ do: 'send', msg: { t: T.MEDIA_SAVE, ids: ['first'] } }), true);
     }
     s.offer('verifying', { drop: 'send', rel: 'Project/design.txt' });
     assert.equal((await receiveFile(s, 'file')).ok, true);
@@ -545,7 +557,14 @@ test('an interrupted attempt stays retired through folder verification', { timeo
       }
       assert.equal(s.phone.act({ do: 'send', msg: { t: T.MEDIA_SAVE, ids: ['second'] } }), true);
     }
-    else s.move('ip');
+    else if (selection) {
+      const other = { ...s.ctx, deviceId: 'other', name: 'Other', ws: socket(), alt: socket() };
+      s.host.emit('client', other);
+      s.hub.select(other.deviceId);
+      selection.refresh();
+      assert.equal(selection.id, other.deviceId);
+      assert.equal(s.hub.sessions.get(s.ctx.deviceId).connected, true);
+    } else s.move('ip');
     const continuation = s.ctx.ws;
     if (interruption === 'round trip') {
       [s.ctx.ws, s.ctx.alt] = [s.ctx.alt, s.ctx.ws];
@@ -804,4 +823,169 @@ test('an explicit Save cannot adopt a new route during final placement', { timeo
   assert.deepEqual(s.drop.recent, []);
   assert.deepEqual(fs.readdirSync(s.dir), []);
   assert.equal(s.sent.some(m => m.t === T.FILE_DONE || m.t === T.FILES_DONE), false);
+});
+
+test('a superseded Mac paste leaves the newer source and app target intact', { timeout: 5000 }, async (t) => {
+  const s = setup(t, true);
+  const other = { ...s.ctx, deviceId: 'other', name: 'Other', ws: socket(), alt: socket() };
+  s.host.emit('client', other);
+  const { FileClip } = require('../fclip.js');
+  const { meshFileClip } = require('../../shared/fclip-mesh.js');
+  const Clip = meshFileClip(FileClip, { mac: true });
+  const appA = { front: 'test.app.a', pid: 101 };
+  const appB = { front: 'test.app.b', pid: 202 };
+  let front = appA;
+  const inject = Promise.withResolvers();
+  const injectionDone = Promise.withResolvers();
+  t.after(injectionDone.resolve);
+  const helper = { request: async (cmd, args) => {
+    if (cmd === 'fileSource') return front;
+    assert.equal(cmd, 'pasteFilesHere');
+    inject.resolve(args);
+    await injectionDone.promise;
+    return { pasted: true };
+  } };
+  const clip = new Clip({ hub: s.hub, files: s.receiver, helper, getSettings: () => s.settings });
+  const dirs = ['for-a', 'for-b', 'retry-b'].map(name => path.join(s.dir, name));
+  for (const dir of dirs) fs.mkdirSync(dir);
+  let targetIndex = 0;
+  t.mock.method(require('../../shared/pastefiles.js'), 'pasteDir', () => dirs[targetIndex++]);
+  electron.clipboard = { writeBuffer: t.mock.fn() };
+  t.after(() => { delete electron.clipboard; });
+  const checked = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(release.resolve);
+  const lstat = fs.promises.lstat;
+  t.mock.method(fs.promises, 'lstat', async (file, ...args) => {
+    if (file === path.join(dirs[0], 'old.txt')) {
+      checked.resolve();
+      await release.promise;
+    }
+    return lstat(file, ...args);
+  });
+  const announce = (ctx, ws = ctx.ws) => s.host.emit('message',
+    { t: T.FCLIP_OFFER, id: 'same-offer', items: [{ name: 'a.txt' }], files: 1 }, ctx, ws);
+  announce(s.ctx);
+  await clip.paste();
+  assert.deepEqual(clip.pasting?.into, { app: appA.front, pid: appA.pid });
+  s.offer('same-offer', { id: 'old-file', drop: 'paste', rel: 'old.txt' });
+  assert.equal((await receiveFile(s, 'old-file')).ok, true);
+  await checked.promise;
+
+  front = appB;
+  announce(other, other.alt);
+  assert.equal(clip.incoming.from, s.ctx.deviceId, 'a non-current socket cannot replace the offer');
+  announce(other);
+  await clip.paste();
+  const newer = clip.pasting;
+  assert.equal(newer.route.conn, other.ws);
+  const older = batchDone(s);
+  release.resolve();
+  assert.deepEqual((await older).placed, [path.join(dirs[0], 'old.txt')]);
+  assert.equal(clip.pasting, newer);
+  assert.equal(electron.clipboard.writeBuffer.mock.callCount(), 0);
+
+  const receive = (msg) => s.host.emit('message', msg, other, other.ws);
+  const offer = (id) => receive({ t: T.FILE_OFFER, drop: 'paste', id, batch: 'same-offer', count: 1, size: bytes.length, name: 'new.txt' });
+  offer('cancelled');
+  const cancel = { t: T.FILE_CANCEL, batch: 'same-offer', id: 'cancelled' };
+  receive(cancel);
+  assert.equal(clip.pasting, null);
+  await clip.paste();
+  assert.deepEqual(clip.pasting?.into, { app: appB.front, pid: appB.pid });
+  offer('cancelled');
+  assert.equal(s.sent.at(-1).t, T.FILE_REFUSE);
+  offer('new-file');
+  receive(cancel);
+  assert.equal(clip.pasting?.route.conn, other.ws);
+  receive({ ...chunk, id: 'new-file' });
+  receive({ ...end, id: 'new-file' });
+  assert.deepEqual(await inject.promise, { app: appB.front, pid: appB.pid });
+  assert.equal(electron.clipboard.writeBuffer.mock.callCount(), 1);
+  assert.match(electron.clipboard.writeBuffer.mock.calls[0].arguments[1].toString(), /new\.txt/);
+  const delivered = path.join(dirs[2], 'new.txt');
+  assert.equal(await s.drop.savePhotoAs({
+    id: 'during-paste', route: { conn: s.ctx.ws, deviceId: s.ctx.deviceId }, live: () => true,
+    choose: async () => ({ final: delivered, dir: dirs[2], previous: fs.lstatSync(delivered, { bigint: true }),
+      directory: fs.lstatSync(dirs[2], { bigint: true }) }),
+  }), true);
+  s.offer(s.requests().at(-1).batch, { id: 'overlap' });
+  assert.ok(s.sent.some(m => m.t === T.FILE_DONE && m.id === 'overlap' && !m.ok));
+  injectionDone.resolve();
+  await clip.pasting.publication;
+  assert.equal(clip.pasting, null);
+});
+
+test('a continuation fences sampled loose files and folders until publish', { timeout: 5000 }, async (t) => {
+  const s = setup(t, true);
+  s.settings.files.acceptDrops = true;
+  const other = { ...s.ctx, deviceId: 'other', name: 'Other', ws: socket(), alt: socket() };
+  s.host.emit('client', other);
+  const d = s.receiver.byId.get(other.deviceId);
+  const project = path.join(s.dir, 'Project');
+  const old = path.join(s.dir, 'previous.txt');
+  const last = path.join(s.dir, 'last.txt');
+  s.offer('first', { id: 'previous', drop: 'send', count: 3, rel: 'previous.txt' });
+  s.offer('first', { id: 'child', drop: 'send', count: 3, rel: 'Project/child.txt' });
+  assert.equal((await receiveFile(s, 'previous')).ok, true);
+  assert.equal((await receiveFile(s, 'child')).ok, true);
+  // Disconnect the attempt from its route, keeping both acknowledged receipts for Resume.
+  s.move('ip');
+  const held = Promise.withResolvers();
+  const checked = Promise.withResolvers();
+  t.after(held.resolve);
+  let lastReads = 0;
+  const lstat = fs.promises.lstat;
+  t.mock.method(fs.promises, 'lstat', async (file, ...args) => {
+    if (file === last && ++lastReads === 2) {
+      checked.resolve();
+      await held.promise;
+    }
+    return lstat(file, ...args);
+  });
+  const done = batchDone(s);
+  s.offer('continuation', { id: 'last', drop: 'send', cont: 'first', rel: 'last.txt' });
+  assert.equal((await receiveFile(s, 'last')).ok, true);
+  await checked.promise;
+
+  assert.equal(d.expectBatch('overlap', project, true), true);
+  const receive = (msg) => s.host.emit('message', msg, other, other.ws);
+  receive({ t: T.FILE_OFFER, drop: 'paste', id: 'overlap-file', batch: 'overlap', count: 1, size: bytes.length, name: 'different.txt' });
+  assert.ok(s.sent.some(m => m.t === T.FILE_REFUSE && m.id === 'overlap-file'));
+
+  const chosen = fs.lstatSync(old, { bigint: true });
+  assert.equal(await d.savePhotoAs({
+    id: 'picture', route: { conn: other.ws, deviceId: other.deviceId }, live: () => true,
+    choose: async () => ({ final: old, dir: s.dir, previous: chosen, directory: fs.lstatSync(s.dir, { bigint: true }) }),
+  }), true);
+  const save = s.sent.find(m => m.t === T.MEDIA_SAVE_AS);
+  receive({ t: T.FILE_OFFER, drop: 'photo-save-as', id: 'replace', batch: save.batch, count: 1, index: 0, size: bytes.length, name: 'replace.jpg' });
+  assert.ok(s.sent.some(m => m.t === T.FILE_DONE && m.id === 'replace' && !m.ok));
+  assert.deepEqual(fs.readFileSync(old), bytes);
+  assert.deepEqual(fs.readdirSync(project), ['child.txt']);
+
+  held.resolve();
+  assert.deepEqual((await done).placed, [old, project, last]);
+
+  const newer = batchDone(s);
+  s.offer('later', { id: 'later', drop: 'send', rel: 'later.txt' });
+  assert.equal((await receiveFile(s, 'later')).ok, true);
+  await newer;
+  const reading = Promise.withResolvers();
+  const finishRecent = Promise.withResolvers();
+  t.after(finishRecent.resolve);
+  t.mock.method(fs.promises, 'lstat', async (file, ...args) => {
+    if (file === old) {
+      reading.resolve();
+      await finishRecent.promise;
+    }
+    return lstat(file, ...args);
+  });
+  const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
+  const olderShow = s.drop.reveal(1);
+  await reading.promise;
+  await s.drop.reveal(0);
+  finishRecent.resolve();
+  await olderShow;
+  assert.deepEqual(reveal.mock.calls.map(call => call.arguments), [[path.join(s.dir, 'later.txt')]]);
 });

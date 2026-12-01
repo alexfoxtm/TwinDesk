@@ -32,16 +32,16 @@ class FileClip {
     this.eaten = new Set(); // shortcut keys whose release isn't sent
 
     const link = this.link;
-    link.on(T.FCLIP_OFFER, (m) => {
+    link.on(T.FCLIP_OFFER, (m, from) => {
       if (typeof m.id !== 'string' || !Array.isArray(m.items)) return;
       const items = m.items.slice(0, 1000).map((i) => ({ name: String((i && i.name) || '').slice(0, 200), dir: !!(i && i.dir), size: Number(i && i.size) || 0 }));
-      this.incoming = { id: m.id, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now(),
+      this.incoming = { id: m.id, from: typeof from === 'string' ? from : undefined, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now(),
         list: Array.isArray(m.list) ? m.list : null, dirs: Array.isArray(m.dirs) ? m.dirs : [] }; // The whole tree
       this.onChange();
     });
-    link.on(T.FCLIP_GONE, (m) => {
-      if (this.incoming && this.incoming.id === m.id) this.incoming = null;
-      if (this.pasting && this.pasting.id === m.id) {
+    link.on(T.FCLIP_GONE, (m, from) => {
+      if (this.incoming && this.incoming.id === m.id && (typeof from !== 'string' || from === this.incoming.from)) this.incoming = null;
+      if (this.pasting && this.pasting.id === m.id && (typeof from !== 'string' || from === this.pasting.from)) {
         this.pasting = null;
         this.popup('home', { key: 'Those files aren’t there any more' });
       }
@@ -74,9 +74,16 @@ class FileClip {
   }
 
   // The paste batch landed (filerecv.js onBatch). For an app: into it, as files on the clipboard.
+  pasteStopped(b) {
+    const p = this.pasting;
+    if (!p || b.batch !== p.id || (p.from && b.from !== p.from)) return;
+    this.pasting = null;
+    this.onChange();
+  }
+
   pasted(b) {
     const p = this.pasting;
-    if (!p || b.batch !== p.id) return;
+    if (!p || b.batch !== p.id || (p.from && b.from !== p.from)) return;
     this.pasting = null;
     const done = { key: b.ok ? (b.files === 1 ? 'Pasted {count} file' : 'Pasted {count} files') : 'Pasted {count} of {total} files', vars: { count: b.files, ...(b.ok ? {} : { total: b.count }) } };
     if (p && p.into && b.files && b.placed && b.placed.length) {
@@ -222,7 +229,7 @@ class FileClip {
     if (!this.connected) return this.popup('home', { key: 'Not connected' });
     if (!inc) return this.popup('home', { key: 'Nothing copied on {name}', vars: { name: this.peerName() } });
     if (this.pasting || this.pastePending) return;
-    const pending = this.pastePending = {};
+    const pending = this.pastePending = { from: inc.from };
     let front = {};
     try {
       front = (await this.helper.request('frontFolder')) || {};
@@ -238,7 +245,7 @@ class FileClip {
     // Windows' own copy (its dialog) when we know the whole tree; else straight in.
     const native = !into && inc.list && this.dragRecv && this.dragRecv.startPaste({ batch: inc.id, list: inc.list, dirs: inc.dirs, items: inc.items, dir });
     if (!native) this.fileRecv.expectBatch(inc.id, dir, inc.bytes, !!into);
-    this.pasting = { id: inc.id, files: inc.files, into };
+    this.pasting = { id: inc.id, from: inc.from, files: inc.files, into };
     this.link.send({ t: T.FCLIP_PASTE, id: inc.id });
     if (!native) this.popup('driven', { key: into && into.title ? (inc.files === 1 ? 'Pasting {count} file into {title}…' : 'Pasting {count} files into {title}…') : inc.files === 1 ? 'Pasting {count} file…' : 'Pasting {count} files…', vars: { count: inc.files, title: into && into.title ? short(into.title) : '' } });
     this.onChange();

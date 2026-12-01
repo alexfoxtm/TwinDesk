@@ -79,6 +79,7 @@ class Files(core: Core) : Feature(core) {
     }
 
     class Batch(val id: String, val kind: String, val count: Int, val bytes: Long, val target: Target) {
+        val offeredIds = mutableSetOf<String>()
         var done = 0
         var ok = true
         var got = 0L
@@ -86,7 +87,6 @@ class Files(core: Core) : Feature(core) {
         val tops = linkedSetOf<String>()
         val key = (id.hashCode() and 0x7fff)
         var lastNote = 0L
-        @Volatile var paused = false // the computer paused it: the rest comes on Resume there
     }
 
     class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null) {
@@ -97,6 +97,8 @@ class Files(core: Core) : Feature(core) {
 
     class OutBatch(val id: String, val kind: String, val name: String, val files: Int, val bytes: Long, val photoSocket: okhttp3.WebSocket? = null, val route: Link.TrustedRoute? = null, val destinationName: String? = null) {
         @Volatile var cancelId: String? = null
+        @Volatile var acknowledged = 0
+        val canPause: Boolean get() = kind == "send" && route == null && cancelId != null && acknowledged < files
         var sent = 0L
         val key = (id.hashCode() and 0x7fff) or 0x8000 // its notification (apart from the incoming ones')
         var shown = false // big enough for one (the progress bar while it goes)
@@ -128,7 +130,7 @@ class Files(core: Core) : Feature(core) {
         if (recentFiles.size > 20) recentFiles.removeLast()
     }
     private val drags = ConcurrentHashMap<String, Int>() // drag id -> files announced (drag.start)
-    private val dropped = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>()) // batches cancelled here: the rest of their offers refused
+    private val dropped = ConcurrentHashMap<String, MutableSet<String>>() // batches cancelled here: the rest of their offers refused
 
     // Waiting to send (as the computers' shared/outbox.js): files sent while no computer is connected,
     // a paused batch's rest, and what a dropped connection cut off. They go when that computer
@@ -198,17 +200,18 @@ class Files(core: Core) : Feature(core) {
     // the rest waits for Resume.
     fun pause(batchId: String) = io.execute {
         val b = outBatches[batchId] ?: return@execute
-        if (b.kind != "send") return@execute
-        if (b.route != null) {
-            cancelFiles(batchId)
-            return@execute
+        synchronized(b) {
+            if (outBatches[batchId] !== b || !b.canPause) return@execute
+            keepRest(batchId, true)
+            outBatches.remove(batchId, b)
         }
-        if ((arrived[batchId]?.size ?: 0) == b.files) return@execute
-        keepRest(batchId, true)
-        outBatches.remove(batchId)
-        for (f in outgoing.filter { it.batch == batchId }) {
+        val files = outgoing.filter { it.batch == batchId }
+        for (f in files) {
             outgoing.remove(f) // its upload thread sees it gone and stops
             core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id, "pause" to true))
+        }
+        if (files.isEmpty()) b.cancelId?.let {
+            core.send(msg(Proto.T.FILE_CANCEL, "id" to it, "batch" to batchId, "pause" to true))
         }
         forgetOut(batchId)
         Notify.files(core.ctx, b.key, tr("Paused: {file}", "file" to b.name), tr("Resume it on the Files page"), null, null, up = true)
@@ -284,7 +287,7 @@ class Files(core: Core) : Feature(core) {
             cancelledSending(out)
         }
         batches[batchId]?.let { b ->
-            dropped.add(batchId)
+            dropped.getOrPut(batchId) { mutableSetOf() }.addAll(b.offeredIds)
             for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled here", true)
             while (batches[batchId] === b) fileFinished(b, false) // the files not offered yet: the batch ends now
             Notify.cancelFiles(core.ctx, b.key)
@@ -323,9 +326,13 @@ class Files(core: Core) : Feature(core) {
         val outgoingFile = outgoing.find { it.id == id && it.route != null }
         val owner = batch?.route ?: outgoingFile?.route ?: offered[id]?.let { outBatches[it.first]?.route }
         if (owner != null && (route == null || !owner.matches(route.marker, route.id, route.fp) || !core.link.accepts(owner))) return true
-        if (t == Proto.T.FILE_CANCEL && !m.optBoolean("pause") && m.opt("batch") is String && m.optString("batch").isNotEmpty()) {
+        if (t == Proto.T.FILE_CANCEL && m.opt("batch") is String && m.optString("batch").isNotEmpty()) {
             io.execute {
-                if (route != null && core.link.accepts(route)) cancelIncomingBatch(m.optString("batch"), id, route)
+                if (route != null && core.link.accepts(route)) {
+                    val batchId = m.optString("batch")
+                    if (m.optBoolean("pause")) pauseIncoming(batchId)
+                    else cancelIncomingBatch(batchId, id, route)
+                }
             }
             return true
         }
@@ -339,7 +346,7 @@ class Files(core: Core) : Feature(core) {
             Proto.T.FILE_END -> io.execute { end(m) }
             Proto.T.FILE_PULL -> io.execute { pull(m) }
             Proto.T.FILE_CANCEL -> io.execute {
-                if (m.optBoolean("pause")) incoming[m.optString("id")]?.let { f -> batches[f.batch]?.paused = true } // the computer paused it
+                if (m.optBoolean("pause")) incoming[m.optString("id")]?.let { f -> pauseIncoming(f.batch) }
                 abort(m.optString("id"), "cancelled", false); cancelOut(m.optString("id"))
             }
             Proto.T.FILE_ACCEPT -> {
@@ -353,7 +360,11 @@ class Files(core: Core) : Feature(core) {
                 if (batch != null) synchronized(batch) {
                     val ack = offered.remove(id)
                     if (ack != null && m.optBoolean("ok") && batch.kind == "send" && batch.route == null && outBatches[batch.id] === batch) {
-                        arrived.getOrPut(batch.id) { ConcurrentHashMap.newKeySet() }.add(ack.second)
+                        val receipts = arrived.getOrPut(batch.id) { ConcurrentHashMap.newKeySet() }
+                        receipts.add(ack.second)
+                        batch.acknowledged = receipts.size
+                        if (!batch.canPause && batch.shown) noteOutgoing(batch)
+                        core.changed()
                     }
                 }
             }
@@ -394,6 +405,7 @@ class Files(core: Core) : Feature(core) {
             for (id in incoming.keys.toList()) abort(id, "disconnected", false)
             for (b in batches.values) Notify.cancelFiles(core.ctx, b.key)
             batches.clear()
+            expected.clear()
             dropped.clear()
         }
         // Send files cut off: what hadn't arrived goes again when the computer is back.
@@ -429,15 +441,22 @@ class Files(core: Core) : Feature(core) {
         val size = m.optLong("size", -1)
         if (size < 0 || size > Proto.FILE_MAX_BYTES) return refuse(id, "too_big")
         val batchId = (if (drop == "drag") m.optString("drag") else m.optString("batch")).ifEmpty { id }
-        if (batchId in dropped) return refuse(id, "cancelled")
+        val retired = dropped[batchId]
+        if (retired?.contains(id) == true) return refuse(id, "cancelled")
         val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::cleanSegment)
         if (rel.isEmpty()) return refuse(id, "bad_name")
         var batch = batches[batchId]
         if (batch == null) {
-            val target = expected.remove(batchId) ?: if (drop == "send" || drop == "drag") Target(true) else return refuse(id, "not_expected")
+            if (retired != null && drop != "paste" && drop != "rezume") return refuse(id, "cancelled")
+            val target = expected.remove(batchId) ?: when {
+                retired != null -> return refuse(id, "cancelled")
+                drop == "send" || drop == "drag" -> Target(true)
+                else -> return refuse(id, "not_expected")
+            }
             batch = Batch(batchId, drop, m.optInt("count", 1).coerceAtLeast(1), m.optLong("bytes", size), target)
             batches[batchId] = batch
         }
+        if (batch.kind != drop || !batch.offeredIds.add(id)) return refuse(id, "bad_message")
         batch.tops.add(rel[0])
         val name = rel.last()
         try {
@@ -515,11 +534,22 @@ class Files(core: Core) : Feature(core) {
         batch?.let { fileFinished(it, true) }
     }
 
+    private fun pauseIncoming(batchId: String) {
+        val b = batches[batchId] ?: return
+        if (b.kind != "send") return
+        if (!batches.remove(batchId, b)) return
+        for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled", false)
+        Notify.cancelFiles(core.ctx, b.key)
+        val what = if (b.tops.size == 1) b.tops.first() else trCount(b.tops.size, "item")
+        logLine(tr("{what} from {from}: paused", "what" to what, "from" to (core.host?.name ?: tr("your computer"))))
+        core.changed()
+    }
+
     private fun cancelIncomingBatch(batchId: String, id: String, route: Link.TrustedRoute) {
         val b = batches[batchId] ?: return
-        if (incoming[id]?.let { it.batch != batchId } == true || b.kind == "drag") return
+        if (dropped[batchId]?.contains(id) == true || (b.kind == "paste" && id !in b.offeredIds) || incoming[id]?.let { it.batch != batchId } == true || b.kind == "drag") return
         batches.remove(batchId)
-        dropped.add(batchId)
+        dropped.getOrPut(batchId) { mutableSetOf() }.addAll(b.offeredIds)
         for (f in incoming.values.filter { it.batch == batchId }) abort(f.id, "cancelled", false)
         b.ok = false
         core.link.sendFor(route, msg(Proto.T.FILES_DONE, "batch" to batchId, "ok" to false, "cancelled" to true, "files" to b.placed.size))
@@ -751,14 +781,8 @@ class Files(core: Core) : Feature(core) {
         else core.send(msg(Proto.T.FILES_DONE, "batch" to b.id, "ok" to b.ok, "where" to where, "files" to b.done))
         val from = core.host?.name ?: tr("your computer")
         val what = if (b.tops.size == 1) b.tops.first() else trCount(b.tops.size, "item")
-        if (b.paused) { // paused on the computer: not a failure, the rest comes on Resume there
-            Notify.cancelFiles(core.ctx, b.key)
-            logLine(tr("{what} from {from}: paused", "what" to what, "from" to from))
-            core.changed()
-            return
-        }
         logLine(when {
-            b.id in dropped -> tr("Cancelled receiving {files}", "files" to trCount(b.count, "file"))
+            dropped.containsKey(b.id) -> tr("Cancelled receiving {files}", "files" to trCount(b.count, "file"))
             b.ok -> tr("Received {what} from {from}", "what" to what, "from" to from)
             else -> tr("Some of {what} from {from}", "what" to what, "from" to from)
         })
@@ -1144,12 +1168,13 @@ class Files(core: Core) : Feature(core) {
         if (now - b.lastNote < 250 && b.sent < b.bytes) return
         b.lastNote = now
         core.changed()
-        // Over 5 MB: a notification with a live progress bar, as for files coming in.
-        if (b.bytes > 5L * 1024 * 1024) {
-            b.shown = true
-            Notify.files(core.ctx, b.key, tr("Sending {file} to {name}", "file" to b.name, "name" to (core.host?.name ?: tr("your computer"))), "${pct(b.sent, b.bytes)}%", pct(b.sent, b.bytes), null, up = true, cancel = b.id, pause = if (b.kind == "send") b.id else null)
-            if (outBatches[b.id] == null) Notify.cancelFiles(core.ctx, b.key) // cancelled meanwhile
-        }
+        if (b.bytes > 5L * 1024 * 1024) noteOutgoing(b)
+    }
+
+    private fun noteOutgoing(b: OutBatch) {
+        b.shown = true
+        Notify.files(core.ctx, b.key, tr("Sending {file} to {name}", "file" to b.name, "name" to (core.host?.name ?: tr("your computer"))), "${pct(b.sent, b.bytes)}%", pct(b.sent, b.bytes), null, up = true, cancel = b.id, pause = if (b.canPause) b.id else null)
+        if (outBatches[b.id] == null) Notify.cancelFiles(core.ctx, b.key) // cancelled meanwhile
     }
 
     private fun failRouted(batchId: String) {

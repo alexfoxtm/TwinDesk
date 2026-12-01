@@ -71,7 +71,7 @@ function directoryKey(dir) {
 }
 
 // "name.ext", "name 2.ext", "name 3.ext"… then a bounded random suffix.
-function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))) {
+function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir)), owned) {
   const ext = path.extname(name);
   const base = name.slice(0, name.length - ext.length);
   for (let i = 1; i <= MAX_NUMBERED_NAMES + RANDOM_NAME_ATTEMPTS; i++) {
@@ -90,7 +90,9 @@ function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))
       candidate = `${stem} ${suffix}${ext}`;
     }
     const p = path.join(dir, candidate);
-    if (fs.existsSync(p) || reservedPaths.has(photoSave.pathKey(p)) ||
+    if (fs.existsSync(p)) continue;
+    const key = photoSave.pathKey(p);
+    if ((reservedPaths.has(key) && !owned?.has(key)) ||
         (stage && fs.existsSync(path.join(stage.dir, path.basename(p))))) continue;
     try {
       return claim(p);
@@ -103,8 +105,9 @@ function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))
 
 // Both receive paths claim their final spelling in one private staging directory on the
 // destination filesystem. Save As takes the exact name the user chose.
-function stageFile(dir, name, exact = false) {
+function stageFile(dir, name, exact = false, owned) {
   const parent = fs.realpathSync.native(dir);
+  if (exact) checkPhotoReservation(path.join(parent, name));
   const key = directoryKey(parent);
   let stage = stagingDirs.get(key);
   if (!stage) {
@@ -118,10 +121,8 @@ function stageFile(dir, name, exact = false) {
       const fd = fs.openSync(tmp, 'wx', exact ? 0o600 : 0o644);
       return { final, tmp, stage, fd };
     };
-    if (!exact) return uniquePath(dir, name, claim, stage);
-    const final = path.join(dir, name);
-    checkPhotoReservation(final);
-    return claim(final);
+    if (!exact) return uniquePath(dir, name, claim, stage, owned);
+    return claim(path.join(dir, name));
   } catch (e) {
     releaseStage(stage);
     throw e;
@@ -131,9 +132,19 @@ function stageFile(dir, name, exact = false) {
 function checkPhotoReservation(final, own = null) {
   const key = photoSave.pathKey(final);
   if (key !== own && reservedPaths.has(key)) throw new Error('Another transfer is using the destination');
-  let dir = fs.realpathSync.native(path.dirname(final));
-  while (dir !== path.dirname(dir)) {
-    if (reservedPaths.has(photoSave.pathKey(dir))) throw new Error('Another transfer is using the destination');
+  checkReservedDirectory(path.dirname(final));
+}
+
+function checkReservedDirectory(dir, owned) {
+  // Resolve the nearest existing ancestor, including when mkdir will create the leaf.
+  while (true) {
+    const key = photoSave.pathKey(dir);
+    if (reservedPaths.has(key) && !owned?.has(key)) throw new Error('Another transfer is using the destination');
+    if (dir === path.dirname(dir)) break;
+    try {
+      const real = fs.realpathSync.native(dir);
+      if (real !== dir) { dir = real; continue; }
+    } catch { /* walk up to the existing parent */ }
     dir = path.dirname(dir);
   }
 }
@@ -272,6 +283,8 @@ class Drop extends EventEmitter {
       if (t?.photo) return this._photoSource(t.photo, ctx, ws);
       const b = batch === undefined ? t?.attempt : this.batches.get(batch);
       if (!b) return batch === undefined;
+      if (batch !== undefined && (this.retired.get(b.owner)?.get(batch)?.has(m.id) ||
+          (b.kind === 'paste' && !b.seen.has(m.id)))) return false;
       // Wire delivery carries ingress; internal fast-file deliveries carry the live peer.
       const source = connectionOf(ctx, ws ?? undefined);
       if (source?.conn !== b.conn || source.deviceId !== b.from) return false;
@@ -301,6 +314,12 @@ class Drop extends EventEmitter {
       this.checkPhotoSave();
       const route = this._batchRoute();
       if (this.asked.open && this.asked.open.conn !== route?.conn) this.asked.clear();
+      for (const [batch, expected] of this.expected) {
+        const paste = expected.paste;
+        if (!paste || (route?.owner === paste.route.owner && route.conn === paste.route.conn)) continue;
+        this.expected.delete(batch);
+        this.emit('batchStopped', { batch, kind: 'paste', paste });
+      }
       for (const [batch, b] of this.batches) {
         if (!this._batchLive(b, route)) this._interruptBatch(batch, b, { route });
       }
@@ -368,8 +387,9 @@ class Drop extends EventEmitter {
 
   clearAsked() {
     this.asked.clear();
+    // PhoneHub can leave a phone without closing its scoped file socket.
     for (const [batch, b] of this.batches) {
-      if (b.askedGrant) this._interruptBatch(batch, b, { reply: false });
+      if (b.askedGrant) this._interruptBatch(batch, b);
     }
   }
 
@@ -465,22 +485,43 @@ class Drop extends EventEmitter {
     const tmp = path.join(dir, `.${name}.${P.randomHex(4)}.macshare-part`); // not m.id: the PC's string
     let fd;
     try {
+      checkReservedDirectory(dir);
       fs.mkdirSync(dir, { recursive: true });
-      fd = fs.openSync(tmp, 'w', 0o644);
+      fd = fs.openSync(tmp, 'wx', 0o644);
     } catch (e) {
       console.error(`[drop] ${tmp}: ${e.message}`);
       return refuse('not_allowed');
     }
-    this.active.set(m.id, { id: m.id, name, size, dir, tmp, fd, release, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
+    const reservation = photoSave.pathKey(tmp);
+    reservedPaths.add(reservation);
+    this.active.set(m.id, { id: m.id, name, size, dir, tmp, fd, release, reservation, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
 
   // This Mac pressed paste: files of that batch go to `dir`. app: they're for an app in front
   // (fclip.js puts them on the clipboard), so Finder doesn't show them.
-  expectBatch(batch, dir, app = false) {
-    this.expected.set(batch, { dir, app });
-    setTimeout(() => this.expected.delete(batch), 10 * 60 * 1000);
+  expectBatch(batch, dir, app = false, paste = null) {
+    if (this.batches.has(batch) || (paste && !this.pasteRouteIsCurrent(paste.route))) return false;
+    const expected = { dir, app, paste };
+    this.expected.set(batch, expected);
+    setTimeout(() => {
+      if (this.expected.get(batch) !== expected) return;
+      this.expected.delete(batch);
+      if (paste) this.emit('batchStopped', { batch, kind: 'paste', paste });
+    }, 10 * 60 * 1000).unref();
+    return true;
+  }
+
+  forgetPaste(paste) {
+    if (this.expected.get(paste.id)?.paste === paste) this.expected.delete(paste.id);
+  }
+
+  pasteRoute() { return this._batchRoute(); }
+
+  pasteRouteIsCurrent(route) {
+    const current = this.pasteRoute();
+    return !!current && current.owner === route.owner && current.conn === route.conn && current.deviceId === route.deviceId;
   }
 
   _batchRoute() {
@@ -517,7 +558,9 @@ class Drop extends EventEmitter {
     if (!Number.isFinite(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
     const route = this._batchRoute();
     const source = connectionOf(ctx, ws ?? undefined);
-    if (!route || source?.deviceId !== route.deviceId || source.conn !== route.conn || this.retired.get(route.owner)?.has(m.batch)) {
+    const retired = route && this.retired.get(route.owner)?.get(m.batch);
+    if (retired?.has(m.id)) return refuse('not_allowed');
+    if (!route || source?.deviceId !== route.deviceId || source.conn !== route.conn) {
       return refuse('not_allowed');
     }
     let b = this.batches.get(m.batch);
@@ -526,8 +569,11 @@ class Drop extends EventEmitter {
       return refuse('not_allowed');
     }
     if (!b) {
-      const pasted = this.expected.get(m.batch);
-      if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
+      const expected = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
+      const pasted = expected && (!expected.paste || (m.drop === 'paste' && expected.paste.live())) ? expected : null;
+      if ((m.drop === 'paste' || m.drop === 'rezume') ? !pasted : retired) {
+        return refuse('not_allowed');
+      }
       const asked = m.drop === 'send' && this.asked.allow(ctx, m, ws ?? undefined);
       if (m.drop === 'send' && !this._accepts() && !asked) return refuse('not_allowed');
       const saved = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null;
@@ -535,21 +581,32 @@ class Drop extends EventEmitter {
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
       b = { from: source.deviceId, conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
-        bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(),
-        askedGrant: asked ? this.asked.open : null }; // bytes: the batch's total, when the sender says
+        bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(), seen: new Set(),
+        askedGrant: asked ? this.asked.open : null, paste: pasted?.paste }; // bytes: the batch's total, when the sender says
       this.batches.set(m.batch, b);
-      this.expected.delete(m.batch);
+      if (was) {
+        for (const [file, entry] of b.placed) {
+          if (reservedPaths.has(entry.key) || this._reservedAncestor(entry.key, b)) b.placed.delete(file);
+          else this._reservePath(b, entry.key);
+        }
+        for (const { folder, topKey } of b.placed.values()) {
+          if (folder && !b.reserved.has(topKey) && this._canReserveFolder(topKey, b)) this._reservePath(b, topKey);
+        }
+      }
+      if (pasted) this.expected.delete(m.batch);
       if (asked) this.asked.take(m.batch);
     }
-    if (b.finishing) return refuse('not_allowed');
+    if (b.finishing || b.seen.has(m.id) || m.drop !== b.kind || b.offered >= b.count) return refuse('not_allowed');
     clearTimeout(b.idle);
+    b.seen.add(m.id);
     b.offered++;
     const rel = String(m.rel || m.name);
     const segs = rel.split('/').filter(Boolean).map(cleanName);
     if (!segs.length) segs.push(cleanName(m.name));
     const folder = segs.length > 1 ? segs[0] : '';
-    let top, staged;
+    let top, topKey, key, staged;
     try {
+      checkReservedDirectory(b.dir, b.reserved);
       if (!b.dirReady) {
         fs.mkdirSync(b.dir, { recursive: true });
         b.dirReady = true;
@@ -559,36 +616,62 @@ class Drop extends EventEmitter {
         if (previous) {
           const old = path.join(b.dir, previous);
           const key = photoSave.pathKey(old);
-          if (!reservedPaths.has(key) || b.reserved.has(key)) top = old;
+          if (b.reserved.has(key) || this._canReserveFolder(key, b)) top = old;
         }
         top ||= uniquePath(b.dir, folder, (p) => { fs.mkdirSync(p); return p; });
         b.tops.set(folder, path.basename(top));
-        this._reservePath(b, top);
+        topKey = photoSave.pathKey(top);
+        this._reservePath(b, topKey);
       }
       const parent = top ? path.join(top, ...segs.slice(1, -1)) : b.dir;
-      if (top) fs.mkdirSync(parent, { recursive: true });
+      if (top) {
+        checkReservedDirectory(parent, b.reserved);
+        fs.mkdirSync(parent, { recursive: true });
+      }
       const name = segs.at(-1);
-      staged = stageFile(parent, name);
-      this._reservePath(b, staged.final);
+      staged = stageFile(parent, name, false, b.reserved);
+      key = photoSave.pathKey(staged.final);
+      this._reservePath(b, key);
     } catch (e) {
       console.error(`[drop] ${top || b.dir}: ${e.message}`);
       this._batchStep(m.batch, b, false, rel, folder);
       return refuse('not_allowed');
     }
-    const t = { id: m.id, name: segs.at(-1), size, ...staged, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() };
+    const t = { id: m.id, name: segs.at(-1), size, ...staged, key, topKey: topKey || key, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() };
     this.active.set(m.id, t);
     b.transfers.add(t);
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
 
-  _reservePath(b, file) {
-    const key = photoSave.pathKey(file);
+  _reservedAncestor(key, b) {
+    let parent = path.dirname(key);
+    while (parent !== key) {
+      if (reservedPaths.has(parent) && !b.reserved.has(parent)) return true;
+      key = parent;
+      parent = path.dirname(key);
+    }
+    return false;
+  }
+
+  _canReserveFolder(key, b) {
+    if (this._reservedAncestor(key, b)) return false;
+    for (const other of reservedPaths) {
+      if ((other === key || other.startsWith(key + path.sep)) && !b.reserved.has(other)) return false;
+    }
+    return true;
+  }
+
+  _reservePath(b, key) {
     reservedPaths.add(key);
     b.reserved.add(key);
   }
 
   _releaseBatchPaths(b) {
+    // Stage cleanup or an in-flight exclusive placement still owns its leaf.
+    for (const t of b.transfers) {
+      if (!t.settled && t.stage && b.reserved.delete(t.key)) t.reservation = t.key;
+    }
     for (const key of b.reserved) reservedPaths.delete(key);
     b.reserved.clear();
   }
@@ -597,20 +680,21 @@ class Drop extends EventEmitter {
     this.batches.delete(batch);
     clearTimeout(b.idle);
     b.stopVerification?.();
-    this._releaseBatchPaths(b);
     for (const t of b.transfers) {
       this.active.delete(t.id);
       if (!t.settled) this._discard(t);
     }
-    b.transfers.clear();
   }
 
-  _interruptBatch(batch, b, { route = this._batchRoute(), cancelled = false, reply = true } = {}) {
+  _interruptBatch(batch, b, { route = this._batchRoute(), cancelled = false } = {}) {
     if (this.batches.get(batch) !== b) return;
     this._retireBatch(batch, b);
+    this._releaseBatchPaths(b);
     let retired = this.retired.get(b.owner);
-    if (!retired) this.retired.set(b.owner, retired = new Set());
-    retired.add(batch);
+    if (!retired) this.retired.set(b.owner, retired = new Map());
+    const ids = retired.get(batch);
+    if (ids) for (const id of b.seen) ids.add(id);
+    else retired.set(batch, b.seen);
     if (!cancelled) this._keep(batch, b);
     else {
       const key = b.cont || batch;
@@ -620,23 +704,24 @@ class Drop extends EventEmitter {
     if (b.askedGrant && this.asked.open === b.askedGrant) this.asked.clear();
     // A regular Send survives transport promotion on the same authenticated session.
     // Settle it on that session's current route. Save grants never follow a new socket.
-    if (reply && (!b.paused || cancelled) && this._canReply(b, route)) {
+    if ((!b.paused || cancelled) && this._canReply(b, route)) {
       this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: false, files: b.ok, ...(cancelled ? { cancelled: true } : {}) });
     }
+    this.emit('batchStopped', { batch, from: b.from, conn: b.conn, kind: b.kind, paste: b.paste });
     this._changed();
   }
 
   async _verifiedPaths(b, live, paused) {
     const groups = new Map();
     const failedFolders = new Set(b.failed.values());
-    for (const [file, { top, folder, receipt }] of b.placed) {
-      if (!groups.has(top)) groups.set(top, { folder, files: new Map() });
+    for (const [file, { top, topKey, folder, receipt }] of b.placed) {
+      if (!groups.has(top)) groups.set(top, { topKey, folder, files: new Map() });
       groups.get(top).files.set(file, receipt);
     }
     for (const [top, group] of groups) {
       group.count = group.files.size;
       if (!live()) return null;
-      if (!paused && group.folder && !failedFolders.has(group.folder)) {
+      if (!paused && group.folder && b.reserved.has(group.topKey) && !failedFolders.has(group.folder)) {
         group.directories = await folderMembership(top, group.files, live);
       }
     }
@@ -728,27 +813,33 @@ class Drop extends EventEmitter {
     const placed = [...checked.keys()];
     if (!live()) return this._interruptBatch(batch, b);
     this._retireBatch(batch, b);
-    if (paused) {
-      if (placed.length && authorized()) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true }, checked.get(placed[0]));
-      return this._changed();
+    try {
+      if (paused) {
+        this.emit('batchStopped', { batch, from: b.from, conn: b.conn, kind: b.kind });
+        if (placed.length && authorized()) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true }, checked.get(placed[0]));
+        return this._changed();
+      }
+      if (b.ok < b.count) this._keep(batch, b);
+      else if (b.cont && this.kept.get(b.cont) === b.previous) this.kept.delete(b.cont);
+      const name = placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`;
+      const where = b.dir.replace(os.homedir(), '~');
+      const ok = b.ok === b.count;
+      if (!authorized()) {
+        if (this._canReply(b, this._batchRoute())) this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: false, files: b.ok });
+        return this._changed();
+      }
+      this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok, where, files: b.ok });
+      if (placed.length && authorized() && (!b.paste || b.paste.live()) && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(placed[0]);
+      // Files › Put received files on the clipboard: Send files and shares, ready for ⌘V.
+      if (placed.length && authorized() && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(placed).catch(() => {});
+      if (authorized()) this._remember({ name, size: 0, path: placed[0] || null, ok: !!placed.length, ...(ok ? {} : { error: `${b.count - b.ok} of ${b.count} failed` }) }, checked.get(placed[0]), false);
+      if (authorized()) this.emit('batch', { batch, from: b.from, conn: b.conn, kind: b.kind, paste: b.paste, files: b.ok, count: b.count, ok, placed, receipt: b.receipt, to: b.to });
+      if (ok && b.askedGrant && this.asked.open === b.askedGrant) this.asked.finish(batch, b.cont);
+      this._changed();
+      if (b.paste?.publication) await b.paste.publication;
+    } finally {
+      this._releaseBatchPaths(b);
     }
-    if (b.ok < b.count) this._keep(batch, b);
-    else if (b.cont && this.kept.get(b.cont) === b.previous) this.kept.delete(b.cont);
-    const name = placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`;
-    const where = b.dir.replace(os.homedir(), '~');
-    const ok = b.ok === b.count;
-    if (!authorized()) {
-      if (this._canReply(b, this._batchRoute())) this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: false, files: b.ok });
-      return this._changed();
-    }
-    this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok, where, files: b.ok });
-    if (placed.length && authorized() && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(placed[0]);
-    // Files › Put received files on the clipboard: Send files and shares, ready for ⌘V.
-    if (placed.length && authorized() && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(placed).catch(() => {});
-    if (authorized()) this._remember({ name, size: 0, path: placed[0] || null, ok: !!placed.length, ...(ok ? {} : { error: `${b.count - b.ok} of ${b.count} failed` }) }, checked.get(placed[0]), false);
-    if (authorized()) this.emit('batch', { batch, from: b.from, conn: b.conn, kind: b.kind, files: b.ok, count: b.count, ok, placed, receipt: b.receipt, to: b.to });
-    if (ok && b.askedGrant && this.asked.open === b.askedGrant) this.asked.finish(batch, b.cont);
-    this._changed();
   }
 
   // A file of a native drag (dragin.js): streamed into the drag's temp tree.
@@ -871,7 +962,7 @@ class Drop extends EventEmitter {
         removePlaced(t.final, receipt);
         return this._interruptBatch(t.batch, batch);
       }
-      batch.placed.set(t.final, { top: t.top, folder: t.folder, receipt });
+      batch.placed.set(t.final, { top: t.top, topKey: t.topKey, key: t.key, folder: t.folder, receipt });
       batch.current.add(t.final);
       if (singleFile) batch.receipt = receipt;
       t.settled = true; // retain its ID for file.cancel until the whole attempt is terminal
@@ -900,6 +991,7 @@ class Drop extends EventEmitter {
   _place(t, dir) {
     let final;
     try {
+      checkReservedDirectory(dir);
       fs.mkdirSync(dir, { recursive: true });
       final = uniquePath(dir, t.name, (candidate) => {
         try {
@@ -915,6 +1007,8 @@ class Drop extends EventEmitter {
       fs.rmSync(t.tmp, { force: true });
       this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: false, error: e.message });
       return this._remember({ name: t.name, size: t.size, path: null, ok: false, error: e.message });
+    } finally {
+      reservedPaths.delete(t.reservation);
     }
     this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: true, path: final.replace(os.homedir(), '~') });
     this._remember({ name: path.basename(final), size: t.size, path: final, ok: true });
@@ -947,7 +1041,7 @@ class Drop extends EventEmitter {
   // The PC went home without dropping: throw the waiting files away.
   cancelDrag() {
     if (!this.drag || this.drag.dest) return;
-    for (const t of this.drag.waiting.splice(0)) fs.rmSync(t.tmp, { force: true });
+    for (const t of this.drag.waiting.splice(0)) this._discard(t);
     this.drag = null;
     this._changed();
   }
@@ -981,7 +1075,10 @@ class Drop extends EventEmitter {
       t.fd = null;
       if (t.placing) return; // the placement continuation owns cleanup
       if (t.stage) this._clearStage(t);
-      else if (!t.attempt) fs.rmSync(t.tmp, { force: true });
+      else if (!t.attempt) {
+        try { fs.rmSync(t.tmp, { force: true }); }
+        finally { reservedPaths.delete(t.reservation); }
+      }
     });
   }
 
@@ -1032,16 +1129,18 @@ class Drop extends EventEmitter {
   }
 
   async reveal(index) {
+    const request = this.revealRequest = {};
     const r = this.recent[index];
     if (!r?.path) return;
-    const stillRecent = () => this.recent.includes(r);
-    if ((r.valid ? await r.valid(stillRecent) : fs.existsSync(r.path)) && stillRecent()) shell.showItemInFolder(r.path);
+    const stillRecent = () => this.revealRequest === request && this.recent.includes(r);
+    const exists = r.valid ? await r.valid(stillRecent) : await fs.promises.access(r.path).then(() => true, () => false);
+    if (exists && stillRecent()) shell.showItemInFolder(r.path);
   }
 
   // Files on their way: a batch (Send files, a paste) as one entry, {count, done, bytes, got, at}; the
   // others one by one (the first few: a drag of 10,000 files isn't 10,000 lines).
   get view() {
-    const batches = new Map([...this.batches].map(([id, b]) => [id, { kind: b.kind, count: b.count, done: b.done, bytes: b.bytes, got: b.doneBytes, at: b.at }]));
+    const batches = new Map([...this.batches].map(([id, b]) => [id, { batch: id, kind: b.kind, count: b.count, done: b.done, bytes: b.bytes, got: b.doneBytes, at: b.at }]));
     const receiving = [];
     let more = 0;
     for (const t of this.active.values()) {

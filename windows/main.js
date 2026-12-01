@@ -439,15 +439,17 @@ function start() {
   // …and in a notification with a live progress bar (the helper's Toast.cs), one each way.
   const live = { recv: 0, send: 0 }; // when each toast was last updated (0: none showing)
   const liveToast = (tag, title, got, total) => {
-    if (Date.now() - live[tag] < 500) return;
+    if (Date.now() - live[tag] < 500) return false;
     live[tag] = Date.now();
     helper.send('toastProgress', { aumid: AUMID, tag, title, status: peerName(), value: total ? got / total : -1, label: total ? pct(got, total) + ' %' : '' });
+    return true;
   };
   const liveDone = (tag, title, text) => {
     if (!live[tag]) return;
     live[tag] = 0;
     helper.send('toastDone', { aumid: AUMID, tag, title, text });
   };
+  let receiveNotice;
   fileRecv.onBatchProgress = (b) => {
     if (Date.now() - b.at < 400) return; // small batches: only the "Pasted" / "Received" popup
     const part = b.total ? pct(b.got, b.total) : pct(b.done, b.count);
@@ -456,7 +458,9 @@ function start() {
       : b.count === 1 ? 'Receiving {count} file from {name}' : 'Receiving {count} files from {name}';
     const vars = { count: b.count, name: peerName(), percent: part };
     progressPopup('driven', { key: key + ' · {percent} %', vars });
-    liveToast('recv', t(key, vars), b.total ? b.got : b.done, b.total || b.count);
+    if (liveToast('recv', t(key, vars), b.total ? b.got : b.done, b.total || b.count)) {
+      receiveNotice = { batch: b.batch, from: b.from };
+    }
   };
   fileDrop.onBatchProgress = (b) => {
     if (!(b.bytes > 5 * 1024 * 1024)) return;
@@ -473,8 +477,17 @@ function start() {
     liveDone('recv', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
     liveDone('send', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
   });
+  const receiveDone = (b, title, text) => {
+    if (receiveNotice?.batch !== b.batch || receiveNotice.from !== b.from) return;
+    receiveNotice = null;
+    liveDone('recv', title, text);
+  };
+  fileRecv.onBatchStopped = (b) => {
+    receiveDone(b, t('Files stopped'), '');
+    if (b.kind === 'paste') fileClip?.pasteStopped(b);
+  };
   fileRecv.onBatch = (b) => {
-    liveDone('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: peerName() }) : '');
+    receiveDone(b, b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: peerName() }) : '');
     if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (rezume && rezume.received(b)) return; // a document taken here: it opens
     if (b.kind === 'paste') fileClip.pasted(b);

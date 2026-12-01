@@ -37,7 +37,7 @@ function meshFileClip(FileClip, { mac = false } = {}) {
         ...o,
         server: {
           on: (event, fn) => { if (event.startsWith('t:')) me.on(event.slice(2), fn); }, // 'closed': _closed()
-          sendToClient: (m) => me.clip._route(m),
+          sendToClient: (m, to) => me.clip._route(m, to),
           // Who "the other computer" is in its popups: the selected device, else any.
           get current() {
             const ids = hub.bus.connectedIds();
@@ -45,7 +45,13 @@ function meshFileClip(FileClip, { mac = false } = {}) {
             return s ? { name: s.displayName() } : null;
           },
         },
-        drop: { expectBatch: (...a) => { const d = recvOf(); if (d) d.expectBatch(...a); }, on: (event, fn) => files.on(event, fn) },
+        drop: {
+          expectBatch: (...a) => files.byId.get(a[3]?.route.deviceId || me.clip.incoming?.from)?.expectBatch(...a),
+          forgetPaste: (paste) => files.byId.get(paste.route.deviceId)?.forgetPaste(paste),
+          pasteRoute: (id) => files.byId.get(id)?.pasteRoute(),
+          pasteRouteIsCurrent: (route) => files.byId.get(route.deviceId)?.pasteRouteIsCurrent(route),
+          on: (event, fn) => files.on(event, fn),
+        },
       } : {
         ...o,
         link: {
@@ -58,6 +64,7 @@ function meshFileClip(FileClip, { mac = false } = {}) {
       });
       me.clip = this;
       this.hub = hub;
+      this.mac = mac;
       this.makeSender = o.makeSender; // the Mac's FileClip keeps only the options it knows
       this.senders = new Map(); // device id → its FileDrop, for the pastes it asks for
       const bus = hub.bus;
@@ -71,13 +78,14 @@ function meshFileClip(FileClip, { mac = false } = {}) {
     // replaced above: they answer one device, and a device leaving isn't all of them leaving.
     _listen(type, fn) {
       const bus = this.hub.bus;
-      if (type === T.FCLIP_OFFER) {
-        bus.on(type, (m, from) => {
-          fn(m);
-          if (this.incoming && m && this.incoming.id === m.id) this.incoming.from = from;
+      if (this.mac && (type === T.FCLIP_OFFER || type === T.FCLIP_GONE)) {
+        bus.on(type, (m, from, connection, ws) => {
+          if (connection && ws) fn(m, { deviceId: from, authed: true, conn: ws });
         });
+      } else if (type === T.FCLIP_OFFER) {
+        bus.on(type, (m, from) => fn(m, from));
       } else if (type === T.FCLIP_GONE) {
-        bus.on(type, (m, from) => { if (!this.incoming || this.incoming.from === from) fn(m); });
+        bus.on(type, (m, from) => { if (!this.incoming || this.incoming.from === from || this.pasting?.from === from) fn(m, from); });
       } else if (type === T.FCLIP_KEY) {
         // The copy or paste shortcut of the device driving us: done here, where its pointer is.
         bus.on(type, (m, from) => { const k = this.kvm; if (!k || (k.mode === 'driven' && k.partner === from)) fn(m); });
@@ -85,10 +93,13 @@ function meshFileClip(FileClip, { mac = false } = {}) {
     }
 
     // By what it is: see the top of this file. True when it went to at least one device.
-    _route(m) {
+    _route(m, to) {
       const bus = this.hub.bus;
       if (m.t === T.FCLIP_OFFER || m.t === T.FCLIP_GONE) return bus.connectedIds().map((id) => bus.send(id, m)).some(Boolean);
-      if (m.t === T.FCLIP_PASTE) return !!this.incoming && !!this.incoming.from && bus.send(this.incoming.from, m);
+      if (m.t === T.FCLIP_PASTE) {
+        const source = to || this.incoming?.from;
+        return !!source && bus.send(source, m);
+      }
       if (m.t === T.FCLIP_KEY) {
         const k = this.kvm;
         const to = (k && k.partner) || this.hub.selectedId;
@@ -114,10 +125,12 @@ function meshFileClip(FileClip, { mac = false } = {}) {
     // The device whose copy we'd paste left: nothing to paste from it. Ours stays for the others,
     // until nobody is connected.
     _closed(id) {
-      if (this.incoming && this.incoming.from === id) {
-        this.incoming = null;
-        this.pasting = null;
-        this.pastePending = null;
+      if (this.incoming?.from === id) this.incoming = null;
+      if (this.mac) {
+        if (this.pasting?.route.deviceId === id) this._clearPaste(this.pasting);
+      } else {
+        if (this.pasting?.from === id) this.pasting = null;
+        if (this.pastePending?.from === id) this.pastePending = null;
       }
       if (!this.hub.bus.connectedIds().length) {
         ++this.copySequence;

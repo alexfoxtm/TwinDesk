@@ -257,7 +257,11 @@ class FileSend extends EventEmitter {
     const b = this.batches.get(m.batch);
     if (!b) return;
     this.batches.delete(m.batch);
-    for (const f of [...this.outgoing.values()]) if (f.batch === m.batch) this.outgoing.delete(f.id);
+    for (const f of this.outgoing.values()) {
+      if (f.batch !== m.batch) continue;
+      this.outgoing.delete(f.id);
+      if (!m.ok) this.server.fx?.cancel(f.id);
+    }
     const where = typeof m.where === 'string' ? m.where.slice(0, 300) : '';
     this.recent.unshift({ name: b.name, size: b.bytes, at: Date.now(), ok: !!m.ok, ...(m.ok ? { where } : { error: m.cancelled ? 'cancelled' : 'not everything arrived' }) });
     this.recent.length = Math.min(this.recent.length, 20);

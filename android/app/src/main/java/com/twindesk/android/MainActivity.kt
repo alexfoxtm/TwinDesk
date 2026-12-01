@@ -2129,7 +2129,7 @@ private fun FilesPage(core: Core, v: Int) {
             for ((label, pct, id) in moving) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("$label · $pct%", color = pal.text, modifier = Modifier.weight(1f))
-                    if (core.files.sending.any { it.id == id && it.kind == "send" }) Secondary(tr("Pause")) { core.files.pause(id) }
+                    if (core.files.sending.any { it.id == id && it.canPause }) Secondary(tr("Pause")) { core.files.pause(id) }
                     Secondary(tr("Cancel")) { core.files.cancel(id) }
                 }
                 LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth(), color = pal.accent, trackColor = pal.trackOff)

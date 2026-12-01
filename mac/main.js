@@ -1519,6 +1519,7 @@ app.whenReady().then(() => {
   // show a bar, so it isn't re-posted for every step).
   const peerLabel = () => (peer.current ? peer.current.name : t('the other computer'));
   const liveNote = { recv: null, send: null };
+  let receiveNotice;
   const liveShow = (tag, title, body) => {
     if (liveNote[tag] || !Notification.isSupported()) return;
     try {
@@ -1540,8 +1541,14 @@ app.whenReady().then(() => {
     liveDone('recv', t('Files stopped'), t('{name} disconnected', { name: peerLabel() }));
     liveDone('send', t('Files stopped'), t('{name} disconnected', { name: peerLabel() }));
   });
+  const receiveDone = (b, title, body) => {
+    if (receiveNotice !== b.batch) return;
+    receiveNotice = null;
+    liveDone('recv', title, body);
+  };
+  svc.drop.on('batchStopped', (b) => receiveDone(b, t('Files stopped'), ''));
   svc.drop.on('batch', (b) => {
-    liveDone('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: peerLabel() }) : '');
+    receiveDone(b, b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), b.files ? t('From {name}', { name: peerLabel() }) : '');
     if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.rz && svc.rz.received(b)) return; // a document taken here: it opens
     if (b.kind === 'send') hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: peer.current ? peer.current.name : { key: 'the other computer' } } });
@@ -1569,6 +1576,7 @@ app.whenReady().then(() => {
         : rb.count === 1 ? 'Receiving {count} file from {name}' : 'Receiving {count} files from {name}';
       const vars = { count: rb.count, name: peerLabel(), percent: rb.bytes ? pct(rb.got, rb.bytes) : pct(rb.done, rb.count) };
       hud.show('driven', { key: `${key} · {percent} %`, vars });
+      if (!liveNote.recv) receiveNotice = rb.batch;
       liveShow('recv', t(key, vars), t('From {name}', { name: peerLabel() }));
     }
     const sb = sv.outBatches.find((b) => now - b.at >= 400 && b.bytes > 5 * 1024 * 1024);

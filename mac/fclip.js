@@ -18,6 +18,7 @@ const { globalShortcut } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const pastefiles = require('../shared/pastefiles.js');
+const { connectionOf } = require('../shared/asked-send.js');
 
 const T = P.T;
 const DESKTOP = path.join(os.homedir(), 'Desktop');
@@ -49,16 +50,25 @@ class FileClip extends EventEmitter {
     this.pasting = null; // { id, files }
     this.error = '';
 
-    server.on(`t:${T.FCLIP_OFFER}`, (m) => {
-      if (typeof m.id !== 'string' || !Array.isArray(m.items)) return;
+    const source = (ctx, ws) => {
+      const route = drop.pasteRoute(ctx?.deviceId);
+      const ingress = connectionOf(ctx, ws ?? undefined);
+      return route && ingress?.conn === route.conn && ingress.deviceId === route.deviceId ? route : null;
+    };
+    server.on(`t:${T.FCLIP_OFFER}`, (m, ctx, ws) => {
+      const route = source(ctx, ws);
+      if (!route || typeof m.id !== 'string' || !Array.isArray(m.items)) return;
       const items = m.items.slice(0, 1000).map((i) => ({ name: String(i.name || '').slice(0, 200), dir: !!i.dir, size: Number(i.size) || 0 }));
-      this.incoming = { id: m.id, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now() };
+      this.incoming = { id: m.id, from: route.deviceId, route, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now() };
       this.emit('change');
     });
-    server.on(`t:${T.FCLIP_GONE}`, (m) => {
-      if (this.incoming && this.incoming.id === m.id) this.incoming = null;
-      if (this.pasting && this.pasting.id === m.id) {
-        this.pasting = null;
+    server.on(`t:${T.FCLIP_GONE}`, (m, ctx, ws) => {
+      const route = source(ctx, ws);
+      if (!route) return;
+      if (this.incoming?.id === m.id && this.incoming.route.conn === route.conn) this.incoming = null;
+      const p = this.pasting;
+      if (p?.id === m.id && p.route.conn === route.conn) {
+        this._clearPaste(p);
         this.emit('popup', 'home', { key: 'Those files aren’t there any more' });
       }
       this.emit('change');
@@ -69,25 +79,32 @@ class FileClip extends EventEmitter {
       if (m.action === 'copy') this.copy();
       else if (m.action === 'paste') this.paste();
     });
-    server.on('closed', () => {
-      if (server.current) return;
-      this.incoming = null;
-      this.pasting = null;
+    const routeChanged = () => {
+      if (this.incoming && !drop.pasteRouteIsCurrent(this.incoming.route)) this.incoming = null;
+      if (this.pasting && !drop.pasteRouteIsCurrent(this.pasting.route)) this._clearPaste(this.pasting);
       this.emit('change');
+    };
+    for (const event of ['closed', 'client', 'transport']) server.on(event, routeChanged);
+    drop.on('batchStopped', (b) => {
+      if (b.paste && this._clearPaste(b.paste)) this.emit('change');
     });
     drop.on('batch', (b) => {
-      if (b.kind !== 'paste') return;
-      const p = this.pasting;
-      this.pasting = null;
+      const p = b.paste;
+      if (b.kind !== 'paste' || !p?.live() || b.batch !== p.id || b.from !== p.route.deviceId || b.conn !== p.route.conn) return;
       const done = { key: b.ok ? (b.files === 1 ? 'Pasted {count} file' : 'Pasted {count} files') : 'Pasted {count} of {total} files', vars: { count: b.files, ...(b.ok ? {} : { total: b.count }) } };
-      if (p && p.into && b.files && b.placed && b.placed.length) {
-        pastefiles.pasteInto(this.helper, b.placed)
-          .then(() => this.emit('popup', 'home', done))
-          .catch(() => this.emit('popup', 'home', { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: done, keys: '⌘V' } }));
+      if (p.into && b.placed.length) {
+        const write = () => pastefiles.pasteInto(this.helper, b.placed, { verified: true, live: p.live, target: p.into });
+        p.publication = this.pasteWrite = (this.pasteWrite || Promise.resolve()).then(write)
+          .then(() => { if (p.live()) this.emit('popup', 'home', done); })
+          .catch((error) => {
+            if (p.live() && error.onClipboard) this.emit('popup', 'home', { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: done, keys: '⌘V' } });
+          })
+          .finally(() => { if (this._clearPaste(p)) this.emit('change'); });
       } else {
+        this._clearPaste(p);
         this.emit('popup', 'home', done);
+        this.emit('change');
       }
-      this.emit('change');
     });
     this.apply();
   }
@@ -212,11 +229,14 @@ class FileClip extends EventEmitter {
       if (src.front === 'com.apple.finder') dir = await finderFolder();
       else if (src.front && !ownBundle(src.front)) into = true;
     } catch { /* Desktop */ }
-    const paths = l.paths.filter((p) => fs.existsSync(p));
+    const paths = [];
+    for (const p of l.paths) {
+      if (await fs.promises.access(p).then(() => true, () => false)) paths.push(p);
+    }
     const done = { key: paths.length === 1 ? 'Pasted {count} file' : 'Pasted {count} files', vars: { count: paths.length } };
     if (!paths.length) return this.emit('popup', 'home', { key: 'Those files aren’t there any more' });
     if (into) {
-      return pastefiles.pasteInto(this.helper, paths).then(() => this.emit('popup', 'home', done))
+      return pastefiles.pasteInto(this.helper, paths, { verified: true }).then(() => this.emit('popup', 'home', done))
         .catch(() => this.emit('popup', 'home', { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: done, keys: '⌘V' } }));
     }
     dir = dir && fs.existsSync(dir) ? dir.replace(/\/$/, '') : DESKTOP;
@@ -227,25 +247,47 @@ class FileClip extends EventEmitter {
     this.emit('popup', 'home', done);
   }
 
+  _clearPaste(paste) {
+    if (this.pasting !== paste) return false;
+    this.pasting = null;
+    this.drop.forgetPaste(paste);
+    return true;
+  }
+
   async paste() {
     const inc = this.incoming;
-    if (this.local && (!inc || !this.server.current || this.local.at > inc.at)) return this._pasteLocal();
+    if (this.local && (!inc || !this.server.current || this.local.at > inc.at)) {
+      if (this.pasting) this._clearPaste(this.pasting);
+      return this._pasteLocal();
+    }
     if (!this.server.current) return this.emit('popup', 'home', { key: 'Not connected' });
-    if (!inc) return this.emit('popup', 'home', { key: 'Nothing copied on {name}', vars: { name: this.peerName } });
+    if (!inc || !this.drop.pasteRouteIsCurrent(inc.route)) {
+      return this.emit('popup', 'home', { key: 'Nothing copied on {name}', vars: { name: this.peerName } });
+    }
+    if (this.pasting?.id === inc.id && this.pasting.route.conn === inc.route.conn) return;
+    if (this.pasting) this._clearPaste(this.pasting);
+    const paste = { id: inc.id, route: inc.route, into: null };
+    paste.live = () => this.pasting === paste && this.drop.pasteRouteIsCurrent(paste.route);
+    this.pasting = paste;
     let dir = '';
-    let into = null;
     try {
-      const src = await this.helper.request('fileSource');
+      const src = await this.helper.request('fileSource', { frontOnly: true });
+      if (!paste.live()) return;
       if (src.front === 'com.apple.finder') dir = await finderFolder();
-      // An app in front (not Finder, nor TwinDesk and its windows): the files go into it.
-      else if (src.front && !ownBundle(src.front)) into = { app: src.front };
+      else if (src.front && !ownBundle(src.front)) paste.into = { app: src.front, pid: src.pid };
     } catch { /* Desktop */ }
-    if (into) dir = pastefiles.pasteDir();
+    finally {
+      if (!paste.live() && this._clearPaste(paste)) this.emit('change');
+    }
+    if (!paste.live()) return;
+    if (paste.into) dir = pastefiles.pasteDir();
     dir = dir && fs.existsSync(dir) ? dir.replace(/\/$/, '') : DESKTOP;
-    if (dir === DESKTOP) into = null;
-    this.drop.expectBatch(inc.id, dir, !!into);
-    this.pasting = { id: inc.id, files: inc.files, into };
-    this.server.sendToClient({ t: T.FCLIP_PASTE, id: inc.id });
+    if (dir === DESKTOP) paste.into = null;
+    if (!this.drop.expectBatch(inc.id, dir, !!paste.into, paste) ||
+        this.server.sendToClient({ t: T.FCLIP_PASTE, id: inc.id }, paste.route.deviceId) === false) {
+      if (this._clearPaste(paste)) this.emit('change');
+      return;
+    }
     this.emit('popup', 'driven', { key: inc.files === 1 ? 'Pasting {count} file…' : 'Pasting {count} files…', vars: { count: inc.files } });
     this.emit('change');
   }
@@ -256,6 +298,7 @@ class FileClip extends EventEmitter {
     if (!o || o.id !== id || !o.paths.some((p) => fs.existsSync(p))) {
       return this.server.sendToClient({ t: T.FCLIP_GONE, id });
     }
+    if (this.fileSend.batches?.has(id)) return; // the same copy is already on its way
     if (!this.fileSend.sendBatch(o.paths.filter((p) => fs.existsSync(p)), 'paste', id)) {
       this.server.sendToClient({ t: T.FCLIP_GONE, id });
     }

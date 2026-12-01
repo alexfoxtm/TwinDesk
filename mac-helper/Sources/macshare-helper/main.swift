@@ -326,7 +326,28 @@ func handle(_ line: String) {
     NotifWatch.shared.set(on: (msg["on"] as? Bool) ?? false) { readable in
       reply(id, ["readable": readable])
     }
+  case "pasteFilesHere":
+    let front = NSWorkspace.shared.frontmostApplication
+    guard let pid = (msg["pid"] as? NSNumber)?.int32Value, pid > 0,
+          let app = msg["app"] as? String, !app.isEmpty,
+          front?.processIdentifier == pid, front?.bundleIdentifier == app,
+          Capture.shared.allowsRemoteInput, !injector.remoteOverview,
+          let key = KeyCodes.vk("KeyV"),
+          let down = CGEvent(keyboardEventSource: injector.source, virtualKey: key, keyDown: true),
+          let up = CGEvent(keyboardEventSource: injector.source, virtualKey: key, keyDown: false)
+    else { return reply(id, ["pasted": false]) }
+    for event in [down, up] {
+      event.flags = .maskCommand
+      event.setIntegerValueField(.eventSourceUserData, value: injectedMark)
+      event.postToPid(pid)
+    }
+    injector.declareActivity()
+    reply(id, ["pasted": true])
   case "fileSource":
+    if (msg["frontOnly"] as? Bool) == true {
+      let front = NSWorkspace.shared.frontmostApplication
+      return reply(id, ["front": front?.bundleIdentifier ?? "", "pid": front?.processIdentifier ?? 0])
+    }
     // Copy shortcut: who is in front, and the files on the clipboard (if any).
     let pb = NSPasteboard.general
     let count = msg["changeCount"] as? Int

@@ -21,7 +21,7 @@ class FilesSet {
   constructor({ hub, make, partner = () => null }) {
     Object.assign(this, { hub, make, partner });
     this.byId = new Map(); // device id -> {fileRecv, dragRecv}
-    this.cb = { onBatch: null, onBatchProgress: null, onPasted: null };
+    this.cb = { onBatch: null, onBatchStopped: null, onBatchProgress: null, onPasted: null };
     hub.on('peerAdded', (id) => this._ensure(id));
     for (const id of hub._connectedIds()) this._ensure(id);
     this.fileRecv = this._fileFacade();
@@ -36,6 +36,7 @@ class FilesSet {
     if (u.dragRecv._pasteOf) u.fileRecv.claims = (m) => u.dragRecv._pasteOf(m);
     const tag = (fn) => (b) => this.cb[fn] && this.cb[fn](b && typeof b === 'object' ? Object.assign(b, { from: id }) : b);
     u.fileRecv.onBatch = tag('onBatch');
+    u.fileRecv.onBatchStopped = tag('onBatchStopped');
     u.fileRecv.onBatchProgress = tag('onBatchProgress');
     u.dragRecv.onPasted = tag('onPasted');
     this.byId.set(id, u);
@@ -84,6 +85,7 @@ class FilesSet {
       },
       clearRecent: () => { for (const u of set.units) u.fileRecv.clearRecent(); },
       set onBatch(fn) { set.cb.onBatch = fn; },
+      set onBatchStopped(fn) { set.cb.onBatchStopped = fn; },
       set onBatchProgress(fn) { set.cb.onBatchProgress = fn; },
       view: () => ({ receiving: set.units.reduce((n, u) => n + u.fileRecv.view().receiving, 0), last: set._newest((u) => u.fileRecv) }),
     };

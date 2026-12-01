@@ -18,7 +18,7 @@ class FileClip {
     this.pasting = null;
     this.copySequence = 0;
     this.done = [];
-    this.link.on(T.FCLIP_OFFER, (m) => { this.incoming = { id: m.id, files: 1 }; });
+    this.link.on(T.FCLIP_OFFER, (m, from) => { this.incoming = { id: m.id, from, files: 1 }; });
     this.link.on(T.FCLIP_GONE, (m) => { if (this.incoming && this.incoming.id === m.id) this.incoming = null; });
     this.link.on(T.FCLIP_PASTE, () => { throw new Error('the base answers no paste in Multi-device'); });
     this.link.on(T.FCLIP_KEY, (m) => this.done.push(m.action));
@@ -42,7 +42,7 @@ function fakeHub(ids) {
   };
   return {
     bus, sent, selectedId: ids[0], scoped: (id) => ({ id }),
-    hear: (t, m, from) => { for (const fn of handlers.get(t) || []) fn(m, from); },
+    hear: (t, m, from) => { for (const fn of handlers.get(t) || []) fn(m, from, {}, { readyState: 1 }); },
     leave: (id) => { ids.splice(ids.indexOf(id), 1); for (const fn of peer.get('closed') || []) fn(id); },
   };
 }
@@ -102,7 +102,7 @@ assert.strictEqual(clip.connected, false);
       this.incoming = null;
       this.copySequence = 0;
       this.batches = [];
-      server.on(`t:${T.FCLIP_OFFER}`, (m) => { this.incoming = { id: m.id }; });
+      server.on(`t:${T.FCLIP_OFFER}`, (m, ctx) => { this.incoming = { id: m.id, from: ctx.deviceId }; });
       server.on(`t:${T.FCLIP_PASTE}`, () => { throw new Error('the base answers no paste in Multi-device'); });
       server.on('closed', () => { throw new Error('the base hears no closed in Multi-device'); });
       drop.on('batch', (b) => this.batches.push(b));
