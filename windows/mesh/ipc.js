@@ -459,7 +459,8 @@ function setupIpc(ctx) {
   });
   handle('resizeVirtual', async (o) => {
     const { slot, instance, width, height } = o || {};
-    if (!vdd.view().addedSlots || !vdd.extras.some((v) => v.slot === slot && v.instance === instance)) return;
+    const target = vdd.extras.find((v) => v.slot === slot && v.instance === instance);
+    if (!target || !vdd.liveSlot(target)) return;
     const list = settings.pcScreen.virtuals || [];
     const v = list.find((x) => x.slot === slot);
     if (!v || !VSIZES.some(([w, h]) => width === w && height === h) || (v.width === width && v.height === height)) return;

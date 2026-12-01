@@ -33,19 +33,22 @@ class PcScreen {
     this.lastMode = 'mirror'; // what screen.ctl {share:true} starts (the last mode used)
     this.inputEpoch = 0;
     this.modeRequest = 0;
+    this.pendingViewerMirror = null; // the requesting socket while the driver restarts
     this.displayRevision = 0;
     this.stateKey = ''; // the last screen.state sent on this connection
 
     const link = this.link;
     link.on('welcome', () => this.welcome());
-    link.on('closed', () => { ++this.modeRequest; clearTimeout(this.policyTimer); this.mac.accept = false; this.policySocket = null; this.stateKey = ''; this.stopDisplay(); this.apply(); });
+    link.on('closed', () => { this.invalidateModeRequest(); clearTimeout(this.policyTimer); this.mac.accept = false; this.policySocket = null; this.stateKey = ''; this.stopDisplay(); this.apply(); });
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old path
     // never connects on the new one; the transport is part of the key, so apply() starts again.
     link.on('transport', () => {
-      if (this.sending?.socket !== this.link.outbound()) this.stopDisplay();
+      const socket = this.link.outbound();
+      if (this.pendingViewerMirror !== socket) this.pendingViewerMirror = null;
+      if (this.sending?.socket !== socket) this.stopDisplay();
       this.apply();
     });
-    link.on(T.SCREEN_CTL, (m, ws) => { if (ws && ws === link.outbound()) this._onCtl(m); });
+    link.on(T.SCREEN_CTL, (m, ws) => { if (ws && ws === link.outbound()) this._onCtl(m, ws); });
     link.on(T.SCREEN_POLICY, (m, ws) => {
       if (!ws || ws !== link.outbound()) return;
       if (!m.accept || (this.mac.inputEpoch && m.inputEpoch !== true)) this._revokeInput();
@@ -90,6 +93,7 @@ class PcScreen {
 
   // The device is there (a link event, or the set that made this one for a device already connected).
   welcome() {
+    this.pendingViewerMirror = null;
     this.stopDisplay();
     this.mac = { accept: false, width: 0, height: 0, told: false };
     this.policySocket = null;
@@ -105,14 +109,17 @@ class PcScreen {
     return this.settings.pcScreen;
   }
 
-  invalidateModeRequest() { ++this.modeRequest; }
+  invalidateModeRequest() {
+    this.pendingViewerMirror = null;
+    return ++this.modeRequest;
+  }
 
   async setMode(mode, prepare, assign) {
     if (this.closing || (this.vdd.closing && mode !== 'off')) return;
     // 'last': this side's own Share switch, in the mode last picked here (the viewer's start is Mirror: _onCtl).
     if (mode === 'last') return this.lastMode === 'extend' ? this.extend(prepare) : this.setMode('mirror', prepare);
     if (!['off', 'mirror', 'extend'].includes(mode)) return;
-    const request = ++this.modeRequest;
+    const request = this.invalidateModeRequest();
     if (prepare && (!await prepare() || request !== this.modeRequest || this.closing || this.vdd.closing)) return;
     if (this.busy && mode !== 'off') return;
     if (mode === 'extend' && !this.vdd.state.installed) mode = this.virtualTarget ? 'off' : 'mirror'; // no virtual display driver
@@ -290,6 +297,20 @@ class PcScreen {
   async _applyOnce() {
     const socket = this.link.outbound();
     const connected = !!socket && this.link.status.state === 'connected';
+    if (this.pendingViewerMirror) {
+      if (!connected || this.pendingViewerMirror !== socket || !this.cfg.remote || this.mode !== 'off' ||
+          this.closing || this.vdd.closing) {
+        this.pendingViewerMirror = null;
+      } else if (!this.vdd.pending) {
+        // Topology changes reapply the screen. Resolve the source again before assigning it.
+        const start = this.mirrorFromViewer();
+        if (start) {
+          this.pendingViewerMirror = null;
+          await start;
+          return;
+        }
+      }
+    }
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js).
     const transport = socket?.transport || 'ip';
     const want = !this.closing && !this.vdd.closing && connected && this.mode !== 'off' && !this.busy && this.mac.accept && transport !== 'ble';
@@ -383,7 +404,8 @@ class PcScreen {
   }
 
   // The viewer starts/stops our sharing or switches Extend/Mirror, if we let it.
-  _onCtl(m) {
+  _onCtl(m, socket) {
+    if (m.share === false) this.pendingViewerMirror = null;
     // The phone viewer's Close stops sharing even when the viewer may not start and switch it.
     if (m.share === false && m.close === true) return this.setMode('off');
     if (!this.cfg.remote) {
@@ -393,14 +415,21 @@ class PcScreen {
     const mode = m.mode === 'extend' || m.mode === 'mirror' ? m.mode : null;
     if (m.share === false) return this.setMode('off');
     const canSwitch = this._modes().length > 0;
-    const mirror = () => canSwitch && this.mirrorFromViewer ? this.mirrorFromViewer() : this.setMode('mirror');
+    const mirror = () => {
+      if (!canSwitch || !this.mirrorFromViewer) return this.setMode('mirror');
+      if (this.vdd.pending && this.mode === 'off' && !this.monitorId && !this.virtualTarget) {
+        this.pendingViewerMirror = socket;
+        return;
+      }
+      return this.mirrorFromViewer();
+    };
     if (mode && !canSwitch) {
       // Older viewers can send Mirror when opening an assigned screen. Resume only that assignment.
       if (mode === 'mirror' && m.share === true && this.mode === 'off') return mirror();
       return;
     }
     if (mode && (m.share === true || this.mode !== 'off')) return mode === 'extend' ? this.extend() : mirror();
-    if (mode) { ++this.modeRequest; this.lastMode = mode; return this.onChange(); }
+    if (mode) { this.invalidateModeRequest(); this.lastMode = mode; return this.onChange(); }
     // Started from the viewer: Mirror (a virtual display doesn't always start); Extend is its switch.
     if (m.share === true && this.mode === 'off') return mirror();
   }
@@ -517,7 +546,7 @@ class PcScreen {
   // Sharing ends with the app; the virtual monitor too.
   shutdown() {
     this.closing = true;
-    ++this.modeRequest;
+    this.invalidateModeRequest();
     clearTimeout(this.policyTimer);
     this.mode = 'off';
     this._stopSend(true);

@@ -196,6 +196,7 @@ fun DesktopOverview(
     mode: String,
     sharing: Boolean,
     remote: Boolean,
+    modes: List<String>,
     reduceMotion: Boolean,
     previews: DesktopPreview.Board,
     spaceHold: String,
@@ -264,7 +265,7 @@ fun DesktopOverview(
                     onDisplay = onDisplay,
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
                 )
-                OverviewFooter(note, mode, sharing, remote, contentWidth, fontScale, onMode)
+                OverviewFooter(note, mode, sharing, modes, contentWidth, fontScale, onMode)
             }
         }
     }
@@ -417,7 +418,7 @@ private fun OverviewFooter(
     note: String,
     mode: String,
     sharing: Boolean,
-    remote: Boolean,
+    modes: List<String>,
     contentWidth: Float,
     fontScale: Float,
     onMode: (String) -> Unit,
@@ -430,7 +431,7 @@ private fun OverviewFooter(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (remote) ModeSwitch(mode, sharing, modeSwitchWidthDp(contentWidth, fontScale), onMode)
+        if (modes.isNotEmpty()) ModeSwitch(mode, sharing, modes, modeSwitchWidthDp(contentWidth, fontScale), onMode)
     }
 }
 
@@ -659,7 +660,7 @@ private fun rememberPreviewBitmap(decodes: PreviewDecodes, session: Long, shot: 
 }
 
 @Composable
-private fun ModeSwitch(mode: String, sharing: Boolean, widthDp: Float, onMode: (String) -> Unit) {
+private fun ModeSwitch(mode: String, sharing: Boolean, modes: List<String>, widthDp: Float, onMode: (String) -> Unit) {
     Row(
         Modifier
             .width(widthDp.dp)
@@ -667,7 +668,7 @@ private fun ModeSwitch(mode: String, sharing: Boolean, widthDp: Float, onMode: (
             .clip(RoundedCornerShape(24.dp))
             .background(Track),
     ) {
-        for (item in listOf("mirror", "extend")) {
+        for (item in modes) {
             val on = sharing && (mode == item || (item == "mirror" && mode == "custom"))
             val label = if (item == "mirror") tr("Mirror") else tr("Extend")
             val source = remember(item) { MutableInteractionSource() }

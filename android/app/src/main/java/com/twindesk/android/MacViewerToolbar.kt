@@ -62,7 +62,7 @@ internal fun MacViewerToolbar(
     onScale: (String) -> Unit,
     sheetReady: Boolean,
     onOverview: () -> Unit,
-    showModes: Boolean,
+    modes: List<String>,
     mode: String,
     displays: List<MacDisplay>,
     displayId: String,
@@ -91,12 +91,11 @@ internal fun MacViewerToolbar(
                             if (sheetReady) onOverview() else onMenu("display")
                         }
                         DropdownMenu(expanded = menu == "display" && !sheetReady, onDismissRequest = { onMenu("") }) {
-                            if (showModes) {
-                                ViewerChoice(tr("Mirror"), mode == "mirror", onMenu) { onMode("mirror") }
-                                ViewerChoice(tr("Extend"), mode == "extend", onMenu) { onMode("extend") }
+                            for (choice in modes) {
+                                ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
                             }
                             if (displays.size > 1) {
-                                HorizontalDivider()
+                                if (modes.isNotEmpty()) HorizontalDivider()
                                 for (display in displays) ViewerChoice(display.label(), display.id == displayId && mode != "extend", onMenu) { onDisplay(display.id) }
                             }
                             if (spaces) {

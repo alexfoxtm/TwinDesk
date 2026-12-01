@@ -13,16 +13,29 @@ const { execFile, spawn } = require('child_process');
 const adbmdns = require('../shared/adbmdns.js');
 const { AdbTrack, parse } = require('../shared/adbtrack.js');
 
+function arm64Adb(file) {
+  if (!fs.statSync(file).isFile()) return false;
+  const header = Buffer.alloc(20);
+  const fd = fs.openSync(file, 'r');
+  try {
+    const length = fs.readSync(fd, header, 0, header.length, 0);
+    if (header[0] === 0x23 && header[1] === 0x21) return true; // executable wrapper
+    return length === header.length && header.readUInt32BE(0) === 0x7f454c46 &&
+      header[4] === 2 && header[5] === 1 && header.readUInt16LE(18) === 183; // ELF64, little endian, AArch64
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // A developer's own adb comes first: the one named by ADB (scrcpy's setting), else the Android
 // SDK's platform-tools, which Flutter, Android Studio and a terminal use. Two different adb
 // builds on one machine keep killing each other's server on port 5037, dropping every device on
 // both sides. The bundled one is for everyone else; the distribution's and any other on PATH
-// come last, as before (a distribution's can be too old to pair).
+// come last (a distribution's can be too old to pair).
 function findAdb() {
   const onPath = String(process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, 'adb'));
   const sdk = (p) => path.basename(path.dirname(p)) === 'platform-tools';
   const candidates = [
-    process.env.ADB,
     process.env.ANDROID_HOME && path.join(process.env.ANDROID_HOME, 'platform-tools', 'adb'),
     process.env.ANDROID_SDK_ROOT && path.join(process.env.ANDROID_SDK_ROOT, 'platform-tools', 'adb'),
     path.join(os.homedir(), 'Android', 'Sdk', 'platform-tools', 'adb'),
@@ -32,8 +45,14 @@ function findAdb() {
     '/usr/bin/adb',
     '/usr/lib/android-sdk/platform-tools/adb',
   ];
-  const runnable = (p) => { try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } };
-  return candidates.find((p) => p && runnable(p)) || null;
+  const runnable = (p, automatic = true) => {
+    if (!p) return false;
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      return !automatic || process.arch !== 'arm64' || arm64Adb(p);
+    } catch { return false; }
+  };
+  return runnable(process.env.ADB, false) ? process.env.ADB : candidates.find((p) => runnable(p)) || null;
 }
 
 function findServer() {

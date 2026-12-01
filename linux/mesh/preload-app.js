@@ -109,6 +109,7 @@ contextBridge.exposeInMainWorld('macshare', {
   launchApp: call('launchApp'),
   pinApp: call('pinApp'),
   setPcScreen: call('setPcScreen'),
+  setPcScreenMonitor: call('setPcScreenMonitor'),
   stopAllPcScreens: call('stopAllPcScreens'),
   setPcScreenMode: call('setPcScreenMode'),
   setMainMirror: call('setMainMirror'),

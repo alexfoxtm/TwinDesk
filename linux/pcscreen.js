@@ -223,15 +223,19 @@ class PcScreen {
 
   // The display to share: Extend → the virtual monitor; Mirror → the chosen one (else the main one).
   async _target() {
-    const all = displays.getAllDisplays();
     if (this.mode === 'extend') {
+      const all = displays.getAllDisplays();
       const mon = await this.vdd.find().catch(() => null);
       if (!mon) return null;
       // Wayland: Mutter's geometry when Electron doesn't list the new monitor (yet).
       return all.find((d) => { const r = screenRect(d); return r.x === mon.x && r.y === mon.y; })
         || (WAYLAND ? { id: mon.name, label: 'Virtual remote monitor', bounds: { x: mon.x, y: mon.y, width: mon.width, height: mon.height }, scaleFactor: 1 } : null);
     }
-    return all.find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) ||
+    return this._mirrorDisplay();
+  }
+
+  _mirrorDisplay() {
+    return displays.getAllDisplays().find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) ||
       (!this.monitorId || WAYLAND ? displays.getPrimaryDisplay() : null);
   }
 
@@ -435,7 +439,8 @@ class PcScreen {
   }
 
   view() {
-    return { ...this.cfg, mode: this.mode, busy: this.busy, mac: this.mac, ...this.status, stats: this.stats || null, extendPx: this._extendSize(), sending: !!this.sending, monitors: this.monitors(), vdd: this.vdd.view() };
+    const monitor = this.mainMirror && !WAYLAND ? this.monitorId || String(this._mirrorDisplay()?.id ?? '') : this.cfg.monitor;
+    return { ...this.cfg, monitor, mode: this.mode, busy: this.busy, mac: this.mac, ...this.status, stats: this.stats || null, extendPx: this._extendSize(), sending: !!this.sending, monitors: this.monitors(), vdd: this.vdd.view() };
   }
 }
 

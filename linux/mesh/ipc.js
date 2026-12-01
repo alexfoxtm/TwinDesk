@@ -7,11 +7,13 @@ const P = require('../../shared/protocol.js');
 const { receivedDir } = require('../../shared/received.js');
 const { LINKS } = require('../../shared/about.js');
 const { apply } = require('./settings');
+const { session } = require('../system');
 
 // ctx: hub, link (the selected device's facade), discovery, screen, clip, kvm, terminal, fileDrop, smb, apps, phone, phoneViews, connectPhoneDev(d), settings, save(), push(), buildState(),
 //      checkFirewall(), fixFirewall(), setStartup(on)
 function setupIpc(ctx) {
   const { hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, settings } = ctx;
+  const wayland = session().type === 'wayland';
 
   const handle = (name, fn) => ipcMain.handle(name, (_e, ...args) => fn(...args));
   const change = (section, partial, after) => {
@@ -306,6 +308,11 @@ function setupIpc(ctx) {
   handle('setPcScreen', (partial) => {
     const size = settings.pcScreen.extendSize;
     change('pcScreen', partial, () => { pcScreen.applyInput(); if (!settings.pcScreen.input) pcApps.input.release(); if (settings.pcScreen.extendSize !== size) pcScreen.sizeExtend(); else pcScreen.apply(); });
+  });
+  handle('setPcScreenMonitor', (id, monitor) => {
+    if (wayland || typeof id !== 'string' || typeof monitor !== 'string' ||
+        !hub.sessions.get(id)?.connected) return;
+    return pcScreen.selectMonitor(id, monitor)?.apply();
   });
   handle('stopAllPcScreens', () => pcScreen.stopAll());
   handle('setPcScreenMode', (mode) => pcScreen.setMode(mode));

@@ -147,7 +147,7 @@ UI.tab({
         });
         sel.set(at);
         const input = sel.el || sel;
-        input.disabled = !enabled;
+        input.disabled = !enabled || !v.displayId;
         input.setAttribute('aria-label', `${name}, ${t('Size')}`);
         virtualList.append(UI.row(name, '', [sel], { literal: true }));
       }

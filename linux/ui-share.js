@@ -30,7 +30,8 @@ UI.tab({
       { value: 'extend', label: t('Extend') },
       { value: 'mirror', label: t('Mirror') },
     ], (v) => api.setPcScreenMode(v));
-    const monitor = UI.select([], (v) => set({ monitor: v }));
+    let monitorTarget;
+    let monitor = UI.select([], (v) => set({ monitor: v }));
     const EXTEND_SIZES = [
       { value: 'mac', label: t('Same as the other screen') },
       { value: '1920x1080', label: '1920 × 1080' },
@@ -170,9 +171,17 @@ UI.tab({
       mode.set(p.mode);
       const v = p.vdd;
       mode.el.querySelectorAll('button').forEach((b, i) => { b.disabled = p.busy || (i === 1 && !v.installed); });
+      if (!wayland && p.targets && p.deviceId !== monitorTarget) {
+        // A change from the previous picker still belongs to the device it showed.
+        const id = p.deviceId;
+        const picker = UI.select([], (value) => { if (id && value) api.setPcScreenMonitor(id, value); });
+        monitor.el.replaceWith(picker.el);
+        monitor = picker;
+        monitorTarget = id;
+      }
+      monitor.el.disabled = !!p.targets && !p.targets.some((target) => target.id === monitorTarget);
       monitor.options(p.monitors.map((m) => ({ value: m.id, label: UI.monitorLabel(m.label) })));
       monitor.set(p.monitor || (p.monitors.find((m) => /\(main\)$/.test(m.label)) || p.monitors[0] || { id: '' }).id);
-      monitorRow.hidden = p.mode === 'extend';
       extendRow.hidden = p.mode !== 'extend';
       extendSize.set(p.extendSize);
       extendRow.setHint(p.extendSize === 'mac' ? p.extendPx[0] + ' × ' + p.extendPx[1] : '');
@@ -188,7 +197,8 @@ UI.tab({
       const on = p.mode !== 'off';
       const st = p.status === 'live' && p.stats;
       const who = UI.peer(s).the;
-      const mon = p.monitors.find((m) => m.id === p.monitor) || p.monitors.find((m) => /\(main\)$/.test(m.label)) || p.monitors[0];
+      const chosen = p.monitors.find((m) => m.id === p.monitor);
+      const mon = !wayland && p.targets ? chosen : chosen || p.monitors.find((m) => /\(main\)$/.test(m.label)) || p.monitors[0];
       details.set({
         Status: (!on ? t('Off') : p.busy ? t('Starting the extra screen…') : p.status === 'live' ? t('On {device}', { device: who })
           : !connected ? t('Waiting for {device}', { device: who }) : !p.mac.accept ? t('Ready, starts when {device} opens it', { device: who }) : t('Connecting…')) + (p.error ? ': ' + t(p.error) : ''),

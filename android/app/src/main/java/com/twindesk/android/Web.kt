@@ -321,6 +321,12 @@ class Screen(core: Core) : Feature(core) {
     val sharing get() = state?.optBoolean("on") == true
     val mode get() = state?.optString("mode") ?: ""
     val remote get() = state?.optBoolean("remote", true) != false
+    val modes: List<String>
+        get() {
+            val choices = listOf("mirror", "extend")
+            val offered = state?.optJSONArray("modes") ?: return choices
+            return choices.filter { mode -> (0 until offered.length()).any { offered.optString(it) == mode } }
+        }
     // This Mac accepts previous/next desktop (screen.space). Older computers, Windows and Linux omit it.
     val spaces get() = state?.optBoolean("spaces") == true
     // The real display being mirrored, empty while extending or when the computer didn't say.
@@ -486,10 +492,7 @@ class Screen(core: Core) : Feature(core) {
     }
 
     // Always Mirror to start with (the computer's screen as it is); Extend is a tap away in the viewer.
-    private fun pickMode(): String {
-        val modes = state?.optJSONArray("modes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: listOf("extend", "mirror")
-        return if ("mirror" in modes) "mirror" else modes.firstOrNull() ?: "mirror"
-    }
+    private fun pickMode(): String = modes.firstOrNull() ?: "mirror" // legacy reopen for a fixed assignment
 
     // The computer started sharing by itself (its Share Screen): open the viewer, or, where
     // Android doesn't let us start it from the background, a notification to tap.

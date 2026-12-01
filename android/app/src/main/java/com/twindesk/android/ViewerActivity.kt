@@ -238,6 +238,7 @@ internal fun BoxScope.ViewerChrome(
     val touchExploration = LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
     val s = core.screen
     val macViewer = core.host?.os == "mac"
+    val modes = if (s.remote) s.modes else emptyList()
     LaunchedEffect(macViewer) {
         rail.showEdge(!macViewer)
         menu = ""
@@ -295,7 +296,7 @@ internal fun BoxScope.ViewerChrome(
                     detail = listOfNotNull(transport, if (s.videoPlaying && s.sharing) s.lastDoctorSample?.summary()
                         ?: s.decodedSize?.let { "${it.first} × ${it.second}" } else null).joinToString(" · "),
                     menu = menu, onMenu = { menu = it; action++ },
-                    canDisplay = sheetReady || s.remote,
+                    canDisplay = sheetReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
                     canScale = s.sharing, scale = s.viewScale,
                     canResolution = s.remote && s.sharing && core.link.connected,
                     resolution = core.sync.value("res"),
@@ -303,7 +304,7 @@ internal fun BoxScope.ViewerChrome(
                     onScale = { s.setViewScale(host, it) },
                     sheetReady = sheetReady,
                     onOverview = { overview = true; menu = ""; action++ },
-                    showModes = s.remote,
+                    modes = modes,
                     mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
                     displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
                     spaces = s.spaces && s.sharing && s.inputOn,
@@ -334,7 +335,7 @@ internal fun BoxScope.ViewerChrome(
                             .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                     if (s.remote) {
-                        for (mode in if (sheetReady) emptyList() else listOf("mirror", "extend")) {
+                        for (mode in if (sheetReady) emptyList() else modes) {
                             val on = s.sharing && (s.mode == mode || (mode == "mirror" && s.mode == "custom" && s.displayId.isNotEmpty()))
                             val label = if (mode == "mirror") tr("Mirror") else tr("Extend")
                             if (on) FilledTonalButton(onClick = { bar = true }) { Text(label) }
@@ -383,6 +384,7 @@ internal fun BoxScope.ViewerChrome(
                 mode = s.mode,
                 sharing = s.sharing,
                 remote = s.remote,
+                modes = modes,
                 reduceMotion = reduceMotion,
                 previews = s.desktopPreviews,
                 spaceHold = s.state?.optString("spaceHold").orEmpty(),

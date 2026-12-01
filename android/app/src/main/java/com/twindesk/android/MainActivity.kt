@@ -1458,6 +1458,7 @@ private fun ScreenPage(core: Core, v: Int) {
     val viewed = adb.viewed
     val sharing = s.sharing
     val mode = s.mode
+    val modes = s.modes
     val displays = s.displays
     val displayId = s.displayId
     val res = core.sync.value("res")
@@ -1489,11 +1490,11 @@ private fun ScreenPage(core: Core, v: Int) {
             Primary(tr("Open")) { ctx.startActivity(Intent(ctx, ViewerActivity::class.java)) }
         }
         if (s.remote) {
-            MacRow(tr("Mode"), tr("Extend uses this device as a second display for {name}", "name" to name)) {
+            if (modes.isNotEmpty()) MacRow(tr("Mode"), if ("extend" in modes) tr("Extend uses this device as a second display for {name}", "name" to name) else "") {
                 // A phone: Mirror and Extend across the row's width, under the label.
                 SingleChoiceSegmentedButtonRow(if (LocalConfiguration.current.screenWidthDp < 600) Modifier.fillMaxWidth() else Modifier) {
-                    val modes = listOf("mirror" to tr("Mirror"), "extend" to tr("Extend"))
-                    modes.forEachIndexed { i, (m, label) ->
+                    modes.forEachIndexed { i, m ->
+                        val label = if (m == "mirror") tr("Mirror") else tr("Extend")
                         val selected = sharing && (mode == m || (m == "mirror" && mode == "custom" && displayId.isNotEmpty()))
                         SegmentedButton(selected = selected, onClick = { if (!selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
                     }
