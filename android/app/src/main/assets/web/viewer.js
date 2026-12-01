@@ -573,7 +573,7 @@
     return { x, y };
   }
 
-  // Android Mac view: one finger controls, two scroll or pinch, three pan locally.
+  // Mac view: one finger controls, two scroll or pinch, three pan locally.
   // Other viewers retain two-finger scrolling.
   const touches = new Map(); // pointerId -> {x, y}
   let one = null; // {start, at, moved, dragging, timer, right}
@@ -641,7 +641,11 @@
         return;
       }
       const dx = (g.last.x - at.x) * 2, dy = (g.last.y - at.y) * 2;
-      if (Math.abs(dx) + Math.abs(dy) >= 1) { send({ t: 'in.wh', dx, dy }); g.last = at; }
+      if (Math.abs(dx) + Math.abs(dy) >= 1) {
+        const target = scopedInput ? (touchMode === 'pad' ? cur : norm(at.x, at.y, true)) : null;
+        send({ t: 'in.wh', dx, dy, ...target });
+        g.last = at;
+      }
       return;
     }
     if (!fitRect()) return;
@@ -915,7 +919,9 @@
   // Scribble: cancelled touch moves keep Safari from taking the Pencil's strokes for handwriting.
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('touchstart', (e) => {
-    if ([...e.changedTouches].some((t) => t.touchType === 'stylus')) e.preventDefault();
+    // Claim multi-touch in WKWebView before a native gesture can cancel the pointer stream.
+    const macMultiTouch = macViewGestures && !real() && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.td && e.touches.length > 1;
+    if (macMultiTouch || [...e.changedTouches].some((t) => t.touchType === 'stylus')) e.preventDefault();
   }, { passive: false });
   function penNearNow() {
     penAt = performance.now();

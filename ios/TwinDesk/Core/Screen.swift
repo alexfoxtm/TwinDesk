@@ -46,6 +46,7 @@ final class Screen: Feature {
 
     func opts() -> JSON {
         msg("opts", ["sound": sound, "pacing": smooth ? "smooth" : "fast", "name": core.host?.name ?? tr("the computer"),
+                     "viewGestures": core.host?.os == "mac",
                      "touch": touchpad ? "pad" : "direct", "speed": core.remote.speed, "tap": core.remote.tapClick, "pen": pen, "penFast": penFast])
     }
 

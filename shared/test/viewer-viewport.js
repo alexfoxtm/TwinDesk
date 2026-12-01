@@ -4,15 +4,16 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
-function fixture(local = true, touch = 'direct') {
+function fixture(local = true, touch = 'direct', webKit = false) {
   const events = new Map(), docEvents = new Map(), videoEvents = new Map(), sent = [], timers = new Map(), frames = [], videoFrames = [], videoStates = [], peers = [];
   let now = 10000, timerId = 0;
-  const video = { videoWidth: 1920, videoHeight: 1080, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
+  const video = { videoWidth: 1920, videoHeight: 1080, readyState: 2, paused: false, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
   const ctx = { setTransform() {}, clearRect() {} };
   const nodes = { video, audio: {}, overlay: { classList: { toggle() {} } }, kbd: { value: '', addEventListener() {}, blur() {}, focus() {} } };
   const window = { innerWidth: 1000, innerHeight: 800, devicePixelRatio: 1,
     addEventListener(k, fn) { events.set(k, fn); },
     TD: { send: (m) => sent.push(JSON.parse(m)), ready() {}, playing() {}, videoState: (generation, session, playing, w, h) => videoStates.push({ generation, session, playing, w, h }), haptic() {} } };
+  if (webKit) window.webkit = { messageHandlers: { td: {} } };
   const document = { hidden: false, getElementById: (id) => nodes[id], addEventListener(k, fn) { docEvents.set(k, fn); },
     documentElement: { addEventListener() {} }, body: { appendChild() {}, classList: { toggle() {} } },
     createElement: () => ({ style: {}, getContext: () => ctx }) };
@@ -23,18 +24,24 @@ function fixture(local = true, touch = 'direct') {
     getReceivers() { return []; }
   }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../android/app/src/main/assets/web/viewer.js'), 'utf8'), {
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
     RTCPeerConnection: Peer, MediaStream: class { constructor(tracks) { this.tracks = tracks; } }, window, document, console: { log() {} }, performance: { now: () => now },
     setTimeout: (fn, delay = 0) => { const id = ++timerId; timers.set(id, { fn, at: now + delay }); return id; }, clearTimeout: (id) => timers.delete(id), requestAnimationFrame: fn => frames.push(fn),
   });
   const pointer = (type, id, x, y, extra = {}) => events.get(type)({ pointerId: id, pointerType: 'touch', button: 0,
     clientX: x, clientY: y, preventDefault() {}, ...extra });
+  const touchStart = (count, touchType = 'direct') => {
+    let prevented = false;
+    docEvents.get('touchstart')({ touches: Array(count), changedTouches: [{ touchType }], preventDefault() { prevented = true; } });
+    return prevented;
+  };
   const recv = (m) => window.tdRecv(m);
   recv({ t: 'opts', viewGestures: local, touch, tap: true });
   const advance = ms => {
     now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
   };
-  return { window, video, peers, videoStates, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, events, recv, document, docEvents, videoEvents,
+  return { window, video, peers, videoStates, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
     frame() { for (const fn of frames.splice(0)) fn(); },
     advance, hold() { advance(600); } };
 }
@@ -73,16 +80,20 @@ async function pinchPanAndControl() {
   assert.strictEqual(playback.videoStates.at(-1).playing, true, 'transport recovery observes a frame without another playing event');
   playback.recv({ t: 'stream.stop' }); playback.videoEvents.get('playing')(); playback.videoFrame();
   assert.strictEqual(playback.videoStates.at(-1).playing, false, 'stop revokes playback readiness');
-  const f = fixture();
-  f.pointer('pointerdown', 1, 400, 400); f.pointer('pointerdown', 2, 600, 400); f.sent.length = 0;
+  const f = fixture(true, 'direct', true);
+  assert.strictEqual(f.touchStart(1), false, 'WebKit single touch keeps its existing defaults');
+  f.pointer('pointerdown', 1, 400, 400); f.pointer('pointerdown', 2, 600, 400);
+  assert.strictEqual(f.touchStart(2), true, 'WebKit Mac multi-touch suppresses the native default');
   f.pointer('pointermove', 2, 800, 400);
   f.frame();
   assert.strictEqual(f.video.style.transform, 'translate(100px, 0px) scale(2)');
   f.pointer('pointermove', 1, 450, 450); f.pointer('pointermove', 2, 850, 450);
   f.frame();
   assert.strictEqual(f.video.style.transform, 'translate(150px, 50px) scale(2)');
-  assert.deepStrictEqual(f.sent, [], 'pinch only changes the local view');
   f.pointer('pointerup', 1, 450, 450); f.pointer('pointerup', 2, 850, 450);
+  assert.deepStrictEqual(f.sent.map(m => m.t), ['in.mm'], 'pinch sends no wheel or click, including on lift');
+  f.recv({ t: 'opts', viewGestures: true, touch: 'direct', tap: true });
+  assert.strictEqual(f.video.style.transform, 'translate(150px, 50px) scale(2)', 'option repost retains custom zoom without viewScale');
   f.pointer('pointerdown', 3, 500, 400); f.pointer('pointerup', 3, 500, 400);
   const click = f.sent.find((m) => m.t === 'in.md'); near(click.x, .425); near(click.y, 512.5 / 1125);
   f.sent.length = 0;
@@ -92,6 +103,7 @@ async function pinchPanAndControl() {
   assert.deepStrictEqual(f.sent, [], 'three-finger pan sends no input to the Mac');
   assert.strictEqual(f.video.style.transform, 'translate(150px, 70px) scale(2)');
   const scroll = fixture();
+  assert.strictEqual(scroll.touchStart(2), false, 'Android keeps its existing touch start');
   scroll.pointer('pointerdown', 1, 400, 400); scroll.pointer('pointerdown', 2, 600, 400); scroll.sent.length = 0;
   scroll.pointer('pointermove', 1, 400, 450); scroll.pointer('pointermove', 2, 600, 450); scroll.frame();
   assert.deepStrictEqual(scroll.sent, [], 'scroll waits briefly for a staggered third finger');
@@ -100,18 +112,25 @@ async function pinchPanAndControl() {
   assert.strictEqual(scroll.video.style.transform, 'translate(0px, 0px) scale(1)', 'parallel fingers scroll without zooming');
   scroll.pointer('pointermove', 2, 650, 450); scroll.frame();
   assert.strictEqual(scroll.video.style.transform, 'translate(0px, 0px) scale(1)', 'finger spacing changes do not turn an active scroll into a pinch');
-  const legacy = fixture(false);
+  const legacy = fixture(false, 'direct', true);
+  assert.strictEqual(legacy.touchStart(2), false, 'WebKit non-Mac multi-touch keeps its existing defaults');
+  assert.strictEqual(legacy.touchStart(1, 'stylus'), true, 'Pencil still suppresses the native default');
   legacy.pointer('pointerdown', 1, 400, 400); legacy.pointer('pointerdown', 2, 600, 400); legacy.sent.length = 0;
   legacy.pointer('pointermove', 2, 620, 400);
   assert.strictEqual(legacy.sent[0].t, 'in.wh', 'non-target viewer retains two-finger scroll');
-  const pad = fixture(true, 'pad');
+  const pad = fixture(true, 'pad', true);
   pad.pointer('pointerdown', 1, 400, 400); pad.pointer('pointerdown', 2, 600, 400); pad.pointer('pointermove', 2, 1200, 400);
+  assert.strictEqual(pad.touchStart(2), true, 'Touchpad claims multi-touch too');
   pad.pointer('pointerup', 1, 400, 400); pad.pointer('pointerup', 2, 1200, 400);
+  assert.deepStrictEqual(pad.sent, [], 'touchpad pinch sends no remote input');
   pad.pointer('pointerdown', 1, 500, 400); pad.pointer('pointermove', 1, 950, 400);
   assert.ok(pad.video.style.transform.includes('scale(4)'), 'pinch clamps at 4x');
   const m = pad.sent.at(-1), pan = Number(/^translate\(([^p]+)/.exec(pad.video.style.transform)[1]);
   const cursorX = (1000 - 4000) / 2 + pan + m.x * 4000;
   assert.ok(cursorX >= 32 && cursorX <= 968, 'zoomed touchpad follows its cursor');
+  pad.pointer('pointerup', 1, 950, 400);
+  pad.pointer('pointerdown', 1, 500, 400); pad.pointer('pointerup', 1, 500, 400);
+  assert.deepStrictEqual(pad.sent.map(m => m.t), ['in.mm', 'in.md', 'in.mu'], 'touchpad pointer and tap still work after pinch');
   const staggered = fixture();
   staggered.pointer('pointerdown', 1, 300, 400); staggered.pointer('pointerdown', 2, 500, 400);
   staggered.sent.length = 0;
@@ -126,8 +145,40 @@ async function pinchPanAndControl() {
   flick.pointer('pointerup', 1, 300, 440); flick.pointer('pointerup', 2, 500, 440); flick.advance(200);
   assert.deepStrictEqual(flick.sent.map(m => m.t), ['in.wh'], 'a short two-finger flick commits once on lift');
 }
+async function scopedWheelTargets() {
+  const wheels = {};
+  for (const touch of ['direct', 'pad']) {
+    const f = fixture(true, touch, true);
+    // A 0.625 Fit scale keeps the drawn bounds exact in both modes.
+    f.video.videoWidth = 1600;
+    f.video.videoHeight = 900;
+    f.recv({ t: 'rtc.offer', session: 3, viewerGeneration: 14, sdp: 'fixture' });
+    await new Promise(resolve => setImmediate(resolve));
+    f.peers[0].ontrack({ track: { kind: 'video' }, receiver: {} });
+    f.videoEvents.get('playing')();
+    f.videoFrame();
+
+    if (touch === 'pad') {
+      f.pointer('pointerdown', 3, 400, 400);
+      f.pointer('pointermove', 3, 580, 400);
+      f.pointer('pointerup', 3, 580, 400);
+    }
+    f.recv({ t: 'stream.input', on: true, session: 3, inputEpoch: 7 });
+    f.pointer('pointerdown', 1, 400, 400);
+    f.pointer('pointerdown', 2, 700, 400);
+    f.pointer('pointermove', 1, 400, 450);
+    f.pointer('pointermove', 2, 700, 450);
+    f.frame();
+    f.advance(150);
+    wheels[touch] = f.sent.filter(m => m.t === 'in.wh');
+  }
+  assert.deepStrictEqual(wheels, {
+    direct: [{ t: 'in.wh', dx: 0, dy: -100, x: 0.55, y: (450 - 118.75) / 562.5, session: 3, inputEpoch: 7 }],
+    pad: [{ t: 'in.wh', dx: 0, dy: -100, x: 0.86, y: 0.5, session: 3, inputEpoch: 7 }],
+  }, 'scoped wheel targets the Touch midpoint and Touchpad cursor');
+}
 function cancellationAndBounds() {
-  const f = fixture();
+  const f = fixture(true, 'direct', true);
   f.pointer('pointerdown', 1, 400, 400); f.pointer('pointermove', 1, 440, 400);
   f.pointer('pointerdown', 2, 600, 400);
   assert.strictEqual(f.sent.filter((m) => m.t === 'in.mu').length, 1, 'second finger releases direct drag');
@@ -144,6 +195,11 @@ function cancellationAndBounds() {
   assert.deepStrictEqual(f.sent, [], 'cancel does not click or fire hold');
   f.pointer('pointerdown', 1, 500, 400); f.pointer('pointerup', 1, 500, 400);
   assert.deepStrictEqual(f.sent.slice(-2).map((m) => m.t), ['in.md', 'in.mu'], 'next tap works');
+  f.pointer('pointerdown', 1, 400, 400); f.pointer('pointerdown', 2, 600, 400);
+  f.pointer('pointermove', 1, 400, 450); f.pointer('pointermove', 2, 600, 450); f.frame();
+  f.sent.length = 0;
+  f.pointer('pointercancel', 1, 400, 450); f.pointer('pointerup', 2, 600, 450); f.advance(150);
+  assert.deepStrictEqual(f.sent, [], 'native cancellation discards a queued two-finger scroll and the remaining finger');
   f.pointer('pointerdown', 1, 400, 400); f.pointer('pointerdown', 2, 600, 400); f.pointer('pointermove', 2, 1600, 400);
   f.window.innerWidth = 400; f.window.innerHeight = 1000; f.events.get('resize')();
   assert.ok(!f.video.style.transform.includes('NaN'), 'rotation clamps transform');
@@ -169,7 +225,8 @@ function cancellationAndBounds() {
   assert.deepStrictEqual(presets.sent.map(m => m.t), ['in.mu'], 'scaling releases the drag once without replaying it');
   presets.recv({ t: 'viewer.scale', mode: 'fit' });
   assert.strictEqual(presets.video.style.transform, 'translate(0px, 0px) scale(1)');
-  const real = fixture(); real.recv({ t: 'screen.state', touch: true });
+  const real = fixture(true, 'direct', true); real.recv({ t: 'screen.state', touch: true });
+  assert.strictEqual(real.touchStart(2), false, 'real touch keeps its existing defaults');
   real.pointer('pointerdown', 1, 500, 400); real.pointer('pointerup', 1, 500, 400);
   assert.deepStrictEqual(real.sent.map((m) => m.t), ['in.tc', 'in.tc'], 'real touch remains unchanged');
   const pen = fixture();
@@ -194,4 +251,4 @@ function cancellationAndBounds() {
   const pos = Number(/^translate\(([^p]+)/.exec(offscreen.video.style.transform)[1]);
   assert.ok((-1500 + pos + 2000) >= 32 && (-1500 + pos + 2000) <= 968, 'tap brings the touchpad cursor into view');
 }
-pinchPanAndControl().then(() => { cancellationAndBounds(); console.log('viewer-viewport: gestures, input mapping, legacy behavior and cancellation passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior and cancellation passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
