@@ -21,9 +21,9 @@ const UI_MODE = { off: 'none', mirror: 'mirror', extend: 'virtual' };
 
 class PcScreenSet extends EventEmitter {
   // hub: hub.js; make(scopedLink, extendFree) -> PcScreen; model() -> raw displays of this computer.
-  constructor({ hub, make, model, resolveMirror, onChange = () => {} }) {
+  constructor({ hub, make, model, resolveMirror, extraDisplayIds, onChange = () => {} }) {
     super();
-    Object.assign(this, { hub, make, model, resolveMirror, onChange });
+    Object.assign(this, { hub, make, model, resolveMirror, extraDisplayIds, onChange });
     this.byId = new Map(); // device id -> PcScreen
     this.all = [];
     this.table = {}; // { [deviceId]: choice } of shared/screen-mesh.js
@@ -74,7 +74,13 @@ class PcScreenSet extends EventEmitter {
   }
 
   get displays() {
-    return S.normalizeDisplays(this.model());
+    const raw = this.model();
+    if (!this.extraDisplayIds) return S.normalizeDisplays(raw);
+    const extra = new Set(this.extraDisplayIds());
+    return [
+      ...S.normalizeDisplays(raw.filter((d) => !extra.has(d.id))),
+      ...S.normalizeDisplays(raw.filter((d) => extra.has(d.id))).map((d) => ({ ...d, primary: false })),
+    ];
   }
 
   // ---- the per-target choice (the page): choice = { mode: 'off'|'mirror'|'extend', displayId? } ----
@@ -98,6 +104,7 @@ class PcScreenSet extends EventEmitter {
     }
     this.table = r.table;
     if (want.mode === 'mirror') {
+      if (pc.monitorId !== want.displayId || pc.virtualTarget?.instance !== extra?.instance) pc.stopDisplay?.();
       pc.monitorId = want.displayId;
       pc.virtualTarget = extra || null;
     }
@@ -135,7 +142,7 @@ class PcScreenSet extends EventEmitter {
       // Every connected device with what it gets now, for the page's per-target choice.
       targets: [...this.byId].filter(([id]) => this.hub.sessions.get(id)?.connected).map(([id, u]) => {
         const s = this.hub.sessions.get(id);
-        return { id, name: s.displayName(), os: s.peerOs, mode: u.mode, monitor: u.virtualTarget ? u.virtualDisplayId?.() || '' : u.monitorId || '', status: u.status.status, error: u.status.error, busy: u.busy, active: u === a };
+        return { id, name: s.displayName(), os: s.peerOs, mode: u.mode, monitor: u.virtualTarget ? u.virtualDisplayId?.() || '' : u.monitorId || '', virtualTarget: u.virtualTarget || undefined, status: u.status.status, error: u.status.error, busy: u.busy, active: u === a };
       }),
     };
   }

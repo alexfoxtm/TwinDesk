@@ -43,7 +43,12 @@
     // What a target gets, as a screen key: a display id, VIRTUAL, or ''.
     const gets = (x) => {
       if (x.mode === 'extend') return VIRTUAL;
-      if (x.mode !== 'mirror' || !x.displayId) return '';
+      if (x.mode !== 'mirror') return '';
+      if (x.displaySlot !== undefined) {
+        const owned = (m.extras || []).find((e) => e.slot === x.displaySlot && e.instance === x.displayInstance);
+        return owned ? extraKey(owned) : '';
+      }
+      if (!x.displayId) return '';
       const extra = (m.extras || []).find((e) => e.displayId === String(x.displayId));
       return extra ? extraKey(extra) : String(x.displayId);
     };
@@ -142,7 +147,7 @@
         side.append(tile(extraKey(x), x.name, `${x.w} × ${x.h}`, x.displayId ? sharedTo(extraKey(x)) : [],
           { virtual: true, off: !x.displayId, why: m.extrasWhy || t('Appears while this Mac’s screen is shared') }));
         if (opts.remove) {
-          const rm = UI.button(t('Remove'), () => opts.remove(x.slot), 'small');
+          const rm = UI.button(t('Remove'), () => opts.remove(x.slot, x.instance), 'small');
           rm.setAttribute('data-literal', '');
           rm.style.alignSelf = 'flex-end';
           rm.style.marginTop = '-6px';

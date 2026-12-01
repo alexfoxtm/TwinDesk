@@ -96,6 +96,7 @@ class PcScreen {
       return this.onChange();
     }
     const was = this.mode;
+    if (mode !== was && mode !== 'last') this._stopSend(true);
     if (mode !== 'mirror' && this.virtualTarget) {
       this.virtualTarget = null;
       this.monitorId = null;
@@ -123,7 +124,6 @@ class PcScreen {
       // The viewer told its size meanwhile (sizeExtend doesn't wait while busy): that size now.
       if (this.mode === 'extend' && String(this._extendSize()) !== String(size)) return this.sizeExtend();
     } else if (was === 'extend' && mode !== 'extend') {
-      this._stopSend(true);
       this.vdd.setOn(false);
     }
     this.apply();

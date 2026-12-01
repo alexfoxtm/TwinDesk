@@ -450,7 +450,8 @@ function setupIpc(ctx) {
     vdd.setExtras(settings.pcScreen.virtuals).then(() => ctx.push());
     ctx.push();
   });
-  handle('removeVirtual', (slot) => {
+  handle('removeVirtual', (slot, instance) => {
+    if (!vdd.extrasView().some((v) => v.slot === slot && v.instance === instance)) return;
     const list = settings.pcScreen.virtuals || [];
     if (!list.some((v) => v.slot === slot)) return;
     pcScreen.removeVirtual(slot);

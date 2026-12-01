@@ -580,6 +580,7 @@ function start() {
   let senders = 0; // one per sharing target (a link of its own each), numbers far from the selected-device sender's
   pcScreen = new PcScreenSet({
     hub, model: PcScreen.displayModel, onChange: pushState,
+    extraDisplayIds: () => vdd.extrasView().map((v) => v.displayId).filter(Boolean),
     resolveMirror: (choice, id) => {
       const v = vdd.extrasView().find((x) => x.displayId && x.displayId === id);
       if (choice.displaySlot !== undefined || choice.displayInstance !== undefined) {
@@ -600,7 +601,7 @@ function start() {
       for (const pc of pcScreen.all) {
         if (pc.mode === 'extend' || (vdd.extras.length && pc.mode === 'mirror') || pc.virtualTarget) pc.stopDisplay();
       }
-    } else pcScreen.apply();
+    } else pcScreen.apply().catch((e) => console.error("[share] display reconfiguration:", e.message));
     pushState();
   };
   // Apps from this PC and Move windows: a PcApps per device, each on its own link and sender (shared/papps-mesh.js
