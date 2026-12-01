@@ -98,7 +98,10 @@ UI.tab({
         UI.card(I18n.t('Send'), [sendRow, zone], { cls: 'keep-on' }),
         UI.titled(I18n.t('Network folders'), pair.el),
         outbox ? outbox.card : null,
-        UI.card(I18n.t('Recent'), [outRow, inRow], { actions: [UI.button(I18n.t('Clear'), () => api.clearFiles(), 'small')] }),
+        UI.card(I18n.t('Recent'), [outRow, inRow], { actions: [
+          UI.button(I18n.t('File Shelf'), () => api.showFileShelf(), 'small'), // the last files received, to drag into another app (shared/file-shelf.js)
+          UI.button(I18n.t('Clear'), () => api.clearFiles(), 'small'),
+        ] }),
       ] },
       { id: 'drive', title: I18n.t('TwinDesk Drive'), cards: [drive ? drive.card : null] },
       { id: 'folders', title: I18n.t('Shared folders'), cards: drive ? [drive.folders, drive.invites] : [] },

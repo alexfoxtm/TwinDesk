@@ -141,6 +141,7 @@ let helper = null;
 let kvm = null;
 let dbg = null; // Debug (shared/debug-start.js): this computer's tools and the mesh's
 let localApi = null; // General › Local API (shared/localapi.js), with Debug's calls
+let fileShelf = null; // File Shelf: the last files received (shared/file-shelf.js), made when first opened
 let layoutSync = null; // layout-sync.js: where every paired device sits; the kvm's edges come from it
 let sound = null;
 let mic = null; // Audio › Microphone (shared/mic.js), loaded only while one of its switches is on
@@ -638,7 +639,7 @@ function start() {
     show: () => goTab('files'),
     open: (f) => require('electron').shell.openPath(f),
   });
-  const ipc = setupIpc({ iosScreen: (pid) => {
+  const ipc = setupIpc({ showFileShelf, iosScreen: (pid) => {
     const k = hub.mesh.known().find((x) => x.id === pid);
     console.log(`[relay] show ${pid}: ${JSON.stringify((ios && ios.cableFor(pid)) || (android && android.cableFor(pid)) || null)}`);
     return !!(phone && phone.first.views.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')));
@@ -1353,11 +1354,19 @@ function applyLocalApi() {
   localApi.apply(!!settings.app.localApi).catch((e) => console.error('[api] ' + e.message)).then(() => pushState());
 }
 
+// File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
+function showFileShelf() {
+  if (!fileRecv || modulesAtStart.includes('files')) return;
+  fileShelf ||= new (require('../../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], t });
+  fileShelf.show();
+}
+
 function pushState() {
   if (pushQueued) return;
   pushQueued = true;
   setImmediate(() => {
     pushQueued = false;
+    if (fileShelf) fileShelf.refresh(); // nothing while its window is closed
     try {
       try { if (android) android.refresh(); } catch (e) { console.log(`[relay] ${e.message}`); } // the Android phones we serve to the mesh, when that changed (its failure never holds the state back)
       const s = buildState();
@@ -1828,6 +1837,7 @@ function updateTray(s) {
     byAddress: () => goTab('connection'),
     lookAgain: () => discovery.probe(),
     update: s.updates && s.updates.available ? { label: t('Download TwinDesk {version}…', { version: s.updates.latest }), click: showUpdateWindow } : null,
+    fileShelf: showFileShelf,
     open: showMain,
     log: () => require('../../shared/applog.js').open(),
     quit: () => app.quit(),
@@ -1955,6 +1965,7 @@ function loadMic() {
 }
 
 app.on('before-quit', () => {
+  fileShelf?.shutdown();
   hub?.filesRelay?.shutdown();
   proximityLock?.shutdown();
   if (web) web.shutdown();
