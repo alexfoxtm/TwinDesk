@@ -140,7 +140,7 @@
       if (m.virtual) side.append(tile(VIRTUAL, t('TwinDesk Virtual Display'), t('A new screen beside these'), sharedTo(VIRTUAL)));
       for (const x of m.extras || []) {
         side.append(tile(extraKey(x), x.name, `${x.w} × ${x.h}`, x.displayId ? sharedTo(extraKey(x)) : [],
-          { virtual: true, off: !x.displayId, why: t('Appears while this Mac’s screen is shared') }));
+          { virtual: true, off: !x.displayId, why: m.extrasWhy || t('Appears while this Mac’s screen is shared') }));
         if (opts.remove) {
           const rm = UI.button(t('Remove'), () => opts.remove(x.slot), 'small');
           rm.setAttribute('data-literal', '');

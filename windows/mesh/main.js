@@ -576,12 +576,29 @@ function start() {
   let senders = 0; // one per sharing target (a link of its own each), numbers far from the selected-device sender's
   pcScreen = new PcScreenSet({
     hub, model: PcScreen.displayModel, onChange: pushState,
+    resolveMirror: (choice, id) => {
+      const v = vdd.extrasView().find((x) => x.displayId && x.displayId === id);
+      if (choice.displaySlot !== undefined || choice.displayInstance !== undefined) {
+        return v && v.slot === choice.displaySlot && v.instance === choice.displayInstance
+          ? { slot: v.slot, instance: v.instance } : false;
+      }
+      const d = require('electron').screen.getAllDisplays().find((x) => String(x.id) === id);
+      return d && !vdd.blocksMirror(d) ? null : false;
+    },
     make: (scoped, extendFree) => {
       const pc = new PcScreen({ link: scoped, helper, sender: new Sender(scoped, 1000000 * ++senders), vdd, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState, needDriver: () => goTab('pc-mac') });
       pc.extendFree = extendFree;
       return pc;
     },
   });
+  vdd.onTopology = () => {
+    if (vdd.pending) {
+      for (const pc of pcScreen.all) {
+        if (pc.mode === 'extend' || (vdd.extras.length && pc.mode === 'mirror') || pc.virtualTarget) pc.stopDisplay();
+      }
+    } else pcScreen.apply();
+    pushState();
+  };
   // Apps from this PC and Move windows: a PcApps per device, each on its own link and sender (shared/papps-mesh.js
   // pcAppsSet), so windows go to several devices at once and each lists and opens this PC's apps itself (#313).
   let appSenders = 0;
@@ -630,7 +647,8 @@ function start() {
   hub.bus.on('lock.now', (m, from) => isPc(from) && lockSync.onMessage(hub.sessions.get(from).displayName()));
   setupNet();
   helper.start();
-  helper.once('ready', () => vdd.check()); // switches a virtual monitor left on by a crash off
+  // switches a virtual monitor left on by a crash off; then the added ones (Add virtual display), if any
+  helper.once('ready', () => vdd.check().then(() => vdd.setExtras(settings.pcScreen.virtuals || [])).then(pushState));
   // New releases on GitHub: a notification once per version, the tray item and About › Updates.
   // TwinDesk Portable (portable.js): a new version is downloaded by the browser, never installed by itself.
   updates = new Updates({
@@ -1530,7 +1548,7 @@ function buildState() {
     updates: updates ? updates.view : null,
     firewall: fw,
     audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null },
-    pcScreen: pcScreen.view(),
+    pcScreen: { ...pcScreen.view(), virtuals: vdd.extrasView(), virtualDisplayIds: vdd.blockedDisplayIds() },
     pcApps: pcApps.view(),
     macApps: settings.macApps,
     terminal: { ...settings.terminal, ...terminal.view(), installedKey: undefined, installedKeys: undefined, server: sshd.view() },
@@ -1935,6 +1953,7 @@ app.on('before-quit', () => {
   saveBounds();
   if (discovery) discovery.stop();
   if (pcScreen) pcScreen.shutdown();
+  if (vdd?.extras.length) vdd.setExtras([]);
   if (pcApps) pcApps.shutdown();
   if (peerApps) peerApps.shutdown();
   if (fileClip) fileClip.shutdown();

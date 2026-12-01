@@ -89,13 +89,17 @@ class PcScreen {
   async setMode(mode) {
     // 'last': this side's own Share switch, in the mode last picked here (the viewer's start is Mirror: _onCtl).
     if (mode === 'last') return this.lastMode === 'extend' ? this.extend() : this.setMode('mirror');
-    if (!['off', 'mirror', 'extend'].includes(mode) || this.busy) return;
+    if (!['off', 'mirror', 'extend'].includes(mode) || (this.busy && mode !== 'off')) return;
     if (mode === 'extend' && !this.vdd.state.installed) mode = 'mirror'; // no virtual display driver
     if (mode === 'extend' && this.extendFree && !this.extendFree()) { // one virtual display, another target has it
       this.status.error = 'The virtual display is already used by another device';
       return this.onChange();
     }
     const was = this.mode;
+    if (mode !== 'mirror' && this.virtualTarget) {
+      this.virtualTarget = null;
+      this.monitorId = null;
+    }
     if (mode !== 'off') this.lastMode = mode;
     this.mode = mode;
     this.status.error = '';
@@ -108,8 +112,11 @@ class PcScreen {
         const [w, h] = size;
         this.vdd.addMode(w, h);
         const mon = await this.vdd.setOn(true);
-        if (mon && mon.name) await this.vdd.setMode(mon, w, h);
-        if (!mon) this.mode = 'off';
+        if (this.mode === 'extend' && mon?.name) await this.vdd.setMode(mon, w, h);
+        if (!mon && this.mode === 'extend') {
+          this.mode = 'off';
+          this.vdd.setOn(false);
+        }
       } finally {
         this.busy = false;
       }
@@ -149,11 +156,10 @@ class PcScreen {
       const [w, h] = size;
       if (this.vdd.addMode(w, h)) {
         this._stopSend(true);
-        await this.vdd.setOn(false);
-        await this.vdd.setOn(true);
+        await this.vdd.restart(); // off and on again; the added monitors (Add virtual display) with it
       }
       const mon = await this.vdd.find().catch(() => null);
-      if (mon) await this.vdd.setMode(mon, w, h);
+      if (mon && this.mode === 'extend') await this.vdd.setMode(mon, w, h);
     } finally {
       this.busy = false;
     }
@@ -179,10 +185,11 @@ class PcScreen {
   async _target() {
     const all = displays.getAllDisplays();
     if (this.mode === 'extend') {
+      if (this.vdd.pending) return null;
       const mon = await this.vdd.find().catch(() => null);
+      if (this.vdd.pending || this.mode !== 'extend') return null;
+      if (this.vdd.extras?.length) return this.vdd.displayFor(mon, all);
       if (!mon) return null;
-      // With monitors at different scales the conversion can miss the virtual monitor's origin by a
-      // few pixels (#256): the nearest within 16 px, else none (said in the log, not silently).
       let best = null;
       let gap = 16;
       for (const d of all) {
@@ -190,11 +197,21 @@ class PcScreen {
         const g = Math.abs(r.x - mon.x) + Math.abs(r.y - mon.y);
         if (g <= gap) { best = d; gap = g; }
       }
-      if (!best && !this.missLogged) { this.missLogged = true; console.log(`[share] Extend: the virtual monitor at ${mon.x},${mon.y} isn't among the displays`); }
-      if (best) this.missLogged = false;
       return best;
     }
-    return all.find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) || displays.getPrimaryDisplay();
+    if (this.virtualTarget) {
+      if (this.vdd.pending) return null;
+      await this.vdd.find().catch(() => null);
+      return all.find((d) => String(d.id) === this.virtualDisplayId()) || null;
+    }
+    const d = all.find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) || displays.getPrimaryDisplay();
+    return this.vdd.blocksMirror?.(d) ? null : d;
+  }
+
+  virtualDisplayId() {
+    const target = this.virtualTarget;
+    if (!target) return '';
+    return this.vdd.extrasView().find((v) => v.slot === target.slot && v.instance === target.instance)?.displayId || '';
   }
 
   // After welcome, a policy, a settings or display change.
@@ -221,6 +238,8 @@ class PcScreen {
     this._why(!want && this.mode !== 'off' ? (!connected ? 'its device isn’t connected' : this.busy ? 'the screen is starting'
       : !this.mac.accept ? 'nobody watches there (its viewer’s screen.policy)' : 'the session is on Bluetooth') : '');
     if (!want) return this._stopSend(connected);
+    const mode = this.mode;
+    const target = this.virtualTarget;
     const d = await this._target();
     if (!d) this._why(this.mode === 'extend' ? 'the virtual monitor isn’t among the displays (its position as the helper sees it didn’t match any)' : 'no display to share');
     if (!d) return this._stopSend(true);
@@ -232,6 +251,10 @@ class PcScreen {
     const key = [d.id, rect.x, rect.y, rect.width, rect.height, width, this.cfg.mbps, this.cfg.sound, fps, transport, steady, this.cfg.capture].join(',');
     if (this.sending && this.sending.key === key) return;
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    if (this.mode !== mode || this.virtualTarget !== target || this.link.status.state !== 'connected'
+      || !this.mac.accept || (target && this.virtualDisplayId() !== String(d.id))
+      || (mode === 'extend' && this.vdd.pending)
+      || (mode === 'mirror' && !target && this.vdd.blocksMirror?.(d))) return this._stopSend(true);
     const src = sources.find((s) => s.display_id === String(d.id));
     if (!src) {
       this.status.error = 'Windows didn’t offer that monitor for capture';
@@ -333,12 +356,16 @@ class PcScreen {
     const v = this.vdd.state.on && this.vdd.mon; // the virtual monitor is Extend's, not Mirror's
     return displays.getAllDisplays()
       .map((d) => ({ d, r: displays.dipToScreenRect(null, d.bounds) }))
-      .filter(({ r }) => !(v && r.x === v.x && r.y === v.y))
+      .filter(({ d, r }) => !(v && r.x === v.x && r.y === v.y) && !this.vdd.blocksMirror?.(d))
       .map(({ d, r }, i) => {
         // The monitor's own name; a laptop panel often has none (real names, not 'Monitor').
         const name = d.label || (d.internal ? 'Built-in screen' : 'Monitor ' + (i + 1));
         return { id: String(d.id), label: name + ', ' + r.width + ' × ' + r.height + (d.id === primary ? ' (main)' : '') };
       });
+  }
+
+  stopDisplay() {
+    this._stopSend(true);
   }
 
   // Sharing ends with the app; the virtual monitor too.

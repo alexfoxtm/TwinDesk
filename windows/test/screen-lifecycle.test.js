@@ -270,3 +270,27 @@ test('screen detail stays with its authenticated socket and capture session', ()
   f.link.emit('rtc.detail', detail, socket);
   assert.equal(delivered.length, 0, 'a stopped session stays retired');
 });
+
+test('a replaced virtual slot cannot start capture from a recycled display ID', async () => {
+  const f = fixture();
+  const wait = deferred();
+  let instance = 1;
+  f.vdd.find = async () => null;
+  f.vdd.extrasView = () => [{ slot: 2, instance, displayId: '1' }];
+  const pc = new MeshPcScreen(f.opts);
+  pc.mode = 'mirror';
+  pc.mac.accept = true;
+  pc.virtualTarget = Object.freeze({ slot: 2, instance });
+  sources = () => wait.promise;
+
+  const applying = pc.apply();
+  await tick();
+  instance++;
+  wait.resolve([{ id: 'screen:1', display_id: '1' }]);
+  await applying;
+  assert.equal(f.starts.length, 0);
+
+  pc.virtualTarget = Object.freeze({ slot: 2, instance });
+  await pc.apply();
+  assert.equal(f.starts.length, 1);
+});

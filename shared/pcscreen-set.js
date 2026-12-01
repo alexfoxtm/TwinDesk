@@ -21,9 +21,9 @@ const UI_MODE = { off: 'none', mirror: 'mirror', extend: 'virtual' };
 
 class PcScreenSet extends EventEmitter {
   // hub: hub.js; make(scopedLink, extendFree) -> PcScreen; model() -> raw displays of this computer.
-  constructor({ hub, make, model, onChange = () => {} }) {
+  constructor({ hub, make, model, resolveMirror, onChange = () => {} }) {
     super();
-    Object.assign(this, { hub, make, model, onChange });
+    Object.assign(this, { hub, make, model, resolveMirror, onChange });
     this.byId = new Map(); // device id -> PcScreen
     this.all = [];
     this.table = {}; // { [deviceId]: choice } of shared/screen-mesh.js
@@ -82,11 +82,14 @@ class PcScreenSet extends EventEmitter {
     const pc = this.byId.get(id);
     if (!pc) return { ok: false, error: 'device' };
     const mode = UI_MODE[choice && choice.mode] ? choice.mode : 'off';
+    if (pc.busy && mode !== 'off') return { ok: false, error: 'busy' };
     const ids = this.hub._connectedIds();
     const size = pc._extendSize ? pc._extendSize() : [1920, 1080];
     const want = mode === 'off' ? { mode: 'none' }
       : mode === 'mirror' ? { mode: 'mirror', displayId: String(choice.displayId || (this.displays.find((d) => d.primary) || {}).id) }
         : { mode: 'virtual', size: { w: size[0], h: size[1] } };
+    const extra = mode === 'mirror' && this.resolveMirror ? this.resolveMirror(choice, want.displayId) : undefined;
+    if (extra === false) return { ok: false, error: 'display' };
     const r = S.setChoice(this.table, id, want, ids, this.displays);
     if (!r.ok) {
       pc.status.error = r.error === 'virtual-limit' ? 'The virtual display is already used by another device' : 'That choice isn’t possible now';
@@ -94,9 +97,22 @@ class PcScreenSet extends EventEmitter {
       return r;
     }
     this.table = r.table;
-    if (want.mode === 'mirror') pc.monitorId = want.displayId;
+    if (want.mode === 'mirror') {
+      pc.monitorId = want.displayId;
+      pc.virtualTarget = extra || null;
+    }
     await pc.setMode(mode);
     return r;
+  }
+
+  removeVirtual(slot) {
+    for (const pc of this.all) {
+      if (pc.virtualTarget?.slot !== slot) continue;
+      pc.virtualTarget = null;
+      pc.monitorId = null;
+      delete this.table[pc.link.id];
+      pc.setMode('off');
+    }
   }
 
   // ---- the single-peer API: the active target ----
@@ -119,7 +135,7 @@ class PcScreenSet extends EventEmitter {
       // Every connected device with what it gets now, for the page's per-target choice.
       targets: [...this.byId].filter(([id]) => this.hub.sessions.get(id)?.connected).map(([id, u]) => {
         const s = this.hub.sessions.get(id);
-        return { id, name: s.displayName(), os: s.peerOs, mode: u.mode, monitor: u.monitorId || '', status: u.status.status, error: u.status.error, busy: u.busy, active: u === a };
+        return { id, name: s.displayName(), os: s.peerOs, mode: u.mode, monitor: u.virtualTarget ? u.virtualDisplayId?.() || '' : u.monitorId || '', status: u.status.status, error: u.status.error, busy: u.busy, active: u === a };
       }),
     };
   }
