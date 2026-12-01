@@ -65,6 +65,11 @@ class StreamSet extends EventEmitter {
     st.peer = peer;
     st.onViewerExtraReleased = () => {
       if (this.byId.get(peer.id) === st) delete this.table[peer.id];
+      if (st.scopeReason === 'extra' && (this.hub.selectedId === null || this.hub.selectedId === peer.id)) {
+        st.scopeReason = null;
+        st.scopedShare = st.scopedStop = false;
+        st.screenState = null;
+      }
     };
     st.audioOk = () => st === this.active;
     st.on('change', () => {

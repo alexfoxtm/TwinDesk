@@ -206,8 +206,9 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart, headless = f
       return stream;
     },
   });
-  setupIpc?.({ settings, displays, stream: set, pushState() {}, state: { connect: {}, permissions: {} } });
-  return { set, settings, started, stopped, injected, target, left, extended, helper, displays, ipcMain,
+  const actions = setupIpc?.({ settings, displays, stream: set, input,
+    net: { async need() {}, release() {} }, pushState() {}, state: { connect: {}, permissions: {} } });
+  return { set, settings, started, stopped, injected, target, left, extended, helper, displays, ipcMain, actions,
     slotIds, removeDisplay, displayCommands, nativeDisplays, screen, makeDisplay,
     makeDirectDisplays: () => new DirectDisplays(helper, () => settings),
     setProbeReply: (reply) => { probeReply = reply; },
@@ -534,6 +535,96 @@ test('a non-selected iPad can receive its own screen again after reconnect', asy
   } finally {
     close(A);
   }
+});
+
+function wireMeshScreenControl(hub, { set, settings, actions }) {
+  const main = readFileSync(require.resolve('../main.js'), 'utf8');
+  const control = main.slice(main.indexOf('function displayPick(m)'), main.indexOf('function handleSendLink'));
+  const route = main.slice(main.indexOf('  hub.bus.on(P.T.SCREEN_CTL'), main.indexOf('  hub.bus.on(P.T.SCREEN_PREVIEW_WANT'));
+  runInNewContext(`let sharingBy; ${control}
+${route}`, {
+    P, hub, svc: { stream: set }, settings, actions, displayMode: () => 'mirror',
+  });
+}
+
+for (const selected of [true, false]) {
+  test(`a ${selected ? 'selected' : 'non-selected'} iPad can Start after a viewer-picked slot retires on global Share off`, async () => {
+    const A = await node('A');
+    try {
+      const fixture = receiveFixture(A, { realDisplays: true });
+      const { set, settings, displays, actions } = fixture;
+      wireMeshScreenControl(A.hub, fixture);
+      settings.sharing.on = true;
+      settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+      await displays.applyVirtual();
+
+      const other = selected ? null : await pairPhone(A, { name: 'Android' });
+      if (other) await helloPhone(other.client, other);
+      const { id, client } = await attachIpad(A, 1);
+      const st = set.byId.get(id);
+      if (selected) assert.strictEqual(A.hub.select(id), true);
+      assert.strictEqual(A.hub.selectedId, selected ? id : other.id);
+      client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true });
+      await waitFor(() => st.viewedDisplay()?.id === 1, 'the iPad receives the global share');
+
+      client.send({ t: T.SCREEN_PICK, request: 1, displaySlot: 1 });
+      assert.strictEqual((await client.until((m) => m.t === T.SCREEN_PICK_RESULT)).ok, true);
+      await waitFor(() => st.viewedDisplay()?.extra === 1, 'the iPad receives its chosen slot');
+      assert.strictEqual(st.extraPickHold, null, 'global sharing owns the slot');
+      assert.strictEqual(st.scopeReason, selected ? 'extra' : 'unselected');
+      const oldSession = st.active.session;
+
+      actions.setSharing(false);
+      await displays.applying;
+      assert.strictEqual(displays.extraDisplay(1), null);
+      assert.strictEqual(st.choice, null);
+      assert.strictEqual(st.viewerPicked, false);
+      assert.strictEqual(set.table[id], undefined);
+      assert.strictEqual(st.scopeReason, selected ? null : 'unselected');
+      assert.strictEqual(st.screenView(false).remote, true);
+
+      start(client);
+      await waitFor(() => st.viewedDisplay()?.id === 1, 'a fresh remote Start receives the physical display');
+      assert.ok(st.active.session > oldSession);
+      assert.strictEqual(settings.sharing.on, selected, 'only the selected iPad restarts global sharing');
+      assert.strictEqual(st.scopedShare, !selected);
+    } finally { close(A); }
+  });
+}
+
+test('a selected iPad returns from an added slot to Mirror or a physical display and regains global Close', async () => {
+  const A = await node('A');
+  try {
+    const fixture = receiveFixture(A, { realDisplays: true });
+    const { set, settings, displays, actions, nativeDisplays, makeDisplay } = fixture;
+    wireMeshScreenControl(A.hub, fixture);
+    nativeDisplays.set(-1, makeDisplay(2, 1920, 1080, -1920, 0));
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    const { id, client } = await attachIpad(A, 1);
+    const st = set.byId.get(id);
+    assert.strictEqual(A.hub.select(id), true);
+    client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true });
+    await waitFor(() => st.viewer === true, 'the iPad accepts the screen');
+
+    let request = 0;
+    for (const [choice, displayId] of [[{ mode: 'mirror' }, 1], [{ displayId: '2' }, 2]]) {
+      actions.setSharing(true);
+      await waitFor(() => st.viewedDisplay() && displays.extraDisplay(1), 'the global share and added slot are ready');
+      client.send({ t: T.SCREEN_PICK, request: ++request, displaySlot: 1 });
+      assert.strictEqual((await client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request)).ok, true);
+      await waitFor(() => st.viewedDisplay()?.extra === 1, 'the selected iPad receives the added slot');
+      assert.strictEqual(st.scopeReason, 'extra');
+
+      client.send({ t: T.SCREEN_PICK, request: ++request, ...choice });
+      assert.strictEqual((await client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request)).ok, true);
+      await waitFor(() => st.viewedDisplay()?.id === displayId, 'the selected iPad receives the non-extra display');
+      assert.strictEqual(st.scopedScreen, false);
+
+      client.send({ t: T.SCREEN_CTL, share: false, close: true });
+      await waitFor(() => !settings.sharing.on && !st.active, 'the selected iPad closes the global share');
+      await displays.applying;
+    }
+  } finally { close(A); }
 });
 
 test('remote revocation and a Mac target set to off deny the iPad’s scoped requests', async () => {

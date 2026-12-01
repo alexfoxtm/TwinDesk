@@ -207,7 +207,7 @@ class Stream extends EventEmitter {
   targetChanged(unselected, fromViewer) {
     this.viewerPicked = fromViewer;
     if (this.choice?.extra && !fromViewer) this._releaseDisplayOverride();
-    if (!this.choice && this.scopeReason === 'extra' && !unselected) {
+    if ((!this.choice || (fromViewer && !this.choice.extra)) && this.scopeReason === 'extra' && !unselected) {
       this.scopeReason = null;
       this.scopedShare = this.scopedStop = false;
       this.screenState = null;
@@ -568,13 +568,11 @@ class Stream extends EventEmitter {
       this.displays.captureWanted?.(this, false);
     }
     const extraHold = !waiting && this.extraPickHold;
-    if (extraHold) {
-      this.extraPickHold = null;
-      if (this.viewerPicked && this.choice?.extra) {
-        this.choice = null;
-        this.viewerPicked = false;
-        this.onViewerExtraReleased?.();
-      }
+    if (extraHold) this.extraPickHold = null;
+    if (!waiting && this.viewerPicked && this.choice?.extra && (extraHold || !this.getSettings().sharing.on)) {
+      this.choice = null;
+      this.viewerPicked = false;
+      this.onViewerExtraReleased?.();
     }
     clearTimeout(this.retryTimer);
     this._releaseAudio();
