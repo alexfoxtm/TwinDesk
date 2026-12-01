@@ -62,22 +62,54 @@ function developmentIdentities(list) {
   return [...String(list).matchAll(/^\s*\d+\) ([A-F0-9]{40}) "Apple Development: [^"]*"\s*$/gm)].map((m) => m[1]).sort();
 }
 
+const execAsync = promisify(execFile);
+function execWithInput(file, argv, { input, ...options }) {
+  const command = execAsync(file, argv, options);
+  if (input) {
+    command.child.stdin.on('error', () => {}); // A failed or aborted plutil can close the pipe early.
+    command.child.stdin.end(input);
+  }
+  return command;
+}
+
 function create({
-  exec = promisify(execFile), tmp = os.tmpdir(), project = PROJECT, prefs = XCODE_PREFS, profileDir = PROFILES,
+  exec = execWithInput, tmp = os.tmpdir(), project = PROJECT, prefs = XCODE_PREFS, profileDir = PROFILES,
   log = (line) => console.error(`ios-provision: ${line}`),
 } = {}) {
-  const run = async (signal, file, argv, timeout = 15000) => (await exec(file, argv, { signal, timeout, maxBuffer: 16 * 1024 * 1024 })).stdout;
+  const run = async (signal, file, argv, input) => (await exec(file, argv, { signal, input, timeout: 15000, maxBuffer: 16 * 1024 * 1024 })).stdout;
 
   // Whether Xcode lists the pinned team for a signed-in account. Only team IDs are looked at; no
   // account names or credentials leave this function.
   async function account(signal) {
+    const key = 'IDEProvisioningTeamByIdentifier';
     try {
-      const byAccount = JSON.parse(await run(signal, '/usr/bin/plutil', ['-extract', 'IDEProvisioningTeamByIdentifier', 'json', '-o', '-', prefs]));
-      return Object.values(byAccount || {}).some((teams) => Array.isArray(teams) && teams.some((t) => t?.teamID === TEAM));
-    } catch (error) {
+      const input = await fs.readFile(prefs, { signal });
+      const plutil = (...args) => run(signal, '/usr/bin/plutil', [...args, '-o', '-', '-'], input);
+      // A missing-key diagnostic is shared by dictionaries, arrays and scalars. Validate
+      // the root on the same bytes we query. XML preserves unrelated data and date values.
+      const xml = await plutil('-convert', 'xml1');
+      if (!/<plist\b[^>]*>\s*<dict\s*\/?>/.test(xml)) return null;
+      let byAccount;
+      try {
+        byAccount = JSON.parse(await plutil('-extract', key, 'json'));
+      } catch (error) {
+        signal?.throwIfAborted();
+        const missing = /No value at that key path or invalid key path: IDEProvisioningTeamByIdentifier\s*$/.test(error.stdout || error.stderr || '');
+        return error.code === 1 && missing ? false : null;
+      }
+      if (!byAccount || typeof byAccount !== 'object' || Array.isArray(byAccount)) return null;
+      let complete = true;
+      for (const teams of Object.values(byAccount)) {
+        if (!Array.isArray(teams)) { complete = false; continue; }
+        for (const record of teams) {
+          const id = record?.teamID;
+          if (id === TEAM) return true;
+          if (typeof id !== 'string' || !/^[A-Z0-9]{10}$/.test(id)) complete = false;
+        }
+      }
+      return complete ? false : null;
+    } catch {
       signal?.throwIfAborted();
-      // plutil distinguishes a missing key in a readable plist from an unreadable plist.
-      if (/No value at that key path or invalid key path: IDEProvisioningTeamByIdentifier\s*$/.test(error.stdout || error.stderr || '')) return false;
       return null;
     }
   }

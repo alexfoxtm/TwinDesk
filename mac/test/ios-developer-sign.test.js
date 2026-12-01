@@ -73,10 +73,19 @@ async function fixture(t) {
       stdout = JSON.stringify({ result });
     } else if (file === '/usr/bin/security') {
       stdout = args[0] === 'find-identity' ? f.valid : await fs.readFile(args.at(-1), 'utf8');
+    } else if (file === '/usr/bin/plutil' && args.at(-1) === '-' && options.input && process.platform === 'darwin') {
+      // Only disposable account bytes go through native plutil. All identity and device calls stay synthetic.
+      const command = require('node:util').promisify(require('node:child_process').execFile)(file, args, options);
+      command.child.stdin.on('error', () => {});
+      command.child.stdin.end(options.input);
+      return command;
+    } else if (file === '/usr/bin/plutil' && options.input && args[0] === '-convert') {
+      const root = JSON.parse(options.input);
+      stdout = root && typeof root === 'object' && !Array.isArray(root) ? '<plist><dict/></plist>' : '<plist><array/></plist>';
     } else if (file === '/usr/bin/plutil' && args[0] === '-extract') {
-      const plist = JSON.parse(await fs.readFile(args.at(-1), 'utf8'));
+      const plist = JSON.parse(options.input || await fs.readFile(args.at(-1), 'utf8'));
       if (!(args[1] in plist)) throw Object.assign(Error('missing plist key'), {
-        stdout: 'No value at that key path or invalid key path: ' + args[1],
+        code: 1, stdout: 'No value at that key path or invalid key path: ' + args[1],
       });
       stdout = args[2] === 'json' ? JSON.stringify(plist[args[1]]) : plist[args[1]];
     } else if (file === '/usr/bin/ditto') {
@@ -666,6 +675,41 @@ test('a portal rejection survives preference writes and failed retries until acc
   sign.wake(); await settle(); rejected();
   assert.equal(sign.view.last, original);
   assert.equal(rig.xcode.length, 1);
+
+  const originalBytes = await fs.readFile(rig.prefs);
+  const preferences = (teams) => ({ IDEProvisioningTeamByIdentifier: teams });
+  const other = { teamID: 'OTHERTEAM1' };
+  const pinned = { teamID: TEAM };
+  for (const [prefs, status] of [
+    [Buffer.from('<plist><dict>'), 'unknown'],
+    ['invalid root', 'unknown'],
+    [[], 'unknown'],
+    [[preferences({ account: [pinned] })], 'unknown'],
+    [preferences([]), 'unknown'],
+    [preferences({ account: pinned }), 'unknown'],
+    [preferences({ account: [{}] }), 'unknown'],
+    [preferences({ account: [other], partial: {} }), 'unknown'],
+    [preferences({ account: [other, { teamID: 123 }] }), 'unknown'],
+    [preferences({ account: [{ teamID: ' ' }] }), 'unknown'],
+    [preferences({ account: [{ teamID: '5H4D7574' }] }), 'unknown'],
+    [preferences({ partial: {}, account: [other, pinned] }), 'ready'],
+    [preferences({ account: [pinned, {}] }), 'ready'],
+  ]) {
+    await fs.writeFile(rig.prefs, Buffer.isBuffer(prefs) ? prefs : JSON.stringify(prefs));
+    sign.wake(); await settle();
+    assert.equal(sign.view.accountStatus, status);
+    assert.equal(sign.view.accountWarning, rig.renew.SIGN_IN);
+    assert.equal(sign.view.last, original);
+    await fs.writeFile(rig.prefs, originalBytes);
+    sign.wake(); await settle(); rejected();
+    assert.equal(sign.view.last, original);
+    assert.equal(rig.xcode.length, 1);
+  }
+  for (const prefs of [preferences({}), preferences({ empty: [], account: [other] })]) {
+    await fs.writeFile(rig.prefs, JSON.stringify(prefs));
+    assert.equal(await rig.renewer.accountStatus(), 'signedOut');
+  }
+  await fs.writeFile(rig.prefs, originalBytes);
 
   const lock = path.join(f.temp, '.twindesk-profile-renew.lock');
   await fs.mkdir(lock);
