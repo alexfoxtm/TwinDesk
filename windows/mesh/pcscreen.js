@@ -28,7 +28,8 @@ class PcScreen {
     this.status = { status: 'off', error: '', name: '', width: 0, height: 0 };
     this.input = new RemoteInput(opts);
     this.busy = false;
-    this.monitorId = null; // this target's own Mirror monitor (else the shared setting's)
+    this.monitorId = null; // an explicitly assigned Mirror monitor
+    this.mirrorPin = null; // the shared default captured for the current Mirror run
     this.lastMode = 'mirror'; // what screen.ctl {share:true} starts (the last mode used)
     this.inputEpoch = 0;
     this.modeRequest = 0;
@@ -132,9 +133,10 @@ class PcScreen {
       this.onChange();
       return;
     }
-    if (mode === 'mirror' && !this.virtualTarget && !this.monitorId) {
+    if (mode !== 'mirror') this.mirrorPin = null;
+    else if (!this.virtualTarget && !this.monitorId && !this.mirrorPin) {
       const display = displays.getAllDisplays().find((d) => String(d.id) === this.cfg.monitor) || displays.getPrimaryDisplay();
-      this.monitorId = String(display.id);
+      this.mirrorPin = String(display.id);
     }
     if (mode !== 'off') this.lastMode = mode;
     this.mode = mode;
@@ -225,13 +227,17 @@ class PcScreen {
     return [Math.round((rect.width * max) / rect.height / 2) * 2, max];
   }
 
+  get mirrorMonitor() {
+    return this.monitorId || this.mirrorPin || this.cfg.monitor;
+  }
+
   // The display to share: Extend → the virtual monitor; Mirror → the chosen one (else the main one).
   _boundSource(mode, target) {
     if (mode === 'extend' || target) {
       const slot = this.vdd.liveSlot(target, mode === 'extend');
       return slot && { display: slot.display, virtual: slot };
     }
-    const display = displays.getAllDisplays().find((d) => String(d.id) === (this.monitorId || this.cfg.monitor)) || displays.getPrimaryDisplay();
+    const display = displays.getAllDisplays().find((d) => String(d.id) === this.mirrorMonitor) || displays.getPrimaryDisplay();
     if (this.vdd.blocksMirror(display)) return null;
     return { display, physical: this.vdd.physicalMonitor?.(display) };
   }
@@ -293,14 +299,14 @@ class PcScreen {
     const mode = this.mode;
     const target = this.virtualTarget;
     const revision = this.displayRevision;
-    const monitorId = this.monitorId || this.cfg.monitor;
+    const monitorId = this.mirrorMonitor;
     const source = await this._target(mode, target).catch(() => null);
     const d = source?.display;
     if (!d) this._why(this.mode === 'extend' ? 'the virtual monitor isn’t among the displays (its position as the helper sees it didn’t match any)' : 'no display to share');
     if (!d) return this._stopSend(true);
     const virtual = source.virtual;
     const stillCurrent = () => !this.closing && !this.vdd.closing && this.mode === mode && !this.busy && this.virtualTarget === target &&
-      (this.monitorId || this.cfg.monitor) === monitorId && this.link.outbound() === socket &&
+      this.mirrorMonitor === monitorId && this.link.outbound() === socket &&
       this.mac.accept && this.displayRevision === revision;
     if (!stillCurrent()) return this._stopSend(true);
     const displayRect = displays.dipToScreenRect(null, d.bounds);
@@ -426,10 +432,11 @@ class PcScreen {
     const socket = this.link.outbound();
     const negotiated = !!socket && this.policySocket === socket && this.mac.inputEpoch;
     const tagged = !!this.virtualTarget || this.mac.inputEpoch;
-    const allowed = !!(negotiated && s?.socket === socket && this.mac.accept && this.input.allowed &&
+    const backend = s?.target ? this.vdd.guardedInputBackend : null;
+    const allowed = !!((!s?.target || backend) && negotiated && s?.socket === socket && this.mac.accept && this.input.allowed &&
       this.status.status === 'live' && this._bindingCurrent(s));
-    if (!allowed || this.inputGrant?.sending !== s) this._revokeInput();
-    if (allowed && !this.inputGrant) this.inputGrant = { sending: s, epoch: ++this.inputEpoch, point: null, clicked: false };
+    if (!allowed || this.inputGrant?.sending !== s || this.inputGrant?.backend !== backend) this._revokeInput();
+    if (allowed && !this.inputGrant) this.inputGrant = { sending: s, backend, epoch: ++this.inputEpoch, point: null, clicked: false };
     if (!socket || (!tagged && this.lastInputState?.socket !== socket)) return;
     const grant = this.inputGrant;
     const msg = { t: T.STREAM_INPUT, on: tagged ? !!grant : !!this.input.allowed };
@@ -506,7 +513,7 @@ class PcScreen {
   }
 
   view() {
-    return { ...this.cfg, monitor: this.monitorId || this.cfg.monitor, virtualTarget: this.virtualTarget || null, mode: this.mode, busy: this.busy, mac: this.mac, ...this.status, stats: this.stats || null, extendPx: this._extendSize(), sending: !!this.sending, monitors: this.monitors(), vdd: this.vdd.view() };
+    return { ...this.cfg, monitor: this.mirrorMonitor, virtualTarget: this.virtualTarget || null, mode: this.mode, busy: this.busy, mac: this.mac, ...this.status, stats: this.stats || null, extendPx: this._extendSize(), sending: !!this.sending, monitors: this.monitors(), vdd: this.vdd.view() };
   }
 }
 

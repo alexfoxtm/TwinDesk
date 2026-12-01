@@ -15,7 +15,9 @@ struct ActivityEntry: Identifiable {
 
 struct ActivityView: View {
     @EnvironmentObject var core: Core
+    @Environment(\.scenePhase) private var scenePhase
     @State private var kind = "all"
+    @State private var receivedFiles: [(name: String, date: Date)] = []
     @AppStorage("activity.on") private var on = true // its own switch: off, nothing is read or listed
 
     var body: some View {
@@ -26,8 +28,29 @@ struct ActivityView: View {
                 Text(tr("Activity is off: nothing is read or listed. Turn it on with the switch at the top.")).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
-            list
+            list.task(id: receivedRevision) { await refreshReceived() }
         }
+    }
+
+    private var receivedRevision: Int? {
+        guard !core.peerMode, scenePhase == .active, kind == "all" || kind == "file" else { return nil }
+        return core.files.receivedActivityRevision
+    }
+
+    @MainActor private func refreshReceived() async {
+        guard receivedRevision != nil else { return }
+        do {
+            // Coalesce batches completing together, and cancel on navigation or filter changes.
+            try await Task.sleep(for: .milliseconds(250))
+            let scan = Task.detached(priority: .utility) { try Files.recentReceivedFiles() }
+            let files = try await withTaskCancellationHandler {
+                try await scan.value
+            } onCancel: {
+                scan.cancel()
+            }
+            try Task.checkCancellation()
+            receivedFiles = files
+        } catch { /* a newer refresh or navigation cancelled this one */ }
     }
 
     private var list: some View {
@@ -77,18 +100,10 @@ struct ActivityView: View {
         let notifs = core.history.notifs().map {
             ActivityEntry(at: $0.at, kind: "notif", title: [$0.app, $0.title].filter { !$0.isEmpty }.joined(separator: ": "), text: $0.text)
         }
-        return (clips + notifs + received()).sorted { $0.at > $1.at }
-    }
-
-    // Files received: what's in Received, by when it arrived (read when the page shows, at most 100).
-    private func received() -> [ActivityEntry] {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: Files.receivedDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles]) else { return [] }
-        let entries: [ActivityEntry] = urls.compactMap { u in
-            guard let d = (try? u.resourceValues(forKeys: [.creationDateKey]))?.creationDate else { return nil }
-            return ActivityEntry(at: d.timeIntervalSince1970, kind: "file", title: tr("Received {file}", ["file": u.lastPathComponent]), text: "")
-        }
-        return Array(entries.sorted { $0.at > $1.at }.prefix(100))
+        let files = kind == "all" || kind == "file" ? receivedFiles.map {
+            ActivityEntry(at: $0.date.timeIntervalSince1970, kind: "file", title: tr("Received {file}", ["file": $0.name]), text: "")
+        } : []
+        return (clips + notifs + files).sorted { $0.at > $1.at }
     }
 }
 

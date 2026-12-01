@@ -97,9 +97,9 @@ class Sender extends EventEmitter {
           console.warn('[sender] Native screen capture unavailable:', error);
         }
       }
-      // A native start can take seconds. Chromium (including native capture's
-      // loopback audio request) must use a source still bound at dispatch.
-      if (triedNative && (!available || opts.audio) && !await this._sourceCurrent(session)) {
+      // A native start can take seconds. Verify the source again before
+      // releasing the capture or allowing Chromium to use it for fallback or audio.
+      if (triedNative && !await this._sourceCurrent(session)) {
         if (this._fromWin(e)) e.sender.send('sender-native-ready', { session, available: false, fallback: false });
         return;
       }

@@ -1136,7 +1136,10 @@ function setupNet() {
     if (!peer?.connected || peer.transport !== 'ble') return;
     return async () => {
       if (unit.link.id !== id || hub.sessions.get(id) !== peer || !peer.connected) return false;
-      if (peer.transport !== 'ble') return !!unit.link.outbound();
+      if (peer.transport !== 'ble') {
+        const socket = unit.link.screenSocket();
+        return !!socket && socket.transport !== 'ble';
+      }
       if (netLink.id !== id) {
         if (netBusy() && netLink.current) return false;
         bindNet(id);
@@ -1149,7 +1152,7 @@ function setupNet() {
           hud.show('home', net.error || { key: 'Wi-Fi with {name} didn’t come up', vars: { name: peer.displayName() } });
           return false;
         }
-        const socket = unit.link.outbound();
+        const socket = unit.link.screenSocket();
         return unit.link.id === id && hub.sessions.get(id) === peer && netLink.id === id && !!socket && socket.transport !== 'ble';
       } finally {
         --shareWait;

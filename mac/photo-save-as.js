@@ -35,12 +35,16 @@ function sameObject(a, b) {
   return !!a && !!b && a.dev === b.dev && a.ino === b.ino;
 }
 
-function contains(reserved, file) {
-  // Batch paths can start in a different spelling of the same folder, including a symlink.
-  let dir = path.dirname(reserved);
+function pathKey(file) {
+  // Two receivers can name the same folder through different paths.
+  let dir = path.dirname(file);
   try { dir = fs.realpathSync(dir); } catch { /* it hasn't been created yet */ }
-  const top = path.join(dir, path.basename(reserved)).normalize('NFC').toLowerCase();
-  const dest = file.normalize('NFC').toLowerCase();
+  return path.join(dir, path.basename(file)).normalize('NFC').toLowerCase();
+}
+
+function contains(reserved, file) {
+  const top = pathKey(reserved);
+  const dest = pathKey(file);
   return dest === top || dest.startsWith(top + path.sep);
 }
 
@@ -87,4 +91,4 @@ function action(drop, getWindow, t) {
   } });
 }
 
-module.exports = { action, stage, publish, discard, contains };
+module.exports = { action, stage, publish, discard, contains, pathKey };

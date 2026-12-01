@@ -165,10 +165,31 @@ final class Files: Feature {
     private let io = DispatchQueue(label: "td.files")
     private var pumping = false
 
+    private(set) var receivedActivityRevision = 0
+
     static var receivedDir: URL {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Received", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
+    }
+
+    // Activity asks for this on a background task. Keep only the 100 newest directory entries.
+    static func recentReceivedFiles() throws -> [(name: String, date: Date)] {
+        let keys: Set<URLResourceKey> = [.creationDateKey]
+        guard let urls = FileManager.default.enumerator(at: receivedDir, includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]) else { return [] }
+        var newest: [(name: String, date: Date)] = []
+        for case let url as URL in urls {
+            try Task.checkCancellation()
+            guard let date = (try? url.resourceValues(forKeys: keys))?.creationDate else { continue }
+            let name = url.lastPathComponent
+            let index = newest.firstIndex { $0.date < date || ($0.date == date && $0.name > name) } ?? newest.endIndex
+            if index < 100 {
+                newest.insert((name, date), at: index)
+                if newest.count > 100 { newest.removeLast() }
+            }
+        }
+        return newest
     }
 
     func expect(_ batch: String) { expected.insert(batch) }
@@ -462,6 +483,7 @@ final class Files: Feature {
                 core.send(msg(Proto.T.filesDone, ["batch": b.id, "ok": b.ok, "where": "TwinDesk", "files": b.done]))
                 t.done(b.ok)
             } else if b.dir == "in" {
+                receivedActivityRevision &+= 1
                 core.send(msg(Proto.T.filesDone, ["batch": b.id, "ok": b.ok, "where": "TwinDesk/Received", "files": b.done]))
                 Notifier.shared.filesIn(b.name, ok: b.ok, from: core.link.host?.name ?? tr("the computer"))
             }

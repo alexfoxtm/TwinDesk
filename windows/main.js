@@ -509,7 +509,6 @@ function start() {
   link.on('lock.now', () => lockSync.onMessage(peerName()));
   setupNet(guest);
   helper.start();
-  helper.once('ready', () => vdd.check()); // switches a virtual monitor left on by a crash off
   // New releases on GitHub: a notification once per version, the tray item and About › Updates.
   // TwinDesk Portable (portable.js): a new version is downloaded by the browser, never installed by itself.
   updates = new Updates({

@@ -280,7 +280,7 @@ test('the Local API writes a launcher that runs the wrapper with this runtime', 
       assert.match(shim, /TWINDESK_NOTIFY_ARGV = ConvertTo-Json -Compress -InputObject \$commandArgs/);
       assert.match(shim, /\| Write-Output/);
       assert.match(shim, /\$PSCmdlet\.WriteError/);
-      assert.doesNotMatch(shim, /%\*/);
+      assert.doesNotMatch(shim, /%\*|\$input\b/);
     }
     await api.stop();
     assert.equal(api.view().notify, '');

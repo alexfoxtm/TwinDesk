@@ -90,8 +90,8 @@ class LocalApi {
       if (process.platform === 'win32') {
         this.notify = path.join(bin, 'twindesk-notify.ps1');
         const q = (p) => "'" + p.replace(/['‘’‚‛]/g, '$&$&') + "'";
-        // Let PowerShell own streams and the initial parse. Only the script path crosses
-        // native argument quoting; the user's arguments travel to Node as a JSON array.
+        // PowerShell parses the arguments once. Only the script path crosses native
+        // argument quoting; the user's arguments travel to Node as a JSON array.
         const body = [
           '[CmdletBinding(PositionalBinding=$false)]',
           'param([Parameter(ValueFromRemainingArguments=$true)][string[]]$commandArgs = @())',
@@ -105,11 +105,7 @@ class LocalApi {
           '  $PSNativeCommandUseErrorActionPreference = $false',
           '  $global:LASTEXITCODE = 1',
           // A downstream command keeps even a GUI-subsystem runtime in the foreground.
-          '  if ($MyInvocation.ExpectingInput) {',
-          `    $input | & ${q(exe)} ${q(script)} | Write-Output`,
-          '  } else {',
-          `    & ${q(exe)} ${q(script)} | Write-Output`,
-          '  }',
+          `  & ${q(exe)} ${q(script)} | Write-Output`,
           '} finally {',
           '  foreach ($name in $names) {',
           '    if ($null -eq $saved[$name]) { [Environment]::SetEnvironmentVariable($name, [NullString]::Value) }',

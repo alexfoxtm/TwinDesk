@@ -207,3 +207,52 @@ test('cancel, socket replacement, and a newly occupied destination leave the fil
   assert.deepEqual(fs.readdirSync(s.dir), ['picked.jpg']);
   assert.equal(s.drop.recent[0].ok, false);
 });
+
+test('partial batches publish only verified files to Recent, Finder and the clipboard', async (t) => {
+  const s = setup(t, false);
+  const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
+  const clipboard = t.mock.method(require('../../shared/pastefiles.js'), 'toClipboard', async () => {});
+  Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
+  const completed = new Promise(resolve => s.drop.once('batch', resolve));
+  s.offer('partial', { id: 'file', drop: 'send', count: 2, rel: 'claimed.jpg' });
+  s.offer('partial', { id: 'sibling', drop: 'send', count: 2, rel: 'folder/sibling.jpg' });
+  const claimed = path.join(s.dir, 'claimed.jpg');
+  const placed = path.join(s.dir, 'folder', 'sibling.jpg');
+  fs.writeFileSync(claimed, 'a local file');
+  for (const id of ['file', 'sibling']) {
+    s.receive({ ...chunk, id });
+    s.receive({ ...end, id });
+  }
+  const batch = await completed;
+  assert.equal(batch.ok, false);
+  assert.deepEqual(batch.placed, [placed]);
+  assert.equal(s.drop.recent[0].path, placed);
+  assert.deepEqual(reveal.mock.calls.map(c => c.arguments), [[placed]]);
+  assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[[placed]]]);
+  assert.equal(fs.readFileSync(claimed, 'utf8'), 'a local file');
+  assert.deepEqual(fs.readFileSync(placed), bytes);
+});
+
+test('pending equivalent names through different folder aliases reserve independent paths', async (t) => {
+  const a = setup(t, false);
+  const b = setup(t, false);
+  const alias = path.join(b.dir, 'alias');
+  fs.symlinkSync(a.dir, alias, 'dir');
+  Object.assign(a.settings.files, { acceptDrops: true });
+  Object.assign(b.settings.files, { acceptDrops: true, folder: alias });
+  const names = ['caf\u00e9.jpg', 'cafe\u0301.jpg'];
+  const completed = [a, b].map(s => new Promise(resolve => s.drop.once('batch', resolve)));
+  a.offer('a', { drop: 'send', rel: names[0] });
+  const other = Buffer.from('second fixture image');
+  b.offer('b', { drop: 'send', rel: names[1], size: other.length });
+  a.receive(chunk);
+  b.receive({ ...chunk, data: other.toString('base64') });
+  a.receive(end);
+  b.receive({ ...end, sha256: crypto.createHash('sha256').update(other).digest('hex') });
+  const [first, second] = await Promise.all(completed);
+  assert.ok(first.ok && second.ok);
+  assert.deepEqual(first.placed, [path.join(a.dir, names[0])]);
+  assert.deepEqual(second.placed, [path.join(alias, 'cafe\u0301 2.jpg')]);
+  assert.deepEqual(fs.readFileSync(first.placed[0]), bytes);
+  assert.deepEqual(fs.readFileSync(second.placed[0]), other);
+});

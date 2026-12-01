@@ -53,6 +53,7 @@ class MeshHelper extends Helper {
       this.proc = null;
       for (const p of this.pending.values()) p.reject(new Error('helper exited'));
       this.pending.clear();
+      this.emit('desktop-exit', code);
       this.emit('exit', code);
       if (!this.stopped) setTimeout(() => !this.stopped && this.start(), RESTART_MS);
     });

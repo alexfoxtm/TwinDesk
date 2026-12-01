@@ -3,6 +3,7 @@
 //   request(cmd, args, ms) -> Promise<reply>   (has an id, waits ms (3 s) for {"id","ok"})
 //   send(cmd, args)                        (fire-and-forget)
 // Events: 'event' (name, msg) for {"event":...} lines; 'ready' after each start; 'exit' (code).
+// 'desktop-ready' and 'desktop-exit' describe this process even when Full KVM owns input.
 // The helper is restarted after it exits, unless stop() was called.
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
@@ -69,6 +70,7 @@ class Helper extends EventEmitter {
       this.proc = null;
       for (const p of this.pending.values()) p.reject(new Error('helper exited'));
       this.pending.clear();
+      this.emit('desktop-exit', code);
       this.emit('exit', code);
       if (!this.stopped) setTimeout(() => !this.stopped && this.start(), RESTART_MS);
     });
@@ -100,6 +102,7 @@ class Helper extends EventEmitter {
       try { msg = JSON.parse(line); } catch (_) { continue; }
       if (msg.event === 'ready') {
         this.error = '';
+        this.emit('desktop-ready');
         this.emit('ready');
       } else if (msg.event) {
         this.emit('event', msg.event, msg);

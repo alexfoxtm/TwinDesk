@@ -103,6 +103,8 @@ module.exports = (Helper) => class FullKvmHelper extends Helper {
 
   send(cmd, args = {}) {
     if (this.viaService && KVM.has(cmd)) {
+      // The service does not advertise the Windows desktop helper’s slot guard.
+      if (args.screenIdentity) return false;
       this._follow(cmd, args);
       return this.svc.send(cmd, args);
     }

@@ -121,7 +121,7 @@ class PcScreenSet extends EventEmitter {
       if (commit) {
         this.table = r.table;
         if (mode === 'mirror') {
-          if (pc.monitorId !== want.displayId || pc.virtualTarget?.instance !== extra?.instance) pc.stopDisplay?.();
+          if ((pc.monitorId || pc.mirrorPin) !== want.displayId || pc.virtualTarget?.instance !== extra?.instance) pc.stopDisplay?.();
           pc.monitorId = want.displayId;
           pc.virtualTarget = extra || null;
         }
@@ -147,7 +147,7 @@ class PcScreenSet extends EventEmitter {
   selectMonitor(id, monitor) {
     const pc = this.unit(id);
     if (!pc || pc.link.id !== id || !pc.monitors().some((d) => d.id === monitor)) return null;
-    if (pc.monitorId !== monitor || pc.virtualTarget) pc.stopDisplay();
+    if ((pc.monitorId || pc.mirrorPin) !== monitor || pc.virtualTarget) pc.stopDisplay();
     pc.invalidateModeRequest?.();
     pc.monitorId = monitor;
     pc.virtualTarget = null;
@@ -192,7 +192,7 @@ class PcScreenSet extends EventEmitter {
       // Every connected device with what it gets now, for the page's per-target choice.
       targets: [...this.byId].filter(([id]) => this.hub.sessions.get(id)?.connected).map(([id, u]) => {
         const s = this.hub.sessions.get(id);
-        return { id, name: s.displayName(), os: s.peerOs, mode: u.mode, monitor: u.virtualTarget ? u.virtualDisplayId?.() || '' : u.monitorId || '', virtualTarget: u.virtualTarget || undefined, status: u.status.status, error: u.status.error, busy: u.busy, active: u === a };
+        return { id, name: s.displayName(), os: s.peerOs, mode: u.mode, monitor: u.virtualTarget ? u.virtualDisplayId?.() || '' : u.monitorId || u.mirrorPin || '', virtualTarget: u.virtualTarget || undefined, status: u.status.status, error: u.status.error, busy: u.busy, active: u === a };
       }),
     };
   }

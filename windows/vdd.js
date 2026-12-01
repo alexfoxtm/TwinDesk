@@ -31,7 +31,7 @@ const SCHTASKS = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 
 // scripts/vdd-status.ps1: the driver's device and status, and our Extend tasks.
 
 class Vdd {
-  // opts: helper, onChange()
+  // opts: helper, onChange(), savedExtras?() (mesh startup intent)
   constructor(opts) {
     Object.assign(this, opts);
     this.state = { checked: false, installed: false, on: false, busy: '', message: '' };
@@ -41,17 +41,26 @@ class Vdd {
     this.driverMons = [];
     this.topology = 0;
     this.observed = false;
-    this.helperOnline = true;
+    this.helperOnline = !this.helper?.on; // the desktop process announces readiness
     this.helperGuardedSlots = false;
-    this.helper?.on?.('exit', () => {
+    this.helper?.on?.('desktop-exit', () => {
       this.helperOnline = false;
       this.helperGuardedSlots = false;
+      this.guardedHelper = null;
       this.invalidate();
     });
-    this.helper?.on?.('ready', () => {
-      if (this.helperOnline) return; // startup runs check()
+    this.helper?.on?.('desktop-ready', () => {
       this.helperOnline = true;
-      this.find().catch(() => {}).finally(() => this.onChange());
+      if (this.startupCheck === undefined) {
+        this.startupCheck = this.check().finally(() => {
+          this.startupCheck = null;
+          this._restoreSavedExtras();
+        });
+      } else if (!this.closing) {
+        this.find().then(() => {
+          if (this.extras.length && this.helperGuardedSlots) return this.reconcile();
+        }).catch(() => {}).finally(() => this.onChange());
+      }
     });
     this.nextInstance = 0;
     this.slotBindings = new Map();
@@ -61,6 +70,19 @@ class Vdd {
       this.invalidate();
       if (!this.pending && !this.closing) this.find().catch(() => {}).finally(() => this.onChange());
     });
+  }
+
+  _restoreSavedExtras() {
+    if (!this.savedExtras || this.startupCheck || this.closing || !this.observed || !this.helperGuardedSlots) return;
+    const list = this.savedExtras();
+    this.savedExtras = null;
+    this.setExtras(list).catch((error) => this._set({ message: error.message }));
+  }
+
+  get guardedInputBackend() {
+    // Display queries go to the desktop process even when input goes to the service.
+    const proc = this.helper?.proc;
+    return this.observed && proc && proc === this.guardedHelper && !this.helper.viaService ? proc : null;
   }
 
   // The added monitors: [{slot, width, height}]. Switches the driver on, off or restarts it to match.
@@ -343,6 +365,8 @@ class Vdd {
   // A failed observation invalidates the mapping. A different device interface cannot inherit a slot.
   find() {
     const observation = (this.observations || Promise.resolve()).then(() => this._find());
+    // Replay outside the observation queue. Reconciliation can make its own display queries.
+    if (this.savedExtras && !this.startupCheck) observation.then(() => this._restoreSavedExtras(), () => {});
     this.observations = observation.catch(() => {});
     return observation;
   }
@@ -369,6 +393,7 @@ class Vdd {
     const extras = this.appliedExtras || [];
     const count = extras.length + (this.appliedExtend ? 1 : 0);
     this.helperGuardedSlots = r.guardedDisplaySlots === true;
+    this.guardedHelper = this.helperGuardedSlots ? this.helper.proc : null;
     // Last-release helpers can describe the sole Extend monitor by name and geometry.
     // Added slots require connector identities and a helper that enforces targeted input.
     const legacyExtend = !this.helperGuardedSlots && this.appliedExtend && count === 1 &&

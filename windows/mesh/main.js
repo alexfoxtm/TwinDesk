@@ -488,7 +488,7 @@ function start() {
   // The lock key at home: a global shortcut, held while connected (pushState syncs it).
   lockKey = new CL.GlobalLockKey(globalShortcut, () => kvm.toggleLock());
 
-  vdd = new Vdd({ helper, onChange: pushState });
+  vdd = new Vdd({ helper, onChange: pushState, savedExtras: () => settings.pcScreen.virtuals || [] });
   // Notifications both ways, Send files, copy/paste files with shortcuts
   notifs = new Notifs({
     consent,
@@ -649,10 +649,9 @@ function start() {
     send: (m) => { for (const id of hub.bus.connectedIds()) if (isPc(id)) hub.bus.send(id, m); },
   }).start();
   hub.bus.on('lock.now', (m, from) => isPc(from) && lockSync.onMessage(hub.sessions.get(from).displayName()));
+  helper.on('ready', () => pcScreen.applyInput()); // the Full KVM input backend can change independently of displays
   setupNet();
   helper.start();
-  // switches a virtual monitor left on by a crash off; then the added ones (Add virtual display), if any
-  helper.once('ready', () => vdd.check().then(() => vdd.setExtras(settings.pcScreen.virtuals || [])).then(pushState));
   // New releases on GitHub: a notification once per version, the tray item and About › Updates.
   // TwinDesk Portable (portable.js): a new version is downloaded by the browser, never installed by itself.
   updates = new Updates({

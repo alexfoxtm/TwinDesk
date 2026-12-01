@@ -15,7 +15,7 @@ let attached = [display];
 const displayEvents = Object.assign(new EventEmitter(), {
   getAllDisplays: () => attached, getPrimaryDisplay: () => display, dipToScreenRect: (_, r) => r,
 });
-let sources, fixtureHome, elevated;
+let sources, fixtureHome, elevated, script;
 class BrowserWindow extends EventEmitter {
   constructor() { super(); this.webContents = Object.assign(new EventEmitter(), { send() {} }); this.visible = false; }
   loadFile() { return Promise.resolve(); }
@@ -30,8 +30,9 @@ class BrowserWindow extends EventEmitter {
 const load = Module._load;
 Module._load = function (id, ...args) {
   if (id === 'electron') return { app: { getLocale: () => 'en', getPath: () => fixtureHome }, powerMonitor, ipcMain, BrowserWindow, desktopCapturer: { getSources: () => sources() }, screen: displayEvents };
+  if (id === '../shared/edition.js' && args[0]?.filename === require.resolve('../helper')) return { fullKvm: () => false };
   if (id === './ps' && args[0]?.filename === require.resolve('../vdd')) {
-    return { scriptElevated: (...params) => elevated(...params) };
+    return { script: (...params) => script(...params), scriptElevated: (...params) => elevated(...params) };
   }
   return load.call(this, id, ...args);
 };
@@ -56,7 +57,7 @@ function fixture() {
   const socket = { transport: 'ip' };
   link.outbound = () => socket;
   const sender = Object.assign(new EventEmitter(), { start: o => { starts.push(o); return starts.length; }, stop: s => stops.push(s) });
-  const vdd = { state: { installed: true }, addMode() {}, setOn: async () => ({ name: 'virtual' }), setMode: async () => {}, find: async () => null, blocksMirror: () => false, view: () => ({}) };
+  const vdd = { state: { installed: true }, guardedInputBackend: {}, addMode() {}, setOn: async () => ({ name: 'virtual' }), setMode: async () => {}, find: async () => null, blocksMirror: () => false, view: () => ({}) };
   const settings = { pcScreen: { mbps: 20, input: true, extendSize: 'mac' }, keys: {}, windows: {}, monitor: {} };
   sources = async () => [{ id: 'screen:1', display_id: '1' }];
   const opts = { link, sender, settings, vdd, helper: { send() {} }, inputAllowed: () => true, onChange() {}, saveSettings() {}, isQuitting: () => false, clip: {} };
@@ -502,6 +503,14 @@ test('the physical picker saves a default without rebinding a second live mirror
   assert.equal(saved.pcScreen.monitor, '2');
   assert.equal(other.sending.session, start);
   assert.equal(other.sending.displayId, display.id);
+  await other.setMode('off');
+  await other.setMode('mirror');
+  assert.equal(other.sending.displayId, second.id, 'the same unit reads the new default after Off');
+  const first = set.unit('first');
+  f.settings.pcScreen.monitor = '1';
+  await first.setMode('off');
+  await first.setMode('mirror');
+  assert.equal(first.sending.displayId, second.id, 'an explicit assignment survives Off');
   const restarted = new MeshPcScreen({ ...f.opts, settings: saved });
   restarted.mac.accept = true;
   await restarted.setMode('mirror');
@@ -526,6 +535,28 @@ test('a native start failure only dispatches Chromium for a current source', asy
   finish.resolve();
   await tick();
   assert.deepEqual(replies, [{ session, available: false, fallback: false }]);
+  assert.equal(sender.live.has(session), false);
+});
+
+test('native video-only waits for a final binding check even when startup succeeds', async (t) => {
+  const f = fixture(), native = require('../native-screen');
+  t.mock.method(native, 'available', () => true);
+  const started = deferred(), finish = deferred();
+  t.mock.method(native.prototype, 'start', async () => { started.resolve(); await finish.promise; return { width: 1920, height: 1080 }; });
+  const stopped = t.mock.method(native.prototype, 'stop', () => {});
+  const sender = new Sender(f.link);
+  let current = true;
+  const session = sender.start({ sourceId: 'screen:1', captureRect: display.bounds, audio: false }, async () => current);
+  const wc = sender.win.webContents;
+  const replies = [];
+  wc.send = (channel, msg) => { if (channel === 'sender-native-ready') replies.push(msg); };
+  ipcMain.emit('sender-native-start', { sender: wc }, session);
+  await started.promise;
+  current = false;
+  finish.resolve();
+  await tick();
+  assert.deepEqual(replies, [{ session, available: false, fallback: false }]);
+  assert.equal(stopped.mock.callCount(), 1);
   assert.equal(sender.live.has(session), false);
 });
 
@@ -662,6 +693,8 @@ test('a packaged helper can start the sole Extend and must re-observe after rest
   });
   const vdd = new Vdd({ helper, onChange() {} });
   vdd.state.installed = true;
+  vdd.helperOnline = true;
+  vdd.startupCheck = null;
   vdd.addMode = () => false;
   vdd._writeCount = () => false;
   vdd._task = async (on) => { active = on; attached = on ? [display, extra] : [display]; return true; };
@@ -682,13 +715,13 @@ test('a packaged helper can start the sole Extend and must re-observe after rest
   f.sender.emit('state', first, { status: 'live' });
   const grant = pc.inputGrant;
   assert.ok(grant);
-  helper.emit('exit', 0);
+  helper.emit('desktop-exit', 0);
   assert.equal(pc.sending, null);
   assert.equal(pc.inputGrant, null);
   assert.equal(vdd.liveSlot(null, true), null);
 
   readyObservation = deferred();
-  helper.emit('ready');
+  helper.emit('desktop-ready');
   f.link.emit(T.IN_DOWN, { x: 0.25, y: 0.25, b: 0, session: first, inputEpoch: grant.epoch }, ws);
   assert.deepEqual(commands, []);
   await tick();
@@ -701,6 +734,100 @@ test('a packaged helper can start the sole Extend and must re-observe after rest
   assert.ok(pc.inputGrant.epoch > grant.epoch);
   await pc.setMode('off');
   await vdd.queue;
+});
+
+test('Full KVM follows desktop readiness, restores saved slots and keeps service-backed slots view-only', async (t) => {
+  const f = fixture();
+  const { KVM } = require('../../shared/fullkvm/svc-link');
+  const WindowsHelper = require('../helper');
+  const desktop = [], service = [];
+  const status = deferred();
+  script = () => status.promise;
+  const phys = { ...display.bounds, adapter: 'Physical display' };
+  const mon = { ...display.bounds, x: 1920, name: 'DISPLAY2', identity: 'connector', adapter: 'Virtual Display Driver' };
+  const extra = { id: 2, bounds: mon };
+  const saved = [{ slot: 1, width: mon.width, height: mon.height }];
+  let active = false;
+  class Service extends EventEmitter {
+    connected = false;
+    start() {}
+    send(cmd, args) { service.push([cmd, args]); return true; }
+  }
+  Module._load = function (id, parent, ...args) {
+    if (parent?.filename === require.resolve('../../shared/fullkvm/route')) {
+      if (id === './svc-link.js') return { SvcLink: Service, KVM };
+      if (id === '../edition.js') return { fullKvm: () => true };
+    }
+    return load.call(this, id, parent, ...args);
+  };
+  let helper;
+  try {
+    const FullKvmHelper = require('../../shared/fullkvm/route')(WindowsHelper);
+    helper = new FullKvmHelper();
+  } finally {
+    Module._load = load;
+  }
+
+  const announceDesktop = () => {
+    helper.proc = { stdin: { write(line) {
+      const m = JSON.parse(line);
+      if (m.cmd === 'displays') queueMicrotask(() => helper._data(JSON.stringify({ id: m.id, ok: true,
+        displays: active ? [phys, mon] : [phys], guardedDisplaySlots: true }) + '\n'));
+      else desktop.push(m);
+    } } };
+    helper._data('{"event":"ready"}\n');
+  };
+  const vdd = new Vdd({ helper, savedExtras: () => saved, onChange() {} });
+  vdd.addMode = vdd._writeCount = () => false;
+  vdd._task = async (on) => { active = on; attached = on ? [display, extra] : [display]; return true; };
+  sources = async () => attached.map(d => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
+  const pc = new MeshPcScreen({ ...f.opts, vdd, helper });
+  t.after(() => pc.shutdown());
+  helper.on('ready', () => pc.applyInput());
+  helper.svc.connected = true;
+  helper.svc.emit('ready');
+  assert.equal(vdd.startupCheck, undefined, 'service readiness does not run the display startup check');
+  announceDesktop();
+  helper.proc = null;
+  helper.emit('desktop-exit', 1);
+  status.resolve(JSON.stringify({ device: true, tasks: true, status: 'Off' }));
+  await vdd.startupCheck;
+  assert.deepEqual(vdd.extras, [], 'the interrupted startup has no known capability');
+
+  announceDesktop();
+  await vdd.find();
+  await vdd.queue;
+  assert.deepEqual(vdd.extrasView().map(v => [v.slot, v.displayId]), [[1, '2']]);
+  const ws = f.link.outbound();
+  const slot = vdd.extrasView()[0];
+  pc.virtualTarget = { slot: slot.slot, instance: slot.instance };
+  f.link.emit(T.SCREEN_POLICY, { accept: true, inputEpoch: true }, ws);
+  await pc.setMode('mirror');
+  await tick();
+  const session = pc.sending.session;
+  f.sender.emit('state', session, { status: 'live' });
+  assert.equal(pc.inputGrant, null);
+  assert.equal(pc.sending.session, session, 'video stays live on the service route');
+
+  helper.svc.connected = false;
+  helper.svc.emit('exit');
+  const grant = pc.inputGrant;
+  assert.ok(grant);
+  const down = { t: T.IN_DOWN, x: 0.25, y: 0.25, b: 0, session, inputEpoch: grant.epoch };
+  f.link.emit(T.IN_DOWN, down, ws);
+  assert.equal(desktop.findLast(m => m.cmd === 'inject').screenIdentity, mon.identity);
+  helper.svc.connected = true;
+  helper.svc.emit('ready');
+  assert.equal(pc.inputGrant, null);
+  await pc.setMode('off');
+  pc.virtualTarget = null;
+  await pc.setMode('mirror');
+  await tick();
+  f.sender.emit('state', pc.sending.session, { status: 'live' });
+  const mirror = pc.inputGrant;
+  assert.ok(mirror);
+  f.link.emit(T.IN_DOWN, { ...down, session: pc.sending.session, inputEpoch: mirror.epoch }, ws);
+  assert.ok(service.some(([cmd, args]) => cmd === 'inject' && !args.screenIdentity), 'ordinary input still uses Full KVM');
 });
 
 test('resizing the driver retires an absent Extend connector and leaves a working retry', async () => {
