@@ -125,4 +125,15 @@ const openNeighbor = `{\npassword=${marker}\nfixture reason stays visible\n`;
 const openNeighborOut = hidden(openNeighbor);
 assert.equal(openNeighborOut.includes('fixture reason stays visible'), true, openNeighborOut);
 
+const splitSecret = `{"password":\n"${marker}"\nfixture reason stays visible\n`;
+const splitOut = hidden(splitSecret);
+assert.equal(splitOut.includes('fixture reason stays visible'), true, splitOut);
+assert.equal(splitOut.includes(marker), false, splitOut);
+
+const cutRecord = `status before\n{"note":"profiles missing","password":\n"${marker}`;
+const cutOut = hidden(cutRecord);
+assert.equal(cutOut.includes('status before'), true, cutOut);
+assert.equal(cutOut.includes('profiles missing'), true, cutOut);
+assert.equal(cutOut.includes(marker), false, cutOut);
+
 console.log('redact-diagnostics: ok');

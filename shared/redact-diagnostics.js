@@ -1,9 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // One forward pass for Refresh now diagnostics. Known password, token, secret, credential,
 // authorization, API-key, cookie, bearer, and private-key forms are masked where they are
-// classified. A malformed, ambiguous, over-budget, or unsupported credential-bearing record is
-// withheld whole. Adjacent records that this pass can classify are kept. Harmless text is copied
-// unchanged. The pass does not decode a span and write its raw bytes back.
+// classified. A malformed, ambiguous, truncated, or unsupported credential-bearing record is
+// withheld through the next boundary this pass can prove. A newline inside an unresolved value
+// does not start a new record. Adjacent records that this pass can classify are kept. Harmless
+// text is copied unchanged. The pass does not decode a span and write its raw bytes back.
 'use strict';
 
 const SENSITIVE_NAME = /password|passwd|token|secret|authorization|credential|api[_-]?key|cookie/i;
@@ -157,23 +158,47 @@ function rawOffset(raw, decodedIndex) {
   return r;
 }
 
-function spliceMask(raw, decoded, redacted) {
+// Copy raw JSON spelling for each unchanged span. A mask is inserted only when the following
+// literal occurs once, so an ambiguous gap is withheld instead of guessed.
+function spliceMasks(raw, decoded, redacted) {
   if (!(raw.startsWith('"') && raw.endsWith('"'))) return null;
-  let pre = 0;
-  const limit = Math.min(decoded.length, redacted.length);
-  while (pre < limit && decoded[pre] === redacted[pre]) pre += 1;
-  let dEnd = decoded.length;
-  let rEnd = redacted.length;
-  while (dEnd > pre && rEnd > pre && decoded[dEnd - 1] === redacted[rEnd - 1]) {
-    dEnd -= 1;
-    rEnd -= 1;
+  if (decoded === redacted) return raw;
+  const masks = ['[private key]', '[redacted]'];
+  let rPos = 0;
+  let dPos = 0;
+  let rawOut = '"';
+  let proved = false;
+  const copyDecoded = (from, to) => {
+    const start = rawOffset(raw, from);
+    const end = rawOffset(raw, to);
+    if (start < 0 || end < start || end > raw.length - 1) return false;
+    rawOut += raw.slice(start, end);
+    return true;
+  };
+  while (rPos <= redacted.length) {
+    let maskAt = -1;
+    let mask = '';
+    for (const candidate of masks) {
+      const at = redacted.indexOf(candidate, rPos);
+      if (at >= 0 && (maskAt < 0 || at < maskAt || (at === maskAt && candidate.length > mask.length))) {
+        maskAt = at;
+        mask = candidate;
+      }
+    }
+    const literal = redacted.slice(rPos, maskAt < 0 ? redacted.length : maskAt);
+    if (literal) {
+      const at = decoded.indexOf(literal, dPos);
+      if (at < 0 || decoded.indexOf(literal, at + literal.length) >= 0) break;
+      if (!copyDecoded(at, at + literal.length)) return null;
+      dPos = at + literal.length;
+      proved = true;
+    }
+    if (maskAt < 0) return proved || dPos === decoded.length ? `${rawOut}"` : null;
+    rawOut += mask;
+    proved = true;
+    rPos = maskAt + mask.length;
   }
-  const start = rawOffset(raw, pre);
-  const end = rawOffset(raw, dEnd);
-  if (start < 0 || end < start || end > raw.length - 1) return null;
-  const inserted = redacted.slice(pre, rEnd);
-  if (/[\\"\u0000-\u001f]/.test(inserted)) return null;
-  return raw.slice(0, start) + inserted + raw.slice(end);
+  return proved ? `${rawOut}[redacted]"` : null;
 }
 
 function redactString(raw, depth) {
@@ -187,8 +212,66 @@ function redactString(raw, depth) {
   if (depth >= MAX_DEPTH) return QUOTED_MASK;
   const inner = redactText(decodedMasked, depth + 1);
   if (inner === decoded) return raw;
-  const spliced = spliceMask(raw, decoded, inner);
+  const spliced = spliceMasks(raw, decoded, inner);
   return spliced != null ? spliced : QUOTED_MASK;
+}
+
+// A container that does not close is unresolved. One walk records the last complete value and
+// the next proven boundary. It does not search the same suffix again.
+function scanValue(text, i) {
+  const lead = skipSpace(text, i);
+  i = lead.i;
+  if (i >= text.length) return { kind: 'truncated' };
+  const c = text[i];
+  if (c === '{' || c === '[') return scanContainer(text, i);
+  if (c === '"') {
+    const end = consumeQuoted(text, i, '"');
+    return end < 0 ? { kind: 'truncated' } : { kind: 'closed', end };
+  }
+  const lit = skipLiteral(text, i);
+  return lit < 0 ? { kind: 'boundary', at: i } : { kind: 'closed', end: lit };
+}
+
+function scanContainer(text, start) {
+  const close = text[start] === '[' ? ']' : '}';
+  const object = close === '}';
+  let i = start + 1;
+  let first = true;
+  let safeEnd = start + 1;
+  while (true) {
+    i = skipSpace(text, i).i;
+    if (i >= text.length) return { kind: 'truncated', safeEnd };
+    if (text[i] === close) return { kind: 'closed', end: i + 1 };
+    if (!first) {
+      if (text[i] !== ',') return { kind: 'boundary', at: i, safeEnd };
+      i = skipSpace(text, i + 1).i;
+      if (i >= text.length) return { kind: 'truncated', safeEnd };
+    }
+    first = false;
+    if (object) {
+      if (text[i] !== '"') return { kind: 'boundary', at: i, safeEnd };
+      const keyEnd = consumeQuoted(text, i, '"');
+      if (keyEnd < 0) return { kind: 'truncated', safeEnd };
+      i = skipSpace(text, keyEnd).i;
+      if (i >= text.length) return { kind: 'truncated', safeEnd };
+      if (text[i] !== ':') return { kind: 'boundary', at: i, safeEnd };
+      i += 1;
+    }
+    const value = scanValue(text, i);
+    if (value.kind === 'truncated') return { kind: 'truncated', safeEnd };
+    if (value.kind === 'boundary') return { kind: 'boundary', at: value.at, safeEnd };
+    i = value.end;
+    safeEnd = i;
+  }
+}
+
+function closedPrefix(text, start, cut) {
+  let end = cut;
+  while (end > start && ' \t\r\n'.includes(text[end - 1])) end -= 1;
+  if (end > start && text[end - 1] === ',') end -= 1;
+  while (end > start && ' \t\r\n'.includes(text[end - 1])) end -= 1;
+  if (end <= start + 1) return '';
+  return text.slice(start, end) + (text[start] === '[' ? ']' : '}');
 }
 
 function redactKept(text, p, depth, write) {
@@ -303,20 +386,18 @@ function redactText(text, depth) {
     }
     const c = text[i];
     if (c === '{' || c === '[') {
-      const end = consumeJson(text, i);
-      if (end < 0) {
-        const lineEnd = text.indexOf('\n', i);
-        const chunkEnd = lineEnd < 0 ? text.length : lineEnd;
-        const chunk = text.slice(i, chunkEnd);
-        out += mightHide(chunk) || /["'\\]/.test(chunk) ? QUOTED_MASK : chunk;
-        if (lineEnd < 0) return out;
-        i = lineEnd + 1;
+      const walked = scanContainer(text, i);
+      if (walked.kind === 'closed') {
+        const slice = text.slice(i, walked.end);
+        if (!mightHide(slice)) out += slice;
+        else out += redactContainer(text, i, walked.end, depth);
+        i = walked.end;
         continue;
       }
-      const slice = text.slice(i, end);
-      if (!mightHide(slice)) out += slice;
-      else out += redactContainer(text, i, end, depth);
-      i = end;
+      const prefix = closedPrefix(text, i, walked.safeEnd);
+      if (prefix) out += redactText(prefix, depth);
+      if (walked.kind === 'truncated') return out;
+      i = walked.at;
       continue;
     }
     if (c === '"') {

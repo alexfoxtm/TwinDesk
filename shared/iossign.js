@@ -81,10 +81,21 @@ function redactedField(error, field) {
   return bag.get(field);
 }
 
+const CREDENTIAL_LABEL = /^(?:(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*)+$/i;
+
 function substantive(value) {
   const text = String(value || '').replace(/\s+/g, ' ').trim();
   if (!text || text === '[redacted]' || text === '[private key]') return '';
-  return text;
+  const masked = /\[(?:redacted|private key)\]/.test(text);
+  let visible = text.replace(/\[(?:redacted|private key)\]/g, '').replace(/\s+/g, ' ').trim();
+  visible = visible.replace(/^[\s"'{},:[\]]+|[\s"'{},:[\]]+$/g, '').trim();
+  if (!visible || CREDENTIAL_LABEL.test(visible)) return '';
+  if (masked) {
+    visible = visible.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, '');
+    visible = visible.replace(/^[\s"'{},:[\]]+|[\s"'{},:[\]]+$/g, '').trim();
+  }
+  if (!visible || CREDENTIAL_LABEL.test(visible)) return '';
+  return visible;
 }
 
 // A sanitized record may be decoded once, and a standalone JSON string once more, only to choose

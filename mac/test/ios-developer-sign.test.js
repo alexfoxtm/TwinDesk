@@ -628,11 +628,14 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
       assert.deepEqual(result.identities, [NEW]);
       assert.ok(r.logs.some((l) => l.includes(NEW) && /not revoked/.test(l)));
       assert.ok(!r.f.calls.some((c) => c.includes('delete-identity') || c.includes('delete-certificate')), 'nothing revoked or deleted');
+      const witness = (await r.leftovers()).filter((entry) => entry.startsWith('.twindesk-profile-backup-'));
+      assert.equal(witness.length, 1, 'a blocked identity keeps the backup witness');
+      assert.equal(await fs.readFile(path.join(r.f.temp, witness[0], '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
     }
     if (!xcodebuild) assert.equal(r.xcode.length, 0, name);
     const names = await r.names();
     for (const old of r.original) assert.ok(names.includes(old), `${name}: ${old} restored`);
-    assert.deepEqual(await r.leftovers(), [], name);
+    if (name !== 'new certificate') assert.deepEqual(await r.leftovers(), [], name);
   }
 
   // Abort during xcodebuild: rejects, and the profiles are back.
@@ -643,7 +646,9 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
   }));
   await assert.rejects(r.renewer.renew(controller.signal, { udid: IPAD }), { name: 'AbortError' });
   assert.deepEqual(await r.names(), r.original);
-  assert.deepEqual(await r.leftovers(), []);
+  const witness = (await r.leftovers()).filter((entry) => entry.startsWith('.twindesk-profile-backup-'));
+  assert.equal(witness.length, 1, 'cancellation keeps the original bytes in the backup');
+  assert.equal(await fs.readFile(path.join(r.f.temp, witness[0], '0.mobileprovision'), 'utf8'), JSON.stringify(r.f.profiles[0]));
 });
 
 test('a backup that cannot be restored is kept and recovered by the next run; one renewal at a time', async (t) => {
@@ -653,7 +658,8 @@ test('a backup that cannot be restored is kept and recovered by the next run; on
   assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'failed');
   const kept = (await r.leftovers()).filter((n) => n.startsWith('.twindesk-profile-backup-'));
   assert.equal(kept.length, 1, 'the backup is preserved');
-  assert.equal((await fs.readdir(path.join(r.f.temp, kept[0]))).length, 3);
+  const keptNames = await fs.readdir(path.join(r.f.temp, kept[0]));
+  assert.equal(keptNames.filter((name) => name.endsWith('.mobileprovision')).length, 3);
   assert.ok(r.logs.some((l) => /kept in/.test(l)));
   link.mock.restore();
   // The next run puts them back first (then Xcode fails again and they are restored again).
@@ -1853,6 +1859,8 @@ test('a simulator Code=2 is one retry, and a resolved Metal path beside an accou
   assert.equal(transientToolchain('Metal toolchain search path resolved, Metal toolchain search path failed'), true);
   assert.equal(transientToolchain('completed without error'), false);
   assert.equal(transientToolchain('Metal toolchain search paths (Code=0), Failed to obtain search paths for the Metal toolchain'), true);
+  assert.equal(transientToolchain('Metal toolchain search paths not found'), true);
+  assert.equal(transientToolchain('Metal toolchain search paths resolved successfully Code=2'), true);
 
   const same = await renewRig(t, async () => {
     throw Object.assign(new Error('fixture download'), {
@@ -1881,6 +1889,7 @@ test('a retry runs again for profiles this attempt wrote, and skips when a diffe
         await own.fresh();
         throw Object.assign(new Error('fixture transient'), { code: 70, stderr: 'Unable to resolve search paths for the Metal toolchain' });
       }
+      await own.fresh();
       return { stdout: 'ok' };
     }
     return own.f.exec(file, args, options);
@@ -2005,6 +2014,20 @@ test('the page uses a named reason and skips a brace', async (t) => {
   await page.run();
   assert.match(page.sign.view.last.error.message, /profiles missing/);
   assert.equal(page.sign.view.last.error.message, 'ditto exited 1: profiles missing');
+
+  const labeled = refreshPage(t, {
+    bundled: () => true,
+    install: async () => {
+      throw Object.assign(new Error('fixture archive failure'), {
+        code: 1,
+        cmd: '/usr/bin/ditto archive out',
+        stderr: JSON.stringify({ reason: 'Authorization: Bearer synthetic-token', message: 'profiles missing' }),
+      });
+    },
+  });
+  await labeled.run();
+  assert.match(labeled.sign.view.last.error.message, /profiles missing/);
+  assert.equal(/Bearer|synthetic-token/.test(labeled.sign.view.last.error.message), false);
 });
 
 test('a single page line that fills the budget is kept', async (t) => {
@@ -2095,10 +2118,19 @@ test('an identity block keeps another device’s profile and restores this devic
   assert.equal(stopped.identityCheckFailed, true);
   const phone = JSON.parse(await fs.readFile(path.join(blocked.f.profileDir, 'phone-only.mobileprovision'), 'utf8'));
   assert.deepEqual(phone.ProvisionedDevices, [IPHONE]);
-  const restored = JSON.parse(await fs.readFile(path.join(blocked.f.profileDir, '0.mobileprovision'), 'utf8'));
-  assert.equal(restored.ExpirationDate, blocked.f.profiles[0].ExpirationDate);
   const held = (await fs.readdir(blocked.f.profileDir)).filter((name) => name.includes('twindesk-held'));
-  assert.ok(held.some((name) => name.startsWith('0.mobileprovision')));
+  assert.equal(held.length, 0);
+  const witness = (await blocked.leftovers()).filter((name) => name.startsWith('.twindesk-profile-backup-'));
+  assert.equal(witness.length, 1);
+  const saved = JSON.parse(await fs.readFile(path.join(blocked.f.temp, witness[0], '0.mobileprovision'), 'utf8'));
+  assert.equal(saved.ExpirationDate, blocked.f.profiles[0].ExpirationDate);
+  const live = JSON.parse(await fs.readFile(path.join(blocked.f.profileDir, '0.mobileprovision'), 'utf8'));
+  assert.notEqual(live.ExpirationDate, saved.ExpirationDate);
+  const developer = create({ exec: blocked.f.exec, ipa: blocked.f.ipa, tmp: blocked.f.temp, profileDirs: [blocked.f.profileDir], renewer: blocked.renewer });
+  assert.equal(await developer.profileExpiry(IPAD), blocked.f.ends);
+  const again = await developer.install(target, new AbortController().signal, { force: true });
+  assert.equal(again.expires, blocked.f.ends);
+  assert.equal(blocked.xcode.length, 1);
 });
 
 test('a throwing identity log still reports the blocked identity', async (t) => {
@@ -2113,6 +2145,65 @@ test('a throwing identity log still reports the blocked identity', async (t) => 
   });
   const stopped = await quiet.renew(new AbortController().signal, { udid: IPAD });
   assert.equal(stopped.identityCheckFailed, true);
+});
+
+test('a credential label does not replace the renewal cause', async (t) => {
+  const r = await renewRig(t, async () => {
+    throw Object.assign(new Error('fixture renewal failure'), {
+      code: 65,
+      stderr: 'Authorization: Bearer synthetic-token\nerror: No profiles for com.twindesk.ios were found',
+    });
+  });
+  const result = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.match(result.message, /No profiles for com\.twindesk\.ios were found/);
+  assert.equal(/Bearer|synthetic-token/.test(result.message), false);
+});
+
+test('newer profiles beside a pending backup are not the cache', async (t) => {
+  const r = await renewRig(t, async () => { throw new Error('xcodebuild must not run'); });
+  const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
+  await fs.writeFile(path.join(backup, '.identity-baseline'), r.f.valid);
+  for (const [i, profile] of r.f.profiles.entries()) {
+    await fs.writeFile(path.join(backup, `${i}.mobileprovision`), JSON.stringify(profile));
+    await fs.writeFile(path.join(r.f.profileDir, `fresh-${i}.mobileprovision`), JSON.stringify({
+      ...profile, ExpirationDate: new Date((r.f.ends + 6 * 86400) * 1000).toISOString(),
+    }));
+  }
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
+  assert.equal(outcome.state, 'current');
+  assert.equal(r.xcode.length, 0);
+  const developer = create({ exec: r.f.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir], renewer: r.renewer });
+  assert.equal(await developer.profileExpiry(IPAD), r.f.ends);
+  assert.equal((await r.leftovers()).filter((name) => name.startsWith('.twindesk-profile-backup-')).length, 1);
+});
+
+test('an empty backup is not a healthy cache', async (t) => {
+  const r = await renewRig(t, async (rig) => { await rig.fresh(); return { stdout: 'ok' }; });
+  const backup = await fs.mkdtemp(path.join(r.f.temp, '.twindesk-profile-backup-'));
+  await fs.writeFile(path.join(backup, '.identity-baseline'), r.f.valid);
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD, renewWithin: 3600 });
+  assert.equal(outcome.state, 'current');
+  assert.equal(r.xcode.length, 1);
+  assert.equal((await r.leftovers()).filter((name) => name.startsWith('.twindesk-profile-backup-')).length, 0);
+});
+
+test('the renewal lock is published as a symlink without a hard link', async (t) => {
+  const fsSync = require('node:fs');
+  t.mock.method(fsSync, 'linkSync', () => { throw Object.assign(new Error('no hard link'), { code: 'EPERM' }); });
+  let seen = false;
+  const r = await renewRig(t, async (rig) => {
+    const lock = path.join(rig.f.temp, '.twindesk-profile-renew.lock');
+    const st = await fs.lstat(lock);
+    assert.equal(st.isSymbolicLink(), true);
+    assert.equal((await fs.readFile(path.join(lock, 'pid'), 'utf8')).trim(), String(process.pid));
+    seen = true;
+    await rig.fresh();
+    return { stdout: 'ok' };
+  });
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(seen, true);
+  assert.equal(outcome.state, 'current');
+  await assert.rejects(fs.lstat(path.join(r.f.temp, '.twindesk-profile-renew.lock')), { code: 'ENOENT' });
 });
 
 test('recover without arguments keeps an occupied backup beside the current file', async (t) => {

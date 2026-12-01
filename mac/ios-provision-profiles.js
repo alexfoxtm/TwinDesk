@@ -55,9 +55,10 @@ const RETRY_MS = 3000; // one pause after a transient Metal toolchain or simulat
 // One exclusive lock, owned by this process. macOS open(O_EXLOCK|O_NONBLOCK) is released by the
 // kernel when that fd closes, including when the process exits during initialization. The same
 // gate file stays in place: unlinking it would let a waiter lock the old inode while another
-// caller locked a new file. While the gate is held, the legacy directory is published too, so a
-// build that only knows that directory sees a live owner. A volume without flock uses the legacy
-// directory on its own.
+// caller locked a new file. While the gate is held, a fully initialized legacy claim is published
+// too, so a build that only knows that path sees a live owner. The claim is a symlink to a
+// directory that already contains its pid; the canonical path is never an empty directory.
+// A volume without flock uses that claim on its own. Old writers still use a real directory.
 const GATE_NAME = '.twindesk-profile-renew.lock.gate';
 const LEGACY_NAME = '.twindesk-profile-renew.lock';
 const GATE_OWNER = 'gate';
@@ -130,21 +131,18 @@ function legacyMarked(paths) {
   }
 }
 
-// The legacy directory is what an older caller excludes on. A marked directory belongs to a gate
-// owner. An unmarked directory with no pid yet may still be publishing it; only an old one is
-// abandoned. A regular file at the path is left untouched. Age uses the file clock, not the
-// renewal deadline clock.
-function legacyState(paths) {
-  let st;
-  try { st = fsSync.lstatSync(paths.legacy); }
-  catch (error) {
-    if (error.code === 'ENOENT') return { kind: 'absent' };
-    return { kind: 'error', error };
-  }
-  if (st.isSymbolicLink()) {
-    return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
-  }
-  if (!st.isDirectory()) return { kind: 'file' };
+// A relative owned directory is the only symlink this publisher creates. Anything else at the
+// lock path is left untouched, including a link whose target is absolute or nested.
+function ownedLink(linkPath) {
+  let target = '';
+  try { target = fsSync.readlinkSync(linkPath); }
+  catch { return ''; }
+  if (!target || path.isAbsolute(target) || target.split(/[\\/]/).length !== 1) return '';
+  const prefix = `${LEGACY_NAME}.owned-`;
+  return target.startsWith(prefix) ? target : '';
+}
+
+function claimFrom(paths, st) {
   let pid = 0;
   let marked = false;
   try {
@@ -154,11 +152,43 @@ function legacyState(paths) {
     return { kind: 'error', error };
   }
   const alive = !!(pid && processAlive(pid));
-  const inode = { dev: st.dev, ino: st.ino };
+  const inode = { dev: st.dev, ino: st.ino, symlink: st.isSymbolicLink() };
   if (marked) return { kind: 'marked', pid, alive, ...inode };
   if (alive) return { kind: 'live', pid, ...inode };
-  if (!pid && Date.now() - st.mtimeMs < LEGACY_INIT_MS) return { kind: 'live', pid: 0, initializing: true, ...inode };
+  if (!st.isSymbolicLink() && !pid && Date.now() - st.mtimeMs < LEGACY_INIT_MS) {
+    return { kind: 'live', pid: 0, initializing: true, ...inode };
+  }
   return { kind: 'stale', pid, ...inode };
+}
+
+// The legacy path is what an older caller excludes on. A current claim is a symlink to a
+// directory that already contains its pid. An older claim is a real directory: one with no pid
+// yet may still be publishing, and only an old one is abandoned. A regular file, or a symlink
+// this publisher did not create, is left untouched. Two old writers are a separate inherited
+// case. Age uses the file clock, not the renewal deadline clock.
+function legacyState(paths) {
+  let st;
+  try { st = fsSync.lstatSync(paths.legacy); }
+  catch (error) {
+    if (error.code === 'ENOENT') return { kind: 'absent' };
+    return { kind: 'error', error };
+  }
+  if (st.isSymbolicLink()) {
+    if (!ownedLink(paths.legacy)) {
+      return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
+    }
+    try {
+      if (!fsSync.statSync(paths.legacy).isDirectory()) {
+        return { kind: 'error', error: Object.assign(new Error('renewal lock is not a directory'), { code: 'ENOTDIR' }) };
+      }
+    } catch (error) {
+      if (error.code === 'ENOENT') return { kind: 'stale', pid: 0, dev: st.dev, ino: st.ino, symlink: true };
+      return { kind: 'error', error };
+    }
+    return claimFrom(paths, st);
+  }
+  if (!st.isDirectory()) return { kind: 'file' };
+  return claimFrom(paths, st);
 }
 
 function legacyDisposition(state, gateHeldNow) {
@@ -176,7 +206,8 @@ function sameLegacy(paths, expected) {
     if (error.code === 'ENOENT') return false;
     throw error;
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) return false;
+  if (st.isSymbolicLink()) return !ownedLink(paths.legacy) ? false : (!expected || (st.dev === expected.dev && st.ino === expected.ino));
+  if (!st.isDirectory()) return false;
   return !expected || (st.dev === expected.dev && st.ino === expected.ino);
 }
 
@@ -190,71 +221,54 @@ function removeStaleLegacy(paths, expected, gateHeldNow) {
   // separate inherited case and are not taken over here.
   if (legacyDisposition(legacyState(paths), gateHeldNow === true) !== 'stale') return;
   if (!sameLegacy(paths, expected)) return;
-  fsSync.rmSync(paths.legacy, { recursive: true, force: true });
+  let st;
+  try { st = fsSync.lstatSync(paths.legacy); }
+  catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (st.isSymbolicLink()) {
+    const base = ownedLink(paths.legacy);
+    fsSync.unlinkSync(paths.legacy);
+    if (base) fsSync.rmSync(path.join(path.dirname(paths.legacy), base), { recursive: true, force: true });
+  } else {
+    fsSync.rmSync(paths.legacy, { recursive: true, force: true });
+  }
   try { fsSync.unlinkSync(paths.hold); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
 
-// A directory we just created and have not successfully published. An empty directory, or one
-// that contains only this process's pid, is ours. Anything else is left for its owner.
-function removePartialClaim(paths) {
-  let names = [];
-  try { names = fsSync.readdirSync(paths.legacy); }
-  catch (error) {
-    if (error.code === 'ENOENT') return;
-    return;
-  }
-  if (names.some((name) => name !== 'pid' && name !== 'owner')) return;
-  if (names.includes('pid')) {
-    let pid = '';
-    try { pid = fsSync.readFileSync(path.join(paths.legacy, 'pid'), 'utf8').trim(); }
-    catch { return; }
-    if (pid !== String(process.pid)) return;
-  }
-  if (names.includes('owner')) {
-    let owner = '';
-    try { owner = fsSync.readFileSync(path.join(paths.legacy, 'owner'), 'utf8').trim(); }
-    catch { return; }
-    if (owner !== '' && owner !== GATE_OWNER) return;
-  }
-  try { fsSync.rmSync(paths.legacy, { recursive: true, force: true }); } catch { /* an ambiguous claim stays */ }
-}
-
-// pid and owner are written in full, then linked into a directory created with exclusive mkdir.
-// link does not replace an existing file, and mkdir does not replace an empty directory another
-// caller is still initializing. rename() would.
+// The pid and owner are written before the canonical path exists. symlink does not replace an
+// existing claim, so an older empty directory and a finished claim are both left in place.
 function publishLegacy(paths, mode) {
-  const stage = fsSync.mkdtempSync(path.join(path.dirname(paths.legacy), `${LEGACY_NAME}.stage-`));
-  let created = false;
+  const parent = path.dirname(paths.legacy);
+  const owned = fsSync.mkdtempSync(path.join(parent, `${LEGACY_NAME}.owned-`));
+  const base = path.basename(owned);
+  let published = false;
   try {
-    const pidFile = path.join(stage, 'pid');
-    fsSync.writeFileSync(pidFile, String(process.pid));
-    let ownerFile = '';
-    if (mode === 'gate') {
-      ownerFile = path.join(stage, 'owner');
-      fsSync.writeFileSync(ownerFile, `${GATE_OWNER}\n`);
-    }
-    fsSync.mkdirSync(paths.legacy);
-    created = true;
-    fsSync.linkSync(pidFile, path.join(paths.legacy, 'pid'));
-    if (ownerFile) fsSync.linkSync(ownerFile, path.join(paths.legacy, 'owner'));
+    fsSync.writeFileSync(path.join(owned, 'pid'), String(process.pid), { mode: 0o600 });
+    if (mode === 'gate') fsSync.writeFileSync(path.join(owned, 'owner'), `${GATE_OWNER}\n`, { mode: 0o600 });
+    fsSync.symlinkSync(base, paths.legacy);
+    published = true;
     if (fsSync.readFileSync(path.join(paths.legacy, 'pid'), 'utf8').trim() !== String(process.pid)) {
       throw Object.assign(new Error('renewal lock exists'), { code: 'EEXIST' });
     }
   } catch (error) {
-    if (created) removePartialClaim(paths);
-    try { fsSync.rmSync(stage, { recursive: true, force: true }); } catch { /* the caller reports the original error */ }
+    if (published) {
+      try { fsSync.unlinkSync(paths.legacy); } catch { /* the owned directory is removed next */ }
+    }
+    try { fsSync.rmSync(owned, { recursive: true, force: true }); } catch { /* the caller reports the original error */ }
     throw error;
   }
-  try { fsSync.rmSync(stage, { recursive: true, force: true }); } catch { /* the linked metadata stays in the claim */ }
 }
 
 function stageOwned(name) {
-  const prefix = `${LEGACY_NAME}.stage-`;
-  if (!name.startsWith(prefix)) return false;
-  return /^[A-Za-z0-9]{6}$/.test(name.slice(prefix.length));
+  for (const prefix of [`${LEGACY_NAME}.stage-`, `${LEGACY_NAME}.owned-`]) {
+    if (name.startsWith(prefix) && /^[A-Za-z0-9]{6}$/.test(name.slice(prefix.length))) return true;
+  }
+  return false;
 }
 
 // Abandoned stages from this publisher only. The suffix is the one mkdtemp generates, and the
@@ -284,6 +298,12 @@ function reclaimStages(dir) {
 }
 
 function releaseOwnedLegacy(paths, mode) {
+  let st;
+  try { st = fsSync.lstatSync(paths.legacy); }
+  catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
   let pid = '';
   try { pid = fsSync.readFileSync(path.join(paths.legacy, 'pid'), 'utf8').trim(); }
   catch (error) {
@@ -298,6 +318,12 @@ function releaseOwnedLegacy(paths, mode) {
   }
   if (mode === 'gate' && owner !== GATE_OWNER) return;
   if (mode === 'legacy' && owner !== '') return;
+  if (st.isSymbolicLink()) {
+    const base = ownedLink(paths.legacy);
+    fsSync.unlinkSync(paths.legacy);
+    if (base) fsSync.rmSync(path.join(path.dirname(paths.legacy), base), { recursive: true, force: true });
+    return;
+  }
   fsSync.rmSync(paths.legacy, { recursive: true, force: true });
 }
 
@@ -313,12 +339,11 @@ function metalOperationFailed(sentence) {
   const clauses = String(sentence || '').split(',');
   for (const clause of clauses) {
     if (!/metal toolchain/i.test(clause) || !/search[- ]?paths?/i.test(clause)) continue;
+    if (/\bcode\s*=\s*[1-9]\d*\b/i.test(clause)) return true;
     if (/\bcode\s*=\s*0\b/i.test(clause)) continue;
     const examined = clause.replace(/\b(?:no|without|zero)\s+(?:an?\s+)?errors?\b/ig, ' ');
-    const failure = /\b(?:error|fail(?:ed|ure|ing)?|unable|cannot|can't|could\s+not|(?:did\s+not|not)\s+resolv\w*)\b/i.test(examined);
-    const success = /\b(?:resolv\w+|succeed\w+|success(?:ful(?:ly)?)?|complet\w*)\b/i.test(examined);
-    if (success && !failure) continue;
-    if (failure || /\bcode\s*=\s*[1-9]\d*\b/i.test(clause)) return true;
+    const failure = /\b(?:error|fail(?:ed|ure|ing)?|unable|cannot|can't|could\s+not|(?:did\s+not|not)\s+resolv\w*|not\s+found)\b/i.test(examined);
+    if (failure) return true;
   }
   return false;
 }
@@ -479,7 +504,7 @@ function create({
         expires: Math.floor(Date.parse(await get('ExpirationDate')) / 1000) || 0 };
     } catch {
       signal.throwIfAborted();
-      return null;
+      return { unreadable: true };
     }
   }
 
@@ -504,7 +529,7 @@ function create({
   // TwinDesk's profiles for the device in one folder: [{name, file, id, devices, certs, expires}].
   // The installer accepts a regular file only. A symlink, including one in the second directory,
   // is not a profile it can select, so it cannot complete a set or justify deleting a backup.
-  async function scanDir(dir, udid, work, signal) {
+  async function scanDir(dir, udid, work, signal, quality) {
     let entries;
     try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
       if (error.code === 'ENOENT') return [];
@@ -516,6 +541,10 @@ function create({
       signal.throwIfAborted();
       const file = path.join(dir, name);
       const facts = await inspect(file, work, signal);
+      if (facts?.unreadable) {
+        if (quality) quality.complete = false;
+        continue;
+      }
       if (facts && facts.devices.includes(udid)) found.push({ name, file, ...facts });
     }
     return found;
@@ -523,12 +552,6 @@ function create({
 
   async function scan(udid, work, signal) {
     return scanDir(profileDir, udid, work, signal);
-  }
-
-  async function scanEligible(dirs, udid, work, signal) {
-    const found = [];
-    for (const dir of dirs) found.push(...await scanDir(dir, udid, work, signal));
-    return found;
   }
 
   async function isRegular(file) {
@@ -583,7 +606,7 @@ function create({
         signal.throwIfAborted();
         const file = path.join(dir, entry.name);
         const facts = await inspect(file, work, signal);
-        if (facts) found.push({ name: entry.name, file, ...facts });
+        if (facts && !facts.unreadable) found.push({ name: entry.name, file, ...facts });
       }
     }
     return found;
@@ -622,7 +645,9 @@ function create({
     return `${output.text}\n[truncated]`;
   }
 
-  // A short sanitized line for the page. Stderr is preferred by the caller. The log keeps the capped diagnostic.
+  const LABEL_ONLY = /^(?:(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*)+$/i;
+
+  // A short sanitized line for the page. A credential label, a mask, or punctuation is not a cause.
   function causeLine(text) {
     const clean = redact(utf8Prefix(text, SUMMARY_CAP).text);
     const cap = clean.length > 4096 ? clean.slice(0, 4096) : clean;
@@ -633,8 +658,15 @@ function create({
       while (b > a && (raw[b - 1] === ' ' || raw[b - 1] === '\t')) b -= 1;
       const line = raw.slice(a, b);
       if (!line || line === '[redacted]' || line === '[private key]' || /^[\[\]{}"]+$/.test(line)) continue;
-      const visible = line.replace(/\[(?:redacted|private key)\]/g, '').trim();
-      if (visible.length < 8) continue;
+      const masked = /\[(?:redacted|private key)\]/.test(line);
+      let visible = line.replace(/\[(?:redacted|private key)\]/g, '').trim();
+      visible = visible.replace(/^[\s"'{},:[\]]+|[\s"'{},:[\]]+$/g, '').trim();
+      if (!visible || LABEL_ONLY.test(visible)) continue;
+      if (masked) {
+        visible = visible.replace(/\b(?:password|passwd|token|secret|authorization|credential|api[_-]?key|cookie)\b\s*[:=]?\s*/gi, '');
+        visible = visible.replace(/^[\s"'{},:[\]]+|[\s"'{},:[\]]+$/g, '').trim();
+      }
+      if (!visible || LABEL_ONLY.test(visible) || visible.length < 8) continue;
       return visible.slice(0, 180);
     }
     return '';
@@ -756,7 +788,7 @@ function create({
         if (present) {
           try {
             const facts = await inspect(source, work, signal);
-            covered = !!facts && facts.devices.length > 0 && facts.devices.every((device) => present.some((profile) =>
+            covered = !!facts && !facts.unreadable && facts.devices.length > 0 && facts.devices.every((device) => present.some((profile) =>
               profile.id === facts.id && installable(profile, at) && profile.devices.includes(device) && profile.expires >= facts.expires));
           } catch (error) {
             signal.throwIfAborted();
@@ -777,6 +809,33 @@ function create({
     }
     if (ok) await dropBackupIfEmpty(backup);
     return ok;
+  }
+
+  // A pending attempt keeps its backup bytes. A missing original name is linked back; an occupied
+  // name and every unrelated file stay where they are.
+  async function retainOriginals(dir) {
+    let names = [];
+    try { names = await fs.readdir(dir); }
+    catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+    for (const name of names.filter((entry) => entry.endsWith('.mobileprovision')).sort()) {
+      const source = path.join(dir, name);
+      let sourceStat;
+      try { sourceStat = await fs.lstat(source); }
+      catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
+      }
+      if (!sourceStat.isFile()) continue;
+      const target = path.join(profileDir, name);
+      try {
+        await fs.lstat(target);
+        continue;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      await fs.link(source, target);
+    }
+    return true;
   }
 
   async function restoreFree(signal) {
@@ -827,53 +886,6 @@ function create({
       .map((line) => ({ line, commandLine: true }));
   }
 
-  // {ok, waited} for this call only. The executable basename is matched exactly. One inventory
-  // failure is retried; a second is reported and does not use up the wait. After a wait in this
-  // call, a deadline that has passed does not launch, even if the list is then idle.
-  async function clearToBuild(signal, budgetStart) {
-    let told = false;
-    let waited = false;
-    let inventoryFailures = 0;
-    const past = () => now() - budgetStart >= waitMs;
-    const done = (ok) => ({ ok, waited });
-    for (;;) {
-      signal.throwIfAborted();
-      if (waited && past()) {
-        log('the renewal wait ended before a build could start');
-        return done(false);
-      }
-      let commands;
-      try {
-        commands = await processList(signal);
-      } catch (error) {
-        signal.throwIfAborted();
-        inventoryFailures += 1;
-        const detail = redact(error.code || error.message);
-        const remaining = waitMs - (now() - budgetStart);
-        if (inventoryFailures > 1 || !(remaining > 0)) {
-          log(`could not list processes before xcodebuild: ${detail}`);
-          return done(false);
-        }
-        await sleep(Math.min(pollMs, remaining), signal);
-        waited = true;
-        continue;
-      }
-      if (waited && past()) {
-        log('the renewal wait ended before a build could start');
-        return done(false);
-      }
-      if (!commands.some((entry) => isXcodebuild(entry))) return done(true);
-      const remaining = waitMs - (now() - budgetStart);
-      if (!(remaining > 0)) {
-        log('another xcodebuild is still running');
-        return done(false);
-      }
-      if (!told) { log('waiting for another xcodebuild'); told = true; }
-      await sleep(Math.min(pollMs, remaining), signal);
-      waited = true;
-    }
-  }
-
   async function renew(signal = new AbortController().signal, { udid, renewWithin, baselineExpiry, minExpiry } = {}) {
     const eligibleDirs = watched.dirs.slice();
     const xcodeDir = path.resolve(profileDir);
@@ -896,22 +908,25 @@ function create({
     let legacyMode = '';
     let allowCoverage = false;
     let blockedResult = null;
-    let quarantineRejected = async () => {};
+    let identityVerified = false;
+    let attemptStarted = false;
+    const safeLog = (line) => {
+      try { log(line); } catch { /* a diagnostic must not replace the renewal result or skip the gate */ }
+    };
     const releaseAll = () => {
-      if (legacyMode) {
-        const mode = legacyMode;
-        legacyMode = '';
-        try { releaseOwnedLegacy(paths, mode); }
-        catch (error) {
-          log(`could not release the renewal lock: ${redact(error.code || error.message)}`);
-        }
-      }
-      if (!gate) return;
+      const mode = legacyMode;
+      legacyMode = '';
       const held = gate;
       gate = null;
-      try { releaseRenewalGate(held); }
-      catch (error) {
-        log(`could not release the renewal lock: ${redact(error.code || error.message)}`);
+      try {
+        if (mode) releaseOwnedLegacy(paths, mode);
+      } catch (error) {
+        safeLog(`could not release the renewal lock: ${redact(error.code || error.message)}`);
+      } finally {
+        try { if (held) releaseRenewalGate(held); }
+        catch (error) {
+          safeLog(`could not release the renewal lock: ${redact(error.code || error.message)}`);
+        }
       }
     };
     try {
@@ -992,9 +1007,6 @@ function create({
         }
         break;
       }
-      if (!await restoreFree(signal)) return { state: 'failed', message: FAILED };
-      work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
-      if (!await restoreOccupiedBackups(eligibleDirs, work, signal, false)) return { state: 'failed', message: FAILED };
       const windowSec = Number(renewWithin);
       const askedBaseline = Number(baselineExpiry);
       const askedFloor = Number(minExpiry);
@@ -1007,16 +1019,6 @@ function create({
         baseline = Math.max(baseline, observed, asked);
       };
       const meets = (expiry) => expiry > 0 && expiry >= baseline && (floor === 0 || expiry >= floor);
-      const readSet = async () => scanEligible(eligibleDirs, udid, work, signal);
-      let found = await readSet();
-      let have = earliestUsable(found, udid, now());
-      // A cache that is already valid is signed from disk. It does not wait on xcodebuild or
-      // on a process list, and it does not ask which account is signed in.
-      if (beyond(have)) {
-        log('profiles are still valid beyond the renewal window');
-        return { state: 'current', message: '' };
-      }
-      adoptFloor(have);
       let baselineIdentities = '';
       const pinOk = async () => {
         try { baselineIdentities = await identities(signal); }
@@ -1026,129 +1028,6 @@ function create({
         }
         return pinnedIdentity(baselineIdentities);
       };
-      const deadlineLive = () => !(waitMs > 0) || now() - started < waitMs;
-      const rescanAdopt = async () => {
-        try { found = await readSet(); }
-        catch (error) {
-          signal.throwIfAborted();
-          return 0;
-        }
-        const expiry = earliestUsable(found, udid, now());
-        if (expiry > 0) adoptFloor(expiry);
-        return expiry;
-      };
-      // A waited check is not permission to launch. above is null before any attempt; on a retry
-      // it is the expiry already observed, and only a strictly higher validated set is a different one.
-      const qualifies = (expiry, above) => beyond(expiry) && meets(expiry) && (above == null || expiry > above);
-      const acceptSet = (expiry, above) => {
-        if (!qualifies(expiry, above)) return null;
-        log('profiles are still valid beyond the renewal window');
-        return { state: 'current', message: '' };
-      };
-      if (!await account(signal)) return { state: 'account', message: SIGN_IN };
-      if (!await pinOk()) return { state: 'failed', message: NO_CERT };
-      // A private copy: the app's own Resources stay untouched (and signed).
-      await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
-      // Idle once before profiles move. A wait here rescans before anything is renamed.
-      for (;;) {
-        signal.throwIfAborted();
-        if (!deadlineLive()) {
-          const ready = acceptSet(await rescanAdopt(), null);
-          return ready || { state: 'failed', message: FAILED };
-        }
-        const early = await clearToBuild(signal, started);
-        if (!early.ok || !deadlineLive()) {
-          const ready = acceptSet(await rescanAdopt(), null);
-          return ready || { state: 'failed', message: FAILED };
-        }
-        if (!early.waited) break;
-        const ready = acceptSet(await rescanAdopt(), null);
-        if (ready) return ready;
-      }
-      const vacated = new Set();
-      const snapshot = { image: new Map(), failed: new Set() };
-      for (const dir of eligibleDirs) {
-        let entries;
-        try { entries = await fs.readdir(dir, { withFileTypes: true }); }
-        catch (error) {
-          if (error.code !== 'ENOENT') snapshot.failed.add(path.resolve(dir));
-          continue;
-        }
-        for (const entry of entries) {
-          if (!entry.isFile() || !entry.name.endsWith('.mobileprovision')) continue;
-          const file = path.resolve(dir, entry.name);
-          try {
-            const st = await fs.lstat(file);
-            if (st.isFile()) snapshot.image.set(file, true);
-          } catch { /* an unreadable name is not a baseline */ }
-        }
-      }
-      const moveAside = async () => {
-        const moving = found.filter((profile) => path.resolve(path.dirname(profile.file)) === xcodeDir);
-        if (!moving.length) return;
-        backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
-        for (const profile of moving) {
-          const from = path.resolve(profile.file);
-          await fs.rename(profile.file, path.join(backup, profile.name));
-          vacated.add(from);
-        }
-        log(`moved aside ${moving.map((profile) => `${profile.id} ${profile.name}`).join(', ')}`);
-      };
-      const unwindMoved = async () => {
-        if (!backup) return;
-        const cleanup = new AbortController();
-        let restored = false;
-        try { restored = await restoreOccupied(backup, eligibleDirs, work, cleanup.signal, false); }
-        catch { restored = false; }
-        if (restored) backup = null;
-      };
-      // A rejected file is held aside only when this attempt vacated its path, or the watched
-      // directory listed successfully and the name is new, and the file decodes as TwinDesk for
-      // this device. Another device, an unreadable file, and a directory we could not list stay.
-      // The bytes are renamed, not deleted.
-      const holdRejected = async (file) => {
-        const dir = path.dirname(file);
-        const base = path.basename(file);
-        for (let i = 0; i < 1000; i += 1) {
-          const dest = path.join(dir, i === 0 ? `${base}.twindesk-held` : `${base}.twindesk-held-${i}`);
-          try { await fs.lstat(dest); }
-          catch (error) {
-            if (error.code !== 'ENOENT') return;
-            try { await fs.rename(file, dest); return; }
-            catch (renameError) {
-              if (renameError.code === 'EEXIST' || renameError.code === 'ENOENT') continue;
-              return;
-            }
-          }
-        }
-      };
-      quarantineRejected = async () => {
-        if (!work) return;
-        allowCoverage = false;
-        for (const dir of eligibleDirs) {
-          if (snapshot.failed.has(path.resolve(dir))) continue;
-          let entries;
-          try { entries = await fs.readdir(dir, { withFileTypes: true }); }
-          catch { continue; }
-          for (const entry of entries) {
-            if (!entry.isFile() || !entry.name.endsWith('.mobileprovision')) continue;
-            const file = path.resolve(dir, entry.name);
-            const known = snapshot.image.has(file);
-            if (known && !vacated.has(file)) continue;
-            let facts = null;
-            try { facts = await inspect(file, work, signal); }
-            catch (error) {
-              signal.throwIfAborted();
-              facts = null;
-            }
-            if (!facts || !facts.devices.includes(udid)) continue;
-            await holdRejected(file);
-          }
-        }
-      };
-      await moveAside();
-      const argv = args(path.join(work, 'project'), udid);
-      const commandLine = ['/usr/bin/xcrun', ...argv].join(' ');
       const guard = async (baselineList) => {
         let list;
         try { list = await identities(signal); }
@@ -1156,23 +1035,215 @@ function create({
           signal.throwIfAborted();
           const blocked = { state: 'failed', message: FAILED, identityCheckFailed: true };
           blockedResult = blocked;
+          identityVerified = false;
           allowCoverage = false;
-          try { log(`could not read signing identities after renewal: ${redact(error.code || error.message)}`); }
-          catch { /* the blocked result is already recorded */ }
+          safeLog(`could not read signing identities after renewal: ${redact(error.code || error.message)}`);
           return blocked;
         }
         const had = new Set(developmentIdentities(baselineList));
         const added = developmentIdentities(list).filter((sha) => !had.has(sha));
-        if (!added.length) return null;
+        if (!added.length) {
+          identityVerified = true;
+          return null;
+        }
         const blocked = { state: 'failed', message: NEW_CERT, identities: added, identityCheckFailed: true };
         blockedResult = blocked;
+        identityVerified = false;
         allowCoverage = false;
-        try { log(`new Apple Development identity after renewal: ${added.join(', ')} (not revoked)`); }
-        catch { /* the blocked result is already recorded */ }
+        safeLog(`new Apple Development identity after renewal: ${added.join(', ')} (not revoked)`);
         return blocked;
+      };
+      // A leftover backup is an unverified attempt, including one that moved nothing. A saved
+      // identity list is the baseline from before that attempt. Live files newer than the backup
+      // are not a cache hit. Original bytes stay in the backup until a later check passes.
+      const measure = async (dirs) => {
+        const scratch = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
+        try {
+          const quality = { complete: true };
+          const foundNow = [];
+          let max = 0;
+          let count = 0;
+          for (const dir of dirs) {
+            let names = [];
+            try { names = await fs.readdir(dir); }
+            catch { quality.complete = false; continue; }
+            count += names.filter((name) => name.endsWith('.mobileprovision')).length;
+            try { foundNow.push(...await scanDir(dir, udid, scratch, signal, quality)); }
+            catch (error) {
+              signal.throwIfAborted();
+              quality.complete = false;
+            }
+          }
+          for (const profile of foundNow) if (profile.expires > max) max = profile.expires;
+          return { complete: quality.complete, expiry: quality.complete ? earliestUsable(foundNow, udid, now()) : 0, max, count };
+        } finally {
+          await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+        }
+      };
+      const readBaseline = async (dirs) => {
+        for (const dir of dirs) {
+          try { return await fs.readFile(path.join(dir, '.identity-baseline'), 'utf8'); }
+          catch (error) { if (error.code !== 'ENOENT') return null; }
+        }
+        return null;
+      };
+      const preexisting = await backupDirs();
+      let holdWitness = false;
+      if (preexisting.length) {
+        const saved = await readBaseline(preexisting);
+        if (saved != null) {
+          if (!await pinOk()) return { state: 'failed', message: NO_CERT };
+          const had = new Set(developmentIdentities(saved));
+          const added = developmentIdentities(baselineIdentities).filter((sha) => !had.has(sha));
+          if (added.length) {
+            identityVerified = false;
+            allowCoverage = false;
+            for (const dir of preexisting) {
+              try { await retainOriginals(dir); } catch { /* the backup remains the witness */ }
+            }
+            const blocked = { state: 'failed', message: NEW_CERT, identities: added, identityCheckFailed: true };
+            blockedResult = blocked;
+            safeLog(`new Apple Development identity after renewal: ${added.join(', ')} (not revoked)`);
+            return blocked;
+          }
+          // The saved list matches. Live files newer than this backup are still unverified output.
+          const snap = await measure(preexisting);
+          const live = await measure([profileDir]);
+          const unverifiedOutput = (snap.max > 0 && live.max > snap.max) || (snap.count === 0 && live.count > 0);
+          if (unverifiedOutput && snap.complete && beyond(snap.expiry)) {
+            for (const dir of preexisting) {
+              try { await retainOriginals(dir); } catch { /* the backup remains the witness */ }
+            }
+            safeLog('profiles are still valid beyond the renewal window');
+            return { state: 'current', message: '' };
+          }
+          holdWitness = unverifiedOutput;
+        }
+      }
+      if (!holdWitness) {
+        if (!await restoreFree(signal)) return { state: 'failed', message: FAILED };
+        if (!await restoreOccupiedBackups(eligibleDirs, null, signal, false)) return { state: 'failed', message: FAILED };
+      }
+      work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
+      const scanQuality = { complete: true };
+      const readSet = async () => {
+        scanQuality.complete = true;
+        const foundNow = [];
+        for (const dir of eligibleDirs) {
+          try { foundNow.push(...await scanDir(dir, udid, work, signal, scanQuality)); }
+          catch (error) {
+            signal.throwIfAborted();
+            scanQuality.complete = false;
+          }
+        }
+        return foundNow;
+      };
+      let found = await readSet();
+      let have = scanQuality.complete ? earliestUsable(found, udid, now()) : 0;
+      // A cache that is already valid, and that has no pending attempt, is signed from disk.
+      if (!preexisting.length && beyond(have)) {
+        safeLog('profiles are still valid beyond the renewal window');
+        return { state: 'current', message: '' };
+      }
+      if (scanQuality.complete && !holdWitness) adoptFloor(have);
+      const deadlineLive = () => !(waitMs > 0) || now() - started < waitMs;
+      const rescanAdopt = async () => {
+        try { found = await readSet(); }
+        catch (error) {
+          signal.throwIfAborted();
+          scanQuality.complete = false;
+          return 0;
+        }
+        if (!scanQuality.complete) return 0;
+        const expiry = earliestUsable(found, udid, now());
+        if (expiry > 0) adoptFloor(expiry);
+        return expiry;
+      };
+      // above is null on the first attempt. A retry passes the last complete expiry, and only a
+      // strictly higher complete set is a different one. An incomplete scan is not evidence.
+      const qualifies = (expiry, above) => beyond(expiry) && meets(expiry) && (above == null || expiry > above);
+      const acceptSet = async (above) => {
+        if (holdWitness) return null;
+        const expiry = await rescanAdopt();
+        if (!qualifies(expiry, above)) return null;
+        safeLog('profiles are still valid beyond the renewal window');
+        return { state: 'current', message: '' };
+      };
+      if (preexisting.length && !holdWitness && beyond(have)) {
+        safeLog('profiles are still valid beyond the renewal window');
+        return { state: 'current', message: '' };
+      }
+      if (!await account(signal)) return { state: 'account', message: SIGN_IN };
+      if (!await pinOk()) return { state: 'failed', message: NO_CERT };
+      // A private copy: the app's own Resources stay untouched (and signed).
+      await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
+      const argv = args(path.join(work, 'project'), udid);
+      const commandLine = ['/usr/bin/xcrun', ...argv].join(' ');
+      let displaced = false;
+      const moveAside = async () => {
+        // A pending snapshot stays the witness. Files moved for this launch go beside the work
+        // copy so they are not added to that snapshot and are not a second cache.
+        if (holdWitness) {
+          const aside = path.join(work, 'aside');
+          await fs.mkdir(aside, { recursive: true });
+          const moving = found.filter((profile) => path.resolve(path.dirname(profile.file)) === xcodeDir);
+          for (const profile of moving) {
+            let dest = path.join(aside, profile.name);
+            try { await fs.lstat(dest); dest = await freeProvisionName(aside, profile.name); }
+            catch (error) { if (error.code !== 'ENOENT') throw error; }
+            await fs.rename(profile.file, dest);
+          }
+          if (moving.length) safeLog(`moved aside ${moving.map((profile) => `${profile.id} ${profile.name}`).join(', ')}`);
+          return;
+        }
+        if (!backup) {
+          backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
+          if (baselineIdentities) {
+            await fs.writeFile(path.join(backup, '.identity-baseline'), baselineIdentities, { flag: 'wx', mode: 0o600 }).catch((error) => {
+              if (error.code !== 'EEXIST') throw error;
+            });
+          }
+        }
+        const moving = found.filter((profile) => path.resolve(path.dirname(profile.file)) === xcodeDir);
+        if (!moving.length) return;
+        for (const profile of moving) {
+          let dest = path.join(backup, profile.name);
+          try { await fs.lstat(dest); dest = await freeProvisionName(backup, profile.name); }
+          catch (error) { if (error.code !== 'ENOENT') throw error; }
+          await fs.rename(profile.file, dest);
+        }
+        safeLog(`moved aside ${moving.map((profile) => `${profile.id} ${profile.name}`).join(', ')}`);
+      };
+      const unwindMoved = async () => {
+        if (holdWitness) {
+          if (!displaced || attemptStarted) return;
+          const aside = path.join(work, 'aside');
+          let names = [];
+          try { names = await fs.readdir(aside); } catch { displaced = false; return; }
+          for (const name of names.filter((entry) => entry.endsWith('.mobileprovision'))) {
+            const source = path.join(aside, name);
+            const target = path.join(profileDir, name);
+            try { await fs.lstat(target); continue; }
+            catch (error) { if (error.code !== 'ENOENT') throw error; }
+            await fs.rename(source, target);
+          }
+          displaced = false;
+          return;
+        }
+        if (!backup || !displaced || attemptStarted) return;
+        const cleanup = new AbortController();
+        let restored = false;
+        try { restored = await restoreOccupied(backup, eligibleDirs, work, cleanup.signal, false); }
+        catch { restored = false; }
+        if (restored) {
+          displaced = false;
+          backup = null;
+        }
       };
       const execCommand = async () => {
         signal.throwIfAborted();
+        identityVerified = false;
+        attemptStarted = true;
         let stdout = '';
         let stderr = '';
         let message = '';
@@ -1191,60 +1262,115 @@ function create({
           else code = 1;
         }
         const output = `${stdout}\n${stderr}\n${message}`;
-        // The blocked result is recorded inside guard, before its log line.
         const blocked = await guard(baselineIdentities);
         const failed = code !== 0 && code !== '0';
         if (failed) {
           const wroteStderr = stderr !== '';
-          log(`command: ${commandLine}; status: ${code}; ${wroteStderr ? 'stderr' : 'message'}: ${detailText(wroteStderr ? stderr : message)}`);
+          safeLog(`command: ${commandLine}; status: ${code}; ${wroteStderr ? 'stderr' : 'message'}: ${detailText(wroteStderr ? stderr : message)}`);
         }
         return { output, stdout, stderr, message, code, failed, blocked };
       };
-      // The process check sits after the profile move and immediately before exec. A check that
-      // waits or finds the deadline already gone unwinds and rescans; that wait does not launch.
+      // Pin, then one idle observation. Profiles move only after idle, and the next idle
+      // observation is the last awaited step before launch. A busy result unwinds first.
       const launchIfIdle = async (above) => {
-        let prepared = backup != null;
+        let told = false;
+        let waited = false;
+        let inventoryFailures = 0;
         for (;;) {
           signal.throwIfAborted();
-          if (!prepared) {
-            await moveAside();
-            prepared = true;
+          if (waited && !deadlineLive()) {
+            await unwindMoved();
+            safeLog('the renewal wait ended before a build could start');
+            return await acceptSet(above) || { state: 'failed', message: FAILED };
           }
           if (!deadlineLive()) {
             await unwindMoved();
-            return acceptSet(await rescanAdopt(), above) || { state: 'failed', message: FAILED };
+            return await acceptSet(above) || { state: 'failed', message: FAILED };
           }
-          const gate = await clearToBuild(signal, started);
-          signal.throwIfAborted();
-          if (!gate.ok || gate.waited || !deadlineLive()) {
+          if (!await pinOk()) {
             await unwindMoved();
-            const ready = acceptSet(await rescanAdopt(), above);
-            if (ready) return ready;
-            if (!gate.ok || !deadlineLive() || backup) return { state: 'failed', message: FAILED };
-            prepared = false;
+            return { state: 'failed', message: NO_CERT };
+          }
+          if (!deadlineLive()) {
+            await unwindMoved();
+            return await acceptSet(above) || { state: 'failed', message: FAILED };
+          }
+          let commands;
+          try {
+            commands = await processList(signal);
+            inventoryFailures = 0;
+          } catch (error) {
+            signal.throwIfAborted();
+            inventoryFailures += 1;
+            const remaining = waitMs - (now() - started);
+            if (inventoryFailures > 1 || !(remaining > 0)) {
+              await unwindMoved();
+              safeLog(`could not list processes before xcodebuild: ${redact(error.code || error.message)}`);
+              return { state: 'failed', message: FAILED };
+            }
+            await unwindMoved();
+            await sleep(Math.min(pollMs, remaining), signal);
+            waited = true;
             continue;
           }
-          if (!await pinOk()) return { state: 'failed', message: NO_CERT };
+          signal.throwIfAborted();
+          if (!deadlineLive()) {
+            await unwindMoved();
+            if (waited) safeLog('the renewal wait ended before a build could start');
+            return await acceptSet(above) || { state: 'failed', message: FAILED };
+          }
+          if (commands.some((entry) => isXcodebuild(entry))) {
+            if (displaced && attemptStarted && backup) {
+              try { await retainOriginals(backup); } catch { /* the witness stays */ }
+              displaced = false;
+            } else {
+              await unwindMoved();
+            }
+            const remaining = waitMs - (now() - started);
+            if (!(remaining > 0)) {
+              safeLog('another xcodebuild is still running');
+              return await acceptSet(above) || { state: 'failed', message: FAILED };
+            }
+            if (!told) { safeLog('waiting for another xcodebuild'); told = true; }
+            await sleep(Math.min(pollMs, remaining), signal);
+            waited = true;
+            const ready = await acceptSet(above);
+            if (ready) return ready;
+            continue;
+          }
+          if (!displaced) {
+            found = await readSet();
+            await moveAside();
+            displaced = true;
+            continue;
+          }
+          signal.throwIfAborted();
+          if (!deadlineLive()) {
+            await unwindMoved();
+            return await acceptSet(above) || { state: 'failed', message: FAILED };
+          }
           return null;
         }
-      };
-      const stopBlocked = async () => {
-        await quarantineRejected();
-        return blockedResult;
       };
       let held = await launchIfIdle(null);
       if (held) return held;
       let captured = await execCommand();
-      if (captured.blocked) return await stopBlocked();
+      displaced = false;
+      if (captured.blocked) return blockedResult;
       if (captured.failed && transientToolchain(captured.output)) {
-        let seenExpiry = null;
-        try {
-          seenExpiry = earliestUsable(await readSet(), udid, now());
-          if (seenExpiry > 0) adoptFloor(seenExpiry);
-        } catch (error) {
-          signal.throwIfAborted();
-          seenExpiry = null;
-        }
+        const observe = async () => {
+          try {
+            const scanned = await readSet();
+            const complete = scanQuality.complete;
+            const expiry = complete ? earliestUsable(scanned, udid, now()) : 0;
+            if (complete && expiry > 0) adoptFloor(expiry);
+            return { complete, expiry };
+          } catch (error) {
+            signal.throwIfAborted();
+            return { complete: false, expiry: 0 };
+          }
+        };
+        const seen = await observe();
         let pause = retryWaitMs;
         if (waitMs > 0) {
           const left = waitMs - (now() - started);
@@ -1252,60 +1378,55 @@ function create({
           pause = Math.min(retryWaitMs, left);
         }
         await sleep(pause, signal);
-        let afterExpiry = null;
-        try {
-          afterExpiry = earliestUsable(await readSet(), udid, now());
-          if (afterExpiry > 0) adoptFloor(afterExpiry);
-        } catch (error) {
-          signal.throwIfAborted();
-          afterExpiry = null;
-        }
-        if (seenExpiry != null && afterExpiry != null && afterExpiry > seenExpiry && beyond(afterExpiry) && meets(afterExpiry)) {
-          log('profiles are still valid beyond the renewal window');
+        const after = await observe();
+        if (seen.complete && after.complete && after.expiry > seen.expiry && beyond(after.expiry) && meets(after.expiry)) {
+          safeLog('profiles are still valid beyond the renewal window');
           return { state: 'current', message: '' };
         }
-        held = await launchIfIdle(seenExpiry == null ? Number.POSITIVE_INFINITY : seenExpiry);
+        held = await launchIfIdle(seen.complete ? seen.expiry : Number.POSITIVE_INFINITY);
         if (held) return held.state === 'current' ? held : withCause(held, captured.stderr, captured.message, captured.stdout);
-        log('transient Metal toolchain or IDESimulatorFoundation download error; retrying once');
+        safeLog('transient Metal toolchain or IDESimulatorFoundation download error; retrying once');
         captured = await execCommand();
-        if (captured.blocked) return await stopBlocked();
+        displaced = false;
+        if (captured.blocked) return blockedResult;
       }
       const outcome = classify(captured.output, captured.code);
       if (outcome.state !== 'current') return withCause(outcome, captured.stderr, captured.message, captured.stdout);
       const fresh = await readSet();
-      const replacement = earliestUsable(fresh, udid, now());
+      const replacement = scanQuality.complete ? earliestUsable(fresh, udid, now()) : 0;
       if (replacement > 0) adoptFloor(replacement);
       if (!meets(replacement)) {
-        log('the new profiles don’t meet the device, identity, platform, or expiry checks');
+        safeLog('the new profiles don’t meet the device, identity, platform, or expiry checks');
         return { state: 'failed', message: FAILED };
       }
       allowCoverage = true;
       const when = (id) => fresh.filter((profile) => profile.id === id && usable(profile, udid, now()))
         .reduce((max, profile) => Math.max(max, profile.expires), 0);
-      log(`renewed ${IDS.map((id) => `${id} until ${new Date(when(id) * 1000).toISOString()}`).join(', ')}`);
+      safeLog(`renewed ${IDS.map((id) => `${id} until ${new Date(when(id) * 1000).toISOString()}`).join(', ')}`);
       return { state: 'current', message: '', built: true };
     } catch (error) {
       signal.throwIfAborted();
-      if (blockedResult) {
-        try { await quarantineRejected(); }
-        catch (cleanupError) { signal.throwIfAborted(); }
-        return blockedResult;
-      }
-      log(`renewal stopped: ${redact(error.code || error.message)}`);
+      if (blockedResult) return blockedResult;
+      safeLog(`renewal stopped: ${redact(error.code || error.message)}`);
       return { state: 'failed', message: FAILED };
     } finally {
-      if (backup) {
+      try {
         const cleanup = new AbortController();
-        let restored = false;
+        const dirs = new Set(await backupDirs());
+        if (backup) dirs.add(backup);
+        let restored = true;
         try {
-          restored = work
-            ? await restoreOccupied(backup, eligibleDirs, work, cleanup.signal, allowCoverage)
-            : await restoreFreeNames(backup);
+          for (const dir of dirs) {
+            restored = (identityVerified
+              ? await restoreOccupied(dir, eligibleDirs, work, cleanup.signal, allowCoverage)
+              : await retainOriginals(dir)) && restored;
+          }
         } catch { restored = false; }
-        if (!restored) log(`profiles kept in ${backup}`);
+        if (!restored && backup) safeLog(`profiles kept in ${backup}`);
+        if (work) await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+      } finally {
+        releaseAll();
       }
-      if (work) await fs.rm(work, { recursive: true, force: true }).catch(() => {});
-      releaseAll();
     }
   }
 
@@ -1318,7 +1439,11 @@ function create({
     return await restoreOccupiedBackups(directories, workDir || null, active, false) && free;
   }
 
-  return { account, renew, scan, recover, useProfileDirs };
+  async function pendingAttempt() {
+    return (await backupDirs()).length > 0;
+  }
+
+  return { account, renew, scan, recover, useProfileDirs, pendingAttempt };
 }
 
 module.exports = {

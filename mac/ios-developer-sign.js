@@ -154,12 +154,37 @@ function create({
     return (await command(signal, '/usr/bin/plutil', ['-extract', key, format, '-o', '-', plist])).trim();
   }
 
+  const BACKUP_MARK = '.twindesk-profile-backup-';
+  async function witnessDirs() {
+    const found = [];
+    const seen = new Set();
+    for (const dir of profileDirs) {
+      let names = [];
+      try { names = await fs.readdir(path.dirname(dir)); }
+      catch { continue; }
+      for (const name of names) {
+        if (!name.startsWith(BACKUP_MARK)) continue;
+        const full = path.join(path.dirname(dir), name);
+        if (seen.has(full)) continue;
+        seen.add(full);
+        try { await fs.lstat(path.join(full, '.identity-baseline')); }
+        catch { continue; }
+        found.push(full);
+      }
+    }
+    return found;
+  }
+
   async function profiles(work, udid, signal) {
     const chosen = new Map();
     let expired = false; // a profile that passed every check but has run out
     const plist = path.join(work, 'profile.plist');
     const now = Date.now();
-    for (const dir of profileDirs) {
+    // A backup is the verified snapshot of an attempt that has not passed identity check.
+    // Until it is gone, only those bytes are eligible. Live files stay where they are.
+    const witnessed = await witnessDirs();
+    const sourceDirs = witnessed.length ? witnessed : profileDirs;
+    for (const dir of sourceDirs) {
       let files;
       try { files = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
         if (error.code === 'ENOENT') continue;
@@ -278,7 +303,8 @@ function create({
     if (typeof udid !== 'string' || !UDID.test(udid)) return 0;
     const exact = udid.toUpperCase();
     const stamps = [];
-    for (const dir of profileDirs) {
+    const witnessed = await witnessDirs();
+    for (const dir of [...profileDirs, ...witnessed]) {
       let files;
       try { files = await fs.readdir(dir, { withFileTypes: true }); } catch (error) {
         if (error.code === 'ENOENT') continue;
@@ -323,11 +349,17 @@ function create({
         const dir = await fs.mkdtemp(path.join(work, 'profiles-'));
         try { return await profiles(dir, target.udid, signal); } finally { await fs.rm(dir, { recursive: true, force: true }); }
       };
+      let pendingAttempt = false;
+      if (renewer && typeof renewer.pendingAttempt === 'function') pendingAttempt = await renewer.pendingAttempt() === true;
       let selectedProfiles = null;
       let missing = null;
-      try { selectedProfiles = await scan(); } catch (error) {
-        signal.throwIfAborted();
-        missing = error;
+      // A pending backup is an unverified attempt. Do not treat the live directory as the snapshot
+      // until that attempt has been resolved under the renewal lock.
+      if (!pendingAttempt) {
+        try { selectedProfiles = await scan(); } catch (error) {
+          signal.throwIfAborted();
+          missing = error;
+        }
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
       // The bytes already accepted for this device. A later scan can fail or find a worse set;
@@ -337,7 +369,8 @@ function create({
       const windowSec = Number(renewWithin) > 0 ? Number(renewWithin) : 3 * 86400;
       const windowMs = windowSec * 1000;
       // All three targets valid beyond the window: re-sign the stored IPA and do not run xcodebuild.
-      const needsRenew = !selectedProfiles || before * 1000 - Date.now() <= windowMs;
+      // A pending attempt is resolved first, for both manual and automatic refresh.
+      const needsRenew = pendingAttempt || !selectedProfiles || before * 1000 - Date.now() <= windowMs;
       if (renewer && needsRenew) {
         let outcome;
         try {
@@ -378,6 +411,10 @@ function create({
           missing = null;
         } else if (snapshotFresh) {
           selectedProfiles = cachedProfiles;
+          missing = null;
+        } else if (pendingAttempt && identityBlocked && scannedUsable) {
+          // The backup is the verified snapshot. The live files from the interrupted attempt are not.
+          selectedProfiles = scanned;
           missing = null;
         } else {
           selectedProfiles = null;
