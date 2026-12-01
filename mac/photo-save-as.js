@@ -3,7 +3,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 
 function suggestedName(name) {
   const base = typeof name === 'string' ? name.split(/[\\/]/).pop() : '';
@@ -24,11 +23,8 @@ function destination(file) {
   return { dir, final, previous, directory: entry(dir) };
 }
 
-function stage(target) {
-  const { dir, directory } = target;
+function checkDirectory({ dir, directory }) {
   if (!sameObject(directory, entry(dir))) throw new Error('The destination folder changed');
-  const tmp = path.join(dir, `.twindesk-${crypto.randomUUID()}.part`);
-  return { tmp, fd: fs.openSync(tmp, 'wx', 0o600) };
 }
 
 function sameObject(a, b) {
@@ -38,19 +34,13 @@ function sameObject(a, b) {
 function pathKey(file) {
   // Two receivers can name the same folder through different paths.
   let dir = path.dirname(file);
-  try { dir = fs.realpathSync(dir); } catch { /* it hasn't been created yet */ }
+  try { dir = fs.realpathSync.native(dir); } catch { /* it hasn't been created yet */ }
   return path.join(dir, path.basename(file)).normalize('NFC').toLowerCase();
 }
 
-function contains(reserved, file) {
-  const top = pathKey(reserved);
-  const dest = pathKey(file);
-  return dest === top || dest.startsWith(top + path.sep);
-}
-
 function publish(target, tmp) {
-  const { dir, final, previous, directory } = target;
-  if (!sameObject(directory, entry(dir))) throw new Error('The destination folder changed');
+  const { final, previous } = target;
+  checkDirectory(target);
   if (!previous) {
     fs.linkSync(tmp, final); // atomic no-clobber even if a file appeared during the transfer
     return;
@@ -64,7 +54,7 @@ function publish(target, tmp) {
 
 function discard(tmp) {
   try { fs.unlinkSync(tmp); }
-  catch (e) { if (e.code !== 'ENOENT') console.warn('[photo save as] staging cleanup:', e.code); }
+  catch (e) { if (e.code !== 'ENOENT') console.warn('[drop] staging cleanup:', e.code); }
 }
 
 function action(drop, getWindow, t) {
@@ -91,4 +81,4 @@ function action(drop, getWindow, t) {
   } });
 }
 
-module.exports = { action, stage, publish, discard, contains, pathKey };
+module.exports = { action, checkDirectory, publish, discard, pathKey };

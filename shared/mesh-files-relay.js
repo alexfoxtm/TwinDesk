@@ -192,7 +192,9 @@ class FilesRelay {
         }
         return this.current(b) && this.send(source, ws, m);
       };
-      b.receiver = this.makeReceiver(b.input, dir, target.id, received => this.forward(b, received));
+      b.receiver = this.makeReceiver(b.input, dir, target.id, received => this.forward(b, received), {
+        deviceId: source.id, socket: ws, live: () => this.active.get(source.id) === b && this.current(b),
+      });
     }
     b.timer.refresh();
     b.files.add(msg.id);

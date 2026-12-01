@@ -30,9 +30,10 @@ const { DragIn } = require('./dragin');
 const DESKTOP = path.join(os.homedir(), 'Desktop');
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const MAX_RECENT = 20;
-const reservedPaths = new Map(); // all Drop instances can receive into the same folder
+const reservedPaths = new Set(); // all Drop instances can receive into the same folder
 const stagingDirs = new Map();
-const MAX_NAME_ATTEMPTS = 10000;
+const MAX_NUMBERED_NAMES = 10000;
+const RANDOM_NAME_ATTEMPTS = 16;
 // Received bytes are written in order but off the main thread's way (a write chain per file);
 // fast files (shared/fastfile.js) pause the transfer while more than this waits for the disk.
 const HIGH_WATER = 8 * 1024 * 1024;
@@ -66,16 +67,17 @@ function directoryKey(dir) {
   return `${dev}:${ino}`;
 }
 
-// "name.ext", "name 2.ext", "name 3.ext"…
-function uniquePath(dir, name, claim = null, stage = stagingDirs.get(directoryKey(dir))) {
+// "name.ext", "name 2.ext", "name 3.ext"… then a bounded random suffix.
+function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))) {
   const ext = path.extname(name);
   const base = name.slice(0, name.length - ext.length);
-  for (let i = 1; i <= MAX_NAME_ATTEMPTS; i++) {
-    const p = path.join(dir, i === 1 ? name : `${base} ${i}${ext}`);
-    const pending = stage && path.join(stage.dir, path.basename(p));
-    if (fs.existsSync(p) || reservedPaths.has(photoSave.pathKey(p)) || (pending && fs.existsSync(pending))) continue;
+  for (let i = 1; i <= MAX_NUMBERED_NAMES + RANDOM_NAME_ATTEMPTS; i++) {
+    const suffix = i <= MAX_NUMBERED_NAMES ? String(i) : crypto.randomBytes(8).toString('hex');
+    const p = path.join(dir, i === 1 ? name : `${base} ${suffix}${ext}`);
+    if (fs.existsSync(p) || reservedPaths.has(photoSave.pathKey(p)) ||
+        (stage && fs.existsSync(path.join(stage.dir, path.basename(p))))) continue;
     try {
-      return claim ? claim(p) : p;
+      return claim(p);
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
     }
@@ -83,9 +85,9 @@ function uniquePath(dir, name, claim = null, stage = stagingDirs.get(directoryKe
   throw new Error('No unused name for the received file');
 }
 
-// Claim the leaf by its actual name on the destination filesystem, in a private staging
-// directory shared across receivers. The final path stays vacant until verified placement.
-function stageBatchFile(dir, name) {
+// Both receive paths claim their final spelling in one private staging directory on the
+// destination filesystem. Save As takes the exact name the user chose.
+function stageFile(dir, name, exact = false) {
   const parent = fs.realpathSync.native(dir);
   const key = directoryKey(parent);
   let stage = stagingDirs.get(key);
@@ -95,13 +97,28 @@ function stageBatchFile(dir, name) {
   }
   ++stage.count;
   try {
-    return uniquePath(dir, name, (final) => {
+    const claim = (final) => {
       const tmp = path.join(stage.dir, path.basename(final));
-      return { final, tmp, stage, fd: fs.openSync(tmp, 'wx', 0o644) };
-    }, stage);
+      const fd = fs.openSync(tmp, 'wx', exact ? 0o600 : 0o644);
+      return { final, tmp, stage, fd };
+    };
+    if (!exact) return uniquePath(dir, name, claim, stage);
+    const final = path.join(dir, name);
+    checkPhotoReservation(final);
+    return claim(final);
   } catch (e) {
     releaseStage(stage);
     throw e;
+  }
+}
+
+function checkPhotoReservation(final, own = null) {
+  const key = photoSave.pathKey(final);
+  if (key !== own && reservedPaths.has(key)) throw new Error('Another transfer is using the destination');
+  let dir = fs.realpathSync.native(path.dirname(final));
+  while (dir !== path.dirname(dir)) {
+    if (reservedPaths.has(photoSave.pathKey(dir))) throw new Error('Another transfer is using the destination');
+    dir = path.dirname(dir);
   }
 }
 
@@ -111,17 +128,24 @@ function releaseStage(stage) {
   try { fs.rmdirSync(stage.dir); } catch { /* already removed or still in use */ }
 }
 
+function sameDirectory(before, after) {
+  return after.isDirectory() && before.dev === after.dev && before.ino === after.ino &&
+    before.birthtimeNs === after.birthtimeNs && before.mtimeNs === after.mtimeNs &&
+    before.ctimeNs === after.ctimeNs;
+}
+
 async function verifiedFolder(top, files, live) {
   try {
-    const identity = statIdentity(await fs.promises.lstat(top));
-    if (!identity?.folder) return false;
+    const identity = await fs.promises.lstat(top, { bigint: true });
+    if (!identity.isDirectory()) return null;
     const root = await fs.promises.realpath(top);
     const entries = new Map();
     const folders = new Set();
+    const directories = new Map([[top, identity]]);
     for (const [file, receipt] of files) {
-      if (!live()) return false;
+      if (!live()) return null;
       const actual = await fs.promises.realpath(file);
-      if (!actual.startsWith(root + path.sep) || entries.has(actual)) return false;
+      if (!actual.startsWith(root + path.sep) || entries.has(actual)) return null;
       entries.set(actual, receipt);
       for (let dir = path.dirname(actual); dir !== root && !folders.has(dir); dir = path.dirname(dir)) folders.add(dir);
     }
@@ -131,16 +155,31 @@ async function verifiedFolder(top, files, live) {
         if (!live()) return false;
         const file = path.join(dir, entry.name);
         if (entry.isDirectory()) {
-          if (!folders.delete(file) || !await complete(file)) return false;
+          if (!folders.delete(file)) return false;
+          const stat = await fs.promises.lstat(file, { bigint: true });
+          if (!stat.isDirectory()) return false;
+          directories.set(file, stat);
+          if (!await complete(file)) return false;
         } else if (!entry.isFile() || !sameFile(entries.get(file), statIdentity(await fs.promises.lstat(file))) || !entries.delete(file)) {
           return false;
         }
       }
       return true;
     };
-    return await complete(root) && !entries.size && !folders.size
-      && sameFile(identity, statIdentity(await fs.promises.lstat(top)));
-  } catch { return false; } // an entry was moved or became unreadable
+    return await complete(root) && !entries.size && !folders.size ? directories : null;
+  } catch { return null; } // an entry was moved or became unreadable
+}
+
+// Scan membership asynchronously. Check the directory stamps again in the same turn that
+// publishes the results, including directories visited before another group yielded.
+function directoryUnchanged(dir, stat, read = fs.lstatSync) {
+  try { return !!stat && sameDirectory(stat, read(dir, { bigint: true })); }
+  catch { return false; }
+}
+
+function unchangedFolder(directories) {
+  for (const [dir, stat] of directories) if (!directoryUnchanged(dir, stat)) return false;
+  return true;
 }
 
 // Finder windows with their bounds {left, top, right, bottom} and folder.
@@ -173,11 +212,15 @@ class Drop extends EventEmitter {
     this.batches = new Map(); // Batch -> { kind, dir, count, done, ok, tops: Map, placed: Map }
     // Keep folders and file receipts for an interrupted Send files batch (file.offer cont).
     this.kept = new Map();
+    this.retired = new WeakMap(); // a live session cannot reopen its retired batch IDs
     if (server.fx) server.fx.pressure((id) => this.pressure(id)); // fast files wait for our disk
     // Fast files v2 (shared/fx2.js): the files engine writes the file into its tmp; we finish it.
     if (server.fx && server.fx.receiver) {
       server.fx.receiver(receiverHook({
-        find: (id) => { const t = this.active.get(id); return t && !t.ending && !t.photo ? t : null; },
+        find: (id) => {
+          const t = this.active.get(id);
+          return t && !t.ending && !t.discarded && !t.photo && (!t.attempt || this._batchLive(t.attempt)) ? t : null;
+        },
         progress: (t) => {
           if (t.got - (t.shown || 0) < 4 * 1024 * 1024) return;
           t.shown = t.got;
@@ -205,31 +248,45 @@ class Drop extends EventEmitter {
     });
     const receive = (m, ctx, ws) => {
       const t = this.active.get(m.id);
-      const b = ws && t?.batch && this.batches.get(t.batch);
-      if (b && b.conn !== ws) b.conn = null;
-      return !t?.photo || this._photoSource(t.photo, ctx, ws);
+      if (t?.photo) return this._photoSource(t.photo, ctx, ws);
+      const b = t?.attempt;
+      if (!b) return true;
+      if (!this._batchLive(b)) {
+        this._interruptBatch(t.batch, b);
+        return false;
+      }
+      // Wire delivery carries ingress; internal fast-file deliveries carry the live peer.
+      const source = connectionOf(ctx, ws ?? undefined);
+      return source?.conn === b.conn && source.deviceId === b.from;
     };
     on(P.T.FILE_CHUNK, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._chunk(m); });
     on(P.T.FILE_END, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._end(m); });
     on(P.T.FILE_CANCEL, (m, ctx, ws) => {
       if (!receive(m, ctx, ws)) return;
-      if (m.pause) this._paused(m.id);
-      else this._abort(m.id, 'cancelled', false);
+      const t = this.active.get(m.id);
+      if (!t?.attempt) return this._abort(m.id, 'cancelled', false);
+      if (m.pause && !t.attempt.finishing) return this._completeBatch(t.batch, t.attempt, true);
+      this._interruptBatch(t.batch, t.attempt, { cancelled: !m.pause, reply: !m.pause });
     });
-    server.on('closed', (ctx) => {
+    const routeChanged = () => {
       this.checkPhotoSave();
+      const route = this._batchRoute();
+      if (this.asked.open && this.asked.open.conn !== route?.conn) this.asked.clear();
+      for (const [batch, b] of this.batches) {
+        if (!this._batchLive(b, route)) this._interruptBatch(batch, b, { route });
+      }
+    };
+    server.on('closed', (ctx) => {
       this.asked.release(ctx); // Stop / Forget / the session replaced: this Save is over
+      routeChanged();
       if (!server.current) {
-        for (const [batch, b] of this.batches) {
-          this._keep(batch, b);
-          this._retireBatch(batch, b);
-        }
         for (const id of [...this.active.keys()]) this._abort(id, 'disconnected', false);
         this._changed();
       }
     });
-    server.on('transport', () => this.checkPhotoSave());
-    if (server.route) server.route.onState(() => this.checkPhotoSave());
+    server.on('client', routeChanged);
+    server.on('transport', routeChanged);
+    if (server.route) server.route.onState(routeChanged);
   }
 
   announceRelayReady() {
@@ -273,11 +330,15 @@ class Drop extends EventEmitter {
   // The phone was asked for files here (PhoneHub 'asked'): one Send from that session.
   allowAsked(session, ms) {
     const ws = typeof this.server.outbound === 'function' ? this.server.outbound(session) : undefined;
+    this.clearAsked();
     return this.asked.grant(session, ms, ws);
   }
 
   clearAsked() {
     this.asked.clear();
+    for (const [batch, b] of this.batches) {
+      if (b.askedGrant) this._interruptBatch(batch, b, { reply: false });
+    }
   }
 
   async savePhotoAs({ id, route, live, choose }) {
@@ -324,7 +385,10 @@ class Drop extends EventEmitter {
     }
     const name = path.basename(r.target.final);
     try {
-      const staged = photoSave.stage(r.target);
+      photoSave.checkDirectory(r.target);
+      const staged = stageFile(r.target.dir, name, true);
+      staged.reservation = photoSave.pathKey(staged.final);
+      reservedPaths.add(staged.reservation);
       this.active.set(m.id, { id: m.id, name, size, ...staged, photo: r, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
     } catch (e) {
       r.file = m.id;
@@ -387,32 +451,61 @@ class Drop extends EventEmitter {
     setTimeout(() => this.expected.delete(batch), 10 * 60 * 1000);
   }
 
+  _batchRoute() {
+    const ctx = this.server.current;
+    if (!ctx?.authed || ctx.released || !ctx.deviceId) return null;
+    const conn = this.server.outbound ? this.server.outbound(ctx) : connectionOf(ctx)?.conn;
+    if (!conn || conn.readyState !== 1 || conn.detached || conn.released) return null;
+    const session = this.server.route?.session;
+    // A host resume keeps its authenticated context. A different host or guest connection
+    // is a different sender, even when its device ID is the same.
+    const owner = session ? (session.linkUp ? conn : session.ctx) : ctx;
+    return owner ? { owner, conn, deviceId: ctx.deviceId } : null;
+  }
+
+  _batchLive(b, route = this._batchRoute()) {
+    return !!route && route.owner === b.owner && route.conn === b.conn && route.deviceId === b.from &&
+      (!b.askedGrant || (this.asked.open === b.askedGrant && this.asked.now() < b.askedGrant.until));
+  }
+
+  _sendBatchDone(message) {
+    if (this.server.sendNow) return this.server.sendNow(message);
+    return this.server.sendToClient(message);
+  }
+
   // One file of a Send files / paste batch.
   _offerBatch(m, refuse, ctx, ws) {
     const size = Number(m.size);
     const count = Number(m.count);
     if (typeof m.batch !== 'string' || !m.batch || !Number.isInteger(count) || count < 1) return refuse('bad_message');
     if (!Number.isFinite(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
+    const route = this._batchRoute();
+    const source = connectionOf(ctx, ws ?? undefined);
+    if (!route || source?.deviceId !== route.deviceId || source.conn !== route.conn || this.retired.get(route.owner)?.has(m.batch)) {
+      return refuse('not_allowed');
+    }
     let b = this.batches.get(m.batch);
+    if (b && !this._batchLive(b, route)) {
+      this._interruptBatch(m.batch, b, { route });
+      return refuse('not_allowed');
+    }
     if (!b) {
       const pasted = this.expected.get(m.batch);
       if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
-      const asked = m.drop === 'send' && this.asked.allow(ctx, m, ws);
+      const asked = m.drop === 'send' && this.asked.allow(ctx, m, ws ?? undefined);
       if (m.drop === 'send' && !this._accepts() && !asked) return refuse('not_allowed');
       const saved = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null;
-      const was = saved && saved.from === ctx?.deviceId ? saved : null;
+      const was = saved && saved.from === source.deviceId ? saved : null;
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { from: ctx?.deviceId, conn: ws || null, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(),
-        bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', reserved: new Set(),
-        askedGrant: !this._accepts() && asked ? this.asked.open : null }; // bytes: the batch's total, when the sender says
+      b = { from: source.deviceId, conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
+        bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(),
+        askedGrant: asked ? this.asked.open : null }; // bytes: the batch's total, when the sender says
       this.batches.set(m.batch, b);
       this.expected.delete(m.batch);
       if (asked) this.asked.take(m.batch);
     }
     if (b.finishing) return refuse('not_allowed');
-    if (ws && b.conn !== ws) b.conn = null;
-    if (b.askedGrant && (this.asked.open !== b.askedGrant || !this.asked.allow(ctx, m, ws))) return refuse('not_allowed');
     const rel = String(m.rel || m.name);
     const segs = rel.split('/').filter(Boolean).map(cleanName);
     if (!segs.length) segs.push(cleanName(m.name));
@@ -437,21 +530,23 @@ class Drop extends EventEmitter {
       const parent = top ? path.join(top, ...segs.slice(1, -1)) : b.dir;
       if (top) fs.mkdirSync(parent, { recursive: true });
       const name = segs.at(-1);
-      staged = stageBatchFile(parent, name);
+      staged = stageFile(parent, name);
       this._reservePath(b, staged.final);
     } catch (e) {
       console.error(`[drop] ${top || b.dir}: ${e.message}`);
-      this._batchStep(m.batch, false, rel, folder);
+      this._batchStep(m.batch, b, false, rel, folder);
       return refuse('not_allowed');
     }
-    this.active.set(m.id, { id: m.id, name: segs.at(-1), size, ...staged, top: top || staged.final, rel, folder, batch: m.batch, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
+    const t = { id: m.id, name: segs.at(-1), size, ...staged, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() };
+    this.active.set(m.id, t);
+    b.transfers.add(t);
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
 
   _reservePath(b, file) {
     const key = photoSave.pathKey(file);
-    reservedPaths.set(key, file);
+    reservedPaths.add(key);
     b.reserved.add(key);
   }
 
@@ -463,45 +558,96 @@ class Drop extends EventEmitter {
   _retireBatch(batch, b) {
     this.batches.delete(batch);
     this._releaseBatchPaths(b);
+    for (const t of b.transfers) {
+      this.active.delete(t.id);
+      if (!t.settled) this._discard(t);
+    }
+    b.transfers.clear();
   }
 
-  async _placedPaths(b, live, paused) {
+  _interruptBatch(batch, b, { route = this._batchRoute(), cancelled = false, reply = true } = {}) {
+    if (this.batches.get(batch) !== b) return;
+    this._retireBatch(batch, b);
+    let retired = this.retired.get(b.owner);
+    if (!retired) this.retired.set(b.owner, retired = new Set());
+    retired.add(batch);
+    if (!cancelled) this._keep(batch, b);
+    else {
+      const key = b.cont || batch;
+      const previous = this.kept.get(key);
+      if (previous === b.saved || previous === b.previous) this.kept.delete(key);
+    }
+    if (b.askedGrant && this.asked.open === b.askedGrant) this.asked.clear();
+    // A regular Send survives transport promotion on the same authenticated session.
+    // Settle it on that session's current route. Save grants never follow a new socket.
+    if (reply && !b.paused && route?.owner === b.owner && route.deviceId === b.from && (!b.askedGrant || route.conn === b.conn)) {
+      this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: false, files: b.ok, ...(cancelled ? { cancelled: true } : {}) });
+    }
+    this._changed();
+  }
+
+  async _verifiedGroups(b, live, paused) {
     const groups = new Map();
     const failedFolders = new Set(b.failed.values());
     for (const [file, { top, folder, receipt }] of b.placed) {
       let group = groups.get(top);
       if (!group) {
-        group = { folder, files: new Map(), current: false };
+        group = { folder, files: new Map() };
         groups.set(top, group);
       }
       group.files.set(file, receipt);
-      if (b.current.has(file)) group.current = true;
     }
-    let current = false;
-    const placed = [];
-    for (const [top, group] of groups) {
-      const { folder, files } = group;
+    const verified = [];
+    const parents = new Map();
+    for (const [top, { folder, files }] of groups) {
       if (!live()) return [];
-      if (!paused && folder && !failedFolders.has(folder) && await verifiedFolder(top, files, live)) {
-        placed.push(top);
-        if (group.current) current = true;
+      const directories = !paused && folder && !failedFolders.has(folder) && await verifiedFolder(top, files, live);
+      if (directories) {
+        verified.push({ top, files, directories });
         continue;
       }
+      const leaves = new Map();
       for (const [file, receipt] of files) {
         if (!live()) return [];
+        const parent = path.dirname(file);
+        if (!parents.has(parent)) {
+          parents.set(parent, await fs.promises.stat(parent, { bigint: true }).catch(() => null));
+        }
         const stat = await fs.promises.lstat(file).catch(() => null);
-        if (!stat || !sameFile(receipt, statIdentity(stat))) continue;
-        placed.push(file);
-        if (b.current.has(file)) current = true;
+        if (stat && sameFile(receipt, statIdentity(stat))) leaves.set(file, receipt);
+      }
+      verified.push({ files: leaves, parents });
+    }
+    return verified;
+  }
+
+  _placedPaths(b, groups) {
+    let current = false;
+    const placed = [];
+    const unchanged = new Map();
+    for (const { top, files, directories, parents } of groups) {
+      if (directories && unchangedFolder(directories)) {
+        placed.push(top);
+        for (const file of files.keys()) if (b.current.has(file)) { current = true; break; }
+      } else {
+        for (const [file, receipt] of files) {
+          // Recheck leaves only under changed directories. A flat batch shares one parent stamp.
+          const parent = path.dirname(file);
+          if (parents && !unchanged.has(parent)) {
+            unchanged.set(parent, directoryUnchanged(parent, parents.get(parent), fs.statSync));
+          }
+          if (!(parents && unchanged.get(parent)) && !sameFile(receipt, placedIdentity(file))) continue;
+          placed.push(file);
+          if (b.current.has(file)) current = true;
+        }
       }
     }
     return current ? placed : [];
   }
 
   // A batch file finished (or failed); after the last one: files.done, reveal, popup.
-  _batchStep(batch, ok, rel, folder) {
-    const b = this.batches.get(batch);
-    if (!b || b.finishing) return;
+  _batchStep(batch, b, ok, rel, folder) {
+    if (this.batches.get(batch) !== b || b.finishing) return;
     b.done++;
     if (ok) {
       b.ok++;
@@ -513,31 +659,28 @@ class Drop extends EventEmitter {
 
   async _completeBatch(batch, b, paused = false) {
     b.finishing = true;
-    if (paused) this._releaseBatchPaths(b);
-    const kept = paused && this._keep(batch, b);
-    const connection = () => {
-      const ctx = this.server.current;
-      if (ctx?.deviceId !== b.from || !ctx?.authed || ctx.released) return null;
-      return this.server.outbound ? this.server.outbound(ctx) : connectionOf(ctx)?.conn;
-    };
-    const owner = b.from ? connection() : null;
-    const live = () => this.batches.get(batch) === b && (!kept || this.kept.get(b.cont || batch) === kept)
-      && (!b.from || (!!owner && connection() === owner));
-    const placed = b.ok ? await this._placedPaths(b, live, paused) : [];
-    if (this.batches.get(batch) !== b) return;
-    const publish = live();
-    this._retireBatch(batch, b);
-    if (!paused) {
-      if (!publish || b.ok < b.count) this._keep(batch, b);
-      else if (b.cont) this.kept.delete(b.cont);
+    b.paused = paused;
+    if (paused) {
+      this._releaseBatchPaths(b);
+      for (const t of b.transfers) if (!t.settled) this._discard(t);
+      this._keep(batch, b);
     }
-    if (!publish || paused) {
-      if (publish && placed.length) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true });
+    const live = () => this.batches.get(batch) === b && this._batchLive(b) &&
+      (!b.saved || this.kept.get(b.cont || batch) === b.saved);
+    const verified = b.ok ? await this._verifiedGroups(b, live, paused) : [];
+    if (this.batches.get(batch) !== b) return;
+    if (!this._batchLive(b)) return this._interruptBatch(batch, b, { reply: !paused });
+    const placed = live() ? this._placedPaths(b, verified) : [];
+    this._retireBatch(batch, b);
+    if (paused) {
+      if (placed.length) this._remember({ name: placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`, size: 0, path: placed[0], ok: true });
       return this._changed();
     }
-    if (b.ok === b.count) this.asked.finish(batch, b.cont); // the asked-for transfer is in: the exception ends
+    if (b.ok < b.count) this._keep(batch, b);
+    else if (b.cont && this.kept.get(b.cont) === b.previous) this.kept.delete(b.cont);
+    if (b.ok === b.count && b.askedGrant && this.asked.open === b.askedGrant) this.asked.finish(batch, b.cont);
     const where = b.dir.replace(os.homedir(), '~');
-    this.server.sendToClient({ t: P.T.FILES_DONE, batch, ok: b.ok === b.count, where, files: b.ok });
+    this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok: b.ok === b.count, where, files: b.ok });
     const name = placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`;
     this._remember({ name, size: 0, path: placed[0] || null, ok: !!placed.length, ...(b.ok === b.count ? {} : { error: `${b.count - b.ok} of ${b.count} failed` }) });
     if (placed.length && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(placed[0]);
@@ -568,7 +711,7 @@ class Drop extends EventEmitter {
 
   _chunk(m) {
     const t = this.active.get(m.id);
-    if (!t || (t.photo && t.ending)) return;
+    if (!t || t.ending || t.settled || t.discarded) return;
     if (m.seq !== t.seq || (typeof m.data !== 'string' && !Buffer.isBuffer(m.data))) return this._abort(m.id, 'chunks out of order', true);
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
     if (t.got + buf.length > t.size) return this._abort(m.id, 'more data than offered', true);
@@ -601,7 +744,7 @@ class Drop extends EventEmitter {
   // waits for it), else null.
   pressure(id) {
     const t = this.active.get(id);
-    if (!t || t.pending <= HIGH_WATER) return null;
+    if (!t || t.discarded || t.pending <= HIGH_WATER) return null;
     return new Promise((resolve) => {
       const prev = t.wake;
       t.wake = () => { if (prev) prev(); resolve(); };
@@ -611,15 +754,16 @@ class Drop extends EventEmitter {
   // file.end: once every byte before it is on the disk.
   _end(m) {
     const t = this.active.get(m.id);
-    if (!t || t.ending) return;
+    if (!t || t.ending || t.settled || t.discarded) return;
     t.ending = true;
-    t.q.then(() => this._ended(t, m));
+    t.completion = t.q.then(() => this._ended(t, m));
   }
 
   async _ended(t, m) {
-    if (this.active.get(t.id) !== t) return; // aborted meanwhile
+    if (this.active.get(t.id) !== t || t.discarded) return; // aborted meanwhile
     const digest = t.hash.digest('hex');
-    const batch = t.batch && this.batches.get(t.batch);
+    const batch = t.attempt;
+    if (batch && !this._batchLive(batch)) return this._interruptBatch(t.batch, batch);
     const singleFile = batch?.kind === 'send' && batch.count === 1 && t.top === t.final;
     if (batch) {
       try { t.completedIdentity = statIdentity(fs.fstatSync(t.fd)); } catch (e) { t.err = t.err || e; }
@@ -636,41 +780,38 @@ class Drop extends EventEmitter {
       try {
         if (this.photoRequest !== t.photo || !t.photo.live() || Date.now() >= t.photo.until) throw new Error('The photo request expired');
         const target = t.photo.target;
-        // An ordinary incoming batch may already have reserved this name or its containing tree.
-        for (const p of reservedPaths.values()) {
-          if (photoSave.contains(p, target.final)) throw new Error('Another transfer is using the destination');
-        }
+        checkPhotoReservation(target.final, t.reservation);
         photoSave.publish(target, t.tmp);
       } catch (e) { error = e.message; }
-      photoSave.discard(t.tmp);
+      this._clearStage(t);
       return this._finishPhoto(t.photo, error);
     }
-    if (t.batch) {
-      if (!batch || batch.finishing) return this._abort(t.id, 'cancelled', false);
+    if (batch) {
+      if (batch.finishing) return;
+      let receipt;
       t.placing = true;
       try {
-        const receipt = await placeFile(t, t.final);
-        if (this.active.get(t.id) !== t || this.batches.get(t.batch) !== batch || batch.finishing) {
-          removePlaced(t.final, receipt);
-          if (this.active.get(t.id) === t) this._abort(t.id, 'cancelled', false);
-          return;
-        }
-        if (!sameFile(receipt, placedIdentity(t.final))) throw new Error('The received file moved during placement');
-        batch.placed.set(t.final, { top: t.top, folder: t.folder, receipt });
-        batch.current.add(t.final);
-        if (singleFile) batch.receipt = receipt;
+        receipt = await placeFile(t, t.final);
       } catch (e) {
-        if (this.active.get(t.id) === t) this._abort(t.id, e.message, true);
+        if (this.active.get(t.id) === t && !t.discarded) this._abort(t.id, e.message, true);
         return;
       } finally {
         t.placing = false;
-        try { if (this.active.get(t.id) !== t) fs.rmSync(t.tmp, { force: true }); }
-        finally { releaseStage(t.stage); }
+        this._clearStage(t);
       }
-      this.active.delete(t.id);
+      if (this.active.get(t.id) !== t || t.discarded || batch.finishing || !this._batchLive(batch)) {
+        removePlaced(t.final, receipt);
+        if (this.batches.get(t.batch) === batch && !this._batchLive(batch)) this._interruptBatch(t.batch, batch);
+        return;
+      }
+      if (!sameFile(receipt, placedIdentity(t.final))) return this._abort(t.id, 'The received file moved during placement', true);
+      batch.placed.set(t.final, { top: t.top, folder: t.folder, receipt });
+      batch.current.add(t.final);
+      if (singleFile) batch.receipt = receipt;
+      t.settled = true; // retain its ID for file.cancel until the whole attempt is terminal
       batch.doneBytes += t.size;
-      this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: true, path: t.final.replace(os.homedir(), '~') });
-      return this._batchStep(t.batch, true, t.rel, t.folder);
+      this._sendBatchDone({ t: P.T.FILE_DONE, id: t.id, ok: true, path: t.final.replace(os.homedir(), '~') });
+      return this._batchStep(t.batch, batch, true, t.rel, t.folder);
     }
     if (t.drag) {
       try {
@@ -694,14 +835,16 @@ class Drop extends EventEmitter {
     let final;
     try {
       fs.mkdirSync(dir, { recursive: true });
-      final = uniquePath(dir, t.name);
-      try {
-        fs.renameSync(t.tmp, final);
-      } catch (e) {
-        if (e.code !== 'EXDEV') throw e;
-        fs.copyFileSync(t.tmp, final); // temp folder on another volume
-        fs.rmSync(t.tmp, { force: true });
-      }
+      final = uniquePath(dir, t.name, (candidate) => {
+        try {
+          fs.linkSync(t.tmp, candidate);
+        } catch (e) {
+          if (e.code === 'EEXIST') throw e;
+          fs.copyFileSync(t.tmp, candidate, fs.constants.COPYFILE_EXCL);
+        }
+        return candidate;
+      });
+      fs.rmSync(t.tmp, { force: true });
     } catch (e) {
       fs.rmSync(t.tmp, { force: true });
       this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: false, error: e.message });
@@ -745,41 +888,51 @@ class Drop extends EventEmitter {
 
   // A Send files batch not finished: its folders, for the rest.
   _keep(batch, b) {
-    if (b.kind !== 'send') return;
-    const saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, at: Date.now() };
-    this.kept.set(b.cont || batch, saved);
+    if (b.kind !== 'send' || b.saved) return;
+    if (b.cont && this.kept.has(b.cont) && this.kept.get(b.cont) !== b.previous) return;
+    b.saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, at: Date.now() };
+    this.kept.set(b.cont || batch, b.saved);
     for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this.kept.delete(k);
-    return saved;
   }
 
-  // file.cancel {pause}: the sender paused its batch (shared/outbox.js): this file stops, and the
-  // batch ends here quietly, its folders kept for the rest.
-  _paused(id) {
-    const t = this.active.get(id);
-    const b = t && t.batch && this.batches.get(t.batch);
-    if (b && !b.finishing) this._completeBatch(t.batch, b, true);
-    this._abort(id, 'paused', false);
+  _clearStage(t) {
+    if (!t.stage) return;
+    try { photoSave.discard(t.tmp); }
+    finally {
+      if (t.reservation) reservedPaths.delete(t.reservation);
+      releaseStage(t.stage);
+      t.stage = null;
+    }
+  }
+
+  _discard(t) {
+    if (t.discarded) return;
+    t.discarded = true;
+    this._wake(t);
+    // After the writes in flight: closing the fd under them could hand its number to another file.
+    t.q.then(() => {
+      if (t.fd !== null) try { fs.closeSync(t.fd); } catch { /* already closed */ }
+      t.fd = null;
+      if (t.placing) return; // the placement continuation owns cleanup
+      if (t.stage) this._clearStage(t);
+      else if (!t.attempt) fs.rmSync(t.tmp, { force: true });
+    });
   }
 
   _abort(id, error, tell) {
     const t = this.active.get(id);
-    if (!t) return;
-    this.active.delete(id);
-    this._wake(t);
-    // After the writes in flight: closing the fd under them could hand its number to another file.
-    const placing = t.placing;
-    t.q.then(() => {
-      if (t.fd !== null) try { fs.closeSync(t.fd); } catch { /* already closed */ }
-      t.fd = null;
-      if (t.photo) photoSave.discard(t.tmp);
-      else if (!placing) {
-        try { fs.rmSync(t.tmp, { force: true }); }
-        finally { if (t.stage) releaseStage(t.stage); }
-      }
-    });
+    if (!t || t.settled || t.discarded) return;
+    const b = t.attempt;
+    if (b && !this._batchLive(b)) return this._interruptBatch(t.batch, b);
+    this._discard(t);
+    if (!b) this.active.delete(id);
     if (t.photo) return this._finishPhoto(t.photo, error);
-    if (tell) this.server.sendToClient({ t: P.T.FILE_DONE, id, ok: false, error });
-    if (t.batch) return this._batchStep(t.batch, false, t.rel, t.folder);
+    if (tell) {
+      const ack = { t: P.T.FILE_DONE, id, ok: false, error };
+      if (b) this._sendBatchDone(ack);
+      else this.server.sendToClient(ack);
+    }
+    if (b) return this._batchStep(t.batch, b, false, t.rel, t.folder);
     if (t.drag) {
       this.dragIn.arrived(t, false);
       return this._changed();
@@ -823,7 +976,7 @@ class Drop extends EventEmitter {
     let more = 0;
     for (const t of this.active.values()) {
       const b = t.batch && batches.get(t.batch);
-      if (b) b.got += t.got;
+      if (b) b.got += t.settled || t.discarded ? 0 : t.got;
       else if (receiving.length < 5) receiving.push({ name: t.name, size: t.size, got: t.got });
       else more++;
     }

@@ -39,10 +39,11 @@ const chunk = { t: T.FILE_CHUNK, id: 'file', seq: 0, data: bytes.toString('base6
 const socket = () => ({ readyState: 1, id: crypto.randomUUID() });
 
 function setup(t, mesh, transport = 'ip') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-photo-save-as-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'td-photo-save-as-'));
   t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
   const sent = [];
   const policies = [];
+  const routes = new Map();
   const ctx = { authed: true, deviceId: 'phone', name: 'Phone', os: OS.ANDROID, transport, ws: socket(), alt: socket() };
   const host = Object.assign(new EventEmitter(), {
     clients: new Map(),
@@ -52,6 +53,7 @@ function setup(t, mesh, transport = 'ip') {
     send(c, m) {
       if (m.t === T.HUB_POLICY) policies.push(this.socketFor(c));
       sent.push(m);
+      routes.set(m, this.socketFor(c));
       this.emit('sent', m);
     },
   });
@@ -100,7 +102,7 @@ function setup(t, mesh, transport = 'ip') {
     if (f) await f.q;
     await new Promise((resolve) => setImmediate(resolve));
   };
-  return { dir, ctx, host, settings, drop, receiver, hub, phone, receive, move, close, enable, click, requests, target, offer, flush, sent, policies };
+  return { dir, ctx, host, settings, drop, receiver, hub, phone, receive, move, close, enable, click, requests, target, offer, flush, sent, policies, routes };
 }
 
 test('Save As publishes only the verified single photo on its direct or selected mesh route', async (t) => {
@@ -279,6 +281,15 @@ test('pending equivalent names through directory aliases reserve independent pat
     fs.unlinkSync(probe);
     const completed = [a, b].map(batchDone);
     a.offer('a', { drop: 'send', rel: names[0] });
+    if (!folder && (equivalent || normalized)) {
+      a.enable();
+      electron.dialog.showSaveDialog = () => ({ filePath: path.join(alias, names[1]) });
+      assert.equal(await a.click(), true);
+      const [save] = a.requests();
+      a.offer(save.batch, { id: 'selected' });
+      assert.equal(a.sent.some(m => m.t === T.FILE_ACCEPT && m.id === 'selected'), false);
+      assert.equal(a.sent.find(m => m.t === T.FILES_DONE && m.batch === save.batch)?.ok, false);
+    }
     const other = Buffer.from('second fixture image');
     b.offer('b', { drop: 'send', rel: folder ? path.join(names[1], 'design.txt') : names[1], size: other.length });
     await Promise.all([receiveFile(a, 'file'), receiveFile(b, 'file', { data: other })]);
@@ -291,6 +302,31 @@ test('pending equivalent names through directory aliases reserve independent pat
     assert.deepEqual(fs.readFileSync(folder ? path.join(secondPath, 'design.txt') : secondPath), other);
     assert.equal(fs.readdirSync(a.dir).length, 2, 'reservations leave no staging folders');
   }
+
+  const s = setup(t, true);
+  s.enable();
+  s.settings.files.acceptDrops = true;
+  electron.dialog.showSaveDialog = () => ({ filePath: s.target });
+  assert.equal(await s.click(), true);
+  const [save] = s.requests();
+  s.offer(save.batch);
+  const received = batchDone(s);
+  s.offer('ordinary', { id: 'ordinary', drop: 'send', rel: path.basename(s.target) });
+  assert.equal((await receiveFile(s, 'ordinary')).ok, true);
+  assert.deepEqual((await received).placed, [path.join(s.dir, 'picked 2.jpg')]);
+  assert.equal((await receiveFile(s, 'file')).ok, true);
+  assert.deepEqual(fs.readFileSync(s.target), bytes);
+
+  for (let i = 1; i <= 10000; i++) {
+    fs.writeFileSync(path.join(s.dir, i === 1 ? 'crowded.txt' : `crowded ${i}.txt`), 'existing');
+  }
+  const crowded = batchDone(s);
+  s.offer('crowded', { id: 'crowded', drop: 'send', rel: 'crowded.txt' });
+  assert.equal((await receiveFile(s, 'crowded')).ok, true);
+  const [final] = (await crowded).placed;
+  assert.match(path.basename(final), /^crowded [0-9a-f]{16}\.txt$/);
+  assert.deepEqual(fs.readFileSync(final), bytes);
+  assert.equal(fs.readFileSync(path.join(s.dir, 'crowded.txt'), 'utf8'), 'existing');
 });
 
 test('Send files continuation publishes earlier receipts only with a verified current success', async (t) => {
@@ -338,11 +374,11 @@ test('Send files continuation publishes earlier receipts only with a verified cu
   assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[[project]]]);
 });
 
-test('asynchronous folder validation fences disconnect and socket replacement before publication', async (t) => {
+test('an interrupted attempt stays retired through folder verification', { timeout: 5000 }, async (t) => {
   const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
   const clipboard = t.mock.method(require('../../shared/pastefiles.js'), 'toClipboard', async () => {});
-  for (const disconnect of [true, false]) {
-    const s = setup(t, !disconnect);
+  for (const interruption of ['disconnect', 'handoff', 'round trip', 'cancel']) {
+    const s = setup(t, interruption !== 'disconnect');
     Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
     const project = path.join(s.dir, 'Project');
     const { promise: entered, resolve: start } = Promise.withResolvers();
@@ -365,17 +401,101 @@ test('asynchronous folder validation fences disconnect and socket replacement be
     await entered;
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(s.drop.batches.get('verifying').finishing, true);
-    if (disconnect) s.close();
+    assert.ok(s.drop.active.has('file'), 'the completed file remains cancellable');
+    const original = s.ctx.ws;
+    if (interruption === 'disconnect') s.close();
+    else if (interruption === 'cancel') s.receive({ t: T.FILE_CANCEL, id: 'file' });
     else s.move('ip');
+    const continuation = s.ctx.ws;
+    if (interruption === 'round trip') {
+      [s.ctx.ws, s.ctx.alt] = [s.ctx.alt, s.ctx.ws];
+      s.host.emit('transport', s.ctx);
+      assert.equal(s.ctx.ws, original);
+    }
     release();
     await finishing;
     walk.mock.restore();
     assert.equal(s.drop.batches.has('verifying'), false);
-    assert.equal(s.sent.some(m => m.t === T.FILES_DONE), false);
+    assert.equal(s.drop.active.has('file'), false);
+    const terminal = s.sent.filter(m => m.t === T.FILES_DONE);
+    if (interruption === 'disconnect') assert.deepEqual(terminal, []);
+    else {
+      assert.equal(terminal.length, 1);
+      assert.equal(terminal[0].batch, 'verifying');
+      assert.equal(terminal[0].ok, false);
+      assert.equal(s.routes.get(terminal[0]), continuation);
+    }
     assert.equal(published, false);
     assert.deepEqual(s.drop.recent, []);
     assert.deepEqual(fs.readFileSync(path.join(project, 'design.txt')), bytes);
   }
   assert.equal(reveal.mock.callCount(), 0);
   assert.equal(clipboard.mock.callCount(), 0);
+});
+
+test('a folder changed after enumeration publishes its verified leaves', { timeout: 5000 }, async (t) => {
+  const s = setup(t, false);
+  const reveal = t.mock.method(electron.shell, 'showItemInFolder', () => {});
+  const clipboard = t.mock.method(require('../../shared/pastefiles.js'), 'toClipboard', async () => {});
+  Object.assign(s.settings.files, { acceptDrops: true, reveal: true, clipReceived: true });
+  const a = path.join(s.dir, 'First', 'Specs');
+  const b = path.join(s.dir, 'Second');
+  const entered = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  const readdir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', async (dir, ...args) => {
+    if (dir === b) {
+      entered.resolve();
+      await blocked.promise;
+    }
+    return readdir(dir, ...args);
+  });
+  const complete = batchDone(s);
+  s.offer('folder-batch', { id: 'first', drop: 'send', count: 2, rel: 'First/Specs/design.txt' });
+  s.offer('folder-batch', { id: 'second', drop: 'send', count: 2, rel: 'Second/notes.txt' });
+  assert.equal((await receiveFile(s, 'first')).ok, true);
+  assert.equal((await receiveFile(s, 'second')).ok, true);
+  await entered.promise;
+  fs.writeFileSync(path.join(a, 'personal.txt'), 'another app added this file');
+  blocked.resolve();
+  const expected = [path.join(a, 'design.txt'), b];
+  assert.deepEqual((await complete).placed, expected);
+  assert.equal(s.drop.recent[0].path, expected[0]);
+  assert.deepEqual(reveal.mock.calls.map(c => c.arguments), [[expected[0]]]);
+  assert.deepEqual(clipboard.mock.calls.map(c => c.arguments), [[expected]]);
+});
+
+test('an explicit Save cannot adopt a new route during final placement', { timeout: 5000 }, async (t) => {
+  const s = setup(t, true);
+  assert.equal(s.drop.allowAsked(s.drop.server.current), true);
+  const original = s.ctx.ws;
+  const entered = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  const final = path.join(s.dir, 'picked.jpg');
+  const link = fs.promises.link;
+  t.mock.method(fs.promises, 'link', async (tmp, dest) => {
+    if (dest === final) {
+      entered.resolve();
+      await blocked.promise;
+    }
+    return link(tmp, dest);
+  });
+  const ended = s.drop._ended.bind(s.drop);
+  let finishing;
+  t.mock.method(s.drop, '_ended', (...args) => (finishing = ended(...args)));
+  s.offer('asked', { drop: 'send', rel: 'picked.jpg' });
+  assert.ok(s.sent.some(m => m.t === T.FILE_ACCEPT && m.id === 'file'));
+  s.receive(chunk);
+  s.receive(end);
+  await entered.promise;
+  s.move('ip');
+  [s.ctx.ws, s.ctx.alt] = [s.ctx.alt, s.ctx.ws];
+  s.host.emit('transport', s.ctx);
+  assert.equal(s.ctx.ws, original);
+  blocked.resolve();
+  await finishing;
+  assert.equal(s.drop.asked.open, null);
+  assert.deepEqual(s.drop.recent, []);
+  assert.deepEqual(fs.readdirSync(s.dir), []);
+  assert.equal(s.sent.some(m => m.t === T.FILE_DONE || m.t === T.FILES_DONE), false);
 });

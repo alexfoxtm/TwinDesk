@@ -9,16 +9,18 @@ const { FileSend } = require('../filesend');
 class FilesRelay extends SharedFilesRelay {
   constructor(hub, getSettings, tmp) {
     super(hub, getSettings, tmp, {
-      makeReceiver(input, dir, _targetId, onBatch) {
+      makeReceiver(input, dir, _targetId, onBatch, ingress) {
+        const ctx = { deviceId: ingress.deviceId, authed: true, ws: ingress.socket };
+        Object.defineProperty(input, 'current', { get: () => ingress.live() ? ctx : null });
         const receiver = new Drop({ server: input, helper: new EventEmitter(),
           getSettings: () => ({ files: { acceptDrops: true, folder: dir } }) });
         receiver.on('batch', onBatch);
         return {
-          emit: (type, msg) => input.emit(`t:${type}`, msg),
+          emit: (type, msg) => input.emit(`t:${type}`, msg, ctx, ctx.ws),
           close() {
-            const writes = [...receiver.active.values()].map(file => file.q);
+            const pending = [...receiver.active.values()].map(file => file.completion || file.q);
             input.emit('closed');
-            return Promise.allSettled(writes);
+            return Promise.allSettled(pending);
           },
         };
       },

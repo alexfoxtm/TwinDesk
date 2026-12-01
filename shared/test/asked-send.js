@@ -169,8 +169,8 @@ function refused(sent, id) {
     assert.strictEqual(from.conn, conn.ws);
     a.offer({ t: P.T.FILE_OFFER, id: 'p1', name: 'notes.txt', size: body.length, drop: 'send', batch: 'not-42', count: 1 }, from);
     await until(() => a.sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'p1'));
-    a.server.emit(`t:${P.T.FILE_CHUNK}`, { t: P.T.FILE_CHUNK, id: 'p1', seq: 0, data: body });
-    a.server.emit(`t:${P.T.FILE_END}`, { t: P.T.FILE_END, id: 'p1', sha256: sha(body) });
+    a.server.emit(`t:${P.T.FILE_CHUNK}`, { t: P.T.FILE_CHUNK, id: 'p1', seq: 0, data: body }, from);
+    a.server.emit(`t:${P.T.FILE_END}`, { t: P.T.FILE_END, id: 'p1', sha256: sha(body) }, from);
     await until(() => a.sent.some((m) => m.t === P.T.FILES_DONE && m.batch === 'not-42' && m.ok));
     assert.strictEqual(fs.readFileSync(path.join(a.dir, 'notes.txt')).equals(body), true, 'the first Send on that session is saved');
     assert.ok(!fs.existsSync(path.join(a.dir, '42')), 'the save id is not treated as the file');
@@ -415,7 +415,7 @@ async function meshOverlap() {
 
   const box = setup();
   try {
-    const current = route.current;
+    const current = box.server.current = route.current;
     assert.strictEqual(current.conn, guestWs);
     assert.strictEqual(current.ws, hostWs, 'other view fields still prefer the host ctx');
     assert.strictEqual(box.drop.allowAsked(current), true);
@@ -437,7 +437,8 @@ async function meshOverlap() {
     link.ws = next;
     link.onAny(offer('stale', 'stale-batch'), guestWs);
     assert.strictEqual(arrived[2].source(), null, 'the previous socket is not this Link anymore');
-    box.drop.allowAsked(route.current);
+    box.server.current = route.current;
+    box.drop.allowAsked(box.server.current);
     assert.strictEqual(route.current.conn, next, 'a new Save binds the socket send() uses after the reconnect');
     box.offer(offer('stale', 'stale-batch'), arrived[2]);
     assert.ok(refused(box.sent, 'stale'), 'a message from the old socket is not the new Save');

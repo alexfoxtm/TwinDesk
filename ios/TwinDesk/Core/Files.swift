@@ -167,10 +167,30 @@ final class Files: Feature {
 
     private(set) var receivedActivityRevision = 0
 
+    private static var receivedLocation: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Received", isDirectory: true)
+    }
+
     static var receivedDir: URL {
-        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Received", isDirectory: true)
+        let d = receivedLocation
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
+    }
+
+    // Compare directory identities so aliases of Received hit the same Activity list.
+    static func affectsReceivedActivity(_ url: URL) -> Bool {
+        let keys: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+        guard let received = try? receivedLocation.resourceValues(forKeys: keys).fileResourceIdentifier else { return false }
+        var dir = url.standardizedFileURL.resolvingSymlinksInPath()
+        while dir.path != "/" && !dir.path.isEmpty {
+            if let item = try? dir.resourceValues(forKeys: keys).fileResourceIdentifier, item.isEqual(received) { return true }
+            dir.deleteLastPathComponent()
+        }
+        return false
+    }
+
+    func receivedActivityChanged() {
+        receivedActivityRevision &+= 1
     }
 
     // Activity asks for this on a background task. Keep only the 100 newest directory entries.
@@ -197,6 +217,7 @@ final class Files: Feature {
     // The computer's next batch goes into this folder (its Upload into a folder here: fs.expect),
     // done told how it went.
     private var targets: [String: (dir: URL, done: (Bool) -> Void)] = [:]
+    private var uploadDestinations: [String: Set<URL>] = [:]
     func expect(_ batch: String, into dir: URL, done: @escaping (Bool) -> Void) {
         targets[batch] = (dir, done)
         expected.insert(batch)
@@ -224,11 +245,11 @@ final class Files: Feature {
         outgoing.removeAll()
         var receivedChanged = false
         for i in batches.indices where !batches[i].finished {
-            if batches[i].dir == "in", targets[batches[i].id] == nil { receivedChanged = true }
+            if batches[i].dir == "in", takeReceivedActivityChange(batches[i].id) { receivedChanged = true }
             batches[i].finished = true
             batches[i].ok = false
         }
-        if receivedChanged { receivedActivityRevision &+= 1 }
+        if receivedChanged { receivedActivityChanged() }
         core.changed()
     }
 
@@ -306,6 +327,7 @@ final class Files: Feature {
         var url = target0?.dir ?? Self.receivedDir
         for seg in rel.dropLast() { url.appendPathComponent(seg, isDirectory: true) }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        if target0 != nil { uploadDestinations[batchId, default: []].insert(url) }
         var target = url.appendingPathComponent(name)
         if rel.count == 1 || target0 != nil {
             let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
@@ -478,6 +500,12 @@ final class Files: Feature {
         core.changed()
     }
 
+    private func takeReceivedActivityChange(_ batch: String) -> Bool {
+        guard let target = targets[batch] else { return true }
+        guard let destinations = uploadDestinations.removeValue(forKey: batch) else { return false }
+        return Self.affectsReceivedActivity(target.dir) || destinations.contains(where: Self.affectsReceivedActivity)
+    }
+
     private func finished(_ batch: String, _ ok: Bool) {
         guard let i = batches.firstIndex(where: { $0.id == batch }) else { return }
         batches[i].done += 1
@@ -485,11 +513,11 @@ final class Files: Feature {
         if batches[i].done >= batches[i].count {
             batches[i].finished = true
             let b = batches[i]
+            if b.dir == "in", takeReceivedActivityChange(b.id) { receivedActivityChanged() }
             if b.dir == "in", let t = targets.removeValue(forKey: b.id) {
                 core.send(msg(Proto.T.filesDone, ["batch": b.id, "ok": b.ok, "where": "TwinDesk", "files": b.done]))
                 t.done(b.ok)
             } else if b.dir == "in" {
-                receivedActivityRevision &+= 1
                 core.send(msg(Proto.T.filesDone, ["batch": b.id, "ok": b.ok, "where": "TwinDesk/Received", "files": b.done]))
                 Notifier.shared.filesIn(b.name, ok: b.ok, from: core.link.host?.name ?? tr("the computer"))
             }

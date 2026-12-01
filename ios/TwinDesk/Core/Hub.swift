@@ -379,6 +379,12 @@ final class Hub: Feature {
         let fm = FileManager.default
         guard let f = at(path) else { return done(false, "Not in TwinDesk’s folder", path) }
         let name = cleanName(m.str("name", max: 300))
+        let invalidateActivity = {
+            DispatchQueue.main.async {
+                self.core.files.receivedActivityChanged()
+                self.core.changed()
+            }
+        }
         switch a {
         case "mkdir":
             guard let n = name else { return done(false, "That name won’t do", path) }
@@ -390,10 +396,22 @@ final class Hub: Feature {
             guard let n = name, f.standardizedFileURL != root.standardizedFileURL else { return done(false, "That name won’t do", parent) }
             let to = f.deletingLastPathComponent().appendingPathComponent(n)
             if fm.fileExists(atPath: to.path) { return done(false, "\(n) is already there", parent) }
-            return done((try? fm.moveItem(at: f, to: to)) != nil, "", parent)
+            let affected = Files.affectsReceivedActivity(f)
+            let moved = (try? fm.moveItem(at: f, to: to)) != nil
+            if moved && (affected || Files.affectsReceivedActivity(to)) { invalidateActivity() }
+            return done(moved, "", parent)
         case "delete":
             let gone = ((m["paths"] as? [String]) ?? []).compactMap { at($0) }.filter { $0.standardizedFileURL != root.standardizedFileURL }
-            let failed = gone.filter { (try? fm.removeItem(at: $0)) == nil }.count
+            var failed = 0
+            var affected = false
+            for item in gone {
+                let isReceived = Files.affectsReceivedActivity(item)
+                do {
+                    try fm.removeItem(at: item)
+                    affected = affected || isReceived
+                } catch { failed += 1 }
+            }
+            if affected { invalidateActivity() }
             return done(failed == 0, failed == 0 ? "" : "Couldn’t delete \(failed) item\(failed == 1 ? "" : "s")", path)
         default: return done(false, "", path)
         }

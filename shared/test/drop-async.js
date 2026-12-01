@@ -16,6 +16,8 @@ const P = require('../protocol.js');
 const { placedIdentity, sameFile } = require('../received.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drop-async-'));
+const peer = (deviceId) => ({ deviceId, authed: true, ws: { readyState: 1 } });
+const sendFrom = (server, m) => server.emit(`t:${m.t}`, m, server.current, server.current.ws);
 const load = Module._load;
 Module._load = function (id, ...args) {
   if (id === 'electron') return { shell: { showItemInFolder() {} }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } };
@@ -36,14 +38,14 @@ const until = async (fn, ms = 5000) => {
   const sent = [];
   const pressures = [];
   const server = Object.assign(new EventEmitter(), {
-    current: { name: 'PC' },
+    current: peer('sender-0'),
     sendToClient: (m) => sent.push(m),
     fx: { pressure: (fn) => pressures.push(fn) },
   });
   const settings = { files: { acceptDrops: true, folder: dir } };
   const drop = new Drop({ server, helper: Object.assign(new EventEmitter(), { request: async () => ({}), send() {} }), displays: { target: () => null }, getSettings: () => settings });
   assert.strictEqual(pressures.length, 1, 'registered with fast files');
-  const emit = (m) => server.emit(`t:${m.t}`, m);
+  const emit = (m) => sendFrom(server, m);
 
   // A batch file of 40 MB in 1 MB chunks: the handler never waits for the disk.
   const data = crypto.randomBytes(40 * 1024 * 1024);
@@ -80,26 +82,30 @@ const until = async (fn, ms = 5000) => {
   emit({ t: P.T.FILE_OFFER, id: 'f3', name: 'gone.bin', size: 8 * 1024 * 1024, drop: 'send', batch: 'b3', count: 1 });
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'f3'));
   for (let seq = 0; seq < 4; seq++) emit({ t: P.T.FILE_CHUNK, id: 'f3', seq, data: Buffer.alloc(1024 * 1024, seq) });
+  const staging = drop.active.get('f3').stage.dir;
+  assert.ok(fs.existsSync(staging));
+  assert.match(path.basename(staging), /^\.twindesk-incoming-/);
   emit({ t: P.T.FILE_CANCEL, id: 'f3' });
   assert.strictEqual(pressures[0]('f3'), null, 'nothing to wait for once it is gone');
-  await until(() => !fs.readdirSync(dir).some((f) => f.endsWith('.macshare-part')));
+  await until(() => !fs.existsSync(staging));
 
   // Two ordinary mesh transfers finish independently even when the file names match.
-  const otherServer = Object.assign(new EventEmitter(), { current: { name: 'other PC' }, sendToClient() {} });
+  const otherServer = Object.assign(new EventEmitter(), { current: peer('sender-1'), sendToClient() {} });
   const otherDrop = new Drop({ server: otherServer, helper: drop.helper, displays: drop.displays, getSettings: () => settings });
   const payloads = ['first file', 'second file'];
+  const results = [];
   const transfers = [drop, otherDrop].map((receiver, i) => {
-    const complete = new Promise(resolve => receiver.once('batch', resolve));
-    const send = m => receiver.server.emit(`t:${m.t}`, m, { deviceId: 'sender-' + i });
+    receiver.once('batch', (result) => { results[i] = result; });
+    const send = (m) => sendFrom(receiver.server, m);
     const data = Buffer.from(payloads[i]);
     send({ t: P.T.FILE_OFFER, id: 'photo', name: 'photo.png', size: data.length, drop: 'send', batch: 'photos', count: 1 });
-    return { send, data, complete };
+    return { send, data };
   });
   for (const { send, data } of transfers) {
     send({ t: P.T.FILE_CHUNK, id: 'photo', seq: 0, data });
     send({ t: P.T.FILE_END, id: 'photo', sha256: crypto.createHash('sha256').update(data).digest('hex') });
   }
-  const results = await Promise.all(transfers.map(t => t.complete));
+  await until(() => results[0] && results[1]);
   assert.notEqual(results[0].placed[0], results[1].placed[0]);
   for (const [i, result] of results.entries()) {
     assert.equal(result.ok, true);
@@ -107,9 +113,8 @@ const until = async (fn, ms = 5000) => {
     assert.ok(sameFile(result.receipt, placedIdentity(result.placed[0])));
   }
 
-  fs.rmSync(dir, { recursive: true, force: true });
   console.log('drop-async: ok');
 })().catch((e) => {
   console.error(e);
-  process.exit(1);
-});
+  process.exitCode = 1;
+}).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
