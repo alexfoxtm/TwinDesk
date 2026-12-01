@@ -222,7 +222,13 @@ final class Files: Feature {
         for f in incoming.values { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
         incoming.removeAll()
         outgoing.removeAll()
-        for i in batches.indices where !batches[i].finished { batches[i].finished = true; batches[i].ok = false }
+        var receivedChanged = false
+        for i in batches.indices where !batches[i].finished {
+            if batches[i].dir == "in", targets[batches[i].id] == nil { receivedChanged = true }
+            batches[i].finished = true
+            batches[i].ok = false
+        }
+        if receivedChanged { receivedActivityRevision &+= 1 }
         core.changed()
     }
 

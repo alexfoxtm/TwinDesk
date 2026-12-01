@@ -57,8 +57,10 @@ class Vdd {
           this._restoreSavedExtras();
         });
       } else if (!this.closing) {
+        // The first guarded observation restores saved intent through setExtras(), which reconciles it.
+        const restoringSaved = !!this.savedExtras;
         this.find().then(() => {
-          if (this.extras.length && this.helperGuardedSlots) return this.reconcile();
+          if (!restoringSaved && this.extras.length && this.helperGuardedSlots) return this.reconcile();
         }).catch(() => {}).finally(() => this.onChange());
       }
     });

@@ -779,7 +779,13 @@ test('Full KVM follows desktop readiness, restores saved slots and keeps service
   };
   const vdd = new Vdd({ helper, savedExtras: () => saved, onChange() {} });
   vdd.addMode = vdd._writeCount = () => false;
-  vdd._task = async (on) => { active = on; attached = on ? [display, extra] : [display]; return true; };
+  const commands = [];
+  vdd._task = async (on) => {
+    commands.push(on ? 'On' : 'Off');
+    active = on;
+    attached = on ? [display, extra] : [display];
+    return true;
+  };
   sources = async () => attached.map(d => ({ id: 'screen:' + d.id, display_id: String(d.id) }));
   const pc = new MeshPcScreen({ ...f.opts, vdd, helper });
   t.after(() => pc.shutdown());
@@ -797,6 +803,7 @@ test('Full KVM follows desktop readiness, restores saved slots and keeps service
   announceDesktop();
   await vdd.find();
   await vdd.queue;
+  assert.deepEqual(commands, ['On'], 'the first successful observation restores saved slots once');
   assert.deepEqual(vdd.extrasView().map(v => [v.slot, v.displayId]), [[1, '2']]);
   const ws = f.link.outbound();
   const slot = vdd.extrasView()[0];
