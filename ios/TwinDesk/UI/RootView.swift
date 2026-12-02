@@ -276,31 +276,30 @@ struct RootView: View {
     }
 
     private func pageStack(_ p: Page) -> some View {
-        // Place each route's content in a clear pane inside the full-window navigation stack.
         NavigationStack(path: ui.path(.page(p))) {
             PageView(page: p)
                 .environment(\.branded, p == .overview) // the tab's own page only
-                .modifier(FoldClearPane())
                 .navigationDestination(for: Page.self) { q in
-                    PageView(page: q).environment(\.branded, false).modifier(FoldClearPane())
+                    PageView(page: q).environment(\.branded, false)
                 }
         }
+        .modifier(FoldNavigationPane())
     }
 
     private func moreStack(_ tabs: [Page]) -> some View {
         NavigationStack(path: ui.path(.more)) {
             Sidebar(selection: nil, hiding: tabs)
-                .modifier(FoldClearPane())
-                .navigationDestination(for: Page.self) { p in PageView(page: p).modifier(FoldClearPane()) }
+                .navigationDestination(for: Page.self) { p in PageView(page: p) }
         }
+        .modifier(FoldNavigationPane())
     }
 
     private var searchStack: some View {
         NavigationStack(path: ui.path(.search)) {
             SearchView()
-                .modifier(FoldClearPane())
-                .navigationDestination(for: Page.self) { p in PageView(page: p).modifier(FoldClearPane()) }
+                .navigationDestination(for: Page.self) { p in PageView(page: p) }
         }
+        .modifier(FoldNavigationPane())
     }
 
     // Line icons in the bar, as Android's (the sidebar keeps the filled, coloured ones).

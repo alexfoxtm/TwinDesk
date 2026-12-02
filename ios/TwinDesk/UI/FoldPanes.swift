@@ -83,6 +83,40 @@ struct ReadDuoHinge: ViewModifier {
     }
 }
 
+// Inset the whole stack so pushes stay in the same pane while the native tab bar keeps its window.
+struct FoldNavigationPane: ViewModifier {
+    @Environment(\.duoHinge) private var hinge
+    @Environment(\.layoutDirection) private var direction
+    @State private var insets: EdgeInsets?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.4.1)
+        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
+            content
+                .padding(insets ?? EdgeInsets())
+                .background {
+                    if insets != nil { Backdrop().allowsHitTesting(false) }
+                }
+                // Measure outside the added padding so the fold stays in the measured region.
+                .onGeometryChange(for: EdgeInsets?.self) { [hinge, direction] geometry in
+                    guard let pane = hinge.panes(in: geometry)?.picture, !pane.isEmpty else { return nil }
+                    let left = pane.minX
+                    let right = geometry.size.width - pane.maxX
+                    return EdgeInsets(top: pane.minY,
+                                      leading: direction == .rightToLeft ? right : left,
+                                      bottom: geometry.size.height - pane.maxY,
+                                      trailing: direction == .rightToLeft ? left : right)
+                } action: { insets = $0 }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 // Keep existing navigation and sheet hierarchy mounted. Only its available rectangle changes.
 struct FoldClearPane: ViewModifier {
     @Environment(\.duoHinge) private var hinge
