@@ -1,4 +1,11 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Camera › Take a photo and Camera › Scan document, asked by the computer (cam.capture; the
+// computer's shared/phonephoto.js, Android's CaptureActivity.kt). A photo goes back as a JPEG, a
+// scan as one PDF made from the system's document camera (VisionKit: edges found, straightened,
+// cleaned up). Both go as an ordinary Send (Files.send). Back/Cancel tells the computer
+// cam.capture {on: false}; the computer ending it closes the camera here.
+// Announced to the computer as 'capture' in phone.info caps (older apps don't answer cam.capture).
+// Nothing is loaded or kept until the computer asks.
 import Foundation
 import UIKit
 import PDFKit

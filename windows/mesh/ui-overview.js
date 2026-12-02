@@ -98,7 +98,7 @@ UI.tab({
       row(t('Terminal'), 'terminal', (s) => s.terminal.enabled, (v) => api.setTerminal({ enabled: v }), undefined, notPhone),
       row(t('Apps'), 'apps', (s) => s.pcApps.allow, (v) => api.setPcApps({ allow: v }), undefined, notPhone),
     ];
-    const pair = UI.dirCards({ rows: m2p }, { rows: p2m });
+    const pair = UI.dirCards({ rows: m2p }, { rows: p2m }, { route: true });
 
     // ---- this PC + connect by address (always visible) ----
     const addrVal = el('span', { class: 'value addr', attrs: { 'data-literal': '' } });
@@ -161,19 +161,29 @@ UI.tab({
     const webCard = UI.webConnCard ? UI.webConnCard() : null; // TwinDesk Web's paired devices (shared/ui-web.js)
     const doctor = UI.connectionDoctor ? UI.connectionDoctor('windows') : null;
 
-    body.append(
-      UI.card('', [addrRow, ipRow]),
-      UI.card(t('Found nearby'), [discRow, foundList, ...bleRows], { actions: [refresh] }),
-      ...(qrPair ? [qrPair.el] : []),
-      hero,
-      ...(doctor ? [doctor.el] : []),
-      adb.el,
-      ...(tether ? [tether.el] : []),
-      ...(phoneNet ? [phoneNet.el] : []),
-      pair.el,
-      UI.card(t('Paired'), [pairedList]),
-      ...(webCard ? [webCard.el] : []),
-    );
+    // Three groups, as General's list: Nearby (this computer's addresses, who's around, pairing), Paired (and TwinDesk Web), Settings.
+    body.append(UI.groupedSections([
+      { id: 'nearby', title: t('Nearby'), cards: [
+          UI.card('', [addrRow, ipRow]),
+          UI.card(t('Found nearby'), [discRow, foundList], { actions: [refresh] }),
+          ...(qrPair ? [qrPair.el] : []),
+          hero,
+      ] },
+      { id: 'paired', title: t('Paired'), cards: [
+          pair.el,
+          UI.card(t('Paired'), [pairedList]),
+          ...(webCard ? [webCard.el] : []),
+      ] },
+      // An Android phone's wireless debugging, a page of its own (shared/ui-adb.js; hidden, and its link with it,
+      // without a connected phone).
+      { id: 'adb', title: t('Wireless debugging'), cards: [adb.el] },
+      { id: 'settings', title: t('Settings'), cards: [
+          UI.card(t('Bluetooth'), bleRows),
+          ...(doctor ? [doctor.el] : []),
+          ...(tether ? [tether.el] : []),
+          ...(phoneNet ? [phoneNet.el] : []),
+      ] },
+    ]));
 
     let last = null;
     let foundKey = '';

@@ -60,6 +60,9 @@ class DropSet extends EventEmitter {
   cancelDrag() { for (const d of this.units) d.cancelDrag(); }
   // A paste or a file we asked the selected device for (the phone's Save as a document).
   expectBatch(...args) { const d = this.byId.get(this.hub.selectedId); if (d) d.expectBatch(...args); }
+  // Photo backup's one file: its batch id is new, so every device's Drop may take it (only the phone's will).
+  expectBackup(batch, dir) { for (const d of this.units) d.expectBackup(batch, dir); }
+  busy() { return this.units.some((d) => d.busy()); }
   // Photos › Save / Files › Save (#239): each Drop takes it only from that phone's session.
   allowAsked(...args) { for (const d of this.units) d.allowAsked(...args); }
   clearAsked() { for (const d of this.units) d.clearAsked(); }

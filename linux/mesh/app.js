@@ -24,11 +24,13 @@
   const custom = UI.navCustom(); // Arrange (shared/ui-arrange.js)
   for (const def of UI.arrangeSort(UI.tabs.slice().sort((a, b) => orderOf(a) - orderOf(b)))) {
     if (def.navHidden) { // reached another way (the phone tile)
-      views.set(def.id, { def, ...buildPage(def), navBtn: el('button'), stateEl: el('span') });
+      views.set(def.id, UI.lazyView(def, buildPage, { navBtn: el('button'), stateEl: el('span') }));
       continue;
     }
     const group = custom ? 0 : GROUP[UI.baseOf(def)];
-    if (!def.bottom && lastGroup !== undefined && group !== lastGroup) nav.append(gap = el('li', { class: 'gap', attrs: { role: 'presentation' } }));
+    // Custom order (Arrange): its own spaces and separators; else a space between the default groups.
+    const split = custom ? UI.arrangeGapBefore(UI.baseOf(def)) : lastGroup !== undefined && group !== lastGroup;
+    if (!def.bottom && split && nav.children.length) nav.append(gap = el('li', { class: split === 'rule' ? 'gap rule' : 'gap', attrs: { role: 'presentation' } })); // a space; a line only where Arrange put one
     lastGroup = group;
     if (def.bottom && !nav.querySelector('.sep')) nav.append(el('li', { class: 'sep', attrs: { role: 'presentation' } })); // one line above General and About
     const stateEl = el('span', { class: 'state' });
@@ -44,7 +46,7 @@
     if (def.bottom) navBtn.dataset.bottom = '1';
     navBtn.onclick = () => show(def.id, true);
     nav.append(el('li', {}, [navBtn]));
-    views.set(def.id, { def, ...buildPage(def), navBtn, stateEl, navLabel, gap });
+    views.set(def.id, UI.lazyView(def, buildPage, { navBtn, stateEl, navLabel, gap }));
   }
   UI.arrangeHold(nav);
 
@@ -142,6 +144,7 @@
       try {
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
+      if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
       v.art.set(!limited && off);
       v.body.hidden = !v.art.el.hidden;
     }
@@ -227,7 +230,7 @@
     const go = () => {
       if (goAfter) clearTimeout(goAfter.timer);
       goAfter = null;
-      show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
+      show(t.kind === 'computer' && availableFor(t.kind).includes('overview') ? 'overview' : M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true); // a computer opens on its Overview
     };
     if (t.selected) return go();
     if (goAfter) clearTimeout(goAfter.timer);
@@ -242,7 +245,32 @@
   // click did: { id, until }, given up after a minute.
   let connectWant = null;
   let assetsSeen = '';
+  // Offline devices fold away behind Show more (shared/sidebar-model.js fold), remembered in this window.
+  let foldOpen = false;
+  let lastPhones = null;
+  try { foldOpen = localStorage.getItem('td.sidebar.more') === '1'; } catch (_) { /* no storage */ }
+  // When each device was last connected (this window's memory): with nothing connected, the three most recent show.
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('td.sidebar.seen') || '{}') || {}; } catch (_) { seen = {}; }
+  function markSeen(tiles) {
+    const now = Date.now();
+    let changed = false;
+    for (const x of tiles) if (x.connected && now - (seen[x.id] || 0) > 60000) { seen[x.id] = now; changed = true; }
+    if (changed) try { localStorage.setItem('td.sidebar.seen', JSON.stringify(seen)); } catch (_) { /* no storage */ }
+  }
+  function foldButton(hidden) {
+    const b = el('button', { class: 'phones-more', text: foldOpen ? t('Show fewer') : t('Show {count} more', { count: hidden }) });
+    b.setAttribute('aria-expanded', foldOpen ? 'true' : 'false');
+    b.onclick = () => {
+      foldOpen = !foldOpen;
+      try { localStorage.setItem('td.sidebar.more', foldOpen ? '1' : '0'); } catch (_) { /* no storage */ }
+      if (lastPhones) renderPhones(lastPhones);
+    };
+    return b;
+  }
+
   function renderPhones(s) {
+    lastPhones = s;
     const ph = s.phone || { nearby: [] };
     const assetsKey = (ph.activeId || '') + ':' + ph.assets; // the counter is per phone: two phones can show the same number
     if (assetsKey !== assetsSeen) {
@@ -286,7 +314,7 @@
         setTimeout(() => pick(want), 0); // after this render: pick selects it and opens its sections
       }
     }
-    const key = JSON.stringify([tiles.map((tile) => [tile.id, tile.kind, tile.name, tile.os, tile.state, tile.selected, tile.action, tile.via, tile.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors]), colors, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
+    const key = JSON.stringify([tiles.map((tile) => [tile.id, tile.kind, tile.name, tile.os, tile.state, tile.selected, tile.action, tile.via, tile.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors]), colors, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id, foldOpen]);
     if (key === phonesKey) {
       const subs = new Map(tiles.map((tile) => [tile.id, tile.sub]));
       for (const b of $('phones').children) {
@@ -296,7 +324,9 @@
       return;
     }
     phonesKey = key;
-    $('phones').replaceChildren(...tiles.map((tile) => {
+    markSeen(tiles);
+    const folded = M.fold(tiles, foldOpen, seen);
+    $('phones').replaceChildren(...folded.shown.map((tile) => {
       let wall;
       if (tile.kind === 'phone') {
         const mine = (ph.phones || []).find((x) => x.id === tile.id) || null;
@@ -326,7 +356,7 @@
         b.oncontextmenu = (e) => { e.preventDefault(); forget(); };
       }
       return b;
-    }));
+    }), ...(folded.hidden ? [foldButton(folded.hidden)] : []));
     markTiles();
   }
 
@@ -368,6 +398,7 @@
   // Titles name what is connected: the Display tabs and every
   // direction card title follow the peer.
   let peerKey = '';
+  UI.pageBuilt = () => { peerKey = ''; if (UI.state) renderPeer(UI.state); }; // a page built later (UI.lazyView) gets the names too
   function renderPeer(s) {
     const p = UI.peer(s);
     const key = p.toMe + '|' + p.fromMe + '|' + p.os;
@@ -377,13 +408,14 @@
     const heads = { 'mac-pc': t('{device} on {host}', { device: p.Name, host: p.me }), 'pc-mac': t('{device} on {host}', { device: p.me, host: p.name }) }; // as the Mac: "Inuka on Inukas-MBA"
     for (const [id, text] of Object.entries(heads)) {
       const v = views.get(id);
-      if (v) v.headText.textContent = text;
+      if (v && v.built) v.headText.textContent = text; // one built later gets it then (UI.pageBuilt)
     }
     for (const e of document.querySelectorAll('[data-dir="m2p"]')) e.textContent = p.toMe;
     for (const e of document.querySelectorAll('[data-dir="p2m"]')) e.textContent = p.fromMe;
     // Sentences and route heads with the real name ({name}, {the}, {them}).
+    const sp = UI.sidePeer ? UI.sidePeer(p) : p;
     for (const e of document.querySelectorAll('[data-peer]')) {
-      if (!e.closest('[data-literal]')) e.textContent = t(e.dataset.peer, p);
+      if (!e.closest('[data-literal]')) { const named = UI.namedHere && UI.namedHere(e); const filled = t(e.dataset.peer, named ? p : sp); e.textContent = !named && UI.sideText ? UI.sideText(filled, sp) : filled; } // this device, the other device; Connection keeps names
     }
     for (const e of document.querySelectorAll('[data-os="peer"]')) e.className = 'os-ico ' + UI.osClass(p.ico || p.os);
     for (const e of document.querySelectorAll('.route')) e.setAttribute('aria-label', [...e.querySelectorAll('.nm')].map((n) => n.textContent).join(t(' to ')));

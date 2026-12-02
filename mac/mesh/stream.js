@@ -82,7 +82,7 @@ class Stream extends EventEmitter {
       clearTimeout(this.policyTimer);
       this.policyTimer = setTimeout(() => {
         this.waitingPolicy = false;
-        if (this.viewer === null) this.restart('older viewer');
+        if (this.viewer === null && !server.ch) this.restart('older viewer'); // an extra stream (ch) waits for its viewer
       }, 1500);
       this._stopWindow(this.getSettings().sharing.on ? 'no viewer' : 'off');
     });

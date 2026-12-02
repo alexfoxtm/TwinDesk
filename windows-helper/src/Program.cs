@@ -69,6 +69,7 @@ namespace MacShare
             touch = new Touch(injector);
             injector.Moved = capture.FeedReturn;
             injector.Stops = capture.ReturnStops;
+            injector.PortalStop = capture.PortalStop;
             injector.Stuck = delegate { Dictionary<string, object> e = new Dictionary<string, object>(); e["event"] = "adminWindow"; Emit(e); }; // Inject.cs WatchStuck (#278)
             injector.LetGo = delegate (List<int> buttons, int silentMs) // Inject.cs WatchSilence
             {
@@ -306,8 +307,11 @@ namespace MacShare
                 {
                     case "ping": break;
                     case "keepalive": if (Json.Bool(c, "driven", false)) injector.Heartbeat(); break; // driven: main is alive (WatchSilence)
+                    case "portalCapabilities": c["version"] = Capture.PortalVersion; break; // cursor portals (Portals.cs)
+                    case "placePortal": if (!capture.PlacePortal(c)) error = "invalid portal destination"; break;
                     case "kvmConfig":
                         capture.TakeBack = Json.Bool(c, "takeBack", true);
+                        capture.SetPortals(c);
 #if MULTI
                         // sides: every side that leads to a connected device (CaptureMulti.cs); without it, the one side.
                         List<string> sides = Json.Strs(c, "sides");
@@ -334,6 +338,7 @@ namespace MacShare
                         capture.DoubleTapMs = (int)Json.Num(c, "doubleTapMs", 400);
                         capture.Gestures = Json.Bool(c, "gestures", true);
                         capture.CrossingModifier = Json.Str(c, "crossingModifier", "");
+                        capture.StayFullscreen = Json.Bool(c, "stayFullscreen", false); // #373 (FullscreenGuard.cs)
                         capture.Emergency = new EmergencyShortcut(Json.Str(c, "emergencyKeys", EmergencyShortcut.Fallback));
                         break;
                     case "crossingWatch": capture.WatchCrossingFlags(); break; // hold-to-cross (Crossing.cs)
@@ -358,6 +363,7 @@ namespace MacShare
                         break;
                     case "crossingFlags": capture.RemoteCrossingBits = (int)Json.Num(c, "flags", 0) & 15; break;
                     case "emergencyActive": capture.SetEmergencyActive(Json.Bool(c, "on", false)); break;
+                    case "shelfWatch": capture.ShelfWatch = Json.Bool(c, "on", false); break; // File Shelf: a shaken drag opens it
                     case "capture":
                         if (Json.Bool(c, "on", false)) capture.Begin(Json.Bool(c, "mouse", true), Json.Bool(c, "keyboard", true));
                         else capture.Stop(Json.Has(c, "offset") ? Json.Str(c, "side", null) : null, Json.Num(c, "offset", 0));
@@ -370,6 +376,7 @@ namespace MacShare
                         capture.Flash.Play(p, center ? null : Json.Str(c, "side", "left"), false); // the Mac arrives here
                         break;
                     case "armReturn":
+                        capture.SetPortalReturn(Json.Bool(c, "on", false) ? Json.Obj(c, "portal") : null); // through a portal: its stretch only
                         capture.ReturnZones = Capture.ParseZones(Json.Str(c, "zones", null));
                         capture.ReturnRequiresModifier = Json.Bool(c, "requireModifier", false);
 #if MULTI

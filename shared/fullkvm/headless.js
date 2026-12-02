@@ -82,6 +82,10 @@ async function main() {
   const links = new LinkManager({ device, storage: pairStore, resolveAddress: (id) => discovery.get(id) });
   const mesh = new Mesh({ selfId: device.id });
   const hub = new Hub({ device, links, mesh });
+  // Each device's own switches (shared/consent.js), as the app: the settings' flat ones are the pair of
+  // whichever device the person's app had selected (the Mac's "don't drive me" refused the PC driving us
+  // here); with no selection that is theirs, every device goes by its own saved pair.
+  hub.consent = require('../consent.js').consent({ features: mod('pairsync').FEATURES, settings: () => settings, selectedId: () => null });
 
   const id = await identity.load(); // the person's certificate: the same computer to the others
   discovery.self.fp = id.fp;
@@ -102,7 +106,7 @@ async function main() {
   helper.on('ready', () => { log('the mouse and keyboard are ours'); sendScreens(helper); });
   helper.start();
   // Biometric unlock: a phone connected here signs in its person (pam_twindesk / the credential provider).
-  require('./unlock-host.js').unlockHost({ helper: { svc: helper }, hub, name: () => device.name, on: () => !!(settings.fullkvm && settings.fullkvm.unlock), asks: () => !(settings.fullkvm && settings.fullkvm.unlockAsk === false),
+  require('./unlock-host.js').unlockHost({ helper: { svc: helper }, hub, name: () => device.name, on: () => !!(settings.fullkvm && settings.fullkvm.unlock), asks: () => !!(settings.fullkvm && settings.fullkvm.unlockAsk === true),
     // Who may unlock (Allow phones on, Allow computers off). The login screen has no mesh manager list to
     // check, so a computer unlocks here only when the person allowed computers.
     phones: () => !(settings.fullkvm && settings.fullkvm.unlockPhones === false), computers: () => !!(settings.fullkvm && settings.fullkvm.unlockComputers) });

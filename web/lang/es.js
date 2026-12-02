@@ -630,5 +630,5 @@ window.TwinDeskWeb = { lang: 'es', messages: {
   "Start virtual display": "Iniciar pantalla virtual",
   "The screen didn’t change": "La pantalla no cambió",
   "This screen": "Esta pantalla",
-  "Viewing": "En pantalla",
+  "Viewing": "En pantalla"
 } };

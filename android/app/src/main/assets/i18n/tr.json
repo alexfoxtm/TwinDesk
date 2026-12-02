@@ -1647,5 +1647,22 @@
   "Copied here": "Burada kopyalandı",
   "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "TwinDesk kapandıktan sonra da saklamak için Pano veya Bildirimler sayfasında Geçmişi sakla'yı açın",
   "Start virtual display": "Sanal ekranı başlat",
-  "Virtual display": "Sanal ekran"
+  "Virtual display": "Sanal ekran",
+  "Unlock needs TwinDesk Professional on the computer (free)": "Kilit açma için bilgisayarda TwinDesk Professional gerekir (ücretsiz)",
+  "Connection troubleshooter": "Bağlantı sorun giderici",
+  "Your fingerprint can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "Parmak iziniz TwinDesk Professional yüklü bilgisayarların kilidini açabilir. Bu telefonu bilgisayarın Telefonla kilit açma sayfasından ekleyin",
+  "New versions for every platform": "Her platform için yeni sürümler",
+  "Top bar: rotation and screenshot": "Üst çubuk: döndürme ve ekran görüntüsü",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "Henüz mesaj yok. Burada gönderdikleriniz tüm cihazlara ya da seçtiğinize ulaşır.",
+  "One conversation with all your devices: messages, links, pictures and files.": "Tüm cihazlarınızla tek bir sohbet: mesajlar, bağlantılar, resimler ve dosyalar.",
+  "Add this phone on the computer: Phone unlock › Add a device": "Bu telefonu bilgisayarda ekleyin: Telefonla kilit açma › Cihaz ekle",
+  "Unlock {computer} with your fingerprint": "{computer} kilidini parmak izinizle açın",
+  "Security": "Güvenlik",
+  "Photo backup": "Fotoğraf yedekleme",
+  "New": "Yeni",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "Seçtiğiniz albümleri {name} üzerinde bir klasöre kopyalar. {name} üzerindeki Fotoğraflar’da ayarlar düğmesiyle açın.",
+  "Speaker": "Hoparlör",
+  "Wired headphones": "Kablolu kulaklık",
+  "Auto-rotate on": "Otomatik döndürme açık",
+  "Auto-rotate off": "Otomatik döndürme kapalı"
 }

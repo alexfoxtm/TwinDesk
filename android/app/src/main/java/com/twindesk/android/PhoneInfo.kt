@@ -135,7 +135,7 @@ class PhoneInfo(core: Core) : Feature(core) {
                 "release" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT, "battery" to battery, "charging" to charging,
                 "colors" to jsonArray(colors()), "display" to display(),
                 // This app's version and what it can do that older ones can't (the computer picks by them).
-                "app" to BuildConfig.VERSION_NAME,
+                "app" to BuildConfig.VERSION_NAME, "caps" to jsonArray(listOf("mirror.native", "debug.log")), // debug.log: DebugLog.kt
             )
             val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
             synchronized(this) {

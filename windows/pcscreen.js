@@ -331,6 +331,7 @@ class PcScreen {
     if (!this.input.allowed) this.input.release();
     if (this.link.status.state !== 'connected') return void (this.stateKey = '');
     const msg = { t: T.SCREEN_STATE, on: this.mode !== 'off', mode: this.mode, remote: this.cfg.remote, input: !!this.input.allowed, modes: this._modes(), touch: true };
+    if (this.place && this.mode !== 'off') msg.place = this.place; // Multi-device: which of the viewer's monitors it fills (the sharing map; older viewers ignore it)
     const key = JSON.stringify(msg);
     if (key === this.stateKey) return;
     this.stateKey = key;

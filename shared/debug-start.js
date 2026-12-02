@@ -77,7 +77,8 @@ function sessionsView(hub) {
 
 // opts: app, hub, device ({id}), settings, save, kvm(), shadow (MeshShadow) | null, fullkvm (the
 // platform's fullkvm/manager.js) | null, ps (windows/ps.js script) | null, helper (the service's logs) | null,
-// onChange(): push the window's state (the Activity list, who is debugging this computer).
+// phones(): the Android phones connected here, answered for here (shared/phone-debug.js; [] until the
+// phones start), onChange(): push the window's state (the Activity list, who is debugging this computer).
 function startDebug(opts) {
   const { app, hub, device, settings, save } = opts;
   const activity = [];
@@ -201,6 +202,7 @@ function startDebug(opts) {
     queued: (id) => { const s = hub.sessions.get(id); return s ? s.bufferedAmount || 0 : 0; },
     allowed: () => debugSettings(settings).allow,
     anyCommand: () => debugSettings(settings).anyCommandUntil > Date.now(),
+    phone,
     hold: (k, on) => Quiet.hold(k, on),
     local,
     onServed: (e) => note({ ...e, dir: 'in', name: nameOf(e.from) }),

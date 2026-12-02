@@ -29,12 +29,14 @@
     if (custom) def.group = 0;
     else if (UI.baseOf(def) in GROUP) def.group = GROUP[UI.baseOf(def)];
     if (def.navHidden) { // reached another way (the phone tile)
-      views.set(def.id, { def, ...buildPage(def), navBtn: el('button'), stateEl: el('span') });
+      views.set(def.id, UI.lazyView(def, buildPage, { navBtn: el('button'), stateEl: el('span') }));
       continue;
     }
     if (def.bottom && !nav.querySelector('.sep')) nav.append(el('li', { class: 'sep', attrs: { role: 'presentation' } })); // one line above General and About
     // Groups (System Settings style): a small gap before each, no heading, icons in one column.
-    if (def.group !== lastGroup && !def.bottom && nav.children.length) nav.append(gap = el('li', { class: 'gap', attrs: { role: 'presentation' } }));
+    // Custom order (Arrange): its own spaces and separators; else a space between the default groups.
+    const split = custom ? UI.arrangeGapBefore(UI.baseOf(def)) : def.group !== lastGroup;
+    if (split && !def.bottom && nav.children.length) nav.append(gap = el('li', { class: split === 'rule' ? 'gap rule' : 'gap', attrs: { role: 'presentation' } })); // a space; a line only where Arrange put one
     lastGroup = def.group;
     const stateEl = el('span', { class: 'state' });
     const tile = el('span', { class: 'tile' }, [UI.icon(def.icon || def.id)]);
@@ -197,6 +199,7 @@
       try {
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
+      if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
       v.art.set(off);
       v.body.hidden = !v.art.el.hidden;
     }

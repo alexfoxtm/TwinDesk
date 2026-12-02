@@ -99,6 +99,7 @@ let dropRoom = null;
 let sharedFolderSettings = null;
 let tray = null;
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
+let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
 let hud = null;
 let modulesAtStart = []; // General › Modules: the ones off at start aren't loaded
 let quitting = false;
@@ -119,8 +120,11 @@ function applyLocalApi() {
 let folders = null; // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js)
 let phoneHub = null; // Calls, Messages and Photos (loadHub); svc.hub is not used: the mesh's hub is `hub`
 let consent = null; // each device's own two-way switches (shared/consent.js)
+let termNames = null; // Terminal nicknames, the mesh's (shared/term-names.js)
 let edges = null; // the whole mesh's (shared/mesh-edges.js): the matrix
-let manage = null; // the phones' mesh manager (shared/mesh-manage.js)
+let meshView = null; // the mesh's computers for a phone, read only (shared/mesh-view.js)
+let padShare = null; // controller sharing (shared/pad-share.js)
+let mgr = null; // mesh managers (shared/mesh-mgr.js)
 let unlocker = null; // Biometric unlock from this Mac (shared/unlock-client.js)
 let localsend = null; // files with LocalSend-compatible apps (mac/localsend.js), off until turned on in Files
 let googleMessages = null;
@@ -208,6 +212,7 @@ function pushState() {
   pushQueued = true;
   setImmediate(() => {
     pushQueued = false;
+    applyShelfWatch(); // nothing while File Shelf's Shake to open is off
     // A throw here must not leave the window on the old state (it froze once): log it and go on.
     try {
       hub?.filesRelay?.refresh();
@@ -237,6 +242,7 @@ function publishState() {
     if (links) state.guest = links.view();
     state.peers = hub ? hub.peers() : [];
     // The phones whose screen comes through another computer of the mesh (the sidebar opens it): iPhones on a USB cable, Android phones connected there.
+    if (svc && svc.android) svc.android.refresh(); // the Android phones we serve to the mesh, when that changed
     state.iosScreens = [...(svc && svc.ios ? svc.ios.screens().map((pid) => ({ id: pid, name: (mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone', os: 'ios' })) : []), ...(svc && svc.android ? svc.android.screens() : [])];
     state.layout = layoutSync ? layoutSync.state() : null; // the shared layout: { rev, by, cells (this Mac's view), grid, targets }
     const c = peer && peer.current;
@@ -262,7 +268,7 @@ function publishState() {
     }
     if (stream) {
       state.stream = stream.view;
-      state.audio = { ...settings.audio, ...svc.audio.view, screen: stream.audio, mic: svc.mic ? svc.mic.view() : null };
+      state.audio = { ...settings.audio, ...svc.audio.view, screen: stream.audio, mic: svc.mic ? svc.mic.view() : null, own: svc.ownSound ? svc.ownSound.view() : null };
     }
     state.streamInput = settings.streamInput !== false;
     state.displayMode = displayMode();
@@ -273,7 +279,8 @@ function publishState() {
     state.look = Look.view(settings.ui, systemPreferences); // General › Appearance
     state.mesh = settings.mesh;
     state.matrix = edges ? edges.view() : null; // the Multi-device tab's matrix (shared/mesh-edges.js)
-    state.manage = manage ? manage.pageView() : null; // Multi-device › Phones and Mesh managers, the Mesh manager tab (shared/mesh-manage.js)
+    state.pads = padShare ? padShare.view() : null; // Camera & Controller › Controller
+    state.mgr = mgr ? mgr.view() : null; // Multi-device › Mesh managers and the Mesh manager page (shared/mesh-mgr.js)
     state.unlocker = unlocker ? unlocker.state() : null; // Unlock other computers (shared/unlock-client.js)
     state.debug = dbg ? dbg.view() : null; // Debug tab (shared/debug-start.js)
     state.localApi = localApi ? localApi.view() : null; // General › Local API
@@ -281,12 +288,18 @@ function publishState() {
     if (kvm) state.input = kvm.view;
     // The device the pointer is with, for the Overview's sentence (not the selected one; docs/mesh-graph.md).
     if (kvm && state.input) { const ps = kvm.partner ? hub.sessions.get(kvm.partner) : null; state.input = { ...state.input, partnerName: ps ? ps.displayName() : '' }; }
+    if (kvm && jumpKeys) jumpKeys.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.kvm.jumps : null); // jump shortcuts at home
     if (kvm && lockKey) {
       lockKey.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.keys.lockKeys : '');
       state.input.lockError = lockKey.error;
     }
     if (kvm && svc) svc.fileClip.syncConnected(kvm.hub.bus.connectedIds().length > 0); // the file shortcuts too
     if (svc) state.terminal = { ...settings.terminal, ...svc.terminal.view, toPc: svc.sshClient.view };
+    if (svc && hub) state.termMesh = require('../../shared/term-mesh.js').termMeshView({ // the Terminal page's computers (shared/ui-term-mesh.js)
+      selfId: state.macId, selfName: state.macName, consent, pairSync, names: termNames,
+      devices: () => hub.peers({ indirect: true }).map((d) => ({ id: d.id, name: d.name, os: d.os, connected: !!d.connected })),
+      unit: (pid) => { const u = svc.sshClient.byId.get(pid); return u ? { ready: !!u.status.ready, why: u.status.why || '' } : null; },
+    });
     if (svc) state.files = { ...settings.files, ...svc.drop.view, ...svc.fileSend.view, clip: svc.fileClip.view };
     if (svc) state.notifs = { ...settings.notifs, ...svc.notifs.view };
     state.phoneMedia = svc && svc.nowPlaying ? svc.nowPlaying.view : null; // the active phone's (shared/perphone.js)
@@ -485,7 +498,14 @@ function onScreenCtl(m, from) {
   // One-to-one only. Ignore it here so the owner's per-device off or display, and every other
   // viewer's picture, stay as they are. Stop (share false) still runs below.
   if (m.share !== false && displayPick(m)) return;
-  if (m.mode === 'extend' || m.mode === 'mirror') {
+  // Multi-device: Extend or Mirror asked from a viewer is that device's own: Extend gives it TwinDesk Extend,
+  // Mirror the screen Mirror shows (Share screen's main card); the other devices keep what they get.
+  const own = typeof from === 'string' && svc && svc.stream && svc.stream.byId && svc.stream.byId.has(from);
+  if ((m.mode === 'extend' || m.mode === 'mirror') && own) {
+    const main = svc.displays.list().find((d) => d.primary && !d.virtual);
+    const src = settings.virtual.enabled || settings.sharing.displayId == null ? (main && main.id) : settings.sharing.displayId;
+    svc.stream.setTarget(from, m.mode === 'extend' ? { mode: 'virtual' } : src != null ? { mode: 'mirror', displayId: src } : { mode: 'default' });
+  } else if (m.mode === 'extend' || m.mode === 'mirror') {
     if (displayMode() !== m.mode) actions.setDisplayMode(m.mode);
   }
   if (typeof m.share === 'boolean' && m.share !== !!settings.sharing.on) {
@@ -627,6 +647,15 @@ function showUpdateWindow() {
   }
 }
 
+// File Sharing › File Shelf › Shake to open (shared/shelf-watch.js): made only once it has been on.
+let shelfWatcher = null;
+function applyShelfWatch() {
+  if (!svc || (!shelfWatcher && settings.files.shelf !== true)) return;
+  shelfWatcher ||= require('../../shared/shelf-watch.js').shelfWatch({ helper: () => svc && svc.helper,
+    on: () => settings.files.shelf === true && !modulesAtStart.includes('files'), open: (at) => showFileShelf({ view: 'shelf', at }) });
+  shelfWatcher.apply();
+}
+
 // Menu bar: the app mark as a template icon; its menu by kind (shared/traymenu.js), only connecting
 // while nothing is connected.
 function showFileShelf() {
@@ -684,6 +713,8 @@ app.whenReady().then(() => {
   if (app.dock && !app.isPackaged) app.dock.setIcon(path.join(__dirname, '..', '..', 'shared', 'icon', 'teindesk-dark-mac.png'));
   store.init(app.getPath('userData'));
   settings = store.loadSettings();
+  // Dock app bundles nothing keeps any more (#389): a while after start, off the start path.
+  setTimeout(() => { try { require('../dockstub').sweep().catch(() => {}); } catch {} }, 20000);
   modulesAtStart = require('../../shared/modules.js').normalize(settings.modules).off.filter((id) => id !== 'multi'); // General › Modules: fixed for this run (the window's scripts are)
   require('../../shared/inputlane.js').setLaneProtocol(settings.app.inputProtocol); // General › Advanced, before any lane binds
   // Quiet links (#143): an idle session stops pinging every second; General › Advanced › Keep pinging.
@@ -764,6 +795,12 @@ app.whenReady().then(() => {
     // The monitor map (#225): ours from Electron, the others' kept for when they are offline.
     online: (pid) => { const p = hub.peers().find((x) => x.id === pid); return !!p && (p.state === 'connected' || p.state === 'via'); },
     myDisplays: () => require('../../shared/screen-mesh.js').fromElectron(require('electron').screen),
+    // The phones connected here, at their real size and way round (#375; their phone.info display)
+    phoneDisplays: () => {
+      const out = {};
+      for (const [id, u] of (svc.phone && svc.phone.byId) || []) if (u.link && u.link.current) out[id] = require('../../shared/screen-mesh.js').phoneDisplays(u.phone && u.phone.info);
+      return out;
+    },
     displaysStorage: { get: () => settings.layoutDisplays || null, set: (m) => { settings.layoutDisplays = m; store.saveSettings(settings); } },
     legacyEdges: () => {
       const k = settings.kvm || {};
@@ -876,6 +913,12 @@ app.whenReady().then(() => {
   });
   const shadow = new MeshShadow({ hub, kvm: () => svc.kvm, sound: () => svc.audio, mic: () => svc.mic, settings: () => settings, os: 'mac' }).start(); // the graph beside today's routing, logs only (docs/mesh-graph.md, step 1)
   dbg = startDebug({ // Debug: any device of the mesh, from here or the code agent's MCP server (docs/debug.md)
+    // The Android phones connected here: Debug answers for them (shared/phone-debug.js).
+    phones: () => ((svc.phone && svc.phone.all) || []).filter((u) => u.link.current && u.link.current.os === P.OS.ANDROID).map((u) => ({
+      id: u.link.current.deviceId, name: u.link.current.name, info: u.phone.info || {},
+      adb: () => (u.bridge.serial && u.bridge.state === 'ready' ? { bin: u.bridge.adb.bin, serial: u.bridge.serial } : null),
+      bridge: { state: u.bridge.state, message: u.bridge.message },
+    })),
     app, hub, device: { id: id.macId, name: id.macName }, settings, save: () => store.saveSettings(settings),
     kvm: () => svc.kvm, shadow, onChange: () => pushState(),
     updates: () => updates, // its SelfUpdate: an update sent through the mesh installs as the app's own would
@@ -941,6 +984,14 @@ app.whenReady().then(() => {
     if (!s || !s.connected || P.isPhoneOs(s.peerOs)) return; // an authenticated computer, not a phone
     fn(m, from);
   }), () => svc.drive, svc.loadDrive); // a computer's shared folder offered here
+  // Controller sharing (Camera & Controller). A Mac only sends.
+  padShare = new (require('../../shared/pad-share.js').PadShare)({
+    send: (to, m) => hub.bus.send(to, m), on: (t, fn) => hub.bus.on(t, fn), connected: (to) => hub.bus.connectedIds().includes(to),
+    devices: () => hub.peers({ indirect: true }),
+    lane: (to) => { const s = hub.sessions && hub.sessions.get(to); return (s && s.lane && s.lane()) || null; },
+    getSettings: () => settings, save: () => store.saveSettings(settings), loadPad: null, onChange: pushState,
+  });
+  hub.bus.onPeer('welcome', (pid) => padShare && padShare.hello(pid));
   // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet Finder's Share folder opens.
   folders = require('../../shared/folders-host.js').foldersHost({
     settings: () => settings, save: () => store.saveSettings(settings), push: pushState, getDrive: () => svc.getDrive(), loadDrive: () => svc.loadDrive(),
@@ -1102,6 +1153,7 @@ app.whenReady().then(() => {
       return { phone: ph, bridge, views };
     },
     onUnit: (u) => {
+      u.phone.on('change', () => layoutSync && layoutSync.phonesChanged()); // turned, or came and went: its tile on the map (#375)
       u.phone.on('change', pushState);
       const batteryCtx = (view) => {
         const s = u.link && u.link.route && u.link.route.session;
@@ -1149,6 +1201,22 @@ app.whenReady().then(() => {
   svc.phone.on('change', () => { chats?.sync(); pushState(); });
   chats?.sync();
   svc.phoneViews = svc.phone.viewsProxy; // the windows of the active phone
+  // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
+  {
+    const { PhonePhoto, copyPicture } = require('../../shared/phonephoto.js');
+    const phoneOn = () => require('../../shared/phonephoto.js').canCapture(svc.phone.active.link.current, svc.phone.info); // Android, or an iPhone that can
+    const pp = new PhonePhoto({
+      send: (m) => svc.phone.active.link.sendToClient(m),
+      phoneOn,
+      popup: (key, vars) => hud && hud.show('driven', { key, vars }),
+      copy: (f) => copyPicture(require('electron'), f),
+    });
+    phoneDir.on('t:cam.capture', (m) => { if (m && m.on === false) pp.ended(); });
+    phoneDir.on('closed', () => { if (!phoneOn()) pp.ended(); }); // a phone left, and no Android remains
+    svc.phonePhoto = pp;
+    svc.takePhoto = () => pp.take();
+    svc.scanDocument = () => pp.scan();
+  }
   // An iPhone with the app on a USB cable (shared/ios-mesh.js): linked to its app once, known to the
   // whole mesh, its screen through the cable on any computer (ours, or another's through it).
   svc.ios = require('../../shared/ios-mesh.js').iosMesh({
@@ -1281,33 +1349,29 @@ app.whenReady().then(() => {
   svc.loadCamera = () => {
     if (svc.camShare || settings.camera.on === false) return svc.camShare || null;
     const { CamShare } = require('../../shared/camshare.js');
-    // Its own route: it stays with the computer the camera runs with, goes to a computer that opens this
-    // Mac's camera, else follows the selection (shared/cam-mesh.js). Made first, so it hears cam.open first.
-    const camRoute = require('../../shared/cam-mesh.js').camRoute(hub, () => svc.camShare);
-    const camPeer = new Peer(camRoute, server);
-    // A computer; a phone's camera goes through its own stack.
-    const computer = () => !!camPeer.current && !P.isPhoneOs(camPeer.current.os);
     svc.loadVcam();
-    svc.camShare = new CamShare({
+    // One CamShare per connected device (shared/cam-multi.js): this Mac's camera goes to every computer it's
+    // shared with that opens it, while the camera picked at the top of Camera (Receive) shows here.
+    const { CamMulti } = require('../../shared/cam-multi.js');
+    svc.camShare = new CamMulti({
+      hub,
+      CamShare,
       getLanguage: () => i18n.locale,
-      link: {
-        on: (t, fn) => (t === 'welcome' ? camPeer.on('client', (ctx) => !P.isPhoneOs(ctx.os) && fn()) : camPeer.on(`t:${t}`, (m) => fn(m))),
-        send: (m) => camPeer.sendToClient(m),
-        connected: computer,
-        ble: () => !!(camPeer.current && camPeer.current.transport === 'ble'),
-        closed: (fn) => camPeer.on('closed', fn),
-      },
       cfg: () => settings.camera,
       save: () => store.saveSettings(settings),
       popup: (kind, text, presentation) => hud && hud.show(kind, presentation || text),
-      peerName: () => (camPeer.current && camPeer.current.name) || 'the other computer',
-      onChange: () => { pushState(); camRoute.settle(); },
+      onChange: pushState,
     });
-    camRoute.shareWithAll(); // every connected computer hears whether it's shared, not only the selected one
-    svc.camShare.sendPolicy(); // connected already: they hear it now
     return svc.camShare;
   };
   svc.cam = () => ({ camShare: svc.camShare || null, vcam: svc.vcam || null });
+  // Receive: whose camera shows here (Camera's picker at the top), whatever the sidebar selects.
+  svc.setCameraFrom = (id) => {
+    if (svc.camShare) return svc.camShare.setFrom(id);
+    settings.camera.from = typeof id === 'string' ? id.slice(0, 80) : '';
+    store.saveSettings(settings);
+    pushState();
+  };
   // Camera's switch: on loads it; off, whatever runs stops (every phone's camera too) and nothing is shared.
   svc.setCamera = (on) => {
     settings.camera.on = !!on;
@@ -1374,7 +1438,24 @@ app.whenReady().then(() => {
       peerRole: (pid) => { const x = hub.sessions.get(pid); return x ? x.role : null; },
       peerOs: (pid) => { const x = hub.sessions.get(pid); return x ? x.peerOs : null; },
       onPair: (pid) => consent.changed(pid),
+      onAsk: () => pushState(), // a computer asks for a shell here: the Terminal page answers
     });
+    // Nicknames (shared/term-names.js): what each computer goes by in `ssh twindesk-<name>`, the mesh's list.
+    termNames = require('../../shared/term-names.js').termNames({
+      bus: hub.bus, mesh, selfId: id.macId, settings: () => settings, save: () => store.saveSettings(settings),
+      isPhone: (pid) => { const x = hub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
+      names: () => Object.fromEntries([[id.macId, id.macName], ...hub.peers({ indirect: true }).filter((d) => !P.isPhoneOs(d.os)).map((d) => [d.id, d.name || ''])]),
+      onChange: (ids) => {
+        for (const pid of ids) {
+          const u = svc.sshClient.byId.get(pid);
+          const x = hub.sessions.get(pid);
+          if (u && x) u.rename(termNames.alias(pid, x.displayName()));
+        }
+        pushState();
+      },
+    });
+    svc.setSshAlias((pid, name) => termNames.alias(pid, name));
+    for (const [pid, u] of svc.sshClient.byId) { const x = hub.sessions.get(pid); if (x) u.rename(termNames.alias(pid, x.displayName())); }
   }
   // The whole mesh's two-way switches, every device telling the others (shared/mesh-edges.js): the
   // Multi-device tab's matrix. The features whose pair each device's features read (shared/consent.js).
@@ -1400,6 +1481,7 @@ app.whenReady().then(() => {
       local: (pid) => require('../../shared/local-net.js').localSessionRoute(hub.sessions.get(pid)),
       peerName: (pid) => { const x = hub.sessions.get(pid); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
     });
+    // Touch ID unlocks the computers that accepted this Mac as their manager for Biometric unlock (shared/unlock-client.js).
     unlocker = require('../../shared/unlock-client.js').unlockClient({
       hub, signer: require('../../shared/unlock-client.js').macSigner(svc.helper), settings: () => settings, save: () => store.saveSettings(settings), push: pushState,
       name: (pid) => (pid ? ((hub.peers({ indirect: true }).find((x) => x.id === pid) || {}).name || '') : id.macName),
@@ -1455,6 +1537,7 @@ app.whenReady().then(() => {
   });
   // The lock key at home: a global shortcut, held while connected (pushState syncs it).
   lockKey = new CL.GlobalLockKey(globalShortcut, () => svc.kvm.toggleLock());
+  jumpKeys = new (require('../../shared/jumpkeys.js').GlobalJumps)(globalShortcut, (id) => svc.kvm.jumpTo(id));
 
   svc.fileClip.on('popup', (kind, text) => hud.show(kind, text));
   svc.pcApps.on('popup', (kind, text) => hud.show(kind, text));
@@ -1471,6 +1554,7 @@ app.whenReady().then(() => {
   });
   svc.filesRelay.notify = (key, vars) => hud.show('driven', { key: key.replace('file(s)', vars.count === 1 ? 'file' : 'files'), vars });
   svc.drop.on('batch', (b) => {
+    if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.filesRelay.done(b)) return; // a phone's batch for another device: passed on (shared/files-relay.js)
     if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.rz && svc.rz.received(b)) return; // a document taken here with ReZume: it opens
@@ -1723,6 +1807,12 @@ function loadHub() {
     mediaAlert: require('../photoalert.js').photoAlerts({ Notification, t, open: goTab }), // Photos › Notify about new photos and videos
     tether: { adb: svc && svc.phone.bridge.adb, cableSerial: (id) => svc && svc.wired && svc.wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: null, stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
+    // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
+    backup: {
+      file: path.join(app.getPath('userData'), 'photo-backup.json'), pictures: app.getPath('pictures'), receiver: () => svc.drop,
+      trash: (p) => require('electron').shell.trashItem(p), reveal: (d) => require('electron').shell.openPath(d),
+      chooseFolder: () => require('electron').dialog.showOpenDialog(win && !win.isDestroyed() ? win : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
+    },
     share: { // shared folders with the phone (shared/foldershare.js)
       mounter: require('../phonedrive').mounter, adb: svc && svc.phone.bridge.adb, serialOf: (id) => svc && svc.wired && svc.wired.serialOf(id),
       chooseFolder: () => dialog.showOpenDialog(win && !win.isDestroyed() ? win : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
@@ -1773,7 +1863,24 @@ function goTab(tab) {
 app.on('second-instance', showWindow);
 // Finder's Share this folder (mac/finder.js); before the window and the services exist it waits.
 let folderQueue = [];
+// Finder › Send with TwinDesk (mac/finder.js): one URL per item; those that come together go together, and the
+// window asks which devices (shared/ui-feed.js, UI.pickDevices).
+let sendBatch = [];
+let sendTimer = null;
+function askSend() {
+  sendTimer = null;
+  const paths = sendBatch.splice(0);
+  if (!paths.length || !win || win.isDestroyed()) return;
+  showWindow();
+  win.webContents.send('sendPick', paths);
+}
 app.on('open-url', (e, url) => {
+  const item = FolderMenu.sendFromUrl(url);
+  if (item !== null) {
+    e.preventDefault();
+    if (item) { sendBatch.push(item); clearTimeout(sendTimer); sendTimer = setTimeout(askSend, (!settings || !win) ? 3000 : 400); }
+    return;
+  }
   const folder = FolderMenu.fromUrl(url);
   if (folder === null) return;
   e.preventDefault();
@@ -1882,6 +1989,7 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
 });
 app.on('before-quit', () => {
+  proximityLock?.shutdown();
   if (phoneHub && phoneHub.phoneNet) phoneHub.phoneNet.close(); // this computer's proxy as it was (shared/phonenet.js)
   proximityLock?.shutdown();
   if (web) web.shutdown();

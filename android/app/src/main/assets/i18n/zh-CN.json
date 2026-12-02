@@ -1647,5 +1647,22 @@
   "Copied here": "在此复制",
   "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "在剪贴板或通知页面打开保留历史记录，即可在 TwinDesk 关闭后保留",
   "Start virtual display": "启动虚拟显示器",
-  "Virtual display": "虚拟显示器"
+  "Virtual display": "虚拟显示器",
+  "Unlock needs TwinDesk Professional on the computer (free)": "解锁需要电脑上安装 TwinDesk Professional（免费）",
+  "Connection troubleshooter": "连接故障排除",
+  "Your fingerprint can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "你的指纹可以解锁装有 TwinDesk Professional 的电脑。请在电脑的“手机解锁”页面中添加这部手机",
+  "New versions for every platform": "适用于所有平台的新版本",
+  "Top bar: rotation and screenshot": "顶部栏：旋转和截图",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "还没有消息。在这里发送的内容会到达所有设备，或你选择的那一台。",
+  "One conversation with all your devices: messages, links, pictures and files.": "与你所有设备的同一个对话：消息、链接、图片和文件。",
+  "Add this phone on the computer: Phone unlock › Add a device": "在电脑上添加这部手机：手机解锁 › 添加设备",
+  "Unlock {computer} with your fingerprint": "用你的指纹解锁 {computer}",
+  "Security": "安全",
+  "Photo backup": "照片备份",
+  "New": "新",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "将所选相册复制到 {name} 上的文件夹。在 {name} 的“照片”中点设置按钮开启。",
+  "Speaker": "扬声器",
+  "Wired headphones": "有线耳机",
+  "Auto-rotate on": "自动旋转：开",
+  "Auto-rotate off": "自动旋转：关"
 }

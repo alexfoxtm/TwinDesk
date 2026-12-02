@@ -174,7 +174,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val bank = BankGuard(this) // a banking app opened: debugging off, and TwinDesk exits (General › Banking apps)
     val silence = Silence(this) // Notifications › Silence together: Do not disturb here and the Mac's Focus, each way when switched on
     val pcMedia = PcMedia(this) // what plays on the computer: the Media page and a media notification here
-    val taskAlerts = TaskAlerts(this)
+    val taskAlerts = TaskAlerts(this) // terminal task alerts from the computer (TaskAlerts.kt, docs/local-api.md)
     // Connect with Android: another phone, on a session of its own beside the computer's (Peer.kt).
     // Not a Feature: the computer's messages never reach it, nor its the computer.
     val peer = Peer(this)

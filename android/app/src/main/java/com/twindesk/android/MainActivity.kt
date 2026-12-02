@@ -32,6 +32,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
@@ -248,7 +249,7 @@ internal enum class Tab(val title: String, val icon: ImageVector, val colors: Li
     Notifications("Notifications", Ico.bell, grad(0xFFFF6961, 0xFFFF3B30), "Share"),
     Files("Files", Ico.files, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
     Rezume("ReZume", Ico.rezume, grad(0xFF64D2FF, 0xFF0A84FF), "Share"),
-    Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"),
+    Drop("Drop", Ico.message, grad(0xFFFFCC00, 0xFFFF9500), "Share"), // one conversation with every device (Drop.kt)
     Activity("Activity", Ico.activity, grad(0xFFBF5AF2, 0xFF5E5CE6), "Share"), // clipboard, notifications, files, newest first (ActivityPage.kt); a module
     Sound("Sound", Ico.audio, grad(0xFFFF6482, 0xFFFF2D55), "More"),
     Media("Media", Ico.media, grad(0xFFFF6482, 0xFFBF5AF2), "More"),
@@ -829,7 +830,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     // Biometric unlock (Unlock.kt): the computer is locked, or asks; the fingerprint prompt opens here.
     if (!connection && host != null) UnlockCard(core, host.name)
 
-    // Every computer of its mesh (MeshMgr.kt): wake, lock, restart… any of them, pairings, the layout.
+    // Every computer of its mesh (MeshMgr.kt), read only: connected or not, a laptop's battery.
     if (!connection && host != null) MeshCard(core, v)
 
     // Shortcuts (Tiles.kt): its screen, voice typing, the touchpad, files… as tiles, edited here.
@@ -1083,16 +1084,36 @@ private fun UnlockCard(core: Core, name: String) {
     val p = u.pending
     LaunchedEffect(p) { if (p != null && act != null) u.prompt(act) }
     val s = u.state
-    if (!u.on || s == null) return
+    // Off on this phone: the computer still says whether it lets phones unlock it; then Turn on is offered here.
+    if (!u.on) {
+        if (s == null || !s.on || !u.supported()) return
+        MacCard(tr("Biometric unlock")) {
+            MacRow(name, tr("Unlock {computer} with your fingerprint", "computer" to name), true) {
+                ChipButton({ u.on = true }, Modifier) { Text(tr("Turn on"), color = pal.text, maxLines = 1) }
+            }
+        }
+        return
+    }
+    // Turned on here, connected, and the computer says nothing of it: it isn't TwinDesk Professional.
+    if (s == null) {
+        if (!u.connected) return
+        MacCard(tr("Biometric unlock")) {
+            MacRow(name, tr("Unlock needs TwinDesk Professional on the computer (free)"), true)
+        }
+        return
+    }
     val line = u.note
-    if (!s.set && line.isEmpty()) return
+    if (!s.set && !s.on && line.isEmpty()) return
     MacCard(tr("Biometric unlock")) {
-        if (s.set) MacRow(name, when {
+        // Allowed there but not added yet: where to add it.
+        if (!s.set) MacRow(name, tr("Add this phone on the computer: Phone unlock › Add a device"), true)
+        // Added: Unlock is always here while the computer allows it (it does nothing while unlocked).
+        else MacRow(name, when {
             !s.on -> tr(s.off.ifEmpty { "Not available right now" })
             s.locked -> tr("Locked")
             else -> tr("Unlocked")
         }, true) {
-            if (s.on && s.locked) ChipButton({ u.want() }, Modifier) { Text(tr("Unlock"), color = pal.text, maxLines = 1) }
+            if (s.on) ChipButton({ u.want() }, Modifier) { Text(tr("Unlock"), color = pal.text, maxLines = 1) }
         }
         if (line.isNotEmpty()) Text(line, color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
@@ -1318,6 +1339,7 @@ private fun PhotoBackupCard(core: Core, v: Int) {
             }
         }
     }
+    LaunchedEffect(Unit) { NewMark.see(core, "photo-backup") }
 }
 
 @Composable
@@ -2290,6 +2312,21 @@ private fun LinkedCard(core: Core, v: Int) {
     }
 }
 
+// A row of tabs (pills, scrolling sideways when they don't fit): the chosen one in the accent.
+@Composable
+private fun SettingsTabs(tab: String, tabs: List<Pair<String, String>>, pick: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((id, label) in tabs) {
+            val on = id == tab
+            Box(Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else pal.chip).clickable { pick(id) }
+                .padding(horizontal = 16.dp, vertical = 9.dp)) {
+                Text(label, color = if (on) Color.White else pal.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun GeneralPage(core: Core, v: Int) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
@@ -2297,25 +2334,37 @@ private fun GeneralPage(core: Core, v: Int) {
     val name = them(core)
     var dev by remember { mutableStateOf(core.store.deviceName) }
     PageHead(tr("General"), "")
-    MacCard(tr("Startup")) {
-        @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Run in the background"), if (core.background) tr("Stays connected while TwinDesk is closed, and starts with the phone") else tr("Connected only while TwinDesk is open"), core.background, first = true) { core.background = it }
+    // Settings in tabs: only the chosen one's cards are built (and asked for what they show).
+    var tab by rememberSaveable { mutableStateOf("general") }
+    SettingsTabs(tab, listOf("general" to tr("General"), "connections" to tr("Connections"), "permissions" to tr("Permissions"),
+        "unlock" to tr("Unlock"), "security" to tr("Security"), "appearance" to tr("Appearance"))) { tab = it }
+    if (tab == "general") {
+        MacCard(tr("Startup")) {
+            @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
+            SwitchRow(tr("Run in the background"), if (core.background) tr("Stays connected while TwinDesk is closed, and starts with the phone") else tr("Connected only while TwinDesk is open"), core.background, first = true) { core.background = it }
+        }
     }
     // Connections (#143): quiet links (Link.kt) and reconnecting with TwinDesk closed.
-    MacCard(tr("Connections")) {
-        @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Prioritize performance over battery life"), if (core.performance) tr("Checks the connection every second, even when nothing is in use") else tr("Checks an idle connection every few minutes, and immediately when a feature starts"), core.performance, first = true) { core.performance = it }
-        SwitchRow(tr("Reconnect in the background"), if (core.reconnectBg) tr("Restores a dropped connection while TwinDesk is closed") else tr("Restores a dropped connection when TwinDesk opens"), core.reconnectBg) { core.reconnectBg = it }
+    if (tab == "connections") {
+        MacCard(tr("Connections")) {
+            @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
+            SwitchRow(tr("Prioritize performance over battery life"), if (core.performance) tr("Checks the connection every second, even when nothing is in use") else tr("Checks an idle connection every few minutes, and immediately when a feature starts"), core.performance, first = true) { core.performance = it }
+            SwitchRow(tr("Reconnect in the background"), if (core.reconnectBg) tr("Restores a dropped connection while TwinDesk is closed") else tr("Restores a dropped connection when TwinDesk opens"), core.reconnectBg) { core.reconnectBg = it }
+        }
+        LinkedCard(core, v) // CompanionLink.kt
+        TailscaleCard(core, v) // #161 (Tailnet.kt)
     }
     LinkedCard(core, v) // CompanionLink.kt
     EmbeddedNetworkCard(core, v)
     DeskModeCard(core)
     TailscaleCard(core, v) // #161 (Tailnet.kt)
     // Arrange (Arrange.kt): the pages' order, and which are in the bottom bar.
-    MacCard(tr("Page order")) {
-        MacRow(tr("Arrange the pages"), tr("Which are in the bottom bar, and in what order. Or hold the bar"), first = true) { Secondary(tr("Arrange…")) { NavOrder.open.value = true } }
+    if (tab == "general") {
+        MacCard(tr("Page order")) {
+            MacRow(tr("Arrange the pages"), tr("Which are in the bottom bar, and in what order. Or hold the bar"), first = true) { Secondary(tr("Arrange…")) { NavOrder.open.value = true } }
+        }
+        ModulesCard(core)
     }
-    ModulesCard(core)
     val pm = ctx.getSystemService(PowerManager::class.java)
     @Composable
     fun Setup(label: String, hint: String, done: Boolean, action: String, first: Boolean = false, onClick: () -> Unit) =
@@ -2371,25 +2420,16 @@ private fun GeneralPage(core: Core, v: Int) {
                 if (!core.adb.wifiDebugging) Secondary(tr("Turn on")) { core.adb.turnOn() }
                 Primary(tr("Guide")) { Guide.open.value = true }
             }
-        }
-        // Without a computer (Elevate.kt): the same grants through Shizuku, if the person has it.
-        val el = remember(v) { Elevate.state(ctx) }
-        if (Elevate.supported) MacRow(
-            tr("Without a computer"),
-            when {
-                Elevate.last.isNotEmpty() -> Elevate.last
-                core.adb.canEnable -> tr("Already granted")
-                el == Elevate.State.Missing -> tr("Grant what the computer would, on this phone, with Shizuku (free and open source)")
-                el == Elevate.State.Stopped -> tr("Start Shizuku in its app, then come back and Grant")
-                else -> tr("Grants what the computer would, through Shizuku")
-            },
-        ) {
-            @Suppress("UNUSED_EXPRESSION") v
-            when {
-                core.adb.canEnable && Elevate.last.isEmpty() -> Pill(tr("Allowed"), "good")
-                el == Elevate.State.Missing -> Secondary(tr("Get Shizuku")) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/"))) } }
-                el == Elevate.State.Stopped -> Secondary(tr("Open Shizuku")) { ctx.packageManager.getLaunchIntentForPackage(Elevate.SHIZUKU)?.let { runCatching { ctx.startActivity(it) } } }
-                else -> Primary(if (Elevate.busy) tr("Granting…") else tr("Grant")) { Elevate.grant(ctx, core) }
+            // Calls, Messages, Photos and Files on $name (Hub): what each needs, asked here too.
+            for ((what, hint) in listOf(
+                "calls" to tr("Answer and make calls on {name}", "name" to name),
+                "messages" to tr("Read and send texts on {name}", "name" to name),
+                "media" to tr("Your photos and videos on {name}", "name" to name),
+                "files" to tr("Browse this device’s storage and shared folders on {name}", "name" to name),
+            )) {
+                val perm = core.hub.perm(what)
+                if (perm == "none") MacRow(Hub.label(what), if (what == "files") tr("Requires Android 11 or later") else tr("Requires the full version of TwinDesk (install it from {name})", "name" to name))
+                else Setup(Hub.label(what), if (perm == "partial") tr("Partially allowed · {hint}", "hint" to hint) else hint, perm == "ok", tr("Allow")) { core.hub.askHere(what) }
             }
         }
         // Off until switched on (Adb.autoOffEnabled): only what TwinDesk switched on goes off again.
@@ -2427,28 +2467,11 @@ private fun GeneralPage(core: Core, v: Int) {
             }
         }
     }
-    // Biometric unlock (Unlock.kt): off until turned on here; a computer adds this phone from its Full KVM tab.
-    MacCard(tr("Biometric unlock")) {
-        val u = core.unlock
-        SwitchRow(tr("Biometric unlock"), when {
-            !u.supported() -> tr("Set up a fingerprint on this phone first")
-            u.on -> tr("Your fingerprint can unlock computers with Full KVM. Add this phone from the computer’s Full KVM tab")
-            else -> tr("Off: computers can’t ask this phone to unlock them")
-        }, u.on, first = true) { u.on = it }
+    if (tab == "general") {
+        NotifButtonsCard(core) // TwinDesk's notification: which buttons (QuickActions.kt)
     }
-    MacCard(tr("Network and Bluetooth")) {
-        @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        BleSwitch(core, tr("Requires the Nearby devices permission"), first = true, revision = v)
-        SwitchRow(tr("Turn off Bluetooth on Wi-Fi connections"), if (core.bleWifiOff) tr("While connected to {name} over the same Wi-Fi network", "name" to name)
-            else tr("Bluetooth stays on as a fallback if Wi-Fi drops"), core.bleWifiOff) { core.store.setFlag("bleWifiOff", it); core.changed() }
-        val n = core.net
-        if (n.state != "idle") MacRow(tr("Wi-Fi Direct"), when (n.state) {
-            "asking", "hosting" -> tr("Starting a direct Wi-Fi link…")
-            "joining" -> tr("Joining {name}’s Wi-Fi Direct link…", "name" to name)
-            "joined" -> tr("Connected to {name} over Wi-Fi Direct", "name" to name)
-            "failed" -> n.error
-            else -> ""
-        })
+    if (tab == "security") {
+        BankCard(core, v) // banking apps: debugging off and TwinDesk closes (BankGuard.kt)
     }
     MacCard(tr("Diagnostics")) {
         @Suppress("UNUSED_EXPRESSION") v

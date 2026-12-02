@@ -100,7 +100,7 @@ class PcScreen {
     this.stateKey = '';
     clearTimeout(this.policyTimer);
     this.policyTimer = setTimeout(() => { // never told: an older app, always watching
-      if (!this.mac.told) { this.mac.accept = true; this.apply(); }
+      if (!this.mac.told && !this.link.ch) { this.mac.accept = true; this.apply(); } // an extra stream (ch) waits for its viewer
     }, 1500);
     this.apply();
   }

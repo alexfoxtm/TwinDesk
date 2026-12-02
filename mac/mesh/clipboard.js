@@ -18,6 +18,8 @@ const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
+// A Universal Clipboard item read through the helper (#364): how long a read waits for it.
+const REMOTE_READ_TIMEOUT_MS = 3000;
 
 // The Pool's view of the mesh for the clipboard. Items from a device are always applied (its
 // clip.policy says what it wants from us, not what it sends); items go only to devices whose

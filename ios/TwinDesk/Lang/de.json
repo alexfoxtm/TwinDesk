@@ -1130,5 +1130,19 @@
   "Switching": "Wird gewechselt",
   "The screen didn’t change": "Der Bildschirm hat sich nicht geändert",
   "This screen": "Dieser Bildschirm",
-  "Viewing": "Angezeigt"
+  "Viewing": "Angezeigt",
+  "Unlock needs TwinDesk Professional on the computer (free)": "Entsperren braucht TwinDesk Professional auf dem Computer (kostenlos)",
+  "Face ID or Touch ID can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "Face ID oder Touch ID kann Computer mit TwinDesk Professional entsperren. Füge dieses Smartphone auf der Seite „Telefon-Entsperrung“ des Computers hinzu",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "Noch keine Nachrichten. Was du hier sendest, erreicht jedes Gerät oder das, das du wählst.",
+  "One conversation with all your devices: messages, links, pictures and files.": "Eine Unterhaltung mit all deinen Geräten: Nachrichten, Links, Bilder und Dateien.",
+  "Add this phone on the computer: Phone unlock › Add a device": "Füge dieses Smartphone auf dem Computer hinzu: Telefon-Entsperrung › Gerät hinzufügen",
+  "Unlock {computer} with Face ID or Touch ID": "Entsperre {computer} mit Face ID oder Touch ID",
+  "Turn on": "Einschalten",
+  "Photo backup": "Foto-Backup",
+  "New": "Neu",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "Kopiert die ausgewählten Alben in einen Ordner auf {name}. Schalte es in Fotos auf {name} über die Einstellungstaste ein.",
+  "How to set it up": "So richtest du es ein",
+  "1. On the computer, install TwinDesk Professional (free) and choose Signed in or Always on its Login & UAC page.": "1. Installiere auf dem Computer TwinDesk Professional (kostenlos) und wähle auf seiner Seite „Anmeldung & UAC“ „Angemeldet“ oder „Immer“.",
+  "2. With this phone connected, open Phone unlock there, turn it on and add this phone.": "2. Öffne dort bei verbundenem Smartphone „Telefon-Entsperrung“, schalte sie ein und füge dieses Smartphone hinzu.",
+  "3. When the computer is locked, tap Unlock here, or wake its lock screen: it asks this phone.": "3. Ist der Computer gesperrt, tippe hier auf „Entsperren“ oder wecke seinen Sperrbildschirm: Er fragt dieses Smartphone."
 }

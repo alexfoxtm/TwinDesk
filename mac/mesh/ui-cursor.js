@@ -41,6 +41,7 @@ UI.tab({
       { value: 'Shift', label: '⇧ Shift' },
     ], (v) => api.setKvm({ crossingModifier: v }));
     crossingModifier.el.setAttribute('aria-label', I18n.t('Hold key to switch'));
+    const stayFull = UI.switch((v) => api.setKvm({ stayFullscreen: v }), { label: I18n.t('Stay while an app is fullscreen') }); // #373
     const emergencyKey = UI.keyRecorder((v) => api.setKeys({ emergencyKeys: v }), {
       bare: true, allowEscape: true, valid: (v) => {
         const f = /(?:^|\+)F(\d+)$/.exec(v);
@@ -86,19 +87,30 @@ UI.tab({
     const hotkeyCard = UI.card(I18n.t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
     let driven2 = null;
     let crossingModifierRow = null;
+    const jump = UI.jumpCard ? UI.jumpCard() : null; // Multi-device: Jump to a device (shared/ui-jump.js)
     body.append(
-      status,
-      hotkeyCard,
-      UI.pair(
+      // Groups, as General's list; one shows only while it has something.
+      UI.groupedSections([
+        { id: 'sharing', title: I18n.t('Sharing'), cards: [
+          status,
+          UI.pair(
         UI.dir('m2w', [peerRow(I18n.t('Use {me}’s mouse and keyboard on {name}'), I18n.t('Push the pointer past the edge'), [drive]), viaRow]),
         UI.dir('w2m', [driven2 = peerRow(I18n.t('Use {name}’s mouse and keyboard on {me}'), '', [driven])]),
       ),
-      lock.el,
-      UI.card(I18n.t('Emergency return'), [UI.row(I18n.t('Return shortcut'), I18n.t('Stops input sharing and returns the pointer if the input helper responds. Set separately on each Mac.'), [emergencyKey.el])]),
-      UI.note('info', I18n.t('Which device each edge of the screen leads to: Multi-device › Layout.')),
-      UI.card(I18n.t('Feel'), [
+          hotkeyCard,
+        ] },
+        { id: 'screen', title: I18n.t('Screen'), cards: [
+          jump && jump.el,
+          UI.note('info', I18n.t('Which device each edge of the screen leads to: Multi-device › Layout.')),
+          portals && portals.el,
+        ] },
+        { id: 'feel', title: I18n.t('Look and feel'), cards: [
+          lock.el,
+          UI.card(I18n.t('Emergency return'), [UI.row(I18n.t('Return shortcut'), I18n.t('Stops input sharing and returns the pointer if the input helper responds. Set separately on each Mac.'), [emergencyKey.el])]),
+          UI.card(I18n.t('Feel'), [
         UI.row(I18n.t('Edge resistance'), I18n.t('Push a little further to cross'), [resistance]),
         crossingModifierRow = UI.row(I18n.t('Hold key to switch'), I18n.t('Hold this key when this Mac’s own mouse or trackpad leaves it at an edge.'), [crossingModifier.el]),
+        UI.row(I18n.t('Stay while an app is fullscreen'), I18n.t('The pointer doesn’t leave at an edge while a game, video or presentation fills the screen. The hotkey still switches.'), [stayFull.el]),
         UI.row(I18n.t('Pointer speed here'), I18n.t('Another computer’s mouse on this Mac, and this Mac’s on a phone'), [speed]),
         peerRow(I18n.t('Reverse scrolling from {name}'), '', [reverse]),
         UI.row(scrollSpeedLabel, I18n.t('Another computer’s mouse wheel on this Mac'), [scrollSpeed]),
@@ -106,12 +118,17 @@ UI.tab({
         syncRow,
         shakeRow,
       ]),
-      UI.card(I18n.t('Not on the same network'), [bleRow]),
-      UI.card(I18n.t('Crowded Wi-Fi'), [bleInputRow]),
-      portals && portals.el, // at the very bottom
+        ] },
+        { id: 'more', title: I18n.t('More'), cards: [
+          UI.card(I18n.t('Not on the same network'), [bleRow]),
+          UI.card(I18n.t('Crowded Wi-Fi'), [bleInputRow]),
+        ] },
+      ]),
     );
 
     return (s) => {
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
+      if (jump) jump.update(s);
       if (s.net) {
         bleInputOn = s.net.bleInput === true;
         bleInput.set(bleInputOn);
@@ -130,6 +147,7 @@ UI.tab({
       driven.set(k.beDriven);
       resistance.set(k.resistancePx);
       crossingModifier.set(k.crossingModifier || '');
+      stayFull.set(!!k.stayFullscreen);
       // Portals have their own keys: Hold key to switch steps aside while they're on.
       crossingModifier.el.disabled = !!k.portalsOn;
       crossingModifierRow.setHint(k.portalsOn ? I18n.t('Off while cursor portals are on: each portal has its own key to hold.') : I18n.t('Hold this key when this Mac’s own mouse or trackpad leaves it at an edge.'));

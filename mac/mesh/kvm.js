@@ -89,6 +89,7 @@ class Kvm extends EventEmitter {
     this.locked = false; // cursor lock (shared/cursorlock.js): the pointer stays on the device it is on
     this.lockAt = 0;
     this.lockKey = new CL.LockKey(() => this.getSettings().keys.lockKeys);
+    this.jumpKeys = new (require('../../shared/jumpkeys.js').JumpKeys)(() => this.cfg.jumps, (id) => this.jumpTo(id)); // jump shortcuts while driving
     this.drivenMouse = false; // driven with the mouse too (not keyboard only): the edges are watched
     this.helperPortalVersion = 0; // the helper's portalCapabilities (0: an older helper, no portals)
     this.portalIds = new Map(); // the helper's portal id -> { peer, rule }
@@ -474,6 +475,7 @@ class Kvm extends EventEmitter {
         driveOther: sides.length > 0 || portals.length > 0,
         hotkey: this.getSettings().keys.hotkey || P.HOTKEY_MAC,
         crossingModifier: Crossing.modifier(k.portalsOn ? '' : k.crossingModifier), // portals have their own keys
+        stayFullscreen: !!k.stayFullscreen, // #373
         portals,
         emergencyKeys: Crossing.emergency(this.getSettings().keys.emergencyKeys),
         cooldownMs: P.KVM_CROSS_COOLDOWN_MS,
@@ -611,7 +613,10 @@ class Kvm extends EventEmitter {
     if (!s || !s.connected || Date.now() - s.lastRx > (s.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
       const text = this._them('{them} stopped answering');
       if (this.mode === 'driving') this.goHome(text);
-      else this._drivenHome(text);
+      else {
+        if (s && s.connected) this._send(this.partner, { t: P.T.KVM_HOME, route: this.peerRoute }); // the link may only have hiccupped: tell the driver too, or it goes on driving a computer that let go (only the emergency keys bring it back)
+        this._drivenHome(text);
+      }
     }
   }
 
@@ -782,6 +787,14 @@ class Kvm extends EventEmitter {
       // Double-tap: switches mouse and keyboard sharing off (everything home) and on again.
       case 'hotkey':
         if (!this.hub.bus.connectedIds().length) break; // nothing connected: the hotkey does nothing (no sharing to switch)
+        if (false && k.hotkeySwitch && !k.mouse && k.keyboard && this.linked) { // keyboard-only switching is one-to-one only
+          if (this.mode === 'home') {
+            if (!this._canDrive()) return;
+            this.helper.send('capture', { on: true, mouse: false, keyboard: true });
+            this._take({ where: {} }, this.hub.selectedId);
+          } else this.home();
+          break;
+        }
         // Off (by the switch, the hotkey or the other computer) → on, cursor included: the same
         // state the Cursor tab's one switch shows. On → off.
         if (this.linked && k.mouse) this.setLinked(false);
@@ -801,6 +814,7 @@ class Kvm extends EventEmitter {
         if (!ev.ev) return;
         const e = ev.ev;
         if (this.mode !== 'driving') return this.lanes.drive.skip(e, this._driveWss); // numbered by the helper's lane: its number goes all the same
+        if (this.jumpKeys.intercept(e)) return; // a jump shortcut: to that device, not typed there
         if (this.local && this.local.drives(this.partner) && this._lockKeyHere(e)) return; // a phone has no lock key: ours counts there
         if (this.fileClip && this.fileClip.intercept(e)) return this.lanes.drive.skip(e, this._driveWss); // copy/paste shortcut: done over there
         if (e.t === P.T.K_MOVE) {
@@ -1104,6 +1118,23 @@ class Kvm extends EventEmitter {
   }
 
   // Menu bar "Bring Mouse and Keyboard Back".
+  // Jump shortcuts (kvm.jumps; Mouse › Screen and Keyboard): the pointer straight to device `id`, coming in by
+  // its edge that faces this computer (its middle), as if it had crossed; 'self' brings everything home.
+  jumpTo(id) {
+    if (id === 'self') { this.home(); return true; }
+    if (!id || this.mode === 'driven' || this.locked || !this.cfg.mouse || !this._canDriveTo(id)) return false;
+    if (this.mode === 'driving') {
+      if (this.partner === id) return true;
+      this.goHome('');
+    }
+    const before = this.hub.selectedId;
+    if (!this.hub.select(id)) return false;
+    const side = this._sideOf(id);
+    this.helper.send('capture', { on: true, mouse: true, keyboard: !!this.cfg.keyboard });
+    this._take({ where: { side: side ? P.opposite(side) : 'left', offset: 0.5 } }, id, before);
+    return true;
+  }
+
   home() {
     if (this.mode === 'driving') this.goHome('');
     else if (this.mode === 'driven') this._sendHome(undefined, '');

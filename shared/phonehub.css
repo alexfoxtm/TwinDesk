@@ -154,8 +154,8 @@
 #pages:has(> #page-messages:not([hidden])) { min-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
 #page-messages:not([hidden]), #page-messages .page-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #page-messages .hub-msgs { flex: 1 0 360px; height: auto; min-height: 360px; }
-#page-calls .page-body { column-width: 400px; column-gap: 16px; }
-#page-calls .page-body > * { break-inside: avoid; }
+#page-calls .calls-main { column-width: 400px; column-gap: 16px; }
+#page-calls .calls-main > * { break-inside: avoid; }
 #page-calls .hub-scroll { max-height: max(380px, calc(100vh - 330px)); }
 
 /* ---------- Photos ---------- */
@@ -415,3 +415,15 @@ body.notifpop.capsule { background: transparent; padding: 4px; }
 .hub-album-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .hub-album-n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .hub-media.with-albums { grid-template-columns: 1fr; } .hub-albums { position: static; flex-direction: row; overflow-x: auto; max-height: none; } .hub-album { flex: none; } }
+/* Messages and Calls: the pills (Messages) and the gear on one line, the gear at its end even with no pills. */
+.msg-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.msg-bar > .msg-pills { margin: 0; flex: 1; min-width: 0; }
+.msg-bar > .gear-btn { width: 34px; height: 34px; padding: 6px; margin-left: auto; }
+.msg-bar > .gear-btn svg { width: 22px; height: 22px; }
+/* Messages fills the window: the view holding the conversation is the page body's flexible part. */
+#page-messages .msg-main:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+/* The search box fits its column (the app's inputs have a 190px minimum). */
+.hub-side-head .hub-search { min-width: 0; width: auto; }
+/* Attach: a paperclip */
+.hub-attach-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; align-self: flex-end; }
+.hub-attach-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

@@ -285,6 +285,8 @@ const UI = {
   // The head is a route — device icon + real name, a line with an arrowhead, the
   // other device — so which way things go is clear without reading.
   dir(dir, rows, { role = '', soon = '' } = {}) {
+    const o3 = arguments[2] || {};
+    if (!soon && !role && !o3.route) return UI.dirSection(rows, { options: o3.options }); // one card of two sections (UI.pair); the Overview keeps its routes ({route: true})
     const node = (me) => {
       const ico = UI.el('span', { class: `os-ico ${me ? 'mac' : 'pc'}` });
       if (!me) ico.dataset.os = 'there';
@@ -317,7 +319,9 @@ const UI = {
     for (const e of q('.route')) e.setAttribute('aria-label', I18n.t('From {from} to {to}', { from: e.firstChild.textContent, to: e.lastChild.textContent }));
     for (const e of q('[data-peer]')) {
       if (e.closest('[data-literal]')) continue;
-      e.textContent = e.dataset.peer.replace(/\{(\w+)\}/g, (m, k) => (k in p ? p[k] : m));
+      const q = UI.namedHere && UI.namedHere(e) ? p : sp; // this device, the other device; Connection keeps names
+      const filled = e.dataset.peer.replace(/\{(\w+)\}/g, (m, k) => (k in q ? q[k] : m));
+      e.textContent = q === sp && UI.sideText ? UI.sideText(filled, sp) : filled;
     }
     return p;
   },
@@ -341,6 +345,7 @@ const UI = {
 
   // Two equal direction cards side by side (stacked when narrow), always Mac → PC first.
   pair(m2w, w2m) {
+    if (m2w && m2w.classList.contains('dir-sec')) return UI.dirOne(m2w, w2m);
     return UI.el('div', { class: 'pair' }, [m2w, w2m]);
   },
 

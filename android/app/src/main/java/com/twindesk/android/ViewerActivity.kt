@@ -389,6 +389,12 @@ internal fun BoxScope.ViewerChrome(
                     for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }) {
                         Text(entry.label, color = Color.White)
                     }
+                    TextButton(onClick = { keyboard = !keyboard; s.keyboard(keyboard); bar = true }) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
+                    TextButton(onClick = { rail.screenshot(); bar = true }) { Text(tr("Screenshot"), color = Color.White) }
+                    TextButton(onClick = { rail.toggleAuto(); autoRotate = rail.autoOn; bar = true }) {
+                        Text(if (autoRotate) tr("Auto-rotate on") else tr("Auto-rotate off"), color = Color.White)
+                    }
+                    TextButton(onClick = { s.end(); close() }) { Text(tr("Close"), color = Color.White) }
                 }
                 if (s.viewing && s.videoPlaying && s.sharing) s.doctorSummary?.let {
                     Text(it, color = Color(0xFFB9BDC6), fontSize = 11.sp,

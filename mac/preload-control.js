@@ -32,7 +32,7 @@ const api = {
   phoneAssets: () => ipcRenderer.invoke('phoneAssets'),
   phoneRetryApps: (id) => ipcRenderer.invoke('phoneRetryApps', id),
   deckApps: () => ipcRenderer.invoke('deckApps'), // the Deck page's app picker
-  soundRoute: (o) => ipcRenderer.invoke('soundRoute', o), soundVolume: (level) => ipcRenderer.invoke('soundVolume', level), // Audio › the mixer
+  soundRoute: (o) => ipcRenderer.invoke('soundRoute', o), soundSpeakers: (l) => ipcRenderer.invoke('soundSpeakers', l), soundOwn: (v) => ipcRenderer.invoke('soundOwn', v), soundVolume: (level) => ipcRenderer.invoke('soundVolume', level), // Audio › the mixer
   deckState: (obs) => ipcRenderer.invoke('deckState', obs === true || obs === 'mix' ? obs : false), // its sound, Bluetooth and display pickers (OBS's: obs)
   deckObs: () => ipcRenderer.invoke('deckObs'), // OBS Studio's port, and whether a password is kept
   deckSetObs: (v) => ipcRenderer.invoke('deckSetObs', v), // {port, pass} → OBS's state

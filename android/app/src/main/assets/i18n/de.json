@@ -1647,5 +1647,22 @@
   "Copied here": "Hier kopiert",
   "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Schalte Verlauf behalten auf der Seite Zwischenablage oder Mitteilungen ein, um ihn nach dem Schließen von TwinDesk zu behalten",
   "Start virtual display": "Virtuellen Bildschirm starten",
-  "Virtual display": "Virtueller Bildschirm"
+  "Virtual display": "Virtueller Bildschirm",
+  "Unlock needs TwinDesk Professional on the computer (free)": "Entsperren braucht TwinDesk Professional auf dem Computer (kostenlos)",
+  "Connection troubleshooter": "Verbindungsdiagnose",
+  "Your fingerprint can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "Dein Fingerabdruck kann Computer mit TwinDesk Professional entsperren. Füge dieses Smartphone auf der Seite „Telefon-Entsperrung“ des Computers hinzu",
+  "New versions for every platform": "Neue Versionen für jede Plattform",
+  "Top bar: rotation and screenshot": "Obere Leiste: Drehung und Bildschirmfoto",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "Noch keine Nachrichten. Was du hier sendest, erreicht jedes Gerät oder das, das du wählst.",
+  "One conversation with all your devices: messages, links, pictures and files.": "Eine Unterhaltung mit all deinen Geräten: Nachrichten, Links, Bilder und Dateien.",
+  "Add this phone on the computer: Phone unlock › Add a device": "Füge dieses Smartphone auf dem Computer hinzu: Telefon-Entsperrung › Gerät hinzufügen",
+  "Unlock {computer} with your fingerprint": "Entsperre {computer} mit deinem Fingerabdruck",
+  "Security": "Sicherheit",
+  "Photo backup": "Foto-Backup",
+  "New": "Neu",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "Kopiert die ausgewählten Alben in einen Ordner auf {name}. Schalte es in Fotos auf {name} über die Einstellungstaste ein.",
+  "Speaker": "Lautsprecher",
+  "Wired headphones": "Kabelgebundene Kopfhörer",
+  "Auto-rotate on": "Automatisch drehen an",
+  "Auto-rotate off": "Automatisch drehen aus"
 }

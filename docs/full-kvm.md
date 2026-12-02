@@ -2,17 +2,30 @@
 
 Branch `twindesk-full-kvm-v3.1.1`. The mouse and keyboard of the mesh reach everything on a Windows or
 Linux computer: UAC prompts, the lock screen, Ctrl+Alt+Del, windows run as administrator, polkit
-dialogs, and (System-wide) the login screen after a restart or sign-out. Chosen on the **Full KVM** tab.
+dialogs, and (System-wide) the login screen after a restart or sign-out. Chosen on the **Login & UAC** page
+(**Login & admin** on Linux, which has no UAC); Biometric unlock has its own **Biometric unlock** page.
 
-## The tab in every build
+The edition is shown as **TwinDesk Professional (free)**, with a PRO pill next to the app's name. About ›
+Editions (`shared/ui-editions.js`) lists every edition of the platform, says which one this copy is, and that
+all of them are free and open source. Only a TwinDesk Professional computer can be unlocked with Biometric unlock, from a phone connected to it or
+from a mesh manager it accepted ([mesh.md](mesh.md#mesh-managers)); a TwinDesk Professional computer can also be a
+mesh manager itself, as any Mac can.
 
-`shared/ui-fullkvm.js` is the tab on Windows and Linux in every build, with a picture of it at work at
+## The pages in every build
+
+`shared/ui-fullkvm.js` is two pages on Windows and Linux in every build: Login & UAC (id `fullkvm`) and
+Biometric unlock (id `biounlock`; it asks to turn Login & UAC on first, as its service carries the unlock).
+On Windows, Biometric unlock's **On the lock screen** picks whether TwinDesk's tile is the **Default sign-in
+option** (it asks the phone at once) or one picked **In Sign-in options** (then it asks); `unlockAsk`, off by
+default: the phone is asked only when its **Unlock** is pressed (or the tile picked). In the
+standard build, the first time either page opens in a run, a popup offers TwinDesk Professional (free).
+Login & UAC has a picture of it at work at
 the bottom (`FeatureArt.picture('fullkvm')`, `shared/feature-art.js`). The Full KVM build's preload
 gives it `window.tdFullKvm` and the choice works. The normal build has no preload, service, agent or
 helper of Full KVM (`shared/fullkvm/` and the platform's `fullkvm/` aren't in it): the tab shows the
 same choice, unusable, under a card saying it's only in the Full KVM builds, with a link to them.
 
-It's a module (Settings › General › Modules › Full KVM). Off, the page isn't loaded and the app doesn't
+It's a module (Settings › General › Modules › Login & UAC, both pages). Off, the page isn't loaded and the app doesn't
 connect to the service (`shared/edition.js` `moduleOff`, read before the helper is made). A service that
 is installed stays installed: Off / Signed in / Always is changed on the tab, before switching it off.
 
@@ -105,6 +118,13 @@ service is declared instead (`programs.twindesk.fullKvm`, `nix/fullkvm.nix`, doc
     is turned on (to do).
   - The node never writes or removes the pairing files (`headless.js` pairStore): nobody can pair at
     the login screen, so a host's `bad_token` (it was paired again meanwhile) mustn't forget it for good.
+  - Windows, signing in: the node stops, and the service starts the person's TwinDesk 2 s later (the
+    command of its `Run` entry, if Start with Windows is on and Task Manager's Startup apps hasn't turned
+    it off) rather than waiting for Windows' startup apps, minutes on a busy computer with nothing of
+    TwinDesk meanwhile. Windows' own start later finds it running (`--hidden`: the window stays closed).
+  - Windows, General › Keep the display awake › Always: while the person's TwinDesk isn't running (the
+    login screen, the moments after signing in) the service holds the computer and its display awake
+    (a power request), from their `settings.json` (nobody signed in yet: the machine copy's).
 
 ## Biometric unlock
 

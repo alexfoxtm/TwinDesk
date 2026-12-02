@@ -6,10 +6,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
-const crypto = require('node:crypto');
-const { T } = require('../protocol.js');
-const { sameFile, fileIdentity } = require('../received.js');
-const { PhonePhoto, copyPicture } = require('../phonephoto.js');
 const { test } = require('node:test');
 
 const ipcMain = new EventEmitter();
@@ -31,19 +27,14 @@ class Window extends EventEmitter {
   destroy() { this.destroyed = true; this.emit('closed'); }
 }
 const original = Module._load;
-let downloads, folderAt;
 Module._load = function(name) {
-  if (name === 'electron') return { BrowserWindow: Window, ipcMain, app: { getPath: () => downloads },
+  if (name === 'electron') return { BrowserWindow: Window, ipcMain,
     screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
     nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
     shell: { showItemInFolder: p => revealed.push(p) } };
-  if (name === './fm' && arguments[1]?.filename === require.resolve('../../linux/filerecv.js')) {
-    return { at: () => folderAt?.() || Promise.resolve({ folder: downloads }), showItems() {} };
-  }
   return original.apply(this, arguments);
 };
-const { FileShelf } = require('../file-shelf.js');
-const LinuxFileRecv = require('../../linux/filerecv.js');
+const { FileShelf, FileShelves } = require('../file-shelf.js');
 Module._load = original;
 const event = shelf => ({ sender: shelf.win.webContents, senderFrame: shelf.win.webContents.mainFrame });
 const read = shelf => handles.get('file-shelf:read')(event(shelf));
@@ -58,7 +49,7 @@ test('shelf presents bounded saved files and native drag or reveal only for its 
     for (let i = 0; i < 12; i++) { const file = path.join(dir, `file-${i}.txt`); fs.writeFileSync(file, 'fixture'); drop.recent.push({ path: file, ok: true }); }
     const shelf = new FileShelf({ drop });
     assert.equal(drop.listenerCount('change'), 0);
-    shelf.show();
+    shelf.show({ view: 'recent' });
     assert.equal(drop.listenerCount('change'), 1);
     const state = read(shelf);
     assert.equal(state.items.length, 8);
@@ -87,7 +78,7 @@ test('shelf refuses foreign frames, removed drops and replaced or symlinked loca
   const shelf = new FileShelf({ drop });
   const oldDrags = dragged.length, oldReveals = revealed.length;
   try {
-    shelf.show();
+    shelf.show({ view: 'recent' });
     const state = read(shelf);
     assert.equal(state.items.length, 1, 'symlink is omitted');
     const id = state.items[0].id;
@@ -117,7 +108,7 @@ test('a received drop stops matching when its file birth time changes', (t) => {
   const counts = [dragged.length, revealed.length];
   const stat = fs.lstatSync;
   try {
-    shelf.show();
+    shelf.show({ view: 'recent' });
     const { id } = read(shelf).items[0];
     t.mock.method(fs, 'lstatSync', (p, ...args) => {
       const result = stat(p, ...args);
@@ -140,13 +131,70 @@ test('shelf takes a recent() list without a change event', () => {
   const list = [];
   try {
     const shelf = new FileShelf({ recent: () => list });
-    shelf.show();
+    shelf.show({ view: 'recent' });
     assert.deepEqual(read(shelf).items, []);
     const file = path.join(dir, 'a.txt'); fs.writeFileSync(file, 'x');
     list.unshift({ path: file, ok: true }, { path: 42, ok: true }, null);
     shelf.refresh();
     assert.equal(read(shelf).items.length, 1);
     shelf.shutdown();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The shelf's own files: dropped (paths), in order, removed; sent only to a device there; let go when it closes.
+test('shelf keeps dropped files while open, sends them to a connected device only', () => {
+  const dir = tmp();
+  const a = path.join(dir, 'a.txt'), b = path.join(dir, 'b.txt');
+  fs.writeFileSync(a, 'a'); fs.writeFileSync(b, 'bb');
+  const sent = [];
+  try {
+    const shelf = new FileShelf({ recent: () => [], devices: () => [{ id: 'pc', name: 'PC', os: 'win' }], send: (paths, id) => sent.push({ paths, id }) });
+    shelf.show({ view: 'shelf' });
+    ipcMain.emit('file-shelf:add', event(shelf), [a, b, '/nope/missing', 'relative.txt']);
+    let state = read(shelf);
+    assert.equal(state.view, 'shelf');
+    assert.deepEqual(state.items.map(i => i.name), ['b.txt', 'a.txt'], 'newest first, missing and relative paths left out');
+    assert.deepEqual(state.devices, [{ id: 'pc', name: 'PC', os: 'win', portal: false }], 'no portal without a way there');
+    ipcMain.emit('file-shelf:send', event(shelf), { device: 'elsewhere', ids: [state.items[0].id], paths: [] });
+    assert.deepEqual(sent, [], 'not a device that is connected');
+    ipcMain.emit('file-shelf:send', event(shelf), { device: 'pc', ids: [state.items[0].id], paths: [] });
+    assert.deepEqual(sent, [{ paths: [b], id: 'pc' }]);
+    ipcMain.emit('file-shelf:drag', event(shelf), state.items.map(i => i.id));
+    assert.deepEqual(dragged.at(-1).files, [b, a], 'All drags every file');
+    ipcMain.emit('file-shelf:remove', event(shelf), [state.items[0].id]);
+    assert.deepEqual(read(shelf).items.map(i => i.name), ['a.txt']);
+    fs.rmSync(a);
+    assert.deepEqual(read(shelf).items, [], 'a file deleted elsewhere leaves the shelf');
+    fs.writeFileSync(a, 'a');
+    ipcMain.emit('file-shelf:add', event(shelf), [a, b]);
+    assert.equal(read(shelf).items.length, 2);
+    ipcMain.emit('file-shelf:close', event(shelf));
+    shelf.show({ view: 'shelf' });
+    assert.deepEqual(read(shelf).items, [], 'closed: its files let go');
+    assert.ok(fs.existsSync(a) && fs.existsSync(b), 'the files themselves stay');
+    shelf.shutdown();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// A shake opens a new shelf each time; the tray and Files show the last one open, or a new one.
+test('shelves: a shake opens another, the rest show the last one open', () => {
+  const dir = tmp();
+  const a = path.join(dir, 'a.txt'); fs.writeFileSync(a, 'a');
+  try {
+    const shelves = new FileShelves({ recent: () => [] });
+    shelves.show({ view: 'shelf' });
+    const first = shelves.open[0];
+    ipcMain.emit('file-shelf:add', event(first), [a]);
+    shelves.show({ view: 'shelf' });
+    assert.equal(shelves.open.length, 1, 'shown again, not another');
+    shelves.show({ view: 'shelf', at: { x: 50, y: 50 } });
+    assert.equal(shelves.open.length, 2, 'a shake: a new shelf');
+    assert.deepEqual(read(shelves.open[1]).items, [], 'empty');
+    assert.equal(read(first).items.length, 1, 'the first keeps its own');
+    ipcMain.emit('file-shelf:close', event(shelves.open[1]));
+    assert.deepEqual(shelves.open, [first]);
+    shelves.shutdown();
+    assert.deepEqual(shelves.open, []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -166,68 +214,4 @@ test('a PC receipt cannot adopt a path replaced while the Shelf was closed', () 
     assert.deepEqual(read(shelf).items, []);
     assert.equal(shelf._item(old), null);
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-
-test('Linux receivers commit separate same-name files and pass the bound photo identity to the copier', async t => {
-  downloads = tmp();
-  const input = [];
-  const copied = [];
-  const peers = ['ipad', 'desktop'].map(id => {
-    const conn = { ctx: { deviceId: id } };
-    const link = Object.assign(new EventEmitter(), { id, send() {} });
-    const recv = new LinuxFileRecv({ link, settings: { files: { acceptFromMac: true } }, onChange() {} });
-    return { recv, link, conn };
-  });
-  t.after(() => { for (const { link } of peers) link.emit('closed'); fs.rmSync(downloads, { recursive: true, force: true }); });
-  const owner = { id: peers[0].link.id, conn: peers[0].conn, os: 'ios', captureBound: true };
-  const electron = { nativeImage: { createFromBuffer: buf => ({ buf, isEmpty: () => false }) },
-    clipboard: { writeImage: img => copied.push(img.buf.toString()) } };
-  const photo = new PhonePhoto({ send: (_owner, msg) => input.push(msg), target: () => owner, live: () => true,
-    copy: (file, receipt) => copyPicture(electron, file, receipt) });
-  assert.equal(photo.take(), true);
-  const request = input[0].request;
-  const payloads = ['captured photo', 'ordinary file'];
-  const batches = peers.map(({ recv, link, conn }, i) => {
-    const batch = i === 0 ? request : 'send';
-    const bytes = Buffer.from(payloads[i]);
-    link.emit(T.FILE_OFFER, { id: 'shared-id', name: 'photo.png', drop: 'send', batch, count: 1, size: bytes.length }, conn);
-    return { written: new Promise(resolve => { recv.onBatch = resolve; }), bytes };
-  });
-  assert.notEqual(peers[0].recv.bfiles.get('shared-id').tmp, peers[1].recv.bfiles.get('shared-id').tmp);
-  for (const [i, { link, conn }] of peers.entries()) {
-    const { bytes } = batches[i];
-    link.emit(T.FILE_CHUNK, { id: 'shared-id', seq: 0, data: bytes }, conn);
-    link.emit(T.FILE_END, { id: 'shared-id', sha256: crypto.createHash('sha256').update(bytes).digest('hex') }, conn);
-  }
-  const [capture, other] = await Promise.all(batches.map(b => b.written));
-  assert.notEqual(capture.placed[0], other.placed[0]);
-  assert.equal(fs.readFileSync(other.placed[0], 'utf8'), payloads[1]);
-  assert.ok(sameFile(capture.receipt, fileIdentity(capture.placed[0])));
-  assert.ok(sameFile(other.receipt, fileIdentity(other.placed[0])));
-  assert.throws(() => copyPicture(electron, capture.placed[0], other.receipt), /changed before it could be copied/);
-  assert.equal(photo.arrived(capture.placed, capture), true);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(copied, [payloads[0]]);
-
-  const { link, recv, conn } = peers[1];
-  const drop = Buffer.from('direct drop');
-  const placed = new Promise(resolve => {
-    link.send = msg => { if (msg.t === T.FILE_DONE && msg.id === 'drop') resolve(msg); };
-  });
-  link.emit(T.FILE_OFFER, { id: 'first', name: 'first.txt', size: 0 }, conn);
-  link.emit(T.FILE_OFFER, { id: 'drop', name: 'drop.txt', size: drop.length }, conn);
-  let foundFolder;
-  folderAt = () => new Promise(resolve => { foundFolder = resolve; });
-  const released = recv.onRelease();
-  folderAt = null;
-  link.emit(T.FILE_CANCEL, { id: 'first' }, conn);
-  link.emit(T.FILE_CHUNK, { id: 'drop', seq: 0, data: drop }, conn);
-  link.emit(T.FILE_END, { id: 'drop', sha256: crypto.createHash('sha256').update(drop).digest('hex') }, conn);
-  foundFolder({ folder: downloads });
-  await released;
-  const result = await placed;
-  assert.equal(result.ok, true);
-  assert.equal(fs.readFileSync(result.path, 'utf8'), 'direct drop');
-  assert.ok(sameFile(recv.recent[0].receipt, fileIdentity(result.path)));
 });

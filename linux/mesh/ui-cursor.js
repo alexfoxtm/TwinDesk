@@ -18,6 +18,7 @@ UI.tab({
   badge: (s) => (s.kvm.mouse && s.kvm.linked && !s.kvmState.paused ? 'on' : ''),
   build(body) {
     const { el, api } = UI;
+    const portals = window.CursorPortalsUI ? CursorPortalsUI.create() : null; // Cursor portals (shared/ui-cursor-portals.js)
     const t = (...args) => I18n.t(...args);
     const set = (partial) => api.setKvm(partial);
 
@@ -44,6 +45,7 @@ UI.tab({
       { on: { get: (s) => s.kvm.driveOther, set: (v) => set({ driveOther: v }) }, label: t('Use {me}’s mouse and keyboard on {name}'), hint: t('Push the pointer past the edge'), rows: [
         UI.row(t('Edge resistance'), t('Push a little further to cross'), [resistance]),
         crossing.modRow,
+        crossing.stayRow,
         viaRow,
       ] },
     );
@@ -55,6 +57,7 @@ UI.tab({
     const hotkeyRow = UI.row(t('Hotkey'), t('Double-tap to turn cursor sharing on or off'), [hotkey]);
     const hotkeyCard = UI.card(t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
 
+    const jump = UI.jumpCard ? UI.jumpCard() : null; // Multi-device: Jump to a device (shared/ui-jump.js)
     body.append(
       hotkeyCard,
       pair.el,
@@ -68,11 +71,13 @@ UI.tab({
 
     function render(s) {
       hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
+      if (jump) jump.update(s);
       pair.update(s);
       viaRow.hidden = !UI.peer(s).phone;
       via.set(((s.phone || {}).bridge || {}).input || (((s.phone || {}).settings || {}).input === 'phone' ? 'phone' : 'adb'));
       status.update(s);
       lock.update(s);
+      if (portals) portals.update(s);
       crossing.update(s);
       speed.set(s.kvm.speed);
       reverse.set(s.kvm.reverseScroll);

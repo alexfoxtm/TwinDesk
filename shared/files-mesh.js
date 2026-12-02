@@ -39,6 +39,7 @@ class FilesSet {
     u.fileRecv.onBatchStopped = tag('onBatchStopped');
     u.fileRecv.onBatchProgress = tag('onBatchProgress');
     u.dragRecv.onPasted = tag('onPasted');
+    u.fileRecv.onBackup = (b) => this.cb.onBackup && this.cb.onBackup(b); // Photo backup's file (shared/photo-backup.js)
     this.byId.set(id, u);
   }
 
@@ -73,6 +74,10 @@ class FilesSet {
       askedSends: (ms) => { for (const u of set.units) u.fileRecv.askedSends(ms); },
       // A paste or a file we asked the selected device for (fileclip.js, the phone's Save): its batch.
       expectBatch: (...args) => { const u = set.byId.get(set.hub.selectedId); if (u) u.fileRecv.expectBatch(...args); },
+      // Photo backup's one file: its batch id is new, so every device's receiver may take it (only the phone's will).
+      expectBackup: (batch, dir) => { for (const u of set.units) u.fileRecv.expectBackup(batch, dir); },
+      busy: () => set.units.some((u) => u.fileRecv.busy()),
+      set onBackup(fn) { set.cb.onBackup = fn; },
       get last() { return set._newest((u) => u.fileRecv); },
       set last(v) { for (const u of set.units) u.fileRecv.last = v; },
       get recent() { return set._recent(); },

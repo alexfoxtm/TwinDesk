@@ -121,7 +121,7 @@ UI.tab({
     // Send files: drop zone + Choose…
     const zoneText = el('div', { class: 'big', text: I18n.t('Drop files or folders here') });
     const zone = el('div', { class: 'dropzone' }, [el('div', {}, [zoneText, el('div', { class: 'hint', text: I18n.t('Saved to Downloads on the other device') })])]);
-    const sendBtn = UI.button(I18n.t('Choose…'), () => api.chooseSendFiles(), 'small');
+    const sendBtn = UI.button(I18n.t('Choose…'), () => api.chooseSendFiles(sendIds()), 'small');
     const cancelSendBtn = UI.button(I18n.t('Cancel'), () => api.cancelSend(), 'small'); // what's on its way (not a drag)
     const sendRow = UI.row(I18n.t('Send files'), '', [cancelSendBtn, sendBtn], { literalHint: true });
     const sendBar = el('div', { class: 'bar' }, [el('span')]);
@@ -134,7 +134,7 @@ UI.tab({
       e.preventDefault();
       zone.classList.remove('over');
       // As an array: a FileList reaches the preload as a plain object, which can't be iterated.
-      if (canSend) api.sendFiles(api.pathsOf([...e.dataTransfer.files]));
+      if (canSend) api.sendFiles(api.pathsOf([...e.dataTransfer.files]), sendIds());
     };
     // Dropping anywhere else in the window must not open the file.
     window.addEventListener('dragover', (e) => e.preventDefault());
@@ -165,6 +165,7 @@ UI.tab({
           UI.button(I18n.t('Clear'), () => api.clearFiles(), 'small'),
         ] }),
       ] },
+      { id: 'shelf', title: I18n.t('File Shelf'), cards: [shelf ? shelf.card : null] }, // shared/ui-shelf.js
       { id: 'drive', title: I18n.t('TwinDesk Drive'), cards: [drive ? drive.card : null] },
       { id: 'folders', title: I18n.t('Shared folders'), cards: [
         sharedCard,
@@ -181,6 +182,7 @@ UI.tab({
       ] },
     ]);
     body.append(sections);
+    if (UI.shelfTabNew) UI.shelfTabNew(body, I18n.t('File Shelf')); // New until the tab is opened
 
     let key = '';
     let progressKey = '';
@@ -197,7 +199,13 @@ UI.tab({
       const m = s.smb;
       if (!f || !m) return;
       sections.spy();
+      lastFiles = s;
+      const inMesh = !!(UI.inMesh && UI.inMesh());
+      netFolders.hidden = inMesh; // Multi-device: Across devices says it per device
+      meshFolders.hidden = !inMesh;
+      for (const r of [recvPick, foldersPick, sendPick]) if (r) r.render(s);
       if (drive) drive.update(s);
+      if (shelf) shelf.update(s);
       if (outbox) outbox.update(f);
       const pc = UI.peer(s).name;
       // Send files

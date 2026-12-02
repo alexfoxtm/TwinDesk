@@ -43,11 +43,13 @@ contextBridge.exposeInMainWorld('macshare', {
   openMonitor: call('openMonitor'),
   remoteScreen: call('remoteScreen'),
   setKvm: call('setKvm'),
+  setPortals: call('setPortals'),
   setLinkedFor: call('setLinkedFor'),
   setLayoutCell: call('setLayoutCell'),
   moveOnMap: call('moveOnMap'),
   resetMap: call('resetMap'),
   setMapSkip: call('setMapSkip'),
+  setMapWhole: call('setMapWhole'),
   removeFromLayout: call('removeFromLayout'),
   devHelperEvent: call('devHelperEvent'), // dev only: the main process has no handler without MACSHARE_DEV_PORT
   setKeys: call('setKeys'),
@@ -71,7 +73,7 @@ contextBridge.exposeInMainWorld('macshare', {
   setAudio: call('setAudio'),
   camera: call('camera'),
   drop: call('drop'), // Drop (shared/drop-host.js)
-  soundRoute: call('soundRoute'), soundVolume: call('soundVolume'), // Audio › the mixer
+  soundRoute: call('soundRoute'), soundSpeakers: call('soundSpeakers'), soundOwn: call('soundOwn'), soundVolume: call('soundVolume'), // Audio › the mixer
   deckSave: call('deckSave'), deckTry: call('deckTry'), deckApps: call('deckApps'), deckState: call('deckState'), deckRun: call('deckRun'), deckPick: call('deckPick'), // the Deck page
   iosSign: call('iosSign'), iosSignIpa: call('iosSignIpa'), // TwinDesk iPhone (shared/iossign.js)
   setRemote: call('setRemote'), // Remote tab (shared/phone-remote.js)
@@ -148,8 +150,11 @@ contextBridge.exposeInMainWorld('macshare', {
   wifiSetup: call('wifiSetup'),
   setMesh: call('setMesh'),
   setCell: call('setCell'), // Notifications › Across devices: any cell
+  termMesh: call('termMesh'), // Terminal: a nickname, or Allow / Decline a computer asking for a shell here
   setConsent: call('setConsent'), // the matrix: one of this computer's own cells
-  setManage: call('setManage'), // Multi-device › Phones and Mesh managers, the Mesh manager tab (shared/mesh-manage.js)
+  unlocker: call('unlocker'), // Unlock other computers (shared/unlock-client.js)
+  setMgr: call('setMgr'), // Mesh managers (shared/mesh-mgr.js)
+  setPads: call('setPads'), padState: (st) => ipcRenderer.send('padState', st), // Controllers (shared/pad-share.js)
   debugAsk: call('debugAsk'), // Debug: ask a device of the mesh (or 'self') — shared/debug-start.js
   setDebug: call('setDebug'), // Debug › This computer: who may debug it, Allow any command
   debugShow: call('debugShow'), // Debug: show a kept log or screenshot in its folder

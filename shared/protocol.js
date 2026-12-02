@@ -410,6 +410,10 @@
       MEDIA_SAVE: 'media.save', // computer->phone {ids}: send these files here (they come as file.offer, drop 'send')
       MEDIA_SAVE_AS: 'media.saveAs', // Mac->Android {id, batch}: one original photo (file.offer, drop 'photo-save-as', same batch)
       MEDIA_DELETE: 'media.delete', // computer->phone {ids, action?: 'trash'}: remove or move to Trash (phones that say media.remove / media.trash) | phone->computer {ids: gone, failed, confirm: waiting for confirmation tapped on the phone, action?: 'trash'}
+      MEDIA_INDEX: 'media.index', // computer->phone {album, before?, n, videos} | phone->computer {album, before, items: [{key, id, name, at, size, video}], more, next}
+      MEDIA_HAS: 'media.has', // computer->phone {keys} | phone->computer {keys: the ones still in the library}
+      MEDIA_BACKUP: 'media.backup', // computer->phone {id, batch}: that one file as file.offer drop 'backup' of this batch | phone->computer {batch, ok: false} when it can't be read
+      MEDIA_CHANGED: 'media.changed', // phone->computer {}: the library changed (only while hub.policy says backup)
       // New camera photos and videos, for a notification on the computer. Only from a phone that says
       // media.alerts in hub.state, only while hub.policy has media and mediaAlerts, and with media's
       // perm 'ok' (all photos allowed): otherwise the phone watches nothing and sends nothing. What was there before the

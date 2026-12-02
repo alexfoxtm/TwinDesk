@@ -14,6 +14,7 @@ try {
 } catch {}
 const Mods = require('../shared/modules.js'); // General › Modules: the ones off at start aren't loaded
 const FolderMenu = require('../shared/foldermenu.js'); // the file manager's Share this folder
+let ownSound = null; // This device's extra speakers (shared/own-sound.js)
 let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
@@ -128,6 +129,7 @@ let about = null; // shared/about.js, read once for the About page
 let quitting = false;
 let discovery = null;
 let link = null;
+let padShare = null; // controller sharing with the other computer (shared/pad-share.js)
 let iosNet = null; // shared/iosnet.js: iPhones on a USB cable
 let settings = null;
 const batteryAlerts = createPhoneBatteryWatch({
@@ -272,6 +274,12 @@ function start() {
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   drop = require('../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.LINUX, settings: () => settings, save: saveSettings, push: pushState, link, peerEvents: true,
     controlURL: require('node:url').pathToFileURL(path.join(__dirname, 'app.html')).href }, () => mainWin);
+  // Controller sharing (Camera & Controller). Nothing runs until it's shared or one is offered.
+  padShare = new (require('../shared/pad-share.js').PadShare)({
+    ...require('../shared/pad-share.js').PadShare.link(link),
+    getSettings: () => settings, save: saveSettings, loadPad: () => require('./gamepad'), onChange: pushState,
+  });
+  link.on('welcome', () => { const c = link.current; if (c && c.deviceId) padShare.hello(c.deviceId); });
   // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet the file manager's Share folder opens.
   folders = require('../shared/folders-host.js').foldersHost({
     settings: () => settings, save: saveSettings, push: pushState, getDrive: () => drive, folders: () => folders, loadDrive,
@@ -347,6 +355,10 @@ function start() {
   }
   screen.fileDrop = fileDrop;
   sound = new Sound({ link, settings, save: saveSettings, onChange: pushState }); // save: the mixer's routes (shared/sound-route.js)
+  // This computer's sound on more of its own speakers (Audio › This device › Choose devices), from loopback.js's
+  // source, which TwinDesk's own streams never reach: nothing played here is heard again.
+  ownSound = new (require('../shared/own-sound.js').OwnSound)({ settings: () => settings, save: saveSettings, onChange: pushState, capture: { source: require('./loopback').LABEL, acquire: () => require('./loopback').acquire().then(() => true, () => false), release: () => require('./loopback').release() }, dir: __dirname, unsupported: 'PulseAudio or PipeWire couldn’t give TwinDesk this computer’s sound without its own, so nothing plays on more speakers' });
+  ownSound.apply();
   loadMic();
   smb = new Smb({ link, settings, save: saveSettings, onChange: pushState });
   loadTerminal(); // only while it's on
@@ -508,6 +520,8 @@ function start() {
   web = require('./web').setupWeb({ deck: (bus) => (loadDeck() ? deck.web(bus) : null), settings: () => settings, save: saveSettings, pushState, t, device: () => device, helper, smb, notifs, fileClip, vdd, pcScreen,
     kvm: () => kvm, devctl: () => devctl, loadVcam });
   const ipc = setupIpc({
+    padShare: () => padShare, // Controller sharing
+    ownSound: () => ownSound, // This device's extra speakers
     showFileShelf, // File Shelf (shared/file-shelf.js)
     batteryAlerts,
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
@@ -957,6 +971,12 @@ function loadHub() {
       .then((r) => (r.canceled ? [] : r.filePaths)),
     tether: { adb: phone && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../shared/phonenet.js').systemProxy({ run: require('../shared/phonenet.js').runSync }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
+    // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
+    backup: {
+      file: path.join(app.getPath('userData'), 'photo-backup.json'), pictures: app.getPath('pictures'), receiver: () => fileRecv,
+      trash: (p) => require('electron').shell.trashItem(p), reveal: (d) => require('electron').shell.openPath(d),
+      chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
+    },
     share: { // shared folders with the phone (shared/foldershare.js)
       mounter: require('./phonedrive').mounter, adb: phone && phone.bridge.adb, serialOf: (id) => wired && wired.serialOf(id),
       chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
@@ -1325,6 +1345,14 @@ function showFileShelf() {
   fileShelf ||= new (require('../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], receiptOnly: true, t });
   fileShelf.show();
 }
+// File Sharing › File Shelf › Shake to open. The fork shelf keeps receipt checks; a shake opens that shelf.
+let shelfWatcher = null;
+function applyShelfWatch() {
+  if (!helper || (!shelfWatcher && settings.files.shelf !== true)) return;
+  shelfWatcher ||= require('../shared/shelf-watch.js').shelfWatch({ helper: () => helper,
+    on: () => settings.files.shelf === true && !modulesAtStart.includes('files'), open: () => showFileShelf() });
+  shelfWatcher.apply();
+}
 
 function pushState() {
   if (pushQueued) return;
@@ -1332,6 +1360,7 @@ function pushState() {
   setImmediate(() => {
     pushQueued = false;
     if (fileShelf) fileShelf.refresh(); // nothing while its window is closed
+    applyShelfWatch(); // nothing while File Shelf's Shake to open is off
     const s = buildState();
     s.inviting = phoneInviteView(s);
     if (pcScreen) pcScreen.sendState(); // the viewer learns what we share
@@ -1473,7 +1502,7 @@ function buildState() {
     localApi: localApi ? localApi.view() : null,
     firewall: fw,
     session: { ...session, input: helper.backend || '', access: session.type === 'wayland' ? system.inputAccess() : null, inputNote, helperError: helper.error || '' },
-    audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null },
+    audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null, own: ownSound ? ownSound.view() : null },
     pcScreen: pcScreen.view(),
     files: { ...settings.files, ...fileDrop.view(), recent: fileRecv ? fileRecv.recent : [], received: receivedDir(settings, app.getPath('downloads')), smb: smb.view(), incoming: fileRecv.view(), drag: kvm.dragRecv.view(), macDrags: kvm.peerDrags, clip: fileClip.view(), session: session.type },
     terminal: { ...settings.terminal, ...(terminal ? terminal.view() : { status: 'off', message: '', command: 'ssh twindesk' }), installedKey: undefined, installedKeys: undefined, server: sshd.view() },
@@ -1493,6 +1522,7 @@ function buildState() {
     mount: { ...(phoneDrive ? phoneDrive.view : {}), on: settings.mount.on },
     drive: drive ? drive.view() : { on: false, folder: settings.drive.folder || path.join(os.homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder },
     folders: folders ? folders.view() : null, // File Sharing › Shared folders, and the Share folder sheet
+    pads: padShare ? padShare.view() : null, // Camera & Controller › Controller (shared/pad-share.js)
     drop: drop ? drop.state() : null, // Drop (shared/drop-host.js): the page asks for the room when rev changes
     // Calls, Messages and Photos: the settings alone until the hub is loaded (setupHub).
     hub: hub ? hub.view : { ...settings.hub, connected: false },

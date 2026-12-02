@@ -7,6 +7,7 @@ try {
 } catch {}
 const Mods = require('../shared/modules.js'); // General › Modules: the ones off at start aren't loaded
 const FolderMenu = require('../shared/foldermenu.js'); // the file manager's Share this folder
+let ownSound = null; // This device's extra speakers (own-sound.js)
 let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
@@ -112,6 +113,7 @@ if (!app.requestSingleInstanceLock()) {
   if (Store.STORE) { /* the manifest's */ } else if (app.isPackaged) app.setAsDefaultProtocolClient('twindesk');
   else app.setAsDefaultProtocolClient('twindesk', process.execPath, [path.resolve(process.argv[1] || '.')]);
   app.on('second-instance', (_e, argv) => {
+    if (argv.includes('--hidden')) return; // Windows' startup apps, after the Full KVM service started us at sign-in
     if (openLink(argv)) return;
     if (sendTo && sendTo.handle(argv)) return; // Explorer › Send to
     if (shareFolderArg(argv)) return; // Explorer › Share this folder
@@ -150,6 +152,7 @@ let about = null; // shared/about.js, read once for the About page
 let quitting = false;
 let discovery = null;
 let link = null;
+let padShare = null; // controller sharing with the other computer (shared/pad-share.js)
 let iosNet = null; // shared/iosnet.js: iPhones on a USB cable
 let settings = null;
 const batteryAlerts = createPhoneBatteryWatch({
@@ -290,6 +293,12 @@ function start() {
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   drop = require('../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.WIN, settings: () => settings, save: saveSettings, push: pushState, link, peerEvents: true,
     controlURL: require('node:url').pathToFileURL(path.join(__dirname, 'app.html')).href }, () => mainWin);
+  // Controller sharing (Camera & Controller). Nothing runs until it's shared or one is offered.
+  padShare = new (require('../shared/pad-share.js').PadShare)({
+    ...require('../shared/pad-share.js').PadShare.link(link),
+    getSettings: () => settings, save: saveSettings, loadPad: () => require('./gamepad'), onChange: pushState,
+  });
+  link.on('welcome', () => { const c = link.current; if (c && c.deviceId) padShare.hello(c.deviceId); });
   // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet the file manager's Share folder opens.
   folders = require('../shared/folders-host.js').foldersHost({
     settings: () => settings, save: saveSettings, push: pushState, getDrive: () => drive, folders: () => folders, loadDrive,
@@ -371,6 +380,8 @@ function start() {
   smb = new Smb({ link, settings, save: saveSettings, onChange: pushState });
   helper = new Helper();
   require('./syscapture').useHelper(helper); // Send sound: this PC's sound without TwinDesk's own (no loop both ways)
+  ownSound = new (require('../shared/own-sound.js').OwnSound)({ settings: () => settings, save: saveSettings, onChange: pushState, capture: require('./syscapture'), dir: __dirname, unsupported: 'Needs Windows 10 build 20348 or later: TwinDesk would hear its own copies and echo' }); // This device's extra speakers (the mixer), from the same capture
+  ownSound.apply();
   require('../shared/web/pcmedia.js').PcMedia.useHelper((cmd, args) => helper.request(cmd, args, 8000)); // what plays, without PowerShell
   if (require('../shared/edition.js').fullKvm()) require('./fullkvm/manager.js').attach({ helper, link, name: () => device.name, settings: () => settings, save: saveSettings }); // the Full KVM build: its tab and service (docs/full-kvm.md)
   // Biometric unlock from this PC (shared/unlock-client.js): Windows Hello unlocks the partner when it allows computers.
@@ -551,6 +562,8 @@ function start() {
   web = require('./web').setupWeb({ deck: (bus) => (loadDeck() ? deck.web(bus) : null), settings: () => settings, save: saveSettings, pushState, t, device: () => device, helper, smb, notifs, fileClip, vdd, pcScreen,
     kvm: () => kvm, devctl: () => devctl, loadVcam });
   const ipc = setupIpc({
+    padShare: () => padShare, // Controller sharing
+    ownSound: () => ownSound, // This device's extra speakers (own-sound.js)
     showFileShelf, // File Shelf (shared/file-shelf.js)
     unlocker: () => unlocker,
     batteryAlerts,
@@ -995,6 +1008,12 @@ function loadHub() {
       .then((r) => (r.canceled ? [] : r.filePaths)),
     tether: { adb: phone && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../shared/phonenet.js').systemProxy({ winHelper: (m) => helper ? helper.request(m.cmd, m, 8000) : Promise.reject(new Error('no helper')) }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
+    // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
+    backup: {
+      file: path.join(app.getPath('userData'), 'photo-backup.json'), pictures: app.getPath('pictures'), receiver: () => fileRecv,
+      trash: (p) => require('electron').shell.trashItem(p), reveal: (d) => require('electron').shell.openPath(d),
+      chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
+    },
     share: { // shared folders with the phone (shared/foldershare.js)
       mounter: require('./phonedrive').mounter, adb: phone && phone.bridge.adb, serialOf: (id) => wired && wired.serialOf(id),
       chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
@@ -1311,6 +1330,14 @@ function showFileShelf() {
   fileShelf ||= new (require('../shared/file-shelf.js').FileShelf)({ recent: () => fileRecv.recent || [], receiptOnly: true, t });
   fileShelf.show();
 }
+// File Sharing › File Shelf › Shake to open. The fork shelf keeps receipt checks; a shake opens that shelf.
+let shelfWatcher = null;
+function applyShelfWatch() {
+  if (!helper || (!shelfWatcher && settings.files.shelf !== true)) return;
+  shelfWatcher ||= require('../shared/shelf-watch.js').shelfWatch({ helper: () => helper,
+    on: () => settings.files.shelf === true && !modulesAtStart.includes('files'), open: () => showFileShelf() });
+  shelfWatcher.apply();
+}
 
 function pushState() {
   if (pushQueued) return;
@@ -1318,6 +1345,7 @@ function pushState() {
   setImmediate(() => {
     pushQueued = false;
     if (fileShelf) fileShelf.refresh(); // nothing while its window is closed
+    applyShelfWatch(); // nothing while File Shelf's Shake to open is off
     const s = buildState();
     s.inviting = phoneInviteView(s);
     if (lockKey) {
@@ -1465,7 +1493,7 @@ function buildState() {
     updates: updates ? updates.view : null,
     localApi: localApi ? localApi.view() : null,
     firewall: fw,
-    audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null },
+    audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null, own: ownSound ? ownSound.view() : null },
     pcScreen: pcScreen.view(),
     pcApps: pcApps.view(),
     macApps: settings.macApps,
@@ -1486,6 +1514,7 @@ function buildState() {
     mount: { ...(phoneDrive ? phoneDrive.view : {}), on: settings.mount.on },
     drive: drive ? drive.view() : { on: false, folder: settings.drive.folder || path.join(os.homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder },
     folders: folders ? folders.view() : null, // File Sharing › Shared folders, and the Share folder sheet
+    pads: padShare ? padShare.view() : null, // Camera & Controller › Controller (shared/pad-share.js)
     drop: drop ? drop.state() : null, // Drop (shared/drop-host.js): the page asks for the room when rev changes
     unlocker: unlocker ? unlocker.state() : null, // Unlock other computers (shared/unlock-client.js), on Overview
     // Calls, Messages and Photos: the settings alone until the hub is loaded (setupHub).

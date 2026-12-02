@@ -126,6 +126,7 @@ function setupIpc(ctx) {
   handle('openMonitor', () => (ctx.viewers && ctx.viewers() ? ctx.viewers().open(hub.selectedId) : screen.open(false)));
   handle('remoteScreen', (arg) => arg && typeof arg === 'object' && viewerOf().control({ share: arg.share, mode: arg.mode })); // screen.ctl, to the page's device
 
+  handle('setPortals', (arg) => arg && typeof arg === 'object' && kvm.setPortals(arg.rules, arg.peer)); // Cursor portals (mesh/kvm.js)
   handle('setKvm', (partial) => {
     if (partial && typeof partial.linked === 'boolean') kvm.setLinked(partial.linked); // home first, tells the other side
     if (partial && typeof partial.shared === 'boolean') kvm.setShared(partial.shared); // the Cursor tab's switch (Over Bluetooth through it)
@@ -156,6 +157,7 @@ function setupIpc(ctx) {
   // Off the map: the devices line up from the grid again.
   handle('resetMap', () => layoutSync.resetWorld());
   handle('setMapSkip', (on) => layoutSync.setSkip(on === true)); // offline computers: passed or not
+  handle('setMapWhole', (id, on) => typeof id === 'string' && id.length <= 64 && layoutSync.setWhole(id, on === true)); // #376: the whole edge
   // A device off the map (its cell is removed from the shared layout). false when it has no cell.
   handle('removeFromLayout', (id) => {
     if (typeof id !== 'string' || !id || id.length > 64) return false;
@@ -211,7 +213,9 @@ function setupIpc(ctx) {
   }));
   // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
   // this computer's own speakers' volume (read with no level).
-  handle('soundRoute', (o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && Array.isArray(o.outs)) sound.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); ctx.push(); });
+  handle('soundRoute', (o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && (Array.isArray(o.outs) || o.outs === null)) sound.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); ctx.push(); });
+  handle('soundSpeakers', (list) => { if (Array.isArray(list) && list.length <= 32 && sound.setSpeakers) sound.setSpeakers(list); }); // this computer's speakers, from the settings window (every device's mixer lists them)
+  handle('soundOwn', (v) => { const o = ctx.ownSound && ctx.ownSound(); if (!o) return; if (Array.isArray(v) && v.length <= 8) o.set(v); else if (v && typeof v === 'object' && typeof v.mode === 'string') o.mode(v.mode); else if (v && typeof v === 'object' && typeof v.def === 'string') o.setDefault(v.def); ctx.push(); }); // This device: System default or Choose devices (shared/own-sound.js)
   handle('soundVolume', (level) => require('../../shared/sound-local.js').volume(process.platform, kvm.helper, level).catch(() => ({ volume: null })));
   handle('phoneMedia', (m) => m && ctx.nowPlaying && ctx.nowPlaying.control(String(m.a || ''), m.pos));
   handle('phoneBtPick', (id) => typeof id === 'string' && id && ctx.btAudio && ctx.btAudio.pick(id));
@@ -232,7 +236,9 @@ function setupIpc(ctx) {
   handle('setFiles', (partial) => {
     // shareOn/shareFolder only change through share()/unshare()
     const p = partial && typeof partial === 'object' ? { dropToMac: partial.dropToMac, mountMac: partial.mountMac, acceptFromMac: partial.acceptFromMac, edgeDrag: partial.edgeDrag,
-      shortcuts: partial.shortcuts, copyKeys: partial.copyKeys, pasteKeys: partial.pasteKeys, outboxHours: [0, 1, 24, 168].includes(partial.outboxHours) ? partial.outboxHours : undefined, clipReceived: typeof partial.clipReceived === 'boolean' ? partial.clipReceived : undefined } : {};
+      shortcuts: partial.shortcuts, copyKeys: partial.copyKeys, pasteKeys: partial.pasteKeys, outboxHours: [0, 1, 24, 168].includes(partial.outboxHours) ? partial.outboxHours : undefined, clipReceived: typeof partial.clipReceived === 'boolean' ? partial.clipReceived : undefined,
+      // Show shared folders from (Multi-device): 'all' or the device ids picked
+      mountFrom: partial.mountFrom === 'all' ? 'all' : Array.isArray(partial.mountFrom) ? partial.mountFrom.filter((x) => typeof x === 'string').slice(0, 32) : undefined , shelf: typeof partial.shelf === 'boolean' ? partial.shelf : undefined } : {};
     Object.keys(p).forEach((k) => p[k] === undefined && delete p[k]);
     change('files', p, () => { smb.applyMount(); kvm.applyConfig(); fileClip.apply(); });
   });
@@ -276,15 +282,20 @@ function setupIpc(ctx) {
   for (const n of ['folderShare', 'folderSheet', 'folderAdd', 'folderRemove', 'folderDevices', 'folderAccept', 'folderDecline', 'folderOpen']) handle(n, (a) => { const f = ctx.folders && ctx.folders(); return f ? f.actions[n](a) : undefined; });
   handle('openDriveFolder', () => { const d = ctx.getDrive(); if (d) shell.openPath(d.folder()); });
   // Send files (paths from the drop zone or Choose…), notifications.
-  const sendFiles = (paths) => {
+  const sendFiles = (paths, to) => {
     const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && path.isAbsolute(p)).slice(0, 1000);
-    if (list.length) fileDrop.send(list); // now, or when the device is back (shared/outbox.js)
+    if (!list.length) return;
+    // Multi-device: the devices picked on File Sharing (each its own send, now or when it's back), else the selected one.
+    const ids = Array.isArray(to) ? to.filter((x) => typeof x === 'string').slice(0, 10) : [];
+    const units = ids.map((id) => fileDrop.unit && fileDrop.unit(id)).filter(Boolean);
+    if (units.length) for (const u of units) u.send(list);
+    else fileDrop.send(list); // now, or when the device is back (shared/outbox.js)
   };
   handle('sendFiles', sendFiles);
-  handle('chooseSendFiles', async () => {
+  handle('chooseSendFiles', async (to) => {
     const win = BrowserWindow.getFocusedWindow();
     const r = await dialog.showOpenDialog(win, { title: 'Send files', buttonLabel: 'Send', properties: ['openFile', 'multiSelections'] });
-    if (!r.canceled) sendFiles(r.filePaths);
+    if (!r.canceled) sendFiles(r.filePaths, to);
   });
   handle('setNotifs', (partial) => {
     const p = partial && typeof partial === 'object' ? { send: partial.send, receive: partial.receive, hideText: partial.hideText } : {};
@@ -396,13 +407,15 @@ function setupIpc(ctx) {
   // Camera tab: the selected computer's camera here, this one's there (shared/camshare.js).
   handle('camera', (m) => {
     if (m && m.do === 'on') return ctx.setCamera(m.on === true); // Camera's switch: loads it, or stops it
+    if (m && m.do === 'from') return ctx.setCameraFrom && ctx.setCameraFrom(m.id); // Camera from: whose camera shows here
     const c = ctx.camShare;
     if (!c || !m || typeof m !== 'object') return;
-    if (m.do === 'view') c.view(m.show === true); // show: its window too
+    if (m.do === 'view') { if (typeof m.id === 'string' && c.setFrom) c.setFrom(m.id); c.view(m.show === true); } // id: the camera picked at the top; show: its window too
     else if (m.do === 'close') c.closeView();
     else if (m.do === 'share') c.setShare(m.on === true);
     else if (m.do === 'device') c.setDevice(m.id);
-    else if (m.do === 'stop') c.stopSending();
+    else if (m.do === 'shareTo') c.setShareTo(m.to); // who may see it: 'all' or [ids]
+    else if (m.do === 'stop') c.stopSending(typeof m.id === 'string' ? m.id : undefined); // one computer viewing it, or all
     else if (m.do === 'devices') c.listDevices();
     // Camera › Virtual camera (shared/vcam.js).
     else if (m.do === 'virtual' && ctx.vcam) ctx.vcam.setOn(m.on === true);
@@ -473,16 +486,23 @@ function setupIpc(ctx) {
     if (ctx.pcScreen.mode !== 'off') ctx.pcScreen.setMode('off'); // Bluetooth can't carry the screen
   });
 
-  // Multi-device › Phones (shared/mesh-manage.js): phones may manage this computer; one phone revoked.
-  handle('setManage', (o) => {
-    const m = ctx.manage && ctx.manage();
-    if (!m || !o || typeof o !== 'object') return;
+  // Mesh managers (shared/mesh-mgr.js): manager mode, a computer added or let go, its Biometric unlock,
+  // this computer's answer to a manager, Revoke, and a manager's action.
+  // Camera & Controller › Controller (shared/pad-share.js): a window's controller state, and the settings.
+  ipcMain.on('padState', (_e, st) => { const p = ctx.padShare(); if (p) p.fromWindow(st); });
+  handle('setPads', (o) => { const p = ctx.padShare(); if (p && o && typeof o === 'object') p.set(o); });
+  handle('setMgr', (o) => {
+    const m = ctx.mgr && ctx.mgr();
+    if (!m || !o || typeof o !== 'object') return null;
+    const id = (v) => (typeof v === 'string' ? v : '');
     if (typeof o.on === 'boolean') m.setOn(o.on);
-    if (typeof o.id === 'string' && typeof o.revoked === 'boolean') m.setRevoked(o.id, o.revoked);
-    // Mesh managers (Multi-device): make a device one, with its permissions, or not (perms null).
-    if (o.manager && typeof o.manager.id === 'string') m.setManager(o.manager.id, o.manager.perms === null ? null : o.manager);
-    // The Mesh manager tab: an action on a computer of the mesh.
-    if (o.act && typeof o.act.to === 'string') return m.act(o.act.to, String(o.act.do), { dev: String(o.act.dev || '') });
+    if (o.pick && typeof o.pick.on === 'boolean') m.pick(id(o.pick.id), o.pick.on);
+    if (o.unlock && typeof o.unlock.on === 'boolean') m.setUnlock(id(o.unlock.id), o.unlock.on);
+    if (o.answer && typeof o.answer.yes === 'boolean') m.answer(id(o.answer.mgr), String(o.answer.perm), o.answer.yes);
+    if (o.revoke) m.revoke(id(o.revoke));
+    ctx.push();
+    if (o.act) return m.act(id(o.act.to), String(o.act.do));
+    return null;
   });
   // Biometric unlock from this computer (shared/unlock-client.js): Unlock other computers, and Unlock.
   handle('unlocker', (op, arg) => {
@@ -490,6 +510,7 @@ function setupIpc(ctx) {
     if (!u) return null;
     if (op === 'on') return u.setOn(arg === true);
     if (op === 'unlock') return u.want(String(arg));
+    if (op === 'unlockAll') return u.wantAll(Array.isArray(arg) ? arg.map(String) : []); // a mesh manager: one after another
     return u.state();
   });
 
@@ -502,6 +523,23 @@ function setupIpc(ctx) {
     if (e && typeof from === 'string' && typeof to === 'string' && typeof feature === 'string' && typeof on === 'boolean') e.setCell(from, to, feature, on);
     ctx.push();
   });
+  // Terminal in Multi-device (shared/ui-term-mesh.js): a nickname, or the answer to a computer asking for a shell here.
+  handle('termMesh', (o) => {
+    if (!o || typeof o !== 'object') return null;
+    if (o.nick && typeof o.nick.id === 'string') {
+      const n = ctx.termNames && ctx.termNames();
+      const r = n ? n.set(o.nick.id, String(o.nick.name || '')) : { ok: false, why: 'bad' };
+      ctx.push();
+      return r;
+    }
+    if (o.answer && typeof o.answer.id === 'string') {
+      const ps = ctx.pairSync && ctx.pairSync();
+      if (ps) ps.answer(o.answer.id, 'terminal', o.answer.yes === true);
+      ctx.push();
+    }
+    return null;
+  });
+
   handle('setConsent', (id, feature, dir, on) => {
     const c = ctx.consent && ctx.consent();
     const F = require('../pairsync').FEATURES;

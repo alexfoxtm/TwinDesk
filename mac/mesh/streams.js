@@ -19,6 +19,7 @@ const Picks = require('../../shared/screen-pick.js');
 const P = require('../../shared/protocol.js');
 const { IN_TYPES } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
+const { channel, MAX: MAX_CH } = require('../../shared/screen-ch.js');
 
 class StreamSet extends EventEmitter {
   // hub: hub.js; server: the Server; make(peer) -> Stream; displays: Displays (model()).
@@ -32,6 +33,13 @@ class StreamSet extends EventEmitter {
     this.inputOwner = null;
     this.inputLocked = false;
     this.first = this._create();
+    // An added virtual display made again (sharing off and on) can come back with a new id: the devices
+    // it was shared to keep it.
+    if (typeof displays.on === 'function') displays.on('extra-moved', (from, to) => {
+      for (const st of this.all) if (st.choice && st.choice.mode === 'mirror' && Number(st.choice.displayId) === from) st.choice.displayId = to;
+      for (const c of Object.values(this.table)) if (c.mode === 'mirror' && c.displayId === String(from)) c.displayId = String(to);
+      this.emit('change');
+    });
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
     hub.bus.onPeer('closed', (id) => this._gone(id));
     for (const s of hub.sessions.list()) if (s.connected) this._ensure(s.id);
@@ -61,7 +69,7 @@ class StreamSet extends EventEmitter {
 
   _create() {
     const peer = new ScopedPeer(this.hub, this.server, null);
-    const st = this.make(peer);
+    const st = this.make(channel(peer, 0)); // stream 0: what it always was; another stream's messages aren't for it
     st.peer = peer;
     st.onViewerExtraReleased = () => {
       if (this.byId.get(peer.id) === st) delete this.table[peer.id];
@@ -91,6 +99,7 @@ class StreamSet extends EventEmitter {
 
   _gone(id) {
     delete this.table[id];
+    for (const x of (this.extras.get(id) || new Map()).values()) if (x.choice && x.choice.mode !== 'none') { x.choice = { mode: 'none' }; x.restart('device gone'); }
     this.emit('change');
   }
 
@@ -316,6 +325,7 @@ class StreamSet extends EventEmitter {
   setTarget(id, choice, { fromViewer = false, hold = null } = {}) {
     const st = this.byId.get(id);
     if (!st) return { ok: false, error: 'device' };
+    if (choice && (choice.add || choice.ch)) return this._setExtra(id, st, choice);
     const ids = [...this.byId.keys()];
     const displays = fromViewer ? this.displays.list().map((d) => ({ id: String(d.id) }))
       : S.normalizeDisplays(this.displays.model());

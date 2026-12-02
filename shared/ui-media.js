@@ -26,6 +26,7 @@ UI.tab({
   badge: (s) => (s.hub && s.hub.media ? 'on' : ''),
   build(body, page) {
     const { el } = UI;
+    const winPc = /Win/.test(navigator.platform || navigator.userAgent);
     const top = UI.hubTop('media');
     let kind = 'all';
     const filter = UI.segmented([
@@ -117,8 +118,8 @@ UI.tab({
     const bigCopy = UI.button(tr('Copy'), () => {
       if (!viewing || !bigData) return;
       Promise.resolve(UI.api.hub({ do: 'copyImage', data: bigData })).then(() => {
-        bigCopy.textContent = tr('Copied');
-        setTimeout(() => { bigCopy.textContent = tr('Copy'); }, 1500);
+        bigCopy.say(tr('Copied'));
+        setTimeout(() => bigCopy.say(tr('Copy'), false), 1500);
       }).catch(() => {});
     });
     const bigShare = UI.button(tr('Share'), () => {
@@ -128,7 +129,6 @@ UI.tab({
     // Open: in this computer's own app for pictures; on Windows also Open with (its list of apps).
     const bigOpen = UI.button(tr('Open'), () => viewing && bigData && UI.api.hub({ do: 'openImage', data: bigData, name: viewing.name }));
     bigOpen.title = tr('Open it in this computer’s app for pictures');
-    const winPc = /Win/.test(navigator.platform || navigator.userAgent);
     const bigOpenWith = UI.button(tr('Open with…'), () => viewing && bigData && UI.api.hub({ do: 'openImage', data: bigData, name: viewing.name, with: true }));
     const closeBtn = UI.button(tr('Close'), () => view(null));
     const viewerStage = el('div', { class: 'hub-viewer-stage' }, [prev, bigImg, next]);
@@ -744,6 +744,37 @@ UI.tab({
       if (i + d >= items.length - 6 && more && !asking) page1();
     }
 
+    // Right click: what the bar does, and zoom.
+    let menu = null;
+    const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
+    stage.addEventListener('contextmenu', (e) => {
+      if (viewer.hidden || !viewing) return;
+      e.preventDefault();
+      closeMenu();
+      const items = [
+        [zoom > MIN_ZOOM ? tr('Actual size') : tr('Zoom in'), () => (zoom > MIN_ZOOM ? resetZoom() : zoomAt(2, e.clientX, e.clientY))],
+        null,
+        ...[[bigCopy, tr('Copy')], [bigOpen, tr('Open')], [bigOpenWith, tr('Open with…')], [bigShare, tr('Share')], [bigSave, bigSave.getAttribute('aria-label') || tr('Save')]]
+          .filter(([b]) => !b.hidden).map(([b, label]) => [label, () => b.click(), b.disabled]),
+        ...(bigRemove.hidden ? [] : [null, [tr('Remove from the phone'), () => { confirmBig = true; bigRemove.click(); }]]),
+      ];
+      menu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((x) => {
+        if (!x) return el('div', { class: 'hub-menu-sep' });
+        const b = el('button', { class: 'hub-menu-item', text: x[0], attrs: { role: 'menuitem' } });
+        b.disabled = !!x[2];
+        b.onclick = () => { closeMenu(); x[1](); };
+        return b;
+      }));
+      document.body.append(menu);
+      const r = menu.getBoundingClientRect();
+      menu.style.left = Math.min(e.clientX, window.innerWidth - r.width - 8) + 'px';
+      menu.style.top = Math.min(e.clientY, window.innerHeight - r.height - 8) + 'px';
+      const first = menu.querySelector('button:not([disabled])');
+      if (first) first.focus();
+    });
+    document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
+    window.addEventListener('blur', closeMenu);
+
     document.addEventListener('keydown', (e) => {
       if (page.hidden) return;
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
@@ -793,10 +824,11 @@ UI.tab({
     UI.hubOn('media.albums', (m) => {
       if (!currentMediaReply(m)) return;
       albums = (Array.isArray(m.items) ? m.items : []).filter((a) => a && typeof a.id === 'string' && typeof a.name === 'string')
-        .map((a) => ({ id: a.id.slice(0, 24), name: a.name.slice(0, 100), n: Math.max(0, Number(a.n) || 0), cover: typeof a.cover === 'string' ? a.cover.slice(0, 40) : '' }));
+        .map((a) => ({ id: a.id.slice(0, 80), name: a.name.slice(0, 100), n: Math.max(0, Number(a.n) || 0), cover: typeof a.cover === 'string' ? a.cover.slice(0, 40) : '' }));
       if (album && !albums.some((a) => a.id === album)) { album = ''; reset(); }
       for (const a of albums) if (a.cover && !thumbs.get(a.cover)) covers.add(a.cover);
       paintAlbums();
+      backup.render(UI.state);
       askCovers();
     });
     UI.hubOn('media.delete', (m) => {

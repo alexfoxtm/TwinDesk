@@ -56,6 +56,8 @@ UI.tab({
     const build = facts(t('This app'), ['Version', 'Built for', 'Electron', 'Chromium', 'Node.js']);
     const thanksRow = UI.row(t('Thanks'), '', [], { literal: true });
 
+    const editions = UI.editions ? UI.editions('mac') : null; // About › Editions (shared/ui-editions.js)
+
     body.append(
       hero,
       UI.card(t('Updates'), [
@@ -70,6 +72,7 @@ UI.tab({
         UI.row(t('Upstream releases'), t('InukaAsith/TwinDesk builds are a different app. They are not installed as updates.'), [link(t('Open'), 'upstream')]),
         UI.row(t('Log files'), t('What TwinDesk did and any crash, to attach to a bug report'), [link(t('Open log folder'), 'logs')]),
       ], { cls: 'keep-on' }),
+      ...(editions ? [editions.card] : []),
       pc,
       build,
       UI.card(t('Licence'), [
@@ -80,6 +83,7 @@ UI.tab({
     );
 
     return (s) => {
+      if (editions) editions.render(s);
       const a = s.about || { app: {}, pc: {} };
       nameEl.textContent = a.app.name || 'TwinDesk';
       verEl.textContent = t('Version {version}', { version: a.app.version || s.version || '' });

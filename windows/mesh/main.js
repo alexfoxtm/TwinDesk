@@ -19,6 +19,7 @@ const CL = require('../../shared/cursorlock.js');
 const trayMenu = require('../../shared/traymenu.js');
 const I18n = require('../../shared/i18n.js');
 const Look = require('../../shared/look.js');
+let ownSound = null; // This device's extra speakers (own-sound.js)
 let pcNowRef = null; // what plays here (shared/pcnow.js), for Calls › Pause what plays here
 let i18n = I18n.create('en');
 const t = (...args) => i18n.t(...args);
@@ -101,6 +102,7 @@ if (!app.requestSingleInstanceLock()) {
   if (Store.STORE) { /* the manifest's */ } else if (app.isPackaged) app.setAsDefaultProtocolClient('twindesk');
   else app.setAsDefaultProtocolClient('twindesk', process.execPath, [path.resolve(process.argv[1] || '.')]);
   app.on('second-instance', (_e, argv) => {
+    if (argv.includes('--hidden')) return; // Windows' startup apps, after the Full KVM service started us at sign-in
     if (openLink(argv)) return;
     if (sendTo && sendTo.handle(argv)) return; // Explorer › Send to
     if (shareFolderArg(argv)) return; // Explorer › Share this folder
@@ -172,7 +174,7 @@ let mic = null; // Audio › Microphone (shared/mic.js), loaded only while one o
 let rezume = null; // ReZume (shared/rezume.js), only once it's turned on, and only with one phone (shared/rezume-solo.js)
 let rezumeShelf = null; // … its notification and taskbar button (shared/rezume-shelf.js)
 let rzSolo = null; // shared/rezume-solo.js: the device ReZume is with (picked on its page; a phone alone without a pick)
-let camShare = null; // Camera tab: the selected computer's camera here, this one's there (shared/camshare.js)
+let camShare = null; // Camera tab: a camera picked at the top here, this one's to every computer picked (shared/cam-multi.js)
 let vcam = null; // Camera: the running camera's picture, to the tab and the virtual camera (shared/vcam.js, ../vcam.js)
 let pcScreen = null;
 let pcApps = null;
@@ -183,10 +185,13 @@ let updates = null;
 let updateNote = null; // the update notification, kept so it isn't collected before a click
 let sendTo = null;
 let pairSync = null;
+let termNames = null; // Terminal nicknames, the mesh's (shared/term-names.js)
 let consent = null; // each device's own two-way switches (shared/consent.js)
 let edges = null; // the whole mesh's (shared/mesh-edges.js): the matrix
-let manage = null; // the phones' mesh manager (shared/mesh-manage.js)
-let unlockVia = null; // Biometric unlock through the mesh (shared/unlock-via.js)
+let meshView = null; // the mesh's computers for a phone, read only (shared/mesh-view.js)
+let mgrGrants = '';
+let padShare = null; // controller sharing (shared/pad-share.js)
+let mgr = null; // mesh managers (shared/mesh-mgr.js): a manager in TwinDesk Professional, managed in any edition
 let unlocker = null; // Biometric unlock from this computer (shared/unlock-client.js)
 let fileRecv = null;
 let notifs = null;
@@ -199,6 +204,7 @@ let localApi = null; // General › Local API (shared/localapi.js), with Debug's
 let fileShelf = null; // File Shelf: the last files received (shared/file-shelf.js), made when first opened
 let taskAlerts = null; // Local API › task alerts (shared/task-alerts.js); its server attaches when it is up
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
+let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
 let layoutSync = null; // layout-sync.js: where every paired device sits; the kvm's edges come from it
 let wired = null; // wired.js, with the phone
 let phoneRemote = null; // each phone's Remote page: touchpad, keyboard and gamepad here (shared/perphone.js phoneRemote)
@@ -324,8 +330,10 @@ function start() {
   // Monitor 2: the selected device's screen, but while its window is open it stays with the device it shows
   // (#256: the pointer's next crossing moved the selection, and the picture with it). hub.sticky.
   const screenLink = hub.sticky(() => !!(screen && screen.win && !screen.win.isDestroyed() && screen.win.isVisible()), { remember: ['screen.state'] }); // whether that device shares its screen
+  const { channel: screenCh } = require('../../shared/screen-ch.js');
   screen = new Screen({
-    link: screenLink,
+    link: screenCh(screenLink, 0), // stream 0 (shared/screen-ch.js): another stream's messages aren't for it
+    multi: true, // it says so in screen.policy: a sharer may send more of its screens, each in a window of its own
     clip,
     inputAllowed: () => !kvm || kvm.mode === 'home', // no Monitor 2 input while driving or driven
     settings,
@@ -338,14 +346,46 @@ function start() {
   viewers = require('../../shared/screen-viewers.js').screenViewers({
     hub, primary: () => screen, primaryLink: screenLink,
     make: (l, pid) => {
-      const v = new Screen({ link: l, clip, inputAllowed: () => !kvm || kvm.mode === 'home', settings, saveSettings, onChange: pushState, isQuitting: () => quitting, selfId: device.id });
+      const v = new Screen({ link: screenCh(l, 0), multi: true, clip, inputAllowed: () => !kvm || kvm.mode === 'home', settings, saveSettings, onChange: pushState, isQuitting: () => quitting, selfId: device.id });
       v.fileDrop = { drop: (...a) => { const u = fileDrop.unit(pid); if (u) u.drop(...a); } };
       return v;
     },
   });
+  // More screens of one computer (screen.state with ch, shared/screen-ch.js): a window per stream, made
+  // when the first one starts and kept for the next time (at most 3 per computer). Nothing until then.
+  const extraViewers = new Map(); // `${device}#${ch}` -> Screen
+  hub.bus.on(P.T.SCREEN_STATE, (m, from) => {
+    const ch = m && Number.isInteger(m.ch) && m.ch > 0 && m.ch <= 3 ? m.ch : 0;
+    if (!ch) return;
+    const k = from + '#' + ch;
+    let v = extraViewers.get(k);
+    if (!v) {
+      if (m.on !== true) return;
+      v = new Screen({ link: screenCh(hub.scoped(from), ch), clip, inputAllowed: () => !kvm || kvm.mode === 'home', settings, saveSettings, onChange: pushState, isQuitting: () => quitting, selfId: device.id });
+      v.fileDrop = { drop: (...a) => { const u = fileDrop.unit(from); if (u) u.drop(...a); } };
+      extraViewers.set(k, v);
+      v._onState(m); // it was made after this message went to the others
+      v.open(false);
+    } else if (m.on === true && !(v.win && !v.win.isDestroyed() && v.win.isVisible())) v.open(false);
+    else if (m.on !== true && v.win && !v.win.isDestroyed()) v.win.hide(); // that stream stopped: its window goes
+  });
   // Terminal, this computer to another: one per computer (shared/papps-mesh.js), each with its own alias,
   // `ssh twindesk-<name>`, and its own pair's switch; `ssh twindesk` is the selected device's (#313).
   const SshConfig = require('../../shared/sshconfig.js');
+  // Nicknames (shared/term-names.js): what each computer goes by in `ssh twindesk-<name>`, the mesh's list.
+  termNames = require('../../shared/term-names.js').termNames({
+    bus: hub.bus, mesh, selfId: device.id, settings: () => settings, save: saveSettings,
+    isPhone: (id) => { const x = hub.sessions.get(id); return !!x && P.isPhoneOs(x.peerOs); },
+    names: () => Object.fromEntries([[device.id, device.name], ...hub.peers({ indirect: true }).filter((d) => !P.isPhoneOs(d.os)).map((d) => [d.id, d.name || ''])]),
+    onChange: (ids) => {
+      for (const id of ids) {
+        const u = terminal && terminal.byId.get(id);
+        const x = hub.sessions.get(id);
+        if (u && x) u.rename(termNames.alias(id, x.displayName()));
+      }
+      pushState();
+    },
+  });
   terminal = require('../../shared/papps-mesh.js').appsSet({
     selectedId: () => hub.selectedId, empty: { status: 'no_mac', message: '', user: null, command: 'ssh ' + SshConfig.ALIAS },
     all: ['apply'], selected: ['open'],
@@ -354,7 +394,7 @@ function start() {
     const x = hub.sessions.get(pid);
     if (!x || P.isPhoneOs(x.peerOs)) return;
     terminal.ensure(pid, () => new Terminal({
-      link: l, settings, onChange: pushState, alias: SshConfig.aliasFor(x.displayName(), pid),
+      link: l, settings, onChange: pushState, alias: termNames.alias(pid, x.displayName()),
       enabled: () => consent.get(pid, 'terminal', 'in'), isDefault: () => hub.selectedId === pid,
       address: () => (l.current && l.current.address) || '', peerName: () => (l.current && l.current.name) || '',
     }));
@@ -392,6 +432,8 @@ function start() {
   smb = new SmbSet({ Smb, hub, settings, save: saveSettings, onChange: pushState }); // a folder per device, ours to all (shared/smb-mesh.js)
   helper = new Helper();
   require('../syscapture').useHelper(helper); // Send sound: this PC's sound without TwinDesk's own (no loop both ways)
+  ownSound = new (require('../../shared/own-sound.js').OwnSound)({ settings: () => settings, save: saveSettings, onChange: pushState, capture: require('../syscapture'), dir: require('path').join(__dirname, '..'), unsupported: 'Needs Windows 10 build 20348 or later: TwinDesk would hear its own copies and echo' }); // This device's extra speakers (the mixer), from the same capture
+  ownSound.apply();
   require('../../shared/web/pcmedia.js').PcMedia.useHelper((cmd, args) => helper.request(cmd, args, 8000)); // what plays, without PowerShell
   // Biometric unlock through the mesh (shared/unlock-via.js): a phone on this computer reaches the others, and theirs this one.
   unlockVia = require('../../shared/unlock-via.js').unlockVia({
@@ -432,6 +474,12 @@ function start() {
     // The monitor map (#225): ours from Electron, the others' kept for when they are offline.
     online: (pid) => { const p = hub.peers({ indirect: true }).find((x) => x.id === pid); return !!p && (p.state === 'connected' || p.state === 'via'); },
     myDisplays: () => require('../../shared/screen-mesh.js').fromElectron(require('electron').screen),
+    // The phones connected here, at their real size and way round (#375; their phone.info display)
+    phoneDisplays: () => {
+      const out = {};
+      for (const [id, u] of (phone && phone.byId) || []) if (u.link && u.link.current) out[id] = require('../../shared/screen-mesh.js').phoneDisplays(u.phone && u.phone.info);
+      return out;
+    },
     displaysStorage: { get: () => settings.layoutDisplays || null, set: (m) => { settings.layoutDisplays = m; saveSettings(); } },
     legacyEdges: () => settings.kvm.edges, // settings from before the layout: once
     onChange: () => { if (kvm) kvm.layoutChanged(); pushState(); },
@@ -440,6 +488,12 @@ function start() {
   kvm = new Kvm({ hub, layoutSync, helper, clip, fileDrop, fileRecv, dragRecv, settings, save: saveSettings, onChange: onKvmChange });
   const shadow = new MeshShadow({ hub, kvm: () => kvm, sound: () => sound, mic: () => mic, settings: () => settings }).start(); // the graph beside today's routing, logs only (docs/mesh-graph.md, step 1)
   dbg = startDebug({ // Debug: any device of the mesh, from here or the code agent's MCP server (docs/debug.md)
+    // The Android phones connected here: Debug answers for them (shared/phone-debug.js).
+    phones: () => (phone ? phone.all : []).filter((u) => u.link.current && u.link.current.os === P.OS.ANDROID).map((u) => ({
+      id: u.link.current.deviceId, name: u.link.current.name, info: u.phone.info || {},
+      adb: () => (u.bridge.serial && u.bridge.state === 'ready' ? { bin: u.bridge.adb.bin, serial: u.bridge.serial } : null),
+      bridge: { state: u.bridge.state, message: u.bridge.message },
+    })),
     app, hub, device, settings, save: saveSettings, kvm: () => kvm, shadow, helper, onChange: () => pushState(),
     fullkvm: require('../../shared/edition.js').fullKvm() ? require('../fullkvm/manager.js') : null,
     ps: require('../ps').script,
@@ -487,6 +541,7 @@ function start() {
   };
   // The lock key at home: a global shortcut, held while connected (pushState syncs it).
   lockKey = new CL.GlobalLockKey(globalShortcut, () => kvm.toggleLock());
+  jumpKeys = new (require('../../shared/jumpkeys.js').GlobalJumps)(globalShortcut, (id) => kvm.jumpTo(id)); // at home (shared/jumpkeys.js)
 
   vdd = new Vdd({ helper, onChange: pushState, savedExtras: () => settings.pcScreen.virtuals || [] });
   // Notifications both ways, Send files, copy/paste files with shortcuts
@@ -676,6 +731,8 @@ function start() {
   helper.on('ready', () => pcScreen.applyInput()); // the Full KVM input backend can change independently of displays
   setupNet();
   helper.start();
+  // switches a virtual monitor left on by a crash off; then the added ones (Add virtual display), if any
+  helper.once('ready', () => vdd.check().then(() => vdd.setExtras(settings.pcScreen.virtuals || [])).then(pushState));
   // New releases on GitHub: a notification once per version, the tray item and About › Updates.
   // TwinDesk Portable (portable.js): a new version is downloaded by the browser, never installed by itself.
   updates = new Updates({
@@ -703,6 +760,14 @@ function start() {
     if (!s || !s.connected || P.isPhoneOs(s.peerOs)) return; // an authenticated computer, not a phone
     fn(m, from);
   }), () => drive, loadDrive); // a computer's shared folder offered here
+  // Controller sharing (Camera & Controller): this computer's controller on another, or theirs here.
+  padShare = new (require('../../shared/pad-share.js').PadShare)({
+    send: (to, m) => hub.bus.send(to, m), on: (t, fn) => hub.bus.on(t, fn), connected: (to) => hub.bus.connectedIds().includes(to),
+    devices: () => hub.peers({ indirect: true }),
+    lane: (to) => { const s = hub.sessions && hub.sessions.get(to); return (s && s.lane && s.lane()) || null; },
+    getSettings: () => settings, save: saveSettings, loadPad: () => require('../gamepad'), onChange: pushState,
+  });
+  hub.bus.onPeer('welcome', (pid) => padShare && padShare.hello(pid));
   // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet the file manager's Share folder opens.
   folders = require('../../shared/folders-host.js').foldersHost({
     settings: () => settings, save: saveSettings, push: pushState, getDrive: () => drive, folders: () => folders, loadDrive,
@@ -732,6 +797,7 @@ function start() {
       peerRole: (id) => { const x = hub.sessions.get(id); return x ? x.role : null; },
       peerOs: (id) => { const x = hub.sessions.get(id); return x ? x.peerOs : null; },
       onPair: (pid) => consent.changed(pid),
+      onAsk: () => pushState(), // a computer asks for a shell here: the Terminal page answers
     });
   }
   // The whole mesh's two-way switches, every device telling the others (shared/mesh-edges.js): the
@@ -743,8 +809,6 @@ function start() {
     os: (pid) => (pid === device.id ? P.OS.WIN : ((hub.peers({ indirect: true }).find((x) => x.id === pid) || {}).os || '')),
     connected: (pid) => { const x = hub.sessions.get(pid); return !!x && x.connected; },
   });
-  // The phones' mesh manager (shared/mesh-manage.js): a phone on any computer of the mesh wakes, locks,
-  // restarts… this one, answers its pairings and arranges the layout; Multi-device › Phones may refuse.
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   drop = require('../../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.WIN, settings: () => settings, save: saveSettings, push: pushState, hub,
     controlURL: require('node:url').pathToFileURL(path.join(__dirname, 'app.html')).href }, () => mainWin);
@@ -752,11 +816,26 @@ function start() {
     hub, mesh, selfId: device.id, name: () => device.name, os: P.OS.WIN, settings: () => settings, save: saveSettings,
     devLocal: devctl.local, wake: () => wake, layout: () => layoutSync, onChange: pushState,
   });
-  // Biometric unlock from this PC (shared/unlock-client.js): Windows Hello unlocks the others that allow it.
-  unlocker = require('../../shared/unlock-client.js').unlockClient({
-    hub, signer: require('../../shared/unlock-client.js').helloSigner(helper), settings: () => settings, save: saveSettings, push: pushState,
-    name: (pid) => (pid ? ((hub.peers({ indirect: true }).find((x) => x.id === pid) || {}).name || '') : device.name),
+  hub.bus.onPeer('welcome', (pid) => padShare && padShare.hello(pid)); // our controller's offer, if it's shared with it
+  // Mesh managers (docs/mesh.md, shared/mesh-mgr.js): this computer is managed only by a manager it
+  // accepted, for what it accepted; it can be one itself only in TwinDesk Professional (the Full KVM build).
+  mgr = require('../../shared/mesh-mgr.js').onHub({
+    hub, mesh, selfId: device.id, name: () => device.name, settings: () => settings, save: saveSettings, devLocal: devctl.local,
+    onChange: () => { // and a grant for Biometric unlock reaches the Full KVM side at once
+      pushState();
+      const k = JSON.stringify(((settings.mgr || {}).grants) || {});
+      if (k !== mgrGrants) { mgrGrants = k; if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').unlockChanged(); }
+    },
+    wake: (id) => !!(wake && wake.wake(id)), wakes: () => Object.keys(((settings.wake || {}).peers) || {}),
   });
+  // Biometric unlock from this PC (shared/unlock-client.js): in Multi-device only a mesh manager unlocks (the
+  // computers that accepted it), so only in the Full KVM build. Windows Hello, one computer at a time.
+  if (mgr && mgr.canManage) { // TwinDesk Professional
+    unlocker = require('../../shared/unlock-client.js').unlockClient({
+      hub, signer: require('../../shared/unlock-client.js').helloSigner(helper), settings: () => settings, save: saveSettings, push: pushState,
+      name: (pid) => (pid ? ((hub.peers({ indirect: true }).find((x) => x.id === pid) || {}).name || '') : device.name),
+    });
+  }
   nativeTheme.on('updated', () => { checkTaskbar(); pushState(); });
   link.start();
 
@@ -889,6 +968,7 @@ function startPhone(server, pairing) {
       return { phone: ph, bridge, views };
     },
     onUnit: (u) => {
+      u.phone.on('change', () => layoutSync && layoutSync.phonesChanged()); // turned, or came and went: its tile on the map (#375)
       u.phone.on('change', pushState);
       if (vcam) u.views.vcam = vcam; // a phone's camera feeds the virtual camera too
       // The phone's Keyboard page names this PC's hotkey (double-tap = everything back here).
@@ -1063,6 +1143,12 @@ function loadHub() {
       .then((r) => (r.canceled ? [] : r.filePaths)),
     tether: { adb: phone && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../../shared/phonenet.js').systemProxy({ winHelper: (m) => helper ? helper.request(m.cmd, m, 8000) : Promise.reject(new Error('no helper')) }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
+    // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
+    backup: {
+      file: path.join(app.getPath('userData'), 'photo-backup.json'), pictures: app.getPath('pictures'), receiver: () => fileRecv,
+      trash: (p) => require('electron').shell.trashItem(p), reveal: (d) => require('electron').shell.openPath(d),
+      chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
+    },
     share: { // shared folders with the phone (shared/foldershare.js)
       mounter: require('../phonedrive').mounter, adb: phone && phone.bridge.adb, serialOf: (id) => wired && wired.serialOf(id),
       chooseFolder: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
@@ -1412,6 +1498,7 @@ function pushState() {
       try { if (android) android.refresh(); } catch (e) { console.log(`[relay] ${e.message}`); } // the Android phones we serve to the mesh, when that changed (its failure never holds the state back)
       const s = buildState();
       s.inviting = phoneInviteView(s);
+      if (jumpKeys) { jumpKeys.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.kvm.jumps : null); s.kvmState.jumpErrors = jumpKeys.errors; }
       if (lockKey) {
         lockKey.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.keys.lockKeys : '');
         s.kvmState.lockError = lockKey.error;
@@ -1422,7 +1509,8 @@ function pushState() {
       if (shellMenu) shellMenu.devices(hub.peers().filter((x) => !P.isPhoneOs(x.os)));
       if (pairSync) pairSync.check(); // Tell the other computer what changed here
       if (edges) edges.tick(); // the matrix: ours to every device when it changed
-      if (manage) manage.tick(); // the mesh manager: what this computer can do, to every device
+      if (meshView) meshView.tick(); // a laptop's battery, for the phones' list of the mesh
+      if (mgr) mgr.tick(); // mesh managers: what this computer can do and granted, to every computer
       // A pairing code to compare: bring the window to the front.
       const phase = s.pairing ? s.pairing.phase : null;
       if (phase === 'code' && lastPairPhase !== 'code') showMain();
@@ -1568,6 +1656,22 @@ function enginesView() {
   });
 }
 
+// An added virtual display's Electron display id (Add virtual display, vdd.js), '' while it isn't on the
+// desktop: the driver's monitor at that slot, matched by its position like Extend's (pcscreen.js).
+function virtualDisplayId(slot) {
+  const m = vdd && vdd.extrasView().find((x) => x.slot === slot);
+  if (!m) return '';
+  const { screen } = require('electron');
+  let best = null;
+  let gap = 16;
+  for (const d of screen.getAllDisplays()) {
+    const r = screen.dipToScreenRect(null, d.bounds);
+    const g = Math.abs(r.x - m.x) + Math.abs(r.y - m.y);
+    if (g <= gap) { best = d; gap = g; }
+  }
+  return best ? String(best.id) : '';
+}
+
 function buildState() {
   const miss = missing();
   return {
@@ -1579,7 +1683,8 @@ function buildState() {
     // The phones whose screen comes through another computer of the mesh (the sidebar opens it): iPhones on a USB cable, Android phones connected there.
     iosScreens: [...(ios ? ios.screens().map((pid) => ({ id: pid, name: (hub.mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone', os: 'ios' })) : []), ...(android ? android.screens() : [])],
     matrix: edges ? edges.view() : null, // the Multi-device tab's matrix (shared/mesh-edges.js)
-    manage: manage ? manage.pageView() : null, // Multi-device › Phones and Mesh managers, the Mesh manager tab (shared/mesh-manage.js)
+    pads: padShare ? padShare.view() : null, // Camera & Controller › Controller (shared/pad-share.js)
+    mgr: mgr ? mgr.view() : null, // Multi-device › Mesh managers and the Mesh manager page (shared/mesh-mgr.js)
     unlocker: unlocker ? unlocker.state() : null, // Unlock other computers (shared/unlock-client.js)
     mesh: { selectedId: hub.selectedId, connectedIds: hub.bus.connectedIds(), autoJoin: settings.mesh.autoJoin !== false, shareLogs: settings.mesh.shareLogs !== false, collectLogs: settings.mesh.collectLogs !== false },
     debug: dbg ? dbg.view() : null, // Debug tab (shared/debug-start.js)
@@ -1902,22 +2007,27 @@ function loadCamera() {
   if (camShare || !settings.camera.on) return camShare;
   const { CamShare } = require('../../shared/camshare.js');
   loadVcam();
-  // Its own link: it stays with the computer the camera runs with, goes to a computer that opens this one's
-  // camera, else follows the selection (shared/cam-mesh.js). Made first, so it hears cam.open first.
-  const cl = require('../../shared/cam-mesh.js').camLink(hub, () => camShare);
-  const computer = () => cl.status.state === 'connected' && !(cl.current && P.isPhoneOs(cl.current.os));
-  camShare = new CamShare({
+  // One CamShare per connected device (shared/cam-multi.js): this computer's camera goes to every computer it's
+  // shared with that opens it, while the camera picked at the top of Camera (Receive) shows here.
+  const { CamMulti } = require('../../shared/cam-multi.js');
+  camShare = new CamMulti({
+    hub,
+    CamShare,
     getLanguage: () => i18n.locale,
-    link: { on: (t, fn) => cl.on(t, fn), send: (m) => cl.send(m), connected: computer, ble: () => !!(cl.current && cl.current.transport === 'ble'), closed: (fn) => cl.on('closed', fn) },
     cfg: () => settings.camera,
     save: saveSettings,
     popup: (kind, text, presentation) => hud && hud.show(kind, presentation || text),
-    peerName: () => (cl.current && cl.current.name) || peerName(),
-    onChange: () => { pushState(); cl.settle(); },
+    onChange: pushState,
   });
-  cl.shareWithAll(); // every connected computer hears whether it's shared, not only the selected one
-  camShare.sendPolicy(); // connected already: they hear it now
   return camShare;
+}
+
+// Receive: whose camera shows here (Camera's picker at the top), whatever the sidebar selects.
+function setCameraFrom(id) {
+  if (camShare) return camShare.setFrom(id);
+  settings.camera.from = typeof id === 'string' ? id.slice(0, 80) : '';
+  saveSettings();
+  pushState();
 }
 
 // Camera's switch: on loads it; off, whatever runs stops (every phone's camera too) and nothing is shared.

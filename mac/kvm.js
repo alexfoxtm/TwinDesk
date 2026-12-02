@@ -308,6 +308,7 @@ class Kvm extends EventEmitter {
       .request('kvmConfig', {
         side: k.pcSide, resistancePx: k.resistancePx, keyboard: !!k.keyboard,
         crossingModifier: k.portalsOn ? '' : k.crossingModifier || '', // portals have their own keys
+        stayFullscreen: !!k.stayFullscreen, // #373 (FullscreenGuard.swift)
         driveOther: !!(portalsReady && this.linked && k.driveOther && k.mouse && this.server.current && this.server.current.os !== P.OS.IOS && !this.paused && !(this.locked && this.mode === 'home')),
         hotkey: this.getSettings().keys.hotkey || P.HOTKEY_MAC,
         emergencyKeys: require('./emergency-shortcut').valid(this.getSettings().keys.emergencyKeys),
@@ -475,7 +476,10 @@ class Kvm extends EventEmitter {
     const c = this.server.current;
     if (!c || Date.now() - c.lastRx > (c.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
       if (this.mode === 'driving') this.goHome(this._them('{them} stopped answering'));
-      else this._drivenHome(this._them('{them} stopped answering'));
+      else {
+        if (c) this.server.sendToClient({ t: P.T.KVM_HOME, route: this.peerRoute }); // the link may only have hiccupped: tell the driver too, or it goes on driving a computer that let go (only the emergency keys bring it back)
+        this._drivenHome(this._them('{them} stopped answering'));
+      }
     }
   }
 
@@ -507,6 +511,16 @@ class Kvm extends EventEmitter {
     this.acceptTimer = setTimeout(() => {
       if (this.mode === 'driving' && this.route === route) this.goHome(this._them('{them} didn’t answer'));
     }, P.KVM_TAKE_TIMEOUT_MS);
+  }
+
+  // File Shelf's portal (shared/file-shelf.js): files held over a device's Portal go on as a drag there,
+  // the pointer with them (as a file drag pushed through the screen edge), still held: let go drops them.
+  canPortalDrag() { return !!this.portalsReady && this._canDrive() && !!this.cfg.mouse && !this.locked && !!this.fileSend.dragOn && !!this.fileSend.peerDrag; }
+  portalDrag(paths) {
+    if (!this.canPortalDrag() || !Array.isArray(paths) || !paths.length) return false;
+    this.helper.send('capture', { on: true, mouse: true, keyboard: !!this.cfg.keyboard, swallowDrag: true });
+    this._take({ mouse: true, where: { side: P.opposite(this.cfg.pcSide), offset: 0.5 }, paths });
+    return true;
   }
 
   // Row 9: take our input home (helper stops capturing). Tells the PC unless it refused.

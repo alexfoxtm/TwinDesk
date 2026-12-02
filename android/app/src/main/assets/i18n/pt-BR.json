@@ -1647,5 +1647,22 @@
   "Copied here": "Copiado aqui",
   "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Ative Manter histórico na página Área de transferência ou Notificações para mantê-lo depois que o TwinDesk fechar",
   "Start virtual display": "Iniciar tela virtual",
-  "Virtual display": "Tela virtual"
+  "Virtual display": "Tela virtual",
+  "Unlock needs TwinDesk Professional on the computer (free)": "O desbloqueio precisa do TwinDesk Professional no computador (grátis)",
+  "Connection troubleshooter": "Solução de problemas da conexão",
+  "Your fingerprint can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "Sua digital pode desbloquear computadores com TwinDesk Professional. Adicione este telefone pela página Desbloqueio pelo telefone do computador",
+  "New versions for every platform": "Novas versões para todas as plataformas",
+  "Top bar: rotation and screenshot": "Barra superior: rotação e captura de tela",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "Nenhuma mensagem ainda. O que você enviar aqui chega a todos os dispositivos, ou ao que você escolher.",
+  "One conversation with all your devices: messages, links, pictures and files.": "Uma conversa com todos os seus dispositivos: mensagens, links, imagens e arquivos.",
+  "Add this phone on the computer: Phone unlock › Add a device": "Adicione este telefone no computador: Desbloqueio pelo telefone › Adicionar um dispositivo",
+  "Unlock {computer} with your fingerprint": "Desbloqueie {computer} com sua digital",
+  "Security": "Segurança",
+  "Photo backup": "Backup de fotos",
+  "New": "Novo",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "Copia os álbuns escolhidos para uma pasta em {name}. Ative em Fotos no {name}, pelo botão de configurações.",
+  "Speaker": "Alto-falante",
+  "Wired headphones": "Fones com fio",
+  "Auto-rotate on": "Girar automaticamente: ligado",
+  "Auto-rotate off": "Girar automaticamente: desligado"
 }

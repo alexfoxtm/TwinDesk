@@ -40,6 +40,7 @@ const ICONS = {
   multi: 'M2 5h9v6.5H2z M5 14h3 M6.5 11.5V14 M13 4h5v12h-5z M15 13.5h1', // a computer and a phone: Multi-device
   debug: 'M7.2 6.5a2.8 2.8 0 0 1 5.6 0 M6.5 8h7v4.5a3.5 3.5 0 0 1-7 0z M10 8v8 M6.5 10.5H3.5 M13.5 10.5h3 M6.8 14l-2.3 1.6 M13.2 14l2.3 1.6 M7 7.2 5 5.5 M13 7.2l2-1.7', // a bug: Debug
   fullkvm: 'M1.5 8.5h11v8h-11z M4 11.3h1 M7 11.3h1 M10 11.3h0 M5 13.9h4 M14 5h4.5v4.5H14z M15.1 5V3.9a1.15 1.15 0 0 1 2.3 0V5', // a keyboard and a padlock: Full KVM (the lock screen, admin prompts)
+  biounlock: 'M3.6 7A7 7 0 0 1 16.4 7 M5.5 13V10a4.5 4.5 0 0 1 9 0v1.5 M8 16.5a6 6 0 0 0 .5-2.5v-4a1.5 1.5 0 0 1 3 0v3 M11.5 15.5a8 8 0 0 1-.6 2.3 M14.5 14a10 10 0 0 1-.5 2', // a fingerprint: Biometric unlock
 };
 
 const UI = {
@@ -443,7 +444,7 @@ const UI = {
   // arrowhead, the other device; this PC's side tinted. The switch sits in the first row, whose
   // label is a sentence with real names ({name} = the other computer, filled in by app.js).
   // Returns { el, update(s) }; each card has .main (that first row, when there is a switch).
-  dirCards(m2p, p2m) {
+  dirCards(m2p, p2m, { route = false } = {}) {
     const node = (me) => {
       const ico = UI.el('span', { class: 'os-ico ' + (me ? 'pc' : 'mac') });
       if (!me) ico.dataset.os = 'peer';
@@ -462,7 +463,9 @@ const UI = {
         main = UI.row(label, def.hint || '', [sw.el]);
         main.classList.add('dir-main');
       }
-      const card = UI.el('div', { class: 'dir-card' + (def.soon ? ' soon-card' : '') }, [head].concat(main ? [main] : [], def.rows || []));
+      // One card of two sections (main row, then Options); the Overview keeps its route heads.
+      const card = route ? UI.el('div', { class: 'dir-card' + (def.soon ? ' soon-card' : '') }, [head].concat(main ? [main] : [], def.rows || []))
+        : UI.dirSection([main, ...(def.rows || [])], { options: def.options });
       card.main = main;
       card.update = (s) => {
         if (!sw) return;
@@ -473,7 +476,7 @@ const UI = {
       return card;
     };
     const a = make('m2p', m2p), b = make('p2m', p2m);
-    return { el: UI.el('div', { class: 'dir-pair' }, [a, b]), a, b, update: (s) => { a.update(s); b.update(s); } };
+    return { el: route ? UI.el('div', { class: 'dir-pair' }, [a, b]) : UI.dirOne(a, b), a, b, update: (s) => { a.update(s); b.update(s); } };
   },
 
   // "Control+Alt+C" → "Ctrl+Alt+C" (Electron accelerator → how Windows writes it).
@@ -498,9 +501,14 @@ const UI = {
     const KEY = /(?:^|\+)(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|20)|Escape|Space|Tab|Backspace|Delete|Enter|Up|Down|Left|Right)$/;
     const rec = UI.keyRecorder((v) => UI.api.setKeys({ emergencyKeys: v }), { bare: true, allowEscape: true, meta: 'Command', valid: (v) => KEY.test(v) });
     const card = UI.card(t('Emergency return'), [UI.row(t('Return shortcut'), t('Stops input sharing and returns the pointer if the input helper responds. Set separately on each computer.'), [rec.el])]);
+    // #373: a game, a video or a presentation fullscreen here keeps the pointer (the hotkey still switches).
+    const stay = UI.switch((v) => UI.api.setKvm({ stayFullscreen: v }), { label: t('Stay while an app is fullscreen') });
+    const stayRow = UI.row(t('Stay while an app is fullscreen'), t('The pointer doesn’t leave at an edge while a game, video or presentation fills the screen. The hotkey still switches.'), [stay.el]);
     return {
-      modRow, card,
+      modRow, stayRow, card,
       update(s) {
+        stay.set(!!(s.kvm && s.kvm.stayFullscreen));
+        stayRow.hidden = false;
         mod.set((s.kvm && s.kvm.crossingModifier) || '');
         rec.set((s.keys && s.keys.emergencyKeys) || 'Control+Alt+Command+Escape');
       },

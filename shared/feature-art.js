@@ -432,6 +432,9 @@
     } catch (e) { /* not kept: it comes back next time */ }
   }
 
+  // Every page with a switch: its introduction closes once the switch is on, and stays closed for good after
+  // (the feature has been used: turning it off again shows the settings, not the introduction).
+
   function create(tabId, { color, keep = false, onDismiss }) {
     const id = base(tabId); // the scene, words and dismissal; tabId: this page's own (the SVG's ids are unique per page)
     const el = document.createElement('div');
@@ -440,7 +443,7 @@
     const [c1, c2] = String(color || '').match(/#[0-9a-f]{3,8}\b/gi) || [];
     if (c1) el.style.setProperty('--fa1', c1); // CSSOM: the CSP allows it, style attributes it doesn't
     if (c1) el.style.setProperty('--fa2', c2 || c1);
-    let gone = keep && dismissed(id); // dismissed (before, when kept), or now even where that can't be kept
+    let gone = dismissed(id); // dismissed (kept), or turned on once (seen)
     let built = false;
     function build() {
       built = true;
@@ -476,6 +479,12 @@
     }
     return {
       el,
+      // The page's switch is on: its introduction never shows again.
+      seen() {
+        if (gone) return;
+        gone = true;
+        dismiss(id);
+      },
       set(show) {
         show = !!show && !gone;
         if (show && !built) build();

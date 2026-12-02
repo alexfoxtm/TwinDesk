@@ -168,6 +168,25 @@ namespace MacShare
             timer.Start();
         }
 
+        // File Shelf (shared/file-shelf.js): with the left button held here, a shake emits shelfShake {x, y}
+        // (screen pixels); the shelf opens under the pointer and the drag's drop lands in it.
+        public volatile bool ShelfWatch;
+        bool shelfDown;
+        int shelfX, shelfY;
+        void ShelfStep(int msg, Native.MSLLHOOKSTRUCT m)
+        {
+            if ((m.flags & Native.LLMHF_INJECTED) != 0) return;
+            if (msg == Native.WM_LBUTTONDOWN) { shelfDown = true; shelfX = m.pt.x; shelfY = m.pt.y; Shake.Shelf.Reset(); return; }
+            if (msg == Native.WM_LBUTTONUP) { shelfDown = false; return; }
+            if (msg != Native.WM_MOUSEMOVE || !shelfDown) return;
+            int dx = m.pt.x - shelfX, dy = m.pt.y - shelfY;
+            shelfX = m.pt.x; shelfY = m.pt.y;
+            if (!Shake.Shelf.Step(dx, dy)) return;
+            Dictionary<string, object> e = new Dictionary<string, object>();
+            e["event"] = "shelfShake"; e["x"] = m.pt.x; e["y"] = m.pt.y;
+            emit(e);
+        }
+
         void Hook()
         {
             IntPtr mod = Native.GetModuleHandle(null);
@@ -369,6 +388,7 @@ namespace MacShare
 #endif
         public List<string> ReturnStops()
         {
+            if (portalReturn != null) return noStops; // the portal's own stop (PortalStop)
 #if MULTI
             return retArmed ? retSides : noStops;
 #else
@@ -498,6 +518,7 @@ namespace MacShare
 
             if (up && button >= 0 && swallowButtons.Remove(button)) return (IntPtr)1;
             if (down && !capturing && (m.flags & Native.LLMHF_INJECTED) == 0) NoteLocal(0, 0, true); // a click here while driven
+            if (ShelfWatch && !capturing) ShelfStep(msg, m); // File Shelf on: a shaken drag here (off: this one check)
             if (!capturing || !capMouse) return Native.CallNextHookEx(mouseHook, nCode, wParam, lParam);
 
             if (msg == Native.WM_MOUSEMOVE)
@@ -575,6 +596,7 @@ namespace MacShare
             // the hotkey it doesn't break the double-tap, and it never counts for a Ctrl hotkey.
             bool fakeCtrl = k.vkCode == 0xA2 && k.scanCode == 0x21D;
             if (!fakeCtrl) NoteModifier(k.vkCode, down); // hold-to-cross and the emergency shortcut (Crossing.cs)
+            if (!fakeCtrl) NotePortalKey(code, down); // a portal's key held (Portals.cs)
             if (CheckEmergency(k.vkCode, code, down)) return (IntPtr)1;
             if (emergencyVks.Contains(k.vkCode)) { if (!down) emergencyVks.Remove(k.vkCode); return (IntPtr)1; } // the emergency key's repeats and release
             bool hotkey = !fakeCtrl && DetectHotkey(k.vkCode, down);
@@ -690,8 +712,10 @@ namespace MacShare
             Native.POINT p;
             Native.GetCursorPos(out p);
             if (retArmed) { FeedReturn(p.x, p.y, dx, dy); return; }
-            if (!DriveOther || Side == null || (AnyButtonDown() && !AppWindows.Grabbing)) { push = 0; return; } // Rule 6: no crossing mid-drag
+            if (!DriveOther || (AnyButtonDown() && !AppWindows.Grabbing)) { push = 0; return; } // Rule 6: no crossing mid-drag
             if (!EdgeAllowed()) { push = 0; return; } // hold-to-cross: not without the key (Crossing.cs)
+            if (PortalStep(new Point(p.x, p.y), dx, dy)) return; // through a cursor portal (Portals.cs)
+            if (Side == null || PortalCovers(p.x, p.y, Side)) { push = 0; return; } // a portal owns its stretch
             double outward = Screens.Outward(Side, dx, dy);
             if (!MayCross(Side, outward)) { push = 0; return; }
             if (outward <= 0 || !Screens.OnOuterEdge(p.x, p.y, Side) || !InZone(EdgeZones, p.x, p.y, Side)) { push = 0; return; }
@@ -716,6 +740,7 @@ namespace MacShare
         {
             if (!retArmed || HoldReturn) return;
             if (!ReturnAllowed()) { retPush = 0; return; } // hold-to-cross on the way back (Crossing.cs)
+            if (PortalReturnStep(x, y, dx, dy)) return; // came in through a portal: its stretch only (Portals.cs)
             double outward = Screens.Outward(retSide, dx, dy);
             if (!MayCross(retSide, outward)) { retPush = 0; return; }
             if (outward <= 0 || !Screens.OnOuterEdge(x, y, retSide) || !InZone(ReturnZones, x, y, retSide)) { retPush = 0; return; }

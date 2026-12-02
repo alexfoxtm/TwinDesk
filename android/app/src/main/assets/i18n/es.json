@@ -1647,5 +1647,22 @@
   "Copied here": "Copiado aquí",
   "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Activa Guardar historial en la página Portapapeles o Notificaciones para conservarlo al cerrar TwinDesk",
   "Start virtual display": "Iniciar pantalla virtual",
-  "Virtual display": "Pantalla virtual"
+  "Virtual display": "Pantalla virtual",
+  "Unlock needs TwinDesk Professional on the computer (free)": "Desbloquear requiere TwinDesk Professional en el ordenador (gratis)",
+  "Connection troubleshooter": "Solucionador de problemas de conexión",
+  "Your fingerprint can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "Tu huella puede desbloquear equipos con TwinDesk Professional. Añade este teléfono desde la página Desbloqueo con el teléfono del equipo",
+  "New versions for every platform": "Nuevas versiones para todas las plataformas",
+  "Top bar: rotation and screenshot": "Barra superior: rotación y captura de pantalla",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "Aún no hay mensajes. Lo que envíes aquí llega a todos los dispositivos, o al que elijas.",
+  "One conversation with all your devices: messages, links, pictures and files.": "Una conversación con todos tus dispositivos: mensajes, enlaces, imágenes y archivos.",
+  "Add this phone on the computer: Phone unlock › Add a device": "Añade este teléfono en el equipo: Desbloqueo con el teléfono › Añadir un dispositivo",
+  "Unlock {computer} with your fingerprint": "Desbloquea {computer} con tu huella",
+  "Security": "Seguridad",
+  "Photo backup": "Copia de fotos",
+  "New": "Nuevo",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "Copia los álbumes que elijas en una carpeta de {name}. Actívala en Fotos de {name}, con el botón de ajustes.",
+  "Speaker": "Altavoz",
+  "Wired headphones": "Auriculares con cable",
+  "Auto-rotate on": "Girar automáticamente: sí",
+  "Auto-rotate off": "Girar automáticamente: no"
 }

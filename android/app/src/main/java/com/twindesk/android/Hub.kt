@@ -17,11 +17,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import org.json.JSONArray
@@ -39,6 +43,7 @@ class Hub(core: Core) : Feature(core) {
     @Volatile var photoSaveGrant: Any? = null; private set
     @Volatile var filesOn = false; private set // the computer browses this phone's storage (All files access)
     @Volatile var btAudio = false; private set // the computer takes calls' sound over Bluetooth
+    @Volatile var backupOn = false; private set // the computer backs up photos (hub.policy backup): only then is the library watched
     @Volatile private var btAddress = "" // the computer's Bluetooth address (hub.bt)
     private var lastState = ""
 
@@ -96,6 +101,7 @@ class Hub(core: Core) : Feature(core) {
                 mediaAlertsOn = m.optBoolean("mediaAlerts") // only a computer that shows them sends it
                 filesOn = m.optBoolean("files")
                 btAudio = m.optBoolean("bt")
+                backupOn = m.optBoolean("backup")
                 apply()
                 if (messagesChanged) core.notifs.messagePolicyChanged()
                 lastState = ""

@@ -139,6 +139,7 @@ func handle(_ line: String) {
     Capture.shared.emergencyShortcut = EmergencyShortcut((msg["emergencyKeys"] as? String) ?? EmergencyShortcut.fallback)
     Capture.shared.edgeZones = zones(msg["zones"])
     Capture.shared.crossingModifier = (msg["crossingModifier"] as? String) ?? ""
+    Capture.shared.stayFullscreen = (msg["stayFullscreen"] as? Bool) ?? false // #373
     Capture.shared.takeBack = (msg["takeBack"] as? Bool) ?? true
     Capture.shared.portals = ((msg["portals"] as? [[String: Any]]) ?? []).compactMap { value in
       guard let id = value["id"] as? String, let source = value["source"] as? [String: Any],
@@ -184,7 +185,10 @@ func handle(_ line: String) {
   case "capture":
     if (msg["on"] as? Bool) == true {
       Capture.shared.startCapture(mouse: (msg["mouse"] as? Bool) ?? true, keyboard: (msg["keyboard"] as? Bool) ?? true)
-      Flash.shared.leave(at: CGEvent(source: nil)?.location ?? .zero, side: nil) // the hotkey
+      let at = CGEvent(source: nil)?.location ?? .zero
+      // File Shelf's portal: the files dragged from the shelf go on as a drag there, so the drag here ends quietly.
+      if (msg["swallowDrag"] as? Bool) == true { DragIn.shared.swallowLocalDrag(at: at) }
+      Flash.shared.leave(at: at, side: nil) // the hotkey
     } else {
       Capture.shared.stopCapture(side: msg["side"] as? String, offset: (msg["offset"] as? NSNumber)?.doubleValue)
     }
@@ -322,6 +326,8 @@ func handle(_ line: String) {
       }
       reply(id, result)
     }
+  case "shelfWatch": // File Shelf: shake a dragged file to open it (ShelfShake.swift)
+    ShelfShake.set(on: (msg["on"] as? Bool) ?? false)
   case "notifWatch":
     NotifWatch.shared.set(on: (msg["on"] as? Bool) ?? false) { readable in
       reply(id, ["readable": readable])

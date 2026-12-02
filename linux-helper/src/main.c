@@ -90,6 +90,21 @@ static void dispatch(const char *line) {
     return;
   }
   if (!strcmp(cmd, "armReturn")) crossing_require_return(jbool(c, "on", 0) && jbool(c, "requireModifier", 0));
+  if (!strcmp(cmd, "armReturn")) portals_return(jbool(c, "on", 0) ? jobj(c, "portal") : NULL); // through a portal: its stretch only
+  if (!strcmp(cmd, "portalCapabilities")) { // cursor portals (portals.c), both backends
+    reply(c, NULL, "\"version\":3");
+    json_free(c);
+    return;
+  }
+  if (!strcmp(cmd, "placePortal")) {
+    int px, py, ps;
+    if (!portals_place(c, &px, &py, &ps)) error = "invalid portal destination";
+    else if (wl) { wl_move_to(px, py); wl_arrived(ps); }
+    else { inject_move_to(px, py); capture_arrived(ps); }
+    reply(c, error, NULL);
+    json_free(c);
+    return;
+  }
   if (wl) {
     wl_touch();
     if (!strcmp(cmd, "ping") || !strcmp(cmd, "keepalive")) {
@@ -177,6 +192,8 @@ static void dispatch(const char *line) {
     wins_place((unsigned long)jnum(c, "wid", 0), (int)jnum(c, "x", 0), (int)jnum(c, "y", 0));
   } else if (!strcmp(cmd, "winMove")) {
     wins_move((unsigned long)jnum(c, "wid", 0), jnum(c, "x", 0), jnum(c, "y", 0));
+  } else if (!strcmp(cmd, "shelfWatch")) {
+    if (!wl) capture_shelf_watch(jbool(c, "on", 0)); // Wayland: no way to see a drag elsewhere
   } else if (!strcmp(cmd, "capture")) {
     if (jbool(c, "on", 0)) {
       if (!capture_begin(jbool(c, "mouse", 1), jbool(c, "keyboard", 1))) {

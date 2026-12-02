@@ -149,8 +149,15 @@ function attacher({ el, button }, zone, box, target, onChange = () => {}) {
   const remove = el('button', { class: 'hub-attach-x', text: '×', attrs: { 'aria-label': tr('Remove picture') } });
   const chip = el('div', { class: 'hub-attach' }, [thumb, remove]);
   chip.hidden = true;
-  const btn = button('+', () => input.click(), 'small');
+  const btn = button('', () => input.click(), 'small');
   btn.classList.add('hub-attach-btn');
+  const clip = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); // a paperclip
+  clip.setAttribute('viewBox', '0 0 20 20');
+  clip.setAttribute('aria-hidden', 'true');
+  const clipPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  clipPath.setAttribute('d', 'M14.5 9.5l-5.3 5.3a3.2 3.2 0 0 1-4.5-4.5l6-6a2.1 2.1 0 0 1 3 3l-6 6a1 1 0 0 1-1.5-1.5l5.3-5.3');
+  clip.append(clipPath);
+  btn.append(clip);
   btn.title = tr('Attach a picture');
   btn.setAttribute('aria-label', tr('Attach a picture'));
   const set = (d) => { data = d || ''; thumb.src = data; chip.hidden = !data; onChange(); };
@@ -310,7 +317,6 @@ UI.tab({
       return UI.row(label, '', [sw]);
     });
     appsPanel.append(...appsRows);
-    pills.append(appsBtn);
     const chatsSw = UI.switch((v) => api.setChats && api.setChats(v), { label: tr('Chat apps in Messages') });
     const chatsHint = (messaging) => tr(messaging
       ? 'See notifications from Google Messages, Samsung Messages and other chat apps alongside your texts.'
@@ -318,6 +324,7 @@ UI.tab({
     const chatsRow = UI.row(tr('Chat apps in Messages'), chatsHint(false), [chatsSw]);
     const chatsCard = UI.card('', [chatsRow]);
     chatsCard.hidden = !api.setChats;
+    const shownCard = UI.card(tr('Chat apps shown'), [appsPanel]);
     const chatList = el('div', { class: 'hub-threads' });
     const chatHead = el('div', { class: 'hub-conv-head', attrs: { 'data-literal': '' } });
     const chatScroll = el('div', { class: 'hub-conv-scroll' });

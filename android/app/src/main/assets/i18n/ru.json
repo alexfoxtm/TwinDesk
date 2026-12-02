@@ -1647,5 +1647,22 @@
   "Copied here": "Скопировано здесь",
   "Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes": "Включите «Хранить историю» на странице «Буфер обмена» или «Уведомления», чтобы она сохранялась после закрытия TwinDesk",
   "Start virtual display": "Запустить виртуальный дисплей",
-  "Virtual display": "Виртуальный дисплей"
+  "Virtual display": "Виртуальный дисплей",
+  "Unlock needs TwinDesk Professional on the computer (free)": "Для разблокировки нужен TwinDesk Professional на компьютере (бесплатно)",
+  "Connection troubleshooter": "Устранение неполадок подключения",
+  "Your fingerprint can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "Ваш отпечаток пальца может разблокировать компьютеры с TwinDesk Professional. Добавьте этот телефон на странице «Разблокировка телефоном» компьютера",
+  "New versions for every platform": "Новые версии для всех платформ",
+  "Top bar: rotation and screenshot": "Верхняя панель: поворот и снимок экрана",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "Сообщений пока нет. Отправленное здесь получат все устройства или то, которое вы выберете.",
+  "One conversation with all your devices: messages, links, pictures and files.": "Один разговор со всеми вашими устройствами: сообщения, ссылки, изображения и файлы.",
+  "Add this phone on the computer: Phone unlock › Add a device": "Добавьте этот телефон на компьютере: Разблокировка телефоном › Добавить устройство",
+  "Unlock {computer} with your fingerprint": "Разблокируйте {computer} отпечатком пальца",
+  "Security": "Безопасность",
+  "Photo backup": "Резервное копирование фото",
+  "New": "Новое",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "Копирует выбранные альбомы в папку на {name}. Включается в разделе «Фото» на {name} кнопкой настроек.",
+  "Speaker": "Динамик",
+  "Wired headphones": "Проводные наушники",
+  "Auto-rotate on": "Автоповорот вкл.",
+  "Auto-rotate off": "Автоповорот выкл."
 }

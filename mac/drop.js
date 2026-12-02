@@ -615,6 +615,18 @@ class Drop extends EventEmitter {
     return this.server.sendToClient(message);
   }
 
+  // Photo backup asked the phone for one file (shared/photo-backup.js): it goes straight into `dir`,
+  // without Finder, Recent or a notification, and 'backup' {batch, ok, placed} tells it.
+  expectBackup(batch, dir) {
+    this.expected.set(batch, { dir, app: false, backup: true });
+    setTimeout(() => { const e = this.expected.get(batch); if (e && e.backup) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
+  }
+
+  // Files of the person's own moving now (Photo backup waits for them).
+  busy() {
+    return [...this.batches.values()].some((b) => b.kind !== 'backup') || [...this.active.values()].some((t) => !t.batch);
+  }
+
   // One file of a Send files / paste batch.
   _offerBatch(m, refuse, ctx, ws) {
     const size = Number(m.size);

@@ -30,15 +30,23 @@ UI.tab({
     const otherHotkey = UI.row(I18n.t('Hotkey on {name}'), '', [], { literalHint: true });
 
     const switchCard = UI.card(I18n.t('Keyboard switching'), [switchRow], { cls: 'keep-on' });
+    const jump = UI.jumpCard ? UI.jumpCard() : null; // Multi-device: Jump to a device (shared/ui-jump.js)
     body.append(
       status,
       switchCard,
       UI.pair(UI.dir('m2w', [shortcutsRow]), UI.dir('w2m', [otherHotkey, swapRow])),
+      ...(jump ? [jump.el] : []),
     );
     const modMap = UI.modMapCard ? UI.modMapCard() : null; // Modifier keys (shared/ui-modmap.js)
     if (modMap) body.append(modMap.el);
 
+    // Multi-device: which device's mouse and keyboard goes to which (shared/ui-matrix.js), as on Clipboard.
+    const grid = window.MeshMatrix ? MeshMatrix.create({ feature: 'cursor', toggle: (id, f, dir, on) => UI.api.setConsent(id, f, dir, on) }) : null;
+    const gridCard = grid ? UI.card(I18n.t('Devices'), [grid.el]) : null;
+    if (gridCard) body.append(gridCard);
     return (s) => {
+      if (gridCard) { gridCard.hidden = !s.mesh; if (s.mesh) grid.render(s.matrix); }
+      if (jump) jump.update(s);
       if (!s.kvm) return;
       if (modMap) modMap.update(s);
       const p = UI.peer(s);

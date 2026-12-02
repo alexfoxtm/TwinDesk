@@ -312,7 +312,7 @@ class Files(core: Core) : Feature(core) {
     fun activeLine(): String? {
         val inb = batches.values.firstOrNull()
         if (inb != null) return tr("Receiving {files} · {percent}%", "files" to trCount(inb.count, "file"), "percent" to pct(inb.got, inb.bytes))
-        val outb = outBatches.values.firstOrNull()
+        val outb = outBatches.values.firstOrNull { it.kind != "backup" } // Photo backup's: quiet
         if (outb != null) return tr("Sending {file} · {percent}%", "file" to outb.name, "percent" to pct(outb.sent, outb.bytes))
         return null
     }
@@ -1241,7 +1241,7 @@ class Files(core: Core) : Feature(core) {
         core.changed()
     }
 
-    val sending: List<OutBatch> get() = outBatches.values.toList()
+    val sending: List<OutBatch> get() = outBatches.values.filter { it.kind != "backup" } // Photo backup's aren't shown
     val receiving: List<Batch> get() = batches.values.toList()
 
     companion object {

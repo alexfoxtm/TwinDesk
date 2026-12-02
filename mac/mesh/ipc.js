@@ -49,7 +49,8 @@ const SCHEMA = {
   virtual: { enabled: bool, width: (v) => Math.round(clamp(640, 3840, 1920)(v)), height: (v) => Math.round(clamp(480, 2160, 1080)(v)), hiDPI: bool, hz: oneOf([30, 60], 60) },
   kvm: {
     pcSide: oneOf(P.SIDES, 'right'), mouse: bool, keyboard: bool, driveOther: bool, beDriven: bool,
-    resistancePx: (v) => Math.round(clamp(0, 400, 120)(v)), crossingModifier: Crossing.modifier, speed: clamp(0.25, 4, 1), scrollSpeed: clamp(0.25, 4, 1), reverseScroll: bool, hotkeySwitch: bool, linked: bool, gestures: bool, ble: bool, syncPads: bool, shakeHome: bool, portalsOn: bool,
+    resistancePx: (v) => Math.round(clamp(0, 400, 120)(v)), crossingModifier: Crossing.modifier, stayFullscreen: bool, speed: clamp(0.25, 4, 1), scrollSpeed: clamp(0.25, 4, 1), reverseScroll: bool, hotkeySwitch: bool, linked: bool, gestures: bool, ble: bool, syncPads: bool, shakeHome: bool, portalsOn: bool,
+    jumps: require('../../shared/jumpkeys.js').clean, // jump shortcuts (Mouse › Screen, Keyboard)
   },
   keys: { swapCtrlCmd: bool, hotkey: oneOf(P.HOTKEYS, 'AltRight'), lockKeys: (v) => CL.validKeys(v, CL.DEFAULT_KEYS.mac), emergencyKeys: Crossing.emergency, modMap: require('../../shared/modmap.js').clean },
   app: { openAtLogin: bool, keepAwake: bool, keepAwakeAlways: bool, hud: bool, inputProtocol: oneOf(['udp', 'tcp'], 'udp'), keepPinging: bool, localApi: bool, lockTogether: bool }, // localApi: General › Local API (Debug's MCP server too)
@@ -317,6 +318,11 @@ function setupIpc(ctx) {
       require('../../shared/otp.js').invalidateQuietCopy();
       clipboard.writeText(text);
     },
+    // Activity copies a notification or a call. Text only, capped, never a path and never a shell.
+    copyLiteral(text) {
+      if (typeof text !== 'string' || !text || text.length > 256 * 1024 || !clipboard) return;
+      clipboard.writeText(text);
+    },
     // Ask first (that puts TwinDesk in the System Settings list), then open the pane.
     async allowPermission(kind) {
       if (!SETTINGS_URLS[kind]) return;
@@ -495,6 +501,10 @@ function setupIpc(ctx) {
     setMapSkip(on) { // offline computers: passed or not
       ctx.layoutSync.setSkip(on === true);
     },
+    setMapWhole(id, on) { // #376: device id takes the whole edge of a monitor it alone touches
+      if (typeof id !== 'string' || !id || id.length > 64) return;
+      ctx.layoutSync.setWhole(id, on === true);
+    },
     removeFromLayout(id) {
       if (typeof id !== 'string' || !id || id.length > 64) return;
       ctx.layoutSync.remove(id);
@@ -541,17 +551,23 @@ function setupIpc(ctx) {
       ctx.kvm.config();
     },
     // Send files (paths from the drop zone or the Choose… dialog).
-    sendFiles(paths) {
+    sendFiles(paths, to) {
+      if (paths && !Array.isArray(paths) && typeof paths === 'object') ({ paths, to } = paths); // {paths, to}: one message (preload)
       const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, 1000);
-      if (list.length) ctx.fileSend.send(list); // now, or when the device is back (shared/outbox.js)
+      if (!list.length) return;
+      // Multi-device: the devices picked on File Sharing (each its own send, now or when it's back), else the selected one.
+      const ids = Array.isArray(to) ? to.filter((x) => typeof x === 'string').slice(0, 10) : [];
+      const units = ids.map((id) => ctx.fileSend.unit && ctx.fileSend.unit(id)).filter(Boolean);
+      if (units.length) for (const u of units) u.send(list);
+      else ctx.fileSend.send(list); // now, or when the device is back (shared/outbox.js)
     },
     cancelSend() { if (ctx.fileSend) ctx.fileSend.cancelSending(); },
     pauseSend(batch) { if (typeof batch === 'string') ctx.fileSend.pause(batch); },
     resumeSend(id) { if (typeof id === 'string') ctx.fileSend.resume(id); },
     forgetSend(id) { if (typeof id === 'string') ctx.fileSend.forget(id); },
-    async chooseSendFiles() {
+    async chooseSendFiles(to) {
       const r = await dialog.showOpenDialog({ properties: ['openFile', 'openDirectory', 'multiSelections'], buttonLabel: t('Send') });
-      if (!r.canceled) actions.sendFiles(r.filePaths);
+      if (!r.canceled) actions.sendFiles(r.filePaths, to);
     },
     setNotifs(partial) {
       setGroup('notifs', partial);
@@ -598,7 +614,7 @@ function setupIpc(ctx) {
     },
     setSmb(partial) {
       setGroup('smb', partial);
-      if (settings.smb.connectPc) ctx.smb.mountPc();
+      if (settings.smb.connectPc) { ctx.smb.mountPc(); if (ctx.smb.applyFrom) ctx.smb.applyFrom(); }
       else ctx.smb.unmountPc();
     },
     // One switch: on = share the chosen folder (default ~/TwinDesk); off = stop sharing.
@@ -741,6 +757,7 @@ function setupIpc(ctx) {
     // asks for the camera when sharing is first turned on.
     camera(m) {
       if (m && m.do === 'on') return ctx.setCamera(m.on === true); // Camera's switch: loads it, or stops it
+      if (m && m.do === 'from') return ctx.setCameraFrom && ctx.setCameraFrom(m.id); // Camera from: whose camera shows here
       const { camShare: c, vcam } = ctx.cam();
       if (!c || !m || typeof m !== 'object') return;
       const allowed = async () => {
@@ -748,11 +765,12 @@ function setupIpc(ctx) {
         const st = systemPreferences.getMediaAccessStatus('camera');
         return st === 'granted' || (st === 'not-determined' && systemPreferences.askForMediaAccess('camera'));
       };
-      if (m.do === 'view') c.view(m.show === true); // show: its window too
+      if (m.do === 'view') { if (typeof m.id === 'string' && c.setFrom) c.setFrom(m.id); c.view(m.show === true); } // id: the camera picked at the top; show: its window too
       else if (m.do === 'close') c.closeView();
       else if (m.do === 'share') c.setShare(m.on === true, allowed);
       else if (m.do === 'device') c.setDevice(m.id);
-      else if (m.do === 'stop') c.stopSending();
+      else if (m.do === 'shareTo') c.setShareTo(m.to); // who may see it: 'all' or [ids]
+      else if (m.do === 'stop') c.stopSending(typeof m.id === 'string' ? m.id : undefined); // one computer viewing it, or all
       else if (m.do === 'devices') c.listDevices();
       // Camera › Virtual camera (shared/vcam.js).
       else if (m.do === 'virtual' && vcam) vcam.setOn(m.on === true);
@@ -806,17 +824,6 @@ function setupIpc(ctx) {
       c.set(id, feature, dir, on);
       pushState();
     },
-    // Multi-device › Phones (shared/mesh-manage.js): phones may manage this Mac; one phone revoked.
-    setManage(o) {
-      const m = ctx.manage && ctx.manage();
-      if (!m || !o || typeof o !== 'object') return;
-      if (typeof o.on === 'boolean') m.setOn(o.on);
-      if (typeof o.id === 'string' && typeof o.revoked === 'boolean') m.setRevoked(o.id, o.revoked);
-      // Mesh managers (Multi-device): make a device one, with its permissions, or not (perms null).
-      if (o.manager && typeof o.manager.id === 'string') m.setManager(o.manager.id, o.manager.perms === null ? null : o.manager);
-      // The Mesh manager tab: an action on a computer of the mesh.
-      if (o.act && typeof o.act.to === 'string') m.act(o.act.to, String(o.act.do), { dev: String(o.act.dev || '') });
-    },
     // Biometric unlock from this Mac (shared/unlock-client.js): Unlock other computers, and Unlock.
     unlocker(o) {
       const u = ctx.unlocker && ctx.unlocker();
@@ -824,6 +831,7 @@ function setupIpc(ctx) {
       const { op, arg } = o;
       if (op === 'on') u.setOn(arg === true);
       else if (op === 'unlock') u.want(String(arg));
+      else if (op === 'unlockAll') u.wantAll(Array.isArray(arg) ? arg.map(String) : []); // a mesh manager: one after another
     },
     setMesh(partial) {
       setGroup('mesh', partial);
@@ -1038,7 +1046,9 @@ function setupIpc(ctx) {
   ipcMain.handle('deckRun', (_e, a) => (ctx.deck && a && typeof a === 'object' ? ctx.deck.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false })); // Try
   // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
   // this Mac's own speakers' volume (read with no level).
-  ipcMain.handle('soundRoute', (_e, o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && Array.isArray(o.outs)) ctx.audio.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); pushState(); });
+  ipcMain.handle('soundRoute', (_e, o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && (Array.isArray(o.outs) || o.outs === null)) ctx.audio.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); pushState(); });
+  ipcMain.handle('soundSpeakers', (_e, list) => { if (Array.isArray(list) && list.length <= 32 && ctx.audio && ctx.audio.setSpeakers) ctx.audio.setSpeakers(list); }); // this Mac's speakers, from the settings window
+  ipcMain.handle('soundOwn', (_e, v) => { const o = ctx.ownSound; if (!o) return; if (Array.isArray(v) && v.length <= 8) o.set(v); else if (v && typeof v === 'object' && typeof v.mode === 'string') o.mode(v.mode); else if (v && typeof v === 'object' && typeof v.def === 'string') o.setDefault(v.def); }); // This Mac: System default or Choose devices (shared/own-sound.js)
   ipcMain.handle('soundVolume', (_e, level) => require('../../shared/sound-local.js').volume('darwin', ctx.helper, level).catch(() => ({ volume: null })));
   ipcMain.handle('deckState', () => (ctx.deck ? ctx.deck.state().catch(() => ({})) : {})); // its sound, Bluetooth and display pickers
   ipcMain.handle('phoneListCameras', () => (ctx.phone && ctx.phone.bridge ? ctx.phone.bridge.listCameras() : [])); // Camera: the phone's cameras

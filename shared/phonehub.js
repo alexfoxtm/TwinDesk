@@ -18,6 +18,10 @@
 // such option: its switch isn't shown, hub.policy never asks the phone for them, media.new is dropped.
 // current(): still that phone's session with Photos on (for the notification's click).
 //
+// backup: Photo backup's options (shared/photo-backup.js: file, pictures, receiver, trash, chooseFolder,
+// reveal). Its code is loaded only while it's on for a phone (looked at when a phone connects) or its
+// settings are opened; off, nothing of it runs.
+//
 // Events: 'change' (view), 'data' (a reply for the window: forwarded as is), 'call' (call, before).
 'use strict';
 
@@ -69,9 +73,11 @@ const PAIR_POLL_MS = 3000;
 class PhoneHub extends EventEmitter {
   // audioLimit: what this computer can't do with the calls' sound, said under its switch (Windows).
   // audioStore: the Microsoft Store's build, which has no calls' sound (Calls says so instead).
-  constructor({ server, getSettings, save, audio, audioLimit, audioStore, btSettings, send, choose, share, shareSheet, savePhotoAs, photoTempName = 'TwinDesk Photos', mediaAlert, tether, phoneNet }) {
+  constructor({ server, getSettings, save, audio, audioLimit, audioStore, btSettings, send, choose, share, shareSheet, savePhotoAs, photoTempName = 'TwinDesk Photos', mediaAlert, tether, phoneNet, backup }) {
     super();
     Object.assign(this, { server, getSettings, save, makeAudio: audio || null, audioLimit: audioLimit || '', audioStore: !!audioStore, btSettings: btSettings || null, sendFiles: send || null, choose: choose || null, shareSheet: shareSheet || null, mediaAlert: mediaAlert || null });
+    this.backupOpts = backup && backup.file ? backup : null;
+    this.backup = null;
     this.photoTempName = photoTempName;
     this.pairTimer = null; // looking for the phone's pairing (watchPair)
     this.share = null;
@@ -151,6 +157,7 @@ class PhoneHub extends EventEmitter {
         opens: !!m.opens,
       };
       if (this.audio) this.audio.phone(this.state.bt.name);
+      if (this.backup) this.backup.kick(true); // the phone says what it can: a pass, if backup is on
       this.emit('change');
     });
     // Switched on or off on the phone: this computer keeps the setting.
@@ -168,6 +175,22 @@ class PhoneHub extends EventEmitter {
     on(T.SHARE_SET, (m) => this.share && this.share.act('serve', { on: !!m.serve })); // switched on the phone
     for (const t of Object.keys(ANSWERS)) on(t, (m, ctx, ws) => this.onAnswer(m, ctx, ws));
     server.on(`t:${T.MEDIA_NEW}`, (m, ctx) => this.onMediaNew(m, ctx));
+    // Photo backup's answers stay on that object. The fork's media-alert path above is separate.
+    for (const t of [T.MEDIA_INDEX, T.MEDIA_HAS, T.MEDIA_BACKUP, T.MEDIA_CHANGED]) on(t, (m) => this.backup && this.settings.media && this.backup.onAnswer(m));
+  }
+
+  // Photo backup, made now if `load` or it's on for a phone. Off, and its module stays unloaded.
+  loadBackup(load) {
+    if (this.backup || !this.backupOpts) return this.backup;
+    if (!load) {
+      let text = '';
+      try { text = require('fs').readFileSync(this.backupOpts.file, 'utf8'); } catch (_) { return null; }
+      if (!/"on":true/.test(text)) return null;
+    }
+    const { PhotoBackup } = require('./photo-backup.js');
+    this.backup = new PhotoBackup(this, this.backupOpts);
+    this.backup.on('change', () => this.emit('change'));
+    return this.backup;
   }
 
   get settings() {
@@ -188,6 +211,7 @@ class PhoneHub extends EventEmitter {
     this.photoSavePeer = null;
     this.call = null;
     this.unread = 0;
+    this.loadBackup(false);
     this.policy();
     this.applyAudio();
     if (this.share) this.share.started();
@@ -203,6 +227,7 @@ class PhoneHub extends EventEmitter {
     if (this.share) this.share.stopped();
     if (this.tether) this.tether.stopped();
     if (this.phoneNet) this.phoneNet.stopped();
+    if (this.backup) this.backup.stop();
     const had = this.call;
     this.state = null;
     this.photoPolicyRoute = null;
@@ -306,6 +331,12 @@ class PhoneHub extends EventEmitter {
       }
       case 'openImage':
         return this.openImage(r.data, r.name, r.with === true);
+      case 'backup': { // Photos › settings › Photo backup: {a: 'load'} when they open, then photo-backup.js's act
+        const b = this.loadBackup(true);
+        if (!b) return;
+        if (r.a === 'load') return this.emit('change');
+        return b.act(r);
+      }
       default:
     }
   }
@@ -407,7 +438,7 @@ class PhoneHub extends EventEmitter {
         if (image) out.image = image;
         break;
       }
-      case T.MEDIA_LIST: Object.assign(out, { kind: ['all', 'photos', 'videos', 'screenshots'].includes(m.kind) ? m.kind : 'all', before: str(m.before, 40), n: n(m.n, 500, 120), ...(/^-?\d{1,20}$/.test(m.album || '') ? { album: m.album } : {}) }); break; // album: one album's (media.albums)
+      case T.MEDIA_LIST: Object.assign(out, { kind: ['all', 'photos', 'videos', 'screenshots'].includes(m.kind) ? m.kind : 'all', before: str(m.before, 40), n: n(m.n, 500, 120), ...(/^[A-Za-z0-9/_:.\-]{1,80}$/.test(m.album || '') ? { album: m.album } : {}) }); break; // album: one album's (media.albums: Android's bucket number, the iPhone's album identifier)
       case T.MEDIA_ALBUMS: break;
       case T.MEDIA_THUMB: out.ids = ids(m.ids); break;
       case T.MEDIA_VIEW: out.id = str(m.id, 40); break;

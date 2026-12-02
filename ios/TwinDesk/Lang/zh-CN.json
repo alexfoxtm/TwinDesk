@@ -1130,5 +1130,19 @@
   "Switching": "正在切换",
   "The screen didn’t change": "屏幕没有切换",
   "This screen": "此屏幕",
-  "Viewing": "正在查看"
+  "Viewing": "正在查看",
+  "Unlock needs TwinDesk Professional on the computer (free)": "解锁需要电脑上安装 TwinDesk Professional（免费）",
+  "Face ID or Touch ID can unlock computers with TwinDesk Professional. Add this phone from the computer’s Phone unlock page": "面容 ID 或触控 ID 可以解锁装有 TwinDesk Professional 的电脑。请在电脑的“手机解锁”页面中添加这部手机",
+  "No messages yet. What you send here reaches every device, or the one you pick.": "还没有消息。在这里发送的内容会到达所有设备，或你选择的那一台。",
+  "One conversation with all your devices: messages, links, pictures and files.": "与你所有设备的同一个对话：消息、链接、图片和文件。",
+  "Add this phone on the computer: Phone unlock › Add a device": "在电脑上添加这部手机：手机解锁 › 添加设备",
+  "Unlock {computer} with Face ID or Touch ID": "用面容 ID 或触控 ID 解锁 {computer}",
+  "Turn on": "打开",
+  "Photo backup": "照片备份",
+  "New": "新",
+  "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "将所选相册复制到 {name} 上的文件夹。在 {name} 的“照片”中点设置按钮开启。",
+  "How to set it up": "如何设置",
+  "1. On the computer, install TwinDesk Professional (free) and choose Signed in or Always on its Login & UAC page.": "1. 在电脑上安装 TwinDesk Professional（免费），并在其“登录与 UAC”页面选择“已登录时”或“始终”。",
+  "2. With this phone connected, open Phone unlock there, turn it on and add this phone.": "2. 在这部手机已连接时，打开那里的“手机解锁”，将其打开并添加这部手机。",
+  "3. When the computer is locked, tap Unlock here, or wake its lock screen: it asks this phone.": "3. 电脑锁定时，在这里轻点“解锁”，或唤醒它的锁屏：它会询问这部手机。"
 }

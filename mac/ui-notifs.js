@@ -29,7 +29,7 @@ UI.tab({
     const nativeRow = UI.row(I18n.t('macOS notifications'), '', [nativeBtn]);
     const apps = el('div');
 
-    const hist = UI.historyCard('notifs', { list: true });
+    const hist = UI.historyCard('notifs');
 
     // Silence together (shared/silence.js), with an Android phone: only "silenced or not" goes
     // either way, each way switched on here and on the phone. macOS lets no app read or set a
@@ -153,7 +153,6 @@ UI.tab({
 
     let key = '';
     return (s) => {
-      if (across) across.render(s.matrix, s.notifs);
       const n = s.notifs;
       batSw.set(!!(n && n.batteryAlerts));
       if (showing && n) showing.update(s);

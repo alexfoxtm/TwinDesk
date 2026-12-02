@@ -118,21 +118,31 @@ UI.tab({
     const devicesList = el('div');
 
     const doctor = UI.connectionDoctor ? UI.connectionDoctor('mac') : null;
-    body.append(
-      permCard,
-      UI.card('', [addrRow, ipRow]),
-      UI.card(tr('Nearby'), [discRow, foundList, ...bleRows], { actions: [refresh] }),
-      ...(qrPair ? [qrPair.el] : []),
-      hero,
-      ...(doctor ? [doctor.el] : []),
-      adb.el,
-      ...(tether ? [tether.el] : []),
-      ...(phoneNet ? [phoneNet.el] : []),
-      UI.pair(UI.dir('m2w', m2w.map((x) => x.row)), UI.dir('w2m', w2m.map((x) => x.row))),
-      UI.card(tr('Devices'), [devicesList]),
-      UI.card(tr('Paired'), [pairedList]),
-      ...(webCard ? [webCard.el] : []),
-    );
+    // Three groups, as General's list: Nearby (this computer's addresses, who's around, pairing), Paired (and TwinDesk Web), Settings.
+    body.append(UI.groupedSections([
+      { id: 'nearby', title: tr('Nearby'), cards: [
+          permCard,
+          UI.card('', [addrRow, ipRow]),
+          UI.card(tr('Nearby'), [discRow, foundList], { actions: [refresh] }),
+          ...(qrPair ? [qrPair.el] : []),
+          hero,
+      ] },
+      { id: 'paired', title: tr('Paired'), cards: [
+          UI.pair(UI.dir('m2w', m2w.map((x) => x.row), { route: true }), UI.dir('w2m', w2m.map((x) => x.row), { route: true })),
+          UI.card(tr('Devices'), [devicesList]),
+          UI.card(tr('Paired'), [pairedList]),
+          ...(webCard ? [webCard.el] : []),
+      ] },
+      // An Android phone's wireless debugging, a page of its own (shared/ui-adb.js; hidden, and its link with it,
+      // without a connected phone).
+      { id: 'adb', title: tr('Wireless debugging'), cards: [adb.el] },
+      { id: 'settings', title: tr('Settings'), cards: [
+          UI.card(tr('Bluetooth'), bleRows),
+          ...(doctor ? [doctor.el] : []),
+          ...(tether ? [tether.el] : []),
+          ...(phoneNet ? [phoneNet.el] : []),
+      ] },
+    ]));
 
     let foundKey = '';
     let pairedKey = '';
