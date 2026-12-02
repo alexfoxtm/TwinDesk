@@ -211,7 +211,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         guard !batch.isEmpty, asset(id) != nil else { core.send(msg("media.backup", ["batch": batch, "ok": false, "gone": true])); return }
         let done = keepUp("TwinDesk photo backup")
         originals([id]) { urls in
-            if urls.isEmpty || !self.core.files.send(urls, kind: "backup", batch: batch) {
+            if urls.isEmpty || !self.core.files.send(urls, kind: "backup", batchID: batch) {
                 self.core.send(msg("media.backup", ["batch": batch, "ok": false, "gone": false]))
             }
             done()
