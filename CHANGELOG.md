@@ -11,6 +11,13 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 
 
+### Fork build 106 (Mac)
+
+- Disconnected desktop descriptions such as Share screen use the localized words “this computer”. Connected headings preserve the selected device’s name.
+- Fixed a Mac error that could interrupt the peer label refresh.
+
+See [v3.3.0-106](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.0-106) and [upstream ports and credits](UPSTREAMS.md).
+
 ### Fork build 105 (Mac)
 
 - **Multi-device Debug:** open Debug from General. Search can still find it, and using Back preserves the selected browser. General shows activity from the last two minutes.
