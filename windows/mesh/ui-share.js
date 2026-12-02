@@ -160,30 +160,8 @@ UI.tab({
       }
     }
 
-    // Virtual displays: TwinDesk Extend first (the driver's own monitor, there while a device is on Extend),
-    // then the ones added on the map, each with its size and Remove.
-    const vdList = UI.el('div');
-    const vdExtend = UI.select(EXTEND_SIZES, (v) => set({ extendSize: v }));
-    let vdKey = '';
-    const drawVds = (p) => {
-      const added = Array.isArray(p.virtuals) ? p.virtuals : [];
-      const k = JSON.stringify(added.map((v) => [v.slot, v.width, v.height]));
-      if (k !== vdKey) {
-        vdKey = k;
-        vdList.textContent = '';
-        vdList.append(UI.row(t('TwinDesk Extend'), t('The screen Extend gives. Made while a device is on it'), [vdExtend]));
-        added.forEach((v, i) => {
-          const sel = UI.select(ADD_SIZES.map(([w, h], j) => ({ value: j, label: `${w} × ${h}` })), (x) => { const [w, h] = ADD_SIZES[Number(x)]; api.resizeVirtual(v.slot, { width: w, height: h }); });
-          const at = ADD_SIZES.findIndex(([w, h]) => w === v.width && h === v.height);
-          sel.set(at < 0 ? 1 : at);
-          vdList.append(UI.row(t('Virtual display {number}', { number: i + 1 }), '', [sel, UI.button(t('Remove'), () => api.removeVirtual(v.slot), 'small')], { literal: true }));
-        });
-      }
-      vdExtend.set(p.extendSize);
-    };
-    const vdCard = UI.card(t('Virtual displays'), [vdList]);
-    const screenCard = UI.card(t('Screen'), [UI.row(t('Mode'), '', [mode]), monitorRow, extendRow, customRow]); // the map's main card is the same, so hidden with the map
     body.append(
+      ...(shareMap ? [shareMap.el] : []),
       missing,
       screens,
       UI.card(t('Screen'), [UI.row(t('Mode'), '', [mode]), monitorRow, extendRow, customRow]),
@@ -227,11 +205,9 @@ UI.tab({
           add: { can: installed && v.addedSlots && added.length < 4, why: !installed ? t('Needs the display driver') : !v.addedSlots ? t('Not available') : t('Up to {count} added virtual displays', { count: 4 }) },
           targets: p.targets.map((x) => ({ id: x.id, name: x.name, os: x.os, mode: x.mode, displayId: x.monitor, displaySlot: x.virtualTarget?.slot, displayInstance: x.virtualTarget?.instance, status: x.status, error: x.error })),
           selected: (peers.find((x) => x.selected) || {}).id || '',
+          offline: peers.filter((x) => x.state !== 'connected' && !p.targets.some((y) => y.id === x.id)).map((x) => ({ id: x.id, name: x.name, os: x.os })),
         } : null);
         if (p.targets) screens.hidden = true; // the map has it all
-        screenCard.hidden = !!p.targets;
-        vdCard.hidden = !p.targets || !installed;
-        if (!vdCard.hidden) drawVds(p);
       }
       mode.set(p.mode);
       mode.el.querySelectorAll('button').forEach((b, i) => { b.disabled = p.busy || (i === 1 && !v.installed); });

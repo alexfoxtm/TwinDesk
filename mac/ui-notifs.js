@@ -156,6 +156,7 @@ UI.tab({
       const n = s.notifs;
       batSw.set(!!(n && n.batteryAlerts));
       if (showing && n) showing.update(s);
+      if (across) across.render(s.matrix, s.notifs);
       hist.update(s);
       silence(s);
       if (!n) return;

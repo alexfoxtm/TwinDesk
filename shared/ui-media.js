@@ -118,8 +118,8 @@ UI.tab({
     const bigCopy = UI.button(tr('Copy'), () => {
       if (!viewing || !bigData) return;
       Promise.resolve(UI.api.hub({ do: 'copyImage', data: bigData })).then(() => {
-        bigCopy.say(tr('Copied'));
-        setTimeout(() => bigCopy.say(tr('Copy'), false), 1500);
+        bigCopy.textContent = tr('Copied');
+        setTimeout(() => { bigCopy.textContent = tr('Copy'); }, 1500);
       }).catch(() => {});
     });
     const bigShare = UI.button(tr('Share'), () => {
@@ -747,7 +747,7 @@ UI.tab({
     // Right click: what the bar does, and zoom.
     let menu = null;
     const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
-    stage.addEventListener('contextmenu', (e) => {
+    viewerStage.addEventListener('contextmenu', (e) => {
       if (viewer.hidden || !viewing) return;
       e.preventDefault();
       closeMenu();
@@ -828,7 +828,6 @@ UI.tab({
       if (album && !albums.some((a) => a.id === album)) { album = ''; reset(); }
       for (const a of albums) if (a.cover && !thumbs.get(a.cover)) covers.add(a.cover);
       paintAlbums();
-      backup.render(UI.state);
       askCovers();
     });
     UI.hubOn('media.delete', (m) => {

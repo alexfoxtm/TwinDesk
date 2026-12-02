@@ -413,13 +413,7 @@ function start() {
   sshd = new Sshd({ link, bus: hub.bus, consent, settings, save: saveSettings, onChange: pushState }); // every device's key, by its own pair
   // The helper: X11 (XInput2 + XTest), or on Wayland its uinput backend when /dev/uinput is ours.
   helper = new Helper(() => system.inputBlocker(session));
-  // Biometric unlock through the mesh (shared/unlock-via.js): a phone on this computer reaches the others, and theirs this one.
-  unlockVia = require('../../shared/unlock-via.js').unlockVia({
-    hub, isPhone: (id) => { const x = hub.sessions.get(id); return !!x && P.isPhoneOs(x.peerOs); },
-    local: (id) => require('../../shared/local-net.js').localSessionRoute(hub.sessions.get(id)),
-    peerName: (id) => { const x = hub.sessions.get(id); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
-  });
-  if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').attach({ helper, hub, name: () => device.name, settings: () => settings, save: saveSettings, may: (id, cls) => (manage ? manage.may(id, cls, 'unlock') : cls === 'phone'), via: unlockVia.transport }); // the Full KVM build: its tab and service (docs/full-kvm.md)
+  if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').attach({ helper, hub, name: () => device.name, settings: () => settings, save: saveSettings, may: (id, cls) => (cls === 'phone' ? true : !!mgr && mgr.mayUnlock(id)) }); // phones: only directly connected; computers: mesh managers it accepted for Unlock (shared/mesh-mgr.js)
   hud = new Hud(() => settings);
   // Files from every device, each on its own link: the computer driving this one isn't selected here
   // (shared/files-mesh.js). fileRecv and dragRecv are the set's single-receiver API.
@@ -737,7 +731,7 @@ function start() {
     getDrive: () => drive, folders: () => folders, history: (r) => historyKeeper && historyKeeper.act(r),
     get fileRecv() { return fileRecv; },
     clearFiles: () => { fileDrop.last = null; if (fileDrop && fileDrop.sent) fileDrop.sent.length = 0; if (fileRecv) { fileRecv.last = null; if (fileRecv.clearRecent) fileRecv.clearRecent(); } if (kvm && kvm.dragRecv) kvm.dragRecv.last = null; pushState(); }, // Files › Recent › Clear: only the list
-    devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, manage: () => manage, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, hub, link, discovery, screen, clip, kvm, layoutSync, fileDrop, smb, fileClip, vdd, sound, pcScreen, notifs, wake, terminal, sshd, apps, pcApps, peerApps, updates, settings, save: saveSettings, push: pushState, buildState,
+    devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, ownSound: () => ownSound, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, hub, link, discovery, screen, clip, kvm, layoutSync, fileDrop, smb, fileClip, vdd, sound, pcScreen, notifs, wake, terminal, sshd, apps, pcApps, peerApps, updates, settings, save: saveSettings, push: pushState, buildState,
     get phone() { return phone; }, get phoneViews() { return phone ? phone.views : null; }, get camShare() { return camShare; }, iosSign: () => iosSign, deck: () => loadDeck(), get phoneRemote() { return phoneRemote && phoneRemote.loaded ? phoneRemote : null; }, loadRemote, get rezume() { return rezume; }, loadReZume, rezumeWith: (id) => rzSolo && rzSolo.choose(id), get vcam() { return vcam; }, setCamera, get phoneDrive() { return phoneDrive; }, get nowPlaying() { return nowPlaying; }, get btAudio() { return btAudio; }, loadNowPlaying: () => nowPlaying, loadBtAudio, connectPhoneDev, cancelPhoneInvite, phoneHub: loadHub, loadMic,
     applyMesh: () => autoJoin && autoJoin.schedule(),
     get proximityLock() { return proximityLock; },
@@ -771,9 +765,18 @@ function start() {
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   drop = require('../../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.LINUX, settings: () => settings, save: saveSettings, push: pushState, hub,
     controlURL: require('node:url').pathToFileURL(path.join(__dirname, 'app.html')).href }, () => mainWin);
-  manage = require('../../shared/mesh-manage.js').onHub({
-    hub, mesh, selfId: device.id, name: () => device.name, os: P.OS.LINUX, settings: () => settings, save: saveSettings,
-    devLocal: devctl.local, wake: () => wake, layout: () => layoutSync, onChange: pushState,
+  // The mesh's computers for a phone, read only (shared/mesh-view.js): names, connected, a laptop's battery.
+  meshView = require('../../shared/mesh-view.js').onHub({ hub, mesh, selfId: device.id, name: () => device.name, os: P.OS.LINUX, devLocal: devctl.local, onChange: pushState });
+  // Mesh managers (docs/mesh.md, shared/mesh-mgr.js): this computer is managed only by a manager it
+  // accepted, for what it accepted; it can be one itself only in TwinDesk Professional (the Full KVM build).
+  mgr = require('../../shared/mesh-mgr.js').onHub({
+    hub, mesh, selfId: device.id, name: () => device.name, settings: () => settings, save: saveSettings, devLocal: devctl.local,
+    onChange: () => {
+      pushState();
+      const k = JSON.stringify(((settings.mgr || {}).grants) || {});
+      if (k !== mgrGrants) { mgrGrants = k; if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').unlockChanged(); }
+    },
+    wake: (id) => !!(wake && wake.wake(id)), wakes: () => Object.keys(((settings.wake || {}).peers) || {}),
   });
   nativeTheme.on('updated', pushState);
   link.start();

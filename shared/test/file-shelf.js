@@ -6,7 +6,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
+const crypto = require('node:crypto');
 const { test } = require('node:test');
+const { T } = require('../protocol.js');
+const { sameFile, fileIdentity } = require('../received.js');
+const { PhonePhoto, copyPicture } = require('../phonephoto.js');
 
 const ipcMain = new EventEmitter();
 const handles = new Map();
@@ -27,14 +31,19 @@ class Window extends EventEmitter {
   destroy() { this.destroyed = true; this.emit('closed'); }
 }
 const original = Module._load;
+let downloads, folderAt;
 Module._load = function(name) {
-  if (name === 'electron') return { BrowserWindow: Window, ipcMain,
+  if (name === 'electron') return { BrowserWindow: Window, ipcMain, app: { getPath: () => downloads },
     screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
     nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
     shell: { showItemInFolder: p => revealed.push(p) } };
+  if (name === './fm' && arguments[1]?.filename === require.resolve('../../linux/filerecv.js')) {
+    return { at: () => folderAt?.() || Promise.resolve({ folder: downloads }), showItems() {} };
+  }
   return original.apply(this, arguments);
 };
 const { FileShelf, FileShelves } = require('../file-shelf.js');
+const LinuxFileRecv = require('../../linux/filerecv.js');
 Module._load = original;
 const event = shelf => ({ sender: shelf.win.webContents, senderFrame: shelf.win.webContents.mainFrame });
 const read = shelf => handles.get('file-shelf:read')(event(shelf));
@@ -214,4 +223,67 @@ test('a PC receipt cannot adopt a path replaced while the Shelf was closed', () 
     assert.deepEqual(read(shelf).items, []);
     assert.equal(shelf._item(old), null);
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Linux receivers commit separate same-name files and pass the bound photo identity to the copier', async t => {
+  downloads = tmp();
+  const input = [];
+  const copied = [];
+  const peers = ['ipad', 'desktop'].map(id => {
+    const conn = { ctx: { deviceId: id } };
+    const link = Object.assign(new EventEmitter(), { id, send() {} });
+    const recv = new LinuxFileRecv({ link, settings: { files: { acceptFromMac: true } }, onChange() {} });
+    return { recv, link, conn };
+  });
+  t.after(() => { for (const { link } of peers) link.emit('closed'); fs.rmSync(downloads, { recursive: true, force: true }); });
+  const owner = { id: peers[0].link.id, conn: peers[0].conn, os: 'ios', captureBound: true };
+  const electron = { nativeImage: { createFromBuffer: buf => ({ buf, isEmpty: () => false }) },
+    clipboard: { writeImage: img => copied.push(img.buf.toString()) } };
+  const photo = new PhonePhoto({ send: (_owner, msg) => input.push(msg), target: () => owner, live: () => true,
+    copy: (file, receipt) => copyPicture(electron, file, receipt) });
+  assert.equal(photo.take(), true);
+  const request = input[0].request;
+  const payloads = ['captured photo', 'ordinary file'];
+  const batches = peers.map(({ recv, link, conn }, i) => {
+    const batch = i === 0 ? request : 'send';
+    const bytes = Buffer.from(payloads[i]);
+    link.emit(T.FILE_OFFER, { id: 'shared-id', name: 'photo.png', drop: 'send', batch, count: 1, size: bytes.length }, conn);
+    return { written: new Promise(resolve => { recv.onBatch = resolve; }), bytes };
+  });
+  assert.notEqual(peers[0].recv.bfiles.get('shared-id').tmp, peers[1].recv.bfiles.get('shared-id').tmp);
+  for (const [i, { link, conn }] of peers.entries()) {
+    const { bytes } = batches[i];
+    link.emit(T.FILE_CHUNK, { id: 'shared-id', seq: 0, data: bytes }, conn);
+    link.emit(T.FILE_END, { id: 'shared-id', sha256: crypto.createHash('sha256').update(bytes).digest('hex') }, conn);
+  }
+  const [capture, other] = await Promise.all(batches.map(b => b.written));
+  assert.notEqual(capture.placed[0], other.placed[0]);
+  assert.equal(fs.readFileSync(other.placed[0], 'utf8'), payloads[1]);
+  assert.ok(sameFile(capture.receipt, fileIdentity(capture.placed[0])));
+  assert.ok(sameFile(other.receipt, fileIdentity(other.placed[0])));
+  assert.throws(() => copyPicture(electron, capture.placed[0], other.receipt), /changed before it could be copied/);
+  assert.equal(photo.arrived(capture.placed, capture), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(copied, [payloads[0]]);
+
+  const { link, recv, conn } = peers[1];
+  const drop = Buffer.from('direct drop');
+  const placed = new Promise(resolve => {
+    link.send = msg => { if (msg.t === T.FILE_DONE && msg.id === 'drop') resolve(msg); };
+  });
+  link.emit(T.FILE_OFFER, { id: 'first', name: 'first.txt', size: 0 }, conn);
+  link.emit(T.FILE_OFFER, { id: 'drop', name: 'drop.txt', size: drop.length }, conn);
+  let foundFolder;
+  folderAt = () => new Promise(resolve => { foundFolder = resolve; });
+  const released = recv.onRelease();
+  folderAt = null;
+  link.emit(T.FILE_CANCEL, { id: 'first' }, conn);
+  link.emit(T.FILE_CHUNK, { id: 'drop', seq: 0, data: drop }, conn);
+  link.emit(T.FILE_END, { id: 'drop', sha256: crypto.createHash('sha256').update(drop).digest('hex') }, conn);
+  foundFolder({ folder: downloads });
+  await released;
+  const result = await placed;
+  assert.equal(result.ok, true);
+  assert.equal(fs.readFileSync(result.path, 'utf8'), 'direct drop');
+  assert.ok(sameFile(recv.recent[0].receipt, fileIdentity(result.path)));
 });

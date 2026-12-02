@@ -435,13 +435,7 @@ function start() {
   ownSound = new (require('../../shared/own-sound.js').OwnSound)({ settings: () => settings, save: saveSettings, onChange: pushState, capture: require('../syscapture'), dir: require('path').join(__dirname, '..'), unsupported: 'Needs Windows 10 build 20348 or later: TwinDesk would hear its own copies and echo' }); // This device's extra speakers (the mixer), from the same capture
   ownSound.apply();
   require('../../shared/web/pcmedia.js').PcMedia.useHelper((cmd, args) => helper.request(cmd, args, 8000)); // what plays, without PowerShell
-  // Biometric unlock through the mesh (shared/unlock-via.js): a phone on this computer reaches the others, and theirs this one.
-  unlockVia = require('../../shared/unlock-via.js').unlockVia({
-    hub, isPhone: (id) => { const x = hub.sessions.get(id); return !!x && P.isPhoneOs(x.peerOs); },
-    local: (id) => require('../../shared/local-net.js').localSessionRoute(hub.sessions.get(id)),
-    peerName: (id) => { const x = hub.sessions.get(id); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
-  });
-  if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').attach({ helper, hub, name: () => device.name, settings: () => settings, save: saveSettings, may: (id, cls) => (manage ? manage.may(id, cls, 'unlock') : cls === 'phone'), via: unlockVia.transport }); // the Full KVM build: its tab and service (docs/full-kvm.md)
+  if (require('../../shared/edition.js').fullKvm()) require('../fullkvm/manager.js').attach({ helper, hub, name: () => device.name, settings: () => settings, save: saveSettings, may: (id, cls) => (cls === 'phone' ? true : !!mgr && mgr.mayUnlock(id)) }); // phones: only directly connected; computers: mesh managers it accepted for Unlock (shared/mesh-mgr.js)
   clip.useHelper(helper); // its "clipboard" event: something was copied (a picture after a picture too)
   // Files from every device, each on its own link: the computer driving this one isn't selected here
   // (shared/files-mesh.js). fileRecv and dragRecv are the set's single-receiver API.
@@ -778,7 +772,7 @@ function start() {
     open: (f) => require('electron').shell.openPath(f),
   });
   const ipc = setupIpc({ showFileShelf, batteryAlerts, takePhoto: () => !!phonePhoto && phonePhoto.take(), scanDocument: () => !!phonePhoto && phonePhoto.scan(), get fileRecv() { return fileRecv; }, iosScreen: (pid) => { const k = hub.mesh.known().find((x) => x.id === pid); return !!(phone && phone.first.views.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone'))); }, dbg: () => dbg, loadDrive, getDrive: () => drive, folders: () => folders, history: (r) => historyKeeper && historyKeeper.act(r), clearFiles: () => { fileDrop.last = null; if (fileDrop && fileDrop.sent) fileDrop.sent.length = 0; if (fileRecv) { fileRecv.last = null; if (fileRecv.clearRecent) fileRecv.clearRecent(); } if (kvm && kvm.dragRecv) kvm.dragRecv.last = null; pushState(); }, // Files › Recent › Clear: only the list
-    devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, manage: () => manage, unlocker: () => unlocker, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, explorer: () => explorer, hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
+    devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, ownSound: () => ownSound, unlocker: () => unlocker, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, explorer: () => explorer, hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
     get phone() { return phone; }, get phoneViews() { return phone ? phone.views : null; }, get camShare() { return camShare; }, iosSign: () => iosSign, deck: () => loadDeck(), get phoneRemote() { return phoneRemote && phoneRemote.loaded ? phoneRemote : null; }, loadRemote, get rezume() { return rezume; }, loadReZume, rezumeWith: (id) => rzSolo && rzSolo.choose(id), get vcam() { return vcam; }, setCamera, get phoneDrive() { return phoneDrive; }, get nowPlaying() { return nowPlaying; }, get btAudio() { return btAudio; }, loadNowPlaying: () => nowPlaying, loadBtAudio, connectPhoneDev, cancelPhoneInvite, phoneHub: loadHub, loadMic,
     get proximityLock() { return proximityLock; },
     get net() { return net; }, applyNet, joinHotspot, applyMesh: () => autoJoin && autoJoin.schedule(),
@@ -812,11 +806,8 @@ function start() {
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   drop = require('../../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.WIN, settings: () => settings, save: saveSettings, push: pushState, hub,
     controlURL: require('node:url').pathToFileURL(path.join(__dirname, 'app.html')).href }, () => mainWin);
-  manage = require('../../shared/mesh-manage.js').onHub({
-    hub, mesh, selfId: device.id, name: () => device.name, os: P.OS.WIN, settings: () => settings, save: saveSettings,
-    devLocal: devctl.local, wake: () => wake, layout: () => layoutSync, onChange: pushState,
-  });
-  hub.bus.onPeer('welcome', (pid) => padShare && padShare.hello(pid)); // our controller's offer, if it's shared with it
+  // The mesh's computers for a phone, read only (shared/mesh-view.js): names, connected, a laptop's battery.
+  meshView = require('../../shared/mesh-view.js').onHub({ hub, mesh, selfId: device.id, name: () => device.name, os: P.OS.WIN, devLocal: devctl.local, onChange: pushState });
   // Mesh managers (docs/mesh.md, shared/mesh-mgr.js): this computer is managed only by a manager it
   // accepted, for what it accepted; it can be one itself only in TwinDesk Professional (the Full KVM build).
   mgr = require('../../shared/mesh-mgr.js').onHub({

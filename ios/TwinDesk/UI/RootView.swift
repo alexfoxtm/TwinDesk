@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Page: String, CaseIterable, Identifiable, Hashable {
-    case overview, connection, receive, share, remote, deck, clipboard, notifications, files, drop, activity, photos, messages, audio, camera, media, airplay, shortcuts, signing, general, about
+    case overview, connection, receive, share, remote, deck, clipboard, notifications, files, drop, activity, photos, messages, audio, camera, media, airplay, shortcuts, signing, unlock, general, about
     var id: String { rawValue }
 
     var title: String {

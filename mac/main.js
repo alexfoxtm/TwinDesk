@@ -1476,6 +1476,7 @@ app.whenReady().then(() => {
   setupWeb();
   actions = setupIpc({
     getControlWindow: () => win,
+    padShare: () => padShare,
     unlocker: () => unlocker,
     state,
     settings,

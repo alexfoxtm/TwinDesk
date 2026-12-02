@@ -105,7 +105,7 @@ class FileShelf {
     this.clipFiles = clipFiles || readClipFiles;
     this.t = t;
     this.win = null;
-    this.view = 'shelf';
+    this.view = receiptOnly ? 'recent' : 'shelf'; // a receipt-only shelf is the received list
     this.items = new Map(); // id → {path, kind, identity, held}
     this.held = []; // [{path, identity}], this shelf's own while it's open
     this.onClosed = onClosed || (() => {});
@@ -166,7 +166,7 @@ class FileShelf {
       if (!identity) continue;
       // A received path may be replaced while the shelf is closed. receiptOnly callers
       // (the desktop's received-files list) keep it only while it is still that file.
-      if (this.receiptOnly && !sameFile(source.receipt, identity)) continue;
+      if (this.receiptOnly && !same(source.receipt, identity)) continue;
       seen.add(source.path);
       found.push({ path: source.path, identity, held: false });
     }
@@ -340,7 +340,7 @@ class FileShelf {
       if (this.win === win) this.win = null;
       this.items.clear();
       this.held = []; // closed: its files let go (they stay where they are)
-      this.view = 'shelf';
+      this.view = this.receiptOnly ? 'recent' : 'shelf';
       this.onClosed();
     });
     win.loadFile(path.join(__dirname, 'file-shelf.html')).catch(() => { if (!win.isDestroyed()) win.close(); });

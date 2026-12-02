@@ -349,7 +349,8 @@ function publishState() {
     if (updates) state.updates = updates.view;
     if (pairSync) pairSync.check();
     if (edges) edges.tick(); // the matrix: ours to every device when it changed
-    if (manage) manage.tick(); // the mesh manager: what this Mac can do, to every device
+    if (meshView) meshView.tick(); // a laptop's battery, for the phones' list of the mesh
+    if (mgr) mgr.tick(); // mesh managers: what this Mac can do and granted
     if (svc) svc.stream.syncScopedScreens();
     sendScreenState();
     if (web?.hub.screen.video) web.hub.refreshScreen();
@@ -1201,22 +1202,6 @@ app.whenReady().then(() => {
   svc.phone.on('change', () => { chats?.sync(); pushState(); });
   chats?.sync();
   svc.phoneViews = svc.phone.viewsProxy; // the windows of the active phone
-  // Camera › Take a photo / Scan document (shared/phonephoto.js): the active Android phone.
-  {
-    const { PhonePhoto, copyPicture } = require('../../shared/phonephoto.js');
-    const phoneOn = () => require('../../shared/phonephoto.js').canCapture(svc.phone.active.link.current, svc.phone.info); // Android, or an iPhone that can
-    const pp = new PhonePhoto({
-      send: (m) => svc.phone.active.link.sendToClient(m),
-      phoneOn,
-      popup: (key, vars) => hud && hud.show('driven', { key, vars }),
-      copy: (f) => copyPicture(require('electron'), f),
-    });
-    phoneDir.on('t:cam.capture', (m) => { if (m && m.on === false) pp.ended(); });
-    phoneDir.on('closed', () => { if (!phoneOn()) pp.ended(); }); // a phone left, and no Android remains
-    svc.phonePhoto = pp;
-    svc.takePhoto = () => pp.take();
-    svc.scanDocument = () => pp.scan();
-  }
   // An iPhone with the app on a USB cable (shared/ios-mesh.js): linked to its app once, known to the
   // whole mesh, its screen through the cable on any computer (ours, or another's through it).
   svc.ios = require('../../shared/ios-mesh.js').iosMesh({
@@ -1468,18 +1453,13 @@ app.whenReady().then(() => {
       os: (pid) => (pid === id.macId ? P.OS.MAC : known(pid).os || ''),
       connected: (pid) => { const x = hub.sessions.get(pid); return !!x && x.connected; },
     });
-    // The phones' mesh manager (shared/mesh-manage.js): a phone on any computer of the mesh wakes, locks,
-    // restarts… this Mac, answers its pairings and arranges the layout; Multi-device › Phones may refuse.
-    manage = require('../../shared/mesh-manage.js').onHub({
-      hub, mesh, selfId: id.macId, name: () => id.macName, os: P.OS.MAC, settings: () => settings, save: () => store.saveSettings(settings),
-      devLocal: devctl.local, wake: () => svc && svc.wake, layout: () => layoutSync, onChange: pushState,
-    });
-    // Biometric unlock: a phone on this Mac reaches the mesh's Full KVM computers (shared/unlock-via.js), and
-    // Touch ID unlocks those that allow computers (shared/unlock-client.js).
-    require('../../shared/unlock-via.js').unlockVia({
-      hub, isPhone: (pid) => { const x = hub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
-      local: (pid) => require('../../shared/local-net.js').localSessionRoute(hub.sessions.get(pid)),
-      peerName: (pid) => { const x = hub.sessions.get(pid); return x ? (x.displayName ? x.displayName() : x.name) : ''; },
+    // The mesh's computers for a phone, read only (shared/mesh-view.js): names, connected, a laptop's battery.
+    meshView = require('../../shared/mesh-view.js').onHub({ hub, mesh, selfId: id.macId, name: () => id.macName, os: P.OS.MAC, devLocal: devctl.local, onChange: pushState });
+    // Mesh managers (shared/mesh-mgr.js): a Mac can be one (Touch ID unlocks the TwinDesk Professional computers that
+    // accepted it) and can be managed for power; it is never unlocked by another.
+    mgr = require('../../shared/mesh-mgr.js').onHub({
+      hub, mesh, selfId: id.macId, name: () => id.macName, settings: () => settings, save: () => store.saveSettings(settings), devLocal: devctl.local, onChange: pushState,
+      wake: (pid) => !!(svc && svc.wake && svc.wake.wake(pid)), wakes: () => Object.keys(((settings.wake || {}).peers) || {}),
     });
     // Touch ID unlocks the computers that accepted this Mac as their manager for Biometric unlock (shared/unlock-client.js).
     unlocker = require('../../shared/unlock-client.js').unlockClient({
@@ -1514,7 +1494,7 @@ app.whenReady().then(() => {
   });
   svc.onModulesChanged = () => localsend.apply();
   setupWeb();
-  actions = setupIpc({ getControlWindow: () => win, iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, manage: () => manage, unlocker: () => unlocker,
+  actions = setupIpc({ getControlWindow: () => win, iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, unlocker: () => unlocker,
     syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on), // the matrix: the selected device's cell is the settings
     state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, login, refreshPermissions, updates, proximityLock });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'))); // "Template": macOS tints it
@@ -1554,7 +1534,6 @@ app.whenReady().then(() => {
   });
   svc.filesRelay.notify = (key, vars) => hud.show('driven', { key: key.replace('file(s)', vars.count === 1 ? 'file' : 'files'), vars });
   svc.drop.on('batch', (b) => {
-    if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.filesRelay.done(b)) return; // a phone's batch for another device: passed on (shared/files-relay.js)
     if (b.kind === 'send' && svc.phonePhoto && svc.phonePhoto.arrived(b.placed, b)) return; // photo: copied; scan: the PDF stays in received files
     if (svc.rz && svc.rz.received(b)) return; // a document taken here with ReZume: it opens
@@ -1989,7 +1968,6 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
 });
 app.on('before-quit', () => {
-  proximityLock?.shutdown();
   if (phoneHub && phoneHub.phoneNet) phoneHub.phoneNet.close(); // this computer's proxy as it was (shared/phonenet.js)
   proximityLock?.shutdown();
   if (web) web.shutdown();

@@ -986,6 +986,38 @@ function setupIpc(ctx) {
     const dir = require('../../shared/applog.js').dir();
     if (typeof p === 'string' && dir && path.resolve(p).startsWith(path.resolve(dir) + path.sep)) shell.showItemInFolder(p);
   });
+  // Mesh managers (shared/mesh-mgr.js) and Camera & Controller › Controller (shared/pad-share.js).
+  ipcMain.on('padState', (_e, st) => { const p = ctx.padShare && ctx.padShare(); if (p) p.fromWindow(st); });
+  ipcMain.handle('setPads', (_e, o) => { const p = ctx.padShare && ctx.padShare(); if (p && o && typeof o === 'object') p.set(o); });
+  ipcMain.handle('setMgr', (_e, o) => {
+    const m = ctx.mgr && ctx.mgr();
+    if (!m || !o || typeof o !== 'object') return null;
+    const id = (v) => (typeof v === 'string' ? v : '');
+    if (typeof o.on === 'boolean') m.setOn(o.on);
+    if (o.pick && typeof o.pick.on === 'boolean') m.pick(id(o.pick.id), o.pick.on);
+    if (o.unlock && typeof o.unlock.on === 'boolean') m.setUnlock(id(o.unlock.id), o.unlock.on);
+    if (o.answer && typeof o.answer.yes === 'boolean') m.answer(id(o.answer.mgr), String(o.answer.perm), o.answer.yes);
+    if (o.revoke) m.revoke(id(o.revoke));
+    pushState();
+    if (o.act) return m.act(id(o.act.to), String(o.act.do));
+    return null;
+  });
+  // Terminal in Multi-device (shared/ui-term-mesh.js): a nickname, or the answer to a computer asking for a shell here.
+  ipcMain.handle('termMesh', (_e, o) => {
+    if (!o || typeof o !== 'object') return null;
+    if (o.nick && typeof o.nick.id === 'string') {
+      const n = ctx.termNames && ctx.termNames();
+      const r = n ? n.set(o.nick.id, String(o.nick.name || '')) : { ok: false, why: 'bad' };
+      pushState();
+      return r;
+    }
+    if (o.answer && typeof o.answer.id === 'string') {
+      const ps = ctx.pairSync && ctx.pairSync();
+      if (ps) ps.answer(o.answer.id, 'terminal', o.answer.yes === true);
+      pushState();
+    }
+    return null;
+  });
   const controlURL = pathToFileURL(`${__dirname}/control.html`).href;
   ipcMain.handle('videoHandoff', ({ sender, senderFrame }, request) => {
     if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return { ok: false };

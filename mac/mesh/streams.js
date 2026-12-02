@@ -29,6 +29,7 @@ class StreamSet extends EventEmitter {
     this.byId = new Map();
     this.all = [];
     this.table = {};
+    this.extras = new Map(); // device id -> Map(ch -> Stream): more screens to a device that takes them (shared/screen-ch.js)
     this.inputEpoch = 0;
     this.inputOwner = null;
     this.inputLocked = false;
@@ -101,6 +102,47 @@ class StreamSet extends EventEmitter {
     delete this.table[id];
     for (const x of (this.extras.get(id) || new Map()).values()) if (x.choice && x.choice.mode !== 'none') { x.choice = { mode: 'none' }; x.restart('device gone'); }
     this.emit('change');
+  }
+
+  // Another screen of this Mac to the same device (choice.add, or choice.ch): only while that device's
+  // viewer takes them (screen.policy multi) and it already gets this Mac's screen; mirror only. Made once
+  // per (device, ch) and kept, at most MAX_CH per device.
+  _setExtra(id, base, choice) {
+    let map = this.extras.get(id);
+    const ch = Number(choice.ch) || 0;
+    if (choice.mode === 'none' || choice.mode === 'off') {
+      const x = map && map.get(ch);
+      if (x) { x.choice = { mode: 'none' }; x.restart('target choice'); this.emit('change'); }
+      return { ok: true };
+    }
+    if (!base.multi || (base.choice && base.choice.mode === 'none')) return { ok: false, error: 'multi' };
+    const displayId = Number(choice.displayId);
+    if (!S.normalizeDisplays(this.displays.model()).some((d) => Number(d.id) === displayId)) return { ok: false, error: 'display' };
+    if (!map) this.extras.set(id, (map = new Map()));
+    let n = ch;
+    if (!n) for (let i = 1; i <= MAX_CH && !n; i++) if (!map.get(i) || !map.get(i).choice || map.get(i).choice.mode === 'none') n = i;
+    if (!n || n > MAX_CH) return { ok: false, error: 'full' };
+    let x = map.get(n);
+    const fresh = !x;
+    if (fresh) {
+      const peer = new ScopedPeer(this.hub, this.server, null);
+      x = this.make(channel(peer, n));
+      x.peer = peer;
+      x.ch = n;
+      x.audioOk = () => false; // the sound goes with stream 0
+      x.on('change', () => this.emit('change'));
+      this.all.push(x);
+      map.set(n, x);
+    }
+    x.choice = { mode: 'mirror', displayId, ...(typeof choice.place === 'string' && choice.place ? { place: choice.place.slice(0, 40) } : {}) };
+    if (fresh) x.peer.bind(id);
+    else x.restart('target choice');
+    this.emit('change');
+    return { ok: true, ch: n };
+  }
+
+  extrasOf(id) {
+    return [...(this.extras.get(id) || new Map())].filter(([, x]) => x.choice && x.choice.mode === 'mirror').map(([ch, x]) => ({ ch, choice: x.choice, stream: x }));
   }
 
   _syncScopedScreen(st) {
@@ -256,7 +298,9 @@ class StreamSet extends EventEmitter {
         const c = st.choice;
         const displayId = c?.extra ? this.displays.extraDisplay(c.extra)?.id : c?.displayId;
         return { id, name: this.hub.sessions.get(id).displayName(), mode: c ? c.mode : 'default',
-          displayId: displayId == null ? '' : String(displayId), status: st.view.status, active: st === a };
+          displayId: displayId == null ? '' : String(displayId), place: (c && c.place) || '', multi: !!st.multi,
+          more: this.extrasOf(id).map((e) => ({ ch: e.ch, monitor: String(e.choice.displayId), place: e.choice.place || '', status: e.stream.view.status })),
+          status: st.view.status, active: st === a };
       }),
     };
   }

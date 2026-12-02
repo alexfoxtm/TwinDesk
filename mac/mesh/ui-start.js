@@ -314,7 +314,7 @@
             : peer.state === 'identity_changed' ? tr('Identity changed') : tr('Not connected');
       return { ...tile, sub };
     });
-    const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors, x.platform, x.display]), colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
+    const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors, x.platform, x.display]), colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id, foldOpen]);
     if (key === phonesKey) {
       const subs = new Map(tiles.map((t) => [t.id, t.sub]));
       for (const b of $('phones').children) {
@@ -323,7 +323,9 @@
       }
       return;
     }
-    const nodes = tiles.map((t) => {
+    markSeen(tiles);
+    const folded = M.fold(tiles, foldOpen, seen);
+    const nodes = folded.shown.map((t) => {
       let wall;
       if (t.kind === 'phone') {
         const mine = (ph.phones || []).find((x) => x.id === t.id) || null;
@@ -355,7 +357,7 @@
       }
       return b;
     });
-    $('phones').replaceChildren(...nodes);
+    $('phones').replaceChildren(...nodes, ...(folded.hidden ? [foldButton(folded.hidden)] : []));
     phonesKey = key;
     markTiles();
   }

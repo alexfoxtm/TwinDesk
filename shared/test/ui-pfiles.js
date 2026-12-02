@@ -139,6 +139,12 @@ function mountPfiles() {
       b.update = () => {};
       return b;
     },
+    saveFolderRow() {
+      const r = el('div', { class: 'row' });
+      r.update = () => {};
+      r.setHint = () => {};
+      return r;
+    },
     row(label, hint, controls = [], { onClick, literal = false } = {}) {
       const lab = el('span', { class: 'label', text: label || '' });
       const hintEl = el('span', { class: 'hint', text: hint || '' });

@@ -51,31 +51,6 @@ UI.tab({
     }, 'small');
     const virtRow = UI.row(I18n.t('TwinDesk Extend'), '', [virtOn], { literalHint: true });
     const sizeRow = UI.row(I18n.t('Size'), '', [preset, applyBtn]);
-    // Multi-device: Virtual displays, TwinDesk Extend first (always there to share, made while a device is
-    // on it), then the ones added on the map, each with its size and Remove.
-    const ADD_SIZES = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
-    const vdList = el('div');
-    let vdKey = '';
-    const extendSize = UI.select(PRESETS.map((p, i) => ({ value: i, label: p.label })), (v) => { const p = PRESETS[Number(v)]; if (p) api.setVirtual({ width: p.width, height: p.height, hiDPI: p.hiDPI }); });
-    const drawVds = (sh) => {
-      const added = Array.isArray(sh.virtuals) ? sh.virtuals : [];
-      const k = JSON.stringify(added.map((v) => [v.slot, v.name, v.width, v.height]));
-      if (k !== vdKey) {
-        vdKey = k;
-        vdList.textContent = '';
-        vdList.append(UI.row(I18n.t('TwinDesk Extend'), I18n.t('The screen Extend gives. Made while a device is on it'), [extendSize]));
-        added.forEach((v, i) => {
-          const sel = UI.select(ADD_SIZES.map(([w, h], j) => ({ value: j, label: `${w} × ${h}` })), (x) => { const [w, h] = ADD_SIZES[Number(x)]; api.resizeVirtual(v.slot, { width: w, height: h }); });
-          const at = ADD_SIZES.findIndex(([w, h]) => w === v.width && h === v.height);
-          sel.set(at < 0 ? 1 : at);
-          vdList.append(UI.row(v.name || I18n.t('Virtual display {number}', { number: i + 1 }), '', [sel, UI.button(I18n.t('Remove'), () => api.removeVirtual(v.slot), 'small')], { literal: true }));
-        });
-      }
-      const ext = sh.virtual || {};
-      const at = PRESETS.findIndex((p) => p.width === ext.width && p.height === ext.height && p.hiDPI === !!ext.hiDPI);
-      extendSize.set(at < 0 ? 1 : at);
-    };
-    const vdCard = UI.card(I18n.t('Virtual displays'), [vdList]);
 
     const streamSize = UI.select([
       { value: 1080, label: I18n.t('1080p, fastest') },
@@ -172,8 +147,6 @@ UI.tab({
       remove: (slot) => api.removeVirtual(slot),
       main: { size: (i) => { const p = PRESETS[Number(i)]; if (p) api.setVirtual({ width: p.width, height: p.height, hiDPI: p.hiDPI }); } },
     }) : null;
-    const screenCard = UI.card(I18n.t('Screen'), [modeRow, displayRow]);
-    const virtCard = UI.card(I18n.t('Virtual display'), [virtRow, sizeRow]);
     const screens = UI.card(I18n.t('Displays'), [map, targetsBox]);
     const virtualList = el('div');
     const virtualCard = UI.card(I18n.t('Virtual displays'), [virtRow, sizeRow, virtualList]);
@@ -211,6 +184,8 @@ UI.tab({
         UI.row(I18n.t('Frame rate'), '', [frameRate]),
         paceRow,
       ]),
+      UI.card(I18n.t('Sound and control'), [remoteRow, soundRow, inputRow], { cls: 'keep-on' }),
+      UI.card(I18n.t('Details'), Object.values(stats), { cls: 'keep-on' }),
     );
 
     return (s) => {
@@ -257,10 +232,6 @@ UI.tab({
           offline: (s.peers || []).filter((x) => !x.connected && x.state !== 'connected' && !targets.some((y) => y.id === x.id)).map((x) => ({ id: x.id, name: x.name, os: x.os })),
         } : null);
         if (st.targets) screens.hidden = true; // the map has it all
-        // The map's main card is Screen's Mode and Display; Virtual displays lists TwinDesk Extend and the added ones.
-        screenCard.hidden = virtCard.hidden = !!st.targets;
-        vdCard.hidden = !st.targets;
-        if (st.targets) drawVds(sh);
       }
       mode.set(s.displayMode);
       modeRow.setHint({ extend: I18n.t('Shows the TwinDesk virtual display'), mirror: I18n.t('Shows {me}’s main screen'), custom: '' }[s.displayMode]);

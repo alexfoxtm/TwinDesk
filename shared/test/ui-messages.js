@@ -52,7 +52,14 @@ function inbox(state, api = {}, globals = {}) {
     onShown(element, handler) { page = element; shown = handler; },
     onDeviceChange() {},
   };
-  vm.runInNewContext(source, { UI, window: {}, clearTimeout, setTimeout, localStorage: { getItem() {} }, ...globals });
+  const given = globals.document || {};
+  const document = {
+    ...given,
+    createElement: given.createElement || ((tag) => el(tag)),
+    createElementNS: given.createElementNS || (() => el('svg')),
+  };
+  const { document: _givenDocument, ...rest } = globals;
+  vm.runInNewContext(source, { UI, window: {}, document, clearTimeout, setTimeout, localStorage: { getItem() {} }, ...rest });
   const body = el('section');
   const paint = tab.build(body, {});
   const [, pills, , texts, chat] = body.children.slice(api.googleMessages ? 1 : 0);
@@ -153,7 +160,7 @@ test('keeps RCS notification history without structured messaging, and hides it 
     onShown() {},
     onDeviceChange() {},
   };
-  vm.runInNewContext(source, { UI, window: {}, clearTimeout, setTimeout, localStorage: { getItem() {} } });
+  vm.runInNewContext(source, { UI, window: {}, document: { createElement: (tag) => el(tag), createElementNS: () => el('svg') }, clearTimeout, setTimeout, localStorage: { getItem() {} } });
   const body = el('section');
   const paint = tab.build(body, {});
   const pills = body.children[1];

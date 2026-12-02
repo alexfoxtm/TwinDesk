@@ -67,6 +67,7 @@ UI.tab({
     const allBtn = UI.button(tr('All'), () => chooseAll(), 'small');
     const clearBtn = UI.button(tr('Done'), () => { clearSelection(); paint(); }, 'small');
     const folderBtn = UI.saveFolderButton();
+    const folderRow = UI.saveFolderRow(); // Download location, with the page's settings below the files
     const selBar = el('div', { class: 'hub-media-bar hub-fs-sel' }, [selText, el('span', { class: 'hub-grow' }), folderBtn, saveBtn, renameBtn, deleteBtn, allBtn, clearBtn]);
 
     // A new folder, named here.

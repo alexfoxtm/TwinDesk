@@ -306,6 +306,7 @@ UI.tab({
     const appsBtn = el('button', { class: 'msg-pill msg-apps-btn', text: tr('Apps…'), attrs: { 'aria-expanded': 'false' } });
     const appsPanel = el('div', { class: 'msg-apps', hidden: true });
     appsBtn.onclick = () => { appsPanel.hidden = !appsPanel.hidden; appsBtn.setAttribute('aria-expanded', String(!appsPanel.hidden)); };
+    pills.append(appsBtn);
     const appsRows = CHAT.filter(([id]) => id !== 'all' && id !== 'texts').map(([id, label]) => {
       const sw = UI.switch((v) => {
         if (v) hiddenApps.delete(id); else hiddenApps.add(id);
@@ -1137,7 +1138,7 @@ UI.tab({
     });
     body.append(top.el);
     if (gmCard) body.append(gmCard);
-    body.append(pills, appsPanel, layout, chatLayout, chatsCard);
+    body.append(pills, shownCard, layout, chatLayout, chatsCard);
     chatLayout.hidden = true;
 
     let threads = [];
