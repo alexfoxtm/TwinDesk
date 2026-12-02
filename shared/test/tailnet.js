@@ -25,6 +25,14 @@ T.use(() => true);
 assert.strictEqual(T.pick({ address: 'a', tail: ['100.80.0.9'], attempt: 1, here: on }), '100.80.0.9');
 assert.ok(Array.isArray(T.mine()) && T.mine().every(T.isTailnet));
 
+// Android welcome stores the dialed host (Link.kt). A Tailscale attempt must not replace the network address.
+const tails = ['100.80.0.9', 'fd7a:115c:a1e0::9'];
+assert.strictEqual(T.remembered('100.80.0.9', '192.168.1.20', tails), '192.168.1.20', 'Tailscale attempt keeps the network address');
+assert.strictEqual(T.remembered('fd7a:115c:a1e0::9', '192.168.1.20', ['FD7A:115C:A1E0::9']), '192.168.1.20', 'IPv6 attempt, whatever the case');
+assert.strictEqual(T.remembered('192.168.1.30', '192.168.1.20', tails), '192.168.1.30', 'a network address still updates');
+assert.strictEqual(T.remembered('100.80.0.9', '100.80.0.9', tails), '100.80.0.9', 'paired at its Tailscale address');
+assert.strictEqual(T.remembered('100.72.0.9', '100.72.0.5', ['100.101.1.1']), '100.72.0.9', 'carrier NAT on the LAN is not that attempt');
+
 // Every computer announces it; every client keeps it and dials it for one attempt only.
 const ROOT = path.join(__dirname, '..', '..');
 for (const f of ['mac/pairing.js', 'mac/mesh/pairing.js', 'windows/hostpair.js', 'windows/mesh/hostpair.js', 'linux/hostpair.js', 'linux/mesh/hostpair.js']) {
@@ -38,4 +46,5 @@ for (const f of ['windows/link.js', 'windows/mesh/link.js', 'linux/link.js', 'li
 for (const f of ['mac/main.js', 'mac/mesh/main.js', 'windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js']) {
   assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /shared\/tailnet\.js'\)\.use\(/, `${f} wires the switch`);
 }
+assert.match(fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/Link.kt'), 'utf8'), /Tailnet\.remembered\(h\.address, saved\.address, saved\.tail \+ h\.tail\)/, 'Android welcome keeps the network address');
 console.log('tailnet: addresses, the alternate attempt and every app wired');

@@ -33,6 +33,13 @@ object Tailnet {
 
     // The computer's Tailscale address to try (IPv4 first), or null.
     fun address(h: Host): String? = h.tail.firstOrNull { !it.contains(':') } ?: h.tail.firstOrNull()
+
+    // shared/tailnet.js remembered: a Tailscale attempt must not replace the stored network address.
+    fun remembered(dialed: String, saved: String, tail: List<String>): String {
+        if (dialed == saved) return dialed
+        val want = dialed.lowercase()
+        return if (tail.any { it.lowercase() == want && isTailnet(it) }) saved else dialed
+    }
 }
 
 // General › Tailscale: the switch, and how to set it up.

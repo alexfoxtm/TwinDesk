@@ -1726,8 +1726,8 @@ class Link(
                     ws?.cancel()
                     return
                 }
-                // The relay address belongs to this attempt, not the saved computer.
-                val keepAddress = h.address == "127.0.0.1" && h.port in Relay.ports
+                // The relay's 127.0.0.1, and a Tailscale address, belong to this attempt (shared/tailnet.js remembered).
+                val keepAddress = (h.address == "127.0.0.1" && h.port in Relay.ports) || Tailnet.remembered(h.address, saved.address, saved.tail + h.tail) != h.address
                 store.putHost(if (keepAddress) h.copy(address = saved.address, port = saved.port) else h, hostsKey)
                 diagnosticPair = h.takeIf {
                     it.diagnosticOs != null && it.os == it.diagnosticOs && m.opt("macId") == it.id &&

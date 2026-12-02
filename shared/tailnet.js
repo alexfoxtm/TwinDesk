@@ -44,6 +44,15 @@ function clean(list) {
 
 const same = (a, b) => (a || []).join(',') === (b || []).join(',');
 
+// The address to store after a dial. pick uses a Tailscale address for that attempt only; writing it
+// over the computer's address leaves mobile data with nothing else to try (and a carrier's own
+// 100.64.0.0/10 address, which is not in tail, still updates).
+function remembered(dialed, saved, tail) {
+  if (typeof dialed !== 'string' || typeof saved !== 'string' || dialed === saved) return dialed;
+  const want = dialed.toLowerCase();
+  return clean(tail).some((a) => a.toLowerCase() === want) ? saved : dialed;
+}
+
 // The address for this attempt. seen: discovery found it (always wins). tail: its stored Tailscale
 // addresses. attempt: the reconnect count (odd ones go through Tailscale). on: the setting.
 function pick({ address, seen, tail, attempt, on = enabled(), here = mine }) {
@@ -53,4 +62,4 @@ function pick({ address, seen, tail, attempt, on = enabled(), here = mine }) {
   return t;
 }
 
-module.exports = { isTailnet, mine, clean, same, pick, use, MAX };
+module.exports = { isTailnet, mine, clean, same, pick, remembered, use, MAX };
