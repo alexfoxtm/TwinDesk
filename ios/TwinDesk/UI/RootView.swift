@@ -167,7 +167,6 @@ struct RootView: View {
     @EnvironmentObject var core: Core
     @StateObject private var ui = AppUI.shared
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.duoHinge) private var hinge
     @State private var dropping = false
     @AppStorage(Accent.key) private var accent = ""
 
@@ -236,50 +235,21 @@ struct RootView: View {
         let search = NavOrder.searchButton
         // iOS 26's bar folds anything past five (Search counted) into a More of its own: no more than fit.
         let tabs = Array(Page.bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
-        return Group {
-            if #available(iOS 27.1, *) {
-                GeometryReader { geometry in
-                    foldedPhoneLayout(panes: hinge.panes(in: geometry), whole: CGRect(origin: .zero, size: geometry.size),
-                                      tabs: tabs, search: search)
-                }
-            } else {
-                phoneStack(tabs: tabs, search: search, folded: false)
-            }
-        }
-        .onChange(of: tabs) { t in if case .page(let p) = ui.tab, !t.contains(p) { ui.tab = .page(.overview) } }
-    }
-
-    private func foldedPhoneLayout(panes: FoldPanes?, whole: CGRect, tabs: [Page], search: Bool) -> some View {
-        let folded = panes.map { $0.picture != $0.controls } ?? false
-        return ZStack {
-            phoneStack(tabs: tabs, search: search, folded: folded).foldFrame(panes?.picture ?? whole)
-            if folded, let controls = panes?.controls {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    OwnTabBar(tabs: tabs, current: ui.tab, search: search, icon: tabIcon, pick: select) { select(.search) }
-                        .frame(minWidth: controls.width)
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .foldFrame(controls)
-            }
-        }
+        return phoneStack(tabs: tabs, search: search)
+            .onChange(of: tabs) { t in if case .page(let p) = ui.tab, !t.contains(p) { ui.tab = .page(.overview) } }
     }
 
     @ViewBuilder
-    private func phoneStack(tabs: [Page], search: Bool, folded: Bool) -> some View {
+    private func phoneStack(tabs: [Page], search: Bool) -> some View {
         if #available(iOS 26.0, *) {
+            // Duo places native tabs along the window edge outside the content safe area.
             TabView(selection: Binding<PhoneTab>(get: { ui.tab == .search && !search ? .page(.overview) : ui.tab }, set: select)) {
                 ForEach(tabs) { p in
-                    Tab(p.tabTitle, systemImage: tabIcon(p), value: PhoneTab.page(p)) {
-                        pageStack(p).toolbar(folded ? .hidden : .automatic, for: .tabBar)
-                    }
+                    Tab(p.tabTitle, systemImage: tabIcon(p), value: PhoneTab.page(p)) { pageStack(p) }
                 }
-                Tab(tr("More"), systemImage: "ellipsis", value: PhoneTab.more) {
-                    moreStack(tabs).toolbar(folded ? .hidden : .automatic, for: .tabBar)
-                }
+                Tab(tr("More"), systemImage: "ellipsis", value: PhoneTab.more) { moreStack(tabs) }
                 if search {
-                    Tab(tr("Search"), systemImage: "magnifyingglass", value: PhoneTab.search, role: .search) {
-                        searchStack.toolbar(folded ? .hidden : .automatic, for: .tabBar)
-                    }
+                    Tab(tr("Search"), systemImage: "magnifyingglass", value: PhoneTab.search, role: .search) { searchStack }
                 }
             }
             .modifier(TabBarGlass())
