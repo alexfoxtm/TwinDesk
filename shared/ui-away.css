@@ -24,7 +24,12 @@
 .td-away .tour-link span,
 .td-away .wt-caret,
 .td-away .mg-mirror,
-.td-away .mg-finger { animation-play-state: paused !important; }
+.td-away .mg-finger,
+.td-away .shelf-demo .sh-drag,
+.td-away .shelf-demo .sh-shelf,
+.td-away .shelf-demo .sh-kept,
+.td-away .shelf-demo .sh-corner,
+.td-away .shelf-demo .sh-dev1 { animation-play-state: paused !important; }
 
 /* Steady cues while the window is focused. Upstream still animates box-shadow, background-position
    and left; these rules (later sheet) replace that with transform and opacity. Same timing.

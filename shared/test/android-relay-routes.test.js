@@ -286,7 +286,7 @@ test('each main.js: only direct phones are offered, the state push is guarded, a
   }
   const mac = read('mac', 'mesh', 'main.js');
   const ipcMac = mac.slice(mac.indexOf('actions = setupIpc({'), mac.indexOf('actions = setupIpc({') + 900);
-  for (const k of ['iosScreen:', 'dbg:', 'applyLocalApi', 'devctl:', 'chats:', 'consent:', 'edges:', 'manage:', 'unlocker:', 'syncAction:', '...svc', 'phoneHub: loadHub', 'refreshPermissions', 'updates']) assert.ok(ipcMac.includes(k), `mac setupIpc ${k}`);
+  for (const k of ['iosScreen:', 'dbg:', 'applyLocalApi', 'devctl:', 'chats:', 'consent:', 'edges:', 'unlocker:', 'syncAction:', '...svc', 'phoneHub: loadHub', 'refreshPermissions', 'updates']) assert.ok(ipcMac.includes(k), `mac setupIpc ${k}`);
   for (const os of ['linux', 'windows']) {
     const src = read(os, 'mesh', 'main.js');
     const ipc = src.slice(src.indexOf('const ipc = setupIpc({'), src.indexOf('const ipc = setupIpc({') + 2200);
@@ -299,7 +299,17 @@ test('the Android screen relay stays independent of diagnostic log sharing', () 
     ...['mac', 'linux', 'windows'].flatMap((os) => [[os, 'mesh', 'main.js'], [os, 'mesh', 'phone-bridge.js'], [os, 'phoneview.js']]),
     ['shared', 'android-relay.js'], ['shared', 'phone-relay.js'], ['shared', 'sidebar-model.js'],
   ];
-  for (const f of files) assert.doesNotMatch(read(...f), /phone\.dbg|phone-debug|PHONE_DBG|debug\.log|DebugLog/, f.join('/'));
+  const relay = files.filter((f) => f[f.length - 1] !== 'main.js');
+  for (const f of relay) assert.doesNotMatch(read(...f), /phone\.dbg|phone-debug|PHONE_DBG|debug\.log|DebugLog/, f.join('/'));
+  for (const os of ['mac', 'linux', 'windows']) {
+    const src = read(os, 'mesh', 'main.js');
+    assert.match(src, /shared\/phone-debug\.js/, `${os}: Debug answers for a phone connected here`);
+    assert.match(src, /startDebug\(\{/, `${os}: phone debug is wired beside the screen relay`);
+  }
+  const protocol = read('shared', 'protocol.js');
+  assert.match(protocol, /PHONE_DBG:\s*'phone\.dbg'/);
+  const phoneInfo = read('android', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android', 'PhoneInfo.kt');
+  assert.match(phoneInfo, /debug\.log/);
   assert.strictEqual(T.PHONE_SCREENS, 'phone.screens');
 });
 

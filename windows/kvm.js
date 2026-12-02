@@ -357,14 +357,16 @@ class Kvm {
   }
 
   _peerId() {
-    const s = this.link.snapshot().session;
+    const snap = this.link && typeof this.link.snapshot === 'function' ? this.link.snapshot() : null;
+    const s = snap && snap.session;
     return s && s.id ? String(s.id) : '';
   }
 
   // ---- cursor portals ----
 
   _peerSession() {
-    const s = this.connected && this.link.snapshot().session;
+    const snap = this.connected && this.link && typeof this.link.snapshot === 'function' ? this.link.snapshot() : null;
+    const s = snap && snap.session;
     return s && s.id ? s : null;
   }
 

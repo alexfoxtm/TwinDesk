@@ -188,7 +188,7 @@ UI.tab({
     // Four tabs listed beside the page: File Sharing, TwinDesk Drive, Shared folders, Settings.
     // LocalSend-compatible devices (shared/ui-localsend.js) sit on File Sharing; phone folders on Shared folders.
     const lan = UI.localsend ? UI.localsend() : null;
-    const sections = UI.subtabs('files', [
+    const sections = UI.tabbed('files', [
       { id: 'share', title: I18n.t('File Sharing'), cards: [
         UI.card(I18n.t('Send'), [...(sendPick ? [sendPick.el] : []), sendRow, zone, progress], { cls: 'keep-on' }),
         netFolders,

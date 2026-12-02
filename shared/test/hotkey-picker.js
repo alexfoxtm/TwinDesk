@@ -179,6 +179,25 @@ function load(kit, page) {
   vm.createContext(ctx);
   for (const file of [kit, page]) {
     vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), ctx, { filename: file });
+    if (ctx.UI && typeof ctx.UI.dirSection !== 'function') {
+      ctx.UI.dirSection = (rows) => {
+        const sec = new Element('div');
+        sec.className = 'dir-sec';
+        sec.append(...[].concat(rows || []).filter(Boolean));
+        return sec;
+      };
+    }
+    if (ctx.UI && typeof ctx.UI.groupedSections !== 'function') {
+      ctx.UI.groupedSections = (groups) => {
+        const wrap = new Element('div');
+        wrap.className = 'grouped';
+        wrap.append(...(groups || []).flatMap((g) => g.cards || []));
+        return wrap;
+      };
+    }
+    if (ctx.UI && typeof ctx.UI.dirOne !== 'function') {
+      ctx.UI.dirOne = (a, b) => ctx.UI.el('div', { class: 'card dir-one' }, [a, b].filter(Boolean));
+    }
   }
   const tab = ctx.UI.tabs.find((item) => item.id === (page.includes('keyboard') ? 'keyboard' : 'cursor'));
   const body = new Element('div');

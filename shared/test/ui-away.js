@@ -113,6 +113,7 @@ const LEFT = {
   'mg-pulse': 'box-shadow on one step of the mirroring guide',
   'mg-swipe': 'top on one step of the mirroring guide',
   'npop-ind': 'indeterminate progress',
+  'sh-dev': 'the shelf demo flashes a device outline',
 };
 for (const href of sheets) {
   if (href.endsWith('ui-away.css')) continue;

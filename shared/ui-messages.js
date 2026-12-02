@@ -305,7 +305,11 @@ UI.tab({
     // Which chat apps show (pills and All): a small panel under the pills.
     const appsBtn = el('button', { class: 'msg-pill msg-apps-btn', text: tr('Apps…'), attrs: { 'aria-expanded': 'false' } });
     const appsPanel = el('div', { class: 'msg-apps', hidden: true });
-    appsBtn.onclick = () => { appsPanel.hidden = !appsPanel.hidden; appsBtn.setAttribute('aria-expanded', String(!appsPanel.hidden)); };
+    appsBtn.onclick = () => {
+      appsPanel.hidden = !appsPanel.hidden;
+      appsBtn.setAttribute('aria-expanded', String(!appsPanel.hidden));
+      if (shownCard) shownCard.hidden = appsPanel.hidden;
+    };
     pills.append(appsBtn);
     const appsRows = CHAT.filter(([id]) => id !== 'all' && id !== 'texts').map(([id, label]) => {
       const sw = UI.switch((v) => {
@@ -326,6 +330,7 @@ UI.tab({
     const chatsCard = UI.card('', [chatsRow]);
     chatsCard.hidden = !api.setChats;
     const shownCard = UI.card(tr('Chat apps shown'), [appsPanel]);
+    shownCard.hidden = appsPanel.hidden; // collapsed or off: no empty card above the list
     const chatList = el('div', { class: 'hub-threads' });
     const chatHead = el('div', { class: 'hub-conv-head', attrs: { 'data-literal': '' } });
     const chatScroll = el('div', { class: 'hub-conv-scroll' });
@@ -970,6 +975,7 @@ UI.tab({
       }
       appsBtn.hidden = !on;
       if (!on) appsPanel.hidden = true;
+      shownCard.hidden = appsPanel.hidden;
       chatNew.hidden = pill !== 'all' || !carrierSend(s);
       chatLayout.hidden = pill === 'texts';
       layout.hidden = pill !== 'texts' || !UI.hubReady(s, 'messages');

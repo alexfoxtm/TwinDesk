@@ -54,12 +54,15 @@
       const extra = (m.extras || []).find((e) => e.displayId === String(x.displayId));
       return extra ? extraKey(extra) : String(x.displayId);
     };
-    const give = (id, screen) => {
-      if (screen === VIRTUAL) opts.assign(id, { mode: 'extend' });
+    // What a device gets from this computer: stream 0 (gets(x)) and the extra ones (x.more, shared/screen-ch.js).
+    const streamsOf = (x) => [...(gets(x) ? [{ ch: 0, screen: gets(x), place: x.place || '' }] : []),
+      ...(x.more || []).map((e) => ({ ch: e.ch, screen: String(e.monitor), place: e.place || '' }))];
+    const give = (id, screen, place = '') => {
+      if (screen === VIRTUAL) opts.assign(id, { mode: 'extend', place });
       else {
         const extra = findExtra(screen);
-        if (extra?.displayId) opts.assign(id, { mode: 'mirror', displayId: extra.displayId, displaySlot: extra.slot, displayInstance: extra.instance });
-        else if (!screen.startsWith('\u0000')) opts.assign(id, { mode: 'mirror', displayId: screen });
+        if (extra?.displayId) opts.assign(id, { mode: 'mirror', displayId: extra.displayId, displaySlot: extra.slot, displayInstance: extra.instance, place });
+        else if (typeof screen === 'string' && !screen.startsWith('\u0000')) opts.assign(id, { mode: 'mirror', displayId: screen, place });
       }
       picked = null;
     };
@@ -77,12 +80,26 @@
       return b;
     }
 
-    function tile(screen, label, sub, to, { off = false, why = '', virtual = false } = {}) {
+    function tile(screenArg, label, sub, to, { off = false, why = '', virtual = false } = {}) {
+      const screen = typeof screenArg === 'function' ? screenArg() : screenArg;
       const b = UI.el('button', { class: 'sm-tile' + (virtual ? ' virtual' : '') + (to.length ? ' on' : '') + (picked === screen ? ' picked' : ''), attrs: { draggable: off ? 'false' : 'true', 'data-literal': '', 'aria-pressed': String(picked === screen) }, disabled: off }, [
         UI.el('span', { class: 'sm-screen' }, [UI.el('b', { text: label })]),
         UI.el('small', { text: off ? why : to.length ? t('Shared to {devices}', { devices: to.join(', ') }) : sub }),
       ]);
-      return bindSource(b, screen, () => { picked = picked === screen ? null : screen; draw(); });
+      b.addEventListener('dragstart', (e) => {
+        if (b.disabled) { e.preventDefault(); return; }
+        dragging = typeof screenArg === 'function' ? screenArg() : screen;
+        e.dataTransfer.setData('text/plain', 'td-screen');
+        e.dataTransfer.effectAllowed = 'copy';
+        el.classList.add('dragging');
+      });
+      b.addEventListener('dragend', () => { dragging = null; el.classList.remove('dragging'); grid.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
+      b.onclick = () => {
+        const k = typeof screenArg === 'function' ? screenArg() : screen;
+        picked = picked === k ? null : k;
+        draw();
+      };
+      return b;
     }
 
     function mainCard(mirror, displays, sharedTo) {
@@ -133,6 +150,7 @@
 
     function card(x) {
       const list = streamsOf(x);
+      const now = list.length;
       const phone = /^(android|ios|ipados)$/.test(x.os || '');
       const mons = Array.isArray(x.monitors) && x.monitors.length ? x.monitors : [phone ? { id: '', x: 0, y: 0, w: 9, h: 19 } : { id: '', x: 0, y: 0, w: 16, h: 10 }];
       const where = (st) => (mons.some((d) => d.id === st.place) ? st.place : mons[0].id); // the monitor it shows on
@@ -157,7 +175,7 @@
         for (const [d, b] of boxes) {
           b.textContent = '';
           const here = list.filter((st) => where(st) === d.id);
-          b.classList.toggle('has', !!here.length);
+          if (b.classList) b.classList.toggle('has', !!here.length);
           const n = mons.length > 1 ? String(mons.indexOf(d) + 1) : '';
           const moving = s && !here.some((st) => st.screen === s);
           if (moving) b.append(UI.el('b', { text: list.length && !x.multi && !list.some((st) => st.screen === s) ? t('Replaces {screen}', { screen: screenName(list[0].screen) }) : here.length ? t('Add here') : t('Drop here') }));
@@ -172,9 +190,9 @@
       for (const d of mons) {
         const b = UI.el('div', { class: 'sm-mon', attrs: { role: 'button', tabindex: '0', 'data-literal': '', title: d.name || '' } });
         b.style.cssText = `left:${(d.x - minX) / W * 100}%;top:${(d.y - minY) / H * 100}%;width:${d.w / W * 100}%;height:${d.h / H * 100}%`;
-        if (d.w / W < 0.3 || d.h / H < 0.45) b.classList.add('small');
-        b.addEventListener('dragover', (e) => { if (!dragging) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; b.classList.add('over'); });
-        b.addEventListener('dragleave', () => b.classList.remove('over'));
+        if ((d.w / W < 0.3 || d.h / H < 0.45) && b.classList) b.classList.add('small');
+        b.addEventListener('dragover', (e) => { if (!dragging) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; if (b.classList) b.classList.add('over'); });
+        b.addEventListener('dragleave', () => { if (b.classList) b.classList.remove('over'); });
         b.addEventListener('drop', (e) => { e.preventDefault(); b.classList.remove('over'); put(dragging, d); dragging = null; });
         b.onclick = () => put(picked, d);
         b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); put(picked, d); } };
@@ -193,81 +211,18 @@
         box,
         ...(x.error ? [UI.el('div', { class: 'sm-err', text: t(x.error) })] : []),
         ...(x.canUseDefault ? [UI.button(t('As set above'), () => opts.assign(x.id, { mode: 'default' }), 'small')] : []),
-        ...(now ? [UI.button(t('Stop sharing here'), () => opts.assign(x.id, { mode: 'off' }), 'small danger')] : []),
+        ...(now ? [UI.button(t('Stop sharing here'), stopAll, 'small danger')] : []),
       ]);
       c.refill = fill;
       return c;
     }
 
-    // Add virtual display: one more screen at 1920 × 1080; its size is changed under Virtual displays.
-    function addRow() {
-      const add = UI.button(t('Add virtual display'), () => opts.add({ width: 1920, height: 1080 }), 'small');
-      add.disabled = !m.add.can;
-      add.setAttribute('data-literal', '');
-      return m.add.can ? add : UI.el('div', {}, [add, UI.el('small', { class: 'sm-tip', text: m.add.why || '' })]);
-    }
-
-    // The main card's model: given by the page, or Mirror of the main screen with Extend when it can.
-    let localMode = 'mirror';
-    function mainOf() {
-      const primary = (m.displays || []).find((d) => d.primary) || (m.displays || [])[0];
-      const x = m.main || {};
-      const extend = x.extend || (m.virtual ? m.virtual : { can: false, why: '' });
-      const mirrors = x.mirrors || (m.displays || []).map((d) => ({ value: d.id, label: UI.monitorLabel(d.name) + (d.primary ? t(' (main)') : '') }));
-      const mirror = x.mirror && mirrors.some((o) => String(o.value) === String(x.mirror)) ? String(x.mirror) : primary ? String(primary.id) : '';
-      const mode = (x.mode || localMode) === 'extend' && extend.can !== false ? 'extend' : 'mirror';
-      return { mode, mirror, mirrors, extend, size: x.size, sizes: x.sizes || [] };
-    }
-    // Mirror | Extend in one wide card: a half is picked with a click, the card drags what's picked.
-    function mainCard(mn, sharedTo) {
-      const screenOf = () => (mn.mode === 'extend' ? VIRTUAL : mn.mirror);
-      const setMode = (v) => { if (v === mn.mode) return; localMode = v; if (opts.main && opts.main.mode) opts.main.mode(v); if (!(m.main && m.main.mode)) draw(); };
-      const half = (v, title, sub, off, shared) => {
-        const h = UI.el('span', { class: 'sm-half' + (mn.mode === v ? ' sel' : '') + (off ? ' off' : ''), attrs: { role: 'radio', tabindex: '0', 'aria-checked': String(mn.mode === v), title: off || '' } }, [
-          UI.el('small', { class: 'sm-half-k', text: v === 'extend' ? t('Extend') : t('Mirror') }),
-          UI.el('b', { text: title }),
-          UI.el('small', { class: shared ? 'on' : '', text: sub }),
-        ]);
-        // A click shares this half with the device in use (Multi-device's selection; the only one if there's one),
-        // or stops it there when it's already on; it stays picked, so a click on another device's monitor adds it there.
-        const go = (e) => {
-          e.stopPropagation();
-          if (off) return;
-          setMode(v);
-          const screen = v === 'extend' ? VIRTUAL : mn.mirror;
-          const targets = m.targets || [];
-          const sel = targets.find((x) => x.id === m.selected) || (targets.length === 1 ? targets[0] : null);
-          if (!sel) { picked = picked === screen ? null : screen; draw(); return; }
-          const has = streamsOf(sel).find((st) => st.screen === screen);
-          if (has) { opts.assign(sel.id, has.ch ? { ch: has.ch, mode: 'off' } : { mode: 'off' }); picked = null; }
-          else { give(sel.id, screen); picked = screen; }
-          draw();
-        };
-        h.onclick = go;
-        h.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(e); } };
-        return h;
-      };
-      const mName = (mn.mirrors.find((o) => String(o.value) === mn.mirror) || {}).label || t('Screen');
-      const toM = sharedTo(mn.mirror), toE = sharedTo(VIRTUAL);
-      const card = tile(screenOf, '', '', [], { main: true });
-      card.textContent = '';
-      card.classList.add('sm-maincard');
-      if (toM.length || toE.length) card.classList.add('on');
-      card.append(UI.el('span', { class: 'sm-halves' }, [
-        half('mirror', mName, toM.length ? t('Shared to {devices}', { devices: toM.join(', ') }) : t('This screen as it is'), '', toM.length > 0),
-        half('extend', t('TwinDesk Extend'), toE.length ? t('Shared to {devices}', { devices: toE.join(', ') }) : t('A new screen beside these'), mn.extend.can === false ? (mn.extend.why || t('Not available')) : '', toE.length > 0),
-      ]));
-      // Under it: which screen Mirror shows, or Extend's size.
-      let pick = null;
-      if (mn.mode === 'mirror' && mn.mirrors.length > 1) {
-        pick = UI.select(mn.mirrors, (v) => opts.main && opts.main.mirror && opts.main.mirror(v));
-        pick.set(mn.mirror);
-      } else if (mn.mode === 'extend' && mn.sizes.length) {
-        pick = UI.select(mn.sizes, (v) => opts.main && opts.main.size && opts.main.size(v));
-        pick.set(mn.size);
-      }
-      const row = pick ? UI.el('label', { class: 'sm-mainpick' }, [UI.el('span', { text: mn.mode === 'extend' ? t('Size') : t('Mirror') }), pick.el || pick]) : null;
-      return UI.el('div', { class: 'sm-mainwrap' }, [card, ...(row ? [row] : [])]);
+    function offlineCard(x) {
+      return UI.el('div', { class: 'sm-card offline', attrs: { 'data-literal': '' } }, [
+        UI.el('div', { class: 'sm-card-head' }, [UI.el('b', { text: x.name }), UI.el('span', { class: 'sm-os', text: t('Not connected') })]),
+        UI.el('div', { class: 'sm-drop' }, [UI.el('span', { text: t('Not connected') })]),
+        ...(opts.wake && !/^(android|ios|ipados)$/.test(x.os || '') ? [UI.button(t('Wake'), () => opts.wake(x.id), 'small')] : []),
+      ]);
     }
 
     // Add virtual display: a size, then Add. Inline, under the screens.
@@ -310,9 +265,11 @@
 
       grid.textContent = '';
       const phones = targets.filter((x) => /^(android|ios|ipados)$/.test(x.os || '')).length;
-      count.textContent = targets.length ? t('{connected} connected', { connected: targets.length }) + (phones ? ', ' + t(phones === 1 ? '1 phone' : '{count} phones', { count: phones }) : '') : '';
+      const offline = m.offline || [];
+      count.textContent = targets.length + offline.length ? t('{connected} connected', { connected: targets.length }) + (phones ? ', ' + t(phones === 1 ? '1 phone' : '{count} phones', { count: phones }) : '') : '';
       for (const x of targets) grid.append(card(x));
-      if (!targets.length) grid.append(UI.el('div', { class: 'sm-empty', text: t('No devices connected') }));
+      for (const x of offline) grid.append(offlineCard(x));
+      if (!targets.length && !offline.length) grid.append(UI.el('div', { class: 'sm-empty', text: t('No devices connected') }));
 
       bar.textContent = '';
       const live = targets.filter((x) => opts.stopAll ? x.mode !== 'off' : gets(x));

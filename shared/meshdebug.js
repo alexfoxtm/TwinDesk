@@ -362,8 +362,10 @@ class MeshDebug {
     return { data: { ...data, grep: args.grep, lines: lines.length }, bin };
   }
 
-  async _serve(m, sender) {
-    const reply = (x) => this._sendTo(sender, { t: 'dbg.res', req: m.req, from: this.self, to: m.from, part: 0, more: false, ...x });
+  // phone: a phone connected here's tools (answered as that phone, `from` its id), else ours.
+  async _serve(m, sender, phone = null) {
+    const me = phone ? m.to : this.self;
+    const reply = (x) => this._sendTo(sender, { t: 'dbg.res', req: m.req, from: me, to: m.from, part: 0, more: false, ...x });
     const op = OPS.includes(m.op) ? m.op : null;
     if (!op) return reply({ error: 'unknown op' });
     const allowed = this._letIn(m, sender);

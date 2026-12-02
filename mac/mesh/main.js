@@ -502,8 +502,11 @@ function onScreenCtl(m, from) {
   // Multi-device: Extend or Mirror asked from a viewer is that device's own: Extend gives it TwinDesk Extend,
   // Mirror the screen Mirror shows (Share screen's main card); the other devices keep what they get.
   const own = typeof from === 'string' && svc && svc.stream && svc.stream.byId && svc.stream.byId.has(from);
-  if ((m.mode === 'extend' || m.mode === 'mirror') && own) {
-    const main = svc.displays.list().find((d) => d.primary && !d.virtual);
+  const displays = svc && svc.displays && typeof svc.displays.list === 'function' ? svc.displays : null;
+  // A plain Start while sharing is off follows Default: the selected iPad gets the global share.
+  // Pinning a per-device target there would keep a retired slot instead of the physical display.
+  if ((m.mode === 'extend' || m.mode === 'mirror') && own && displays && settings.sharing.on) {
+    const main = displays.list().find((d) => d.primary && !d.virtual);
     const src = settings.virtual.enabled || settings.sharing.displayId == null ? (main && main.id) : settings.sharing.displayId;
     svc.stream.setTarget(from, m.mode === 'extend' ? { mode: 'virtual' } : src != null ? { mode: 'mirror', displayId: src } : { mode: 'default' });
   } else if (m.mode === 'extend' || m.mode === 'mirror') {

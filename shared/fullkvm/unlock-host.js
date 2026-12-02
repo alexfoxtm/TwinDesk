@@ -99,10 +99,7 @@ function unlockHost(o) {
   const phoneName = (id) => (peerOf(id) || {}).name || '';
   const sendTo = (id, m) => send(id, m);
   // This network, the USB cable or Bluetooth: never a tailnet, the internet or the relay.
-  const local = (id) => {
-    if (isVia(id)) return !!via.local(id);
-    return localDirect(id);
-  };
+  const local = (id) => localDirect(id);
   const allowed = (id) => phones().some((p) => p.id === id);
   const OFF_NET = 'Only on the same network or the USB cable';
   const keyOf = (id) => info.keys.find((k) => k.id === held.get(id)) || null;

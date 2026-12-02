@@ -325,7 +325,15 @@
     }
     markSeen(tiles);
     const folded = M.fold(tiles, foldOpen, seen);
-    const nodes = folded.shown.map((t) => {
+    // Waiting and a changed identity stay on the list: they are a status, not a device that isn't here.
+    const stated = (t) => {
+      const peer = (s.peers || []).find((d) => d.id === t.id);
+      return peer && (peer.state === 'waiting' || peer.state === 'identity_changed');
+    };
+    const extra = tiles.filter((t) => stated(t) && !folded.shown.includes(t));
+    const shown = extra.length ? folded.shown.concat(extra) : folded.shown;
+    const hidden = Math.max(0, folded.hidden - extra.length);
+    const nodes = shown.map((t) => {
       let wall;
       if (t.kind === 'phone') {
         const mine = (ph.phones || []).find((x) => x.id === t.id) || null;
@@ -357,7 +365,7 @@
       }
       return b;
     });
-    $('phones').replaceChildren(...nodes, ...(folded.hidden ? [foldButton(folded.hidden)] : []));
+    $('phones').replaceChildren(...nodes, ...(hidden ? [foldButton(hidden)] : []));
     phonesKey = key;
     markTiles();
   }

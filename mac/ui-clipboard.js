@@ -76,13 +76,6 @@ UI.tab({
         awayCard,
         skipNote, handoffNote, hist.el],
     });
-    body.append(
-      UI.pair(
-        UI.dir('m2w', [peerRow(I18n.t('Copy on {me}, paste on {name}'), '', [send])]),
-        UI.dir('w2m', [peerRow(I18n.t('Copy on {name}, paste on {me}'), '', [receive])]),
-      ),
-      UI.card(I18n.t('Recent'), [list], { actions: [clearBtn] }),
-    );
 
     let lastKey = '';
     return (s) => {

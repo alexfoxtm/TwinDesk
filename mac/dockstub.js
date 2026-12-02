@@ -17,6 +17,10 @@ const STUB = path.join(__dirname, '..', 'mac-helper', '.build', 'release', 'macs
 
 const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, (err) => resolve(!err)));
 const APPS_DIR = path.join(require('os').homedir(), 'Applications', 'io.github.alexfoxtm.twindesk');
+// Temporary Dock icons stay in this fork's Application Support folder, not upstream's TwinDesk folder.
+const TEMP_DIR = path.join(require('./store').profilePath(path.join(require('os').homedir(), 'Library', 'Application Support')), 'Dock Apps.noindex');
+const KEPT = 'macshare-kept'; // in Contents: made by Add to Dock
+const live = new Map(); // bundle dir -> running DockStubs using it
 const xml = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // The bundle of app `id` in `base` (two apps with one name: the second gets a short suffix).

@@ -202,7 +202,6 @@ function startDebug(opts) {
     queued: (id) => { const s = hub.sessions.get(id); return s ? s.bufferedAmount || 0 : 0; },
     allowed: () => debugSettings(settings).allow,
     anyCommand: () => debugSettings(settings).anyCommandUntil > Date.now(),
-    phone,
     hold: (k, on) => Quiet.hold(k, on),
     local,
     onServed: (e) => note({ ...e, dir: 'in', name: nameOf(e.from) }),
