@@ -1614,6 +1614,32 @@ test('a command failure keeps one plain cause and withholds credentials, records
     stderr: `error: ${'a'.repeat(300)}`, stdout: '',
   });
   assert.equal(clipped, 'xcodebuild build failed (exit 65)');
+
+  const spaced = 'DAWTKNV2 a1b2c3d4e5f6';
+  const withheld = (text) => {
+    const line = completeCause(text, false);
+    assert.equal(line.includes(spaced), false, text);
+    assert.equal(line.includes('Authorization'), false, text);
+    return line;
+  };
+  assert.equal(withheld(`Proxy-Authorization: Digest\n  realm="Apple", response="${spaced}"\n`), '');
+  assert.equal(withheld(`xcodebuild: Authorization: Bearer\n  ${spaced}\n`), '');
+  assert.equal(withheld(`Authorization:\nNegotiate ${spaced}\n`), '');
+  assert.equal(withheld(`Authorization:\nBearer part1\n  ${spaced}\n`), '');
+  assert.equal(withheld(`<dict>\n  <key>Session</key>\n  <string>\n    ${spaced}\n  </string>\n</dict>\n`), '');
+  assert.equal(withheld(`xcodebuild: <plist version="1.0">\n  <string>${spaced}</string>\n</plist>\n`), '');
+  assert.equal(withheld(`xcodebuild: "myacinfo": "${spaced}"\n`), '');
+  assert.equal(withheld(`kept "session" = "${spaced}";\n`), '');
+  assert.equal(withheld(`(\n  "myacinfo" = "${spaced}";\n  ${spaced}\n)\n`), '');
+  assert.equal(withheld(`Cookie: myacinfo=${spaced}; Path=/\n`), '');
+  assert.equal(withheld(`{"a": "}}}",\n${spaced} more words\n`), '');
+  assert.equal(withheld(`{"a": "}}\n${spaced} more words\n}"\n`), '');
+  assert.equal(withheld('\u001b[31merror: colored cause\u001b[0m'), '');
+  assert.equal(withheld('error: bad\tcause'), '');
+  assert.equal(completeCause(`error: fine cause\rAuthorization: Bearer ${spaced}`, false), 'error: fine cause');
+  assert.equal(completeCause(`Authorization: Bearer ${spaced}\r\n  ${spaced}\r\n${cause}`, false), cause);
+  assert.equal(completeCause('error: missing symbol (TwinDesk)', false), 'error: missing symbol (TwinDesk)');
+  assert.equal(completeCause(`{"a": "}}}",\n${spaced} more words\n}\n${cause}`, false), cause);
 });
 
 test('Refresh now skips xcodebuild only inside the recorded check', async (t) => {
@@ -1757,4 +1783,89 @@ test('a max-buffer signing failure publishes the tool and status only', async (t
     assert.equal(String(error.command).includes(secret), false);
     return true;
   });
+});
+
+test('a signal-terminated codesign failure shows the redacted command only', async (t) => {
+  const f = await fixture(t);
+  const secret = 'SECRETTOKEN-do-not-leak';
+  const argv = `/usr/bin/codesign --force --sign ${IDENTITY} --entitlements /tmp/${secret}.appex`;
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/codesign' && args.includes('--sign')) {
+      throw Object.assign(new Error(`Command failed: ${argv}\nAuthorization: Bearer ${secret}`), {
+        code: null,
+        signal: 'SIGTERM',
+        stderr: `Authorization: Bearer ${secret}\n  ${secret}`,
+      });
+    }
+    return f.exec(file, args, options);
+  };
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const lines = [];
+  let cfg = { mode: 'developer', localDevice: IPAD, on: false, auto: false };
+  const sign = new IosSign({
+    developer, link: new EventEmitter(), log: (line) => lines.push(line),
+    cfg: () => cfg, setCfg: (patch) => { cfg = { ...cfg, ...patch }; }, watchMs: 20,
+  });
+  f.service = sign;
+  cfg.on = true;
+  const settle = async () => { while (sign.scanTask) await sign.scanTask; };
+  await sign.look();
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  const message = sign.view.last.error.message;
+  const logged = lines.join('\n');
+  assert.equal(message, 'codesign sign failed (signal SIGTERM)');
+  assert.equal(logged.includes(message), true);
+  for (const leaked of [argv, 'Authorization: Bearer', secret, '.appex', 'Command failed:']) {
+    assert.equal(message.includes(leaked), false, leaked);
+    assert.equal(logged.includes(leaked), false, leaked);
+  }
+});
+
+test('a bad device-family inventory uses the product sentence', async (t) => {
+  const f = await fixture(t);
+  const sentence = 'The bundled TwinDesk app must support iPhone and iPad';
+  const secret = 'SECRETTOKEN-do-not-leak';
+  const cases = [
+    `not-json {"Authorization":"Bearer ${secret}"}`,
+    '{"not":"an array"}',
+    'null',
+    '"1 and 2"',
+  ];
+  for (const stdout of cases) {
+    const exec = async (file, args, options) => {
+      if (file === '/usr/bin/plutil' && args[1] === 'UIDeviceFamily') return { stdout };
+      return f.exec(file, args, options);
+    };
+    const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+    const info = await developer.stored();
+    assert.equal(info.valid, false, stdout);
+    assert.equal(info.error, sentence, stdout);
+    assert.equal(info.error.includes(secret), false, stdout);
+    assert.equal(/Unexpected|not a function|SyntaxError|TypeError/.test(info.error), false, stdout);
+  }
+
+  const lines = [];
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/plutil' && args[1] === 'UIDeviceFamily') return { stdout: `not-json {"Authorization":"Bearer ${secret}"}` };
+    return f.exec(file, args, options);
+  };
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  let cfg = { mode: 'developer', localDevice: IPAD, on: false, auto: false };
+  const sign = new IosSign({
+    developer, link: new EventEmitter(), log: (line) => lines.push(line),
+    cfg: () => cfg, setCfg: (patch) => { cfg = { ...cfg, ...patch }; }, watchMs: 20,
+  });
+  f.service = sign;
+  cfg.on = true;
+  const settle = async () => { while (sign.scanTask) await sign.scanTask; };
+  await sign.look();
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  const logged = lines.join('\n');
+  assert.equal(sign.view.last.error.message, sentence);
+  assert.equal(logged.includes(sentence), true);
+  assert.equal(logged.includes(secret), false);
+  assert.equal(logged.includes('Authorization'), false);
+  assert.equal(logged.includes('Unexpected'), false);
 });

@@ -1212,7 +1212,8 @@ class IosSign extends EventEmitter {
         return null;
       }
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
-        : { kind: error.kind || 'other', message: error.kind === 'device' || !error.code ? str(error.message, 250) : (error.command || 'Could not prepare or install TwinDesk') };
+        : { kind: error.kind || 'other', message: error.kind === 'device' ? str(error.message, 250)
+          : (error.command || (!error.code ? str(error.message, 250) : 'Could not prepare or install TwinDesk')) };
       noteFailure(`failed: ${failed.message}`);
       if (r.accountWarning && failed.kind === 'xcode' && failed.message === r.accountWarning.message) r.accountWarning.error = failed;
       this._end(failed);

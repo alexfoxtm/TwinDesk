@@ -25,22 +25,44 @@ const EXPIRED_NOT_RENEWED = 'TwinDesk’s profiles for this device have expired 
 const NONE_NOT_RENEWED = 'Xcode has no TwinDesk profiles for this device. Prepare them in Xcode, then Refresh now';
 
 // A safe command failure: the known executable and operation, the exit, signal, or status, and one
-// complete plain cause. An Authorization header, its continuation, and an ambiguous structured
-// record are withheld whole. Truncation or a clipped line keeps the command and status only.
+// complete plain cause. An Authorization header, even with a prefix, stays withheld with its
+// continuation. An HTTP header, a quoted key, an OpenStep assignment, and an XML or structured
+// record are withheld whole, including braces that sit inside quotes. A control character is not a
+// cause. Truncation or a clipped line keeps the command and status only.
 const CAUSE_LIMIT = 250;
 
 function structuredRecord(line) {
   return /^[{[]/.test(line) || /^["']/.test(line) || /^</.test(line)
-    || /[{}[\]<>]/.test(line) || /:\s*[{[]/.test(line);
+    || /[{}[\]<>]/.test(line) || /:\s*[{[]/.test(line)
+    || /["'][^"'\n]*["']\s*:/.test(line)
+    || /(?:^|[\s{(])["']?[A-Za-z0-9_.$-]+["']?\s*=\s*[^;\n]*;/.test(line);
 }
 
 function credentialLine(line) {
   return /\b(authorization|bearer|basic|token|password|secret|credential|api[-_ ]?key)\b/i.test(line);
 }
 
+// A diagnostic prefix is a cause. Any other Name: value line is an HTTP header.
+function httpHeader(line) {
+  if (/^(?:[A-Za-z][\w.-]*:\s*)?(?:fatal error|error|warning|note)\b/i.test(line)) return false;
+  return /^[A-Za-z][A-Za-z0-9-]*\s*:/.test(line);
+}
+
+function authorizationHeader(line) {
+  return /(?:^|[\s:>_-])(?:proxy-)?authorization\s*:/i.test(line);
+}
+
+// A folded header, the scheme left on the next line, or the next piece of that same header.
+function headerContinuation(raw, line) {
+  if (/^\s/.test(raw) || !/\s/.test(line)) return true;
+  return /^(?:bearer|negotiate|basic|digest|ntlm|token|oauth|anonymous|mutual)\b/i.test(line)
+    || /^(?:realm|response|nonce|opaque|qop|algorithm|stale|username|uri|cnonce|nc)\b/i.test(line);
+}
+
 function plainCause(line) {
+  if (/[\x00-\x1f\x7f]/.test(line)) return false;
   if (!/[A-Za-z]/.test(line) || !/\s/.test(line)) return false;
-  if (structuredRecord(line) || credentialLine(line)) return false;
+  if (structuredRecord(line) || credentialLine(line) || httpHeader(line)) return false;
   if (/^\//.test(line) || /^\s*at\s+\S/.test(line)) return false;
   if (/(?:^|\s)-(?:project|scheme|destination|derivedDataPath|allowProvisioningUpdates)\b/.test(line)) return false;
   if (/Unexpected token|SyntaxError|JSON\.parse|in JSON at position|Command failed:|no such file or directory/i.test(line)) return false;
@@ -49,25 +71,44 @@ function plainCause(line) {
   return true;
 }
 
+// Braces, brackets, parentheses, and tags count only outside double quotes. A quote that stays
+// open keeps the following lines inside the record, so a quoted "}}}" cannot close it.
+function readStructure(line, state) {
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (state.quote) {
+      if (state.escape) { state.escape = false; continue; }
+      if (ch === '\\') { state.escape = true; continue; }
+      if (ch === '"') state.quote = false;
+      continue;
+    }
+    if (ch === '"') { state.quote = true; continue; }
+    if (ch === '{' || ch === '[' || ch === '(') state.depth++;
+    else if (ch === '}' || ch === ']' || ch === ')') state.depth = Math.max(0, state.depth - 1);
+    else if (ch === '<') {
+      const rest = line.slice(i);
+      if (/^<\/plist\b/i.test(rest)) { state.xmlDoc = false; state.xml = Math.max(0, state.xml - 1); }
+      else if (/^<\/[A-Za-z]/.test(rest)) state.xml = Math.max(0, state.xml - 1);
+      else if (/^<\?xml\b/i.test(rest)) state.xmlDoc = true;
+      else if (/^<plist\b/i.test(rest)) { state.xmlDoc = true; state.xml++; }
+      else if (/^<[A-Za-z][^>]*\/>/.test(rest)) continue;
+      else if (/^<[A-Za-z]/.test(rest)) state.xml++;
+    }
+  }
+}
+
 function completeCause(text, truncated, max = CAUSE_LIMIT) {
   if (truncated || typeof text !== 'string' || !text.trim() || max < 12) return '';
-  let header = false;
-  let depth = 0;
-  let xml = false;
+  const state = { depth: 0, xml: 0, xmlDoc: false, quote: false, escape: false, header: false };
   const candidates = [];
-  for (const raw of text.split('\n')) {
+  for (const raw of text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')) {
     const line = raw.trim();
-    if (!line) { header = false; continue; }
-    if (/^authorization\s*:/i.test(line)) { header = true; continue; }
-    // A folded header, or the credential left on the next line after the scheme.
-    if (header && (/^\s/.test(raw) || !/\s/.test(line))) continue;
-    header = false;
-    if (/^<\?xml\b/i.test(line) || /^<plist\b/i.test(line)) xml = true;
-    const opens = (line.match(/[{[]/g) || []).length;
-    const closes = (line.match(/[}\]]/g) || []).length;
-    const inside = xml || depth > 0;
-    depth = Math.max(0, depth + opens - closes);
-    if (/<\/plist>/i.test(line)) xml = false;
+    if (!line) { state.header = false; continue; }
+    const inside = state.depth > 0 || state.xml > 0 || state.xmlDoc || state.quote;
+    readStructure(line, state);
+    if (authorizationHeader(line) || httpHeader(line)) { state.header = true; continue; }
+    if (state.header && headerContinuation(raw, line)) continue;
+    state.header = false;
     if (inside || line.length > max || !plainCause(line)) continue;
     candidates.push(line);
   }
@@ -317,8 +358,10 @@ function create({
       const info = path.join(bundle, 'Info.plist');
       const id = await extract(signal, info, 'CFBundleIdentifier');
       if (targets.has(id) || (bundle === app ? id !== APP : !EXTENSIONS.includes(id))) throw new Error('The bundled TwinDesk app IDs are invalid');
-      const families = JSON.parse(await extract(signal, info, 'UIDeviceFamily', 'json'));
-      if (!families.includes(1) || !families.includes(2)) throw new Error('The bundled TwinDesk app must support iPhone and iPad');
+      const familyJson = await extract(signal, info, 'UIDeviceFamily', 'json');
+      let families = null;
+      try { families = JSON.parse(familyJson); } catch { signal.throwIfAborted(); }
+      if (!Array.isArray(families) || !families.includes(1) || !families.includes(2)) throw new Error('The bundled TwinDesk app must support iPhone and iPad');
       targets.set(id, bundle);
       if (id === APP) {
         version = await extract(signal, info, 'CFBundleShortVersionString');
