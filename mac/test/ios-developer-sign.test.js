@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { test } = require('node:test');
-const { create, pairedDevices, pinnedIdentity, TEAM, IDENTITY, APP } = require('../ios-developer-sign.js');
+const { create, pairedDevices, pinnedIdentity, completeCause, commandFailure, commandLabel, TEAM, IDENTITY, APP } = require('../ios-developer-sign.js');
 const { IosSign, mergeDevices, T } = require('../../shared/iossign.js');
 
 const IPAD = '00008142-AAAAAAAAAAAAAAAA';
@@ -1572,4 +1572,189 @@ test('late inventory, active jobs and queued work cannot cross removal, re-add o
   assert.equal(cfg.localInstalls[IPAD], undefined);
   assert.deepEqual(pending.map((j) => j.id), [IPAD, IPHONE, IPAD]);
   assert.ok(forgets.includes(IPAD) && forgets.includes(IPHONE));
+});
+
+test('a command failure keeps one plain cause and withholds credentials, records, and truncation', () => {
+  const secret = 'SECRETTOKEN-do-not-leak';
+  const cause = 'error: No profiles for com.twindesk.ios';
+  const pathCause = "error: Build input file cannot be found: '/Users/alex/App.swift'.";
+  assert.deepEqual(commandLabel('/usr/bin/xcrun', ['devicectl', 'device', 'install', 'app', '--device', 'ID', '/tmp/PlugIns/Broadcast.appex']),
+    { executable: 'devicectl', operation: 'device' });
+  assert.deepEqual(commandLabel('/usr/bin/xcrun', [`/tmp/${secret}`, '--token', secret]), { executable: 'xcrun', operation: 'run' });
+  assert.deepEqual(commandLabel('/usr/bin/codesign', ['--force', '--sign', IDENTITY, `/tmp/${secret}.appex`]), { executable: 'codesign', operation: 'sign' });
+  assert.deepEqual(commandLabel('/usr/bin/security', ['cms', '-D', '-i', `/tmp/${secret}`]), { executable: 'security', operation: 'cms' });
+  assert.equal(JSON.stringify(commandLabel('/usr/bin/xcrun', ['xcodebuild', '-project', `/tmp/${secret}`])).includes(secret), false);
+
+  const header = `Authorization: Bearer ${secret}\n  ${secret}\n`;
+  const structured = `xcodebuild: {"token":"${secret}","detail":"hidden"}\n"quoted":"${secret}"\n{\n  "message": "hidden"\n}\n`;
+  const parser = `SyntaxError: Unexpected end of JSON input\nError: ENOENT: no such file or directory, open '/tmp/${secret}'\nCommand line invocation:\n    /usr/bin/xcodebuild -project /tmp/${secret}.appex\n`;
+  assert.equal(completeCause(`${header}${structured}${parser}${cause}\n`, false), cause);
+  assert.equal(completeCause(pathCause, false), pathCause);
+  assert.equal(completeCause(`error: ${'word '.repeat(80)}`, false), '');
+  assert.equal(completeCause(`${cause}\n${secret}`, true), '');
+
+  const safe = commandFailure({
+    executable: '/usr/bin/xcodebuild', operation: 'build', code: 65, signal: null,
+    stderr: `${header}${structured}${parser}`, stdout: `${pathCause}\nignored second line`,
+  });
+  assert.equal(safe, `xcodebuild build failed (exit 65): ${pathCause}`);
+  assert.equal(safe.includes(secret), false);
+  assert.equal(commandFailure({
+    executable: 'xcodebuild', operation: 'build', code: null, signal: 'SIGTERM',
+    stderr: cause, stdout: '',
+  }), `xcodebuild build failed (signal SIGTERM): ${cause}`);
+  const truncated = commandFailure({
+    executable: 'devicectl', operation: 'device', code: null, signal: '',
+    stdout: `Authorization: Bearer ${secret}\n${cause}`, stderr: secret, truncated: true,
+  });
+  assert.equal(truncated, 'devicectl device failed (truncated)');
+  assert.equal(truncated.includes(secret) || truncated.includes(cause), false);
+  const clipped = commandFailure({
+    executable: 'xcodebuild', operation: 'build', code: 65,
+    stderr: `error: ${'a'.repeat(300)}`, stdout: '',
+  });
+  assert.equal(clipped, 'xcodebuild build failed (exit 65)');
+});
+
+test('Refresh now skips xcodebuild only inside the recorded check', async (t) => {
+  const now = Date.parse('2026-06-01T00:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const r = await renewRig(t, async () => {
+    throw Object.assign(new Error('Command failed'), { code: 65, stdout: 'error: No profiles for com.twindesk.ios' });
+  });
+  const window = 3 * 86400;
+  const later = Math.floor(now / 1000) + 30 * 86400;
+  const boundary = Math.floor(now / 1000) + window;
+  const writeExpiry = (seconds) => Promise.all(r.f.profiles.map((p, i) => fs.writeFile(
+    path.join(r.f.profileDir, `${i}.mobileprovision`),
+    JSON.stringify({ ...p, ExpirationDate: new Date(seconds * 1000).toISOString() }))));
+  const developer = create({ exec: r.exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir], renewer: r.renewer });
+  const install = (opts) => developer.install(target, new AbortController().signal, { force: true, renewWithin: window, ...opts });
+
+  await writeExpiry(later);
+  let receipt = await install({ minExpiry: later });
+  assert.equal(r.xcode.length, 0, 'valid past the window and at the receipt floor');
+  assert.equal(receipt.expires, later);
+  assert.equal(receipt.renewal.state, 'current');
+  assert.ok(!r.logs.some((line) => /backed up|xcodebuild/.test(line)));
+
+  await writeExpiry(boundary);
+  await install({ minExpiry: 0 });
+  assert.equal(r.xcode.length, 1, 'exactly the configured window still renews');
+
+  await writeExpiry(boundary + 1);
+  receipt = await install({ minExpiry: boundary + 1 });
+  assert.equal(r.xcode.length, 1, 'one second past the window skips');
+  assert.equal(receipt.renewal.state, 'current');
+
+  await assert.rejects(install({ minExpiry: boundary + 2 }), /newer copy/);
+  assert.equal(r.xcode.length, 2, 'below the receipt floor still renews');
+
+  await fs.rm(path.join(r.f.profileDir, '2.mobileprovision'));
+  await assert.rejects(install({ minExpiry: 0 }));
+  assert.equal(r.xcode.length, 3, 'a missing profile continues the renewal');
+
+  const signal = new AbortController().signal;
+  await r.renewer.renew(signal, { udid: IPAD });
+  assert.equal(r.xcode.length, 4, 'direct renew() has no recorded check');
+  r.renewer.setCheck(signal, { validate() { return false; } });
+  await r.renewer.renew(signal, { udid: IPAD });
+  assert.equal(r.xcode.length, 5, 'a failed check continues');
+  r.renewer.clearCheck(signal);
+  r.renewer.setCheck(signal, { validate() { throw new Error('unreadable'); } });
+  await r.renewer.renew(signal, { udid: IPAD });
+  assert.equal(r.xcode.length, 6, 'a thrown check continues');
+  const controller = new AbortController();
+  r.renewer.setCheck(controller.signal, { validate() { controller.abort(); return true; } });
+  await assert.rejects(r.renewer.renew(controller.signal, { udid: IPAD }), { name: 'AbortError' });
+  assert.equal(r.xcode.length, 6, 'abort during the check does not build');
+  r.renewer.setCheck(signal, { validate() { return true; } });
+  assert.equal((await r.renewer.renew(signal, { udid: IPAD })).state, 'current');
+  assert.equal(r.xcode.length, 6, 'a passing check does not build');
+});
+
+test('cached profiles still name the failed command and a later command is separate', async (t) => {
+  const secret = 'SECRETTOKEN-do-not-leak';
+  const cause = 'error: No profiles for com.twindesk.ios';
+  const signature = 'error: the signature is invalid';
+  const r = await renewRig(t, async () => {
+    throw Object.assign(new Error(`Command failed: /usr/bin/xcrun xcodebuild -project /tmp/Broadcast.appex ${secret}`), {
+      code: 65,
+      stderr: `Authorization: Bearer ${secret}\n  ${secret}\nxcodebuild: {"token":"${secret}"}\nSyntaxError: Unexpected end of JSON input\n`,
+      stdout: cause,
+    });
+  });
+  const lines = [];
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/codesign' && args.includes('--sign')) {
+      throw Object.assign(new Error(`Command failed: ${args.join(' ')}`), {
+        code: 1,
+        stderr: `Authorization: Bearer ${secret}\n  ${secret}\n${signature}`,
+      });
+    }
+    return r.exec(file, args, options);
+  };
+  const developer = create({ exec, ipa: r.f.ipa, tmp: r.f.temp, profileDirs: [r.f.profileDir], renewer: r.renewer });
+  let cfg = { mode: 'developer', localDevice: IPAD, on: false, auto: false };
+  const sign = new IosSign({ developer, link: new EventEmitter(), log: (line) => lines.push(line), cfg: () => cfg, setCfg: (patch) => { cfg = { ...cfg, ...patch }; }, watchMs: 20 });
+  r.f.service = sign;
+  cfg.on = true;
+  const settle = async () => { while (sign.scanTask) await sign.scanTask; };
+  await sign.look();
+  assert.equal(await sign.installDeveloper(IPAD), null);
+  await settle();
+  const xcode = `xcodebuild build failed (exit 65): ${cause}`;
+  const codesign = `codesign sign failed (exit 1): ${signature}`;
+  assert.equal(sign.view.renewal.command, xcode);
+  assert.equal(sign.view.renewal.message, r.renew.FAILED);
+  assert.equal(sign.view.last.error.message, codesign);
+  const logged = lines.join('\n');
+  assert.equal(lines.filter((line) => line.includes(xcode)).length, 1);
+  assert.equal(lines.filter((line) => line.includes(codesign)).length, 1);
+  assert.equal(logged.includes(secret), false);
+  assert.equal(logged.includes('Authorization'), false);
+  assert.equal(logged.includes('.appex'), false);
+  assert.equal(logged.includes('SyntaxError'), false);
+  assert.equal(r.logs.some((line) => line === xcode), true);
+  assert.equal(r.logs.some((line) => line.includes(secret)), false);
+
+  const again = [];
+  const repeated = 'xcodebuild build failed (exit 65): error: No profiles for com.twindesk.ios';
+  const bare = { bundled: () => true, list: async () => [target], async install(device, signal, opts) {
+    opts.onRenewal({ state: 'failed', message: r.renew.FAILED, command: repeated });
+    throw Object.assign(new Error(`ENOENT: /tmp/${secret}`), { code: 'ENOENT', command: repeated });
+  } };
+  let bareCfg = { mode: 'developer', localDevice: IPAD, on: true, auto: false };
+  const bareSign = new IosSign({ developer: bare, link: new EventEmitter(), log: (line) => again.push(line), cfg: () => bareCfg, setCfg: (patch) => { bareCfg = { ...bareCfg, ...patch }; }, watchMs: 20 });
+  t.after(() => bareSign.close());
+  await bareSign.look();
+  assert.equal(await bareSign.installDeveloper(IPAD), null);
+  assert.equal(again.filter((line) => line.includes(repeated)).length, 1, 'the same failure is not logged twice');
+  assert.equal(again.join('\n').includes(secret), false);
+  bare.install = async () => { throw Object.assign(new Error(`ENOENT: /tmp/${secret}`), { code: 'ENOENT' }); };
+  again.length = 0;
+  assert.equal(await bareSign.installDeveloper(IPAD), null);
+  assert.equal(bareSign.view.last.error.message, 'Could not prepare or install TwinDesk');
+  assert.equal(again.join('\n').includes(secret), false);
+});
+
+test('a max-buffer signing failure publishes the tool and status only', async (t) => {
+  const f = await fixture(t);
+  const secret = 'SECRETTOKEN-do-not-leak';
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/security' && args[0] === 'find-identity') {
+      throw Object.assign(new Error(`Command failed: ${args.join(' ')} ${secret}`), {
+        code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+        stdout: `Authorization: Bearer ${secret}\nerror: ${secret}`,
+        stderr: secret,
+      });
+    }
+    return f.exec(file, args, options);
+  };
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  await assert.rejects(developer.install(target, new AbortController().signal), (error) => {
+    assert.equal(error.command, 'security find-identity failed (truncated)');
+    assert.equal(String(error.command).includes(secret), false);
+    return true;
+  });
 });

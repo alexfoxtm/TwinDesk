@@ -24,6 +24,89 @@ const RENEW_FAILED = 'Xcode could not renew TwinDesk’s profiles';
 const EXPIRED_NOT_RENEWED = 'TwinDesk’s profiles for this device have expired and Xcode could not renew them. Renew them in Xcode, then Refresh now';
 const NONE_NOT_RENEWED = 'Xcode has no TwinDesk profiles for this device. Prepare them in Xcode, then Refresh now';
 
+// A safe command failure: the known executable and operation, the exit, signal, or status, and one
+// complete plain cause. An Authorization header, its continuation, and an ambiguous structured
+// record are withheld whole. Truncation or a clipped line keeps the command and status only.
+const CAUSE_LIMIT = 250;
+
+function structuredRecord(line) {
+  return /^[{[]/.test(line) || /^["']/.test(line) || /^</.test(line)
+    || /[{}[\]<>]/.test(line) || /:\s*[{[]/.test(line);
+}
+
+function credentialLine(line) {
+  return /\b(authorization|bearer|basic|token|password|secret|credential|api[-_ ]?key)\b/i.test(line);
+}
+
+function plainCause(line) {
+  if (!/[A-Za-z]/.test(line) || !/\s/.test(line)) return false;
+  if (structuredRecord(line) || credentialLine(line)) return false;
+  if (/^\//.test(line) || /^\s*at\s+\S/.test(line)) return false;
+  if (/(?:^|\s)-(?:project|scheme|destination|derivedDataPath|allowProvisioningUpdates)\b/.test(line)) return false;
+  if (/Unexpected token|SyntaxError|JSON\.parse|in JSON at position|Command failed:|no such file or directory/i.test(line)) return false;
+  if (/^(?:Error:\s*)?(?:[A-Z][A-Z0-9_]{2,}:)/.test(line)) return false;
+  if (/^node:/.test(line)) return false;
+  return true;
+}
+
+function completeCause(text, truncated, max = CAUSE_LIMIT) {
+  if (truncated || typeof text !== 'string' || !text.trim() || max < 12) return '';
+  let header = false;
+  let depth = 0;
+  let xml = false;
+  const candidates = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) { header = false; continue; }
+    if (/^authorization\s*:/i.test(line)) { header = true; continue; }
+    // A folded header, or the credential left on the next line after the scheme.
+    if (header && (/^\s/.test(raw) || !/\s/.test(line))) continue;
+    header = false;
+    if (/^<\?xml\b/i.test(line) || /^<plist\b/i.test(line)) xml = true;
+    const opens = (line.match(/[{[]/g) || []).length;
+    const closes = (line.match(/[}\]]/g) || []).length;
+    const inside = xml || depth > 0;
+    depth = Math.max(0, depth + opens - closes);
+    if (/<\/plist>/i.test(line)) xml = false;
+    if (inside || line.length > max || !plainCause(line)) continue;
+    candidates.push(line);
+  }
+  return candidates.find((line) => /^(?:fatal error|error):\s+\S/.test(line))
+    || candidates.find((line) => /^(?:warning|note):\s+\S/.test(line))
+    || candidates.find((line) => !/:\s*$/.test(line))
+    || '';
+}
+
+function commandFailure({ executable, operation, code, signal, stdout, stderr, truncated }) {
+  const tool = path.basename(String(executable || 'command')).replace(/[^A-Za-z0-9._-]/g, '') || 'command';
+  const action = String(operation || '').split(/[\s/]/).pop().replace(/[^A-Za-z0-9._-]/g, '');
+  const command = action ? `${tool} ${action}` : tool;
+  const knownSignal = typeof signal === 'string' && /^SIG[A-Z0-9]+$/.test(signal) ? signal : '';
+  const status = knownSignal ? `signal ${knownSignal}` : (Number.isInteger(code) ? `exit ${code}` : (truncated ? 'truncated' : 'failed'));
+  const head = `${command} failed (${status})`;
+  if (truncated) return head;
+  const cause = completeCause(stderr, false, CAUSE_LIMIT - head.length - 2) || completeCause(stdout, false, CAUSE_LIMIT - head.length - 2);
+  const text = cause ? `${head}: ${cause}` : head;
+  return text.length <= CAUSE_LIMIT ? text : head;
+}
+
+// The known executable and operation of a command, never its raw argv.
+function commandLabel(file, args) {
+  const list = Array.isArray(args) ? args.map((arg) => String(arg)) : [];
+  const name = path.basename(String(file || ''));
+  const known = (value, allowed) => allowed.includes(value) ? value : 'run';
+  if (name === 'xcrun') {
+    if (list[0] === 'devicectl') return { executable: 'devicectl', operation: known(list[1], ['list', 'device']) };
+    if (list[0] === 'xcodebuild') return { executable: 'xcodebuild', operation: 'build' };
+    return { executable: 'xcrun', operation: 'run' };
+  }
+  if (name === 'plutil') return { executable: 'plutil', operation: list[0] === '-extract' ? 'extract' : list[0] === '-convert' ? 'convert' : 'run' };
+  if (name === 'security') return { executable: 'security', operation: known(list[0], ['find-identity', 'cms']) };
+  if (name === 'codesign') return { executable: 'codesign', operation: list.includes('--sign') ? 'sign' : list.includes('--verify') ? 'verify' : 'run' };
+  if (name === 'ditto') return { executable: 'ditto', operation: 'extract' };
+  return { executable: name || 'command', operation: '' };
+}
+
 function pairedDevices(devices) {
   const paired = new Map();
   const ambiguous = new Set();
@@ -85,9 +168,22 @@ function create({
 } = {}) {
   async function command(signal, file, args, timeout = 10000) {
     signal?.throwIfAborted();
-    const { stdout } = await exec(file, args, { signal, timeout, maxBuffer: 4 * 1024 * 1024 });
-    signal?.throwIfAborted();
-    return stdout;
+    try {
+      const { stdout } = await exec(file, args, { signal, timeout, maxBuffer: 4 * 1024 * 1024 });
+      signal?.throwIfAborted();
+      return stdout;
+    } catch (error) {
+      signal?.throwIfAborted();
+      const { executable, operation } = commandLabel(file, args);
+      error.command = commandFailure({
+        executable, operation,
+        code: typeof error?.code === 'number' ? error.code : null,
+        signal: error?.signal,
+        stdout: error?.stdout, stderr: error?.stderr,
+        truncated: error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+      });
+      throw error;
+    }
   }
 
   async function core(signal, args, seconds = 8) {
@@ -301,7 +397,7 @@ function create({
   // renewWithin (seconds): profiles running out sooner are renewed through Xcode first (guarded,
   // mac/ios-provision-profiles.js); force: Refresh now always asks. onRenewal({state, message,
   // before, after}) hears the outcome; a blocked renewal still installs with valid cached profiles.
-  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force = false, onRenewal } = {}) {
+  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force = false, recheckAccount = false, onRenewal } = {}) {
     if (!selected || !UDID.test(selected.udid) || !CORE_ID.test(selected.coreId)) throw connectError(selected?.klass);
     const src = source();
     if (!src) throw new Error(NO_IPA);
@@ -326,9 +422,35 @@ function create({
       if (renewer && (force || !selectedProfiles || before * 1000 - Date.now() <= renewWithin * 1000)) {
         const cachedProfiles = selectedProfiles;
         let outcome;
-        try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
-          signal.throwIfAborted();
-          outcome = { state: 'failed', message: RENEW_FAILED };
+        // Refresh now asks for a renewal; the lock may still skip it when the selected device's
+        // profiles are valid past the configured window and at or above the receipt floor.
+        // An outstanding account rejection still has to reach Xcode. A skip would report the
+        // current profiles and clear that rejection without asking.
+        if (force && !recheckAccount && typeof renewer.setCheck === 'function') {
+          renewer.setCheck(signal, { validate: async () => {
+            const selected = await scan();
+            const now = Date.now();
+            for (const id of [APP, ...EXTENSIONS]) {
+              const p = selected.get(id);
+              if (!p) return false;
+              if (p.expires * 1000 <= now + renewWithin * 1000) return false;
+              if (p.expires < minExpiry) return false;
+            }
+            return true;
+          } });
+          try {
+            outcome = await renewer.renew(signal, { udid: target.udid });
+          } catch {
+            signal.throwIfAborted();
+            outcome = { state: 'failed', message: RENEW_FAILED };
+          } finally {
+            renewer.clearCheck?.(signal);
+          }
+        } else {
+          try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
+            signal.throwIfAborted();
+            outcome = { state: 'failed', message: RENEW_FAILED };
+          }
         }
         renewal = { ...outcome, before };
         signal.throwIfAborted();
@@ -398,7 +520,7 @@ function create({
 
 function str(v, n = 250) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 
-module.exports = { create, pairedDevices, pinnedIdentity, TEAM, IDENTITY, APP, IPA, STORED, NO_IPA };
+module.exports = { create, pairedDevices, pinnedIdentity, completeCause, commandFailure, commandLabel, TEAM, IDENTITY, APP, IPA, STORED, NO_IPA };
 
 // node mac/ios-developer-sign.js --verify FILE.ipa: the staging script's check, same inventory rules.
 if (require.main === module) {

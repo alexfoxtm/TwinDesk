@@ -178,6 +178,13 @@ update({ iosSign: { ...localView, accountWarning: 'Sign in to Xcode › Settings
 assert.match(banner().join(' '), /Sign in to Xcode › Settings › Accounts.*Xcode could not renew TwinDesk’s profiles/);
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true }, renewal: { state: 'current', message: '', at: 1 } } });
 assert.deepStrictEqual(banner(), []);
+update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true },
+  renewal: { state: 'renewed', message: '', command: 'xcodebuild build failed (exit 65): error: No profiles for com.twindesk.ios', at: 1 } } });
+assert.match(banner().join('\n'), /xcodebuild build failed \(exit 65\): error: No profiles for com.twindesk\.ios/);
+update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true },
+  renewal: { state: 'failed', message: 'Xcode could not renew TwinDesk’s profiles', command: 'xcodebuild build failed (exit 65): error: No profiles for com.twindesk.ios', at: 1 } } });
+assert.match(banner().join('\n'), /Xcode could not renew TwinDesk’s profiles/);
+assert.match(banner().join('\n'), /xcodebuild build failed \(exit 65\)/);
 update({ iosSign: { ...localView, mode: 'apple', renewal: { state: 'account', message: 'Sign in to Xcode › Settings › Accounts', at: 1 } } });
 assert.ok(!banner().includes('Sign in to Xcode › Settings › Accounts'), 'Apple ID mode never shows the Xcode renewal state');
 assert.ok(!visible(storedRow()));

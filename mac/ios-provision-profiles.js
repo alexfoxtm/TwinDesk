@@ -25,7 +25,7 @@ const os = require('node:os');
 const { statSync, watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
-const { pinnedIdentity, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
+const { pinnedIdentity, commandFailure, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
 
 const IDS = [APP, APP + '.share', APP + '.broadcast'];
 const UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
@@ -77,6 +77,12 @@ function create({
   log = (line) => console.error(`ios-provision: ${line}`),
 } = {}) {
   const run = async (signal, file, argv, input) => (await exec(file, argv, { signal, input, timeout: 15000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+
+  // A check the installer recorded for this signal: { validate: () => Promise<boolean> }. Only the
+  // installer records one (Refresh now); a direct renew() has none and runs as before.
+  const checks = new Map();
+  const setCheck = (signal, check) => { checks.set(signal, check); };
+  const clearCheck = (signal) => { checks.delete(signal); };
 
   // Whether Xcode lists the pinned team for a signed-in account. Only team IDs are looked at; no
   // account names or credentials leave this function.
@@ -233,6 +239,15 @@ function create({
     let restored = true;
     async function updateProfiles() {
       if (!await recover()) return { state: 'failed', message: FAILED, restoreFailed: true };
+      // Refresh now: the installer may have recorded a check for this signal. Valid profiles past the
+      // configured window skip Xcode entirely; a failed read or validation continues the renewal.
+      const check = checks.get(signal);
+      if (check) {
+        let ok = false;
+        try { ok = await check.validate(signal); } catch { signal.throwIfAborted(); }
+        signal.throwIfAborted();
+        if (ok) return { state: 'current', message: '' };
+      }
       work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-provision-'));
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
@@ -247,27 +262,46 @@ function create({
 
       let output = '';
       let code = 0;
+      let exit = null;
+      let signal2 = null;
+      let truncated = false;
+      let stdout = '';
+      let stderr = '';
+      let commandFailed = false;
       try {
         const r = await exec('/usr/bin/xcrun', args(path.join(work, 'project'), udid), { signal, timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
         output = `${r.stdout || ''}\n${r.stderr || ''}`;
+        stdout = r.stdout || '';
+        stderr = r.stderr || '';
       } catch (error) {
         signal.throwIfAborted();
-        output = `${error.stdout || ''}\n${error.stderr || ''}\n${error.message || ''}`;
-        code = typeof error.code === 'number' ? error.code : 1;
+        commandFailed = true;
+        truncated = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+        signal2 = error?.signal || null;
+        exit = typeof error?.code === 'number' ? error.code : null;
+        stdout = error.stdout || '';
+        stderr = error.stderr || '';
+        output = `${stdout}\n${stderr}`;
+        code = exit ?? 1;
       }
+      const commandDetail = commandFailed ? commandFailure({
+        executable: 'xcodebuild', operation: 'build', code: exit, signal: signal2, stdout, stderr, truncated,
+      }) : '';
+      if (commandDetail) log(commandDetail);
+      const reported = (outcome) => commandDetail ? { ...outcome, command: commandDetail } : outcome;
       let list;
       try { list = await identities(signal); } catch (error) {
         signal.throwIfAborted();
         log('could not read signing identities after renewal');
-        return { state: 'failed', message: FAILED, identityCheckFailed: true };
+        return reported({ state: 'failed', message: FAILED, identityCheckFailed: true });
       }
       const added = developmentIdentities(list).filter((sha) => !developmentIdentities(before).includes(sha));
       if (added.length) {
         log(`new Apple Development identity after renewal: ${added.join(', ')} (not revoked)`);
-        return { state: 'failed', message: NEW_CERT, identities: added };
+        return reported({ state: 'failed', message: NEW_CERT, identities: added });
       }
       const outcome = classify(output, code);
-      if (outcome.state !== 'current') return outcome;
+      if (outcome.state !== 'current') return reported(outcome);
       // The fresh profiles: each ID's newest lists the device and the pinned certificate.
       const fresh = await scan(udid, work, signal);
       const good = IDS.every((id) => {
@@ -276,7 +310,7 @@ function create({
       });
       if (!good) {
         log('the new profiles don’t list the device and the pinned certificate');
-        return { state: 'failed', message: FAILED };
+        return reported({ state: 'failed', message: FAILED });
       }
       // A successful target renewal says nothing about another device’s coverage.
       // Keep its exact pre-build profiles, including any overwritten in place by Xcode.
@@ -285,10 +319,10 @@ function create({
           await fs.rm(path.join(backup, p.name));
         }
       }
-      if (!await restore(backup)) return { state: 'failed', message: FAILED, restoreFailed: true };
+      if (!await restore(backup)) return reported({ state: 'failed', message: FAILED, restoreFailed: true });
       restoreNeeded = false;
       log(`renewed ${IDS.map((id) => `${id} until ${new Date(Math.max(...fresh.filter((p) => p.id === id).map((p) => p.expires)) * 1000).toISOString()}`).join(', ')}`);
-      return { state: 'current', message: '' };
+      return reported({ state: 'current', message: '' });
     }
 
     let outcome;
@@ -307,7 +341,7 @@ function create({
     return restored ? outcome : { ...outcome, state: 'failed', message: FAILED, restoreFailed: true };
   }
 
-  return { account, accountStatus, accountPrefsKey, watchAccount, renew, scan, recover };
+  return { account, accountStatus, accountPrefsKey, watchAccount, renew, scan, recover, setCheck, clearCheck };
 }
 
 module.exports = { create, args, classify, developmentIdentities, SIGN_IN, NO_CERT, NEW_CERT, FAILED, MANAGED, PROJECT, PROFILES, TEAM, IDENTITY, IDS };

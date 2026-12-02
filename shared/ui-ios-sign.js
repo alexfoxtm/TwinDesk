@@ -444,7 +444,8 @@
         const accountMessage = local && on && (v.accountStatus === 'signedOut' ? tr('Sign in to Xcode › Settings › Accounts')
           : v.accountWarning && tr(v.accountWarning));
         const renewalMessage = renewal?.message && ['account', 'managed', 'unavailable', 'failed'].includes(renewal.state) && tr(renewal.message);
-        renewNote.set([...new Set([accountMessage, renewalMessage].filter(Boolean))].join(' · '));
+        const commandMessage = renewal?.command && tr(renewal.command);
+        renewNote.set([...new Set([accountMessage, renewalMessage, commandMessage].filter(Boolean))].join(' · '));
         bindRow.hidden = !on || local || !v.developer || !peerId || !exact || v.session.udid === exact;
         bindRow.setHint(bindRow.hidden ? '' : tr('Use the selected device for refresh requests from {name}.', { name: v.session.name }));
         bindButton.disabled = !!run;

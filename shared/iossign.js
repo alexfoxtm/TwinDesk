@@ -1141,7 +1141,17 @@ class IosSign extends EventEmitter {
     const controller = new AbortController();
     const r = { from: 'developer', udid, automatic, step: 'start', seen: [], percent: 0, controller,
       wasInstalled: !!previous || this.localApps[udid]?.state === 'installed' };
-    const note = (what) => { if (r.automatic) this.log(`[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`); };
+    const note = (what) => {
+      if (r.automatic) this.log(`[ios-developer] automatic refresh for ${udid} (${previous ? 'install receipt' : 'cached profiles'}): ${what}`);
+      else this.log(`[ios-developer] refresh for ${udid}: ${what}`);
+    };
+    let loggedFailure = '';
+    // The same failure rethrown is logged once. A different command is logged as well.
+    const noteFailure = (what) => {
+      if (!what || what === loggedFailure || (loggedFailure && what.endsWith(loggedFailure))) return;
+      loggedFailure = what;
+      note(what);
+    };
     note('started');
     this.scan?.abort(); // discard pre-install app and profile observations
     this.run = r;
@@ -1151,13 +1161,15 @@ class IosSign extends EventEmitter {
       if (!selected?.coreId || ['unknown', 'offline'].includes(selected.connection)) {
         throw Object.assign(new Error('Device is unavailable'), { kind: 'device' });
       }
+      const accountRecheck = () => (this.accountWarnings.has(udid) ? { recheckAccount: true } : {});
       const options = {
         minExpiry: previous?.expires || 0, requireNewer: automatic,
         // Profiles are renewed (profile-only) when they run out within cfg.days, and always on Refresh now.
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
+        ...accountRecheck(),
         onRenewal: (renewal) => {
           if (this.run !== r || controller.signal.aborted) return;
-          const notice = { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), at: Date.now() };
+          const notice = { udid, state: str(renewal?.state, 20), message: str(renewal?.message, 250), command: str(renewal?.command, 250), at: Date.now() };
           if (notice.state === 'account') {
             const prior = this.accountWarnings.get(udid);
             r.accountWarning = { message: notice.message,
@@ -1166,6 +1178,7 @@ class IosSign extends EventEmitter {
           } else if (notice.state === 'current' || notice.state === 'renewed') this._clearAccountWarning(udid);
           this.renewals.set(udid, notice);
           this._changed();
+          if (notice.command) noteFailure(notice.command);
         },
       };
       let done = await this.developer.install(selected, controller.signal, options);
@@ -1175,7 +1188,9 @@ class IosSign extends EventEmitter {
         note('skipped, no newer profiles');
         r.automatic = false;
         r.accountWarning = null;
-        done = await this.developer.install(selected, controller.signal, { ...options, requireNewer: false, force: true });
+        const again = { ...options, requireNewer: false, force: true, ...accountRecheck() };
+        if (!this.accountWarnings.has(udid)) delete again.recheckAccount;
+        done = await this.developer.install(selected, controller.signal, again);
       }
       controller.signal.throwIfAborted();
       if (!done) {
@@ -1197,8 +1212,8 @@ class IosSign extends EventEmitter {
         return null;
       }
       const failed = controller.signal.aborted ? { kind: 'stopped', message: 'Stopped' }
-        : { kind: error.kind || 'other', message: error.kind === 'device' || !error.code ? str(error.message, 250) : 'Could not prepare or install TwinDesk' };
-      note(`failed: ${failed.message}`);
+        : { kind: error.kind || 'other', message: error.kind === 'device' || !error.code ? str(error.message, 250) : (error.command || 'Could not prepare or install TwinDesk') };
+      noteFailure(`failed: ${failed.message}`);
       if (r.accountWarning && failed.kind === 'xcode' && failed.message === r.accountWarning.message) r.accountWarning.error = failed;
       this._end(failed);
       return null;
