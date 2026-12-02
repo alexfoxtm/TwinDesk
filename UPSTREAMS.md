@@ -19,5 +19,11 @@ Upstream main was [`a2307883e3567ae98ba0166a9906385d0c88a3c9`](https://github.co
 | --- | --- |
 | [f58c8824c3456669e39047a1128b63763e3d6273](https://github.com/InukaAsith/TwinDesk/commit/f58c8824c3456669e39047a1128b63763e3d6273), [@InukaAsith](https://github.com/InukaAsith) | Adapted the **With {computer}** section for Mac Multi-device only. While a TV or web device is selected, the section exposes hidden computer pages for a directly connected computer. The fork waits for both acceptance of the selection request and a matching live selection before opening a page. |
 
-The rest of `f58c8824`, the later Debug and Phone Files changes in `f80e22df`, and the release banner in
-`a2307883` remain outside this port.
+The rest of `f58c8824` and the release banner in `a2307883` remain outside that port.
+
+December 2, 2026. Fork base `477112d7203b1e35b893833d480f1de70ee93b36`.
+Upstream main was [`90abecc7bec3d9b56849e00a81d765d9dfb556d0`](https://github.com/InukaAsith/TwinDesk/commit/90abecc7bec3d9b56849e00a81d765d9dfb556d0).
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [f80e22df15d8768a0acacb333b8f1668cb0aa1d1](https://github.com/InukaAsith/TwinDesk/commit/f80e22df15d8768a0acacb333b8f1668cb0aa1d1), [@InukaAsith](https://github.com/InukaAsith) | Adapted General › Debug and Back in Multi-device on Mac, Windows and Linux. General shows the existing two-minute activity status. Moved Phone Files’ Saving and Shared folders behind the toolbar gear, including while file browsing is unavailable. Starting a new import returns to the browser. The upstream changelog hunk was omitted. |

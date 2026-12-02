@@ -123,6 +123,7 @@ UI.tab({
     notifyRow.hidden = true;
     const engines = UI.enginesRows(); // Engines in use, while connected (shared/ui-engines.js)
     const modules = UI.modulesCard ? UI.modulesCard() : { card: null, update() {} }; // General › Modules (shared/ui-modules.js; not in Multi-device)
+    const debug = UI.debugCard?.();
     const sections = UI.sections([
       UI.card(t('Permissions'), [fwRow, btRow, steadyRow]),
       UI.card(t('Startup'), [
@@ -156,6 +157,7 @@ UI.tab({
       UI.card(t('Connections'), [pingRow, apiRow, notifyRow]),
       ...(modules.card ? [modules.card] : []),
       UI.card(t('Advanced'), [protoRow, ...engines.rows]),
+      ...(debug ? [debug.card] : []),
       UI.card(t('Quit'), [
         UI.row(t('Quit TwinDesk'), t('Stops sharing until you open it again'), [UI.button(t('Quit'), () => api.quit(), 'small')]),
       ], { cls: 'keep-on' }),
@@ -163,6 +165,7 @@ UI.tab({
     body.append(sections);
 
     return (s) => {
+      debug?.update(s);
       engines.update(s);
       modules.update(s);
       if (s.app) {

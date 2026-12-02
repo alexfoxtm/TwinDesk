@@ -10,11 +10,14 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 const source = fs.readFileSync(require.resolve('../ui-pfiles.js'), 'utf8');
+const shareLists = fs.readFileSync(require.resolve('../ui-share-lists.js'), 'utf8');
 
-function mountPfiles() {
+function mountPfiles({ offline = false } = {}) {
   const received = new Map();
   const asked = [];
+  const calls = [];
   const deviceListeners = [];
+  const document = { addEventListener() {}, createElementNS: (_, tag) => el(tag) };
 
   function makeClassList(node) {
     const set = new Set();
@@ -56,7 +59,7 @@ function mountPfiles() {
         this._listeners = this._listeners || {};
         (this._listeners[type] = this._listeners[type] || []).push(fn);
       },
-      focus() {},
+      focus() { document.activeElement = this; },
       select() {},
       setSelectionRange() {},
       contains(target) {
@@ -118,15 +121,20 @@ function mountPfiles() {
 
   let tab;
   const state = {
-    hub: { files: true, connected: true, perm: { files: { perm: 'ok' } }, name: 'Pixel' },
+    hub: { files: !offline, connected: !offline, perm: { files: { perm: 'ok' } }, name: 'Pixel' },
     files: {},
+    net: {},
   };
   const UI = {
     el,
     state,
-    api: { hub() {} },
+    api: { hub: (msg) => calls.push(JSON.parse(JSON.stringify(msg))) },
     tab(def) { tab = def; },
     hubTop: () => ({ el: el('div'), render() {} }),
+    wifiGate() {
+      const note = el('div', { class: 'wifi-note' });
+      return { el: note, render: (_, on) => { note.hidden = !on; } };
+    },
     icon: (name, cls) => el('svg', { class: cls || '' }),
     button(label, onClick, cls = '') {
       const b = el('button', { class: `btn ${cls}`.trim(), text: label });
@@ -164,7 +172,7 @@ function mountPfiles() {
     },
     card(title, rows, { cls = '' } = {}) {
       const card = el('div', { class: `card ${cls}`.trim() }, rows);
-      const wrap = el('div', { class: 'card-wrap' }, [card]);
+      const wrap = el('div', { class: 'card-wrap' }, title ? [el('h2', { text: title }), card] : [card]);
       wrap.card = card;
       return wrap;
     },
@@ -176,19 +184,31 @@ function mountPfiles() {
     hubOn: (type, fn) => received.set(type, fn),
     hubAsk: (msg) => asked.push(JSON.parse(JSON.stringify(msg))),
     hubReady: (s) => !!(s && s.hub && s.hub.files && s.hub.connected),
-    onBle: () => false,
+    onBle: (s) => s.net.transport === 'ble',
     onShown() {},
     onDeviceChange: (fn) => deviceListeners.push(fn),
   };
 
-  vm.runInNewContext(source, { UI, window: {}, document: { addEventListener() {} }, navigator: { platform: 'MacIntel' }, setTimeout, clearTimeout, console });
+  const FeatureArt = {
+    create() {
+      const art = el('div', { class: 'feature-art', hidden: true });
+      let seen = false;
+      return { el: art, seen() { seen = true; }, set(on) { art.hidden = seen || !on; } };
+    },
+  };
+  const context = vm.createContext({
+    UI, FeatureArt, window: {}, I18n: { t: (key) => key }, document, navigator: { platform: 'MacIntel' },
+    setTimeout, clearTimeout, console,
+  });
+  vm.runInContext(shareLists, context);
+  vm.runInContext(source, context);
   const body = el('section');
-  const page = el('div');
+  const page = el('div', {}, [body]);
   const render = tab.build(body, page);
   render(state);
 
-  const wrap = body.children[2];
-  const [, selBar, , listCard] = wrap.children;
+  const browser = body.querySelector('.hub-fs-browser');
+  const [selBar, , listCard] = browser.children;
   const list = listCard.card.children[0];
   const [selText, , , saveBtn, renameBtn, deleteBtn, , clearBtn] = selBar.children;
 
@@ -236,7 +256,8 @@ function mountPfiles() {
   };
 
   return {
-    asked, list, selBar, selText, saveBtn, renameBtn, deleteBtn, clearBtn,
+    asked, calls, list, selBar, selText, saveBtn, renameBtn, deleteBtn, clearBtn,
+    state, render: () => render(state), body, document, browser,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
   };
 }
@@ -384,4 +405,51 @@ test('navigation, refresh and device changes retire stale selection and pending 
   ]);
   f.clickNode(f.rowByName('e.txt').label, { shiftKey: true });
   assert.deepEqual(f.chosenNames(), ['e.txt'], 'device change invalidated anchor before Shift-click');
+});
+
+test('Phone Files settings stay reachable offline and over Bluetooth, and an import returns to files', () => {
+  const f = mountPfiles({ offline: true });
+  const main = f.body.querySelector('.gear-main');
+  const settings = f.body.querySelector('.gear-settings');
+  const gear = main.querySelector('.gear-btn');
+  const back = settings.querySelector('.feed-back').querySelector('button');
+  const art = main.querySelector('.feature-art');
+
+  assert.equal(gear.getAttribute('aria-label'), 'Settings');
+  assert.equal(main.hidden, false);
+  assert.equal(settings.hidden, true);
+  assert.equal(art.hidden, false);
+  assert.equal(f.browser.hidden, true);
+  assert.ok(gear.parentNode.children.filter((control) => control !== gear).every((control) => control.hidden));
+
+  f.clickNode(gear);
+  assert.equal(main.hidden, true);
+  assert.equal(settings.hidden, false);
+  assert.equal(f.document.activeElement, back);
+  assert.equal(settings.children[1].querySelector('h2').textContent, 'Saving');
+  f.clickNode(back);
+  assert.equal(f.document.activeElement, gear);
+
+  f.state.hub.connected = true;
+  f.state.hub.share = { phone: { name: 'Camera', offered: true, wifi: true }, mine: {} };
+  f.state.net.transport = 'ble';
+  f.render();
+  assert.equal(main.querySelector('.wifi-note').hidden, false);
+  f.clickNode(gear);
+  assert.equal(settings.children[2].querySelector('h2').textContent, 'Shared folders');
+  assert.equal(settings.children[2].hidden, false);
+  f.clickNode(settings.children[2].querySelector('button'));
+  assert.deepEqual(f.calls, [{ do: 'share', a: 'open' }]);
+  assert.deepEqual(f.asked, []);
+
+  f.state.hub.files = true;
+  f.state.net.transport = 'wifi';
+  f.state.files.importTo = { name: 'Imports', why: 'import' };
+  f.render();
+  assert.equal(settings.hidden, true);
+  assert.equal(main.hidden, false);
+  assert.equal(f.document.activeElement, gear);
+  assert.equal(main.querySelector('.import-card').querySelector('.label').textContent, 'Importing into Imports');
+  assert.equal(f.browser.hidden, false);
+  assert.deepEqual(f.asked, [{ t: 'fs.list', path: '', hidden: false }]);
 });

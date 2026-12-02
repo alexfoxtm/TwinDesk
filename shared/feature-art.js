@@ -6,7 +6,7 @@
 // shared/mesh-intro.js draws devices with device().
 //   FeatureArt.FREE                -> tab ids that work without a connected device; on the others (and Overview's
 //                                     feature cards) switches do nothing while body.no-peer (nothing connected)
-//   FeatureArt.has(id)             -> an introduction for that tab
+//   FeatureArt.has(id)             -> an introduction managed by the window shell
 //   FeatureArt.device(kind, x, y)  -> 'monitor' | 'laptop' | 'phone' as an outline (shared/mesh-intro.js)
 //   FeatureArt.dismissed(id)
 //   FeatureArt.create(id, { color, keep, onDismiss }) -> { el, set(show) }; color: the tab's (a CSS gradient),
@@ -414,7 +414,8 @@
     const def = window.UI && UI.tabs ? UI.tabs.find((d) => d.id === id) : null;
     return (def && def.variantOf) || id;
   };
-  const has = (id) => base(id) in SCENE;
+  // Phone Files places its introduction beside the gear so folder settings are always reachable.
+  const has = (id) => id !== 'pfiles' && base(id) in SCENE;
 
   const KEY = 'twindesk.featureArt.dismissed';
   function dismissedList() {

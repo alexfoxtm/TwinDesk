@@ -119,6 +119,7 @@ UI.tab({
     const engines = UI.enginesRows(); // Engines in use, while connected (shared/ui-engines.js)
     const modules = UI.modulesCard ? UI.modulesCard() : { card: null, update() {} }; // General › Modules (shared/ui-modules.js; not in Multi-device)
     const portable = UI.portableCard ? UI.portableCard() : { card: null, update() {} }; // TwinDesk Portable (shared/ui-portable.js)
+    const debug = UI.debugCard?.();
     const sections = UI.sections([
       ...(portable.card ? [portable.card] : []),
       UI.card(t('Permissions'), [fwRow, btRow, locRow]),
@@ -153,10 +154,12 @@ UI.tab({
       UI.card(t('Connections'), [pingRow, apiRow, notifyRow]),
       ...(modules.card ? [modules.card] : []),
       UI.card(t('Advanced'), [protoRow, ...(api.setEncoder ? [encRow] : []), ...engines.rows]),
+      ...(debug ? [debug.card] : []),
     ]);
     body.append(sections);
 
     return (s) => {
+      debug?.update(s);
       engines.update(s);
       modules.update(s);
       portable.update(s);

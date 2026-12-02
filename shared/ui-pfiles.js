@@ -21,12 +21,13 @@ UI.tab({
   color: 'linear-gradient(#64d2ff, #0a84ff)',
   desc: tr('Browse the phone’s storage and copy files both ways. No wireless debugging needed.'),
   for: ['android', 'ios'], // a phone's: Android, iPhone or iPad (shared/ui-kinds.js)
-  wifiOnly: true, // files are too big for Bluetooth: Connect with Wi-Fi Direct on top, nothing loads
   master: { get: (s) => !!(s.hub && s.hub.files), set: (v) => UI.api.hub({ do: 'set', what: 'files', on: v }) },
   badge: (s) => (s.hub && s.hub.files ? 'on' : ''),
   build(body, page) {
     const { el, api } = UI;
     const top = UI.hubTop('files');
+    const wifi = UI.wifiGate();
+    const art = FeatureArt.create('pfiles', { color: this.color, onDismiss: () => render(UI.state) });
 
     let cwd = '';
     let items = []; // {name, dir, size, at, n}
@@ -52,7 +53,9 @@ UI.tab({
     hiddenBtn.title = tr('Show files whose names start with a dot');
     const mkdirBtn = UI.button(tr('New Folder'), () => { newRow.hidden = false; newName.value = tr('New Folder'); newName.select(); newName.focus(); }, 'small');
     const uploadBtn = UI.button(tr('Upload…'), () => api.hub({ do: 'upload', path: cwd }), 'small primary');
-    const bar = el('div', { class: 'hub-media-bar' }, [upBtn, crumbs, el('span', { class: 'hub-grow' }), hiddenBtn, refreshBtn, mkdirBtn, uploadBtn]);
+    const fileControls = [upBtn, crumbs, el('span', { class: 'hub-grow' }), hiddenBtn, refreshBtn, mkdirBtn, uploadBtn];
+    const gear = UI.gearButton(() => showSettings(true));
+    const bar = el('div', { class: 'hub-media-bar' }, [...fileControls, gear]);
 
     // What's chosen: Save, Rename (one), Delete (asks once more).
     const selText = el('span', { class: 'hint' });
@@ -67,7 +70,7 @@ UI.tab({
     const allBtn = UI.button(tr('All'), () => chooseAll(), 'small');
     const clearBtn = UI.button(tr('Done'), () => { clearSelection(); paint(); }, 'small');
     const folderBtn = UI.saveFolderButton();
-    const folderRow = UI.saveFolderRow(); // Download location, with the page's settings below the files
+    const folderRow = UI.saveFolderRow();
     const selBar = el('div', { class: 'hub-media-bar hub-fs-sel' }, [selText, el('span', { class: 'hub-grow' }), folderBtn, saveBtn, renameBtn, deleteBtn, allBtn, clearBtn]);
 
     // A new folder, named here.
@@ -79,8 +82,9 @@ UI.tab({
     const list = el('div', { class: 'hub-list hub-fs-list' });
     const status = el('div', { class: 'hint hub-fs-status', attrs: { 'data-literal': '' } });
     const listCard = UI.card('', [list]);
-    const wrap = el('div', { class: 'hub-fs' }, [bar, selBar, newRow, listCard, status]);
-    // Shared folders, both ways (not behind the switch above: they need no All files access here).
+    const browser = el('div', { class: 'hub-fs-browser', hidden: true }, [selBar, newRow, listCard, status]);
+    const wrap = el('div', { class: 'hub-fs' }, [bar, browser]);
+    // Shared folders work independently of the switch and All files access.
     const fm = navigator.platform.startsWith('Mac') ? 'Finder' : navigator.platform.startsWith('Win') ? tr('Explorer') : tr('the file manager');
     const openBtn = UI.button(tr('Open'), () => api.hub({ do: 'share', a: 'open' }), 'small primary');
     const ejectBtn = UI.button(tr('Eject'), () => api.hub({ do: 'share', a: 'unmount' }), 'small');
@@ -90,15 +94,25 @@ UI.tab({
     const defaultBtn = UI.button(tr('Default'), () => api.hub({ do: 'share', a: 'default' }), 'small');
     const serveSw = UI.switch((v) => api.hub({ do: 'share', a: 'serve', on: v }), { label: tr('Share a folder with the phone') });
     const mineRow = UI.row(tr('Share a folder with the phone'), '', [chooseBtn, defaultBtn, serveSw], { literal: true });
-    const shareCard = UI.card(tr('Shared folders'), [phoneRow, mineRow]);
-    const saveCard = UI.card(tr('Saving'), [folderRow]);
+    const shareCard = UI.card(tr('Shared folders'), [phoneRow, mineRow], { cls: 'keep-on' });
+    const saveCard = UI.card(tr('Saving'), [folderRow], { cls: 'keep-on' });
     // Explorer's Import from phone (Windows: right-click a folder › TwinDesk): Save goes there.
     const importRow = UI.row('', tr('Choose files on the phone, then Import. They go into this folder.'), [UI.button(tr('Cancel'), () => api.importCancel && api.importCancel(), 'small')]);
     importRow.label.setAttribute('data-literal', '');
     const importCard = UI.card('', [importRow], { cls: 'import-card' });
     importCard.hidden = true;
     let importTo = null;
-    body.append(top.el, importCard, wrap, saveCard, shareCard); // the files first, the settings under them
+    const main = el('div', { class: 'gear-main' }, [wifi.el, top.el, importCard, wrap, art.el]);
+    const back = UI.button(tr('Back'), () => showSettings(false), 'small');
+    const settings = el('div', { class: 'gear-settings', hidden: true }, [
+      el('div', { class: 'feed-back' }, [back]), saveCard, shareCard,
+    ]);
+    function showSettings(on, focus = true) {
+      settings.hidden = !on;
+      main.hidden = on;
+      if (focus) (on ? back : gear).focus();
+    }
+    body.append(main, settings);
     const tilde = (p) => String(p || '').replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Z]:\\Users\\[^\\]+)/, '~');
     function renderShare(s) {
       const sh = s.hub && s.hub.share;
@@ -190,7 +204,7 @@ UI.tab({
 
     // Ctrl+A (⌘A) on this page chooses every row, unless typing in a field.
     document.addEventListener('keydown', (e) => {
-      if (page.hidden || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a' || e.target.closest('input,textarea,[contenteditable]')) return;
+      if (page.hidden || main.hidden || browser.hidden || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a' || e.target.closest('input,textarea,[contenteditable]')) return;
       if (!items.length) return;
       e.preventDefault();
       chooseAll();
@@ -259,8 +273,6 @@ UI.tab({
       selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.setAttribute('data-literal', '');
       deleteBtn.setAttribute('data-literal', '');
-      folderRow.hidden = !!importTo;
-      folderRow.update(UI.state);
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
       renameBtn.hidden = chosen.size !== 1;
       deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
@@ -295,14 +307,14 @@ UI.tab({
 
     // Files dropped on the page go into the folder that's open.
     wrap.addEventListener('dragover', (e) => {
-      if (!UI.hubReady(UI.state, 'files') || !e.dataTransfer.types.includes('Files')) return;
+      if (main.hidden || browser.hidden || !e.dataTransfer.types.includes('Files')) return;
       e.preventDefault();
       wrap.classList.add('over');
     });
     wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('over'); });
     wrap.addEventListener('drop', (e) => {
       wrap.classList.remove('over');
-      if (!UI.hubReady(UI.state, 'files')) return;
+      if (main.hidden || browser.hidden) return;
       e.preventDefault();
       // As an array: a FileList reaches the preload as a plain object, which can't be iterated.
       const paths = api.pathsOf ? api.pathsOf([...e.dataTransfer.files]) : [];
@@ -328,23 +340,38 @@ UI.tab({
       if (!page.hidden && UI.hubReady(UI.state, 'files') && !UI.onBle(UI.state)) { loaded = true; open(cwd); }
     });
 
-    return (s) => {
+    function render(s) {
+      const ble = UI.onBle(s);
+      wifi.render(s, ble);
+      if (s.hub?.files) art.seen();
+      art.set(!s.hub?.files);
       top.render(s);
+      if (!art.el.hidden) top.el.hidden = true;
+      top.el.inert = ble;
+      importCard.inert = ble;
       renderShare(s);
       const imp = (s.files && s.files.importTo) || null;
       importCard.hidden = !imp;
+      folderRow.hidden = !!imp;
+      folderRow.update(s);
       if (imp) {
         importRow.label.textContent = tr(imp.why === 'capture' ? 'Capturing into {folder}' : 'Importing into {folder}', { folder: imp.name });
         importRow.setHint(imp.why === 'capture' ? tr('Take photos with the phone’s camera. Each one comes into this folder.') : tr('Choose files on the phone, then Import. They go into this folder.'));
       }
-      if (JSON.stringify(imp) !== JSON.stringify(importTo)) { importTo = imp; if (loaded) paint(); }
-      const ready = UI.hubReady(s, 'files') && !UI.onBle(s); // over Bluetooth: the Wi-Fi Direct note only
-      wrap.hidden = !ready;
+      if (JSON.stringify(imp) !== JSON.stringify(importTo)) {
+        importTo = imp;
+        if (imp && !settings.hidden) showSettings(false, settings.contains(document.activeElement));
+        if (loaded) paint();
+      }
+      const ready = UI.hubReady(s, 'files') && !ble;
+      browser.hidden = !ready;
+      for (const control of fileControls) control.hidden = !ready;
       if (!ready) { loaded = false; return; }
       uploadBtn.setAttribute('data-literal', '');
       uploadBtn.textContent = tr('Upload from {me}…', { me: UI.fill('{me}') });
       if (!loaded && !page.hidden) { loaded = true; open(cwd); }
-    };
+    }
+    return render;
   },
 });
 

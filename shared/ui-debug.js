@@ -10,16 +10,36 @@
 // is asked again only after a while (meshdebug.js).
 'use strict';
 
+(() => {
+const description = I18n.t('Status, logs, screenshots and diagnostics of any device');
+
+function recentDebugging(s) {
+  const names = s.debug?.debuggedBy || [];
+  return names.length ? I18n.t('{names} debugged this computer in the last 2 minutes', { names: names.join(', ') }) : '';
+}
+
+UI.debugCard = () => {
+  const pill = UI.el('span', { class: 'pill good', text: I18n.t('On'), hidden: true });
+  const open = UI.button(I18n.t('Open'), () => UI.go('debug'), 'small');
+  const row = UI.row(I18n.t('Debug'), description, [pill, open], { literal: true });
+  return {
+    card: UI.card(I18n.t('Debug'), [row]),
+    update(s) {
+      const recent = recentDebugging(s);
+      pill.hidden = !recent;
+      row.setHint(recent || description);
+    },
+  };
+};
+
 UI.tab({
   id: 'debug',
   order: 96,
   title: I18n.t('Debug'),
   color: 'linear-gradient(#8e8e93, #48484a)',
   icon: 'debug',
-  desc: I18n.t('Status, logs, screenshots and diagnostics of any device'),
-  bottom: true,
-  // Someone debugging this computer right now: the tab says so in the sidebar.
-  badge: (s) => (s && s.debug && s.debug.debuggedBy && s.debug.debuggedBy.length ? 'on' : ''),
+  desc: description,
+  navHidden: true, // opened from General
   build(body, page) {
     const { api, el } = UI;
     const HELLO_MS = 30000;
@@ -77,8 +97,7 @@ UI.tab({
 
     function drawThis(s) {
       const d = s.debug || {};
-      const by = d.debuggedBy || [];
-      beingNote.set(by.length ? I18n.t('{names} debugged this computer in the last 2 minutes', { names: by.join(', ') }) : '');
+      beingNote.set(recentDebugging(s));
       const allow = new Set(d.allow || []);
       const devs = peersOf(s).filter((p) => !isPhone(p.os));
       const key = JSON.stringify(devs.map((p) => [p.id, p.name, allow.has(p.id)]));
@@ -405,7 +424,8 @@ UI.tab({
       )) : [UI.note('info', I18n.t('Nothing asked yet'))]));
     }
 
-    body.append(thisCard, devCard, pickCard, actCard);
+    const back = el('div', { class: 'feed-back' }, [UI.button(I18n.t('Back'), () => UI.go('general'), 'small')]);
+    body.append(back, thisCard, devCard, pickCard, actCard);
 
     // Every HELLO_MS while on screen; at once when the page comes up.
     helloTimer = setInterval(helloAll, HELLO_MS);
@@ -423,3 +443,5 @@ UI.tab({
     };
   },
 });
+
+})();
