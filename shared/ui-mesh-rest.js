@@ -21,9 +21,10 @@
       (!d.for || d.for.includes('computer')) && M.sectionVisible(d.id, 'computer');
   }
 
-  UI.meshRest = (nav, views, s, open) => {
+  UI.meshRest = (nav, views, s, pageVisible, open) => {
     const computer = UI.webDev || UI.isTv(s) ? computerOf(s) : null;
-    const rest = computer ? [...views.values()].filter(isComputerPage) : [];
+    const target = computer && { ...s, client: computer };
+    const rest = target ? [...views.values()].filter((v) => isComputerPage(v) && pageVisible(v, target)) : [];
     if (!heading && !rest.length) return;
     if (!heading) {
       heading = el('li', { class: 'mesh-rest-heading', id: 'mesh-rest-heading', attrs: { 'data-literal': '' } });

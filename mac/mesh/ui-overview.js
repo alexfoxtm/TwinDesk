@@ -169,7 +169,7 @@ UI.tab({
             const hint = [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(', ');
             const r = UI.row(dv.name || tr('Device'), hint, [
               dv.selected ? el('span', { class: 'pill good', text: tr('In use') }) : null,
-              dv.connected && !dv.selected ? UI.button(tr('Use'), () => api.selectPeer(dv.id), 'small') : null,
+              dv.connected && !dv.selected ? UI.button(tr('Use'), () => UI.selectMeshPeer(dv.id), 'small') : null,
               dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(dv.id), 'small'),
             ], { literal: true });
             r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dv) : dv.os));

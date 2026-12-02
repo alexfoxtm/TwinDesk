@@ -101,10 +101,7 @@
   // A web device's pages (shared/ui-web.js) while its tile is picked (UI.webDev); any other page
   // goes back to the sidebar's own.
   function show(id, user) {
-    if (user) {
-      cancelOpen();
-      selectionSource = null;
-    }
+    if (user) supersedeSelection();
     const want = views.get(id);
     if (want && want.def.web && !UI.webDev) id = 'web';
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null;
@@ -120,7 +117,7 @@
       current.navBtn.setAttribute('aria-selected', 'false');
     }
     current = v;
-    selectionSource = null;
+    selectionOrigin = null;
     if (UI.state) renderSidebar(UI.state); // in or out of a web device's pages
     if (current !== v) return; // it sent us elsewhere (this page is hidden for the device now): that page is shown
     v.page.hidden = false;
@@ -189,6 +186,8 @@
     // Tabs that don't apply to the peer (a phone has no terminal or screen to share to it…). A web
     // device picked: its own pages, then Connection, TwinDesk Web, AirPlay & SMB, General and About.
     sidebarPart(() => {
+      const origin = selectionOrigin?.matches(s) ? selectionOrigin : null;
+      if (origin || (selectionOrigin && !directPeer(s, selectionOrigin.id))) selectionOrigin = null;
       for (const v of views.values()) {
         if (v.def.titleFor && v.label) {
           const title = v.def.titleFor(s);
@@ -201,7 +200,7 @@
         if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
         // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
         if (hide && current === v && UI.tourPeek !== v.def.id) {
-          if (v === selectionSource) show('connection', false); // a late selection cannot choose a different device page
+          if (v === origin?.source) show('connection', false); // a late selection cannot choose a different device page
           else {
             const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s);
             show(twin !== v.def.id ? twin : M.firstSection(kindOfState(s), availableFor(kindOfState(s))), false);
@@ -214,13 +213,7 @@
       for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
       const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
       if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
-      UI.meshRest(nav, views, s, (id, computerId) => selectAndOpen(computerId, (state) => {
-        if (UI.deviceKind(state) === 'computer' && !views.get(id).def.hidden?.(state)) {
-          UI.webDev = null;
-          show(id, true);
-          views.get(id).navBtn.focus();
-        }
-      }));
+      UI.meshRest(nav, views, s, computerPageVisible, openComputerPage);
     });
     sidebarPart(() => {
       // Update badges.
@@ -248,7 +241,7 @@
   // open (a computer's Overview; a phone: the open one when it exists for it, else its first); a phone nearby connects.
   const SELECT_OPEN_MS = 1500;
   let goAfter = null;
-  let selectionSource = null; // suppress a variant jump if this page hides even after the request expires
+  let selectionOrigin = null; // a matching selection can outlive the timer that opens its page
 
   function cancelOpen(armed = goAfter) {
     if (!armed || goAfter !== armed) return;
@@ -256,43 +249,79 @@
     goAfter = null;
   }
 
-  async function selectAndOpen(id, open) {
+  function supersedeSelection() {
     cancelOpen();
-    selectionSource = current;
+    selectionOrigin = null;
+  }
+
+  function directPeer(s, id) {
+    const peer = s?.peers?.find((p) => p?.id === id);
+    return peer?.connected && peer.state !== 'via' && !peer.via?.length ? peer : null;
+  }
+
+  function refuseOpen(armed) {
+    cancelOpen(armed);
+    if (selectionOrigin === armed) selectionOrigin = null;
+  }
+
+  async function selectPeer(id, open) {
+    supersedeSelection();
+    if (!open) return api.selectPeer(id);
+
     const before = UI.state;
     const deadline = performance.now() + SELECT_OPEN_MS;
     let accepted = false;
     const armed = {
       id,
+      source: current,
       timer: setTimeout(() => cancelOpen(armed), SELECT_OPEN_MS),
+      matches(s) {
+        return s !== before && s.client?.id === id && !!directPeer(s, id)?.selected;
+      },
       confirm(s) {
         if (goAfter !== armed) return;
-        const peer = (s.peers || []).find((p) => p?.id === id);
-        if (performance.now() >= deadline || !peer?.connected || peer.state === 'via' || peer.via?.length) return cancelOpen(armed);
-        if (!accepted || s === before || !peer.selected || s.client?.id !== id) return;
+        if (performance.now() >= deadline) return cancelOpen(armed);
+        if (!directPeer(s, id)) return refuseOpen(armed);
+        if (!accepted || !armed.matches(s)) return;
         cancelOpen(armed);
         open(s);
       },
     };
-    goAfter = armed;
+    goAfter = selectionOrigin = armed;
     try {
       accepted = await api.selectPeer(id) === true;
-    } catch {
-      cancelOpen(armed);
-      return;
-    }
-    if (!accepted) return cancelOpen(armed);
+    } catch { /* an IPC failure is a refusal */ }
+    if (!accepted) return refuseOpen(armed);
     armed.confirm(UI.state);
+  }
+  UI.selectMeshPeer = selectPeer;
+
+  function computerPageVisible(v, s) {
+    return UI.deviceKind(s) === 'computer' && !v.def.hidden?.(s);
+  }
+
+  function openComputerPage(id, computerId) {
+    const s = UI.state;
+    const computer = directPeer(s, computerId);
+    const view = views.get(id);
+    if (!computer || !computerPageVisible(view, { ...s, client: computer })) return;
+    return selectPeer(computerId, (state) => {
+      if (!computerPageVisible(view, state)) return;
+      UI.webDev = null;
+      show(id, true);
+      view.navBtn.focus();
+    });
   }
 
   function pick(t) {
     if (t.cable) {
-      cancelOpen();
+      supersedeSelection();
       return api.iosScreen(t.cable); // its screen through a USB cable of the mesh
     }
     if (t.action === 'connect') {
+      supersedeSelection();
       const open = () => show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
-      goAfter = M.armConnectOpen(goAfter, t.id, {
+      goAfter = M.armConnectOpen(null, t.id, {
         open,
         schedule: (fn, ms) => setTimeout(fn, ms),
         cancel: (timer) => clearTimeout(timer),
@@ -301,7 +330,7 @@
       return api.connectPhone(t.id);
     }
     if (t.action !== 'select') return;
-    return selectAndOpen(t.id, () => {
+    return selectPeer(t.id, () => {
       show(t.kind === 'computer' && availableFor(t.kind).includes('overview') ? 'overview' : M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true); // a computer opens on its Overview
     });
   }
