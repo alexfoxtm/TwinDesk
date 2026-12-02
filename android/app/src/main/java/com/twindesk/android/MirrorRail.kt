@@ -45,9 +45,9 @@ class MirrorRail(
 
     // In another bar (the computer's screen: ViewerActivity's, with Mirror, Extend and Stop): no overlay
     // of its own, only the saved Auto-rotate applied; the bar calls toggleAuto() and shot().
-    fun headless(): MirrorRail { setAuto(prefs.getBoolean("auto", true), quiet = true); return this }
-    val autoOn: Boolean get() = auto
-    fun toggleAuto() = setAuto(!auto)
+    fun headless(): MirrorRail { setAuto(prefs.getBoolean(ViewerOrientation.AUTO, true), quiet = true); return this }
+    val autoOn: Boolean get() = autoRotate
+    fun toggleAuto() = setAuto(!autoRotate)
     fun screenshot() = shot()
 
     // Over the activity's content, at its top edge, centred.
@@ -125,7 +125,7 @@ class MirrorRail(
     fun toggleRotation() = setAuto(!autoRotate)
     fun capture() = shot()
 
-    private fun setAuto(on: Boolean) {
+    private fun setAuto(on: Boolean, quiet: Boolean = false) {
         autoRotate = on
         // Off: locked the way it is now (Android keeps the current orientation).
         // The computer viewer supplies the host rule. Another phone's screen turns with this one.
@@ -133,11 +133,11 @@ class MirrorRail(
         else if (on) ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         else ActivityInfo.SCREEN_ORIENTATION_LOCKED
         if (chosen != null) activity.requestedOrientation = chosen
-        rotateBtn.alpha = if (on) 1f else 0.5f
-        rotateBtn.text = if (on) "⟳" else "🔒"
+        rotateBtn?.alpha = if (on) 1f else 0.5f
+        rotateBtn?.text = if (on) "⟳" else "🔒"
         val label = if (on) tr("Auto-rotate is on: the screen turns with this phone") else tr("Auto-rotate is off: the screen stays as it is")
-        rotateBtn.contentDescription = label
-        if (on != prefs.getBoolean(ViewerOrientation.AUTO, true)) Toast.makeText(activity, label, Toast.LENGTH_SHORT).show()
+        rotateBtn?.contentDescription = label
+        if (!quiet && on != prefs.getBoolean(ViewerOrientation.AUTO, true)) Toast.makeText(activity, label, Toast.LENGTH_SHORT).show()
         prefs.edit().putBoolean(ViewerOrientation.AUTO, on).apply()
     }
 

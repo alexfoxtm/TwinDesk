@@ -260,6 +260,7 @@ internal fun BoxScope.ViewerChrome(
     @Suppress("UNUSED_EXPRESSION") revision
     var bar by barState
     var overview by overviewState
+    var autoRotate by remember { mutableStateOf(rail.autoOn) }
     var menu by remember(core.host?.id) { mutableStateOf("") }
     var action by remember { mutableStateOf(0) }
     val reduceMotion = android.provider.Settings.Global.getFloat(
@@ -389,7 +390,7 @@ internal fun BoxScope.ViewerChrome(
                     for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }) {
                         Text(entry.label, color = Color.White)
                     }
-                    TextButton(onClick = { keyboard = !keyboard; s.keyboard(keyboard); bar = true }) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
+                    TextButton(onClick = { toggleKeyboard(); bar = true }) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
                     TextButton(onClick = { rail.screenshot(); bar = true }) { Text(tr("Screenshot"), color = Color.White) }
                     TextButton(onClick = { rail.toggleAuto(); autoRotate = rail.autoOn; bar = true }) {
                         Text(if (autoRotate) tr("Auto-rotate on") else tr("Auto-rotate off"), color = Color.White)
