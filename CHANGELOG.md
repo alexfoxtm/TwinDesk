@@ -11,6 +11,16 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 
 
+### Fork build 102
+
+Installed on 2026-12-02. Mac, iPhone, and iPad are build 102. Galaxy `versionCode` is 100102.
+The fork release is [v3.3.0-102](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.0-102).
+
+- **Refresh now:** when the selected profiles are still valid, the page returns the current build and does not run xcodebuild. A signalled codesign failure stays a short message. Authorization headers and structured records stay off the page and out of the log.
+- **Tailscale:** a 100.x address does not replace the computer's stored LAN address.
+- **Android viewer:** screenshot and auto-rotate on the computer screen use the same rotation flag as the side rail, so the release package builds.
+- **iPhone photo backup:** the file offer keeps the batch id the phone named.
+
 ### Fork upstream sync, December 1
 
 - **Linux on ARM:** AppImage and Debian packages build on native x64 and arm64 runners. The arm64
