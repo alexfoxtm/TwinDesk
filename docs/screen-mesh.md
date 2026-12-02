@@ -5,9 +5,9 @@ shared layout in `shared/layout.js`). Protocol v1 stays; everything here is addi
 
 ## Problem
 
-Screen sharing is one-to-one today and follows the selected device: the Share screen page shows one
-display of this computer to one peer, and a Mac or Windows PC extends through the one virtual display
-(`windows/vdd.js`). With several devices connected at once, each device may want a different picture:
+Before Multi-device screen sharing, the Share screen page followed the selected device and showed one
+display of this computer to one peer. Mac and Windows used one virtual display for Extend
+(`mac/displays.js`, `windows/vdd.js`). With several devices connected at once, each device may want a different picture:
 the Mac gets display 2, the phone gets a new virtual display, a tablet gets nothing.
 
 ## Goals
@@ -38,7 +38,7 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
   `nudge` moves a display along its edge by an offset and is validated the same way.
 - **Stream table** (per target): `{ [deviceId]: { mode, displayId?, size? } }` where `mode` is one of
   `none`, `mirror` (a real display, `displayId` required), `virtual` (new display, `size` = [w, h], at
-  most `VIRTUAL_LIMIT` = 1 per computer for now: one virtual display adapter), and `all` (the mirror of the whole
+  most `VIRTUAL_LIMIT` = 1 per computer for this stream choice), and `all` (the mirror of the whole
   arrangement, no `displayId`). `setChoice(table, deviceId, choice, knownIds)` validates the choice
   against the displays this computer reports and against the set of connected devices.
   `streams(table, knownIds)` returns the active streams in deterministic order, dropping targets that
@@ -82,8 +82,10 @@ screen to capture. Windows and Mac can resize added displays from Virtual displa
 the resized slot's old assignment before restarting the driver. Mac retires the old capture and input
 grant before re-creating the display for that slot.
 
-## Out of scope for this change
+Mac and Windows support up to four added virtual displays alongside the existing Extend display.
+Added displays are assigned like other screens.
 
-More than one virtual display per computer (needs one adapter per display), the phone as a monitor,
-editing the arrangement from the phone, drag-to-reposition of an existing display's real position
+## Out of scope for the original design
+
+The phone as a monitor, editing the arrangement from the phone, and drag-to-reposition of an existing display's real position
 (the OS owns real displays; only virtual ones are placed by TwinDesk).

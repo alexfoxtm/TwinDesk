@@ -3,6 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = messages;
   else (root.TwinDeskLanguages = root.TwinDeskLanguages || {})["zh-CN"] = messages;
 })(typeof globalThis !== 'undefined' ? globalThis : this, {
+  "With {name}": "与 {name}",
   "USB": "USB",
   "Connection unknown": "连接状态未知",
   "Developer Mode on": "开发者模式已开启",

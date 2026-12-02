@@ -275,10 +275,6 @@ function setupIpc(ctx) {
       const dev = ctx.discovery.get(String(deviceId));
       if (dev) connectTo(dev);
     },
-    // Devices list: Use makes the device the one the features talk to; Forget removes its pairing.
-    selectPeer(deviceId) {
-      if (ctx.hub) ctx.hub.select(String(deviceId));
-    },
     // An iPhone's screen through a USB cable of the mesh (shared/ios-mesh.js), wherever its app is connected.
     iosScreen(deviceId) {
       if (ctx.iosScreen) ctx.iosScreen(String(deviceId).slice(0, 64));
@@ -1051,6 +1047,11 @@ function setupIpc(ctx) {
   });
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  ipcMain.handle('selectPeer', (event, id) => {
+    if (!fromControl(event) || typeof id !== 'string' || !ctx.hub?.select(id)) return false;
+    pushState(); // Send confirmation even when the requested peer was already selected.
+    return true;
+  });
   ipcMain.handle('qrPair', (event, route) => {
     if (!ctx.qrPair || (route === 'embedded-tailnet' && !fromControl(event))) return { url: '' };
     return ctx.qrPair(route);

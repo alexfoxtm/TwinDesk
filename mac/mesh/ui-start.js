@@ -101,6 +101,10 @@
   // A web device's pages (shared/ui-web.js) while its tile is picked (UI.webDev); any other page
   // goes back to the sidebar's own.
   function show(id, user) {
+    if (user) {
+      cancelOpen();
+      selectionSource = null;
+    }
     const want = views.get(id);
     if (want && want.def.web && !UI.webDev) id = 'web';
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null;
@@ -116,6 +120,7 @@
       current.navBtn.setAttribute('aria-selected', 'false');
     }
     current = v;
+    selectionSource = null;
     if (UI.state) renderSidebar(UI.state); // in or out of a web device's pages
     if (current !== v) return; // it sent us elsewhere (this page is hidden for the device now): that page is shown
     v.page.hidden = false;
@@ -195,7 +200,13 @@
           : !!v.def.web || !!(v.def.hidden && v.def.hidden(s));
         if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
         // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
-        if (hide && current === v && UI.tourPeek !== v.def.id) { const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s); show(twin !== v.def.id ? twin : M.firstSection(kindOfState(s), availableFor(kindOfState(s))), false); }
+        if (hide && current === v && UI.tourPeek !== v.def.id) {
+          if (v === selectionSource) show('connection', false); // a late selection cannot choose a different device page
+          else {
+            const twin = UI.webDev ? v.def.id : UI.pick(v.def.id, s);
+            show(twin !== v.def.id ? twin : M.firstSection(kindOfState(s), availableFor(kindOfState(s))), false);
+          }
+        }
       }
     });
     sidebarPart(() => {
@@ -203,6 +214,13 @@
       for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
       const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
       if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
+      UI.meshRest(nav, views, s, (id, computerId) => selectAndOpen(computerId, (state) => {
+        if (UI.deviceKind(state) === 'computer' && !views.get(id).def.hidden?.(state)) {
+          UI.webDev = null;
+          show(id, true);
+          views.get(id).navBtn.focus();
+        }
+      }));
     });
     sidebarPart(() => {
       // Update badges.
@@ -228,10 +246,50 @@
 
   // A tile was clicked: a connected device becomes the selected one (hub.select) and its sections
   // open (a computer's Overview; a phone: the open one when it exists for it, else its first); a phone nearby connects.
-  let goAfter = null; // { id, kind, timer }: open the sections once the new selection reached this window
+  const SELECT_OPEN_MS = 1500;
+  let goAfter = null;
+  let selectionSource = null; // suppress a variant jump if this page hides even after the request expires
+
+  function cancelOpen(armed = goAfter) {
+    if (!armed || goAfter !== armed) return;
+    clearTimeout(armed.timer);
+    goAfter = null;
+  }
+
+  async function selectAndOpen(id, open) {
+    cancelOpen();
+    selectionSource = current;
+    const before = UI.state;
+    const deadline = performance.now() + SELECT_OPEN_MS;
+    let accepted = false;
+    const armed = {
+      id,
+      timer: setTimeout(() => cancelOpen(armed), SELECT_OPEN_MS),
+      confirm(s) {
+        if (goAfter !== armed) return;
+        const peer = (s.peers || []).find((p) => p?.id === id);
+        if (performance.now() >= deadline || !peer?.connected || peer.state === 'via' || peer.via?.length) return cancelOpen(armed);
+        if (!accepted || s === before || !peer.selected || s.client?.id !== id) return;
+        cancelOpen(armed);
+        open(s);
+      },
+    };
+    goAfter = armed;
+    try {
+      accepted = await api.selectPeer(id) === true;
+    } catch {
+      cancelOpen(armed);
+      return;
+    }
+    if (!accepted) return cancelOpen(armed);
+    armed.confirm(UI.state);
+  }
 
   function pick(t) {
-    if (t.cable) return api.iosScreen(t.cable); // its screen through a USB cable of the mesh
+    if (t.cable) {
+      cancelOpen();
+      return api.iosScreen(t.cable); // its screen through a USB cable of the mesh
+    }
     if (t.action === 'connect') {
       const open = () => show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
       goAfter = M.armConnectOpen(goAfter, t.id, {
@@ -243,15 +301,9 @@
       return api.connectPhone(t.id);
     }
     if (t.action !== 'select') return;
-    const go = () => {
-      if (goAfter) clearTimeout(goAfter.timer);
-      goAfter = null;
+    return selectAndOpen(t.id, () => {
       show(t.kind === 'computer' && availableFor(t.kind).includes('overview') ? 'overview' : M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true); // a computer opens on its Overview
-    };
-    if (t.selected) return go();
-    if (goAfter) clearTimeout(goAfter.timer);
-    goAfter = { id: t.id, go, timer: setTimeout(go, 1500) }; // the state push with the new selection runs it (render)
-    Promise.resolve(api.selectPeer(t.id)).catch(() => go());
+    });
   }
 
   // Every known device above the sections: paired phones (wallpaper, name, link) and computers (OS icon,
@@ -470,7 +522,8 @@
       selKey = k;
       window.dispatchEvent(new CustomEvent('twindesk-device', { detail: k }));
     }
-    if (goAfter && k === goAfter.id) goAfter.go();
+    if (goAfter?.confirm) goAfter.confirm(s);
+    else if (goAfter && k === goAfter.id) goAfter.go();
   }
 
   function render(s) {

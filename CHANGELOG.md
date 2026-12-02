@@ -50,8 +50,8 @@ The fork release is [v3.3.0-102](https://github.com/alexfoxtm/TwinDesk/releases/
 
 ### New
 - **Several virtual displays** (Mac and Windows, Multi-device › Share screen): Add virtual display (1280 × 720 up to
-  3840 × 2160, up to ten) makes one more screen, there while this Mac's screen is shared; drag it onto
-  any device like a real screen, each to a different computer. Remove gives the devices it was shared
+  3840 × 2160) creates up to four added displays alongside the existing Extend display. Drag an added display onto
+  a device to share it like a real screen. Remove gives the devices it was shared
   to nothing. The map has no separate Extend tile now: the TwinDesk virtual display shows among the
   screens while Extend is on. Older devices that ask for Extend get it as before.
   On Windows they are more monitors of the display driver Extend uses, there as long as they're added;
