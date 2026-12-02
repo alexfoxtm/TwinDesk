@@ -11,6 +11,11 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 
 
+### Fork build 103 (iOS)
+
+- On iPhone Duo, the native tab bar stays visible in Dark Mode. In book and tabletop poses, pages stay clear of the hinge, including when opening a detail page.
+- Build this iOS package with Xcode 27.2 and `BUILD_NUMBER=103 ./ios/build.sh`.
+
 ### Fork build 102
 
 Installed on 2026-12-02. Mac, iPhone, and iPad are build 102. Galaxy `versionCode` is 100102.
