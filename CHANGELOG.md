@@ -11,6 +11,13 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 
 
+### Fork build 105 (Mac)
+
+- **Multi-device Debug:** open Debug from General. Search can still find it, and using Back preserves the selected browser. General shows activity from the last two minutes.
+- **Phone Files:** open Saving and Shared folders from the gear, including when browsing is unavailable. Starting an import returns to files.
+
+See [v3.3.0-105](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.0-105) and [upstream ports and credits](UPSTREAMS.md).
+
 ### Fork build 104 (Mac)
 
 - **Multi-device:** while a TV or browser is selected, **With {computer}** opens the named computer's pages after its selection is confirmed.
