@@ -11,6 +11,13 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 
 ## 3.3.0 
 
+### Fork build 104 (Mac)
+
+- **Multi-device:** while a TV or browser is selected, **With {computer}** opens the named computer's pages after its selection is confirmed.
+- **Virtual displays:** the documentation now describes four added displays alongside Extend.
+
+See [v3.3.0-104](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.0-104) and [upstream ports and credits](UPSTREAMS.md).
+
 ### Fork build 103 (iOS)
 
 - On iPhone Duo, the native tab bar stays visible in Dark Mode. In book and tabletop poses, pages stay clear of the hinge, including when opening a detail page.
