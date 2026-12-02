@@ -6,6 +6,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const S = require('../search-index.js');
 const ROOT = path.join(__dirname, '../..');
 
@@ -30,6 +31,23 @@ assert.deepStrictEqual(S.match('zzzz qqqq', S.forApp('mac')), []);
 assert.strictEqual(S.direction('phone audio on pc'), 'p2c');
 assert.strictEqual(S.direction('pc audio to phone'), 'c2p');
 assert.strictEqual(S.direction('audio on phone'), 'c2p');
+
+// A loaded Debug page is searchable without a sidebar entry, and keeps the web device picked.
+const desktop = {
+  UI: { tabs: [], baseOf: (d) => d.id, tab(d) { this.tabs.push(d); }, pageEl: () => null },
+  I18n: { t: (s) => s },
+  navigator: { platform: 'MacIntel' },
+  window: { TDSearch: S, addEventListener() {} },
+  document: { readyState: 'loading', addEventListener() {}, querySelectorAll: () => [] },
+};
+const renderer = (file) => fs.readFileSync(path.join(ROOT, 'shared', file), 'utf8');
+vm.createContext(desktop);
+vm.runInContext(renderer('ui-search.js').replace('UI.search = show;', 'UI.entries = entries;'), desktop);
+assert.ok(!desktop.UI.entries().some((e) => e.id === 'debug'), 'Debug stays absent with its module unloaded');
+vm.runInContext(renderer('ui-debug.js'), desktop);
+assert.ok(desktop.UI.entries().some((e) => e.id === 'debug' && e.t === 'Debug' && e.isPage), 'Debug is searchable while hidden in the sidebar');
+vm.runInContext(renderer('ui-web.js'), desktop);
+assert.ok(desktop.UI.WEB_KEEP.includes('general') && desktop.UI.WEB_KEEP.includes('debug'), 'General and Debug keep the same web device');
 
 // Pages: each a page of that app.
 const deskIds = (os) => {

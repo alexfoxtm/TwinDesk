@@ -20,6 +20,9 @@
       const l = b.querySelector('.label');
       if (l && !names[b.dataset.base] && !web.has(b.dataset.base)) names[b.dataset.base] = l.textContent;
     }
+    for (const d of UI.tabs) {
+      if (d.searchableWhenHidden && !names[d.id]) names[d.id] = d.title;
+    }
     const pages = Object.entries(names).map(([id, name]) => ({ t: name, k: id, id, isPage: true }));
     const feats = S.forApp(app).filter((e) => ids.has(e.id)).map((e) => ({ ...e, pageTitle: names[e.id] || '' }));
     return pages.concat(feats, settings(names));

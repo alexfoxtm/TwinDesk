@@ -40,6 +40,7 @@ UI.tab({
   icon: 'debug',
   desc: description,
   navHidden: true, // opened from General
+  searchableWhenHidden: true,
   build(body, page) {
     const { api, el } = UI;
     const HELLO_MS = 30000;

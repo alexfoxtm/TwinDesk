@@ -21,7 +21,7 @@
   const ago = (ts) => (UI.ago ? UI.ago(ts) : new Date(ts).toLocaleString());
   const bytes = (n) => (UI.bytes ? UI.bytes(n) : `${Math.round(n / 1024)} KB`);
   UI.webDev = null; // the web device whose pages show, or null
-  UI.WEB_KEEP = ['connection', 'web', 'airplay', 'general', 'about']; // shown with a web device's pages too
+  UI.WEB_KEEP = ['connection', 'web', 'airplay', 'general', 'about', 'debug']; // keep the web selection on these pages
   UI.openWebDev = (id) => { UI.webDev = id; UI.go('wd-overview'); };
   UI.webDevOf = (s) => (UI.webDev && W(s).devices.find((d) => d.id === UI.webDev)) || null;
 
