@@ -54,7 +54,7 @@
   function buildPage(def) {
     const page = el('section', { class: 'page', id: `page-${def.id}`, hidden: true, attrs: { role: 'tabpanel' } });
     const h1Text = el('span', { text: tr(def.heading || def.title) });
-    const descEl = el('p', { text: tr(def.desc || '') });
+    const descEl = el('p', { text: tr(def.desc || '', { me: tr('this computer') }) });
     const devTag = el('span', { class: 'pill muted dev-tag', hidden: true, attrs: { 'data-literal': '' } }); // names the selected device on its own sections
     if ((def.heading || def.title).includes('{')) h1Text.dataset.peer = tr(def.heading || def.title);
     if ((def.desc || '').includes('{')) descEl.dataset.peer = tr(def.desc);

@@ -55,10 +55,12 @@
     const headText = el('span', { text: t(def.heading || def.title) });
     const limitNote = def.macOnly ? UI.note('info', '') : null;
     const devTag = el('span', { class: 'pill muted dev-tag', hidden: true }); // names the selected device on its own sections
+    const descEl = el('p', { text: t(def.desc || '', { me: t('this computer') }) });
+    if ((def.desc || '').includes('{me}')) descEl.dataset.peer = def.desc;
     const titles = el('div', { class: 'titles' }, [
       el('h1', {}, [headText, def.phase ? el('span', { class: 'pill muted', text: t('Phase {phase}', { phase: def.phase }) }) : null,
         def.tag ? el('span', { class: 'pill beta', text: t(def.tag) }) : null, devTag]),
-      el('p', { text: t(def.desc || '') }),
+      descEl,
     ]);
     let master = null;
     if (def.master) {
@@ -401,19 +403,23 @@
   UI.pageBuilt = () => { peerKey = ''; if (UI.state) renderPeer(UI.state); }; // a page built later (UI.lazyView) gets the names too
   function renderPeer(s) {
     const p = UI.peer(s);
-    const key = p.toMe + '|' + p.fromMe + '|' + p.os;
+    const connected = linked(s);
+    const key = JSON.stringify([p.me, p.name, p.os, p.ico, connected]);
     if (key === peerKey) return;
     peerKey = key;
     // The Display tabs keep their names (Receive screen / Share screen); headings name the peer.
     const heads = { 'mac-pc': t('{device} on {host}', { device: p.Name, host: p.me }), 'pc-mac': t('{device} on {host}', { device: p.me, host: p.name }) }; // as the Mac: "Inuka on Inukas-MBA"
     for (const [id, text] of Object.entries(heads)) {
       const v = views.get(id);
-      if (v && v.built) v.headText.textContent = text; // one built later gets it then (UI.pageBuilt)
+      if (v && v.built) { // one built later gets it then (UI.pageBuilt)
+        v.headText.dataset.literal = '';
+        v.headText.textContent = text;
+      }
     }
     for (const e of document.querySelectorAll('[data-dir="m2p"]')) e.textContent = p.toMe;
     for (const e of document.querySelectorAll('[data-dir="p2m"]')) e.textContent = p.fromMe;
     // Sentences and route heads with the real name ({name}, {the}, {them}).
-    const sp = UI.sidePeer ? UI.sidePeer(p) : p;
+    const sp = UI.sidePeer ? UI.sidePeer(p, connected) : p;
     for (const e of document.querySelectorAll('[data-peer]')) {
       if (!e.closest('[data-literal]')) { const named = UI.namedHere && UI.namedHere(e); const filled = t(e.dataset.peer, named ? p : sp); e.textContent = !named && UI.sideText ? UI.sideText(filled, sp) : filled; } // this device, the other device; Connection keeps names
     }

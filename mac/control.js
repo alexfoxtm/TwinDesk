@@ -309,7 +309,8 @@ const UI = {
   // peer — a 1 Hz round trip is not part of UI.peer — does not walk the document again.
   names(s, root) {
     const p = UI.peer(s);
-    const sig = JSON.stringify(p);
+    const connected = !!(s?.client || s?.phone?.connected);
+    const sig = JSON.stringify([p, connected]);
     const scope = root && root.querySelectorAll ? root : null;
     if (!scope && sig === namesSig) return p;
     if (!scope) namesSig = sig;
@@ -317,11 +318,13 @@ const UI = {
     for (const e of q('[data-side]')) e.textContent = p[e.dataset.side];
     for (const e of q('[data-os]')) e.className = `os-ico ${UI.osClass(p.ico || p.os)}`;
     for (const e of q('.route')) e.setAttribute('aria-label', I18n.t('From {from} to {to}', { from: e.firstChild.textContent, to: e.lastChild.textContent }));
+    const sp = UI.sidePeer ? UI.sidePeer(p, connected) : p;
     for (const e of q('[data-peer]')) {
       if (e.closest('[data-literal]')) continue;
-      const q = UI.namedHere && UI.namedHere(e) ? p : sp; // this device, the other device; Connection keeps names
-      const filled = e.dataset.peer.replace(/\{(\w+)\}/g, (m, k) => (k in q ? q[k] : m));
-      e.textContent = q === sp && UI.sideText ? UI.sideText(filled, sp) : filled;
+      const named = UI.namedHere && UI.namedHere(e);
+      const vars = named ? p : sp;
+      const filled = e.dataset.peer.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+      e.textContent = !named && UI.sideText ? UI.sideText(filled, sp) : filled;
     }
     return p;
   },

@@ -27,3 +27,10 @@ Upstream main was [`90abecc7bec3d9b56849e00a81d765d9dfb556d0`](https://github.co
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [f80e22df15d8768a0acacb333b8f1668cb0aa1d1](https://github.com/InukaAsith/TwinDesk/commit/f80e22df15d8768a0acacb333b8f1668cb0aa1d1), [@InukaAsith](https://github.com/InukaAsith) | Adapted General › Debug and Back in Multi-device on Mac, Windows and Linux. General shows the existing two-minute activity status. Moved Phone Files’ Saving and Shared folders behind the toolbar gear, including while file browsing is unavailable. Starting a new import returns to the browser. The upstream changelog hunk was omitted. |
+
+December 2, 2026. Fork base `1100a9fbd3a306fad95dcdcca4351e87578323fd`.
+Upstream main was [`90abecc7bec3d9b56849e00a81d765d9dfb556d0`](https://github.com/InukaAsith/TwinDesk/commit/90abecc7bec3d9b56849e00a81d765d9dfb556d0).
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [6a4b56184069812cc4faad8f20e07c0f46c52e19](https://github.com/InukaAsith/TwinDesk/commit/6a4b56184069812cc4faad8f20e07c0f46c52e19), [@InukaAsith](https://github.com/InukaAsith) | Adapted the localized “this computer” fallback for Share screen and other peer text in both desktop modes. The name pass retains Connection names and keeps device names literal in screen headings. |

@@ -120,10 +120,10 @@
   UI.dirOne = (a, b) => UI.el('div', { class: 'card dir-one' }, [a, b].filter(Boolean));
   // Names on every page but Connection: words, never a device's name.
   UI.namedHere = (e) => !!e.closest('#page-connection, [data-literal]');
-  UI.sidePeer = (p) => {
+  UI.sidePeer = (p, connected = true) => {
     const mesh = !!document.querySelector('.app-name .mesh-pill:not(.portable-pill)');
     const cap = (x) => (x ? x.charAt(0).toUpperCase() + x.slice(1) : x);
-    const me = I18n.t('this device');
+    const me = I18n.t(connected ? 'this device' : 'this computer');
     const other = mesh ? I18n.t('other devices') : I18n.t('the other device'); // never a device's name (Connection keeps names)
     return { ...p, me, Me: cap(me), name: other, Name: cap(other), the: other, them: other, device: other, there: other, plural: mesh };
   };
