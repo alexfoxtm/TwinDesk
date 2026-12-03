@@ -41,3 +41,10 @@ Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.co
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [6302a1797851929952d268d9cf70c56e03cc7a42](https://github.com/InukaAsith/TwinDesk/commit/6302a1797851929952d268d9cf70c56e03cc7a42), [@InukaAsith](https://github.com/InukaAsith) | Removed the `ACCESS_LOCAL_NETWORK` declaration from TwinDesk Phone and TV so both SDK 36 apps use Android 17's implicit LAN grant through `INTERNET`. Adapted the source regression to check both sides of that permission contract. The upstream changelog and release version changes were omitted. |
+
+December 3, 2026. Fork base `713034aa0730fa62d5e0e09b141f3879f68158d8`.
+Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.com/InukaAsith/TwinDesk/commit/b0c41dab5b40b3bd3001ff83aae160d8162e0b8b).
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [f30879048213c80f11f307bb042f7663fc52a386](https://github.com/InukaAsith/TwinDesk/commit/f30879048213c80f11f307bb042f7663fc52a386), [@Pengusto](https://github.com/Pengusto) | Ported the five Jump to a device card strings across all seven shared locales and the hint inset below the monitor map. |
