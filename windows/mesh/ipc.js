@@ -2,6 +2,7 @@
 // Main-window actions (preload-app.js → here). Every value is validated by settings.apply().
 const { ipcMain, dialog, shell, BrowserWindow, clipboard, Menu, app } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const P = require('../../shared/protocol.js');
 const { receivedDir } = require('../../shared/received.js');
 const { LINKS } = require('../../shared/about.js');
@@ -397,7 +398,26 @@ function setupIpc(ctx) {
     return r.canceled || !r.filePaths.length ? '' : r.filePaths[0];
   });
   handle('deckRun', (a) => { const d = ctx.deck && ctx.deck(); return d && a && typeof a === 'object' ? d.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false }; }); // Try
-  handle('deckState', (o) => { const d = ctx.deck && ctx.deck(); return d ? d.state(false, o === 'mix').catch(() => ({})) : {}; }); // sound devices, Bluetooth devices, displays
+  const controlURL = pathToFileURL(path.join(__dirname, 'app.html')).href;
+  const fromDeckWindow = ({ sender, senderFrame }) => {
+    const win = ctx.getControlWindow?.();
+    return win && !win.isDestroyed() && sender === win.webContents && senderFrame &&
+      senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  };
+  ipcMain.handle('deckState', (event, o) => {
+    if (o === true && !fromDeckWindow(event)) return {};
+    const d = ctx.deck && ctx.deck();
+    return d ? d.state(o === true, o === 'mix').catch(() => ({})) : {};
+  });
+  ipcMain.handle('deckObs', (event) => {
+    const d = fromDeckWindow(event) && ctx.deck && ctx.deck();
+    return d ? d.obsConfig() : null;
+  });
+  ipcMain.handle('deckSetObs', (event, v) => {
+    if (!fromDeckWindow(event) || !require('../../shared/obs.js').validObsSettings(v)) return { on: false };
+    const d = ctx.deck && ctx.deck();
+    return d ? d.setObs(v) : { on: false };
+  });
   // Remote tab: each phone's Remote page here (shared/perphone.js phoneRemote).
   handle('setRemote', (m) => {
     if (!m || typeof m !== 'object') return;

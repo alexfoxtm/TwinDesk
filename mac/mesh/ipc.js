@@ -1083,7 +1083,17 @@ function setupIpc(ctx) {
   ipcMain.handle('soundSpeakers', (_e, list) => { if (Array.isArray(list) && list.length <= 32 && ctx.audio && ctx.audio.setSpeakers) ctx.audio.setSpeakers(list); }); // this Mac's speakers, from the settings window
   ipcMain.handle('soundOwn', (_e, v) => { const o = ctx.ownSound; if (!o) return; if (Array.isArray(v) && v.length <= 8) o.set(v); else if (v && typeof v === 'object' && typeof v.mode === 'string') o.mode(v.mode); else if (v && typeof v === 'object' && typeof v.def === 'string') o.setDefault(v.def); }); // This Mac: System default or Choose devices (shared/own-sound.js)
   ipcMain.handle('soundVolume', (_e, level) => require('../../shared/sound-local.js').volume('darwin', ctx.helper, level).catch(() => ({ volume: null })));
-  ipcMain.handle('deckState', () => (ctx.deck ? ctx.deck.state().catch(() => ({})) : {})); // its sound, Bluetooth and display pickers
+  const fromDeckWindow = (event) => {
+    const win = ctx.getControlWindow?.();
+    return win && !win.isDestroyed() && event.sender === win.webContents && fromControl(event);
+  };
+  ipcMain.handle('deckState', (event, o) => {
+    if (o === true && !fromDeckWindow(event)) return {};
+    return ctx.deck ? ctx.deck.state(o === true, o === 'mix').catch(() => ({})) : {};
+  });
+  ipcMain.handle('deckObs', (event) => (fromDeckWindow(event) && ctx.deck ? ctx.deck.obsConfig() : null));
+  ipcMain.handle('deckSetObs', (event, v) =>
+    (fromDeckWindow(event) && require('../../shared/obs.js').validObsSettings(v) && ctx.deck ? ctx.deck.setObs(v) : { on: false }));
   ipcMain.handle('phoneListCameras', () => (ctx.phone && ctx.phone.bridge ? ctx.phone.bridge.listCameras() : [])); // Camera: the phone's cameras
   const setNotifs = actions.setNotifs;
   actions.setNotifs = (partial) => {

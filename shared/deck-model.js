@@ -161,9 +161,7 @@
       }
       case 'nav': {
         const w = what('next');
-        const to = idOf(a.to);
-        if ((w === 'page' || w === 'space') && !to) return { k: 'none' };
-        return w === 'page' || w === 'space' ? { k, what: w, to } : { k, what: w };
+        return w === 'page' || w === 'space' ? { k, what: w, to: idOf(a.to) || '' } : { k, what: w };
       }
       case 'widget': return { k, what: what('clock') };
       default: return { k: 'none' };
@@ -276,9 +274,9 @@
     }).filter(Boolean);
     const out = { v: 2, swipe: { pages: sw.pages !== false, spaces: sw.spaces !== false }, orient, look: look(src.look), spaces };
     if (!spaces.length) return normalize(starter());
-    // Navigate to a page or space that's gone: nothing.
+    // Keep the tile editable after its destination is removed.
     const fix = (a) => {
-      if (a.k === 'nav' && (a.what === 'page' || a.what === 'space') && !ids.has(a.to)) return { k: 'none' };
+      if (a.k === 'nav' && (a.what === 'page' || a.what === 'space') && a.to && !ids.has(a.to)) return { ...a, to: '' };
       return a;
     };
     for (const s of spaces) for (const p of s.pages || []) for (const t of p.tiles) t.action = fix(t.action);

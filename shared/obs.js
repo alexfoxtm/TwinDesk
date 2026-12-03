@@ -29,6 +29,12 @@ function ws() {
   return WS;
 }
 
+function validObsSettings(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value) &&
+    Number.isInteger(value.port) && value.port >= 1 && value.port <= 65535 &&
+    (value.pass === null || (typeof value.pass === 'string' && value.pass.length <= 200));
+}
+
 // obs-websocket 5's answer to its challenge: base64(sha256(base64(sha256(pass + salt)) + challenge)).
 function authOf(pass, salt, challenge) {
   const secret = crypto.createHash('sha256').update(pass + salt).digest('base64');
@@ -182,4 +188,4 @@ function unseal(v) {
   return '';
 }
 
-module.exports = { Obs, authOf, seal, unseal, REQ, WHY, DEFAULT_PORT };
+module.exports = { Obs, authOf, seal, unseal, REQ, WHY, DEFAULT_PORT, validObsSettings };

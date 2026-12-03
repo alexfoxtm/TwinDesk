@@ -557,7 +557,7 @@ function startDeck(o) {
     save: (l) => any().setLayout(l),
     exec: (a) => any().exec(a),
     apps: () => base.sys.apps(),
-    state: (obs) => any().state(!!obs),
+    state: (obs, mix) => any().state(!!obs, !!mix),
     // OBS Studio's port and password ({port, pass}: pass '' keeps it, null clears it), and whether it answers.
     obsConfig: () => { const c = o.settings().deckObs || {}; return { port: c.port || obsMod().DEFAULT_PORT, hasPass: !!c.pass }; },
     setObs: async (v) => {

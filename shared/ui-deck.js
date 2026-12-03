@@ -538,10 +538,14 @@
             out.push(obsSetup(o));
             break;
           }
-          case 'nav':
-            if (a.what === 'page') out.push(field(t('Page'), pick(space().pages.map((x) => ({ value: x.id, label: x.name })), a.to, (to) => act({ to }))));
-            if (a.what === 'space') out.push(field(t('Space'), pick(L.spaces.map((x) => ({ value: x.id, label: x.name })), a.to, (to) => act({ to }))));
+          case 'nav': {
+            const isPage = a.what === 'page';
+            if (!isPage && a.what !== 'space') break;
+            const options = (isPage ? space().pages : L.spaces).map((x) => ({ value: x.id, label: x.name }));
+            if (!a.to) options.unshift({ value: '', label: isPage ? t('Choose a page') : t('Choose a space') });
+            out.push(field(isPage ? t('Page') : t('Space'), pick(options, a.to, (to) => act({ to }))));
             break;
+          }
           default:
         }
         return out;
@@ -552,7 +556,7 @@
       function obsSetup(o) {
         const status = el('span', { class: 'deck-field-hint', text: !o ? t('Checking OBS Studio…') : o.on ? t('Connected to OBS Studio') : t(o.why || 'OBS isn’t running') });
         const port = input(String((obsCfg && obsCfg.port) || 4455), () => {}, { inputmode: 'numeric', maxlength: 5, class: 'deck-obs-port' });
-        const pass = el('input', { type: 'password', value: '', attrs: { placeholder: obsCfg && obsCfg.hasPass ? t('Saved: type to change') : t('Password'), autocomplete: 'off' } });
+        const pass = el('input', { type: 'password', value: '', attrs: { maxlength: 200, placeholder: obsCfg && obsCfg.hasPass ? t('Saved: type to change') : t('Password'), autocomplete: 'off' } });
         const save = UI.button(t('Connect'), async () => {
           if (!api.deckSetObs) return;
           save.disabled = true;

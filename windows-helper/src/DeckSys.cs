@@ -8,7 +8,7 @@
 //   deckBtRadio {on}; deckBtConnect {id, on}: an audio device's services on or off (as Settings'
 //     Connect and Disconnect do)
 //   deckBright -> {displays: [{id, name, level, internal}]}; deckBrightSet {id, level} (id "" = all):
-//     the built-in panel through the display driver, external monitors through DDC/CI
+//     the built-in panel through the display driver, else WMI; external monitors through DDC/CI
 //   deckWinFront -> {wid}; deckMinWins -> {windows}: the minimized ones; deckWinFrame {wid, x, y, w, h}: restored, then to that visible frame;
 //     deckWinOp {wid, op: min|max|close|restore}
 //   deckSys {what: lock|sleep|screenoff|darkmode|dnd, on?}
@@ -18,6 +18,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Management; // WMI brightness (build.cmd references System.Management.dll)
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -319,7 +320,63 @@ namespace MacShare
             return levels;
         }
 
+        // Some internal panels expose brightness through WMI when the LCD driver does not.
+        static int WmiGet()
+        {
+            try
+            {
+                using (ManagementObjectSearcher query = new ManagementObjectSearcher("root\\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE"))
+                using (ManagementObjectCollection panels = query.Get())
+                    foreach (ManagementObject panel in panels)
+                        using (panel)
+                        {
+                            object brightness = panel["CurrentBrightness"];
+                            if (brightness is byte && (byte)brightness <= 100) return (byte)brightness;
+                        }
+            }
+            catch (ManagementException) { }
+            catch (COMException) { }
+            catch (UnauthorizedAccessException) { }
+            return -1;
+        }
+
+        static bool WmiSet(int level)
+        {
+            bool any = false;
+            byte brightness = (byte)Math.Max(0, Math.Min(100, level));
+            try
+            {
+                using (ManagementObjectSearcher query = new ManagementObjectSearcher("root\\WMI", "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE"))
+                using (ManagementObjectCollection panels = query.Get())
+                    foreach (ManagementObject panel in panels)
+                        using (panel)
+                        {
+                            object result = panel.InvokeMethod("WmiSetBrightness", new object[] { 1u, brightness });
+                            if (result is uint && (uint)result == 0) any = true;
+                        }
+            }
+            catch (ManagementException) { }
+            catch (COMException) { }
+            catch (UnauthorizedAccessException) { }
+            return any;
+        }
+
         static int PanelGet()
+        {
+            int lcd = LcdGet();
+            return lcd >= 0 ? lcd : WmiGet();
+        }
+
+        static void PanelSet(int level)
+        {
+            try { LcdSet(level); }
+            catch (Exception)
+            {
+                if (!WmiSet(level)) throw;
+            }
+        }
+
+        static int LcdGet()
         {
             IntPtr h = Lcd();
             if (h == INVALID) return -1;
@@ -334,7 +391,7 @@ namespace MacShare
             finally { CloseHandle(h); }
         }
 
-        static void PanelSet(int level)
+        static void LcdSet(int level)
         {
             IntPtr h = Lcd();
             if (h == INVALID) throw new Exception("No built-in display");
