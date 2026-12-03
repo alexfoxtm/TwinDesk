@@ -18,7 +18,7 @@ UI.tab({
   badge: (s) => (s.kvm.mouse && s.kvm.linked && !s.kvmState.paused ? 'on' : ''),
   build(body) {
     const { el, api } = UI;
-    const portals = window.CursorPortalsUI ? CursorPortalsUI.create() : null; // Cursor portals (shared/ui-cursor-portals.js)
+    const portals = typeof CursorPortalsUI !== 'undefined' ? CursorPortalsUI.create() : null; // Cursor portals (shared/ui-cursor-portals.js)
     const t = (...args) => I18n.t(...args);
     const set = (partial) => api.setKvm(partial);
 
@@ -67,6 +67,7 @@ UI.tab({
       UI.card(t('Not on the same network'), [bleRow]),
       UI.card(t('Right now'), [status], { cls: 'keep-on' }),
       UI.note('info', t('Which device each edge of the screen leads to: Multi-device › Layout.')),
+      ...(portals ? [portals.el] : []),
     );
 
     function render(s) {

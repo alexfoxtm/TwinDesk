@@ -2,6 +2,8 @@
 // Hotkey layout (upstream 8249ef7a): the picker leaves the Keyboard page. That commit does not put it
 // on the Mouse page, so this fork keeps the same select, saved keys.hotkey and keep-on card there,
 // in one-to-one and Multi-device. Keyboard-only switching stays on Keyboard and hides in Multi-device.
+// The five guarded Mouse pages also get one portals case: the card is built when CursorPortalsUI is the
+// classic-script binding, and left out when that script is absent. Mac Direct is unchanged.
 // Run: node shared/test/hotkey-picker.js
 'use strict';
 
@@ -140,7 +142,16 @@ function state(over = {}) {
   };
 }
 
-function load(kit, page) {
+function portalCard() {
+  const wrap = new Element('div');
+  wrap.className = 'card-wrap cp-card';
+  const title = new Element('span');
+  title.textContent = 'Cursor portals';
+  wrap.append(title);
+  return { el: wrap, update() {} };
+}
+
+function load(kit, page, portals) {
   const calls = { keys: [], kvm: [] };
   const document = {
     activeElement: null,
@@ -173,11 +184,15 @@ function load(kit, page) {
     removeEventListener() {},
     dispatchEvent() {},
     KvmMapUI: { create: () => ({ el: new Element('div'), update() {} }) },
-    CursorPortalsUI: { create: () => ({ el: new Element('div'), update() {} }) },
   };
+  if (portals === 'lexical') ctx.__portalsCard = portalCard();
+  else if (portals !== 'absent') ctx.CursorPortalsUI = { create: () => ({ el: new Element('div'), update() {} }) };
   ctx.window = ctx;
   vm.createContext(ctx);
   for (const file of [kit, page]) {
+    if (portals === 'lexical' && file === page) {
+      vm.runInContext('const CursorPortalsUI = { create() { return __portalsCard; } };', ctx, { filename: 'shared/ui-cursor-portals.js' });
+    }
     vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), ctx, { filename: file });
     if (ctx.UI && typeof ctx.UI.dirSection !== 'function') {
       ctx.UI.dirSection = (rows) => {
@@ -202,7 +217,7 @@ function load(kit, page) {
   const tab = ctx.UI.tabs.find((item) => item.id === (page.includes('keyboard') ? 'keyboard' : 'cursor'));
   const body = new Element('div');
   const render = tab.build(body);
-  return { calls, body, render };
+  return { calls, body, render, ctx };
 }
 
 function keyboard(os) {
@@ -303,6 +318,22 @@ for (const os of ['mac', 'linux', 'windows']) {
   meshKeyboardRestart(os, keyboard(os));
   mouse(os, `${os}/ui-cursor.js`);
   mouse(os, `${os}/mesh/ui-cursor.js`);
+}
+
+// One case per guarded renderer. Mac Direct keeps its unconditional CursorPortalsUI.create().
+for (const [os, page] of [
+  ['mac', 'mac/mesh/ui-cursor.js'],
+  ['windows', 'windows/ui-cursor.js'],
+  ['windows', 'windows/mesh/ui-cursor.js'],
+  ['linux', 'linux/ui-cursor.js'],
+  ['linux', 'linux/mesh/ui-cursor.js'],
+]) {
+  const kit = os === 'mac' ? 'mac/control.js' : `${os}/ui-kit.js`;
+  const loaded = load(kit, page, 'lexical');
+  assert.equal(loaded.ctx.CursorPortalsUI, undefined, `${page} module is a lexical binding, not window.CursorPortalsUI`);
+  assert.ok(cardWrap(loaded.body, 'Cursor portals'), `${page} constructs the card when the module is loaded`);
+  const absent = load(kit, page, 'absent');
+  assert.equal(cardWrap(absent.body, 'Cursor portals'), undefined, `${page} does not construct the card when the module is absent`);
 }
 
 console.log('hotkey picker: keyboard switching is one-to-one; the saved shortcut stays on Mouse for direct and mesh');

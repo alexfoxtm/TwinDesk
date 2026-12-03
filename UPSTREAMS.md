@@ -48,3 +48,11 @@ Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.co
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [f30879048213c80f11f307bb042f7663fc52a386](https://github.com/InukaAsith/TwinDesk/commit/f30879048213c80f11f307bb042f7663fc52a386), [@Pengusto](https://github.com/Pengusto) | Ported the five Jump to a device card strings across all seven shared locales and the hint inset below the monitor map. |
+
+December 3, 2026. Fork base `b694a73c1a46fee5bbf34fbdc33155f3d5566df0`.
+Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.com/InukaAsith/TwinDesk/commit/b0c41dab5b40b3bd3001ff83aae160d8162e0b8b).
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [68282f8d70105691ab06e9e10107917ce8f84f61](https://github.com/InukaAsith/TwinDesk/commit/68282f8d70105691ab06e9e10107917ce8f84f61), [@Pengusto](https://github.com/Pengusto), [#398](https://github.com/InukaAsith/TwinDesk/pull/398) | Adapted the Mac Multi-device Mouse guard to the classic-script `CursorPortalsUI` binding. Mac Direct already calls that binding and is unchanged. |
+| [b0c41dab5b40b3bd3001ff83aae160d8162e0b8b](https://github.com/InukaAsith/TwinDesk/commit/b0c41dab5b40b3bd3001ff83aae160d8162e0b8b), [@InukaAsith](https://github.com/InukaAsith), [#398](https://github.com/InukaAsith/TwinDesk/pull/398), [#399](https://github.com/InukaAsith/TwinDesk/pull/399) | Adapted the same guard on Windows and Linux, Direct and Multi-device, and appended the card on those four flat Mouse pages. The module still has to be loaded. The card's own switch, permission and support state are unchanged. The upstream changelog hunk was omitted. |
