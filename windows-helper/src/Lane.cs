@@ -103,11 +103,12 @@ namespace MacShare
                     if (key == null || ip == null) throw new Exception("bad lane start");
                     int role = Json.Str(c, "role", "") == "host" ? 0 : 1;
                     double p = Json.Num(c, "port", 0);
+                    moveRing.Retire(0);
                     started = td_start(role, key, ip, (ushort)(p > 0 && p < 65536 ? p : 0), callback, IntPtr.Zero) == 1;
                     if (driveLane == 0) driving = false;
                     if (!started) throw new Exception("lane start failed");
                     break;
-                case "stop": td_stop(); started = false; if (driveLane == 0) driving = false; break;
+                case "stop": moveRing.Retire(0); td_stop(); started = false; if (driveLane == 0) driving = false; break;
                 case "active": td_active(Json.Bool(c, "on", false) ? 1 : 0); break;
                 case "route":
                     uint r = U32(c, "route");
@@ -120,11 +121,18 @@ namespace MacShare
                     byte[] b = Encoding.UTF8.GetBytes(text);
                     td_send_event(b, (UIntPtr)b.Length, U32(c, "es"));
                     break;
-                case "driven": td_driven(U32(c, "route"), Json.Num(c, "speed", 1)); break;
+                case "driven":
+                    uint drivenRoute = U32(c, "route");
+                    moveRing.Drive(0, drivenRoute);
+                    td_driven(drivenRoute, Json.Num(c, "speed", 1));
+                    break;
                 case "hold": td_hold(Json.Bool(c, "on", false) ? 1 : 0); break;
                 case "fence":
+                    uint fenceRoute = U32(c, "route");
+                    if (!moveRing.IsDriven(0, fenceRoute)) break;
+                    Drain(); // queued lane motion must precede the fenced input
                     double fx, fy;
-                    if (td_fence_apply(U32(c, "route"), U32(c, "mn"), Json.Num(c, "cx", 0), Json.Num(c, "cy", 0), out fx, out fy) == 1) inject(fx, fy);
+                    if (td_fence_apply(fenceRoute, U32(c, "mn"), Json.Num(c, "cx", 0), Json.Num(c, "cy", 0), out fx, out fy) == 1) inject(fx, fy);
                     break;
                 case "done": td_done(U32(c, "es")); break;
                 default: throw new Exception("unknown lane op " + op);
@@ -146,6 +154,7 @@ namespace MacShare
                     if (key == null || ip == null) throw new Exception("bad lane start");
                     int role = Json.Str(c, "role", "") == "host" ? 0 : 1;
                     double p = Json.Num(c, "port", 0);
+                    moveRing.Retire(lid);
                     bool ok = td_lane_start(lid, role, key, ip, (ushort)(p > 0 && p < 65536 ? p : 0), callback, new IntPtr(lid)) == 1;
                     if (ok) laneStarted.Add(lid); else laneStarted.Remove(lid);
                     if (driveLane == lid) driving = false;
@@ -153,6 +162,7 @@ namespace MacShare
                     break;
                 case "stop":
                 case "close":
+                    moveRing.Retire(lid);
                     if (op == "close") td_lane_close(lid); else td_lane_stop(lid);
                     laneStarted.Remove(lid);
                     if (driveLane == lid) { driving = false; driveLane = 0; }
@@ -169,11 +179,18 @@ namespace MacShare
                     byte[] b = Encoding.UTF8.GetBytes(text);
                     td_lane_send_event(lid, b, (UIntPtr)b.Length, U32(c, "es"));
                     break;
-                case "driven": td_lane_driven(lid, U32(c, "route"), Json.Num(c, "speed", 1)); break;
+                case "driven":
+                    uint drivenRoute = U32(c, "route");
+                    moveRing.Drive(lid, drivenRoute);
+                    td_lane_driven(lid, drivenRoute, Json.Num(c, "speed", 1));
+                    break;
                 case "hold": td_lane_hold(lid, Json.Bool(c, "on", false) ? 1 : 0); break;
                 case "fence":
+                    uint fenceRoute = U32(c, "route");
+                    if (!moveRing.IsDriven(lid, fenceRoute)) break;
+                    Drain(); // queued lane motion must precede the fenced input
                     double fx, fy;
-                    if (td_lane_fence_apply(lid, U32(c, "route"), U32(c, "mn"), Json.Num(c, "cx", 0), Json.Num(c, "cy", 0), out fx, out fy) == 1) inject(fx, fy);
+                    if (td_lane_fence_apply(lid, fenceRoute, U32(c, "mn"), Json.Num(c, "cx", 0), Json.Num(c, "cy", 0), out fx, out fy) == 1) inject(fx, fy);
                     break;
                 case "done": td_lane_done(lid, U32(c, "es")); break;
                 default: throw new Exception("unknown lane op " + op);
@@ -225,7 +242,7 @@ namespace MacShare
                 switch (kind)
                 {
                     case TD_MOVE:
-                        Queue(dx, dy);
+                        Queue((uint)lane, dx, dy);
                         break;
                     case TD_EVENT:
                         int n = (int)len.ToUInt32();
@@ -257,13 +274,10 @@ namespace MacShare
             catch (Exception) { /* never throw into the lane's thread */ }
         }
 
-        // The lane's moves to the UI thread without allocating: a fixed ring, and one posted message
-        // to a message-only window per batch (not a delegate per move, as BeginInvoke would be).
-        const int RING = 1024;
+        // One posted window message per batch, and one injection per drain.
         const uint WM_LANE = 0x8000 + 0x4C; // WM_APP + 'L'
-        static readonly double[] ring = new double[RING * 2];
-        static readonly object ringGate = new object();
-        static int head, tail, posted;
+        static readonly LaneMoveRing moveRing = new LaneMoveRing();
+        static int posted;
         static Sink sink;
         static readonly IntPtr HWND_MESSAGE = new IntPtr(-3);
 
@@ -284,43 +298,21 @@ namespace MacShare
             }
         }
 
-        static void Queue(double dx, double dy)
+        public static void RetireDriven() { moveRing.Retire(); }
+
+        static void Queue(uint lane, double dx, double dy)
         {
-            lock (ringGate)
-            {
-                if (head - tail < RING)
-                {
-                    int i = (head % RING) * 2;
-                    ring[i] = dx;
-                    ring[i + 1] = dy;
-                    head++;
-                }
-                else // full (the UI thread is stuck): add to the newest, nothing is lost
-                {
-                    int i = ((head - 1) % RING) * 2;
-                    ring[i] += dx;
-                    ring[i + 1] += dy;
-                }
-            }
-            if (sink != null && Interlocked.Exchange(ref posted, 1) == 0) PostMessage(sink.Handle, WM_LANE, IntPtr.Zero, IntPtr.Zero);
+            if (!moveRing.Enqueue(lane, dx, dy)) return;
+            if (sink != null && Interlocked.Exchange(ref posted, 1) == 0 &&
+                !PostMessage(sink.Handle, WM_LANE, IntPtr.Zero, IntPtr.Zero))
+                Interlocked.Exchange(ref posted, 0); // a later move can retry a failed post
         }
 
         static void Drain()
         {
             Interlocked.Exchange(ref posted, 0); // a move from now on posts again
-            for (;;)
-            {
-                double dx, dy;
-                lock (ringGate)
-                {
-                    if (tail == head) return;
-                    int i = (tail % RING) * 2;
-                    dx = ring[i];
-                    dy = ring[i + 1];
-                    tail++;
-                }
-                inject(dx, dy);
-            }
+            double dx, dy;
+            if (moveRing.TryDrainCoalesced(out dx, out dy)) inject(dx, dy);
         }
     }
 }

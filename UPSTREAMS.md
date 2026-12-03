@@ -56,3 +56,10 @@ Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.co
 | --- | --- |
 | [68282f8d70105691ab06e9e10107917ce8f84f61](https://github.com/InukaAsith/TwinDesk/commit/68282f8d70105691ab06e9e10107917ce8f84f61), [@Pengusto](https://github.com/Pengusto), [#398](https://github.com/InukaAsith/TwinDesk/pull/398) | Adapted the Mac Multi-device Mouse guard to the classic-script `CursorPortalsUI` binding. Mac Direct already calls that binding and is unchanged. |
 | [b0c41dab5b40b3bd3001ff83aae160d8162e0b8b](https://github.com/InukaAsith/TwinDesk/commit/b0c41dab5b40b3bd3001ff83aae160d8162e0b8b), [@InukaAsith](https://github.com/InukaAsith), [#398](https://github.com/InukaAsith/TwinDesk/pull/398), [#399](https://github.com/InukaAsith/TwinDesk/pull/399) | Adapted the same guard on Windows and Linux, Direct and Multi-device, and appended the card on those four flat Mouse pages. The module still has to be loaded. The card's own switch, permission and support state are unchanged. The upstream changelog hunk was omitted. |
+
+December 3, 2026. Fork base `991811c98789fef1b7a2f752a5f878f87c790639`.
+Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.com/InukaAsith/TwinDesk/commit/b0c41dab5b40b3bd3001ff83aae160d8162e0b8b).
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [a97ef05c9b1dfd705a796be90b0585496ffeb55e](https://github.com/InukaAsith/TwinDesk/commit/a97ef05c9b1dfd705a796be90b0585496ffeb55e), [Alex Hughes](https://github.com/hughesyadaddy), [#392](https://github.com/InukaAsith/TwinDesk/pull/392), [#393](https://github.com/InukaAsith/TwinDesk/pull/393) | Adapted the Windows helper to coalesce the active lane's pending moves once per UI drain. A matching fence drains before input, and a peer or route change or Stop retires pending motion. Kept the existing immediate lane event delivery and Node ordering. |

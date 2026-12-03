@@ -79,7 +79,7 @@ namespace MacShare
                 e["silentMs"] = (double)silentMs;
                 Emit(e);
             };
-            capture.ReleaseInjected = delegate { smoother.Clear(); stylus.Leave(); touch.Leave(); injector.ReleaseAll(); }; // the emergency return (Crossing.cs)
+            capture.ReleaseInjected = delegate { Lane.RetireDriven(); smoother.Clear(); stylus.Leave(); touch.Leave(); injector.ReleaseAll(); }; // the emergency return (Crossing.cs)
             smoother = new Smoother(delegate (double x, double y) { invoker.BeginInvoke((MethodInvoker)delegate { injector.Move(x, y); }); });
             Action<double, double> laneMove = injector.Move; // one delegate, not one per move
             Lane.Init(delegate (double x, double y) { smoother.Flush(laneMove); laneMove(x, y); }, Emit); // the input lane (Lane.cs)
@@ -362,7 +362,11 @@ namespace MacShare
                         }
                         break;
                     case "crossingFlags": capture.RemoteCrossingBits = (int)Json.Num(c, "flags", 0) & 15; break;
-                    case "emergencyActive": capture.SetEmergencyActive(Json.Bool(c, "on", false)); break;
+                    case "emergencyActive":
+                        bool emergencyActive = Json.Bool(c, "on", false);
+                        if (!emergencyActive) Lane.RetireDriven();
+                        capture.SetEmergencyActive(emergencyActive);
+                        break;
                     case "shelfWatch": capture.ShelfWatch = Json.Bool(c, "on", false); break; // File Shelf: a shaken drag opens it
                     case "capture":
                         if (Json.Bool(c, "on", false)) capture.Begin(Json.Bool(c, "mouse", true), Json.Bool(c, "keyboard", true));
