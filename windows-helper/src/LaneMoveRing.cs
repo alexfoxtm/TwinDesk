@@ -43,6 +43,10 @@ namespace MacShare
             }
         }
 
+        public void Clear()
+        {
+            lock (gate) head = tail = 0;
+        }
 
         public bool Enqueue(uint lane, double dx, double dy)
         {

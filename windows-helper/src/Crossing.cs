@@ -121,6 +121,7 @@ namespace MacShare
             if (!Emergency.Matches(code, LocalCrossingBits())) return false;
             emergencyGate.Stop();
             Injector.Blocked = true;
+            Lane.RetireDriven();
             if (capturing) Stop(null, 0);
             else if (ReleaseInjected != null) ReleaseInjected();
             DisarmForEmergency();

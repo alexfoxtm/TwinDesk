@@ -299,6 +299,7 @@ namespace MacShare
         }
 
         public static void RetireDriven() { moveRing.Retire(); }
+        public static void ClearQueuedMoves() { moveRing.Clear(); }
 
         static void Queue(uint lane, double dx, double dy)
         {

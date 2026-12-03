@@ -352,7 +352,7 @@ namespace MacShare
                         using (panel)
                         {
                             object result = panel.InvokeMethod("WmiSetBrightness", new object[] { 1u, brightness });
-                            if (result is uint && (uint)result == 0) any = true;
+                            if (result == null || (result is uint && (uint)result == 0)) any = true;
                         }
             }
             catch (ManagementException) { }

@@ -51,6 +51,10 @@ class LaneMoveRingTest
         Check(ring.Enqueue(3, 8, 9), false, "old peer after partner changes");
         Check(ring.TryDrainCoalesced(out dx, out dy), false, "old motion retired");
         Check(ring.Enqueue(4, 10, 11), true, "active motion");
+        ring.Clear();
+        Check(ring.TryDrainCoalesced(out dx, out dy), false, "secure desktop exit clears pending motion");
+        Check(ring.IsDriven(4, 2), true, "secure desktop exit keeps the current fence");
+        Check(ring.Enqueue(4, 10, 11), true, "motion continues on the same route");
         ring.Retire(3);
         Check(ring.IsDriven(4, 2), true, "stale stop leaves the active peer");
         ring.Retire();
