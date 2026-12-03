@@ -17,8 +17,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16 Live Updates: a file transfer's progress on the lock screen and in the status bar (Notify.files) -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <!-- Android 17 (target 37): finding and reaching computers on this network (Discovery.kt, Link.kt) -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Android 17 grants LAN access through INTERNET while targetSdk is 36.
+         Revisit ACCESS_LOCAL_NETWORK and its runtime request when targeting SDK 37. -->
     <!-- General › Linked with Android (CompanionLink.kt): while a computer is linked, Android lets TwinDesk run, use data and start its service in the background; and tells it when that computer is near -->
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND" />

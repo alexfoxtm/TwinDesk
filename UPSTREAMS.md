@@ -34,3 +34,10 @@ Upstream main was [`90abecc7bec3d9b56849e00a81d765d9dfb556d0`](https://github.co
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [6a4b56184069812cc4faad8f20e07c0f46c52e19](https://github.com/InukaAsith/TwinDesk/commit/6a4b56184069812cc4faad8f20e07c0f46c52e19), [@InukaAsith](https://github.com/InukaAsith) | Adapted the localized “this computer” fallback for Share screen and other peer text in both desktop modes. The name pass retains Connection names and keeps device names literal in screen headings. |
+
+December 2, 2026. Fork base `8aa18b5d4b70f46971a6723ac96290d41d1995eb`.
+Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.com/InukaAsith/TwinDesk/commit/b0c41dab5b40b3bd3001ff83aae160d8162e0b8b).
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [6302a1797851929952d268d9cf70c56e03cc7a42](https://github.com/InukaAsith/TwinDesk/commit/6302a1797851929952d268d9cf70c56e03cc7a42), [@InukaAsith](https://github.com/InukaAsith) | Removed the `ACCESS_LOCAL_NETWORK` declaration from TwinDesk Phone and TV so both SDK 36 apps use Android 17's implicit LAN grant through `INTERNET`. Adapted the source regression to check both sides of that permission contract. The upstream changelog and release version changes were omitted. |
