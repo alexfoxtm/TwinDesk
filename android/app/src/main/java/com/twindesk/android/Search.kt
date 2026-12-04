@@ -25,7 +25,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +42,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -128,14 +132,14 @@ fun SearchScreen(pages: List<Pair<String, String>>, go: (String) -> Unit) {
     val found = remember(q, items) { Search.match(q, items).take(20) }
     val focus = remember { FocusRequester() }
     val close = { Search.open.value = false }
+    val searchLabel = tr("Search settings and features")
     androidx.activity.compose.BackHandler { close() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxSize().background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.End) {
-            Text(
-                tr("Cancel"), color = pal.accent, fontSize = 16.sp,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { close() }.padding(horizontal = 12.dp, vertical = 12.dp),
-            )
+            TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(tr("Cancel"), color = pal.accent)
+            }
         }
         if (found.isEmpty()) {
             Text(
@@ -160,17 +164,19 @@ fun SearchScreen(pages: List<Pair<String, String>>, go: (String) -> Unit) {
         AuroraCommandBar(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()) {
             Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
             Box(Modifier.weight(1f)) {
-                if (q.isEmpty()) Text(tr("Search settings and features"), color = pal.muted, fontSize = 16.sp, maxLines = 1)
+                if (q.isEmpty()) Text(searchLabel, color = pal.muted, fontSize = 16.sp, maxLines = 1)
                 BasicTextField(
                     q, { q = it }, singleLine = true,
                     textStyle = TextStyle(color = pal.text, fontSize = 16.sp),
                     cursorBrush = SolidColor(pal.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { found.firstOrNull()?.let { close(); go(it.page) } }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = searchLabel },
                 )
             }
-            if (q.isNotEmpty()) Text("✕", color = pal.muted, fontSize = 15.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { q = "" }.padding(8.dp))
+            if (q.isNotEmpty()) IconButton(onClick = { q = "" }, modifier = Modifier.size(48.dp)) {
+                Icon(Ico.close, tr("Clear"), tint = pal.muted, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }

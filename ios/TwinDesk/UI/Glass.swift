@@ -306,6 +306,7 @@ struct DenseRow<Trailing: View>: View {
     var hint: String = ""
     var hintColor: Color = .secondary
     var divider = true
+    var wrapsText = false
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
         VStack(spacing: 0) {
@@ -316,8 +317,10 @@ struct DenseRow<Trailing: View>: View {
                         .frame(width: 30)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if !hint.isEmpty { Text(hint).font(.caption).foregroundStyle(hintColor).lineLimit(2) }
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(wrapsText ? nil : 1)
+                    if !hint.isEmpty {
+                        Text(hint).font(.caption).foregroundStyle(hintColor).lineLimit(wrapsText ? nil : 2)
+                    }
                 }
                 Spacer(minLength: 8)
                 // Buttons keep their size (two capsules beside a long hint were squeezed into circles);
@@ -383,8 +386,10 @@ struct CardHeader: View {
 // A page: its cards on the dark background, a large title, one or two columns.
 struct PageScroll<Content: View>: View {
     let title: String
+    var columnBreakpoint: CGFloat = twoColumnsAt
     @ViewBuilder var content: () -> Content
     @Environment(\.branded) private var branded
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         GeometryReader { g in
             ScrollView {
@@ -396,7 +401,7 @@ struct PageScroll<Content: View>: View {
                     }.pageWidth().rise()
                 }
             }
-            .environment(\.pageWide, g.size.width >= twoColumnsAt)
+            .environment(\.pageWide, g.size.width >= columnBreakpoint && !typeSize.isAccessibilitySize)
         }
         .background(Backdrop())
         .navigationTitle(branded ? "" : title)

@@ -324,7 +324,7 @@ internal fun AuroraPairCard(modifier: Modifier = Modifier, onClick: () -> Unit) 
 @Composable
 internal fun AuroraDeviceGrid(core: Core, version: Int, onConnection: Boolean, openOverview: () -> Unit, openConnection: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") version
-    val devices = shellDevicesFrom(core)
+    val devices = shellDevicesFrom(core).filterNot { it.connected }
     val showAdd = auroraShowsPairCard(onConnection)
     if (devices.isEmpty() && !showAdd) return
     Column(Modifier.padding(bottom = 16.dp)) {

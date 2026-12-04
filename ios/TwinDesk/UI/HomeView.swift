@@ -10,15 +10,15 @@ import UniformTypeIdentifiers
 struct OverviewView: View {
     @EnvironmentObject var core: Core
     @EnvironmentObject var ui: AppUI
+    @Environment(\.horizontalSizeClass) private var width
     @State private var picking = false
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
 
     var body: some View {
-        PageScroll(title: tr("Overview")) {
-            SearchFieldButton()
+        PageScroll(title: tr("Overview"), columnBreakpoint: 720) {
+            Hero(overview: true)
             Columns {
-                Hero()
                 if core.connected { actions }
                 if core.connected && core.mesh.devices.count >= 2 { MeshCard() }
                 else { ComputersCard() }
@@ -28,20 +28,11 @@ struct OverviewView: View {
                 if core.connected, let n = core.media.now { NowPlayingCard(now: n) }
                 if core.connected { UnlockCard() }
                 if core.connected { PcClipCard(); PcNotifsCard() }
-                if !core.connected {
-                    VStack(alignment: .leading, spacing: 10) {
-                        CardHeader(symbol: "link", color: TDColor.accent, title: core.hosts.isEmpty ? tr("Pair a computer") : tr("Connect"),
-                                   detail: core.hosts.isEmpty ? tr("TwinDesk on a Mac, PC or Linux computer") : tr("Pick one in Connection"))
-                        Button(tr("Open Connection")) { ui.open(.connection) }.primaryButton()
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .auroraPanel()
-                }
             }
             // At the bottom: this TwinDesk runs out within 7 days (its own provisioning profile); off in App refresh.
             // Only for a TwinDesk a computer installed (AltStore and SideStore refresh their own).
             if core.signer.homeCard, core.signer.mine, Signer.expires > 0, Signer.expires - Date().timeIntervalSince1970 < 7 * 86400 { ExpiryCard() }
+            if width != .regular { SearchFieldButton() }
         }
         .onAppear { core.computers.look(true); core.mesh.look(true) }
         .onDisappear { core.computers.look(false); core.mesh.look(false) }
@@ -227,32 +218,54 @@ struct ExpiryCard: View {
 // under it, Disconnect / Connect.
 struct Hero: View {
     @EnvironmentObject var core: Core
+    @EnvironmentObject var ui: AppUI
+    var overview = false
 
     var body: some View {
-        let host = core.host ?? core.hosts.first
+        let host = core.connected || core.state == "connecting" ? core.host : nil
         let phone = core.peerMode ? core.peer : nil
         let live = core.connected || phone != nil
         let connecting = core.state == "connecting"
+        let pairing = core.pair != nil
+        let single = core.hosts.count == 1 ? core.hosts.first : nil
         VStack(alignment: .leading, spacing: 14) {
             AuroraDeviceLabel(
-                symbol: phone.map { $0.peerOs == "ios" ? "iphone" : "iphone.gen2" } ?? osSymbol(host?.os ?? "mac"),
-                name: phone?.peerName ?? host?.name ?? tr("Computer"),
+                symbol: phone.map { $0.peerOs == "ios" ? "iphone" : "iphone.gen2" } ?? host.map { osSymbol($0.os) } ?? "link",
+                name: phone?.peerName ?? host?.name ?? core.pair?.name ?? single?.name
+                    ?? (core.hosts.isEmpty ? tr("No computer paired") : tr("Paired computers")),
                 status: live ? tr("Connected") + " · " + linkText : linkText,
-                active: live, waiting: connecting
+                active: live, waiting: connecting || pairing
             )
-            Divider()
-            Text(phone.map { tr("Connected to {name}. The pages show what it can do.", ["name": $0.peerName]) } ?? statusText)
-                .font(.subheadline)
-                .foregroundStyle(core.message.isEmpty || live ? Color.secondary : TDColor.text)
-                .fixedSize(horizontal: false, vertical: true)
+            if !live && !connecting && !pairing {
+                Text(core.message.isEmpty ? setupHint : core.message)
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let phone {
-                Button(tr("Disconnect"), role: .destructive) { phone.disconnect() }.secondaryButton()
-            } else if core.connected {
-                Button(tr("Disconnect"), role: .destructive) { core.disconnect() }.secondaryButton()
-            } else if connecting {
-                ProgressView()
-            } else if let host = core.hosts.first {
-                Button(tr("Connect to {name}", ["name": host.name])) { core.connect(host) }.primaryButton()
+                let id = phone.peerId
+                disconnect { if core.peerMode && core.peer.peerId == id { phone.disconnect() } }
+            } else if core.connected, let host {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { connectedActions(for: host.id) }
+                    VStack(alignment: .leading, spacing: 8) { connectedActions(for: host.id) }
+                }
+            } else if connecting || pairing {
+                if core.pair?.phase != "failed" { ProgressView().accessibilityHidden(true) }
+            } else if overview {
+                if let single {
+                    Button {
+                        guard !core.connected, !core.peerMode, core.state != "connecting", core.pair == nil,
+                              let saved = core.hosts.first(where: { $0.id == single.id }) else { return }
+                        core.connect(saved)
+                    } label: { Text(tr("Connect to {name}", ["name": single.name])).frame(minHeight: 44) }
+                        .primaryButton()
+                } else {
+                    Button { ui.open(.connection) } label: {
+                        Label(core.hosts.isEmpty ? tr("Pair a computer") : tr("Choose a computer"), systemImage: "arrow.right")
+                            .frame(minHeight: 44)
+                    }
+                    .primaryButton()
+                }
             }
         }
         .padding(16)
@@ -262,22 +275,36 @@ struct Hero: View {
 
     private var linkText: String {
         if core.peerMode { return tr("Phone") }
+        if let pair = core.pair { return pair.phase == "failed" ? pair.error : tr("Pairing…") }
         switch core.state {
         case "connected":
             let via = core.link.viaTailnet ? "Tailscale" : core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : Discovery.hasEthernet ? tr("Ethernet") : "Wi-Fi"
             return [core.rttMs.map { "\($0) ms" }, via].compactMap { $0 }.joined(separator: " · ")
-        case "connecting": return core.pair != nil ? tr("Pairing…") : tr("Connecting…")
+        case "connecting": return tr("Connecting…")
         default: return tr("Not connected")
         }
     }
 
-    private var statusText: String {
-        if core.connected {
-            return core.link.viaTailnet ? tr("Connected over Tailscale.") : tr("Connected. Clipboard, files and screens go both ways.")
+    private var setupHint: String {
+        core.hosts.isEmpty ? tr("Open TwinDesk on the computer, on the same Wi-Fi.") : tr("Open TwinDesk on the computer to connect.")
+    }
+
+    @ViewBuilder private func connectedActions(for id: String) -> some View {
+        if overview && Modules.isOn(.receive, core.store) {
+            Button {
+                guard core.connected, core.host?.id == id else { return }
+                ui.cover = .viewer
+            } label: {
+                Label(tr("Show screen"), systemImage: "display").frame(minHeight: 44)
+            }
+            .primaryButton()
         }
-        if core.state == "connecting" { return tr("Connecting to {name}…", ["name": core.host?.name ?? tr("the computer")]) }
-        if !core.message.isEmpty { return core.message }
-        return core.hosts.isEmpty ? tr("Pick a computer in Nearby, or connect by address.") : tr("Open TwinDesk on the computer to connect.")
+        disconnect { if core.connected && core.host?.id == id { core.disconnect() } }
+    }
+
+    private func disconnect(_ action: @escaping () -> Void) -> some View {
+        Button(role: .destructive, action: action) { Text(tr("Disconnect")).frame(minHeight: 44) }
+            .secondaryButton()
     }
 }
 
@@ -382,19 +409,25 @@ struct Artwork: View {
 
 struct ConnectionView: View {
     @EnvironmentObject var core: Core
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var address = ""
     @State private var sure: String? // the paired computer whose Forget was pressed once (Forget? to confirm)
     @State private var spin = 0.0
 
     var body: some View {
-        PageScroll(title: tr("Connection")) {
-            Columns {
+        PageScroll(title: tr("Connection"), columnBreakpoint: 720) {
+            if core.connected || core.peerMode || core.state == "connecting" || core.pair != nil || !core.message.isEmpty {
                 Hero()
+            }
+            Columns {
+                if !core.hosts.isEmpty { pairedCard }
                 nearbyCard
-                pairedCard
             } right: {
-                EmbeddedConnectionCard(network: core.embeddedNetwork)
                 addressCard
+            }
+            Columns {
+                EmbeddedConnectionCard(network: core.embeddedNetwork)
+            } right: {
                 usbCard
             }
             // Phones and tablets (Peer), at the bottom as on Android.
@@ -420,8 +453,8 @@ struct ConnectionView: View {
         DenseCard(title: tr("Nearby")) {
             Button {
                 core.discovery.refresh()
-                withAnimation(.easeInOut(duration: 0.6)) { spin += 360 }
-            } label: { Image(systemName: "arrow.clockwise").rotationEffect(.degrees(spin)) }
+                if !reduceMotion { withAnimation(.easeInOut(duration: 0.6)) { spin += 360 } }
+            } label: { Image(systemName: "arrow.clockwise").rotationEffect(.degrees(spin)).frame(width: 44, height: 44) }
                 .buttonStyle(.borderless).accessibilityLabel(tr("Look again"))
         } content: {
             let list = core.nearby
@@ -433,7 +466,7 @@ struct ConnectionView: View {
                          hint: core.discovery.error, hintColor: TDColor.warn, divider: false) { EmptyView() }
             }
             let viaBle = bleOnly
-            if list.isEmpty && viaBle.isEmpty {
+            if list.isEmpty && viaBle.isEmpty && core.discovery.error.isEmpty {
                 DenseRow(title: tr("Looking for computers…"), hint: tr("Open TwinDesk on the computer, on the same Wi-Fi."), divider: !core.discovery.error.isEmpty) {
                     ProgressView()
                 }
@@ -461,7 +494,7 @@ struct ConnectionView: View {
         let going = (mine && core.state == "connecting") || core.pair?.name == f.name
         DenseRow(symbol: osSymbol(f.os), title: f.name,
                  hint: going ? (core.pair != nil ? tr("Pairing…") : tr("Connecting…")) : f.invited ? tr("{address} · wants to connect", ["address": f.address]) : f.address,
-                 divider: !first) {
+                 divider: !first, wrapsText: true) {
             if going { ProgressView() }
             if online { Pill(text: tr("Connected")) }
             else if known != nil && !going { Pill(text: tr("Paired"), color: TDColor.muted) }
@@ -480,16 +513,13 @@ struct ConnectionView: View {
 
     private var pairedCard: some View {
         DenseCard(title: tr("Paired")) {
-            if core.hosts.isEmpty {
-                DenseRow(title: tr("Nothing paired yet"), hint: tr("Pair with a computer in Nearby."), divider: false) { EmptyView() }
-            }
             ForEach(Array(core.hosts.enumerated()), id: \.element.id) { i, h in
                 let online = core.host?.id == h.id && core.connected
                 let near = core.nearby.contains { $0.id == h.id }
                 DenseRow(symbol: osSymbol(h.os), title: h.name,
                          hint: online ? tr("Connected") : near ? tr("Nearby · last seen {ago}", ["ago": ago(h.lastSeen)]) :
                             h.address.isEmpty ? tr("Paired over Tailscale") : tr("Last seen {ago} at {address}", ["ago": ago(h.lastSeen), "address": h.address]),
-                         divider: i > 0) {
+                         divider: i > 0, wrapsText: true) {
                     if online { Pill(text: tr("Online")) }
                     else { Button(core.connected || core.peer.connected ? tr("Switch") : tr("Connect")) { core.connect(h) }.secondaryButton() }
                     Button(sure == h.id ? tr("Forget?") : tr("Forget"), role: sure == h.id ? .destructive : nil) {
@@ -509,21 +539,28 @@ struct ConnectionView: View {
 
     // ---- by address, or a QR code ----
 
+    private var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var addressCard: some View {
-        DenseCard(title: tr("Pair")) {
+        DenseCard(title: tr("Pair a computer")) {
             DenseRow(symbol: "qrcode.viewfinder", title: tr("Scan the computer’s QR code"),
-                     hint: tr("In TwinDesk on the computer: Connection › Pair with a QR code. Scan it with the Camera app."), divider: false) { EmptyView() }
-            VStack(spacing: 0) {
+                     hint: tr("In TwinDesk on the computer: Connection › Pair with a QR code. Scan it with the Camera app."),
+                     divider: false, wrapsText: true) { EmptyView() }
+            VStack(alignment: .leading, spacing: 0) {
                 Divider().overlay(TDColor.line)
-                HStack(spacing: 10) {
-                    Image(systemName: "number").font(.system(size: 17, weight: .medium)).foregroundStyle(TDColor.text.opacity(0.85)).frame(width: 30)
-                    TextField(tr("Computer’s address, e.g. 192.168.1.20"), text: $address)
-                        .font(.subheadline)
-                        .keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .onSubmit { if !address.isEmpty { core.pairAddress(address) } }
-                    Button(tr("Connect")) { core.pairAddress(address) }.primaryButton().controlSize(.small).disabled(address.isEmpty)
+                Text(tr("Pair by address"))
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.top, 10)
+                HStack(spacing: 8) {
+                    TextField("192.168.1.20", text: $address)
+                        .font(.subheadline).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel(tr("Computer’s address"))
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .frame(minHeight: 44)
+                        .onSubmit { if !trimmedAddress.isEmpty { core.pairAddress(trimmedAddress) } }
+                    Button { core.pairAddress(trimmedAddress) } label: { Text(tr("Pair")).frame(minHeight: 44) }
+                        .primaryButton().disabled(trimmedAddress.isEmpty)
                 }
-                .padding(.vertical, 9)
             }
         }
     }
@@ -532,7 +569,7 @@ struct ConnectionView: View {
         DenseCard(title: tr("USB cable")) {
             DenseRow(symbol: "cable.connector", title: core.link.wired ? tr("Connected through the cable") : core.usb.ready ? tr("{computerName} is on the cable", ["computerName": core.usb.computerName ?? tr("A computer")]) : tr("Not plugged in"),
                      hint: tr("On a cable the session, the screen and files go through it: faster than Wi-Fi. TwinDesk moves onto it by itself."),
-                     divider: false) {
+                     divider: false, wrapsText: true) {
                 if core.link.wired { Pill(text: tr("In use")) } else if core.usb.ready { Pill(text: tr("Ready"), color: TDColor.accent) }
             }
             // On the cable to a computer not paired yet: pair through it (no Wi-Fi needed).
@@ -576,7 +613,7 @@ private struct EmbeddedConnectionCard: View {
         DenseCard(title: "Tailscale") {
             DenseRow(symbol: "network", title: status, hint: network.statusMessage.isEmpty
                      ? tr("Use the same Tailscale account on this device and your Mac.")
-                     : network.statusMessage, divider: false) {
+                     : network.statusMessage, divider: false, wrapsText: true) {
                 if !network.busy {
                     switch network.state {
                     case .stopped, .error:
