@@ -12,9 +12,6 @@ internal class ViewerRetry(private val now: () -> Long) {
         generation++
     }
 
-    private fun samePair(a: Host, b: Host) =
-        a.os == "mac" && b.os == "mac" && a.id == b.id && a.fp == b.fp && a.token == b.token
-
     fun opened(viewer: Any, host: Host, route: Link.TrustedRoute) {
         cancel()
         if (host.os == "mac" && route.id == host.id && route.fp == host.fp) {
@@ -24,12 +21,12 @@ internal class ViewerRetry(private val now: () -> Long) {
 
     fun closed(host: Host?, retain: Boolean) {
         generation++
-        admission = admission?.takeIf { host != null && retain && samePair(it.peer, host) }?.copy(retained = true)
+        admission = admission?.takeIf { host != null && retain && it.peer.sameWidgetPair(host) }?.copy(retained = true)
     }
 
     fun reconnect(viewer: Any, host: Host, route: Link.TrustedRoute, welcomedAt: Long): Boolean {
         val prior = admission ?: return false
-        if (prior.viewer !== viewer || !samePair(prior.peer, host)) { cancel(); return false }
+        if (prior.viewer !== viewer || !prior.peer.sameWidgetPair(host)) { cancel(); return false }
         if (!prior.retained || prior.socket === route.marker || route.id != host.id || route.fp != host.fp ||
             now() >= welcomedAt + 12_000L) return false
         admission = Admission(viewer, host, route.marker)

@@ -242,7 +242,6 @@ class ForkUpdate(private val core: Core, private val install: (File, String) -> 
     }
 
     companion object {
-        private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
         internal fun parseOffer(m: JSONObject, packageName: String, currentCode: Long): Offer {
             fun integer(key: String): Long {
                 val value = m.opt(key) as? Number ?: throw IllegalArgumentException()
