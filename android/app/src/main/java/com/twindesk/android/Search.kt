@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -128,44 +130,47 @@ fun SearchScreen(pages: List<Pair<String, String>>, go: (String) -> Unit) {
     val close = { Search.open.value = false }
     androidx.activity.compose.BackHandler { close() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Column(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(50)).background(pal.card).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Ico.search, null, tint = pal.muted, modifier = Modifier.size(20.dp))
-                Box(Modifier.padding(start = 10.dp).weight(1f)) {
-                    if (q.isEmpty()) Text(tr("Search settings and features"), color = pal.faint, fontSize = 16.sp, maxLines = 1)
-                    BasicTextField(
-                        q, { q = it }, singleLine = true,
-                        textStyle = TextStyle(color = pal.text, fontSize = 16.sp),
-                        cursorBrush = SolidColor(pal.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { found.firstOrNull()?.let { close(); go(it.page) } }),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    )
-                }
-                if (q.isNotEmpty()) Text("✕", color = pal.muted, fontSize = 15.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { q = "" }.padding(6.dp))
-            }
-            Text(tr("Cancel"), color = pal.accent, fontSize = 16.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { close() }.padding(horizontal = 10.dp, vertical = 8.dp))
+    Column(Modifier.fillMaxSize().background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.End) {
+            Text(
+                tr("Cancel"), color = pal.accent, fontSize = 16.sp,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { close() }.padding(horizontal = 12.dp, vertical = 12.dp),
+            )
         }
         if (found.isEmpty()) {
             Text(
                 if (q.isBlank()) tr("Try “share pc audio to phone”, “dark mode” or “send a file”") else tr("Nothing found"),
-                color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             itemsIndexed(found) { i, it ->
                 Column {
                     if (i > 0) Box(Modifier.padding(start = 4.dp).fillMaxWidth().height(1.dp).background(pal.line))
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { close(); go(it.page) }.padding(horizontal = 6.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable { close(); go(it.page) }.padding(horizontal = 6.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(it.title, color = pal.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Text(if (it.isPage) tr("Page") else it.where, color = pal.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 10.dp))
                     }
                 }
             }
+        }
+        AuroraCommandBar(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()) {
+            Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
+            Box(Modifier.weight(1f)) {
+                if (q.isEmpty()) Text(tr("Search settings and features"), color = pal.muted, fontSize = 16.sp, maxLines = 1)
+                BasicTextField(
+                    q, { q = it }, singleLine = true,
+                    textStyle = TextStyle(color = pal.text, fontSize = 16.sp),
+                    cursorBrush = SolidColor(pal.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { found.firstOrNull()?.let { close(); go(it.page) } }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
+            if (q.isNotEmpty()) Text("✕", color = pal.muted, fontSize = 15.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { q = "" }.padding(8.dp))
         }
     }
 }
@@ -173,12 +178,11 @@ fun SearchScreen(pages: List<Pair<String, String>>, go: (String) -> Unit) {
 // More's search field: a tap opens Search.
 @Composable
 fun SearchField() {
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 14.dp).height(46.dp).clip(RoundedCornerShape(50)).background(pal.card)
-            .clickable { Search.open.value = true }.padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Ico.search, null, tint = pal.muted, modifier = Modifier.size(20.dp))
-        Text(tr("Search settings and features"), color = pal.faint, fontSize = 16.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+    AuroraCommandBar(Modifier.fillMaxWidth().padding(bottom = 14.dp), onClick = { Search.open.value = true }) {
+        Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
+        Text(
+            tr("Search settings and features"), color = pal.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

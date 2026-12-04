@@ -23,7 +23,7 @@ android {
         targetSdk = 36
         // Keep the fork's update sequence above the last distributed versionCode (30201).
         versionCode = 100_000 + forkBuild
-        versionName = "3.3.0"
+        versionName = "3.3.2"
         buildConfigField("int", "FORK_BUILD", forkBuild.toString())
         buildConfigField("String", "NETEM_PEER", "\"\"")
         buildConfigField("String", "NETEM_ADDRESS", "\"\"")
