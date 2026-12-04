@@ -1,8 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The app's window, laid out like TwinDesk on the Mac: a sidebar with the TwinDesk logo and the
-// pages in the Mac's groups (Display, Input, Share, More, then General and About), each page a
-// heading with its main switch over cards of rows. On a phone held upright the sidebar becomes
-// tabs along the bottom (the rest under More). The building blocks are in Ui.kt.
+// The app's window. Aurora (shared/aurora-shell.css) is the shell: a sidebar on a tablet and on a
+// book fold, tabs along the bottom on a phone and on a tabletop fold, device cards on Overview and
+// Connection, and the command for search. Each page stays a heading over its own cards. The
+// building blocks are in Ui.kt.
 package com.twindesk.android
 
 import androidx.lifecycle.Lifecycle
@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -97,6 +98,7 @@ import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -387,8 +389,14 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { tab = it; more = false }
         MainActivity.openTab.value = null
     }
-    val folded = LocalWindowHinge.current.value?.splitsWindow == true
-    val wide = LocalConfiguration.current.screenWidthDp >= 600 && !folded
+    val hinge = LocalWindowHinge.current.value
+    val folded = hinge?.splitsWindow == true
+    val book = folded && hinge.vertical
+    val wide = !folded && LocalConfiguration.current.screenWidthDp >= 600
+    // A book fold gives the controls pane a full-height side, so the sidebar lives there. A tabletop
+    // fold keeps the bottom bar in the lower pane. Width, not the device model, decides the rest.
+    val sideNav = wide || book
+    val showDock = sideNav || (folded && !book && LocalConfiguration.current.screenWidthDp >= 600)
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
     if (!shell.adbOff) adbAsked = false
@@ -504,6 +512,8 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     // Keep the open page and its back history in the same composition slots through a pose change.
     val history = remember { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
     val go = { t: Tab, m: Boolean ->
+        // A flat tablet keeps every destination in the sidebar, so Back is the system's. A phone and
+        // either fold keep the stack, including after the window turns from tabletop into a book.
         if (!wide && (tab to more) != (t to m)) {
             history.add(tab to more)
             if (history.size > 40) history.removeAt(0)
@@ -516,28 +526,39 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         while (!shown(core, back.first) && history.isNotEmpty()) back = history.removeAt(history.lastIndex)
         if (shown(core, back.first)) { tab = back.first; more = back.second }
     }
-    val shape = if (wide) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     FoldLayout(
-        Modifier.background(pal.content).safeDrawingPadding(),
-        flatControls = if (wide) FlatControls.Start else FlatControls.Bottom,
+        Modifier.background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding(),
+        flatControls = if (sideNav) FlatControls.Start else FlatControls.Bottom,
         content = {
             Column(Modifier.fillMaxSize()) {
-                if (!wide && !more && tab == BOTTOM.first()) CoreUpdates(core) { TopIdentity(core, it) }
-                else Spacer(Modifier.height(10.dp))
-                Column(Modifier.weight(1f).fillMaxWidth()
-                    .padding(end = if (wide) 10.dp else 0.dp, bottom = if (wide) 10.dp else 0.dp)
-                    .clip(shape).background(pal.sheet)) {
-                    if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.weight(1f)) { go(it, false) } }
-                    else Page(core, resumed, tab, Modifier.weight(1f)) { if (shown(core, it)) go(it, false) }
+                CoreUpdates(core) { version ->
+                    @Suppress("UNUSED_EXPRESSION") version
+                    AuroraTopBar(
+                        title = if (more) tr("More") else navLabel(core, tab),
+                        peer = linkStatus(core),
+                        live = core.host != null || (core.host == null && core.peer.connected),
+                        waiting = core.host == null && !core.peer.connected && (core.link.pair != null || core.link.state == "connecting"),
+                    )
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.fillMaxSize()) { go(it, false) } }
+                    else Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) go(it, false) }
+                }
+                if (showDock) AuroraCommandBar(
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+                    onClick = { Search.open.value = true },
+                ) {
+                    Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
+                    Text(tr("Search settings and features"), color = pal.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
         },
         controls = {
-            if (wide) {
-                CoreUpdates(core) { Sidebar(core, it, tab) { go(it, false) } }
+            if (sideNav) {
+                CoreUpdates(core) { Sidebar(core, it, tab, book) { go(it, false) } }
             } else {
                 val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
-                Box(Modifier.align(Alignment.BottomCenter).background(pal.sheet)) {
+                Box(Modifier.align(Alignment.BottomCenter)) {
                     PhoneBottomChrome(buildList {
                         for (t in BOTTOM) add(BottomDest(
                             if (t == Tab.Connection) tr("Connect") else tr(t.title),
@@ -546,11 +567,9 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                         add(BottomDest(tr("More"), Ico.more, more || tab !in BOTTOM, false) { go(tab, true) })
                     }, search = if (NavOrder.searchButton(core.store)) {
                         {
-                            Box(
-                                Modifier.size(60.dp).shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
-                                    .clip(RoundedCornerShape(50)).background(pal.card).clickable { Search.open.value = true },
-                                contentAlignment = Alignment.Center,
-                            ) { Icon(Ico.search, tr("Search"), tint = pal.text, modifier = Modifier.size(24.dp)) }
+                            AuroraCommandBar(Modifier.size(48.dp), onClick = { Search.open.value = true }) {
+                                Icon(Ico.search, tr("Search"), tint = pal.text, modifier = Modifier.size(17.dp))
+                            }
                         }
                     } else null)
                 }
@@ -559,120 +578,65 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     )
 }
 
-// The top of the sidebar: the logo, TwinDesk, and who is connected (the Mac's `.identity`).
+private fun navLabel(core: Core, t: Tab) =
+    if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title)
+
+// The top of the sidebar: the mark and the name. The connection sits in the top bar.
 @Composable
-private fun Identity(core: Core, v: Int, logo: Int) {
-    @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
+private fun Identity(logo: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Logo(logo)
-        Column(Modifier.padding(start = 12.dp)) {
-            Text("TwinDesk", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = pal.text)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val h = core.host
-                val ph = core.peer.takeIf { h == null && it.connected }
-                Dot(when { h != null || ph != null -> pal.good; core.link.pair != null || core.link.state == "connecting" -> pal.warn; else -> pal.faint }, 7)
-                Text(
-                    when {
-                        h != null -> h.name + " · " + tr(core.net.via) + (core.link.rttMs?.let { " · $it ms" } ?: "")
-                        ph != null -> ph.peerName + " · " + tr("Phone")
-                        core.link.pair != null -> tr("Pairing…")
-                        core.link.state == "connecting" -> tr("Connecting…")
-                        else -> tr("Not connected")
-                    },
-                    color = pal.muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-        }
+        Text("TwinDesk", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = pal.text, modifier = Modifier.padding(start = 9.dp))
     }
 }
 
 @Composable
-private fun Sidebar(core: Core, v: Int, tab: Tab, go: (Tab) -> Unit) {
+private fun Sidebar(core: Core, v: Int, tab: Tab, fillWidth: Boolean, go: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    Column(Modifier.width(250.dp).fillMaxHeight().background(pal.sidebar).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 14.dp)) {
-        Box(Modifier.padding(start = 4.dp, bottom = 18.dp)) { Identity(core, v, 54) }
-        SearchField() // Search.kt
-        Devices(core, v) { go(Tab.Overview) }
-        var group: String? = null
-        val custom = NavOrder.load(core.store) != null // arranged: no groups' gaps
-        for (t in ordered(core).filter { shown(core, it) }) {
-            val g = if (custom && t.group != "bottom") "" else t.group
-            if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(pal.line))
-            else if (group != null && g != group) Spacer(Modifier.height(10.dp))
-            group = g
-            NavItem(t.icon, t.colors, if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title), tab == t, isOn(core, t)) { go(t) }
+    val wash = Color(0x138A5CFF)
+    Column(
+        Modifier.then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(AuroraSide)).fillMaxHeight()
+            .background(pal.panel)
+            .drawBehind {
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color.Transparent, 1f to wash))
+            }
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+    ) {
+        Box(Modifier.padding(start = 4.dp, bottom = 12.dp)) { Identity(40) }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Devices(core, v) { go(Tab.Overview) }
+            var group: String? = null
+            val custom = NavOrder.load(core.store) != null // arranged: no groups' gaps
+            for (t in ordered(core).filter { shown(core, it) }) {
+                val g = if (custom && t.group != "bottom") "" else t.group
+                if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(pal.edge))
+                else if (g.isNotEmpty() && g != group) AuroraSectionLabel(tr(g))
+                group = g
+                NavItem(t.icon, t.colors, navLabel(core, t), tab == t, isOn(core, t)) { go(t) }
+            }
         }
+        AuroraThisPhone(core.store.deviceName, Modifier.padding(top = 8.dp))
     }
 }
 
-// Under the identity, as the computers' sidebars have them: the connected computer or phone, then
-// the paired ones nearby. Tap the connected one: Overview; another: connect it (the session moves).
+// The same devices as Overview. A tap resolves the id again, then runs that device's own action.
 @Composable
 private fun Devices(core: Core, v: Int, open: () -> Unit) {
-    @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    val link = core.link
-    val peer = core.peer
-    val host = core.host
-    val phone = peer.connected && host == null
-    class Dev(val id: String, val name: String, val isPhone: Boolean, val connected: Boolean, val sub: String, val go: () -> Unit)
-    val list = mutableListOf<Dev>()
-    if (host != null) list += Dev(host.id, host.name, false, true, tr(core.net.via) + (link.rttMs?.let { " · $it ms" } ?: ""), open)
-    if (phone) list += Dev(peer.peerId, peer.peerName, true, true, tr("Phone · Connected"), open)
-    for (h in core.hosts()) {
-        if (h.id == host?.id || !core.isNear(h.id)) continue
-        val connecting = link.state == "connecting" && link.host?.id == h.id
-        list += Dev(h.id, h.name, false, false, if (connecting) tr("Connecting…") else tr("Nearby · Tap to connect")) {
-            if (peer.connected) peer.disconnect()
-            if (host != null) core.switchTo(h) else core.connect(h)
-        }
-    }
-    if (peer.on) for (f in peer.nearby()) {
-        if (!peer.isPaired(f.id) || (phone && f.id == peer.peerId)) continue
-        list += Dev(f.id, f.name, true, false, if (peer.waitingFor == f.id) tr("Requesting connection…") else tr("Nearby · Tap to connect")) { peer.connect(f) }
-    }
-    if (list.isEmpty()) return
-    Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (d in list) {
-            val shape = RoundedCornerShape(12.dp)
-            Row(
-                Modifier.fillMaxWidth().clip(shape)
-                    .background(if (d.connected) pal.accentSoft else pal.card)
-                    .border(1.dp, if (d.connected) pal.accent.copy(alpha = 0.7f) else pal.line, shape)
-                    .clickable(onClick = d.go).padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(pal.content), contentAlignment = Alignment.Center) {
-                    Icon(if (d.isPhone) Ico.phone else Ico.display, null, tint = if (d.connected) pal.accent else pal.muted, modifier = Modifier.size(20.dp))
-                }
-                Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                    Text(d.name, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(d.sub, color = pal.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (d.connected) Dot(pal.good, 7)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TopIdentity(core: Core, v: Int) {
-    @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)) { Identity(core, v, 36) }
+    AuroraDeviceColumn(core, v, open)
 }
 
 @Composable
 private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, go: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        PageHead(tr("More"), "")
         SearchField() // Search.kt
         MacCard {
             ordered(core).filter { it !in BOTTOM && shown(core, it) }.forEachIndexed { i, t ->
                 Column {
-                    if (i > 0) Box(Modifier.padding(start = 58.dp).fillMaxWidth().height(1.dp).background(pal.line))
-                    Row(Modifier.fillMaxWidth().clickable { go(t) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Tile(t.icon, t.colors, 30)
-                        Text(if (t == Tab.Drop && core.drop.unread() > 0) "${tr(t.title)} ${core.drop.unread()}" else tr(t.title), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                    if (i > 0) Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(1.dp).background(pal.line))
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go(t) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(t.icon, null, tint = pal.text, modifier = Modifier.size(18.dp))
+                        Text(navLabel(core, t), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
                         if (wifiOnly(core, t)) Text(tr("Wi-Fi Direct"), color = pal.muted, fontSize = 12.sp)
                         if (isOn(core, t)) Dot(pal.good, 7)
                         Text("›", color = pal.faint, fontSize = 20.sp, modifier = Modifier.padding(start = 8.dp))
@@ -766,8 +730,8 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     val me = core.store.deviceName
     val ip = remember(v) { core.adb.address() } // this phone's Wi-Fi address, for pairing by address on the computer
     if (!connection && host != null) PageHead(host.name, listOfNotNull(tr("Connected"), tr(core.net.via), link.rttMs?.let { "$it ms" }).joinToString(" · "))
-    else if (LocalConfiguration.current.screenWidthDp >= 600) PageHead(tr("Connection"), listOf(me, ip).filter { it.isNotEmpty() }.joinToString(" · "))
     else PageHead(tr("Connection"), listOf(me, ip).filter { it.isNotEmpty() }.joinToString(" · "))
+    AuroraDeviceGrid(core, v, connection, openOverview = { openTab(Tab.Overview) }, openConnection = { openTab(Tab.Connection) })
 
     // The computer rang this phone: Stop here too (and on its notification).
     if (core.dev.ringing) Row(

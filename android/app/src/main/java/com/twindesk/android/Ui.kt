@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +75,8 @@ data class Palette(
     val text: Color, val muted: Color, val faint: Color, val good: Color, val warn: Color, val bad: Color, val trackOff: Color, val hover: Color,
     val chip: Color = Color.Transparent, // inner containers and tonal buttons (the phone's look)
     val sheet: Color = Color.Transparent, // the phone: the big rounded container the pages sit in
+    val edge: Color = Color(0x21000000), // Aurora hairline: text at 13%
+    val panel: Color = Color.Transparent, // Aurora cards, sidebar and top bar
 )
 
 private val Light = Palette(
@@ -133,15 +136,17 @@ fun Theme(content: @Composable () -> Unit) {
     // big rounded off-white sheet under it, white cards on that, light grey inner containers.
     // The phone: the background behind the branding a touch of the accent; the sheet a lighter
     // version of it, the cards lighter again (in dark mode too), the inner parts a step above those.
-    val outer = androidx.compose.ui.graphics.lerp(if (dark) Color(0xFF0B0B0E) else Color(0xFFEDEDF2), a, if (dark) 0.10f else 0.09f)
+    // Aurora's ink is #0e0d17 in the dark. The accent still comes from Appearance, including Material You.
+    val ink = if (dark) Color(0xFF0E0D17) else Color(0xFFF3F1F8)
+    val outer = androidx.compose.ui.graphics.lerp(ink, a, if (dark) 0.06f else 0.04f)
     val up = { c: Color, f: Float -> androidx.compose.ui.graphics.lerp(c, Color.White, f) }
-    val sheet = if (dark) up(outer, 0.05f) else up(outer, 0.65f)
-    val card = if (dark) up(sheet, 0.06f) else Color.White
-    // The tablet has the same (its sidebar on the tinted background, the page in the sheet beside it:
-    // MainActivity).
+    val sheet = if (dark) up(outer, 0.04f) else up(outer, 0.55f)
+    val card = if (dark) up(sheet, 0.05f) else Color.White
+    val panel = if (dark) androidx.compose.ui.graphics.lerp(card, ink, 0.45f) else androidx.compose.ui.graphics.lerp(card, outer, 0.09f)
     val p = base.copy(
-        accent = a, accentSoft = a.copy(alpha = if (dark) 0.22f else 0.12f),
-        content = outer, sidebar = outer, sheet = sheet, card = card,
+        accent = a, accentSoft = a.copy(alpha = 0.16f),
+        content = outer, sidebar = panel, sheet = sheet, card = card, panel = panel,
+        edge = base.text.copy(alpha = 0.13f),
         chip = if (dark) up(card, 0.07f) else androidx.compose.ui.graphics.lerp(sheet, Color.Black, 0.03f),
         line = if (dark) Color(0x14FFFFFF) else Color(0x0F000000),
     )
@@ -237,16 +242,19 @@ fun Dot(color: Color, size: Int = 8) = Box(Modifier.size(size.dp).clip(CircleSha
 fun NavItem(icon: ImageVector, colors: List<Color>, label: String, selected: Boolean, on: Boolean, enabled: Boolean = true, isNew: Boolean = false, onClick: () -> Unit) {
     // Material 3 Expressive, as a navigation drawer has it: a pill, the selected one in the accent's
     // soft tint; the icons stay the coloured tiles (as More's list has them).
+    // Aurora's nav row: a line icon, an accent wash when selected, and the feature's own green dot.
     if (Modern.on) return Row(
-        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(50)).alpha(if (enabled) 1f else 0.4f)
-            .background(if (selected) pal.accentSoft else Color.Transparent).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).alpha(if (enabled) 1f else 0.4f)
+            .background(if (selected) pal.accentSoft else Color.Transparent)
+            .border(1.dp, if (selected) pal.edge else Color.Transparent, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tile(icon, colors, 28)
+        Icon(icon, null, tint = pal.text, modifier = Modifier.size(16.dp))
         Text(label, color = pal.text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 12.dp).weight(1f))
+            modifier = Modifier.padding(start = 10.dp).weight(1f))
         if (isNew) NewPill()
-        if (on) Dot(pal.good, 7)
+        if (on) Dot(pal.good, 6)
     }
     Row(
         Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp)).alpha(if (enabled) 1f else 0.4f)
