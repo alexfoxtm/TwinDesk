@@ -712,7 +712,6 @@ test('(h4) a scoped link hears its own device with the socket the message came o
   }
 });
 
-// A click while another device is selected still selects the intended phone once it connects.
 test('a pending user selection follows the connecting phone and expires without changing selection', async () => {
   const N = await world(['A', 'B'], [['A', 'B']]);
   const { A, B } = N;

@@ -64,8 +64,6 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     // Bytes from a computer through a pipe count as alive (Link.bleRx).
     var lastRx: Date { lock.lock(); defer { lock.unlock() }; return rxAt }
 
-    // ---- on or off (Ble.updateServe) ----
-
     func want(_ on: Bool) {
         q.async {
             self.wanted = on
@@ -120,8 +118,6 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
             pm.stopAdvertising() // the computers already linked stay
         }
     }
-
-    // ---- the service ----
 
     func peripheralManagerDidUpdateState(_ pm: CBPeripheralManager) {
         guard current(pm) else { return }
@@ -206,8 +202,6 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
         notes.removeAll { $0.to.identifier == central.identifier }
         publish()
     }
-
-    // ---- CTRL ----
 
     private func onCtrl(_ p: Peer, _ v: Data) {
         guard let o = (try? JSONSerialization.jsonObject(with: v)) as? JSON else { return }

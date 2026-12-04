@@ -630,7 +630,7 @@ function createWindow() {
     dockIcon();
   });
   // The close button hides the window. Bounds stay with it. After five minutes idle,
-  // destroy() runs this same closed path, and the next open is a new 1060×720 window.
+  // destroy() runs this same closed path, and the next open is a new window.
   idleCtl = attachIdle(w, {
     quitting: () => quitting,
     onDead(dead) {

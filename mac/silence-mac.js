@@ -195,8 +195,6 @@ class MacSilence extends EventEmitter {
     });
   }
 
-  // ---- shared/silence.js's local ----
-
   caps() {
     return { read: this._reads(), set: this._sets() };
   }
@@ -285,8 +283,6 @@ class MacSilence extends EventEmitter {
     this.save();
     return { ok: true };
   }
-
-  // ---- the page ----
 
   async loadShortcuts() {
     const r = await this.run(SHORTCUTS, ['list', '--show-identifiers'], RUN_TIMEOUT_MS);

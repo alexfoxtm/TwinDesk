@@ -354,7 +354,8 @@ class Chats {
     }, 1500);
   }
 
-  // True once this session's exact socket has delivered a Google/Samsung projection.
+  // True while a socket is up for a phone that has ever delivered a Google/Samsung projection.
+  // The per-phone mark is saved, so it survives disconnect, reconnect and restart.
   messaging() {
     return !!(this.socket && this.messagingPhones[this.who()]);
   }
