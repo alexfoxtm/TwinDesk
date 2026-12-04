@@ -1232,7 +1232,8 @@ class PhoneBridge extends EventEmitter {
     const base = { video: true, control: true, maxFps: 60, videoBitRate: (ph.bitrateMbps || 8) * 1000000, direct: !!ph.direct && !this.embeddedAdb.active, lowLatency: !!ph.lowLatency };
     if (kind === 'camera') return { ...base, audio: false, stayAwake: true, flex: false, ...extra };
     if (kind === 'screen') return { ...base, audio: !!ph.sound, maxSize: ph.maxSize || 0, stayAwake: true, ...extra };
-    return { ...base, audio: false, flex: true, stayAwake: true, ...extra }; // an app window: the screen timeout doesn't end its display (#247)
+    // Keep the app's virtual display active on Wi-Fi too. stayAwake applies only while charging.
+    return { ...base, audio: false, flex: true, stayAwake: true, keepActive: true, ...extra };
   }
 
   async listCameras() {

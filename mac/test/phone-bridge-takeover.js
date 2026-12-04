@@ -189,6 +189,9 @@ test('app windows stay awake and disabling hover leaves drag input intact in Dir
     bridge._pointer = () => {};
 
     assert.equal(bridge.sessionOpts('app').stayAwake, true);
+    assert.equal(bridge.sessionOpts('app').keepActive, true);
+    assert.equal(bridge.sessionOpts('screen').keepActive, undefined);
+    assert.equal(bridge.sessionOpts('camera').keepActive, undefined);
     bridge._hover();
     phone.hover = false;
     bridge._hover();
