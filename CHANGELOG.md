@@ -19,6 +19,35 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
   woken to come back. The log now says when this computer advertises, which phone links or goes,
   and which device read its Bluetooth service.
 
+## 3.3.3 upstream changes adopted by the fork
+
+### Improved
+- **Multi-device portals: back through any portal, and when to hold the keys** (#401, #408 by
+  [@pengusto](https://github.com/pengusto)): the pointer can come back through any of the driving
+  computer's portals and lands on that portal's own stretch, also after coming over an ordinary
+  edge. The Cursor portals card has a new "When to hold the keys": going there, coming back or both.
+- **Android screen viewer: zoom in Touchpad mode on any screen** (#390 by
+  [@alexlsilva7](https://github.com/alexlsilva7)): pinch to enlarge the picture even when the
+  computer can't send a sharper one, three fingers to pan, and clicks and drags still work while
+  zoomed.
+
+### Fixed
+- **iPhone and Windows PCs whose Bluetooth can't advertise**: some Windows adapters abort Bluetooth
+  advertising every time, so an iPhone never found that computer and its session had nothing to fall
+  back on when Wi-Fi went. The iPhone now advertises for such a computer and Windows links to it, so
+  reconnecting, Bluetooth in the background and Bluetooth-only pairing work. The Windows helper
+  reports the advertising state as Windows does, retries an aborted one with a growing pause, and
+  stops after five aborts in a row. Macs are unchanged.
+- **Windows: "Location is not available" for Z:\ at every phone connect** (#415): with the phone's
+  shared folder set to mount by itself, each connect opened Explorer on its drive, and Windows said
+  the drive was unavailable when the phone's server didn't answer yet. The automatic mount now maps
+  it quietly; Open still shows it. Mac and Linux the same (no Finder or file manager window each time).
+- **Photos › Copy did nothing on the computer** (#414): Electron 44 took out the call it used; the
+  picture goes on the clipboard as every other picture does. Pictures sent from TwinDesk Web too.
+- **Windows: copying files selected on the desktop with the copy shortcut** (#410): the desktop's
+  selection is read through a typed call to Windows' shell, as the late-bound one could fail and
+  gave nothing to copy. When it can't be read, the log says why.
+
 ## Fork 3.3.2, build 120
 
 - The Galaxy Mac viewer uses one toolbar row, expanding across the unfolded screen. Its menus keep scale and desktop actions accessible on the cover.
