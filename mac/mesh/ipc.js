@@ -1076,7 +1076,7 @@ function setupIpc(ctx) {
     });
     return r.canceled || !r.filePaths.length ? '' : r.filePaths[0];
   })(o));
-  ipcMain.handle('deckRun', (_e, a) => (ctx.deck && a && typeof a === 'object' ? ctx.deck.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false })); // Try
+  ipcMain.handle('deckRun', (event, a) => (fromDeckWindow(event) && ctx.deck && a && typeof a === 'object' ? ctx.deck.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false })); // Try
   // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
   // this Mac's own speakers' volume (read with no level).
   ipcMain.handle('soundRoute', (_e, o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && (Array.isArray(o.outs) || o.outs === null)) ctx.audio.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); pushState(); });
@@ -1087,9 +1087,15 @@ function setupIpc(ctx) {
     const win = ctx.getControlWindow?.();
     return win && !win.isDestroyed() && event.sender === win.webContents && fromControl(event);
   };
-  ipcMain.handle('deckState', (event, o) => {
-    if (o === true && !fromDeckWindow(event)) return {};
-    return ctx.deck ? ctx.deck.state(o === true, o === 'mix').catch(() => ({})) : {};
+  ipcMain.handle('deckState', async (event, mode) => {
+    const d = fromDeckWindow(event) && ctx.deck;
+    if (!d) return {};
+    const state = await d.state(mode === true, mode === 'mix').catch(() => ({}));
+    return fromDeckWindow(event) && ctx.deck === d ? state : {};
+  });
+  ipcMain.handle('deckGitHub', (event, value) => {
+    const d = fromDeckWindow(event) && ctx.deck;
+    return d ? d.gitHub(value) : { hasToken: false, refused: true };
   });
   ipcMain.handle('deckObs', (event) => (fromDeckWindow(event) && ctx.deck ? ctx.deck.obsConfig() : null));
   ipcMain.handle('deckSetObs', (event, v) =>
@@ -1102,6 +1108,7 @@ function setupIpc(ctx) {
   };
   for (const [name, fn] of Object.entries(actions)) {
     ipcMain.on(name, (event, arg) => {
+      if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
       if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
       fn(arg);
     });

@@ -200,6 +200,7 @@ function loadSettings() {
     if (out.apps.moveKey === 'ControlRight') out.apps.moveKey = 'MetaRight';
     out.rev = 9;
   }
+  if (!(typeof s.deckGitHub === 'string' && s.deckGitHub.length < 2048 && /^enc:[A-Za-z0-9+/]+={0,2}$/.test(s.deckGitHub))) delete out.deckGitHub;
   return out;
 }
 

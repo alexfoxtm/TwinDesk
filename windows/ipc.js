@@ -2,6 +2,7 @@
 // Main-window actions (preload-app.js → here). Every value is validated by settings.apply().
 const { ipcMain, dialog, shell, BrowserWindow, clipboard, Menu, app } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const P = require('../shared/protocol.js');
 const { receivedDir } = require('../shared/received.js');
 const { LINKS } = require('../shared/about.js');
@@ -170,8 +171,8 @@ function setupIpc(ctx) {
   handle('setOverview', (o) => o && typeof o === 'object' && change('ui', { overview: { ...settings.ui.overview, ...o } })); // General › Overview // invalid names fall back in normalize()
   handle('setMulti', (on) => require('./multi').set(on === true)); // Multi-device: TwinDesk restarts
   // The Deck page (shared/ui-deck.js): the layout, Try (runs a button here), the app picker.
-  handle('deckSave', (layout) => { const d = ctx.deck && ctx.deck(); if (d && layout && typeof layout === 'object') d.save(layout); });
-  handle('deckTry', (action) => { const d = ctx.deck && ctx.deck(); if (d && action && typeof action === 'object') d.exec(action).catch(() => {}); });
+  ipcMain.handle('deckSave', (event, layout) => { const d = fromDeckWindow(event) && ctx.deck?.(); if (d && layout && typeof layout === 'object') d.save(layout); });
+  ipcMain.handle('deckTry', (event, action) => { const d = fromDeckWindow(event) && ctx.deck?.(); if (d && action && typeof action === 'object') d.exec(action).catch(() => {}); });
   handle('deckApps', () => { const d = ctx.deck && ctx.deck(); return d ? d.apps().catch(() => []) : []; });
   handle('deckPick', async (o) => { // the Deck page: a file, folder or script for a tile (its path stays here)
     const { dialog, BrowserWindow } = require('electron');
@@ -182,10 +183,31 @@ function setupIpc(ctx) {
     });
     return r.canceled || !r.filePaths.length ? '' : r.filePaths[0];
   });
-  handle('deckRun', (a) => { const d = ctx.deck && ctx.deck(); return d && a && typeof a === 'object' ? d.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false }; }); // Try
-  handle('deckState', (obs) => { const d = ctx.deck && ctx.deck(); return d ? d.state(obs === true, obs === 'mix').catch(() => ({})) : {}; }); // sound devices, Bluetooth devices, displays (OBS's: obs; each app's volume: 'mix')
-  handle('deckObs', () => { const d = ctx.deck && ctx.deck(); return d ? d.obsConfig() : null; }); // OBS Studio's port, and whether a password is kept
-  handle('deckSetObs', (v) => { const d = ctx.deck && ctx.deck(); return d && v && typeof v === 'object' ? d.setObs(v) : { on: false }; }); // → OBS's state with them
+  ipcMain.handle('deckRun', (event, a) => { const d = fromDeckWindow(event) && ctx.deck?.(); return d && a && typeof a === 'object' ? d.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false }; }); // Try
+  const controlURL = pathToFileURL(path.join(__dirname, 'app.html')).href;
+  const fromDeckWindow = ({ sender, senderFrame }) => {
+    const win = ctx.getControlWindow?.();
+    return win && !win.isDestroyed() && sender === win.webContents && senderFrame &&
+      senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  };
+  ipcMain.handle('deckState', async (event, mode) => {
+    const d = fromDeckWindow(event) && ctx.deck?.();
+    if (!d) return {};
+    const state = await d.state(mode === true, mode === 'mix').catch(() => ({}));
+    return fromDeckWindow(event) && ctx.deck?.() === d ? state : {};
+  });
+  ipcMain.handle('deckGitHub', (event, value) => {
+    const d = fromDeckWindow(event) && ctx.deck?.();
+    return d ? d.gitHub(value) : { hasToken: false, refused: true };
+  });
+  ipcMain.handle('deckObs', (event) => {
+    const d = fromDeckWindow(event) && ctx.deck?.();
+    return d ? d.obsConfig() : null;
+  });
+  ipcMain.handle('deckSetObs', (event, v) => {
+    if (!fromDeckWindow(event) || !require('../shared/obs.js').validObsSettings(v)) return { on: false };
+    return ctx.deck?.()?.setObs(v) ?? { on: false };
+  });
   // General › Modules (shared/modules.js): {id, on, wasOn} a switch, {restored: id} its page is back on.
   handle('setModules', (m) => {
     if (!m || typeof m !== 'object') return;

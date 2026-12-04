@@ -34,6 +34,23 @@ const lazyObs = (config) => {
   return { state: () => get().state(), run: (what, name) => get().run(what, name), close: () => { if (obs) obs.close(); } };
 };
 
+function strongDeckStorage() {
+  const { safeStorage } = require('electron');
+  if (!safeStorage?.isEncryptionAvailable()) return null;
+  if (process.platform === 'linux' && !['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']
+    .includes(safeStorage.getSelectedStorageBackend?.())) return null;
+  return safeStorage;
+}
+
+function readDeckToken(value) {
+  if (typeof value !== 'string' || !/^enc:[A-Za-z0-9+/]+={0,2}$/.test(value)) return '';
+  try {
+    return strongDeckStorage()?.decryptString(Buffer.from(value.slice(4), 'base64')) || '';
+  } catch {
+    return '';
+  }
+}
+
 const T = P.T;
 const RUN_GAP_MS = 40; // one tile at a time: a burst of taps can't pile up key presses
 const SET_GAP_MS = 60; // a dragged slider: at most this often, the last value always
@@ -48,17 +65,25 @@ class Deck {
     this.micLevel = null;
     Deck.all.add(this);
     const on = (t, fn) => this.server.on(`t:${t}`, (m) => fn(m || {}));
-    this.server.on('client', (ctx) => this.offer(ctx));
+    this.server.on('client', (ctx) => {
+      this.surface = null;
+      this.offer(ctx);
+    });
     this.server.on('closed', () => { this.surface = null; this.onChange(); });
     on(T.DECK_HELLO, () => {
       const c = this.server.current;
-      this.surface = { name: (c && c.name) || '' };
+      if (!c || (!this.web && !P.isPhoneOs(c.os))) return;
+      const link = Object.hasOwn(c, 'conn') ? c.conn : c.ws || c;
+      if (!link) return;
+      this.surface = { name: c.name || '', id: c.deviceId || c.id, link };
       this._layout();
       this.onChange();
     });
     on(T.DECK_RUN, (m) => this.surface && this.run(String(m.id || '')));
-    on(T.DECK_SET, (m) => this.surface && this.set(String(m.id || ''), Number(m.value)));
-    on(T.DECK_STATE, (m) => this.surface && this.pushState(m.obs === true, m.mix === true));
+    on(T.DECK_SET, (m) => this.surface && this.set(String(m.id || ''), Number(m.value), typeof m.app === 'string' ? m.app.slice(0, 80) : '', typeof m.mute === 'boolean' ? m.mute : undefined));
+    on(T.DECK_STATE, (m) => {
+      this.pushState(m.obs === true, m.mix === true).catch(() => {});
+    });
     on(T.DECK_SAVE, (m) => this.surface && m.layout && this.setLayout(M.fromDevice(this.layout, m.layout)));
     on(T.DECK_APPS, () => this.surface && this._apps());
     on(T.DECK_WINS, () => this.surface && this._wins());
@@ -112,16 +137,24 @@ class Deck {
   // OBS's only when a tile uses it or an editor asks (obs): nothing is tried otherwise.
   async state(obs = false, mix = false) {
     const c = this.caps;
-    const wantObs = this.obs && (obs || M.uses(this.layout, 'obs'));
+    const layout = this.layout;
+    const credential = this.buildCredential?.();
+    const wantObs = this.obs && (obs || M.uses(layout, 'obs'));
     // Each app's volume: only while a tile shows one, or an editor picks an app (mix).
-    const wantMix = c.mixer && (mix || M.uses(this.layout, 'mix') || appSliders(this.layout));
-    const [audio, bt, bright, st, ob, apps] = await Promise.all([
+    const ws = M.widgets(layout);
+    const wantMix = c.mixer && (mix || M.uses(layout, 'mix') || appSliders(layout) || ws.some((w) => w.what === 'mixer'));
+    // The coding agents' logs and GitHub: only while a widget shows them (shared/deck-agents.js).
+    const wantAgents = ws.some((w) => w.what === 'agents' || w.what === 'quota');
+    const repos = [...new Map(ws.filter((w) => w.what === 'build' && w.repo).map((w) => [`${w.repo}#${w.branch}`, w])).values()].slice(0, 6);
+    const [audio, bt, bright, st, ob, apps, ag, bd] = await Promise.all([
       c.audio ? this.sys.audio().catch(() => null) : null,
       c.bt ? this.sys.bt().catch(() => null) : null,
       c.bright ? this.sys.bright().catch(() => null) : null,
       this.sys.state().catch(() => ({})),
       wantObs ? this.obs.state() : null,
       wantMix && this.sys.mix ? this.sys.mix().catch(() => null) : null,
+      wantAgents && this.agents ? this.agents({ quota: ws.some((w) => w.what === 'quota') }).catch(() => null) : null,
+      repos.length && this.build ? Promise.all(repos.map((w) => this.build(w.repo, w.branch).catch(() => null))) : null,
     ]);
     return {
       ...(audio || {}),
@@ -131,17 +164,30 @@ class Deck {
       perf: this.sys.perf ? this.sys.perf(st || {}) : undefined,
       ...(ob ? { obs: ob } : {}),
       ...(apps ? { mix: apps.slice(0, 40).map((x) => ({ name: x.name, level: x.level, muted: x.muted })) } : {}),
+      ...(ag ? { agents: ag } : {}),
+      ...(bd && this.buildCredential?.() === credential ? { builds: bd.filter(Boolean) } : {}),
     };
   }
-  async pushState(obs = false, mix = false) {
+  _surfaceGuard() {
+    const surface = this.surface;
+    return () => {
+      const peer = this.server.current;
+      if (!surface || this.surface !== surface || !peer || surface.id !== (peer.deviceId || peer.id)) return false;
+      return surface.link === (Object.hasOwn(peer, 'conn') ? peer.conn : peer.ws || peer);
+    };
+  }
+
+  async pushState(obs = false, mix = false, current = this._surfaceGuard()) {
+    if (!current()) return;
     const state = await this.state(obs, mix);
-    if (this.surface) this.server.sendToClient({ t: T.DECK_STATE, state });
+    if (current()) this.server.sendToClient({ t: T.DECK_STATE, state });
     return state;
   }
 
   async run(id) {
     const t = M.find(this.layout, id);
-    const done = (ok, why) => this.server.sendToClient({ t: T.DECK_DONE, id, ok, ...(why ? { why } : {}) });
+    const current = this._surfaceGuard();
+    const done = (ok, why) => current() && this.server.sendToClient({ t: T.DECK_DONE, id, ok, ...(why ? { why } : {}) });
     if (!t) return done(false, 'This tile isn’t on this computer’s Deck any more');
     if (this.busy) return done(false, 'busy');
     this.busy = true;
@@ -153,23 +199,40 @@ class Deck {
     } finally {
       setTimeout(() => { this.busy = false; }, RUN_GAP_MS);
     }
-    if (['volume', 'mic', 'output', 'input', 'bt', 'bright', 'sys', 'mix'].includes(t.action.k)) this.pushState().catch(() => {});
-    else if (t.action.k === 'obs') setTimeout(() => this.pushState().catch(() => {}), 400); // OBS takes a moment to start or stop
+    const refresh = () => this.pushState(false, false, current).catch(() => {});
+    if (['volume', 'mic', 'output', 'input', 'bt', 'bright', 'sys', 'mix'].includes(t.action.k)) refresh();
+    else if (t.action.k === 'obs') setTimeout(refresh, 400); // OBS takes a moment to start or stop
   }
 
   // A slider tile: its level now, then at most every SET_GAP_MS while it's dragged.
-  set(id, value) {
+  // A mixer widget: {app, value} one app's level, {app, mute} its mute.
+  set(id, value, app, mute) {
     const t = M.find(this.layout, id);
+    if (t && t.action.k === 'widget' && t.action.what === 'mixer' && app && this.caps.mixer) {
+      if (typeof mute === 'boolean') {
+        const current = this._surfaceGuard();
+        this.sys.mixSet({ name: app, mute }).catch(() => {}).finally(() => this.pushState(false, false, current).catch(() => {}));
+        return;
+      }
+      if (!Number.isFinite(value)) return;
+      const key = `${id}:${app}`; // each app's row dragged like an app's volume slider
+      const s0 = this.slide.get(key) || {};
+      this.slide.set(key, s0);
+      return this._slide(key, s0, { k: 'slider', what: 'app', name: app }, value);
+    }
     if (!t || t.action.k !== 'slider' || !Number.isFinite(value)) return;
     const s = this.slide.get(id) || {};
-    s.value = Math.max(0, Math.min(1, value));
     this.slide.set(id, s);
+    this._slide(id, s, t.action, value);
+  }
+  _slide(id, s, a, value) {
+    s.value = Math.max(0, Math.min(1, value));
     if (s.busy) return;
     const go = () => {
       const v = s.value;
       s.value = undefined;
       s.busy = true; // until the level is set and the gap after it is over
-      this.level(t.action, v).catch(() => {}).finally(() => {
+      this.level(a, v).catch(() => {}).finally(() => {
         s.timer = setTimeout(() => { s.timer = null; s.busy = false; if (s.value !== undefined) go(); }, SET_GAP_MS);
       });
     };
@@ -260,6 +323,12 @@ class Deck {
       case 'clip':
         if (a.what === 'send') return this.server.sendToClient({ t: T.DECK_CLIP, text: String(this.readClipboard() || '').slice(0, 100000) });
         return this._press(M.codesOf(`Mod+Key${{ copy: 'C', cut: 'X', paste: 'V' }[a.what]}`, mac));
+      case 'widget': {
+        // A build widget opens its latest run on GitHub; the others are the device's.
+        if (a.what !== 'build' || !a.repo || !this.build) return undefined;
+        const b = await this.build(a.repo, a.branch);
+        return s.url(b && b.url ? b.url : `https://github.com/${a.repo}/actions`);
+      }
       default: return undefined; // nav (the device's), none
     }
   }
@@ -534,6 +603,12 @@ function startDeck(o) {
     request: (...a) => (h() ? h().request(...a) : Promise.reject(new Error('TwinDesk’s helper isn’t running'))),
   };
   let deckOne = null;
+  let agentsFn = null;
+  const build = async (repo, branch) => {
+    const stored = o.settings().deckGitHub;
+    const value = await require('./deck-agents.js').build(repo, branch, readDeckToken(stored));
+    return o.settings().deckGitHub === stored ? value : null;
+  };
   const press = (codes) => (deckOne || [...Deck.all][0])._press(codes);
   const base = {
     helper, platform: o.platform,
@@ -542,6 +617,11 @@ function startDeck(o) {
     sys: o.sys || require('./deck-sys.js').sys(o.platform, { helper, press }),
     readClipboard: o.readClipboard, onChange: o.onChange,
     // OBS Studio (shared/obs.js): settings.deckObs {port, pass: sealed}, from this computer's Deck page.
+    // The Agents, Usage and Build widgets (shared/deck-agents.js), made on first use. settings.deckGitHub:
+    // a token for private repositories, encrypted by the OS credential store.
+    agents: (w) => (agentsFn || (agentsFn = require('./deck-agents.js').Agents()))(w),
+    build,
+    buildCredential: () => o.settings().deckGitHub,
     obs: o.obs === false ? null : lazyObs(() => { const c = o.settings().deckObs || {}; return { port: c.port, pass: obsMod().unseal(c.pass) }; }),
   };
   const any = () => deckOne || [...Deck.all][0] || (deckOne = new Deck({ ...base, server: new (require('events').EventEmitter)() }));
@@ -558,6 +638,24 @@ function startDeck(o) {
     exec: (a) => any().exec(a),
     apps: () => base.sys.apps(),
     state: (obs, mix) => any().state(!!obs, !!mix),
+    gitHub: (v) => {
+      const settings = o.settings();
+      const status = () => ({ hasToken: !!readDeckToken(settings.deckGitHub) });
+      if (v === null && settings.deckGitHub) {
+        delete settings.deckGitHub;
+        o.saveSettings();
+      } else if (typeof v === 'string' && v.trim()) {
+        let encrypted;
+        try {
+          const storage = strongDeckStorage();
+          if (storage) encrypted = storage.encryptString(v.trim().slice(0, 300));
+        } catch { /* the credential store is unavailable */ }
+        if (!encrypted?.length) return { ...status(), refused: true };
+        settings.deckGitHub = 'enc:' + encrypted.toString('base64');
+        o.saveSettings();
+      }
+      return status();
+    },
     // OBS Studio's port and password ({port, pass}: pass '' keeps it, null clears it), and whether it answers.
     obsConfig: () => { const c = o.settings().deckObs || {}; return { port: c.port || obsMod().DEFAULT_PORT, hasPass: !!c.pass }; },
     setObs: async (v) => {

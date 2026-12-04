@@ -170,7 +170,13 @@ class WebHub extends EventEmitter {
     // Nothing listens while the Deck module is off: the page hears {off} and shows no Deck.
     this.deckBus = new EventEmitter();
     this.deckBus.current = null;
-    this.deckBus.sendToClient = (m) => this.deckBus.dev && this._send(this.deckBus.dev, m);
+    this.deckBus.sendToClient = (m) => {
+      const { dev, ws } = this.deckBus;
+      const device = this.devices.find((d) => d.id === dev);
+      if (!device || !this.allow(device).control) return false;
+      if (m.t === 'deck.state') return this.socks.get(dev)?.has(ws) && this._sendWs(ws, m);
+      return this._send(dev, m);
+    };
     // The screen viewer's input (the phone app's viewer.js: in.* normalized to the screen shared) as
     // a computer's input arrives in a session (mac/input.js and the others take it from here).
     this.inBus = new EventEmitter();
@@ -581,6 +587,7 @@ class WebHub extends EventEmitter {
         if (!set.size) this.socks.delete(dev);
       }
       if (this.screenPicker && this.screenReq?.ws === ws) this._screenStop();
+      if (this.deckBus.ws === ws) this._deckGone(dev);
       if (!this.socks.has(dev)) this._devGone(dev);
       this.emit('change');
     });
@@ -795,12 +802,13 @@ class WebHub extends EventEmitter {
       const bus = this.deckBus;
       if (!bus.listenerCount('t:deck.hello')) return t === 'deck.hello' && this._sendWs(ws, { t: 'deck.layout', off: true });
       if (!this.allow(dev).control) return t === 'deck.hello' && this._sendWs(ws, { t: 'deck.layout', off: true, why: `Control from ${dev.name} is off on ${this.self().name}` }); // the Deck types and opens apps: control
-      if (bus.dev !== dev.id) {
-        if (t !== 'deck.hello') return; // another device's Deck holds it: this one says hello first
-        if (bus.dev) { bus.current = null; bus.emit('closed'); }
+      if (t === 'deck.hello' && (bus.dev !== dev.id || bus.ws !== ws)) {
+        this._deckGone();
         bus.dev = dev.id;
-        bus.current = { id: dev.id, name: dev.name, os: 'web' };
+        bus.ws = ws;
+        bus.current = { id: dev.id, name: dev.name, os: 'web', ws };
       }
+      if (bus.dev !== dev.id || (t === 'deck.state' && bus.ws !== ws)) return;
       return bus.emit(`t:${t}`, m);
     }
     if (t.startsWith('remote.')) {
@@ -819,8 +827,15 @@ class WebHub extends EventEmitter {
     if (this.screenDev === id) this._screenStop();
     if (this.camRecv) this.camRecv.stopDevice(id);
     this._remoteGone(id);
-    if (this.deckBus.dev && this.deckBus.dev === id) { this.deckBus.dev = null; this.deckBus.current = null; this.deckBus.emit('closed'); }
+    this._deckGone(id);
     this._wantNotifs();
+  }
+
+  _deckGone(id) {
+    const bus = this.deckBus;
+    if (!bus.dev || (id && bus.dev !== id)) return;
+    bus.dev = bus.ws = bus.current = null;
+    bus.emit('closed');
   }
 
   _remoteGone(id) {
@@ -1290,7 +1305,10 @@ class WebHub extends EventEmitter {
     if (!a.screen && this.screenDev === id && this.screen.video) this._screenStop();
     if (!a.sound && this.screenDev === id && !this.screen.video) this._screenStop();
     if (this.camRecv) for (const [kind, key] of [['cam', 'camera'], ['mic', 'mic'], ['scr', 'share']]) if (!a[key] && this.camRecv.state[kind] && this.camRecv.state[kind].dev === id) this.camRecv._stop(kind);
-    if (!a.control) this._remoteGone(id);
+    if (!a.control) {
+      this._remoteGone(id);
+      this._deckGone(id);
+    }
     if (this.camRecv && this.camRecv.scrOpts && this.camRecv.state.scr.dev === id) this.camRecv.scrOpts(a);
     this._send(id, { t: 'policy', allow: a });
     this._wantNotifs();

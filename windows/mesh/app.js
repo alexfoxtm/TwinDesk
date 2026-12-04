@@ -100,6 +100,7 @@
   // A web device's pages (shared/ui-web.js) while its tile is picked (UI.webDev); any other page
   // goes back to the sidebar's own.
   function show(id, user) {
+    if (user && goAfter?.confirm) goAfter.cancel();
     const want = views.get(id);
     if (want && want.def.web && !UI.webDev) id = 'web';
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null;
@@ -191,6 +192,8 @@
     }
     // A group with every tab hidden takes its gap with it.
     for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
+    // A TV or a web device picked: the pages it can't use, below a line, for another computer (shared/ui-mesh-rest.js).
+    UI.meshRest(nav, views, s, computerPageVisible, openComputerPage);
     for (const v of views.values()) {
       let b = v.def.badge ? v.def.badge(s) : v.def.phase ? 'P' + v.def.phase : '';
       if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
@@ -215,7 +218,49 @@
   // A connect click opens that phone's section when it becomes selected. Its timer only
   // forgets the click, so a phone that never answers does not jump to another device.
   let goAfter = null; // { id, go, timer }: open the sections once the new selection reached this window
+  function computerPageVisible(v, s) {
+    const session = { ...s.session, id: s.client.id, os: s.client.os };
+    const target = { ...s, session: session };
+    return UI.deviceKind(target) === 'computer' && !v.def.hidden?.(target);
+  }
+
+  async function openComputerPage(id, computerId) {
+    const view = views.get(id);
+    const before = UI.state;
+    const computer = UI.meshRestComputer(before, computerId);
+    if (!view || !computer || !computerPageVisible(view, { ...before, client: computer })) return;
+    if (goAfter) clearTimeout(goAfter.timer);
+    const webDev = UI.webDev;
+    const deadline = performance.now() + 1500;
+    let accepted = false;
+    const armed = {
+      id: computerId,
+      timer: setTimeout(() => armed.cancel(), 1500),
+      cancel() {
+        if (goAfter !== armed) return;
+        clearTimeout(armed.timer);
+        goAfter = null;
+      },
+      confirm(s) {
+        if (goAfter !== armed) return;
+        const live = UI.meshRestComputer(s, computerId);
+        if (!live || UI.webDev !== webDev || performance.now() >= deadline) return armed.cancel();
+        if (!accepted || s === before || !live.selected || s.session?.id !== computerId) return;
+        armed.cancel();
+        if (!computerPageVisible(view, { ...s, client: live })) return;
+        UI.webDev = null;
+        show(id, true);
+        view.navBtn.focus();
+      },
+    };
+    goAfter = armed;
+    try { accepted = await api.setActivePeer(computerId) === true; } catch { /* refused */ }
+    if (accepted) armed.confirm(UI.state);
+    else armed.cancel();
+  }
+
   function pick(t) {
+    if (goAfter?.confirm) goAfter.cancel();
     if (t.cable) return api.iosScreen(t.cable); // its screen through a USB cable of the mesh
     if (t.action === 'connect') {
       const open = () => show(M.targetSection(current && current.def.id, t.kind, availableFor(t.kind)), true);
@@ -426,7 +471,8 @@
       selKey = k;
       window.dispatchEvent(new CustomEvent('twindesk-device', { detail: k }));
     }
-    if (goAfter && k === goAfter.id) goAfter.go();
+    if (goAfter?.confirm) goAfter.confirm(s);
+    else if (goAfter && k === goAfter.id) goAfter.go();
   }
 
   function render(s) {

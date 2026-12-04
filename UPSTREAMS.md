@@ -19,7 +19,7 @@ Upstream main was [`a2307883e3567ae98ba0166a9906385d0c88a3c9`](https://github.co
 | --- | --- |
 | [f58c8824c3456669e39047a1128b63763e3d6273](https://github.com/InukaAsith/TwinDesk/commit/f58c8824c3456669e39047a1128b63763e3d6273), [@InukaAsith](https://github.com/InukaAsith) | Adapted the **With {computer}** section for Mac Multi-device only. While a TV or web device is selected, the section exposes hidden computer pages for a directly connected computer. The fork waits for both acceptance of the selection request and a matching live selection before opening a page. |
 
-The rest of `f58c8824` and the release banner in `a2307883` remain outside that port.
+The remaining Deck changes were ported separately on December 3. The release banner in `a2307883` was skipped.
 
 December 2, 2026. Fork base `477112d7203b1e35b893833d480f1de70ee93b36`.
 Upstream main was [`90abecc7bec3d9b56849e00a81d765d9dfb556d0`](https://github.com/InukaAsith/TwinDesk/commit/90abecc7bec3d9b56849e00a81d765d9dfb556d0).
@@ -87,3 +87,10 @@ Upstream main was [`5eb6b39581558e6728f53d890a212e2f11aa934c`](https://github.co
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#410](https://github.com/InukaAsith/TwinDesk/pull/410) | Ported the typed desktop selection, with the late-bound call kept as a fallback. |
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#414](https://github.com/InukaAsith/TwinDesk/pull/414) | Photos copy and TwinDesk Web pictures use the existing `writeClipImage`. |
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#415](https://github.com/InukaAsith/TwinDesk/pull/415) | Automatic folder mount stays quiet. Explicit Open still reveals it. Embedded ownership checks are unchanged. |
+
+
+December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [f58c8824c3456669e39047a1128b63763e3d6273](https://github.com/InukaAsith/TwinDesk/commit/f58c8824c3456669e39047a1128b63763e3d6273), [@InukaAsith](https://github.com/InukaAsith) | Ported the Deck widgets, dashboard appearance, mobile page shortcuts and Android Settings sections. Android keeps its fold layout and safe insets, and iOS keeps its hinge behavior. Windows and Linux Multi-device now wait for the accepted and matching live selection before opening a computer shortcut, as Mac already did. Build tokens require Electron's OS-backed encryption. Widget responses stay with the requesting control window or Deck connection. Omitted README and changelog changes. |
