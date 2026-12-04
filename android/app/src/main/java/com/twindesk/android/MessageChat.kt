@@ -14,6 +14,8 @@ import java.util.Locale
 internal object MessageChat {
     private val apps = setOf("com.google.android.apps.messaging", "com.samsung.android.messaging")
     private val phoneNumber = Regex("""\+?[0-9() .-]+""")
+    private val internationalNumber = Regex("""\+[1-9][0-9]{6,14}""")
+    private val nanpNumber = Regex("""[2-9][0-9]{2}[2-9][0-9]{6}""")
     private const val HEX = "0123456789abcdef"
     fun isApp(pkg: String) = pkg in apps
 
@@ -55,10 +57,10 @@ internal object MessageChat {
 
     fun e164(value: String?, country: String): String? {
         val addr = destination(value) ?: return null
-        if (addr.startsWith("+")) return addr.takeIf { Regex("""\+[1-9][0-9]{6,14}""").matches(it) }
+        if (addr.startsWith("+")) return addr.takeIf { internationalNumber.matches(it) }
         if (country == "US" || country == "CA") {
             val national = addr.takeLast(10)
-            if ((addr == national || addr == "1$national") && Regex("""[2-9][0-9]{2}[2-9][0-9]{6}""").matches(national)) {
+            if ((addr == national || addr == "1$national") && nanpNumber.matches(national)) {
                 return "+1$national"
             }
         }
