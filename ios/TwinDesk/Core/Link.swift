@@ -415,7 +415,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         // without a host.
         guard !address.isEmpty, port > 0, let url = URL(string: "wss://\(h):\(port)"), url.host?.isEmpty == false else {
             ws = nil
-            return q.async { self.onClose("No address for the computer") }
+            return q.async { self.onClose(tr("Invalid computer address")) }
         }
         let t = session.webSocketTask(with: url)
         t.maximumMessageSize = Proto.maxPayload

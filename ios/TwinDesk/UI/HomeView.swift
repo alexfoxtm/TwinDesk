@@ -32,7 +32,7 @@ struct OverviewView: View {
             // At the bottom: this TwinDesk runs out within 7 days (its own provisioning profile); off in App refresh.
             // Only for a TwinDesk a computer installed (AltStore and SideStore refresh their own).
             if core.signer.homeCard, core.signer.mine, Signer.expires > 0, Signer.expires - Date().timeIntervalSince1970 < 7 * 86400 { ExpiryCard() }
-            if width != .regular { SearchFieldButton() }
+            if UIDevice.current.userInterfaceIdiom != .pad || width != .regular { SearchFieldButton() }
         }
         .onAppear { core.computers.look(true); core.mesh.look(true) }
         .onDisappear { core.computers.look(false); core.mesh.look(false) }
@@ -227,6 +227,7 @@ struct Hero: View {
         let live = core.connected || phone != nil
         let connecting = core.state == "connecting"
         let pairing = core.pair != nil
+        let waiting = core.pair.map { $0.phase != "failed" } ?? connecting
         let single = core.hosts.count == 1 ? core.hosts.first : nil
         VStack(alignment: .leading, spacing: 14) {
             AuroraDeviceLabel(
@@ -234,7 +235,7 @@ struct Hero: View {
                 name: phone?.peerName ?? host?.name ?? core.pair?.name ?? single?.name
                     ?? (core.hosts.isEmpty ? tr("No computer paired") : tr("Paired computers")),
                 status: live ? tr("Connected") + " · " + linkText : linkText,
-                active: live, waiting: connecting || pairing
+                active: live, waiting: waiting
             )
             if !live && !connecting && !pairing {
                 Text(core.message.isEmpty ? setupHint : core.message)
@@ -250,7 +251,7 @@ struct Hero: View {
                     VStack(alignment: .leading, spacing: 8) { connectedActions(for: host.id) }
                 }
             } else if connecting || pairing {
-                if core.pair?.phase != "failed" { ProgressView().accessibilityHidden(true) }
+                if waiting { ProgressView().accessibilityHidden(true) }
             } else if overview {
                 if let single {
                     Button {
