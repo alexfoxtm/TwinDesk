@@ -433,7 +433,7 @@ final class Capture {
 
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   /// Any armed side counts: the way back to the driver, or an edge that leads on to another device.
-  func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
+  func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags, injectedDown: Set<UInt16> = []) {
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { retBy.removeAll(); return }
     // Came in through a portal: the ways back are the portals' ranges only, each with its own keys.
@@ -441,7 +441,9 @@ final class Capture {
       var hit: (index: Int, side: String, offset: Double, local: Double)? = nil
       for (i, portal) in portalReturns.enumerated() {
         let key = "portal\(i)"
-        guard let stop = Capture.stop(portal), portalReturnAllowed(modifiers: portal.modifiers, key: portal.key, flags: flags, down: localDown) else {
+        guard let stop = Capture.stop(portal),
+              portalReturnAllowed(modifiers: portal.modifiers, key: portal.key, flags: flags,
+                                  down: localDown, injectedDown: injectedDown) else {
           retBy[key] = nil
           continue
         }
