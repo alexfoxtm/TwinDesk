@@ -200,6 +200,7 @@ struct SearchView: View {
     @EnvironmentObject var ui: AppUI
     var sheet = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var height
     @State private var q = ""
     @FocusState private var focused: Bool
 
@@ -227,10 +228,17 @@ struct SearchView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Backdrop())
-        .safeAreaInset(edge: .top) { field }
+        .safeAreaInset(edge: .top) {
+            if height != .compact { field.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 4) }
+        }
         .navigationTitle(tr("Search"))
-        .navigationBarTitleDisplayMode(sheet ? .inline : .large)
-        .toolbar { if sheet { ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } } } }
+        .navigationBarTitleDisplayMode(sheet || height == .compact ? .inline : .large)
+        .toolbar {
+            if height == .compact {
+                ToolbarItem(placement: .principal) { field.frame(idealWidth: 360, maxWidth: 440) }
+            }
+            if sheet { ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } } }
+        }
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focused = true } }
     }
 
@@ -256,9 +264,8 @@ struct SearchView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: 48)
+        .frame(minHeight: height == .compact ? 44 : 48)
         .auroraPanel(selected: focused)
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 4)
     }
 
     private func pick(_ it: SearchMatch.Item) {
