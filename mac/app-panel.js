@@ -58,6 +58,15 @@ class AppPanel {
     if (this.owns(lease)) lease.wakeSent = false;
   }
 
+  async deviceLocked(lease, live) {
+    if (!live() || !this.owns(lease)) return null;
+    const { adb, serial } = lease.control;
+    const trust = await adb.shell(serial, 'dumpsys trust', { timeout: ADB_READ_MS });
+    if (!live() || !this.owns(lease)) return null;
+    const locked = trust.code === 0 && /^\s*User .*\(current\):[^\n]*\bdeviceLocked=([01])\b/m.exec(trust.out)?.[1];
+    return locked ? locked === '1' : null;
+  }
+
   async waitUnlocked(lease, live, waitingForUnlock) {
     const { adb, serial } = lease.control;
     const deadline = Date.now() + UNLOCK_MS;
@@ -75,11 +84,9 @@ class AppPanel {
       // A display-off scrcpy controller otherwise blanks again when it handles WAKEUP.
       if (lease.off && (sleeping || keyguard === 'true')) this.restore();
       if (awake && keyguard === 'false') {
-        const trust = await adb.shell(serial, 'dumpsys trust', { timeout: ADB_READ_MS });
-        if (!live() || !this.owns(lease)) return false;
-        const locked = trust.code === 0 && /^\s*User .*\(current\):[^\n]*\bdeviceLocked=([01])\b/m.exec(trust.out)?.[1];
-        if (!locked) return false;
-        if (locked === '0') {
+        const locked = await this.deviceLocked(lease, live);
+        if (locked === null) return false;
+        if (!locked) {
           lease.wakeSent = false;
           return true;
         }
@@ -97,7 +104,7 @@ class AppPanel {
     return false;
   }
 
-  async waitForApp(session, pkg, live) {
+  async waitForApp(session, pkg, live, resumed = false) {
     // scrcpy uses this exact virtual display. Poll only the requested package's task listing.
     if (!/^[A-Za-z][\w]*(?:\.[\w]+)+$/.test(pkg)) return false;
     const deadline = Date.now() + APP_START_MS;
@@ -107,9 +114,19 @@ class AppPanel {
         const r = await session.adb.shell(session.serial, `dumpsys activity activities ${pkg}`, { timeout: ADB_READ_MS });
         if (!live()) return false;
         const display = r.code === 0 && r.out.split(/(?=^Display #)/m).find((block) => block.startsWith(`Display #${id} `));
-        if (display && display.split('\n').some((line) => line.includes('ActivityRecord{') && line.includes(` ${pkg}/`))) return true;
+        if (display?.split('\n').some((line) => line.includes('ActivityRecord{') && line.includes(` ${pkg}/`)
+            && (!resumed || /\b(?:mResumedActivity|topResumedActivity)\s*[:=]/.test(line)))) return true;
       }
       await pause(275);
+    }
+    return false;
+  }
+
+  async waitForVirtualDisplay(session, live) {
+    const deadline = Date.now() + ADB_READ_MS;
+    while (live() && Date.now() < deadline) {
+      if ((displayIdOf(session.log) || 0) > 0) return true;
+      await pause(100);
     }
     return false;
   }

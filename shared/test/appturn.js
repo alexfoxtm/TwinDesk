@@ -42,31 +42,29 @@ assert.strictEqual(autoRotate({ phone: { autoRotate: false } }), false);
 const cover = { w: 1080, h: 2424 }, inner = { w: 2076, h: 2152 };
 const work = { x: 0, y: 0, width: 1200, height: 1000 };
 const fold = { win: win(400, 760), stage: { w: 400, h: 720 }, phoneAspect: phoneAspect(cover) };
-assert.strictEqual(appPhoneSized(fold, inner, true, work), true);
+assert.strictEqual(appPhoneSized(fold, inner, work), true);
 assert.deepStrictEqual([fold.win.b.width, fold.win.b.height], [695, 760]);
 appResized(fold, { w: 1390, h: 1440, cw: 695, ch: 720 });
 fold.win.b.width = 650; // a manual resize persists until another physical shape change
 appResized(fold, { w: 1300, h: 1440, cw: 650, ch: 720 });
-assert.strictEqual(appPhoneSized(fold, { w: inner.h, h: inner.w }, true, work), false);
+assert.strictEqual(appPhoneSized(fold, { w: inner.h, h: inner.w }, work), false);
 assert.strictEqual(fold.win.b.width, 650);
-assert.strictEqual(appPhoneSized(fold, cover, true, work), true);
+assert.strictEqual(appPhoneSized(fold, cover, work), true);
 assert.deepStrictEqual([fold.win.b.width, fold.win.b.height], [321, 760]);
 const turned = { win: win(760, 440), stage: { w: 720, h: 400 }, phoneAspect: phoneAspect(cover), turned: true };
-assert.strictEqual(appPhoneSized(turned, inner, true, work), true);
+assert.strictEqual(appPhoneSized(turned, inner, work), true);
 assert.deepStrictEqual([turned.win.b.width, turned.win.b.height], [760, 735]);
 assert.strictEqual(turned.turned, true);
 
-// Disabled following, invalid telemetry and windows under system layout control keep their bounds.
+// Invalid telemetry and windows under system layout control keep their bounds.
 for (const display of [null, { w: 0, h: 2152 }, { w: Infinity, h: 2152 }, { w: 800.5, h: 2152 }]) {
   assert.strictEqual(phoneAspect(display), null);
 }
 const fixed = { win: win(400, 760), stage: { w: 400, h: 720 }, phoneAspect: phoneAspect(cover) };
-assert.strictEqual(appPhoneSized(fixed, inner, false, work), false);
-assert.deepStrictEqual([fixed.win.b.width, fixed.win.b.height], [400, 760]);
 fixed.win.isMaximized = () => true;
-assert.strictEqual(appPhoneSized(fixed, cover, true, work), false);
+assert.strictEqual(appPhoneSized(fixed, inner, work), false);
 assert.deepStrictEqual([fixed.win.b.width, fixed.win.b.height], [400, 760]);
 fixed.win.isMaximized = () => false;
-assert.strictEqual(appPhoneSized(fixed, cover, true, work), true);
-assert.deepStrictEqual([fixed.win.b.width, fixed.win.b.height], [321, 760]);
+assert.strictEqual(appPhoneSized(fixed, inner, work), true);
+assert.deepStrictEqual([fixed.win.b.width, fixed.win.b.height], [695, 760]);
 console.log('passed: appturn');

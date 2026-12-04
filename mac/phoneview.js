@@ -13,6 +13,7 @@
 'use strict';
 
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 const { existsSync } = require('node:fs');
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const { EventEmitter } = require('events');
@@ -486,8 +487,7 @@ class PhoneViews extends EventEmitter {
         || v.appPhoneOwner.serial !== this.bridge.serial || v.session.serial !== this.bridge.serial) return;
     v.phoneDisplay = display;
     const work = screen.getDisplayMatching(v.win.getBounds()).workArea;
-    require('../shared/appturn.js').appPhoneSized(v, display,
-      require('../shared/appturn.js').autoRotate(this.getSettings()), work);
+    require('../shared/appturn.js').appPhoneSized(v, display, work);
   }
 
   openApp(pkg, name) {
@@ -502,7 +502,7 @@ class PhoneViews extends EventEmitter {
       this.close(open.id);
     }
     const aspect = require('../shared/appturn.js').phoneAspect(this._appPhoneDisplay());
-    const followsPhone = require('../shared/appturn.js').autoRotate(this.getSettings()) && aspect != null;
+    const followsPhone = aspect != null;
     const work = screen.getPrimaryDisplay().workAreaSize;
     const h = followsPhone ? Math.min(860, work.height - 80) : 860;
     const w = followsPhone ? Math.min(work.width - 80, Math.round((h - PHONEVIEW_BAR) * aspect)) : 412;
@@ -702,7 +702,14 @@ class PhoneViews extends EventEmitter {
       else if ((v.kind === 'camera' || !v.shaped) && v.win && !v.win.isDestroyed()) v.win.setAspectRatio(size.width / size.height); // Auto-rotate off: the window keeps its shape
       v.shaped = true;
     });
-    s.on('video', (p) => this._send(v, 'phoneview:video', p));
+    s.on('video', (p) => {
+      if (v.lockedAppDisplay && (!current() || !this.appPanel.owns(v.panelLease))) return;
+      if (v.blockLockedVideo) {
+        if (p.config) v.lockedVideoConfig = p;
+        return;
+      }
+      this._send(v, 'phoneview:video', p);
+    });
     s.on('audio', (p) => !p.config && this._send(v, 'phoneview:audio', p.data));
     s.on('closed', (why, metadata) => {
       if (v.session !== s) return; // one a flip replaced
@@ -720,6 +727,11 @@ class PhoneViews extends EventEmitter {
     const panel = dark ? this.appPanel.begin(v) : null;
     v.panelLease = panel;
     const live = () => current() && (!dark || this.appPanel.owns(panel));
+    v.lockedAppDisplay = dark && !v.relay && !v.usb && !!opts.newDisplay &&
+      !!panel?.id && panel.id === this.phone?.infoId && this.phone?.info?.sdk >= 33 &&
+      /^[A-Za-z][\w]*(?:\.[\w]+)+$/.test(v.app);
+    const lockedStart = v.lockedAppDisplay && await this.appPanel.deviceLocked(panel, live) === true;
+    v.blockLockedVideo = !!lockedStart;
     const waitForUnlock = async () => {
       const errorKey = 'Wake and unlock the phone to open this app.';
       const waiting = () => this._showUnlock(v);
@@ -727,15 +739,24 @@ class PhoneViews extends EventEmitter {
       if (panel ? live() : current()) throw Object.assign(new Error(errorKey), { messageKey: errorKey });
       return false;
     };
-    if (dark && !await waitForUnlock()) return;
+    if (dark && !lockedStart && !await waitForUnlock()) return;
     if (v.app && !live()) return;
     if (appOwner && !this.appPanel.wake(appOwner)) { s.stop(); return; }
     await s.start();
     if (v.ios && (v.ending || v.session !== s || s.closed || !owns() || v.win.isDestroyed())) return;
     if (v.app && !live()) { s.stop(); return; }
     v.started = true;
-    this._send(v, 'phoneview:status', { ready: true, via });
+    if (!lockedStart) this._send(v, 'phoneview:status', { ready: true, via });
     if (!v.app) return;
+
+    if (lockedStart) {
+      if (await this.appPanel.waitForVirtualDisplay(s, live) && live()) {
+        s.startApp(v.app);
+        if (await this._showLockedApp(v, s, panel, live, via)) return;
+      }
+      if (!live() || v.win.isMinimized()) { s.stop(); return; }
+      v.blockLockedVideo = true;
+    }
 
     // Give scrcpy time to announce the app display for the HyperOS full-screen launch.
     if (!dark && !v.native && !appOwner) s.tap(ANDROID.WAKEUP);
@@ -782,8 +803,38 @@ class PhoneViews extends EventEmitter {
     this._send(v, 'phoneview:status', { error: errorKey, errorKey });
   }
 
+  _unblockAppVideo(v) {
+    v.blockLockedVideo = false;
+    if (v.lockedVideoConfig) this._send(v, 'phoneview:video', v.lockedVideoConfig);
+    v.lockedVideoConfig = null;
+  }
+
+  async _showLockedApp(v, s, panel, live, via) {
+    if (!live() || v.win.isMinimized() || !await this.appPanel.waitForApp(s, v.app, live, true) || !live()) return false;
+    const frame = { panel, capture: s.scid, receipt: randomUUID() };
+    const received = new Promise((resolve) => { frame.complete = resolve; });
+    v.appFrame = frame;
+    const timeout = setTimeout(() => frame.complete(false), 1500);
+    this._send(v, 'phoneview:status', { ready: true, via, appFrame: frame.receipt, freshAppFrame: true });
+    this._unblockAppVideo(v);
+    s.simple(TYPE.RESET_VIDEO);
+    try {
+      return await received && live();
+    } finally {
+      clearTimeout(timeout);
+      if (v.appFrame === frame) v.appFrame = null;
+    }
+  }
+
   async _blankAfterAppFrame(v, s, panel, live) {
-    if (!live() || this.appPanel.off || !await this.appPanel.waitForApp(s, v.app, live) || !live()) return false;
+    if (!live() || (this.appPanel.off && !v.blockLockedVideo) ||
+        !await this.appPanel.waitForApp(s, v.app, live) || !live()) return false;
+    this._unblockAppVideo(v);
+    if (this.appPanel.off) {
+      this._send(v, 'phoneview:status', { ready: true });
+      s.simple(TYPE.RESET_VIDEO);
+      return true;
+    }
     v.appFrame = { panel, capture: s.scid };
     this._send(v, 'phoneview:status', { ready: true, appFrame: s.scid });
     s.simple(TYPE.RESET_VIDEO);
@@ -801,6 +852,9 @@ class PhoneViews extends EventEmitter {
     v.appFrame = null;
     v.resuming = true;
     try {
+      if (v.lockedAppDisplay && await this.appPanel.deviceLocked(panel, live) === true &&
+          await this._showLockedApp(v, s, panel, live)) return;
+      if (!live() || (v.lockedAppDisplay && v.win.isMinimized())) return;
       if (!await this.appPanel.waitUnlocked(panel, live, () => this._showUnlock(v))) {
         if (live()) this._showUnlock(v);
         return;
@@ -924,15 +978,19 @@ class PhoneViews extends EventEmitter {
     }
     const s = v.session;
     const size = v.size;
-    if (!s || s.closed) return;
+    if (!s || s.closed || (v.lockedAppDisplay && !this.appPanel.owns(v.panelLease))) return;
     // A camera's picture isn't the phone's screen: touches and keys there would land on whatever the screen shows.
     if (v.kind === 'camera' && (m.t === 'touch' || m.t === 'scroll' || m.t === 'key')) return;
     const num = (x) => (Number.isFinite(x) ? x : 0);
     switch (m.t) {
       case 'appFrame': {
         const frame = v.appFrame;
-        if (v.kind !== 'app' || v.ending || !frame || m.capture !== s.scid || frame.capture !== s.scid) break;
+        if (v.kind !== 'app' || v.ending || !frame || m.capture !== (frame.receipt || s.scid) || frame.capture !== s.scid) break;
         v.appFrame = null;
+        if (frame.complete) {
+          frame.complete(this.appPanel.owns(frame.panel) && !v.win.isMinimized());
+          break;
+        }
         if (this.getSettings().phone?.keepPanelOff && ![...this.views.values()].some((window) => window.screenOff)
             && this.appPanel.blank(frame.panel, v)) this._sendOpts();
         break;

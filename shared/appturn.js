@@ -22,12 +22,11 @@ function phoneAspect(display) {
 
 // Only a physical aspect change (fold or unfold) reshapes an app's independent display.
 // Rotating the handset leaves this ratio unchanged; the app still owns its own orientation.
-function appPhoneSized(v, display, auto, work) {
+function appPhoneSized(v, display, work) {
   const aspect = phoneAspect(display);
   if (aspect == null) return false;
   const previous = v.phoneAspect;
   if (previous != null && Math.abs(previous - aspect) < 0.01) return false;
-  if (!auto) { v.phoneAspect = aspect; return false; }
   const w = v.win, st = v.stage;
   if (!st || !w || w.isDestroyed() || w.isFullScreen() || w.isMaximized()) return false;
   const b = w.getBounds();

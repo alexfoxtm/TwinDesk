@@ -93,6 +93,7 @@
   // ---- video ----
 
   let appFrame = null;
+  let freshAppFrame = null;
 
   function codecOf(sps) {
     const hevc = hevcCodecOf(sps);
@@ -180,7 +181,7 @@
 
   // Keep the phone screen off (phoneview.js appFrame) even though this window is not painting.
   function flushAppFrame() {
-    if (ended || kind !== 'app' || typeof appFrame !== 'string' || !skipMinimized()) return;
+    if (ended || kind !== 'app' || typeof appFrame !== 'string' || freshAppFrame || !skipMinimized()) return;
     api.send({ t: 'appFrame', capture: appFrame });
     appFrame = null;
   }
@@ -230,6 +231,7 @@
     decoder = new VideoDecoder({
       output: (frame) => {
         if (epoch !== videoEpoch) { frame.close(); return; }
+        const pts = frame.timestamp;
         if (kind === 'app' && minimized && !rail?.recording()) {
           releaseHeldFrame();
           heldFrame = frame;
@@ -243,9 +245,11 @@
           } finally { frame.close(); }
         }
         if (!status.hidden) setStatus('');
-        if (kind === 'app' && appFrame) {
+        if (kind === 'app' && appFrame && (!freshAppFrame ||
+            (!minimized && freshAppFrame.epoch === epoch && pts >= freshAppFrame.pts))) {
           api.send({ t: 'appFrame', capture: appFrame });
           appFrame = null;
+          freshAppFrame = null;
         }
       },
       error: (e) => {
@@ -299,6 +303,9 @@
     if (p.key) skipped = false;
     stopKeyRetry();
     if (p.key && acceptPts != null) acceptPts = p.pts;
+    if (p.key && freshAppFrame && freshAppFrame.epoch !== videoEpoch) {
+      freshAppFrame = { epoch: videoEpoch, pts: p.pts };
+    }
     decoder.decode(new EncodedVideoChunk({ type: p.key ? 'key' : 'delta', timestamp: p.pts, data: chunk }));
   });
 
@@ -318,10 +325,13 @@
       I.translate(el);
       el.hidden = false;
     }
-    if (s.closed || s.error) { ended = true; appFrame = null; releaseHeldFrame(); stopKeyRetry(); }
+    if (s.closed || s.error) { ended = true; appFrame = null; freshAppFrame = null; releaseHeldFrame(); stopKeyRetry(); }
     else {
       if (s.ready) ended = false;
-      if (!ended && kind === 'app' && typeof s.appFrame === 'string') appFrame = s.appFrame;
+      if (!ended && kind === 'app' && typeof s.appFrame === 'string') {
+        appFrame = s.appFrame;
+        freshAppFrame = s.freshAppFrame === true ? {} : null;
+      }
     }
     if (s.closed) videoEpoch++;
     if (s.error) {

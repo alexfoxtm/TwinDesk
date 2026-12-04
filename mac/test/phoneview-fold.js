@@ -48,8 +48,9 @@ function fixture() {
   return { views, peer, bridge, phone, settings, bounds, session, view, resizes, info };
 }
 
-test('the current Galaxy app follows unfolding and starts wide on the inner display', () => {
+test('the current Galaxy app follows unfolding with app auto-rotation off', () => {
   const f = fixture();
+  f.settings.phone.autoRotate = false;
   f.view.stage = null;
   f.info({ w: 2076, h: 2152 });
   assert.deepEqual([f.bounds.width, f.bounds.height], [400, 760]);
@@ -72,16 +73,13 @@ test('the current Galaxy app follows unfolding and starts wide on the inner disp
   assert.match(opened.opts.newDisplay, /^1600x1664\/320$/);
 });
 
-test('stale sockets, other phones, stopped streams and Auto-rotate off cannot reshape the app', () => {
+test('stale sockets, other phones and stopped streams cannot reshape the app', () => {
   const f = fixture();
   const inner = { w: 2076, h: 2152 };
   f.info(inner, { ...f.peer, conn: { readyState: 1 } });
   f.info(inner, { ...f.peer, deviceId: 'other' });
   f.info(inner, { ...f.peer, authed: false });
   f.info({ w: 0, h: 2152 });
-  f.settings.phone.autoRotate = false;
-  f.info(inner);
-  f.settings.phone.autoRotate = true;
   f.session.closed = true;
   f.info(inner);
   f.session.closed = false;

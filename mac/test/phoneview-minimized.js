@@ -352,24 +352,30 @@ test('a terminal status clears pending app frames and ignores late requests unti
   }
 });
 
-function appStartup(dark, adb = null) {
+function appStartup(dark, adb = null, lockedDisplay = false) {
   const name = require.resolve('../phoneview.js');
   const localRequire = createRequire(name);
   const module = { exports: {} };
   const launches = [];
-  let delay, lease = {};
+  let delay, lease = lockedDisplay ? { id: 'locked-phone' } : {};
   let unlock = () => Promise.resolve(true);
   class Session extends EventEmitter {
+    constructor(_adb, _serial, opts) {
+      super();
+      this.opts = opts;
+      this.scid = 'fixture-capture';
+    }
     start() {
-      if (adb) this.log = ['New display: 1080x2400/440 (id=12)'];
+      if (adb || lockedDisplay) this.log = ['New display: 1080x2400/440 (id=12)'];
       return Promise.resolve();
     }
     startApp() { launches.push(this); }
+    simple() {}
     stop() { this.closed = true; }
     tap() {}
   }
   vm.runInNewContext(fs.readFileSync(name, 'utf8'), {
-    module, process, __dirname: path.dirname(name),
+    module, process, clearTimeout, __dirname: path.dirname(name),
     require(request) {
       if (request === 'electron') return { app: { on() {} } };
       if (request === './scrcpy') return { Session, TYPE };
@@ -377,19 +383,22 @@ function appStartup(dark, adb = null) {
       return localRequire(request);
     },
     setTimeout(resolve, ms) {
+      if (ms === 1500) return setTimeout(resolve, ms);
       assert.equal(ms, 300);
       delay = resolve;
     },
   });
-  const view = { id: 1, app: 'io.example.app', kind: 'app', win: { isDestroyed: () => false } };
+  const view = { id: 1, app: 'io.example.app', kind: 'app', win: { isDestroyed: () => false, isMinimized: () => false } };
   const views = Object.assign(Object.create(module.exports.PhoneViews.prototype), {
     bridge: { serial: 'adb-phone', adb },
-    phone: { info: { maker: adb ? 'Xiaomi' : 'Samsung' } },
+    phone: { infoId: lockedDisplay ? 'locked-phone' : null, info: { maker: adb ? 'Xiaomi' : 'Samsung', sdk: 35 } },
     views: new Map([[view.id, view]]),
     appPanel: {
       capture: () => null,
       begin: () => lease,
       owns: (panel) => panel === lease,
+      deviceLocked: async () => true,
+      waitForVirtualDisplay: async (session) => session.log?.some((line) => line.endsWith('(id=12)')),
       waitUnlocked: () => unlock(),
       waitForApp: async () => false,
     },
@@ -398,7 +407,7 @@ function appStartup(dark, adb = null) {
   });
   return {
     view, views, launches,
-    start: () => views._start(view, {}),
+    start: () => views._start(view, lockedDisplay ? { newDisplay: '1080x2400/440' } : {}),
     finishDelay: () => delay(),
     waitForUnlock: () => new Promise((resolve) => { unlock = () => new Promise((done) => resolve(done)); }),
     releaseLease: () => { lease = null; },
@@ -406,6 +415,43 @@ function appStartup(dark, adb = null) {
 }
 
 const phoneviewConflicted = fs.readFileSync(path.join(__dirname, '../phoneview.js'), 'utf8').includes('<<<<<<<');
+
+test('a dark app starts on its own display while the physical Galaxy stays locked', async () => {
+  const f = appStartup(true, null, true);
+  const statuses = [];
+  f.views.appPanel.waitUnlocked = () => assert.fail('no physical unlock for a working independent display');
+  f.views.appPanel.waitForApp = async (session, pkg, _current, resumed) => {
+    assert.equal(session, f.view.session);
+    assert.equal(pkg, f.view.app);
+    assert.equal(resumed, true);
+    return true;
+  };
+  f.views._send = (view, channel, message) => {
+    if (channel !== 'phoneview:status' || !message.freshAppFrame) return;
+    statuses.push(message);
+    f.views._input(view, { t: 'appFrame', capture: message.appFrame });
+  };
+  await f.start();
+  assert.deepEqual(f.launches, [f.view.session]);
+  assert.equal(f.view.session.opts.powerOn, false);
+  assert.equal(f.view.session.closed, undefined);
+  assert.equal(statuses.length, 1);
+});
+
+test('a locked app receipt waits for a fresh decoded keyframe', () => {
+  const f = fixture();
+  f.config();
+  f.recv('video', { key: true, pts: 1, data: Uint8Array.of(1) });
+  f.recv('status', { ready: true, appFrame: 'locked attempt', freshAppFrame: true });
+  f.output(f.frame(1, 1));
+  f.recv('opts', { minimized: true });
+  f.recv('video', { key: true, pts: 4, data: Uint8Array.of(4) });
+  f.output(f.frame(4, 4));
+  assert.deepEqual(f.sent.filter((message) => message.t === 'appFrame'), []);
+  f.recv('opts', { minimized: false });
+  f.output(f.frame(5, 5));
+  assert.deepEqual(f.sent.filter((message) => message.t === 'appFrame'), [{ t: 'appFrame', capture: 'locked attempt' }]);
+});
 
 test('app startup cleans up the session when the view or lease is retired after start', { skip: phoneviewConflicted ? 'mac/phoneview.js still has merge markers (mac-direct)' : false }, async () => {
   const ending = appStartup(false);
