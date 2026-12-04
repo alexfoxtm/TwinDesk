@@ -817,6 +817,9 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     val heroAccent = pal.accent
     if (Modern.on) HeroCard { HeroBody(core, v, me, host, link, heroAccent) } else MacCard { HeroBody(core, v, me, host, link, heroAccent) }
 
+    // Android blocks TwinDesk from the network: say so and how to allow it, wherever Overview shows.
+    if (core.discovery.lanBlocked) LanBlockedNote()
+
     if (!connection) VideoHandoffCard(core)
 
     if (connection) {
@@ -978,6 +981,22 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
 }
 
 @Composable
+// Discovery.lanBlocked: Android refuses TwinDesk's packets to the network. On Android 17 that is local
+// network protection. The runtime Nearby devices grant does not lift it while targetSdk is 36, so this
+// opens the app's own permission page. The existing grant action stays when the network is reachable.
+@Composable
+private fun LanBlockedNote() {
+    val ctx = LocalContext.current
+    Note(tr("Android is blocking TwinDesk from your Wi-Fi network, so computers only find this device over Bluetooth. In Permissions, set Nearby devices to Allow."), "warn")
+    Row(Modifier.padding(bottom = 14.dp)) {
+        Primary(tr("Open permissions")) {
+            runCatching {
+                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+}
+
 private fun ConnectionDoctorCard(core: Core, version: Int, openTab: (Tab) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     MacCard {
@@ -1545,6 +1564,10 @@ private fun ScreenPage(core: Core, v: Int) {
             MacRow(tr("Touch and hold"), tr("Right-click"))
             MacRow(tr("Two fingers"), if (core.host?.os == "mac") tr("Pinch to zoom, slide to scroll") else tr("Scrolls"))
             if (core.host?.os == "mac") MacRow(tr("Three fingers"), tr("Moves the view"))
+            else {
+                MacRow(tr("Zoom"), tr("Pinch to zoom. Swipe with three fingers to move the enlarged image."))
+                MacRow(tr("Drag"), tr("While zoomed in, hold briefly, then slide to drag."))
+            }
         } else {
             MacRow(tr("Tap"), tr("Clicks"))
             MacRow(tr("Touch and hold"), tr("Right-click"))
@@ -2449,7 +2472,16 @@ private fun GeneralPage(core: Core, v: Int) {
             },
             core.adb.autoOffEnabled, enabled = core.adb.canEnable,
         ) { core.adb.setAutoOff(it) }
-        Setup(tr("Nearby devices"), tr("Bluetooth and Wi-Fi Direct, when {name} isn’t on this network", "name" to name), nearbyAllowed, nearbyAction, onClick = askNearby)
+        val lanBlocked = core.discovery.lanBlocked
+        Setup(
+            tr("Nearby devices"),
+            if (lanBlocked) tr("Android is blocking TwinDesk from your Wi-Fi network. Set Nearby devices to Allow") else tr("Bluetooth and Wi-Fi Direct, when {name} isn’t on this network", "name" to name),
+            nearbyAllowed && !lanBlocked,
+            if (lanBlocked) tr("Open permissions") else nearbyAction,
+        ) {
+            if (lanBlocked) ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+            else askNearby()
+        }
         if (core.input.supported) Setup(tr("Mouse and keyboard"), tr("Accessibility service: control from {name} without wireless debugging", "name" to name), core.input.on, tr("Allow")) { core.input.openSettings() }
         else MacRow(tr("Mouse and keyboard"), tr("Uses wireless debugging. The Accessibility service requires the full version of TwinDesk"))
         Setup(tr("Display over other apps"), tr("Shows the pointer from {name}", "name" to name), core.pointer.allowed, tr("Allow")) {

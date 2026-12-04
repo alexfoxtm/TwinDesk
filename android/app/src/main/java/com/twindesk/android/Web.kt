@@ -589,7 +589,9 @@ class Screen(core: Core) : Feature(core) {
     fun opts(): JSONObject = msg("opts", "sound" to core.store.flag("screen.sound", false), "pacing" to (core.store.flag("screen.smooth", false).let { if (it) "smooth" else "fast" }),
         "viewGestures" to (core.host?.os == "mac"), "inputOn" to pointerInput(), "viewScale" to savedScale, "name" to (core.host?.name ?: "the computer"), "touch" to (if (core.store.flag("screen.touchpad", true)) "pad" else "direct"),
         "speed" to core.remote.speed.toDouble(), "tap" to core.remote.tapClick, "pen" to core.store.flag("screen.pen", true),
-        "penFast" to core.store.flag("screen.penFast", false))
+        "penFast" to core.store.flag("screen.penFast", false),
+        // Local pinch on a non-Mac touchpad, without a detail tier. A Mac keeps viewGestures.
+        "touchpadZoom" to (core.host?.os != "mac"))
 
     // The touchpad settings changed on the Remote page: an open viewer follows.
     fun repost() { host?.post(opts()) }

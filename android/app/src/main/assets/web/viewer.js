@@ -4,6 +4,7 @@
 //   touch   touchpad (opts.touch 'pad', the default): slide = move the pointer (never clicks) ·
 //           tap = left click ("Tap to click", on unless switched off) · hold = right click ·
 //           Android/Mac: two fingers scroll, pinch zooms, three fingers pan the view
+//           non-Mac touchpad: pinch zooms without a detail tier; while zoomed, hold then slide to drag
 //           direct ('direct'): tap = click · hold = right click · drag = drag
 //           (the Mac's pointer follows the finger, so it is a touch screen for the Mac)
 //   mouse   and a hardware keyboard work as on a computer
@@ -75,8 +76,10 @@
   let zoom = 1, panX = 0, panY = 0;
   const PRESETS = ['fit', 'fill', 'actual'];
   let scalePreset = 'fit', scaleMode = 'fit';
-  let viewGestures = false; // Mac controls or a desktop detail offer enable local gestures.
+  let viewGestures = false; // Mac controls, a desktop detail offer, or a non-Mac touchpad zoom.
   let macViewGestures = false;
+  let touchpadZoom = false; // opts.touchpadZoom: local pinch on the phone touchpad, without a detail tier
+  const localGestures = (touch = touchMode) => macViewGestures || !!detail || (touchpadZoom && touch === 'pad');
   let detail = null;
   let detailTimer = null;
   let detailRevision = 0;
@@ -330,7 +333,7 @@
   function closePc() {
     reportVideo(false);
     videoOwner = null;
-    if (detail && !macViewGestures) {
+    if (!macViewGestures && (detail || (touchpadZoom && touchMode === 'pad'))) {
       cancelInput();
       reportScale('fit');
       panX = panY = 0;
@@ -373,7 +376,7 @@
     const my = (pc = new RTCPeerConnection(ice));
     session = msg.session;
     detail = readDetail(msg.detail);
-    viewGestures = macViewGestures || !!detail;
+    viewGestures = localGestures();
     viewerGeneration = generation;
     frameAllowed = true;
     const queue = (pending = []);
@@ -510,7 +513,9 @@
         inputAllowsCue = scopedInput ? scopedInput.on === true : msg.inputOn === true;
         if (!inputAllowsCue) hidePointerCue();
         macViewGestures = msg.viewGestures === true;
-        const gestures = macViewGestures || !!detail;
+        const nextTouch = msg.touch === 'direct' ? 'direct' : 'pad';
+        touchpadZoom = msg.touchpadZoom === true;
+        const gestures = localGestures(nextTouch);
         if (viewGestures !== gestures) {
           cancelInput();
           viewGestures = gestures;
@@ -523,7 +528,7 @@
         if (msg.name) name = msg.name;
         sound = msg.sound !== false;
         pacing = ['smooth', 'steady'].includes(msg.pacing) ? msg.pacing : 'fast';
-        updateTouch(realTouch, msg.touch === 'direct' ? 'direct' : 'pad');
+        updateTouch(realTouch, nextTouch);
         if (Number(msg.speed) > 0) speed = Number(msg.speed);
         tapClick = msg.tap === true;
         if (msg.pen === false && penOn) penLeave(); // switched off while it is near
@@ -822,21 +827,44 @@
 
   function padDown(e) {
     if (touches.size === 1) {
-      followCursor();
-      one = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), moved: false, right: false };
-      one.timer = setTimeout(() => { // held still: a right click
+      // Mac view gestures keep an immediate right-click. A non-Mac touchpad, while zoomed, holds
+      // the drag until the finger slides, and clicks the visible point when the cursor is offscreen.
+      const zoomed = touchpadZoom && !macViewGestures && zoom > 1;
+      const r = zoomed ? drawn() : null;
+      const x = e.clientX, y = e.clientY;
+      let reposition = null;
+      if (r) {
+        const cursorX = r.x + cur.x * r.w, cursorY = r.y + cur.y * r.h;
+        if (cursorX < 0 || cursorX > window.innerWidth || cursorY < 0 || cursorY > window.innerHeight) reposition = norm(x, y, true);
+      } else followCursor();
+      one = { id: e.pointerId, sx: x, sy: y, lx: x, ly: y, t0: performance.now(), moved: false, right: false, held: false, reposition };
+      one.timer = setTimeout(() => {
         if (!one || one.moved) return;
-        one.right = true;
-        send({ t: 'in.md', x: cur.x, y: cur.y, b: B.RIGHT });
-        send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.RIGHT });
+        if (zoomed) one.held = true;
+        else padRightClick();
         TD.haptic();
       }, 550);
     } else if (touches.size === 2) {
       hidePointerCue();
-      if (one) { clearTimeout(one.timer); one = null; }
+      if (one) {
+        clearTimeout(one.timer);
+        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
+        one = null;
+      }
       const [a, b] = [...touches.values()];
       two = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     }
+  }
+  function placePadPointer() {
+    if (!one || !one.reposition) return;
+    Object.assign(cur, one.reposition);
+    one.reposition = null;
+  }
+  function padRightClick() {
+    one.right = true;
+    placePadPointer();
+    send({ t: 'in.md', x: cur.x, y: cur.y, b: B.RIGHT });
+    send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.RIGHT });
   }
   function padMove(e) {
     if (e.pointerId !== one.id) return;
@@ -846,6 +874,12 @@
       if (Math.hypot(e.clientX - one.sx, e.clientY - one.sy) <= SLOP) return;
       one.moved = true;
       clearTimeout(one.timer);
+      placePadPointer();
+      if (one.held) {
+        one.dragging = true;
+        one.p = cur;
+        send({ t: 'in.md', x: cur.x, y: cur.y, b: B.LEFT });
+      }
       one.lx = one.sx; // the slide counts from where the finger came down
       one.ly = one.sy;
     }
@@ -862,8 +896,11 @@
   function padUp(e) {
     if (e.pointerId !== one.id) return;
     hidePointerCue();
+    if (one.dragging) { cancelFinger(); return; }
     clearTimeout(one.timer);
-    if (tapClick && !one.moved && !one.right && performance.now() - one.t0 < 300) {
+    if (one.held) padRightClick();
+    else if (tapClick && !one.moved && !one.right && performance.now() - one.t0 < 300) {
+      placePadPointer();
       send({ t: 'in.md', x: cur.x, y: cur.y, b: B.LEFT });
       send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.LEFT });
     }
