@@ -38,7 +38,6 @@ function chosenParent(dir) {
     if (typeof dir === 'function') dir = dir();
     if (typeof dir !== 'string' || !dir) return null;
     const configured = path.resolve(dir);
-    if (!path.isAbsolute(configured)) return null;
     const real = fs.realpathSync(configured);
     const st = fs.lstatSync(real);
     if (st.isSymbolicLink() || !st.isDirectory()) return null;

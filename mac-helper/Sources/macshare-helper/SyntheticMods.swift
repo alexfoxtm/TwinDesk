@@ -67,7 +67,7 @@ func shouldDeferSyntheticKeyDown(sourcePid: Int32, ownPid: Int32, flags: UInt64)
 }
 
 struct SyntheticMods {
-  private enum Kind: Int, CaseIterable {
+  private enum Kind {
     case shift, control, alternate, command
   }
 

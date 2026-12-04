@@ -92,7 +92,7 @@ class OtpOfferTracker {
 
   // Ingest a new authorized inbound event from 'notif' | 'sms' | 'gmessages'.
   // Returns { accepted, duplicate, offer, copied } or null when rejected / no code.
-  ingest({ source, phoneId, session, text, code: rawCode, at, label, notifId, autoCopy = false, isAuthorized }) {
+  ingest({ source, phoneId, text, code: rawCode, at, label, notifId, autoCopy = false, isAuthorized }) {
     this._prune();
     if (!['notif', 'sms', 'gmessages'].includes(source)) return null;
     if (typeof phoneId !== 'string' || !phoneId) return null;
@@ -132,7 +132,6 @@ class OtpOfferTracker {
     const offer = {
       id,
       phoneId,
-      session: session ?? null,
       code,
       source,
       sources: new Set([source]),

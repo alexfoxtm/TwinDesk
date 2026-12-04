@@ -1105,10 +1105,9 @@ class LocalSend extends EventEmitter {
         const tok = ok.files[f.id];
         if (typeof tok !== 'string') { transfer.total -= f.size; continue; } // it took only some of them
         const q = `sessionId=${encodeURIComponent(ok.sessionId)}&fileId=${encodeURIComponent(f.id)}&token=${encodeURIComponent(tok)}`;
-        const body = f.size ? fs.createReadStream(f.path, { start: 0, end: f.size - 1 }) : Buffer.alloc(0);
         let sent = 0;
         const up = await this._request({
-          ...to, method: 'POST', path: `${API}/upload?${q}`, body: f.size ? body : null, length: f.size, type: 'application/octet-stream', wait: IO_MS * 2,
+          ...to, method: 'POST', path: `${API}/upload?${q}`, body: f.size ? fs.createReadStream(f.path, { start: 0, end: f.size - 1 }) : null, length: f.size, type: 'application/octet-stream', wait: IO_MS * 2,
           onSent: (n) => {
             sent += n;
             transfer.done += n;

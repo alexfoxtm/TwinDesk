@@ -28,7 +28,7 @@ function fixture(over = {}) {
   return f;
 }
 
-const sms = (more = {}) => ({ source: 'sms', phoneId: 'phone-a', session: 'sms:1', text: 'Your code is 482913', label: ' Bank \n SMS ', ...more });
+const sms = (more = {}) => ({ source: 'sms', phoneId: 'phone-a', text: 'Your code is 482913', label: ' Bank \n SMS ', ...more });
 
 test('a notification code is offered once, auto-copied only when asked, and its field is captured', async () => {
   const f = fixture();

@@ -204,7 +204,6 @@ class Notifs extends EventEmitter {
     return this.otp.ingest({
       source: 'sms',
       phoneId: ev.phoneId,
-      session: `sms:${ev.session}`,
       text: ev.msg.body,
       at: ev.msg.at,
       label: (ev.summary && ev.summary.name) || ev.msg.from || '',
@@ -219,7 +218,6 @@ class Notifs extends EventEmitter {
     return this.otp.ingest({
       source: 'gmessages',
       phoneId: ev.owner,
-      session: `gm:${ev.session}`,
       text: ev.item.text,
       at: ev.item.at,
       label: (ev.row && ev.row.name) || '',
@@ -297,7 +295,6 @@ class Notifs extends EventEmitter {
       const res = this.otp.ingest({
         source: 'notif',
         phoneId: from,
-        session: boundSocket || this.server.current,
         code,
         at: item.at,
         label: item.appName || item.title,

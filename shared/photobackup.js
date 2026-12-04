@@ -74,7 +74,6 @@ function safeName(name) {
     const ext = path.extname(s).slice(0, 12);
     s = s.slice(0, 120 - ext.length) + ext;
   }
-  if (!s || s === '.' || s === '..') return '';
   // Leave room for a collision suffix and multibyte characters on the filesystem.
   while (Buffer.byteLength(s) > 220) {
     const ext = path.extname(s).slice(0, 12);
