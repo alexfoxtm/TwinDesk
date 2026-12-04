@@ -27,6 +27,7 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
         var gen = 0
         var pending = Data() // UP before the session's socket connected
         var asked: ((Bool) -> Void)? // our want: waiting for its {op: open}
+        var attempt = BleAttempt() // the Connect this callback belongs to
         var reading = false
         init(_ c: CBCentral) { central = c }
     }
@@ -81,8 +82,22 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     func stop() {
         q.async {
             self.wanted = false
-            self.pm?.stopAdvertising()
-            for p in self.peers.values { self.closePipe(p, tell: false) }
+            self.added = false
+            let pm = self.pm
+            self.pm = nil
+            self.ctrl = nil
+            self.up = nil
+            self.down = nil
+            pm?.delegate = nil
+            pm?.stopAdvertising()
+            pm?.removeAllServices()
+            for p in self.peers.values {
+                _ = p.attempt.replace()
+                let asked = p.asked
+                p.asked = nil
+                self.closePipe(p, tell: false)
+                asked?(false)
+            }
             self.peers.removeAll()
             self.notes.removeAll()
             self.publish()
@@ -94,6 +109,8 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     func piped(_ hostId: String) -> Bool {
         q.sync { peers.values.contains { $0.hostId == hostId && $0.sock != nil } }
     }
+
+    private func current(_ pm: CBPeripheralManager) -> Bool { pm === self.pm }
 
     private func advertise() {
         guard let pm = pm, pm.state == .poweredOn, added else { return }
@@ -107,6 +124,7 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     // ---- the service ----
 
     func peripheralManagerDidUpdateState(_ pm: CBPeripheralManager) {
+        guard current(pm) else { return }
         guard pm.state == .poweredOn else {
             for p in peers.values { closePipe(p, tell: false) }
             peers.removeAll()
@@ -128,12 +146,14 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ pm: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+        guard current(pm) else { return }
         if let e = error { NSLog("TwinDesk: Bluetooth (we advertise): %@", e.localizedDescription); return }
         added = true
         advertise()
     }
 
     func peripheralManagerDidStartAdvertising(_ pm: CBPeripheralManager, error: Error?) {
+        guard current(pm) else { return }
         if let e = error { NSLog("TwinDesk: advertising over Bluetooth failed: %@", e.localizedDescription) }
         else { NSLog("TwinDesk: advertising over Bluetooth (the computer can't)") }
     }
@@ -146,6 +166,7 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ pm: CBPeripheralManager, didReceiveRead r: CBATTRequest) {
+        guard current(pm) else { return pm.respond(to: r, withResult: .unlikelyError) }
         guard r.characteristic.uuid == Ble.infoId else { return pm.respond(to: r, withResult: .readNotPermitted) }
         let v = (try? JSONSerialization.data(withJSONObject: hello())) ?? Data()
         guard r.offset <= v.count else { return pm.respond(to: r, withResult: .invalidOffset) }
@@ -154,6 +175,10 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ pm: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        guard current(pm) else {
+            if let first = requests.first { pm.respond(to: first, withResult: .unlikelyError) }
+            return
+        }
         for r in requests {
             let p = peer(r.central)
             let v = r.value ?? Data()
@@ -167,11 +192,13 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ pm: CBPeripheralManager, central: CBCentral, didSubscribeTo c: CBCharacteristic) {
+        guard current(pm) else { return }
         _ = peer(central)
     }
 
     // Its subscription went (it disconnected or let go): that computer is gone.
     func peripheralManager(_ pm: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom c: CBCharacteristic) {
+        guard current(pm) else { return }
         guard c.uuid == Ble.ctrlId || c.uuid == Ble.downId, let p = peers.removeValue(forKey: central.identifier) else { return }
         closePipe(p, tell: false)
         p.asked?(false)
@@ -222,6 +249,10 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
         q.async {
             guard let p = self.peers.values.first(where: { $0.hostId == hostId }) else { return DispatchQueue.main.async { done(nil) } }
             self.closePipe(p, tell: false)
+            let previous = p.asked
+            p.asked = nil
+            let generation = p.attempt.replace()
+            previous?(false)
             var finished = false
             let finish = { (port: UInt16?) in
                 if finished { return }
@@ -235,7 +266,9 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
             }
             self.note(p, ["op": "want"])
             self.q.asyncAfter(deadline: .now() + 15) {
-                if p.asked != nil { p.asked = nil; finish(nil) }
+                // A newer Connect owns p.asked now. Finish this caller without clearing that callback.
+                if p.attempt.owns(generation) { p.asked = nil }
+                finish(nil)
             }
         }
     }
@@ -327,7 +360,10 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
         for p in peers.values { if let s = p.sock { read(p, s, p.gen) } }
     }
 
-    func peripheralManagerIsReady(toUpdateSubscribers pm: CBPeripheralManager) { flush() }
+    func peripheralManagerIsReady(toUpdateSubscribers pm: CBPeripheralManager) {
+        guard current(pm) else { return }
+        flush()
+    }
 
     private func closePipe(_ p: Peer, tell: Bool) {
         p.listener?.cancel()

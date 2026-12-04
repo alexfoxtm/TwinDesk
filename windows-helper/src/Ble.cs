@@ -66,32 +66,73 @@ namespace MacShare
         // One Start at a time: two at once (the helper ready, then the app's apply; the info changing)
         // each made a service for the same UUID, and Windows aborted the advertising of the new one.
         readonly SemaphoreSlim starting = new SemaphoreSlim(1, 1);
+        readonly BleStartGate starts = new BleStartGate();
 
-        public async Task Start(string info)
+        public Task Start(string info)
+        {
+            return Start(info, starts.Capture());
+        }
+
+        // generation is the one this call captured. A retry passes the generation of the provider
+        // that aborted, so Stop retires it even when the retry has already reached this queue.
+        async Task Start(string info, int generation)
         {
             await starting.WaitAsync();
-            try { await StartOne(info); }
+            try
+            {
+                if (!starts.Owns(generation)) return;
+                await StartOne(info, generation);
+            }
             finally { starting.Release(); }
         }
 
-        async Task StartOne(string info)
+        static void DisposeProvider(GattServiceProvider p)
         {
-            GattServiceProvider held = provider;
-            if (held != null && holding && info == infoNow)
+            if (p == null) return;
+            try { p.StopAdvertising(); } catch (Exception) { }
+            IDisposable gone = p as IDisposable;
+            if (gone != null) try { gone.Dispose(); } catch (Exception) { }
+        }
+
+        void DropLinks()
+        {
+            foreach (string dev in clients.Keys) Net.Event("ble.gone", dev, null, null);
+            clients.Clear();
+            foreach (Sender s in senders.Values) s.Stop();
+            senders.Clear();
+        }
+
+        async Task StartOne(string info, int generation)
+        {
+            GattServiceProvider held = null;
+            bool resumed = false;
+            // Replacing the service does not retire the generation. Stop does, in this same lock.
+            if (!starts.Use(generation, () =>
             {
-                holding = false; // back from bleHold: the links stay
-                holdAds = false;
-                Advertise(true);
-                State("on");
-                return;
-            }
-            Stop();
+                held = provider;
+                if (held != null && holding && info == infoNow)
+                {
+                    holding = false; // back from bleHold: the links stay
+                    holdAds = false;
+                    Advertise(true);
+                    resumed = true;
+                }
+                else
+                {
+                    holding = false;
+                    provider = null;
+                }
+            })) return;
+            if (resumed) { State("on"); return; }
+            if (held != null) try { held.StopAdvertising(); } catch (Exception) { }
+            DropLinks();
             // The old service gone first: one for the same UUID still advertising (stopping is
             // asynchronous) got the new one aborted at once.
             if (held != null)
             {
                 for (int i = 0; i < 30; i++)
                 {
+                    if (!starts.Owns(generation)) return;
                     GattServiceProviderAdvertisementStatus st;
                     try { st = held.AdvertisementStatus; } catch (Exception) { break; }
                     if (st != GattServiceProviderAdvertisementStatus.Started && st != GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData) break;
@@ -99,10 +140,17 @@ namespace MacShare
                 }
                 await Task.Delay(300);
             }
+            if (!starts.Owns(generation)) return;
             BluetoothAdapter a = await BluetoothAdapter.GetDefaultAsync();
+            if (!starts.Owns(generation)) return;
             if (a == null) { State("unsupported"); throw new Exception("no Bluetooth"); }
             if (!a.IsPeripheralRoleSupported) { State("unsupported"); throw new Exception("this PC's Bluetooth can't advertise"); }
             GattServiceProviderResult r = await GattServiceProvider.CreateAsync(BleIds.Service);
+            if (!starts.Owns(generation))
+            {
+                if (r.Error == BluetoothError.Success) DisposeProvider(r.ServiceProvider);
+                return;
+            }
             if (r.Error != BluetoothError.Success)
             {
                 State(r.Error == BluetoothError.RadioNotAvailable ? "off" : "unsupported");
@@ -151,10 +199,14 @@ namespace MacShare
                     if (aborts >= 5) { if (aborts++ == 5) Net.Log("advertising: Windows aborts it every time here; phones advertise instead"); return; }
                     int wait = Math.Min(60000, 5000 << Math.Min(4, aborts++));
                     string again = infoNow;
+                    int againGen = generation;
                     Task.Delay(wait).ContinueWith(async _ =>
                     {
-                        if (s != provider || holding) return;
-                        try { await Start(again); Net.Log("advertising: a new service after " + wait / 1000 + " s"); }
+                        GattServiceProvider now = null;
+                        bool live = false;
+                        starts.With(() => { now = provider; live = !holding && starts.Owns(againGen); });
+                        if (!live || now != s) return;
+                        try { await Start(again, againGen); Net.Log("advertising: a new service after " + wait / 1000 + " s"); }
                         catch (Exception x) { Net.Log("advertising again: " + x.GetBaseException().Message); }
                     });
                 }
@@ -163,12 +215,18 @@ namespace MacShare
             GattServiceProviderAdvertisingParameters ap = new GattServiceProviderAdvertisingParameters();
             ap.IsConnectable = true;
             ap.IsDiscoverable = true;
-            ctrl = c;
-            down = d;
-            provider = p;
-            infoNow = info;
-            adParams = ap;
-            p.StartAdvertising(ap);
+            // Publish and Stop share this lock. A Start that lost the generation disposes p here
+            // and does not advertise it.
+            bool published = starts.Use(generation, () =>
+            {
+                ctrl = c;
+                down = d;
+                provider = p;
+                infoNow = info;
+                adParams = ap;
+                p.StartAdvertising(ap);
+            });
+            if (!published) { DisposeProvider(p); return; }
             // "on" only once Windows says it advertises (AdvertisementStatusChanged): an adapter that
             // aborts at once (this PC's Realtek) looked on while nothing could find it.
             try
@@ -203,14 +261,16 @@ namespace MacShare
 
         public void Stop()
         {
-            holding = false;
-            GattServiceProvider p = provider;
-            provider = null;
+            GattServiceProvider p = null;
+            starts.Retire(() =>
+            {
+                holding = false;
+                holdAds = false;
+                p = provider;
+                provider = null;
+            });
             if (p != null) try { p.StopAdvertising(); } catch (Exception) { }
-            foreach (string dev in clients.Keys) Net.Event("ble.gone", dev, null, null);
-            clients.Clear();
-            foreach (Sender s in senders.Values) s.Stop();
-            senders.Clear();
+            DropLinks();
         }
 
         // Bytes for a guest's pipe (DOWN). False: not one of our guests (BleGuest's, then).

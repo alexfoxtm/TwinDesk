@@ -731,6 +731,9 @@ func portalReturn(_ value: [String: Any]) -> Capture.PortalReturn? {
         from.isFinite, to.isFinite, from >= 0, to <= 1, from < to else { return nil }
   let modifiers = (value["modifiers"] as? [String]) ?? []
   guard modifiers.allSatisfy({ ["Command", "Control", "Alt", "Shift"].contains($0) }) else { return nil }
-  return Capture.PortalReturn(display: displayID, side: side, from: from, to: to, modifiers: modifiers)
+  let keyName = value["key"] as? String ?? ""
+  let key = keyName.isEmpty ? nil : KeyCodes.vk(keyName)
+  guard keyName.isEmpty || key != nil else { return nil }
+  return Capture.PortalReturn(display: displayID, side: side, from: from, to: to, modifiers: modifiers, key: key)
 }
 #endif

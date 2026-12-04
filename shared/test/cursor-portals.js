@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { normalize, mapOffset, desktopOffset, route, entryPoint, exposed, usableSource, usableTarget } = require('../cursor-portals.js');
+const { normalize, validKey, mapOffset, desktopOffset, route, entryPoint, exposed, usableSource, usableTarget } = require('../cursor-portals.js');
 const { KvmMap } = require('../kvm-map.js');
 
 const laptop = { id: 'laptop', source: { display: '1', side: 'top', from: 0, to: 0.5 },
@@ -17,6 +17,9 @@ assert.equal(mapOffset(laptop, NaN), null);
 assert.equal(normalize([{ ...laptop, modifiers: ['Command', 'Command'] }]), null);
 assert.equal(normalize([{ ...laptop, modifiers: ['Unknown'] }]), null);
 assert.equal(normalize([{ ...laptop, key: 'untrusted input' }]), null);
+assert.equal(validKey(''), true);
+assert.equal(validKey('KeyK'), true);
+assert.equal(validKey('Command'), false);
 assert.equal(normalize([{ ...laptop, source: { ...laptop.source, from: 0.8, to: 0.2 } }]), null);
 assert.equal(normalize([laptop, { ...laptop, id: 'overlap', source: { ...laptop.source, from: 0.25, to: 0.75 } }]), null);
 assert.ok(normalize([laptop, { ...laptop, id: 'adjacent', source: { ...laptop.source, from: 0.5, to: 1 } }]));

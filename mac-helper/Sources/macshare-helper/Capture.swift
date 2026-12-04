@@ -136,6 +136,7 @@ final class Capture {
     let side: String
     let from: Double, to: Double
     var modifiers: [String] = [] // held to go back through it (Multi-device, kvm.portalKeys)
+    var key: UInt16? = nil // the rest of that shortcut (Command-K); nil when the portal is modifiers only
   }
   var portalReturn: PortalReturn?
 #if MULTI
@@ -440,7 +441,7 @@ final class Capture {
       var hit: (index: Int, side: String, offset: Double, local: Double)? = nil
       for (i, portal) in portalReturns.enumerated() {
         let key = "portal\(i)"
-        guard let stop = Capture.stop(portal), portal.modifiers.allSatisfy({ allowsCrossing(required: $0, flags: flags) }) else {
+        guard let stop = Capture.stop(portal), portalReturnAllowed(modifiers: portal.modifiers, key: portal.key, flags: flags, down: localDown) else {
           retBy[key] = nil
           continue
         }

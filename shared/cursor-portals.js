@@ -8,6 +8,10 @@ const MODIFIERS = new Set(['Command', 'Control', 'Alt', 'Shift']);
 // DOM physical-key codes avoid tying a portal to one keyboard layout. Modifier-only chords use ''.
 const KEY = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|20)|Space|Tab|Escape|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Arrow(?:Up|Down|Left|Right))$/;
 
+function validKey(key) {
+  return key === '' || KEY.test(key);
+}
+
 function endpoint(value) {
   if (!value || typeof value !== 'object' || typeof value.display !== 'string' || !value.display || value.display.length > 200 ||
       !SIDES.has(value.side) || !Number.isFinite(value.from) || !Number.isFinite(value.to) ||
@@ -155,7 +159,7 @@ function helperList(rules) {
   }).join(';');
 }
 
-const api = { normalize, endpoint, mapOffset, desktopOffset, route, entryPoint, exposed, usableSource, usableTarget, center, helperEnd, helperRules, helperList };
+const api = { normalize, validKey, endpoint, mapOffset, desktopOffset, route, entryPoint, exposed, usableSource, usableTarget, center, helperEnd, helperRules, helperList };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.CursorPortals = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -131,6 +131,8 @@ class Kvm extends EventEmitter {
         this._setMode('home', '');
       },
       [P.T.KVM_RELEASE]: (m, from) => {
+        // Still at home while placePortal is in flight: the release is for that crossing.
+        this._cancelPendingPortal(from, m.route);
         if (this.mode === 'driven' && from === this.partner && m.route >= this.peerRoute) this._drivenHome('');
       },
       [P.T.KVM_NEXT]: (m, from) => this._onNext(m, from), // a device we drive hands the input on (a chain)
@@ -347,7 +349,7 @@ class Kvm extends EventEmitter {
     const back = this.cfg.portalKeys === 'back' || this.cfg.portalKeys === 'both';
     const theirs = this._theirDisplays(id);
     return this.rulesFor(id).filter((x) => Portals.usableTarget(theirs, x.target))
-      .map((x) => ({ id: x.id, target: x.target, modifiers: back ? x.modifiers : [] }));
+      .map((x) => ({ id: x.id, target: x.target, modifiers: back ? x.modifiers : [], key: back ? (x.key || '') : '' }));
   }
 
   // Driven, a take through a portal: the helper places the pointer on that display's range first.
@@ -368,6 +370,15 @@ class Kvm extends EventEmitter {
       this.pendingPortal = null;
       done(false);
     });
+  }
+
+  // Release carries the driver's next route, which is at or after the take. An older route, or
+  // another computer, leaves this placement alone. Disconnect names the peer and no route.
+  _cancelPendingPortal(peer, route) {
+    const pending = this.pendingPortal;
+    if (!pending || pending.from !== peer) return;
+    if (route !== undefined && !(typeof route === 'number' && route >= pending.route)) return;
+    this.pendingPortal = null;
   }
 
   // Cursor lock: at home no edge crosses, driven the edges aren't watched (neither the way back nor on
@@ -579,6 +590,7 @@ class Kvm extends EventEmitter {
   }
 
   _onPeerDown(id) {
+    this._cancelPendingPortal(id);
     if ((this.mode === 'driving' || this.mode === 'driven') && id === this.partner) {
       if (this.mode === 'driving') this.goHome(this._them('{them} disconnected', id));
       else this._drivenHome(this._them('{them} disconnected', id));
@@ -947,9 +959,10 @@ class Kvm extends EventEmitter {
     const mine = this._myDisplays();
     const list = Array.isArray(value) ? value.slice(0, 32) : [];
     const out = list.filter((x) => x && typeof x.id === 'string' && Portals.usableTarget(mine, x.target) &&
-      Array.isArray(x.modifiers) && x.modifiers.every((m) => PORTAL_MODIFIERS.includes(m)))
-      .map((x) => ({ id: x.id, target: Portals.endpoint(x.target), modifiers: [...new Set(x.modifiers)] }));
-    return out.length || !target ? out : [{ id: '', target, modifiers: [] }];
+      Array.isArray(x.modifiers) && x.modifiers.every((m) => PORTAL_MODIFIERS.includes(m)) &&
+      Portals.validKey(typeof x.key === 'string' ? x.key : ''))
+      .map((x) => ({ id: x.id, target: Portals.endpoint(x.target), modifiers: [...new Set(x.modifiers)], key: typeof x.key === 'string' ? x.key : '' }));
+    return out.length || !target ? out : [{ id: '', target, modifiers: [], key: '' }];
   }
 
   _armReturn() {
@@ -961,7 +974,7 @@ class Kvm extends EventEmitter {
       const to = Portals.desktopOffset(mine, pr.target, pr.target.to);
       if (from !== null && to !== null) {
         this.returnSide = pr.target.side;
-        const portals = pr.returns.map((x) => ({ ...x.target, modifiers: x.modifiers }));
+        const portals = pr.returns.map((x) => ({ ...x.target, modifiers: x.modifiers, key: x.key || '' }));
         const sides = [...new Set([pr.target.side, ...portals.map((x) => x.side)])];
         this.helper.send('armReturn', { on: true, side: pr.target.side, sides, zones: `${from.toFixed(6)}-${to.toFixed(6)}`, portal: pr.target, portals, resistancePx: this.cfg.resistancePx });
         return;
@@ -971,7 +984,7 @@ class Kvm extends EventEmitter {
     const { sides, zones } = this.layoutSync.edgeConfig();
     // side: the first one, for a helper from before several sides (it watches that one; a newer one reads sides)
     this.returnSide = sides[0] || null;
-    const exits = (this.portalExits || []).map((x) => ({ ...x.target, modifiers: x.modifiers }));
+    const exits = (this.portalExits || []).map((x) => ({ ...x.target, modifiers: x.modifiers, key: x.key || '' }));
     this.helper.send('armReturn', { on: true, side: sides[0] || null, sides, zones, resistancePx: this.cfg.resistancePx,
       ...(exits.length ? { portals: exits, portalOnly: false } : {}) });
   }
