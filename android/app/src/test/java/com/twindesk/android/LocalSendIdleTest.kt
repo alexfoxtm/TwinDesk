@@ -77,6 +77,20 @@ class LocalSendIdleTest {
         }
     }
 
+    @Test fun screenReceiverForwardsToLocalSendAndTheTickerHonorsThePause() {
+        val core = source("src/main/java/com/twindesk/android/Core.kt")
+        assertTrue(core.contains("localSend.onScreen(false)"))
+        assertTrue(core.contains("localSend.onScreen(true)"))
+        val protocol = source("src/main/java/com/twindesk/android/LocalSendCore.kt")
+        assertTrue(protocol.contains("runCatching { discoveryTick() }"))
+        assertTrue(protocol.contains("if (!multicastPaused) announce()"))
+        assertFalse(protocol.contains("expire(); announce()"))
+        val phone = source("src/main/java/com/twindesk/android/LocalSend.kt")
+        assertTrue(phone.contains("isInteractive != false"))
+        assertTrue(phone.contains("localSendMulticastNeeded"))
+        assertTrue(phone.contains("announceNow()"))
+    }
+
     @Test fun startReadsTheScreenFromPowerManager() {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(false)
@@ -171,6 +185,19 @@ class LocalSendIdleTest {
         val deadline = System.nanoTime() + 3_000_000_000L
         while (!ready() && System.nanoTime() < deadline) Thread.sleep(10)
         assertTrue(ready())
+    }
+
+    private fun source(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: "")
+        repeat(8) {
+            val current = dir ?: return@repeat
+            val direct = File(current, relative)
+            if (direct.isFile) return direct.readText()
+            val nested = File(current, "android/app/$relative")
+            if (nested.isFile) return nested.readText()
+            dir = current.parentFile
+        }
+        error("missing $relative from ${System.getProperty("user.dir") ?: ""}")
     }
 
     private fun Any.field(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }

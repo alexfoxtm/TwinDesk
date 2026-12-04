@@ -1000,8 +1000,8 @@ class LocalSendCore(
     init {
         runCatching {
             val o = JSONObject(File(dir, "localsend-known.json").readText())
-            val fingerprint = Regex("^[0-9a-f]{64}$")
-            val read = o.keys().asSequence().mapNotNull { fp -> o.optJSONObject(fp)?.takeIf { fingerprint.matches(fp) }?.let { fp to (Ls.str(it, "alias").take(64) to it.optLong("at")) } }
+            val savedFingerprint = Regex("^[0-9a-f]{64}$")
+            val read = o.keys().asSequence().mapNotNull { fp -> o.optJSONObject(fp)?.takeIf { savedFingerprint.matches(fp) }?.let { fp to (Ls.str(it, "alias").take(64) to it.optLong("at")) } }
             for ((fp, v) in read.sortedBy { it.second.second }.toList().takeLast(Ls.MAX_KNOWN)) knownBefore[fp] = v
         }
     }
