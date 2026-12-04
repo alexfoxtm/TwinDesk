@@ -13,17 +13,17 @@ struct MeshCard: View {
 
     var body: some View {
         let devs = core.mesh.devices
-        Group {
-            if devs.count >= 2 {
-                DenseCard(title: tr("Computers")) {
-                    EmptyView()
-                } content: {
-                    ForEach(Array(devs.enumerated()), id: \.element.id) { i, d in
-                        DenseRow(symbol: d.os == "mac" ? "laptopcomputer" : "desktopcomputer", title: d.name, hint: state(d),
-                                 hintColor: d.online ? .secondary : TDColor.muted, divider: i > 0) { EmptyView() }
-                    }
+        if devs.count >= 2 {
+            VStack(alignment: .leading, spacing: 12) {
+                CardHeader(symbol: "desktopcomputer", color: TDColor.accent, title: tr("Computers"))
+                ForEach(devs, id: \.id) { device in
+                    AuroraDeviceLabel(symbol: osSymbol(device.os), name: device.name,
+                                      status: state(device), active: device.me)
+                        .padding(12)
+                        .auroraPanel(selected: device.me)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

@@ -246,10 +246,18 @@ struct SearchView: View {
                     let items = SearchMatch.items(Page.allCases.filter { $0.shown(core) })
                     if let f = SearchMatch.match(q, items).first { pick(f) }
                 }
-            if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) } }
+            if !q.isEmpty {
+                Button { q = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel(tr("Clear"))
+            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(TDColor.card, in: Capsule())
+        .padding(.horizontal, 14)
+        .frame(minHeight: 48)
+        .auroraPanel(selected: focused)
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 4)
     }
 
@@ -277,7 +285,8 @@ struct SearchFieldButton: View {
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(TDColor.card, in: Capsule())
+            .frame(minHeight: 44)
+            .auroraPanel()
         }
         .buttonStyle(PressScale())
     }

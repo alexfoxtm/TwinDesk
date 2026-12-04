@@ -507,7 +507,8 @@ struct Sidebar: View {
                         Button { withAnimation(.easeOut(duration: 0.18)) { sel.wrappedValue = p; ui.open(p) } } label: { row(p).contentShape(Rectangle()) }
                             .buttonStyle(PressScale())
                             .hoverLift()
-                            .listRowBackground(sel.wrappedValue == p ? TDColor.accent.opacity(0.35) : TDColor.card)
+                            .listRowBackground(sel.wrappedValue == p ? TDColor.accent.opacity(0.16) : TDColor.auroraPanel)
+                            .accessibilityAddTraits(sel.wrappedValue == p ? .isSelected : [])
                     } else {
                         NavigationLink(value: p) { row(p) }
                             .listRowBackground(TDColor.card)
@@ -517,37 +518,22 @@ struct Sidebar: View {
         }
     }
 
-    // The connected computer (or the one we'd connect to), as the computers show the phone.
+    // The current peer, or the computer that Overview would connect to.
     private var deviceRow: some View {
         // A phone holds the session: that phone in its place.
         let phone = core.peerMode ? core.peer : nil
         let live = core.connected || phone != nil
         // Overview (it shows the link, Disconnect or Connect); Connection only while nothing is paired yet.
         return Button { ui.open(core.hosts.isEmpty && !live ? .connection : .overview) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: phone.map { $0.peerOs == "ios" ? "iphone" : "iphone.gen2" } ?? osSymbol(core.host?.os ?? (core.hosts.first?.os ?? "mac")))
-                    .font(.system(size: 22, weight: .regular)).foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(phone?.peerName ?? core.host?.name ?? core.hosts.first?.name ?? tr("No computer")).font(.headline).foregroundStyle(TDColor.text)
-                    Text(phone != nil ? tr("Phone · Connected") : statusLine).font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if live { LiveDot(size: 9) }
-                else { Circle().fill(core.state == "connecting" ? TDColor.warn : Color.secondary.opacity(0.4)).frame(width: 9, height: 9) }
-            }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 14)
-            // The card is the row's own (not the list's row background, whose section corners cut
-            // its border off): inset by the stroke's width so all four corners show.
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                ZStack {
-                    shape.fill(live ? TDColor.accent.opacity(0.18) : TDColor.card)
-                    shape.strokeBorder(live ? TDColor.accent.opacity(0.8) : TDColor.line, lineWidth: 1.5)
-                }
-                .padding(1)
-            }
+            AuroraDeviceLabel(
+                symbol: phone.map { $0.peerOs == "ios" ? "iphone" : "iphone.gen2" }
+                    ?? osSymbol(core.host?.os ?? core.hosts.first?.os ?? "mac"),
+                name: phone?.peerName ?? core.host?.name ?? core.hosts.first?.name ?? tr("No computer"),
+                status: phone != nil ? tr("Phone · Connected") : statusLine,
+                active: live, waiting: core.state == "connecting"
+            )
+            .padding(12)
+            .auroraPanel(selected: live)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
@@ -585,7 +571,11 @@ struct Sidebar: View {
 
     private func row(_ p: Page) -> some View {
         HStack(spacing: 12) {
-            FeatureIcon(symbol: p.icon, color: p.color)
+            Image(systemName: p.icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(selection?.wrappedValue == p ? TDColor.accent : TDColor.text)
+                .frame(width: 24)
+                .accessibilityHidden(true)
             Text(p.title).foregroundStyle(TDColor.text)
             if NewMark.isNew(p.rawValue) { NewPill() }
             Spacer()

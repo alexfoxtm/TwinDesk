@@ -16,6 +16,7 @@ struct OverviewView: View {
 
     var body: some View {
         PageScroll(title: tr("Overview")) {
+            SearchFieldButton()
             Columns {
                 Hero()
                 if core.connected { actions }
@@ -227,54 +228,35 @@ struct Hero: View {
     @EnvironmentObject var core: Core
 
     var body: some View {
-        let h = core.host ?? core.hosts.first
-        let st = core.state
-        let phone = core.peerMode ? core.peer : nil // another phone holds the session: it on the right
-        let up = core.connected || phone != nil
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 6) {
-                device(Device.isPad ? "ipad.landscape" : "iphone", tr("This {device}", ["device": Device.word]))
-                VStack(spacing: 7) {
-                    LinkLine(up: up)
-                    Text(linkText).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 4)
-                Group {
-                    if let p = phone { device(p.peerOs == "ios" ? "iphone" : "iphone.gen2", p.peerName) }
-                    else { device(osSymbol(h?.os ?? "mac"), h?.name ?? tr("Computer")) }
-                }
-                    .opacity(up || st == "connecting" ? 1 : 0.55)
-                    .animation(.easeInOut(duration: 0.4), value: up)
+        let host = core.host ?? core.hosts.first
+        let phone = core.peerMode ? core.peer : nil
+        let live = core.connected || phone != nil
+        let connecting = core.state == "connecting"
+        VStack(alignment: .leading, spacing: 14) {
+            AuroraDeviceLabel(
+                symbol: phone.map { $0.peerOs == "ios" ? "iphone" : "iphone.gen2" } ?? osSymbol(host?.os ?? "mac"),
+                name: phone?.peerName ?? host?.name ?? tr("Computer"),
+                status: live ? tr("Connected") + " · " + linkText : linkText,
+                active: live, waiting: connecting
+            )
+            Divider()
+            Text(phone.map { tr("Connected to {name}. The pages show what it can do.", ["name": $0.peerName]) } ?? statusText)
+                .font(.subheadline)
+                .foregroundStyle(core.message.isEmpty || live ? Color.secondary : TDColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let phone {
+                Button(tr("Disconnect"), role: .destructive) { phone.disconnect() }.secondaryButton()
+            } else if core.connected {
+                Button(tr("Disconnect"), role: .destructive) { core.disconnect() }.secondaryButton()
+            } else if connecting {
+                ProgressView()
+            } else if let host = core.hosts.first {
+                Button(tr("Connect to {name}", ["name": host.name])) { core.connect(host) }.primaryButton()
             }
-            Divider().overlay(TDColor.line).padding(.top, 16)
-            Text(phone.map { tr("Connected to {name}. The pages show what it can do.", ["name": $0.peerName]) } ?? statusText).font(.subheadline).foregroundStyle(core.message.isEmpty || up ? Color.secondary : TDColor.warn)
-                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 11)
-            HStack(spacing: 10) {
-                if let p = phone {
-                    Button(tr("Disconnect"), role: .destructive) { p.disconnect() }.secondaryButton()
-                } else if core.connected {
-                    Button(tr("Disconnect"), role: .destructive) { core.disconnect() }.secondaryButton()
-                } else if st == "connecting" {
-                    ProgressView()
-                } else if let h = core.hosts.first {
-                    Button(tr("Connect to {name}", ["name": h.name])) { core.connect(h) }.primaryButton()
-                }
-            }
-            .controlSize(.small)
-            .padding(.top, 10)
         }
-        .glassCard(26, tint: up ? TDColor.accent : nil) // the accent picked in General, not a fixed green
-        .animation(.easeInOut(duration: 0.3), value: st)
-    }
-
-    private func device(_ symbol: String, _ name: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 40, weight: .light)).foregroundStyle(TDColor.text.opacity(0.88))
-                .frame(height: 48)
-            Text(name).font(.footnote.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-        }
-        .frame(width: 104)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .auroraPanel(selected: live)
     }
 
     private var linkText: String {

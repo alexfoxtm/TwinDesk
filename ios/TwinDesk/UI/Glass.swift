@@ -42,6 +42,19 @@ extension View {
             self.frame(width: size, height: size).background(tint.opacity(0.22), in: Circle())
         }
     }
+
+    // Aurora's bordered panels on Overview and the navigation surfaces.
+    func auroraPanel(selected: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return background {
+            shape.fill(TDColor.auroraPanel)
+            if selected { shape.fill(TDColor.accent.opacity(0.12)) }
+        }
+        .overlay {
+            shape.strokeBorder(selected ? TDColor.accent.opacity(0.58) : TDColor.auroraEdge)
+                .allowsHitTesting(false)
+        }
+    }
 }
 
 // A group of glass shapes that melt into each other on iOS 26.
@@ -66,6 +79,8 @@ enum TDColor {
     static let content = dyn(rgb(0.949, 0.949, 0.969), rgb(0.02, 0.02, 0.024)) // #f2f2f7 / #050506
     // Translucent, so the backdrop's glows show through (the glass on iOS 26 does it itself).
     static let card = dyn(UIColor.white.withAlphaComponent(0.78), UIColor.white.withAlphaComponent(0.065))
+    static let auroraPanel = dyn(rgb(0.98, 0.98, 1), rgb(0.078, 0.073, 0.105))
+    static let auroraEdge = dyn(UIColor.black.withAlphaComponent(0.13), UIColor.white.withAlphaComponent(0.13))
     static let control = dyn(rgb(0.9, 0.9, 0.92), rgb(0.16, 0.16, 0.17)) // #e5e5ea / #29292b
     static let line = dyn(UIColor.black.withAlphaComponent(0.08), UIColor.white.withAlphaComponent(0.08))
     static let text = dyn(rgb(0.07, 0.07, 0.08), rgb(0.96, 0.96, 0.97))
@@ -240,35 +255,6 @@ struct LiveDot: View {
         Circle().fill(color).frame(width: size, height: size)
             .background(Circle().stroke(color.opacity(out ? 0 : 0.45), lineWidth: out ? 6 : 0).frame(width: size, height: size))
             .onAppear { if !still { withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: false)) { out = true } } }
-    }
-}
-
-// The line between the two devices (mac/control-pages.css `.hero-link`): dashes marching while
-// not connected; green to blue with a light travelling along it when connected.
-struct LinkLine: View {
-    let up: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
-    var body: some View {
-        GeometryReader { g in
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { t in
-                let now = t.date.timeIntervalSinceReferenceDate
-                ZStack(alignment: .leading) {
-                    if up {
-                        Capsule().fill(LinearGradient(colors: [TDColor.accent.opacity(0.55), TDColor.accent], startPoint: .leading, endPoint: .trailing))
-                        let p = CGFloat(now.truncatingRemainder(dividingBy: 2.2) / 2.2)
-                        LinearGradient(colors: [.clear, .white.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: 40).offset(x: -40 + p * (g.size.width + 40))
-                    } else {
-                        let p = CGFloat(now.truncatingRemainder(dividingBy: 1.6) / 1.6)
-                        Path { path in path.move(to: CGPoint(x: 0, y: 1.5)); path.addLine(to: CGPoint(x: g.size.width, y: 1.5)) }
-                            .stroke(TDColor.muted.opacity(0.55), style: StrokeStyle(lineWidth: 3, dash: [6, 6], dashPhase: -p * 24))
-                    }
-                }
-                .clipShape(Capsule())
-            }
-        }
-        .frame(height: 3)
-        .shadow(color: up ? TDColor.accent.opacity(0.4) : .clear, radius: 4)
     }
 }
 
