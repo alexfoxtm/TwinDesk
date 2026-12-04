@@ -3032,5 +3032,20 @@
   "Coming back works through any portal on the other computer, each to its own place here.": "Вернуться можно через любой портал на другом компьютере, каждый ведёт в своё место здесь.",
   "Going there": "Туда",
   "Coming back": "Обратно",
-  "Both ways": "В обе стороны"
+  "Both ways": "В обе стороны",
+  "Choose a Mac display and the device that should receive it.": "Выберите экран Mac и устройство, на котором он будет показан.",
+  "Share with connected devices": "Показывать на подключённых устройствах",
+  "Let connected devices start and switch sharing": "Разрешить устройствам запускать показ и переключать экран",
+  "Let viewers control this Mac": "Разрешить зрителям управлять этим Mac",
+  "Applies to all screen shares": "Действует для всех сеансов показа экрана",
+  "Default screen": "Экран по умолчанию",
+  "Details for {name}": "Сведения об устройстве {name}",
+  "Share {screen} to {device}": "Показать {screen} на устройстве {device}",
+  "Select a screen to share to {device}": "Выбрать экран для устройства {device}",
+  "Share to {device}": "Показать на устройстве {device}",
+  "Set here": "Настроено здесь",
+  "Can control this Mac": "Может управлять этим Mac",
+  "View only": "Только просмотр",
+  "Use default": "Использовать настройки по умолчанию",
+  "Waiting for viewer": "Ожидание зрителя"
 });

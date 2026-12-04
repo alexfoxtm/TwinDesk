@@ -24,7 +24,7 @@ test('Share screen cards can restore the shared setting from an assignment or ex
   const assignments = [];
   const UI = {
     el, tab(spec) { this.spec = spec; },
-    api: { setStreamTarget(id, choice) { assignments.push([id, choice.mode]); } },
+    api: { setStreamTarget(id, choice) { assignments.push([id, choice.mode, choice.start === true]); } },
     note: () => el('div'), switch: () => el('input'), segmented: () => el('div'), select: () => el('select'),
     row: (_label, _hint, controls) => el('div', {}, controls), card: (_title, children) => el('section', {}, children),
     button: (text, onclick) => el('button', { text, onclick }),
@@ -40,7 +40,7 @@ test('Share screen cards can restore the shared setting from an assignment or ex
   const display = (id, name, primary = false) => ({ id, name, primary, x: 0, y: 0, w: 1280, h: 720 });
   const displays = [display('1', 'Built-in', true), display('101', 'TwinDesk 2')];
   const extra = { slot: 1, instance: 7, displayId: 101, width: 1280, height: 720, name: 'TwinDesk 2' };
-  const selected = { id: 'pad1', name: 'Selected iPad', displayId: '101', mode: 'mirror', status: 'live' };
+  const selected = { id: 'pad1', name: 'Selected iPad', displayId: '101', mode: 'mirror', status: 'live', sharing: true };
   const off = { id: 'pad2', name: 'Other iPad', mode: 'none', status: 'off' };
   const button = (card, label) => visible(card).find((n) => n.tag === 'button' && n.text === label);
 
@@ -58,22 +58,24 @@ test('Share screen cards can restore the shared setting from an assignment or ex
     assert.equal(cards().length, targets.length);
     const [current, other] = cards();
     assert.ok(current.class.includes('current'));
-    button(current, 'As set above').onclick();
-    assert.deepEqual(assignments.pop(), [selected.id, 'default']);
+    button(current, 'Use default').onclick();
+    assert.deepEqual(assignments.pop(), [selected.id, 'default', false]);
     button(current, 'Stop sharing here').onclick();
-    assert.deepEqual(assignments.pop(), [selected.id, 'none']);
+    assert.deepEqual(assignments.pop(), [selected.id, 'none', false]);
     if (other) {
       assert.equal(button(other, 'Stop sharing here'), undefined);
       assert.deepEqual(assignments, [], 'explicit Off stays in effect until the user changes it');
-      button(other, 'As set above').onclick();
-      assert.deepEqual(assignments.pop(), [off.id, 'default']);
+      button(other, 'Share to {device}').onclick();
+      assert.deepEqual(assignments.pop(), [off.id, 'mirror', true]);
+      button(other, 'Use default').onclick();
+      assert.deepEqual(assignments.pop(), [off.id, 'default', false]);
     }
 
     state.stream.targets = targets.map((target) => target === selected ? { ...target, mode: 'default' } : target);
     render(state);
     const [following] = cards();
     assert.ok(following.class.includes('current'));
-    assert.equal(button(following, 'As set above'), undefined);
+    assert.equal(button(following, 'Use default'), undefined);
     assert.ok(button(following, 'Stop sharing here'), 'the shared Mirror assignment is active on Default');
   }
 });

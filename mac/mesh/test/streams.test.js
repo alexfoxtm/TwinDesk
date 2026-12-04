@@ -258,6 +258,40 @@ const accept = (client, inputEpoch = true) => client.send({ t: T.SCREEN_POLICY, 
   ...(inputEpoch ? { inputEpoch: true } : {}) });
 const start = (client) => client.send({ t: T.SCREEN_CTL, share: true, mode: 'mirror' });
 
+test('Share here starts only the selected recipient with default sharing off and expires on reconnect', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, started } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.remote = false;
+    const { other, ipad, connect } = await ipadFixture(A);
+    const viewer = await connect();
+    assert.strictEqual(A.hub.select(ipad.id), true);
+    accept(viewer);
+    accept(other.client);
+    const target = set.byId.get(ipad.id);
+    const galaxy = set.byId.get(other.id);
+    await waitFor(() => target.viewer === true && galaxy.viewer === true, 'both viewers are ready');
+
+    const source = { mode: 'mirror', displayId: '1' };
+    assert.strictEqual(set.setTarget(ipad.id, source, { start: true }).ok, true);
+    await waitFor(() => started.length === 1 && target.viewedDisplay()?.id === 1, 'the iPad receives the Mac display');
+    assert.deepStrictEqual(started.map(([id]) => id), [ipad.id]);
+    assert.deepStrictEqual(set.view.targets.filter((t) => t.sharing).map((t) => t.id), [ipad.id]);
+    assert.strictEqual(galaxy.active, null);
+    assert.strictEqual(settings.sharing.on, false, 'Share here does not arm the default fan-out');
+    assert.strictEqual(target.screenView(false).on, true, 'the selected iPad is told about its own share');
+
+    viewer.close();
+    await waitFor(() => !target.peer.current && !target.active, 'the original recipient retires');
+    assert.strictEqual(set.setTarget(ipad.id, source, { start: true }).error, 'device');
+    const replacement = await connect();
+    accept(replacement);
+    await waitFor(() => target.viewer === true, 'replacement viewer is ready');
+    assert.strictEqual(target.hostSharing, false, 'authorization belongs to the original socket');
+    assert.strictEqual(target.active, null);
+  } finally { close(A); }
+});
+
 test('picker catalogs two physical displays and all slots and only reassigns the requesting capture', async () => {
   const A = await node('A');
   try {

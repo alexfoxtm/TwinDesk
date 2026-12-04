@@ -3032,5 +3032,20 @@
   "Coming back works through any portal on the other computer, each to its own place here.": "可以从另一台电脑上的任意传送门返回，每个都回到这里对应的位置。",
   "Going there": "去程",
   "Coming back": "返程",
-  "Both ways": "双向"
+  "Both ways": "双向",
+  "Choose a Mac display and the device that should receive it.": "选择要共享的 Mac 屏幕和接收设备。",
+  "Share with connected devices": "与已连接的设备共享",
+  "Let connected devices start and switch sharing": "允许已连接的设备启动共享和切换屏幕",
+  "Let viewers control this Mac": "允许观看者控制此 Mac",
+  "Applies to all screen shares": "适用于所有屏幕共享",
+  "Default screen": "默认屏幕",
+  "Details for {name}": "{name} 的详细信息",
+  "Share {screen} to {device}": "将 {screen} 共享给 {device}",
+  "Select a screen to share to {device}": "选择要共享给 {device} 的屏幕",
+  "Share to {device}": "共享给 {device}",
+  "Set here": "在此设置",
+  "Can control this Mac": "可以控制此 Mac",
+  "View only": "仅观看",
+  "Use default": "使用默认设置",
+  "Waiting for viewer": "等待观看者"
 });

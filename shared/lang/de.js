@@ -3032,5 +3032,20 @@
   "Coming back works through any portal on the other computer, each to its own place here.": "Zurück geht es durch jedes Portal auf dem anderen Computer, jeweils an seine eigene Stelle hier.",
   "Going there": "Auf dem Hinweg",
   "Coming back": "Auf dem Rückweg",
-  "Both ways": "In beide Richtungen"
+  "Both ways": "In beide Richtungen",
+  "Choose a Mac display and the device that should receive it.": "Wähle einen Mac-Bildschirm und das Gerät, das ihn empfangen soll.",
+  "Share with connected devices": "Mit verbundenen Geräten teilen",
+  "Let connected devices start and switch sharing": "Verbundene Geräte dürfen die Freigabe starten und wechseln",
+  "Let viewers control this Mac": "Betrachter dürfen diesen Mac steuern",
+  "Applies to all screen shares": "Gilt für alle Bildschirmfreigaben",
+  "Default screen": "Standardbildschirm",
+  "Details for {name}": "Details für {name}",
+  "Share {screen} to {device}": "{screen} mit {device} teilen",
+  "Select a screen to share to {device}": "Bildschirm für {device} auswählen",
+  "Share to {device}": "Mit {device} teilen",
+  "Set here": "Hier festgelegt",
+  "Can control this Mac": "Kann diesen Mac steuern",
+  "View only": "Nur Anzeige",
+  "Use default": "Standard verwenden",
+  "Waiting for viewer": "Warten auf den Betrachter"
 });

@@ -3032,5 +3032,20 @@
   "Coming back works through any portal on the other computer, each to its own place here.": "Geri dönüş, diğer bilgisayardaki herhangi bir portaldan yapılır; her biri buradaki kendi yerine götürür.",
   "Going there": "Giderken",
   "Coming back": "Dönerken",
-  "Both ways": "Her iki yönde"
+  "Both ways": "Her iki yönde",
+  "Choose a Mac display and the device that should receive it.": "Bir Mac ekranı ve onu alacak cihazı seçin.",
+  "Share with connected devices": "Bağlı cihazlarla paylaş",
+  "Let connected devices start and switch sharing": "Bağlı cihazlar paylaşımı başlatabilsin ve değiştirebilsin",
+  "Let viewers control this Mac": "İzleyiciler bu Mac’i kontrol edebilsin",
+  "Applies to all screen shares": "Tüm ekran paylaşımlarına uygulanır",
+  "Default screen": "Varsayılan ekran",
+  "Details for {name}": "{name} ayrıntıları",
+  "Share {screen} to {device}": "{screen} ekranını {device} ile paylaş",
+  "Select a screen to share to {device}": "{device} ile paylaşılacak ekranı seçin",
+  "Share to {device}": "{device} ile paylaş",
+  "Set here": "Burada ayarlandı",
+  "Can control this Mac": "Bu Mac’i kontrol edebilir",
+  "View only": "Yalnızca görüntüleme",
+  "Use default": "Varsayılanı kullan",
+  "Waiting for viewer": "İzleyici bekleniyor"
 });

@@ -392,7 +392,7 @@ function setupIpc(ctx) {
       const { id, choice } = o && typeof o === 'object' ? o : { id: o, choice: more };
       if (typeof id !== 'string' || !choice || typeof choice !== 'object') return undefined;
       return ctx.stream.setTarget(id, { mode: String(choice.mode), displayId: choice.displayId,
-        displaySlot: choice.displaySlot, displayInstance: choice.displayInstance });
+        displaySlot: choice.displaySlot, displayInstance: choice.displayInstance }, { start: choice.start === true });
     },
     // null = the TwinDesk virtual display
     selectDisplay(displayId) {

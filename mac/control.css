@@ -100,6 +100,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .page[hidden] { display: none; }
 .page-head { display: flex; align-items: flex-start; gap: 16px; padding: 18px 0 16px; -webkit-app-region: drag; }
 .page-head .titles { flex: 1; }
+.page-head > .controls { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .page-head h1 { font-size: 22px; font-weight: 700; margin: 0 0 2px; letter-spacing: -0.2px; }
 .page-head p { margin: 0; color: var(--muted); max-width: 520px; }
 .page.off .card:not(.keep-on) { opacity: 0.5; }

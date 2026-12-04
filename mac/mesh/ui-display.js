@@ -10,10 +10,12 @@ UI.tab({
   title: I18n.t('Share screen'),
   heading: I18n.t('Share screen'),
   icon: 'display',
-  desc: I18n.t('Show {me}’s screens on your other devices.'),
+  desc: I18n.t('Choose a Mac display and the device that should receive it.'),
   color: 'linear-gradient(#5ac8fa, #0a84ff)',
-  master: { get: (s) => s.sharing && s.sharing.on, set: (v) => UI.api.setSharing(v) },
-  badge: (s) => (s.sharing && s.sharing.on ? 'on' : ''),
+  deviceContext: false,
+  featureArt: false,
+  master: { label: I18n.t('Share with connected devices'), tintBody: false, get: (s) => s.sharing?.on, set: (v) => UI.api.setSharing(v) },
+  badge: (s) => (s.stream?.targets?.some((target) => target.sharing) || s.sharing?.on ? 'on' : ''),
   build(body) {
     const { el, api } = UI;
     const PRESETS = [
@@ -74,12 +76,12 @@ UI.tab({
       { value: 30, label: I18n.t('30 fps, lighter') },
     ], (v) => api.setSharingOpts({ fps: Number(v) }));
     const remoteSw = UI.switch((v) => api.setSharingOpts({ remote: v }), { label: I18n.t('Remote start') });
-    const remoteRow = UI.row(I18n.t('Let {name} start and switch this screen'), I18n.t('Open it on {name} — no need to touch {me}'), [remoteSw]);
+    const remoteRow = UI.row(I18n.t('Let connected devices start and switch sharing'), '', [remoteSw]);
 
     const soundSw = UI.switch((v) => api.setScreenSound(v), { label: I18n.t('Share sound with the screen') });
     const soundRow = UI.row(I18n.t('Include sound'), '', [soundSw]);
     const inputSw = UI.switch((v) => api.setStreamInput(v), { label: I18n.t('Receive input') });
-    const inputRow = UI.row(I18n.t('Let {name} use {me} in its window'), '', [inputSw]);
+    const inputRow = UI.row(I18n.t('Let viewers control this Mac'), I18n.t('Applies to all screen shares'), [inputSw]);
 
     const stats = {
       status: UI.row(I18n.t('Status'), ''),
@@ -137,11 +139,15 @@ UI.tab({
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
     const sizeIndex = (v) => { const i = PRESETS.findIndex((p) => p.width === v.width && p.height === v.height && p.hiDPI === !!v.hiDPI); return i < 0 ? 1 : i; };
+    let startChoice = null;
     const shareMap = window.ShareMap ? ShareMap.create({
       assign: (id, c) => {
         if (c.mode === 'default') return api.setStreamTarget(id, { mode: 'default' });
-        return api.setStreamTarget(id, c.mode === 'off' ? { mode: 'none' } : c.mode === 'extend' ? { mode: 'virtual' } : { ...c, mode: 'mirror' });
+        return api.setStreamTarget(id, c.mode === 'off' ? { mode: 'none' }
+          : c.mode === 'extend' ? { mode: 'virtual', start: true } : { ...c, mode: 'mirror', start: true });
       },
+      share: (id) => { if (startChoice) api.setStreamTarget(id, { ...startChoice, start: true }); },
+      stopAll: () => api.setSharing(false),
       wake: (id) => api.wakePeer(id),
       add: (size) => api.addVirtual(size),
       remove: (slot) => api.removeVirtual(slot),
@@ -176,7 +182,7 @@ UI.tab({
       helperNote,
       ...(shareMap ? [shareMap.el] : []),
       screens,
-      UI.card(I18n.t('Screen'), [modeRow, displayRow]),
+      UI.card(I18n.t('Default screen'), [modeRow, displayRow]),
       virtualCard,
       UI.card(I18n.t('screen.picture'), [
         UI.row(I18n.t('Resolution'), '', [streamSize]),
@@ -185,7 +191,7 @@ UI.tab({
         paceRow,
       ]),
       UI.card(I18n.t('Sound and control'), [remoteRow, soundRow, inputRow], { cls: 'keep-on' }),
-      UI.card(I18n.t('Details'), Object.values(stats), { cls: 'keep-on' }),
+      UI.card(I18n.t('Details for {name}'), Object.values(stats), { cls: 'keep-on' }),
     );
 
     return (s) => {
@@ -212,19 +218,21 @@ UI.tab({
         const main = displays.find((d) => d.primary) || displays[0];
         const picked = sh.displayId == null ? '' : String(sh.displayId);
         const extend = { mode: 'extend' };
-        const dflt = !sh.on ? { mode: 'off' }
-          : s.displayMode === 'extend' ? extend
+        const dflt = s.displayMode === 'extend' ? extend
           : s.displayMode === 'mirror' ? { mode: 'mirror', displayId: main ? main.id : picked }
           : picked ? { mode: 'mirror', displayId: picked } : extend;
-        const as = (x) => x.mode === 'default' ? dflt : x.mode === 'none' ? { mode: 'off' } : x.mode === 'virtual' ? extend : { mode: 'mirror', displayId: x.displayId };
+        startChoice = dflt.mode === 'extend' ? { mode: 'virtual' }
+          : dflt.displayId ? { mode: 'mirror', displayId: dflt.displayId } : null;
+        const as = (x) => !x.sharing ? { mode: 'off' } : x.mode === 'default' ? dflt
+          : x.mode === 'virtual' ? extend : { mode: 'mirror', displayId: x.displayId };
         const targets = (st.targets || []).map((x) => ({
           id: x.id, name: x.name, os: ((s.peers || []).find((y) => y.id === x.id) || {}).os || '',
-          ...as(x), status: x.status, canUseDefault: x.mode !== 'default',
+          ...as(x), status: x.status, canUseDefault: x.mode !== 'default', control: x.control,
         }));
         const extendTo = targets.find((x) => x.mode === 'extend');
         const max = sh.virtualsMax || 4;
         shareMap.render(sd && st.targets ? {
-          selected: ((s.peers || []).find((x) => x.selected) || {}).id || '',
+          selected: ((s.peers || []).find((x) => x.selected) || {}).id || '', sharing: sh.on, canShare: !!startChoice,
           displays, virtual: { can: !extendTo, why: extendTo ? I18n.t('In use on {name}', { name: extendTo.name }) : '' }, targets,
           main: { mirror: picked, size, sizes: size < 0 ? [{ value: -1, label: sizeLabel(sh.virtual) }, ...presetOptions] : presetOptions },
           extras: added.map((v) => ({ slot: v.slot, instance: v.instance, name: v.name || I18n.t('Virtual display'), w: v.width, h: v.height, displayId: v.displayId != null ? String(v.displayId) : '' })),
@@ -264,8 +272,8 @@ UI.tab({
 
       const st = s.stream || { status: 'off' };
       const live = st.status === 'live';
-      const p = UI.peer(s);
-      statVals.status.textContent = !sh.on ? I18n.t('Off') : !c ? I18n.t('Waiting for {device}', { device: p.name }) : UI.fill(STATUS[st.status] || st.status);
+      const sharingHere = st.targets?.some((target) => target.active && target.sharing);
+      statVals.status.textContent = !sharingHere ? I18n.t('Off') : UI.fill(STATUS[st.status] || st.status);
       const shown = sh.displays.find((d) => d.id === sh.targetId);
       statVals.display.textContent = shown ? `${shown.virtual ? I18n.t('TwinDesk virtual display') : UI.monitorLabel(shown.label)}, ${shown.pixelWidth} × ${shown.pixelHeight}` : '';
       statVals.picture.textContent = live ? `${st.width} × ${st.height}, ${st.fps} fps` : '';

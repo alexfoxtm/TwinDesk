@@ -177,6 +177,9 @@
           const here = list.filter((st) => where(st) === d.id);
           if (b.classList) b.classList.toggle('has', !!here.length);
           const n = mons.length > 1 ? String(mons.indexOf(d) + 1) : '';
+          if (opts.share) b.setAttribute('aria-label', s
+            ? t('Share {screen} to {device}', { screen: screenName(s), device: x.name })
+            : t('Select a screen to share to {device}', { device: x.name }));
           const moving = s && !here.some((st) => st.screen === s);
           if (moving) b.append(UI.el('b', { text: list.length && !x.multi && !list.some((st) => st.screen === s) ? t('Replaces {screen}', { screen: screenName(list[0].screen) }) : here.length ? t('Add here') : t('Drop here') }));
           else if (here.length) {
@@ -202,15 +205,23 @@
       fill();
       const stopAll = () => { for (const st of list.filter((y) => y.ch)) opts.assign(x.id, { ch: st.ch, mode: 'off' }); opts.assign(x.id, { mode: 'off' }); };
       const current = x.id === m.selected;
+      const share = opts.share && !now ? UI.button(t('Share to {device}', { device: x.name }), () => opts.share(x.id), 'small') : null;
+      if (share) share.disabled = !m.canShare;
+      const source = gets(x);
+      const state = source ? `${x.canUseDefault ? t('Set here') : t('Default')} · ${screenName(source)}` : t('Off');
       const c = UI.el('div', { class: 'sm-card' + (mons.length > 2 ? ' many' : '') + (list.length ? ' sharing' : '') + (picked ? ' target' : '') + (current ? ' current' : ''), attrs: { 'data-literal': '' } }, [
         UI.el('div', { class: 'sm-card-head' }, [
           UI.el('b', { text: x.name }),
           ...(current ? [UI.el('span', { class: 'sm-badge', text: t('In use') })] : []),
           UI.el('span', { class: 'sm-os on', text: mons.length > 1 ? t('{count} monitors', { count: mons.length }) : OSNAME[x.os] || t('Connected') }),
         ]),
+        ...(opts.share ? [UI.el('p', { class: 'sm-recipient-state', text: state }),
+          ...(now ? [UI.el('small', { class: 'sm-recipient-state', text: x.status === 'live'
+            ? (x.control ? t('Can control this Mac') : t('View only')) : t('Waiting for viewer') })] : [])] : []),
         box,
         ...(x.error ? [UI.el('div', { class: 'sm-err', text: t(x.error) })] : []),
-        ...(x.canUseDefault ? [UI.button(t('As set above'), () => opts.assign(x.id, { mode: 'default' }), 'small')] : []),
+        ...(share ? [share] : []),
+        ...(x.canUseDefault ? [UI.button(opts.share ? t('Use default') : t('As set above'), () => opts.assign(x.id, { mode: 'default' }), 'small')] : []),
         ...(now ? [UI.button(t('Stop sharing here'), stopAll, 'small danger')] : []),
       ]);
       c.refill = fill;
@@ -220,7 +231,7 @@
     function offlineCard(x) {
       return UI.el('div', { class: 'sm-card offline', attrs: { 'data-literal': '' } }, [
         UI.el('div', { class: 'sm-card-head' }, [UI.el('b', { text: x.name }), UI.el('span', { class: 'sm-os', text: t('Not connected') })]),
-        UI.el('div', { class: 'sm-drop' }, [UI.el('span', { text: t('Not connected') })]),
+        UI.el('div', { class: 'sm-drop' }, [UI.el('span', { text: opts.share ? t('Open TwinDesk on {name}.', { name: x.name }) : t('Not connected') })]),
         ...(opts.wake && !/^(android|ios|ipados)$/.test(x.os || '') ? [UI.button(t('Wake'), () => opts.wake(x.id), 'small')] : []),
       ]);
     }
@@ -266,7 +277,7 @@
       grid.textContent = '';
       const phones = targets.filter((x) => /^(android|ios|ipados)$/.test(x.os || '')).length;
       const offline = m.offline || [];
-      count.textContent = targets.length + offline.length ? t('{connected} connected', { connected: targets.length }) + (phones ? ', ' + t(phones === 1 ? '1 phone' : '{count} phones', { count: phones }) : '') : '';
+      count.textContent = targets.length + offline.length ? t('{connected} connected', { connected: targets.length }) + (!opts.share && phones ? ', ' + t(phones === 1 ? '1 phone' : '{count} phones', { count: phones }) : '') : '';
       for (const x of targets) grid.append(card(x));
       for (const x of offline) grid.append(offlineCard(x));
       if (!targets.length && !offline.length) grid.append(UI.el('div', { class: 'sm-empty', text: t('No devices connected') }));

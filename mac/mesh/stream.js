@@ -68,6 +68,7 @@ class Stream extends EventEmitter {
     this.scopeReason = null;
     this.scopedShare = false;
     this.scopedStop = false;
+    this.hostShareSocket = null;
     this.screenState = null;
     setHandler();
 
@@ -113,6 +114,7 @@ class Stream extends EventEmitter {
       this.viewer = on;
       if (on) this.restart('viewer open');
       else {
+        this.hostShareSocket = null;
         this.scopedShare = false;
         this._stopWindow(this._sharing() ? 'no viewer' : 'off');
       }
@@ -129,6 +131,7 @@ class Stream extends EventEmitter {
       if (!server.current) this._stopWindow('nothing connected');
       this.scopeReason = null;
       this.scopedShare = this.scopedStop = false;
+      this.hostShareSocket = null;
       this.screenState = null;
     });
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old
@@ -136,9 +139,12 @@ class Stream extends EventEmitter {
     server.on('transport', () => {
       const c = server.current;
       if (!c) return;
+      const retiredHostShare = this.hostShareSocket && this.hostShareSocket !== c.conn;
+      if (retiredHostShare) this.hostShareSocket = null;
       if (this.pendingDisplayPick?.ws !== c.conn) this.cancelDisplayPick();
       const moved = this.active ? this.active.transport !== c.transport : this.view.status === 'waiting for Wi-Fi' && c.transport !== 'ble';
-      if (moved) this.restart(`moved to ${c.transport === 'ble' ? 'Bluetooth' : 'Wi-Fi'}`);
+      if (retiredHostShare && !this._sharing()) this._stopWindow('off');
+      else if (moved) this.restart(`moved to ${c.transport === 'ble' ? 'Bluetooth' : 'Wi-Fi'}`);
     });
     for (const type of [P.T.RTC_ANSWER, P.T.RTC_ICE]) {
       server.on(`t:${type}`, (msg, ctx) => {
@@ -184,7 +190,21 @@ class Stream extends EventEmitter {
 
   _sharing() {
     const sharing = this.getSettings().sharing;
-    return !this.scopedStop && (sharing.on || (this.scopedShare && sharing.remote !== false));
+    return !this.scopedStop && (sharing.on || this.hostSharing || (this.scopedShare && sharing.remote !== false));
+  }
+
+  get hostSharing() {
+    return this.hostShareSocket !== null && this.hostShareSocket === this.server.current?.conn;
+  }
+
+  // A click on this Mac authorizes one live recipient, without arming the default share.
+  startFromHost(socket) {
+    if (!socket || this.server.current?.conn !== socket || this.choice?.mode === 'none') return false;
+    this.hostShareSocket = socket;
+    this.scopedStop = false;
+    this.restart('host share here');
+    this.emit('change');
+    return true;
   }
 
   _scopedMode() {
@@ -195,7 +215,7 @@ class Stream extends EventEmitter {
   }
 
   get scopedScreen() {
-    return this.scopeReason !== null;
+    return this.scopeReason !== null || (this.hostSharing && this.server.current?.os === P.OS.IOS);
   }
 
   _releaseDisplayOverride() {
@@ -221,7 +241,7 @@ class Stream extends EventEmitter {
     const c = this.server.current;
     if (c?.os !== P.OS.IOS || !c.conn || (!unselected && !this.scopedScreen && !this.choice?.extra)) return;
     if (unselected) this.scopeReason = 'unselected';
-    else if (!this.scopeReason) this.scopeReason = 'extra';
+    else if (!this.scopeReason && this.choice?.extra) this.scopeReason = 'extra';
     const m = this.screenView(input);
     const allowed = m.remote;
     if (!allowed && this.scopedShare) {
@@ -252,7 +272,7 @@ class Stream extends EventEmitter {
         this.server.route.session?.inbound()?.ws !== ctx.conn) return;
     const sharing = this.getSettings().sharing;
     if (msg.share === false) {
-      if (msg.close === true || sharing.remote !== false) this.stop('off', !!sharing.on);
+      if (this.hostSharing || msg.close === true || sharing.remote !== false) this.stop('off', !!sharing.on);
       return;
     }
     const mode = this._scopedMode();
@@ -586,6 +606,7 @@ class Stream extends EventEmitter {
 
   // Sharing off: tell Windows too, so it shows "Mac is not sharing".
   stop(status = 'off', scopedStop = false) {
+    this.hostShareSocket = null;
     this.scopedShare = false;
     this.scopedStop = scopedStop;
     if (this.server.current) this.server.sendToClient({ t: P.T.STREAM_STOP });

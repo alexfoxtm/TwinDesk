@@ -3032,5 +3032,20 @@
   "Coming back works through any portal on the other computer, each to its own place here.": "Coming back works through any portal on the other computer, each to its own place here.",
   "Going there": "Going there",
   "Coming back": "Coming back",
-  "Both ways": "Both ways"
+  "Both ways": "Both ways",
+  "Choose a Mac display and the device that should receive it.": "Choose a Mac display and the device that should receive it.",
+  "Share with connected devices": "Share with connected devices",
+  "Let connected devices start and switch sharing": "Let connected devices start and switch sharing",
+  "Let viewers control this Mac": "Let viewers control this Mac",
+  "Applies to all screen shares": "Applies to all screen shares",
+  "Default screen": "Default screen",
+  "Details for {name}": "Details for {name}",
+  "Share {screen} to {device}": "Share {screen} to {device}",
+  "Select a screen to share to {device}": "Select a screen to share to {device}",
+  "Share to {device}": "Share to {device}",
+  "Set here": "Set here",
+  "Can control this Mac": "Can control this Mac",
+  "View only": "View only",
+  "Use default": "Use default",
+  "Waiting for viewer": "Waiting for viewer"
 });

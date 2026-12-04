@@ -385,7 +385,7 @@ function previewSample(pid = previewPid) {
   const capture = viewed && Number.isSafeInteger(viewed.session) ? viewed.session : 0;
   const viewGen = viewed && Number.isSafeInteger(viewed.generation) ? viewed.generation : -1;
   const input = settings.sharing.remote !== false && settings.streamInput !== false;
-  return { conn, sharing: settings.sharing.on === true, input, catalog, capture, viewGen };
+  return { conn, sharing: st?._sharing() === true && st.choice?.mode !== 'none', input, catalog, capture, viewGen };
 }
 
 // A device's screen.preview.want, with the socket it came on (the bus hands it over, hub.js). Accepted only
@@ -460,7 +460,9 @@ function sendScreenState() {
     if (st?.scopedScreen && !extra && !picker) continue;
     const viewed = viewedBy.get(pid);
     const input = ios || st?.choice?.extra ? !!st?.inputGrant : !!svc.input.enabled();
-    const state = extra || st?.scopedScreen ? st.screenView(input) : msg;
+    const state = extra || st?.scopedScreen ? st.screenView(input) : st
+      ? { ...msg, on: st._sharing() && st.choice?.mode !== 'none' }
+      : msg;
     const offer = picker ? svc.stream.viewerOffer(st) : legacyOffer;
     const desktopControl = st?.choice?.extra ? svc.stream.hasExtraDesktopGrant(st) : input;
     const m = { ...state, spaces: Spaces.offerSpaces(look, viewed), input };
@@ -1397,6 +1399,11 @@ app.whenReady().then(() => {
     const session = hub.sessions.get(from);
     const ios = !!(session && session.peerOs === P.OS.IOS);
     if (st?.scopedScreen || (ios && st?.choice?.extra)) return;
+    if (st?.hostSharing) {
+      if (m.share === false && (m.close === true || settings.sharing.remote !== false) && ws &&
+          session?.inbound()?.ws === ws && source?.ws === ws && st.peer.current?.conn === ws) st.stop();
+      return;
+    }
     // Injected messages have no socket: a computer still runs. An iPhone must be the live viewer on that socket.
     if (ios && (!st || !ws || session.inbound()?.ws !== ws || source?.ws !== ws ||
         st.peer.current?.conn !== ws || (m.share !== false && st.viewer !== true))) return;

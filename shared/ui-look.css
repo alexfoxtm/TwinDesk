@@ -110,6 +110,7 @@
 .sm-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sm-card-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sm-card-head .sm-os { margin-left: auto; }
+.sm-recipient-state { margin: 0; color: var(--muted, #888); font-size: 13px; overflow-wrap: anywhere; }
 .sm-badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent, #0a84ff); color: #fff; white-space: nowrap; }
 .sm-card.current { box-shadow: 0 0 0 1px var(--accent-soft, rgba(10, 132, 255, 0.3)), 0 6px 20px rgba(10, 132, 255, 0.12); }
 .sm-os { font-size: 12px; color: var(--muted, #888); white-space: nowrap; }

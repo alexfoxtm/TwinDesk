@@ -20,6 +20,7 @@ const P = require('../../shared/protocol.js');
 const { IN_TYPES } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 const { channel, MAX: MAX_CH } = require('../../shared/screen-ch.js');
+const { outboundOf } = require('../../shared/hub-route.js');
 
 class StreamSet extends EventEmitter {
   // hub: hub.js; server: the Server; make(peer) -> Stream; displays: Displays (model()).
@@ -112,7 +113,7 @@ class StreamSet extends EventEmitter {
     const ch = Number(choice.ch) || 0;
     if (choice.mode === 'none' || choice.mode === 'off') {
       const x = map && map.get(ch);
-      if (x) { x.choice = { mode: 'none' }; x.restart('target choice'); this.emit('change'); }
+      if (x) { x.choice = { mode: 'none' }; x.stop('off for this device'); this.emit('change'); }
       return { ok: true };
     }
     if (!base.multi || (base.choice && base.choice.mode === 'none')) return { ok: false, error: 'multi' };
@@ -136,7 +137,8 @@ class StreamSet extends EventEmitter {
     }
     x.choice = { mode: 'mirror', displayId, ...(typeof choice.place === 'string' && choice.place ? { place: choice.place.slice(0, 40) } : {}) };
     if (fresh) x.peer.bind(id);
-    else x.restart('target choice');
+    if (base.hostSharing) x.startFromHost(base.peer.current.conn);
+    else if (!fresh) x.restart('target choice');
     this.emit('change');
     return { ok: true, ch: n };
   }
@@ -297,10 +299,13 @@ class StreamSet extends EventEmitter {
       targets: [...this.byId].filter(([id]) => (this.hub.sessions.get(id) || {}).connected).map(([id, st]) => {
         const c = st.choice;
         const displayId = c?.extra ? this.displays.extraDisplay(c.extra)?.id : c?.displayId;
+        const sharing = c?.mode !== 'none' && st._sharing?.() === true;
+        const control = sharing && st.view.status === 'live' && !!this.input &&
+          (st.peer.current?.os === P.OS.IOS ? !!st.inputGrant : !!this._screenInputMapping(st).mapping);
         return { id, name: this.hub.sessions.get(id).displayName(), mode: c ? c.mode : 'default',
           displayId: displayId == null ? '' : String(displayId), place: (c && c.place) || '', multi: !!st.multi,
           more: this.extrasOf(id).map((e) => ({ ch: e.ch, monitor: String(e.choice.displayId), place: e.choice.place || '', status: e.stream.view.status })),
-          status: st.view.status, active: st === a };
+          status: st.view.status, active: st === a, sharing, control };
       }),
     };
   }
@@ -366,9 +371,11 @@ class StreamSet extends EventEmitter {
   }
 
   // choice: { mode: 'default'|'none'|'mirror'|'virtual', displayId? }. 'default' follows the shared settings again.
-  setTarget(id, choice, { fromViewer = false, hold = null } = {}) {
+  setTarget(id, choice, { fromViewer = false, hold = null, start = false } = {}) {
     const st = this.byId.get(id);
     if (!st) return { ok: false, error: 'device' };
+    const socket = start ? st.peer.current?.conn : null;
+    if (start && (!socket || outboundOf(this.hub.sessions.get(id)) !== socket)) return { ok: false, error: 'device' };
     if (choice && (choice.add || choice.ch)) return this._setExtra(id, st, choice);
     const ids = [...this.byId.keys()];
     const displays = fromViewer ? this.displays.list().map((d) => ({ id: String(d.id) }))
@@ -408,7 +415,12 @@ class StreamSet extends EventEmitter {
     st.extraPickHold = hold;
     st.targetChanged?.(this.hub.selectedId !== null && this.hub.selectedId !== id, fromViewer);
     if (typeof st.noteViewIdentity === 'function') st.noteViewIdentity();
-    st.restart('target choice');
+    if (start) st.startFromHost(socket);
+    else if (st.choice?.mode === 'none') {
+      for (const { ch } of this.extrasOf(id)) this._setExtra(id, st, { ch, mode: 'none' });
+      st.stop('off for this device');
+    }
+    else st.restart('target choice');
     if (previousHold) this.displays.holdExtra(previousHold, null);
     this.emit('change');
     return { ok: true };

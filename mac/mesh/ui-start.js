@@ -65,16 +65,19 @@
     ]);
     let master = null;
     if (def.master) {
-      master = UI.switch((v) => def.master.set(v), { label: tr(def.title), disabled: def.master.disabled === true }); // a function is looked at with the state (below)
+      master = UI.switch((v) => def.master.set(v), { label: tr(def.master.label || def.title), disabled: def.master.disabled === true }); // a function is looked at with the state (below)
     }
-    page.append(el('header', { class: 'page-head' }, [titles, master ? master.el : null]));
+    const pageSwitch = master && def.master.label
+      ? el('div', { class: 'controls' }, [el('span', { text: tr(def.master.label) }), master.el])
+      : master?.el;
+    page.append(el('header', { class: 'page-head' }, [titles, pageSwitch]));
     // Over Bluetooth, a page that needs Wi-Fi (and doesn't move the session onto it) says so, with
     // the button that moves it there.
     const wifiNote = def.wifiOnly ? UI.wifiGate() : null;
     if (wifiNote) page.append(wifiNote.el);
     page.classList.toggle('free', FeatureArt.FREE.includes(def.id)); // works with nothing connected: its switches stay blue
     // Until it's turned on, an introduction in place of the settings (shared/feature-art.js).
-    const art = FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
+    const art = def.featureArt !== false && FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
       color: def.color,
       keep: !def.master, // without a switch at the top, an introduction once
       onDismiss: () => UI.state && renderPage(views.get(def.id), UI.state),
@@ -141,7 +144,7 @@
       v.master.set(on);
       const d = v.def.master.disabled; // a boolean, or (s) => boolean: a function itself isn't "disabled"
       v.master.disable(!!(typeof d === 'function' ? d(s) : d));
-      v.page.classList.toggle('off', !on);
+      if (v.def.master.tintBody !== false) v.page.classList.toggle('off', !on);
     }
     if (v.art) { // while the page's switch is off; on a page without one, until dismissed
       let off = !v.def.master;
@@ -153,7 +156,7 @@
       v.body.hidden = !v.art.el.hidden;
     }
     if (v.devTag) { // the selected device's name on the sections that show its settings and data
-      const n = M.isScoped(v.def.id) && s.client ? s.client.name : '';
+      const n = v.def.deviceContext !== false && M.isScoped(v.def.id) && s.client ? s.client.name : '';
       v.devTag.hidden = !n;
       v.devTag.textContent = n || '';
     }
