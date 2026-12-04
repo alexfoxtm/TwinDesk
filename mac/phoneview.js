@@ -111,6 +111,7 @@ class PhoneViews extends EventEmitter {
       if (this.appPanel.current && !this.appPanel.owns(this.appPanel.current)) this.releaseAppPanel();
       this._openNotified();
     });
+    server.on(`t:${T.PHONE_INFO}`, (m, ctx, ws) => this._followAppPhone(m, ctx, ws));
     server.on('closed', () => { this.notified = null; });
     // The side rail's Screenshot and Record (shared/mirror-rail.js): copied and saved here.
     this.saver = new MirrorSave({
@@ -457,6 +458,38 @@ class PhoneViews extends EventEmitter {
     view.win.focus();
   }
 
+  _appPhoneDisplay() {
+    const phone = this.server.current;
+    const socket = phone?.conn || phone?.ws;
+    return phone?.os === P.OS.ANDROID && phone.authed === true && !phone.released
+      && socket?.readyState === 1 && phone.deviceId && this.phone.infoId === phone.deviceId
+      ? this.phone.info?.display : null;
+  }
+
+  _followAppPhone(message, context, ws) {
+    const phone = this.server.current;
+    const socket = context?.conn || ws || context?.ws;
+    if (!phone?.deviceId || context?.os !== P.OS.ANDROID || context.authed !== true || context.released
+        || context.deviceId !== phone?.deviceId || phone.os !== P.OS.ANDROID || phone.authed !== true
+        || phone.released || !socket || socket !== (phone.conn || phone.ws) || socket.readyState !== 1) return;
+    const display = message?.display;
+    if (require('../shared/appturn.js').phoneAspect(display) == null) return;
+    for (const v of this.views.values()) this._fitAppPhone(v, display);
+  }
+
+  _fitAppPhone(v, display = v.phoneDisplay) {
+    const phone = this.server.current;
+    const socket = phone?.conn || phone?.ws;
+    if (v.kind !== 'app' || v.ending || !v.session || v.session.closed || v.win.isDestroyed()
+        || phone?.os !== P.OS.ANDROID || phone.authed !== true || phone.released || socket?.readyState !== 1
+        || !phone.deviceId || v.appPhoneOwner?.id !== phone.deviceId || v.appPhoneOwner.socket !== socket
+        || v.appPhoneOwner.serial !== this.bridge.serial || v.session.serial !== this.bridge.serial) return;
+    v.phoneDisplay = display;
+    const work = screen.getDisplayMatching(v.win.getBounds()).workArea;
+    require('../shared/appturn.js').appPhoneSized(v, display,
+      require('../shared/appturn.js').autoRotate(this.getSettings()), work);
+  }
+
   openApp(pkg, name) {
     const open = [...this.views.values()].find((v) => v.kind === 'app' && v.app === pkg);
     if (open) {
@@ -468,14 +501,18 @@ class PhoneViews extends EventEmitter {
       }
       this.close(open.id);
     }
-    const w = 412;
-    const h = 860;
+    const aspect = require('../shared/appturn.js').phoneAspect(this._appPhoneDisplay());
+    const followsPhone = require('../shared/appturn.js').autoRotate(this.getSettings()) && aspect != null;
+    const work = screen.getPrimaryDisplay().workAreaSize;
+    const h = followsPhone ? Math.min(860, work.height - 80) : 860;
+    const w = followsPhone ? Math.min(work.width - 80, Math.round((h - PHONEVIEW_BAR) * aspect)) : 412;
     // At least 2 pixels per point (sharp at 100% scaling); the dpi keeps 1 dp = 1 point, so the
     // app's text is as big as this computer's. The window's resizes use the same rule.
     const scale = Math.max(2, screen.getPrimaryDisplay().scaleFactor || 1);
     const [dw, dh] = require('../shared/appsize.js').appSize(w * scale, (h - 32) * scale); // a phone-like size (shared/appsize.js)
     const newDisplay = `${dw}x${dh}/${Math.round(160 * scale)}`;
-    this._open({ kind: 'app', app: pkg, title: name || pkg, width: w, height: h, opts: this.bridge.sessionOpts('app', { newDisplay }) });
+    const view = this._open({ kind: 'app', app: pkg, title: name || pkg, width: w, height: h, opts: this.bridge.sessionOpts('app', { newDisplay }) });
+    if (view) view.phoneAspect = aspect;
   }
 
   // A notification from the phone was clicked: wake it (unlocked: it answers at once), then open
@@ -577,6 +614,9 @@ class PhoneViews extends EventEmitter {
     win.on('minimize', tellMinimized);
     win.on('restore', tellMinimized);
     win.on('show', tellMinimized);
+    if (kind === 'app') {
+      for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitAppPhone(v));
+    }
     if (kind === 'screen') {
       const refit = () => {
         if (v.size && (v.ios || v.usb || require('../shared/appturn.js').autoRotate(this.getSettings()))) this._fitScreen(v, v.size);
@@ -649,6 +689,10 @@ class PhoneViews extends EventEmitter {
       this._send(v, 'phoneview:status', { error: errorKey, errorKey });
     });
     v.session = s;
+    if (v.kind === 'app') {
+      const phone = this.server?.current;
+      v.appPhoneOwner = { id: phone?.deviceId, socket: phone?.conn || phone?.ws, serial };
+    }
     s.on('size', (size) => {
       v.size = size;
       this._send(v, 'phoneview:size', size);
@@ -960,7 +1004,10 @@ class PhoneViews extends EventEmitter {
         break;
       }
       case 'resize': // an app window changed size: its virtual display follows (flex)
-        if (v.kind === 'app' && m.w > 50 && m.h > 50) s.resizeDisplay(...require('../shared/appturn.js').appResized(v, m)); // a phone-like size (shared/appsize.js), swapped back while the app has it turned (#258)
+        if (v.kind === 'app' && m.w > 50 && m.h > 50) {
+          s.resizeDisplay(...require('../shared/appturn.js').appResized(v, m)); // a phone-like size (shared/appsize.js), swapped back while the app has it turned (#258)
+          this._fitAppPhone(v);
+        }
         break;
       case 'swipe':
         if (typeof m.dir === 'string') this._swipe(v, m.dir);

@@ -14,6 +14,38 @@ const { appSize } = require('./appsize.js');
 
 const autoRotate = (settings) => ((settings && settings.phone) || {}).autoRotate !== false;
 
+function phoneAspect(display) {
+  const w = display?.w, h = display?.h;
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 160 || h < 160 || w > 16384 || h > 16384) return null;
+  return Math.min(w, h) / Math.max(w, h);
+}
+
+// Only a physical aspect change (fold or unfold) reshapes an app's independent display.
+// Rotating the handset leaves this ratio unchanged; the app still owns its own orientation.
+function appPhoneSized(v, display, auto, work) {
+  const aspect = phoneAspect(display);
+  if (aspect == null) return false;
+  const previous = v.phoneAspect;
+  if (previous != null && Math.abs(previous - aspect) < 0.01) return false;
+  if (!auto) { v.phoneAspect = aspect; return false; }
+  const w = v.win, st = v.stage;
+  if (!st || !w || w.isDestroyed() || w.isFullScreen() || w.isMaximized()) return false;
+  const b = w.getBounds();
+  const chrome = { w: b.width - st.w, h: b.height - st.h };
+  const landscape = st.w > st.h;
+  let width = landscape ? st.w : st.h * aspect;
+  let height = landscape ? st.w * aspect : st.h;
+  const scale = Math.min(1, (work.width - chrome.w) / width, (work.height - chrome.h) / height);
+  if (!(scale > 0)) return false;
+  width = Math.max(220, Math.round(width * scale + chrome.w));
+  height = Math.max(300, Math.round(height * scale + chrome.h));
+  const x = Math.max(work.x, Math.min(b.x, work.x + work.width - width));
+  const y = Math.max(work.y, Math.min(b.y, work.y + work.height - height));
+  w.setBounds({ x, y, width, height });
+  v.phoneAspect = aspect;
+  return true;
+}
+
 // The picture's size changed (the session's 'size'). Returns true when the window was turned.
 function appSized(v, size, auto) {
   const land = size.width > size.height;
@@ -38,4 +70,4 @@ function appResized(v, m) {
   return [w, h];
 }
 
-module.exports = { autoRotate, appSized, appResized };
+module.exports = { autoRotate, appSized, appResized, phoneAspect, appPhoneSized };
