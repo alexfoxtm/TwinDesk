@@ -3056,5 +3056,11 @@
   "Can control this Mac": "Может управлять этим Mac",
   "View only": "Только просмотр",
   "Use default": "Использовать настройки по умолчанию",
-  "Waiting for viewer": "Ожидание зрителя"
+  "Waiting for viewer": "Ожидание зрителя",
+  "Source: {source} → Destination: {destination}": "Источник: {source} → Назначение: {destination}",
+  "Portal actions": "Действия с порталом",
+  "Reverse direction": "Поменять направление",
+  "Swap source and destination": "Поменять источник и назначение местами",
+  "Delete portal": "Удалить портал",
+  "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере."
 });

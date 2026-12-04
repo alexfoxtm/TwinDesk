@@ -3056,5 +3056,11 @@
   "Can control this Mac": "Puede controlar este Mac",
   "View only": "Solo visualización",
   "Use default": "Usar el valor predeterminado",
-  "Waiting for viewer": "Esperando al espectador"
+  "Waiting for viewer": "Esperando al espectador",
+  "Source: {source} → Destination: {destination}": "Origen: {source} → Destino: {destination}",
+  "Portal actions": "Acciones del portal",
+  "Reverse direction": "Invertir dirección",
+  "Swap source and destination": "Intercambiar origen y destino",
+  "Delete portal": "Eliminar portal",
+  "Reverse is only available for local portals on this computer.": "Invertir solo está disponible para portales locales en este equipo."
 });

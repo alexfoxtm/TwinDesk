@@ -3056,5 +3056,11 @@
   "Can control this Mac": "Bu Mac’i kontrol edebilir",
   "View only": "Yalnızca görüntüleme",
   "Use default": "Varsayılanı kullan",
-  "Waiting for viewer": "İzleyici bekleniyor"
+  "Waiting for viewer": "İzleyici bekleniyor",
+  "Source: {source} → Destination: {destination}": "Kaynak: {source} → Hedef: {destination}",
+  "Portal actions": "Portal işlemleri",
+  "Reverse direction": "Yönü ters çevir",
+  "Swap source and destination": "Kaynak ve hedefi değiştir",
+  "Delete portal": "Portalı sil",
+  "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir."
 });

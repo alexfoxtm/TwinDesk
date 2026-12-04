@@ -3056,5 +3056,11 @@
   "Can control this Mac": "Can control this Mac",
   "View only": "View only",
   "Use default": "Use default",
-  "Waiting for viewer": "Waiting for viewer"
+  "Waiting for viewer": "Waiting for viewer",
+  "Source: {source} → Destination: {destination}": "Source: {source} → Destination: {destination}",
+  "Portal actions": "Portal actions",
+  "Reverse direction": "Reverse direction",
+  "Swap source and destination": "Swap source and destination",
+  "Delete portal": "Delete portal",
+  "Reverse is only available for local portals on this computer.": "Reverse is only available for local portals on this computer."
 });

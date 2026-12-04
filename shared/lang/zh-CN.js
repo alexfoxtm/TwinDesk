@@ -3056,5 +3056,11 @@
   "Can control this Mac": "可以控制此 Mac",
   "View only": "仅观看",
   "Use default": "使用默认设置",
-  "Waiting for viewer": "等待观看者"
+  "Waiting for viewer": "等待观看者",
+  "Source: {source} → Destination: {destination}": "源：{source} → 目标：{destination}",
+  "Portal actions": "传送门操作",
+  "Reverse direction": "反转方向",
+  "Swap source and destination": "交换源和目标",
+  "Delete portal": "删除传送门",
+  "Reverse is only available for local portals on this computer.": "反转仅适用于此电脑上的本地传送门。"
 });
