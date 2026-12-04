@@ -5,17 +5,20 @@
 // device changes with the page open), what each Overview shows, which way Camera starts, and that
 // no page throws.
 // Run: <electron> shared/test/kinds-window.js   (TWINDESK_PLATFORM=linux for Linux's pages)
+// TWINDESK_AURORA_ONLY=1 runs the desktop shell scenario and skips the broader kind matrix.
 'use strict';
 if (!process.versions.electron) {
   console.log('kinds-window: run with Electron to check the actual pages');
   return;
 }
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
+const auroraOnly = process.env.TWINDESK_AURORA_ONLY === '1';
+if (process.env.TWINDESK_AURORA_THEME) nativeTheme.themeSource = process.env.TWINDESK_AURORA_THEME;
 const PLATFORM = process.env.TWINDESK_PLATFORM === 'linux' ? 'linux' : 'windows';
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kinds-window-'));
 app.setPath('userData', temp);
@@ -62,7 +65,9 @@ async function testMode(mode) {
     setup: { missing: [], show: false }, net: { ...settings.net, radio: 'on' },
     web: { cfg: { ...settings.web }, devices: [] }, hub: { ...settings.hub, connected: false }, about: { app: { name: 'TwinDesk', version: '2.5.0' }, pc: {} }, updates: {}, mesh: {}, peers: [],
   };
+  if (auroraOnly) base.phone.paired = [{ id: 'ph', name: 'My iPad' }]; // an existing profile, without the first-run tour
   let state = base;
+  const requests = [];
   const win = new BrowserWindow({ show: false, width: 1100, height: 850, webPreferences: {
     preload: path.join(dir, 'preload-app.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: true, backgroundThrottling: false,
   } });
@@ -73,9 +78,9 @@ async function testMode(mode) {
   const push = () => win.webContents.send('state', { ...state, ui: settings.ui });
   const ctx = {
     settings, buildState: () => ({ ...state, ui: settings.ui }), save() {}, push, onLanguage() {},
-    phone: { assetsView: () => ({ wallpaper: '', apps: [] }) },
-    link: { peerOs: 'win' }, peerApps: { refresh() {} }, apps: { refresh() {} },
-    hub: Object.assign(() => ({ act() {} }), { bus: { onPeer() {}, on() {} } }), phoneHub: () => ({ act() {} }),
+    phone: { assetsView: () => ({ wallpaper: '', apps: [] }), connect: (id) => requests.push(['connect', id]) },
+    sound: {}, kvm: {}, link: { peerOs: 'win' }, peerApps: { refresh() {} }, apps: { refresh() {} },
+    hub: Object.assign(() => ({ act() {} }), { bus: { onPeer() {}, on() {} }, wantSelect: (id) => requests.push(['select-when-connected', id]) }), phoneHub: () => ({ act() {} }),
   };
   require(path.join(dir, 'ipc.js'))(ctx);
   const read = (code) => win.webContents.executeJavaScript(code);
@@ -111,6 +116,15 @@ async function testMode(mode) {
     };
     const as = async (kind) => { state = session(kind); push(); await delay(120); };
     const go = async (id) => { win.webContents.send('go', id); await delay(80); };
+
+    if (auroraOnly) {
+      await require('./aurora-window')({
+        win, mode, settings, setState: (next) => { state = next; push(); }, initial: base, ipad: session('ipad'), requests,
+      });
+      assert.deepStrictEqual(errors, [], 'no page throws');
+      console.log(`Aurora ${mode}: command navigation, exact device, retired card and minimum window passed`);
+      return;
+    }
 
     for (const kind of ['computer', 'android', 'tv', 'ios']) {
       await as(kind);

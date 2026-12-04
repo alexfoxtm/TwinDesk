@@ -19,7 +19,7 @@
 @keyframes tour-pulse { 50% { box-shadow: 0 0 0 8px transparent; } }
 
 .tour-skip {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2; /* clear of the search pill and the titles */
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2; /* clear of the page titles */
   font: inherit; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer;
   background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; padding: 6px 14px;
 }

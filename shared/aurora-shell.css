@@ -1,0 +1,238 @@
+/* DuoDesk — Aurora shell. Based on TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+   Adapted from DuoDesk (Copyright (C) 2026 0xCodez), 50125ca0. See THIRD_PARTY_NOTICES. */
+.au-shell {
+  --au-top-h: 48px;
+  --au-side-w: 210px;
+  --au-edge: color-mix(in srgb, var(--text) 13%, transparent);
+  --au-panel: color-mix(in srgb, var(--base, var(--card)) 91%, var(--content));
+  --au-strip: linear-gradient(90deg, #ff3d9a, #8a5cff, #2fd6ff, #3dffa8, #ffb340);
+  --au-canvas: radial-gradient(75% 40% at 65% 100%, #8a5cff12, transparent),
+    radial-gradient(60% 28% at 96% 95%, #2fd6ff16, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .au-shell {
+    --au-panel: color-mix(in srgb, var(--base, var(--card)) 55%, #0e0d17);
+    --au-canvas: radial-gradient(80% 42% at 40% 100%, #8a5cff30, transparent),
+      radial-gradient(55% 35% at 100% 100%, #2fd6ff1b, transparent),
+      radial-gradient(48% 26% at 0% 100%, #ff3d9a16, transparent);
+  }
+}
+
+/* The window's actual brand, device tiles and section buttons stay in one scrolling sidebar. */
+.au-shell #sidebar {
+  display: flex;
+  flex-direction: column;
+  width: var(--au-side-w);
+  overflow: hidden;
+  padding-bottom: 10px;
+  background-image: linear-gradient(170deg, transparent 40%, #8a5cff13);
+}
+.au-shell #sidebar > :not(#side-scroll) { flex: none; }
+.au-shell #side-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 5px 10px;
+  -webkit-app-region: no-drag;
+}
+.au-shell #sidebar .identity { gap: 9px; padding-bottom: 13px; }
+.au-shell #sidebar .app-mark { width: 40px; height: 40px; }
+.au-shell #sidebar .app-name { font-size: 16px; }
+.au-shell #nav .nav-item {
+  border-radius: 8px;
+  padding-inline: 9px;
+}
+.au-shell #nav .nav-item.active {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  box-shadow: inset 0 0 0 1px var(--au-edge);
+}
+.au-shell #nav .nav-item.active .state { color: var(--muted); }
+.au-shell #nav .nav-item.active .state.on::before { background: var(--good); }
+.au-shell #nav .nav-item .tile {
+  background: transparent !important;
+  color: inherit;
+  box-shadow: none;
+}
+.au-shell #nav .nav-item .tile svg { width: 16px; height: 16px; stroke: currentColor; }
+.au-shell #nav li.gap[data-au-label]:not([data-au-label=""]) {
+  height: auto;
+  margin: 11px 9px 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.au-shell #nav li.gap[data-au-label]:not([data-au-label=""])::before { content: attr(data-au-label); }
+
+.au-me, .au-dev {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: start;
+  border: 1px solid var(--au-edge);
+}
+.au-me {
+  padding: 8px 9px;
+  border-radius: 12px;
+  background: var(--au-panel);
+}
+.au-me > span, .au-dev > span:not(.au-dot) { min-width: 0; }
+.au-me strong, .au-me small, .au-dev strong, .au-dev small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.au-me strong, .au-dev strong { font-weight: 650; }
+.au-me small, .au-dev small { color: var(--muted); font-size: 11px; }
+.au-me svg, .au-dev svg, .au-command svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The top bar shares the scrollport with the existing notices, which stick below it. */
+.au-shell #content {
+  display: flex;
+  flex-direction: column;
+  background-image: var(--au-canvas);
+  scroll-padding-block: calc(var(--au-top-h) + 8px) 62px;
+}
+.au-shell #content > * { flex: none; }
+.au-shell #content > #pages { flex: 1 0 auto; width: 100%; }
+.au-shell #content > .banner { top: calc(var(--au-top-h) + 8px); }
+.au-shell #content:has(> .au-topbar:not([hidden])) > .drag-strip { display: none; }
+.au-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  height: var(--au-top-h);
+  padding-inline: var(--page-gutter, 28px);
+  background: var(--au-panel);
+  border-bottom: 1px solid var(--au-edge);
+  -webkit-app-region: drag;
+}
+.au-title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-topbar .peer {
+  max-width: 56%;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 20px;
+  border: 1px solid var(--au-edge);
+}
+.au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.au-home { margin: 8px 0 14px; }
+.au-home h2 { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
+.au-devs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 206px), 1fr));
+  gap: 8px;
+}
+.au-dev {
+  min-height: 60px;
+  padding: 9px 12px;
+  border-radius: 13px;
+  color: var(--text);
+  background: var(--au-panel);
+  font-variant-numeric: tabular-nums;
+}
+.au-dev.live {
+  background: var(--au-canvas), var(--au-panel);
+}
+.au-dev.selected { border-color: color-mix(in srgb, var(--accent) 58%, var(--au-edge)); }
+.au-dev .au-dot {
+  width: 6px;
+  height: 6px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  flex: none;
+  background: var(--idle);
+}
+.au-dev.live .au-dot { background: var(--good); }
+.au-dev.waiting .au-dot { background: var(--warn); }
+.au-dev.au-add { border-style: dashed; background: transparent; }
+button.au-dev, .au-command { cursor: pointer; }
+button.au-dev:hover, .au-command:hover { border-color: var(--muted); }
+button.au-dev:focus-visible, .au-command:focus-visible, .au-shell .search-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The launcher is docked at the bottom. It opens the existing local search UI. */
+.au-dock {
+  position: sticky;
+  z-index: 3;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  padding: 7px var(--page-gutter, 28px) 9px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--content) 86%, transparent));
+  pointer-events: none;
+}
+.au-command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 460px);
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--au-edge);
+  border-radius: 12px;
+  color: var(--text);
+  background: linear-gradient(var(--au-panel), var(--au-panel)) padding-box, var(--au-strip) border-box;
+  border-bottom-color: transparent;
+  box-shadow: 0 5px 16px color-mix(in srgb, #000 15%, transparent);
+  text-align: start;
+  pointer-events: auto;
+}
+.au-command span { flex: 1; }
+.au-command kbd {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--au-edge);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+}
+.au-shell .search-overlay {
+  align-items: flex-end;
+  padding: 0 12px 24px calc(var(--au-side-w) + 12px);
+}
+.au-shell .search-pop {
+  background: var(--au-canvas), var(--au-panel);
+  border: 1px solid var(--au-edge);
+  border-bottom: 2px solid #8a5cff;
+  border-radius: 16px;
+  animation: none;
+}
+.au-shell .search-bar { order: 1; border-bottom: 0; border-top: 1px solid var(--au-edge); }
+.au-shell .search-bar .search-input { border-radius: 5px; }
+
+@media (max-width: 800px) {
+  .au-shell { --au-side-w: 190px; }
+  .au-shell #sidebar .app-mark { width: 34px; height: 34px; }
+}

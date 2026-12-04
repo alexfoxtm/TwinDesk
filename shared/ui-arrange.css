@@ -73,7 +73,7 @@
 .arrange-actions { display: flex; align-items: center; gap: 8px; }
 .arrange-space { flex: 1; }
 
-/* Search: the palette near the top, the magnifier at the window's top right. */
+/* Search palette opened by the desktop command bar. */
 /* No blur (a window-wide backdrop filter costs every frame): a deeper dim and a solid panel. */
 .search-overlay { align-items: flex-start; padding-top: 12vh; background: rgba(0, 0, 0, 0.55); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .search-pop {
@@ -102,61 +102,6 @@
 .search-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-where { flex: none; font-size: 12px; color: var(--muted, #888); }
 .search-empty { margin: 0; padding: 12px 16px 14px; }
-/* The search pill, level with the page's title: drawn as the style's other controls (Simple: the
-   control's fill, its line and shadow); with Glass, Liquid Glass (a translucent, blurred lens with a
-   bright rim and an inner highlight), in either theme. */
-.search-pill {
-  flex: none;
-  align-self: flex-start;
-  margin-top: -3px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--control-line, rgba(127, 127, 127, 0.3));
-  background: var(--control, var(--card, #222));
-  box-shadow: var(--shadow, none);
-  color: var(--text, inherit);
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-  transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1), background-color 0.2s;
-}
-:root.glass .search-pill {
-  border-color: color-mix(in srgb, var(--text, #fff) 16%, transparent);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, #fff 14%, transparent), color-mix(in srgb, #fff 3%, transparent)),
-    color-mix(in srgb, var(--card, #222) 55%, transparent);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, #000 12%, transparent),
-    0 6px 18px rgba(0, 0, 0, 0.18);
-}
-.search-pill:hover { transform: scale(1.04); }
-:root.glass .search-pill:hover { border-color: color-mix(in srgb, var(--text, #fff) 26%, transparent); }
-.search-pill:active { transform: scale(0.97); }
-.search-pill svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; opacity: 0.85; }
-.search-keys { display: inline-flex; gap: 3px; }
-.search-keys kbd {
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 7px;
-  font: 600 12px/1 -apple-system, "Segoe UI", system-ui, sans-serif;
-  color: var(--muted, inherit);
-  background: color-mix(in srgb, var(--text, #fff) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text, #fff) 10%, transparent);
-}
-.search-row { display: flex; justify-content: flex-end; margin: 0 0 12px; }
-.search-row .search-pill { margin-top: 0; }
-
 /* Search › a setting: the row it opened, lit up for a moment (ui-search.js). */
 .row.search-hit { animation: search-hit 1.6s ease-out; border-radius: 8px; }
 @keyframes search-hit { 0%, 40% { background: color-mix(in srgb, var(--accent, #0a84ff) 22%, transparent); } 100% { background: transparent; } }

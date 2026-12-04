@@ -43,21 +43,22 @@
   // The timer only forgets the click. It does not open a section: a phone that never
   // answers must not jump the window onto some other device.
   const CONNECT_OPEN_MS = 20000;
-  function armConnectOpen(prev, id, hooks) {
-    if (prev && prev.timer) hooks.cancel(prev.timer);
+  function armConnectOpen(prev, id, { open, schedule, cancel, drop }) {
+    // Call browser timers without a receiver: setTimeout rejects an unrelated object.
+    if (prev && prev.timer) cancel(prev.timer);
     const armed = {
       id: String(id),
       timer: null,
       go() {
-        if (armed.timer) hooks.cancel(armed.timer);
+        if (armed.timer) cancel(armed.timer);
         armed.timer = null;
-        hooks.drop(armed);
-        hooks.open();
+        drop(armed);
+        open();
       },
     };
-    armed.timer = hooks.schedule(() => {
+    armed.timer = schedule(() => {
       armed.timer = null;
-      hooks.drop(armed);
+      drop(armed);
     }, CONNECT_OPEN_MS);
     return armed;
   }
