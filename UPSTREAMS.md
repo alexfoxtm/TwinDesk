@@ -87,3 +87,14 @@ Upstream main was [`5eb6b39581558e6728f53d890a212e2f11aa934c`](https://github.co
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#410](https://github.com/InukaAsith/TwinDesk/pull/410) | Ported the typed desktop selection, with the late-bound call kept as a fallback. |
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#414](https://github.com/InukaAsith/TwinDesk/pull/414) | Photos copy and TwinDesk Web pictures use the existing `writeClipImage`. |
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#415](https://github.com/InukaAsith/TwinDesk/pull/415) | Automatic folder mount stays quiet. Explicit Open still reveals it. Embedded ownership checks are unchanged. |
+
+December 4, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
+Upstream main was [`366c5ae12c1f9bdb97a5222501fb120a95c4c86d`](https://github.com/InukaAsith/TwinDesk/commit/366c5ae12c1f9bdb97a5222501fb120a95c4c86d), tag `v3.3.3`.
+The 3.3.2 rows above were rechecked against this range. The fork kept two follow-ups on them: a portal release or disconnect cancels its placement and the return key stays held; Stop retires a paused iOS Bluetooth service and a pending Windows Start before either advertises.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [86baa29abbf42d157f7dde39a5f2643a1c3e7bae](https://github.com/InukaAsith/TwinDesk/commit/86baa29abbf42d157f7dde39a5f2643a1c3e7bae), [@InukaAsith](https://github.com/InukaAsith) | Skipped. Mac, Windows and Linux packages keep bundling the fork-signed full APK (`io.github.alexfoxtm.twindesk.android`). The upstream installer would download a differently signed upstream APK. |
+| [366c5ae12c1f9bdb97a5222501fb120a95c4c86d](https://github.com/InukaAsith/TwinDesk/commit/366c5ae12c1f9bdb97a5222501fb120a95c4c86d), [@InukaAsith](https://github.com/InukaAsith) | Skipped upstream 3.3.3 README download links and AltStore source. |
+
+Open upstream pull requests #423 and #424 were not merged upstream and were not taken.
