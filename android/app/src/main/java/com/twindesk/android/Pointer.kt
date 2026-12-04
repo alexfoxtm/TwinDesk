@@ -400,7 +400,7 @@ class Pointer(core: Core) : Feature(core) {
             view = null
         }
         old.retired = true
-        old.frames.retire { cancelPointerFrame(old.choreographer, old.frameCb) }
+        old.frames.retire { old.choreographer.removeFrameCallback(old.frameCb) }
         dispatcher().removeCallbacks(old.deadline)
         old.layoutWaiting = false
         detachPreDraw(old)
@@ -413,7 +413,7 @@ class Pointer(core: Core) : Feature(core) {
         view = null
         if (old != null) {
             old.retired = true
-            old.frames.retire { cancelPointerFrame(old.choreographer, old.frameCb) }
+            old.frames.retire { old.choreographer.removeFrameCallback(old.frameCb) }
             dispatcher().removeCallbacks(old.deadline)
             endSession(old)
             old.layoutWaiting = false
@@ -545,10 +545,6 @@ class Pointer(core: Core) : Feature(core) {
 internal fun pointerCutoutMode(sdkInt: Int = Build.VERSION.SDK_INT): Int =
     if (sdkInt >= Build.VERSION_CODES.R) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-
-internal fun cancelPointerFrame(choreographer: Choreographer, callback: Choreographer.FrameCallback) {
-    choreographer.removeFrameCallback(callback)
-}
 
 internal fun placePointer(
     params: WindowManager.LayoutParams,

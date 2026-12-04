@@ -55,11 +55,7 @@ internal class EmbeddedTurn(
     private fun active() = !stopped && current()
 
     fun connectLocal(port: Int, ended: () -> Unit) {
-        connectLocal(InetSocketAddress(loopback, port), ended)
-    }
-
-    fun connectLocal(endpoint: InetSocketAddress, ended: () -> Unit) {
-        connectLocal(endpoint, requireAdbAuthorization = false, ended)
+        connectLocal(InetSocketAddress(loopback, port), requireAdbAuthorization = false, ended)
     }
 
     fun connectLocal(endpoint: InetSocketAddress, requireAdbAuthorization: Boolean, ended: () -> Unit) {
