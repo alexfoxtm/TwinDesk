@@ -28,7 +28,7 @@ android {
         minSdk = 24 // Android TV 7.0 (older TVs: received files go straight into Downloads, Files.kt)
         targetSdk = 36
         versionCode = 30300
-        versionName = "3.3.0"
+        versionName = "3.3.2"
     }
     sourceSets {
         getByName("main") {
