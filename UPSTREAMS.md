@@ -19,7 +19,7 @@ Upstream main was [`a2307883e3567ae98ba0166a9906385d0c88a3c9`](https://github.co
 | --- | --- |
 | [f58c8824c3456669e39047a1128b63763e3d6273](https://github.com/InukaAsith/TwinDesk/commit/f58c8824c3456669e39047a1128b63763e3d6273), [@InukaAsith](https://github.com/InukaAsith) | Adapted the **With {computer}** section for Mac Multi-device only. While a TV or web device is selected, the section exposes hidden computer pages for a directly connected computer. The fork waits for both acceptance of the selection request and a matching live selection before opening a page. |
 
-The rest of `f58c8824` and the release banner in `a2307883` remain outside that port.
+The remaining Deck changes were ported separately on December 3. The release banner in `a2307883` was skipped.
 
 December 2, 2026. Fork base `477112d7203b1e35b893833d480f1de70ee93b36`.
 Upstream main was [`90abecc7bec3d9b56849e00a81d765d9dfb556d0`](https://github.com/InukaAsith/TwinDesk/commit/90abecc7bec3d9b56849e00a81d765d9dfb556d0).
@@ -72,3 +72,10 @@ Upstream main was [`b0c41dab5b40b3bd3001ff83aae160d8162e0b8b`](https://github.co
 | [eaceac4381481964e3babfb17fa1e9f57d9a05e4](https://github.com/InukaAsith/TwinDesk/commit/eaceac4381481964e3babfb17fa1e9f57d9a05e4), [@InukaAsith](https://github.com/InukaAsith) | Skipped upstream “New in 3.3” README copy and image references. |
 | [d58caa7108a6015ded813d6de526c6b635cae4c2](https://github.com/InukaAsith/TwinDesk/commit/d58caa7108a6015ded813d6de526c6b635cae4c2), [@InukaAsith](https://github.com/InukaAsith) | Skipped upstream 3.3.0 Share screen, File Shelf and Mesh manager release images. |
 | [0835fd376919bff7197a7a9a55ed17da37bae0f1](https://github.com/InukaAsith/TwinDesk/commit/0835fd376919bff7197a7a9a55ed17da37bae0f1), [@InukaAsith](https://github.com/InukaAsith) | Skipped upstream release-first Android APK sourcing. The fork's Linux packaging uses the shared APK from its x64 build job. |
+
+
+December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [f58c8824c3456669e39047a1128b63763e3d6273](https://github.com/InukaAsith/TwinDesk/commit/f58c8824c3456669e39047a1128b63763e3d6273), [@InukaAsith](https://github.com/InukaAsith) | Ported the Deck widgets, dashboard appearance, mobile page shortcuts and Android Settings sections. Android keeps its fold layout and safe insets, and iOS keeps its hinge behavior. Windows and Linux Multi-device now wait for the accepted and matching live selection before opening a computer shortcut, as Mac already did. Build tokens require Electron's OS-backed encryption. Widget responses stay with the requesting control window or Deck connection. Omitted README and changelog changes. |

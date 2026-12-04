@@ -108,7 +108,11 @@ function setupIpc(ctx) {
     return link.forgetGuest(id);
   });
   // Devices (docs/mesh.md): the selected one takes the one-to-one features; Forget drops one device.
-  handle('setActivePeer', (id) => typeof id === 'string' && hub.select(id.slice(0, 64)));
+  handle('setActivePeer', (id) => {
+    if (typeof id !== 'string' || !hub.select(id.slice(0, 64))) return false;
+    ctx.push(); // Confirm the live selection even when this peer was already selected.
+    return true;
+  });
   handle('iosScreen', (id) => typeof id === 'string' && ctx.iosScreen && ctx.iosScreen(id.slice(0, 64))); // an iPhone's screen through a USB cable of the mesh
   handle('forgetPeer', (id) => {
     if (typeof id !== 'string') return;
@@ -385,8 +389,8 @@ function setupIpc(ctx) {
   handle('iosSign', (o) => require('../../shared/iossign-host.js').act(ctx.iosSign && ctx.iosSign(), require('electron').dialog, o));
   handle('iosSignIpa', () => require('../../shared/iossign-host.js').pickIpa(ctx.iosSign && ctx.iosSign(), require('electron').dialog));
   // The Deck page (shared/ui-deck.js): the layout, Try (runs a button here), the app picker.
-  handle('deckSave', (layout) => { const d = ctx.deck && ctx.deck(); if (d && layout && typeof layout === 'object') d.save(layout); });
-  handle('deckTry', (action) => { const d = ctx.deck && ctx.deck(); if (d && action && typeof action === 'object') d.exec(action).catch(() => {}); });
+  ipcMain.handle('deckSave', (event, layout) => { const d = fromDeckWindow(event) && ctx.deck?.(); if (d && layout && typeof layout === 'object') d.save(layout); });
+  ipcMain.handle('deckTry', (event, action) => { const d = fromDeckWindow(event) && ctx.deck?.(); if (d && action && typeof action === 'object') d.exec(action).catch(() => {}); });
   handle('deckApps', () => { const d = ctx.deck && ctx.deck(); return d ? d.apps().catch(() => []) : []; });
   handle('deckPick', async (o) => { // the Deck page: a file, folder or script for a tile (its path stays here)
     const { dialog, BrowserWindow } = require('electron');
@@ -397,17 +401,22 @@ function setupIpc(ctx) {
     });
     return r.canceled || !r.filePaths.length ? '' : r.filePaths[0];
   });
-  handle('deckRun', (a) => { const d = ctx.deck && ctx.deck(); return d && a && typeof a === 'object' ? d.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false }; }); // Try
+  ipcMain.handle('deckRun', (event, a) => { const d = fromDeckWindow(event) && ctx.deck?.(); return d && a && typeof a === 'object' ? d.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false }; }); // Try
   const controlURL = pathToFileURL(path.join(__dirname, 'app.html')).href;
   const fromDeckWindow = ({ sender, senderFrame }) => {
     const win = ctx.getControlWindow?.();
     return win && !win.isDestroyed() && sender === win.webContents && senderFrame &&
       senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
   };
-  ipcMain.handle('deckState', (event, o) => {
-    if (o === true && !fromDeckWindow(event)) return {};
-    const d = ctx.deck && ctx.deck();
-    return d ? d.state(o === true, o === 'mix').catch(() => ({})) : {};
+  ipcMain.handle('deckState', async (event, mode) => {
+    const d = fromDeckWindow(event) && ctx.deck?.();
+    if (!d) return {};
+    const state = await d.state(mode === true, mode === 'mix').catch(() => ({}));
+    return fromDeckWindow(event) && ctx.deck?.() === d ? state : {};
+  });
+  ipcMain.handle('deckGitHub', (event, value) => {
+    const d = fromDeckWindow(event) && ctx.deck?.();
+    return d ? d.gitHub(value) : { hasToken: false, refused: true };
   });
   ipcMain.handle('deckObs', (event) => {
     const d = fromDeckWindow(event) && ctx.deck && ctx.deck();

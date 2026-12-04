@@ -920,16 +920,35 @@ function setupIpc(ctx) {
     });
     return r.canceled || !r.filePaths.length ? '' : r.filePaths[0];
   })(o));
-  ipcMain.handle('deckRun', (_e, a) => (ctx.deck && a && typeof a === 'object' ? ctx.deck.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false })); // Try
+  ipcMain.handle('deckRun', (event, a) => (fromDeckWindow(event) && ctx.deck && a && typeof a === 'object' ? ctx.deck.exec(a).then(() => ({ ok: true }), (e) => ({ ok: false, why: e.message })) : { ok: false })); // Try
   // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
   // this Mac's own speakers' volume (read with no level).
   ipcMain.handle('soundRoute', (_e, o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && (Array.isArray(o.outs) || o.outs === null)) ctx.audio.setRoute(o.dir === 'in' ? 'in' : 'out', o.outs); pushState(); });
   ipcMain.handle('soundSpeakers', (_e, list) => { if (Array.isArray(list) && list.length <= 32 && ctx.audio && ctx.audio.setSpeakers) ctx.audio.setSpeakers(list); }); // this Mac's speakers, from the settings window
   ipcMain.handle('soundOwn', (_e, v) => { const o = ctx.ownSound; if (!o) return; if (Array.isArray(v) && v.length <= 8) o.set(v); else if (v && typeof v === 'object' && typeof v.mode === 'string') o.mode(v.mode); else if (v && typeof v === 'object' && typeof v.def === 'string') o.setDefault(v.def); }); // This Mac: System default or Choose devices (shared/own-sound.js)
   ipcMain.handle('soundVolume', (_e, level) => require('../shared/sound-local.js').volume('darwin', ctx.helper, level).catch(() => ({ volume: null })));
-  ipcMain.handle('deckState', (_e, obs) => (ctx.deck ? ctx.deck.state(obs === true, obs === 'mix').catch(() => ({})) : {})); // its sound, Bluetooth and display pickers (OBS's: obs)
-  ipcMain.handle('deckObs', () => (ctx.deck ? ctx.deck.obsConfig() : null)); // OBS Studio's port, and whether a password is kept
-  ipcMain.handle('deckSetObs', (_e, v) => (ctx.deck && v && typeof v === 'object' ? ctx.deck.setObs(v) : { on: false })); // → OBS's state with them
+  const fromDeckWindow = (event) => {
+    const win = ctx.getControlWindow?.();
+    return win && !win.isDestroyed() && event.sender === win.webContents && fromControl(event);
+  };
+  ipcMain.handle('deckState', async (event, mode) => {
+    const d = fromDeckWindow(event) && ctx.deck;
+    if (!d) return {};
+    const state = await d.state(mode === true, mode === 'mix').catch(() => ({}));
+    return fromDeckWindow(event) && ctx.deck === d ? state : {};
+  });
+  ipcMain.handle('deckGitHub', (event, value) => {
+    const d = fromDeckWindow(event) && ctx.deck;
+    return d ? d.gitHub(value) : { hasToken: false, refused: true };
+  });
+  ipcMain.handle('deckObs', (event) => {
+    const d = fromDeckWindow(event) && ctx.deck;
+    return d ? d.obsConfig() : null;
+  });
+  ipcMain.handle('deckSetObs', (event, v) => {
+    if (!fromDeckWindow(event) || !require('../shared/obs.js').validObsSettings(v)) return { on: false };
+    return ctx.deck?.setObs(v) ?? { on: false };
+  });
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
@@ -976,6 +995,7 @@ function setupIpc(ctx) {
   };
   for (const [name, fn] of Object.entries(actions)) {
     ipcMain.on(name, (event, arg) => {
+      if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
       if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
       fn(arg);
     });

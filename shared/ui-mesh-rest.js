@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Computer pages hidden by the selected TV or web device stay reachable in Mac Multi-device.
+// Computer pages hidden by the selected TV or web device stay reachable in Multi-device.
 'use strict';
 
 (() => {
@@ -9,9 +9,12 @@
   const items = new Map();
   let heading;
 
+  const directComputer = (p) => p && p.connected && p.state !== 'via' &&
+    !p.via?.length && ['mac', 'win', 'linux'].includes(p.os);
+  UI.meshRestComputer = (s, id) => s?.peers?.find((p) => p?.id === id && directComputer(p));
+
   function computerOf(s) {
-    const computers = (s.peers || []).filter((p) => p && p.connected && p.state !== 'via' &&
-      !p.via?.length && ['mac', 'win', 'linux'].includes(p.os));
+    const computers = (s.peers || []).filter(directComputer);
     return (UI.webDev && computers.find((p) => p.selected)) || computers.find((p) => !p.selected);
   }
 
