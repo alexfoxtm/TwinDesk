@@ -1,11 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
-import android.content.Context
 import android.net.Uri
-import okhttp3.Request
 import okhttp3.WebSocket
-import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -15,24 +12,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class DropTest {
-    private class Socket : WebSocket {
-        val frames = CopyOnWriteArrayList<String>()
-        override fun request() = Request.Builder().url("wss://127.0.0.1").build()
-        override fun queueSize() = 0L
-        override fun send(text: String) = frames.add(text)
-        override fun send(bytes: ByteString) = false
-        override fun close(code: Int, reason: String?) = true
-        override fun cancel() {}
-    }
-
     @Test fun optInConversationPersistsLocalItemsAndReceivesOnlyVisibleItems() = withCore { core ->
-        val socket = Socket()
+        val socket = RecordingSocket()
         connect(core, socket)
         val route = requireNotNull(core.link.currentTrustedRoute())
         assertFalse(core.drop.on)
@@ -104,7 +90,7 @@ class DropTest {
     }
 
     @Test fun retiredRoutesAndInvalidDestinationsNeverBroadcastOrWriteReceivedItems() = withCore { core ->
-        val old = Socket()
+        val old = RecordingSocket()
         connect(core, old)
         val route = requireNotNull(core.link.currentTrustedRoute())
         core.drop.setOn(true)
@@ -117,7 +103,7 @@ class DropTest {
         assertTrue(core.drop.post("mac-a", "Still awaiting receipt"))
         val addressed = core.drop.view().single()
 
-        val replacement = Socket()
+        val replacement = RecordingSocket()
         connect(core, replacement)
         core.drop.linkChanged()
         replacement.frames.clear()
@@ -164,7 +150,7 @@ class DropTest {
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), current)
     }
 
-    private fun connect(core: Core, socket: Socket) {
+    private fun connect(core: Core, socket: RecordingSocket) {
         val host = Host("mac-a", "Mac", "mac", "192.0.2.1", 4321, "fp-a", "token", 0)
         Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(core.link, host)
         Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(core.link, socket)
@@ -183,7 +169,7 @@ class DropTest {
         val context = RuntimeEnvironment.getApplication()
         val room = File(context.filesDir, "drop")
         room.deleteRecursively()
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context)
+        val core = core(context)
         try { block(core) } finally {
             core.drop.onClosed()
             core.bg.shutdownNow()

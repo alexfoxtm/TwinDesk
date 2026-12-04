@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
-import android.content.Context
 import android.content.DialogInterface
 import android.content.pm.ProviderInfo
 import android.database.Cursor
@@ -147,8 +146,7 @@ class VoiceNoteTest {
         provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
 
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(app)
+        val core = core(app)
         core.store.saveHosts(listOf(Host("host-1", "Mac", "mac", "192.168.1.2", 443, "fp", "tok", 1L)))
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         val previous = instance.get(null)

@@ -1,7 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
@@ -16,7 +15,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
@@ -236,8 +234,7 @@ class PhoneAppsDispatchTest {
     }
 
     private fun withCore(block: (Core) -> Unit) {
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(RuntimeEnvironment.getApplication())
+        val core = core()
         (core.bg as ScheduledThreadPoolExecutor).corePoolSize = 1
         try {
             block(core)

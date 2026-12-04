@@ -1,6 +1,5 @@
 package com.twindesk.android
 
-import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.IpPrefix
@@ -56,8 +55,7 @@ class DiagnosticFilesTest {
         assertThrows(IllegalArgumentException::class.java) { files.read("TwinDesk.log", -1, 1) }
 
         val ctx = RuntimeEnvironment.getApplication()
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(ctx)
+        val core = core(ctx)
         val link = core.link
         fun field(name: String) = Link::class.java.getDeclaredField(name).apply { isAccessible = true }
         val messages = LinkedBlockingQueue<JSONObject>()

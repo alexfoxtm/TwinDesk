@@ -34,18 +34,11 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PointerTest {
-    private fun core(ctx: Context = RuntimeEnvironment.getApplication()) = Core::class.java
-        .getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }
-        .newInstance(ctx)
-
     private fun pointer(ctx: Context = RuntimeEnvironment.getApplication()): Pointer =
         core(ctx).pointer.also { pointer ->
             Pointer::class.java.getDeclaredField("worker").apply { isAccessible = true }
                 .set(pointer, Handler.createAsync(Looper.getMainLooper()))
         }
-
-    private fun Any.read(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
 
     private fun InputService.connectService() {
         InputService::class.java.getDeclaredMethod("onServiceConnected").apply { isAccessible = true }.invoke(this)

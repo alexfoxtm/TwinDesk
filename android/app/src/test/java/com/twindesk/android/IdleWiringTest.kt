@@ -56,16 +56,6 @@ import java.util.concurrent.TimeUnit
 class IdleWiringTest {
     private val context get() = RuntimeEnvironment.getApplication()
 
-    // Construct Core without starting its network listeners, background services or receivers.
-    private fun core() = Core::class.java.getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }.newInstance(context)
-
-    private fun Any.read(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
-
-    private fun Any.write(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
-    }
-
     private fun viewerSocket(core: Core, host: Host, policies: MutableList<Boolean>, messages: MutableList<JSONObject>? = null): WebSocket {
         val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { self, method, args ->
             when (method.name) {

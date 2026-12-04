@@ -5,16 +5,13 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.TextView
-import okhttp3.Request
 import okhttp3.WebSocket
-import okio.ByteString
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +25,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
@@ -98,8 +94,7 @@ class MacWidgetTest {
         assertEquals(ComponentName(app, MainActivity::class.java), dispatch.component)
         assertNull(Core.running())
 
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(app)
+        val core = core(app)
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         val lane = Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService
         Core::class.java.getDeclaredField("started").apply { isAccessible = true }.set(core, true)
@@ -136,19 +131,9 @@ class MacWidgetTest {
 
     // A local socket fixture supplies the already-authenticated route. The launcher, activity
     // and WebView bridge are the production entry points, with no Mac or network dependency.
-    private class Socket : WebSocket {
-        val frames = CopyOnWriteArrayList<String>()
-        override fun request(): Request = Request.Builder().url("wss://127.0.0.1").build()
-        override fun queueSize() = 0L
-        override fun send(text: String) = frames.add(text)
-        override fun send(bytes: ByteString) = false
-        override fun close(code: Int, reason: String?) = true
-        override fun cancel() = Unit
-    }
-
     private fun assertTouchpad(core: Core, lane: ExecutorService, disconnected: Int, connected: Int) {
-        val owner = Socket()
-        val replacement = Socket()
+        val owner = RecordingSocket()
+        val replacement = RecordingSocket()
         val link = core.link
         val setWs = Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }
         val state = Link::class.java.getDeclaredField("state").apply { isAccessible = true }
@@ -204,8 +189,7 @@ class MacWidgetTest {
 
         // A task restored after process death keeps Android's original launch intent, but the
         // one-use dispatch ticket has expired. Restore the ordinary screen without dialing.
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(app)
+        val core = core(app)
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         Core::class.java.getDeclaredField("started").apply { isAccessible = true }.set(core, true)
         instance.set(null, core)

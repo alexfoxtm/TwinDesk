@@ -1,6 +1,5 @@
 package com.twindesk.android
 
-import android.content.Context
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionLocalProvider
@@ -101,8 +100,7 @@ class ResponsivenessCallSitesTest {
         val context = RuntimeEnvironment.getApplication()
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         val previous = instance.get(null)
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(context)
+        val core = core(context)
         instance.set(null, core)
         try {
             val activity = Robolectric.buildActivity(MainActivity::class.java).get()

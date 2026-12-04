@@ -147,13 +147,6 @@ class MediaTrashTest {
         }
     }
 
-    private fun core() = Core::class.java.getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }.newInstance(RuntimeEnvironment.getApplication())
-
-    private fun Any.write(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
-    }
-
     private fun socket(sent: MutableList<JSONObject>) = Proxy.newProxyInstance(
         WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java),
     ) { self, method, args ->

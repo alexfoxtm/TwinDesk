@@ -7,7 +7,6 @@ import android.app.Person
 import android.app.RemoteInput
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.database.MatrixCursor
 import android.net.Uri
@@ -122,13 +121,6 @@ class MessageChatTest {
         same(listOf(from), MessageChat.incomingMmsParticipants(from, listOf(handset), "US", listOf("2025550101")))
         same(listOf(from), MessageChat.incomingMmsParticipants(from, emptyList(), "US"))
     }
-    private fun core() = Core::class.java.getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }.newInstance(RuntimeEnvironment.getApplication())
-
-    private fun Any.write(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
-    }
-
     private fun provider(authority: String, query: (Uri, Array<out String>) -> MatrixCursor?) {
         val fixture = object : ContentProvider() {
             override fun onCreate() = true

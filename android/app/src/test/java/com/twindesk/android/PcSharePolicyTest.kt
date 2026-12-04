@@ -1,7 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
-import android.content.Context
 import android.provider.DocumentsContract.Document
 import okhttp3.Request
 import okhttp3.WebSocket
@@ -11,7 +10,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.FileNotFoundException
 import java.util.concurrent.ExecutorService
@@ -83,8 +81,7 @@ class PcSharePolicyTest {
     }
 
     private fun withCore(block: (Core) -> Unit) {
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(RuntimeEnvironment.getApplication())
+        val core = core()
         try { block(core) } finally {
             core.share.onClosed()
             core.bg.shutdownNow()

@@ -6,7 +6,6 @@ package com.twindesk.android
 import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.Context
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Looper
@@ -33,15 +32,6 @@ import org.robolectric.shadows.ShadowContentResolver
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MessagesDispatchPolicyTest {
-    private fun core() = Core::class.java.getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }.newInstance(RuntimeEnvironment.getApplication())
-
-    private fun Any.write(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
-    }
-
-    private fun Any.read(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
-
     private fun socket(sent: MutableList<JSONObject>) = Proxy.newProxyInstance(
         WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)
     ) { self, method, args ->
