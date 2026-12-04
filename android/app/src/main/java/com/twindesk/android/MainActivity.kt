@@ -980,7 +980,6 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
     }
 }
 
-@Composable
 // Discovery.lanBlocked: Android refuses TwinDesk's packets to the network. On Android 17 that is local
 // network protection. The runtime Nearby devices grant does not lift it while targetSdk is 36, so this
 // opens the app's own permission page. The existing grant action stays when the network is reachable.
@@ -997,6 +996,7 @@ private fun LanBlockedNote() {
     }
 }
 
+@Composable
 private fun ConnectionDoctorCard(core: Core, version: Int, openTab: (Tab) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     MacCard {
