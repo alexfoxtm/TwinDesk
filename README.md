@@ -43,7 +43,7 @@ Use the **Assets** section of a release in [this fork’s releases](https://gith
 
 The published [iOS build 103 release](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.0-103) includes `TwinDesk.ipa`. Read that release’s installation notes before sideloading it. It is an older package than the current source.
 
-The [original project’s releases](https://github.com/InukaAsith/TwinDesk/releases) and Homebrew packages are distributed by upstream. This fork uses its own package and signing identities. For an existing installation, use an update with the matching identity and signing certificate.
+The original project distributes [TwinDesk 3.3.3](https://github.com/InukaAsith/TwinDesk/releases/tag/v3.3.3), Homebrew packages, and an [AltStore and SideStore source](https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json). This fork uses its own package and signing identities. For an existing installation, use an update with the matching identity and signing certificate.
 
 ## Get started
 
