@@ -15,6 +15,8 @@
 // beside the Wi-Fi starved it (seconds of silence, the session flipping back and forth).
 'use strict';
 
+const P = require('./protocol.js');
+
 const RECONNECT_MS = 2 * 60 * 1000; // after a session ends: Bluetooth looks this long, window or not
 const SETTLE_MS = 8000; // … from this long after it ended
 const FALLBACK_MS = 5000; // the session on Wi-Fi this long, answering: its Bluetooth fallback goes
@@ -59,4 +61,10 @@ function wifiQuiet() {
   };
 }
 
-module.exports = { blePolicy, provenPath, wifiQuiet, RECONNECT_MS, SETTLE_MS, FALLBACK_MS };
+// What an iPhone is told about this computer's Bluetooth (ble.host). Sent when the preference
+// changes, including while this adapter is not advertising and so has no new state to report.
+function bleHostNotice(ble, advertising) {
+  return { t: P.T.BLE_HOST, ads: !!advertising, ble: !!ble };
+}
+
+module.exports = { blePolicy, bleHostNotice, provenPath, wifiQuiet, RECONNECT_MS, SETTLE_MS, FALLBACK_MS };

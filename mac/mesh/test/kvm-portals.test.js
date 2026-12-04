@@ -159,21 +159,22 @@ test('two portals: in through one, back through the other, the keys only coming 
     await waitFor(() => (a.layoutSync.allDisplays()[B.id] || []).length === 2 && (b.layoutSync.allDisplays()[A.id] || []).length === 1, 'displays exchanged');
     await sleep(50);
 
-    const p1 = { id: 'p1', source: { display: '1', side: 'top', from: 0, to: 0.5 }, target: { display: '9', side: 'bottom', from: 0, to: 1 }, modifiers: ['Command'], key: '' };
-    const p2 = { id: 'p2', source: { display: '1', side: 'top', from: 0.5, to: 1 }, target: { display: '8', side: 'bottom', from: 0, to: 1 }, modifiers: ['Command'], key: '' };
+    const p1 = { id: 'p1', source: { display: '1', side: 'top', from: 0, to: 0.5 }, target: { display: '9', side: 'bottom', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
+    const p2 = { id: 'p2', source: { display: '1', side: 'top', from: 0.5, to: 1 }, target: { display: '8', side: 'bottom', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
     assert.ok(a.kvm.setPortals([p1, p2], B.id), 'saved');
     a.settings.kvm.portalsOn = true;
     a.settings.kvm.portalKeys = 'back';
     a.kvm.config();
     const cfg = a.helper.last('kvmConfig');
     assert.deepStrictEqual(cfg.portals.map((r) => r.modifiers), [[], []], 'no keys going there on an open edge');
+    assert.deepStrictEqual(cfg.portals.map((r) => r.key), ['', ''], 'the extra key is for coming back');
     assert.strictEqual(a.kvm.view.portals.keys, 'back');
 
     // In through p1: B arms both portals as ways back, each with its keys.
     a.helper.emit('event', 'portal', { id: cfg.portals[0].id, offset: 0.25 });
     await waitFor(() => b.kvm.mode === 'driven', 'B driven');
     const arm = b.helper.last('armReturn');
-    assert.deepStrictEqual(arm.portals.map((x) => [x.display, x.side, x.modifiers]), [['9', 'bottom', ['Command']], ['8', 'bottom', ['Command']]]);
+    assert.deepStrictEqual(arm.portals.map((x) => [x.display, x.side, x.modifiers, x.key]), [['9', 'bottom', ['Command'], 'KeyK'], ['8', 'bottom', ['Command'], 'KeyK']]);
     assert.strictEqual(arm.portal.display, '9', 'an older helper keeps the way it came');
 
     // Back through p2 (index 1), a quarter along: A places the pointer a quarter along p2's stretch.
@@ -204,6 +205,62 @@ test('two portals: in through one, back through the other, the keys only coming 
     await waitFor(() => homes.length === 3, 'home through a portal');
     assert.deepStrictEqual(homes[2].portal, { id: 'p2', offset: 0.5 });
     assert.strictEqual(a.helper.last('placePortal').offset, 0.75);
+  } finally {
+    close(A, B);
+  }
+});
+
+test('a portal placement cancelled by Release or disconnect does not become driven', async () => {
+  const A = await node('A');
+  const B = await node('B');
+  try {
+    await pair(B, A);
+    await waitFor(() => linked(A, B), 'linked');
+    const a = mac(A, [{ id: '1', name: 'Built-in', x: 0, y: 0, w: 1000, h: 600, primary: true }]);
+    const b = mac(B, [{ id: '9', name: 'Studio', x: 0, y: 0, w: 2000, h: 1000, primary: true }]);
+    a.layoutSync.displaysChanged(); b.layoutSync.displaysChanged();
+    await waitFor(() => (a.layoutSync.allDisplays()[B.id] || []).length && (b.layoutSync.allDisplays()[A.id] || []).length, 'displays exchanged');
+    await sleep(50);
+    const rule = { id: 'p1', source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: [], key: '' };
+    assert.ok(a.kvm.setPortals([rule], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.kvm.config();
+    const cfg = a.helper.last('kvmConfig');
+    const session = B.hub.sessions.get(A.id);
+    assert.ok(session, 'B has A');
+    const orig = b.helper.request.bind(b.helper);
+    let finishPlace = null;
+    b.helper.request = (name, args, timeout) => {
+      if (name !== 'placePortal') return orig(name, args, timeout);
+      b.helper.sent.push({ name, args });
+      return new Promise((resolve) => { finishPlace = () => resolve({}); });
+    };
+
+    a.helper.emit('event', 'portal', { id: cfg.portals[0].id, offset: 0.4 });
+    await waitFor(() => b.kvm.pendingPortal && finishPlace, 'placement is waiting');
+    assert.strictEqual(b.kvm.mode, 'home');
+    const route = b.kvm.pendingPortal.route;
+    B.hub._fromDevice(session, { t: T.KVM_RELEASE, route: route - 1 });
+    assert.strictEqual(b.kvm.pendingPortal.route, route, 'an older release leaves this crossing');
+    b.kvm._onPeerDown('someone-else');
+    assert.strictEqual(b.kvm.pendingPortal.route, route, 'another computer disconnecting leaves this crossing');
+    B.hub._fromDevice(session, { t: T.KVM_RELEASE, route: route + 1 });
+    assert.strictEqual(b.kvm.pendingPortal, null, 'Release cancels the placement');
+    finishPlace();
+    await sleep(30);
+    assert.strictEqual(b.kvm.mode, 'home', 'the late placement does not drive the Mac');
+    if (a.kvm.mode === 'driving') a.kvm.goHome('placement cancelled');
+    await waitFor(() => a.kvm.mode === 'home', 'A is home before the next crossing');
+    await sleep(50);
+
+    finishPlace = null;
+    a.helper.emit('event', 'portal', { id: cfg.portals[0].id, offset: 0.4 });
+    await waitFor(() => b.kvm.pendingPortal && finishPlace, 'placement is waiting again');
+    b.kvm._onPeerDown(A.id);
+    assert.strictEqual(b.kvm.pendingPortal, null, 'disconnect cancels that peer’s placement');
+    finishPlace();
+    await sleep(30);
+    assert.strictEqual(b.kvm.mode, 'home', 'a disconnected crossing does not become driven');
   } finally {
     close(A, B);
   }

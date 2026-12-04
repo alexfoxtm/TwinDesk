@@ -127,12 +127,15 @@ final class Ble: Feature, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func stop() {
         q.async {
-            guard let cm = self.cm else { return }
-            cm.stopScan()
-            for c in self.conns.values { self.closePipe(c, tell: false); cm.cancelPeripheralConnection(c.p) }
-            self.conns.removeAll()
-            self.publish()
-            if self.serving { self.serving = false; self.serve.stop() }
+            if let cm = self.cm {
+                cm.stopScan()
+                for c in self.conns.values { self.closePipe(c, tell: false); cm.cancelPeripheralConnection(c.p) }
+                self.conns.removeAll()
+                self.publish()
+            }
+            // Advertising may already be paused while subscribed computers are still attached.
+            self.serving = false
+            self.serve.stop()
         }
     }
 

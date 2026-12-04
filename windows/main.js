@@ -71,7 +71,7 @@ const { Phone } = require('./phone');
 const { PhoneBridge } = require('./phone-bridge');
 const { PhoneViews } = require('./phoneview');
 const { BleHost, BleGuest, BlePhones } = require('../shared/blepipe.js');
-const { wifiQuiet } = require('../shared/blepolicy.js');
+const { wifiQuiet, bleHostNotice } = require('../shared/blepolicy.js');
 const { NetLink } = require('../shared/netlink.js');
 const { Wifi } = require('./wifi');
 const { normalize, apply: applySettings } = require('./settings');
@@ -1187,7 +1187,7 @@ const iosCtxs = new Set();
 let pairedIds = () => [];
 function tellBleHost(ctx) {
   if (!hostServer || !ctx) return;
-  try { hostServer.send(ctx, { t: P.T.BLE_HOST, ads: bleAds(), ble: !!settings.net.ble }); } catch (_) { /* gone */ }
+  try { hostServer.send(ctx, bleHostNotice(settings.net.ble, bleAds())); } catch (_) { /* gone */ }
 }
 
 // No session, and an iPhone or iPad linked over Bluetooth (it links only to computers it's paired
@@ -1234,6 +1234,7 @@ function applyNet() {
   if (bleHost) bleHost.apply();
   if (bleGuest && !settings.net.blePc) bleGuest.scan(false);
   if (blePhones && !settings.net.ble) blePhones.stop();
+  for (const ctx of iosCtxs) tellBleHost(ctx); // the preference, even when this adapter is not advertising
   pushState();
 }
 

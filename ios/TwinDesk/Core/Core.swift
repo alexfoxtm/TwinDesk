@@ -286,9 +286,8 @@ final class Core: ObservableObject, LinkEvents {
     // that can): the session through it, with the same guards. False: not taken, the pipe closes.
     func bleServed(_ id: String, _ port: UInt16) -> Bool {
         guard let h = store.host(id), link.pair == nil, !peer.connected,
-              store.lastHostId == id || store.lastHostId == nil && store.flag("autoConnect", true) else { return false }
-        if link.host?.id == id && (link.state == "connected" || link.state == "connecting") { return false }
-        if link.connected || prefersTailnet(id) { return false }
+              ReverseBle.accept(selected: store.lastHostId, invited: id, linkState: link.state, linkHost: link.host?.id),
+              !prefersTailnet(id) else { return false }
         resumeUntil = .distantPast
         var b = h
         b.address = "127.0.0.1"
@@ -299,9 +298,9 @@ final class Core: ObservableObject, LinkEvents {
     }
 
     func bleInvite(_ id: String) {
-        guard let h = store.host(id), link.pair == nil, store.lastHostId == id || store.lastHostId == nil && store.flag("autoConnect", true) else { return }
-        if link.host?.id == id && (link.state == "connected" || link.state == "connecting") { return }
-        if link.connected || peer.connected || prefersTailnet(id) { return }
+        guard let h = store.host(id), link.pair == nil, !peer.connected,
+              ReverseBle.accept(selected: store.lastHostId, invited: id, linkState: link.state, linkHost: link.host?.id),
+              !prefersTailnet(id) else { return }
         connect(h)
     }
 
