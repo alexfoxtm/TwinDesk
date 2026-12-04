@@ -111,9 +111,10 @@ class Drop(core: Core) : Feature(core) {
                 val it = Item(x.str("id", 64), x.str("from", 64), x.str("name", 64), x.str("os", 10), x.optLong("at"), x.str("to", 64).ifEmpty { "*" },
                     x.str("text", MAX_TEXT), f?.let { FileInfo(it.str("name", 200), it.optLong("size"), it.str("mime", 100)) },
                     x.optBoolean("gone"), x.optBoolean("hid"), x.optLong("k"), x.optBoolean("delivered"))
+                val file = it.file
                 if (ITEM_ID.matches(it.id) && ID.matches(it.from) && (it.to == "*" || ID.matches(it.to)) &&
                 mine(it.to, it.from) && it.at > 0 && !byId.containsKey(it.id) &&
-                (it.file == null || (it.file!!.name == safeName(it.file!!.name) && it.file!!.size in 0..MAX_FILE.toLong()))) {
+                (file == null || (file.name == safeName(file.name) && file.size in 0..MAX_FILE.toLong()))) {
                 items.add(it); byId[it.id] = it
             }
             }
