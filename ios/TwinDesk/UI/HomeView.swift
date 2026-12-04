@@ -34,8 +34,9 @@ struct OverviewView: View {
                                    detail: core.hosts.isEmpty ? tr("TwinDesk on a Mac, PC or Linux computer") : tr("Pick one in Connection"))
                         Button(tr("Open Connection")) { ui.open(.connection) }.primaryButton()
                     }
+                    .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard()
+                    .auroraPanel()
                 }
             }
             // At the bottom: this TwinDesk runs out within 7 days (its own provisioning profile); off in App refresh.

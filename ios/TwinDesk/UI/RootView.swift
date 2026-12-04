@@ -474,7 +474,7 @@ struct Sidebar: View {
         // Search (SearchView.swift).
         Section {
         } header: {
-            SearchFieldButton().textCase(nil).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            SearchFieldButton(compact: selection != nil).textCase(nil).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         }
         // The other paired computers and phones nearby, as the computers' sidebars list them: tap to connect.
         let near = nearbyPaired

@@ -276,18 +276,20 @@ struct SearchView: View {
 // More's search field (and the iPad's sidebar): a tap opens Search.
 struct SearchFieldButton: View {
     @EnvironmentObject var ui: AppUI
+    var compact = false
     var body: some View {
         Button { ui.searching = true } label: {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                Text(tr("Search settings and features")).lineLimit(1)
+                Text(compact ? tr("Search") : tr("Search settings and features")).lineLimit(1)
                 Spacer()
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(TDColor.muted)
             .padding(.horizontal, 14).padding(.vertical, 11)
             .frame(minHeight: 44)
             .auroraPanel()
         }
         .buttonStyle(PressScale())
+        .accessibilityLabel(tr("Search settings and features"))
     }
 }

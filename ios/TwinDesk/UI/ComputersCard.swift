@@ -40,7 +40,7 @@ struct AuroraDeviceLabel: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.headline).foregroundStyle(TDColor.text)
-                Text(status).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text(status).font(.caption).monospacedDigit().foregroundStyle(TDColor.muted)
             }
             Spacer(minLength: 4)
             Circle()
