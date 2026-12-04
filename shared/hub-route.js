@@ -85,7 +85,7 @@ class Route extends EventEmitter {
     this.policies = new Goodbyes();
     this.memory = new Map();
     if (hub.bus && opts.remember && opts.remember.length) {
-      for (const type of opts.remember || []) hub.bus.on(type, (msg, id, source, socket) => {
+      for (const type of opts.remember) hub.bus.on(type, (msg, id, source, socket) => {
         const session = this.hub.sessions.get(id);
         const active = activeSocket(session);
         const incoming = socket || arrivalSocket(source);
@@ -143,7 +143,6 @@ class Route extends EventEmitter {
   }
 
   _replay(target) {
-    if (!target) return;
     const entries = this.hub.heard ? this.hub.heard.replayEntries(target) : [];
     const memory = this.memory.get(target.id);
     if (memory && memory.ws === activeSocket(target)) {

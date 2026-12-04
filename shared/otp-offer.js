@@ -25,13 +25,13 @@ class OtpOfferTracker {
     this.now = typeof opts.now === 'function' ? opts.now : Date.now;
     this.setTimer = typeof opts.setTimeout === 'function' ? opts.setTimeout : setTimeout;
     this.clearTimer = typeof opts.clearTimeout === 'function' ? opts.clearTimeout : clearTimeout;
-    this.copy = typeof opts.copy === 'function' ? opts.copy : () => false;
-    this.fill = typeof opts.fill === 'function' ? opts.fill : null;
-    this.cancelTarget = typeof opts.cancelTarget === 'function' ? opts.cancelTarget : () => {};
-    this.captureTarget = typeof opts.captureTarget === 'function' ? opts.captureTarget : null;
-    this.presentOffer = typeof opts.presentOffer === 'function' ? opts.presentOffer : null;
-    this.dismissOffer = typeof opts.dismissOffer === 'function' ? opts.dismissOffer : null;
-    this.onChange = typeof opts.onChange === 'function' ? opts.onChange : () => {};
+    this.copy = opts.copy;
+    this.fill = opts.fill;
+    this.cancelTarget = opts.cancelTarget;
+    this.captureTarget = opts.captureTarget;
+    this.presentOffer = opts.presentOffer;
+    this.dismissOffer = opts.dismissOffer;
+    this.onChange = opts.onChange;
     this.offers = new Map(); // id -> offer
     this.recent = new Map(); // `${phoneId}\u0001${code}` -> { id, expiresAt }
   }
@@ -72,7 +72,7 @@ class OtpOfferTracker {
     }
     this.offers.delete(offer.id);
     if (offer.targetToken) this.cancelTarget(offer.targetToken);
-    if (offer.presentedSynthetic && this.dismissOffer) {
+    if (offer.presentedSynthetic) {
       offer.presentedSynthetic = false;
       try { this.dismissOffer(offer); } catch {}
     }
@@ -118,7 +118,7 @@ class OtpOfferTracker {
         existing.sources.add(source);
         if (notifId && !existing.notifId) existing.notifId = notifId;
         if (label && !existing.label) existing.label = cleanLabel(label);
-        if (source === 'notif' && existing.presentedSynthetic && this.dismissOffer) {
+        if (source === 'notif' && existing.presentedSynthetic) {
           existing.presentedSynthetic = false;
           try { this.dismissOffer(existing); } catch {}
         }
@@ -170,7 +170,7 @@ class OtpOfferTracker {
 
     // For SMS / Google Messages (which don't already display a phone notification), present the
     // short-lived explicit Use code UI offer.
-    if (source !== 'notif' && this.presentOffer) {
+    if (source !== 'notif') {
       try {
         if (this.presentOffer(offer) !== false) offer.presentedSynthetic = true;
       } catch {}
@@ -183,7 +183,7 @@ class OtpOfferTracker {
   // Snapshot the currently focused editable field for this active offer (never reads field text).
   armTarget(id) {
     const offer = this.offers.get(id);
-    if (!offer || !this._isAuthorized(offer) || !this.captureTarget) return Promise.resolve('');
+    if (!offer || !this._isAuthorized(offer)) return Promise.resolve('');
     const p = Promise.resolve()
       .then(() => this.captureTarget())
       .then((res) => {
@@ -251,7 +251,7 @@ class OtpOfferTracker {
 
     let reason = 'no-target';
     const tokenFresh = offer.targetToken && (this.now() - offer.targetAt <= TARGET_MAX_AGE_MS);
-    if (this.fill && tokenFresh) {
+    if (tokenFresh) {
       try {
         const res = await this.fill(offer.code, offer.targetToken);
         if (res?.filled === true && this.offers.get(id) === offer && this._isAuthorized(offer)) {
@@ -263,8 +263,6 @@ class OtpOfferTracker {
       } catch {
         reason = 'helper-unavailable';
       }
-    } else if (!this.fill) {
-      reason = 'helper-unavailable';
     }
 
     // Re-check authorization after awaiting helper before falling back to secure copy.

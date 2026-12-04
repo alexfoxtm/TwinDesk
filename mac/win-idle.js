@@ -31,20 +31,20 @@ function attach(win, opts) {
     disarm();
     timer = setTimeout(() => {
       timer = null;
-      if (quitting() || !win || win.isDestroyed() || win.isVisible()) return;
+      if (quitting() || win.isDestroyed() || win.isVisible()) return;
       onDead(win);
     }, IDLE_MS);
     if (timer.unref) timer.unref();
   };
   const hideNow = () => {
-    if (quitting() || !win || win.isDestroyed()) return;
+    if (quitting() || win.isDestroyed()) return;
     win.hide();
     arm();
   };
   win.on('close', (e) => {
     if (quitting()) { dropLeave(); disarm(); return; }
     e.preventDefault();
-    if (!win || win.isDestroyed()) return;
+    if (win.isDestroyed()) return;
     // hide() while native full screen leaves an empty Space. Leave first, then hide.
     // A window that is full screen on another Space still reports isFullScreen.
     if (typeof win.isFullScreen === 'function' && win.isFullScreen()) {

@@ -166,7 +166,6 @@ function cleanPhotoPeers(raw) {
 function validScrollSpeed(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return DEFAULT_SETTINGS.kvm.scrollSpeed;
-  if (Number.isInteger(n) && n >= 1 && n <= 4) return n;
   return Math.max(0.25, Math.min(4, n));
 }
 

@@ -340,7 +340,7 @@ class ReZume extends EventEmitter {
     this.pokeTimer = setTimeout(() => {
       this.pokeTimer = null;
       if (this.watching) this._tickNow();
-    }, Math.max(0, when - now));
+    }, when - now);
   }
 
   async _tick() {
