@@ -56,6 +56,35 @@ const RUN_GAP_MS = 40; // one tile at a time: a burst of taps can't pile up key 
 const SET_GAP_MS = 60; // a dragged slider: at most this often, the last value always
 const ZG = M.ZONE_GRID;
 
+function deckLink(ctx, server) {
+  if (!ctx || ctx.authed === false || ctx.released) return null;
+  let link = ctx;
+  if (server?.outbound) link = server.outbound(ctx);
+  else if (Object.hasOwn(ctx, 'conn')) link = ctx.conn;
+  else if (Object.hasOwn(ctx, 'ws')) link = ctx.ws && (server?.raw?.bleInput?.route(ctx.ws, ctx.alt) || ctx.ws);
+  return link && link.released !== true && link.detached !== true &&
+    (link.readyState === undefined || link.readyState === (link.OPEN ?? 1)) ? link : null;
+}
+
+function sameDeckLink(a, b) {
+  return !!a && !!b && a.id === b.id && a.link === b.link && a.ingress === b.ingress && a.owner === b.owner;
+}
+
+function agentTools(widgets) {
+  const sessions = new Set();
+  const usage = new Set();
+  for (const w of widgets) {
+    const tools = w.what === 'agents' ? sessions : w.what === 'quota' ? usage : null;
+    if (!tools) continue;
+    if (w.tool) tools.add(w.tool);
+    else {
+      tools.add('claude');
+      tools.add('codex');
+    }
+  }
+  return { sessions, usage };
+}
+
 class Deck {
   constructor(o) {
     Object.assign(this, o);
@@ -64,36 +93,75 @@ class Deck {
     this.slide = new Map(); // tile id → {value, timer, at}
     this.micLevel = null;
     Deck.all.add(this);
-    const on = (t, fn) => this.server.on(`t:${t}`, (m) => fn(m || {}));
-    this.server.on('client', (ctx) => {
-      this.surface = null;
-      this.offer(ctx);
+    const bus = this.server.hub?.bus;
+    const on = (t, fn) => {
+      const receive = (m, ctx, ws) => {
+        const peer = this.server.current;
+        const binding = this._binding(peer);
+        if (!binding || (ws && ws !== binding.ingress)) return;
+        if (ctx && ctx !== peer && ((ctx.deviceId || ctx.id) !== binding.id || deckLink(ctx) !== binding.ingress)) return;
+        if (t === T.DECK_HELLO || sameDeckLink(this.surface, binding)) fn(m || {}, binding);
+      };
+      // The Windows and Linux phone facades omit the receiving socket. Keep it for Deck's reply
+      // binding by using the same authenticated message sources those facades subscribe to.
+      if (bus) bus.on(t, (m, id, ws) => {
+        if (this.server.current?.deviceId === id) receive(m, null, ws);
+      });
+      else if (this.server.raw && this.server.link) this.server.link.on(t, (m, ws) => receive(m, null, ws));
+      else this.server.on(`t:${t}`, receive);
+    };
+    this.server.on('client', () => {
+      const hadSurface = !!this.surface;
+      this.surface = this.offered = null;
+      this._offerCurrent();
+      if (hadSurface) this.onChange();
     });
-    this.server.on('closed', () => { this.surface = null; this.onChange(); });
-    on(T.DECK_HELLO, () => {
-      const c = this.server.current;
-      if (!c || (!this.web && !P.isPhoneOs(c.os))) return;
-      const link = Object.hasOwn(c, 'conn') ? c.conn : c.ws || c;
-      if (!link) return;
-      this.surface = { name: c.name || '', id: c.deviceId || c.id, link };
+    this.server.on('closed', () => { this.surface = this.offered = null; this.onChange(); });
+    // A resume can replace the socket while keeping the device, session and transport name.
+    const moved = () => this._offerCurrent();
+    if (this.server.route?.onState) this.server.route.onState(moved);
+    else (this.server.raw || this.server).on('transport', moved);
+    on(T.DECK_HELLO, (_, binding) => {
+      if (!sameDeckLink(this.surface, binding)) this.surface = binding;
       this._layout();
       this.onChange();
     });
-    on(T.DECK_RUN, (m) => this.surface && this.run(String(m.id || '')));
-    on(T.DECK_SET, (m) => this.surface && this.set(String(m.id || ''), Number(m.value), typeof m.app === 'string' ? m.app.slice(0, 80) : '', typeof m.mute === 'boolean' ? m.mute : undefined));
+    on(T.DECK_RUN, (m) => this.run(String(m.id || '')));
+    on(T.DECK_SET, (m) => this.set(String(m.id || ''), Number(m.value), typeof m.app === 'string' ? m.app.slice(0, 80) : '', typeof m.mute === 'boolean' ? m.mute : undefined));
     on(T.DECK_STATE, (m) => {
       this.pushState(m.obs === true, m.mix === true).catch(() => {});
     });
-    on(T.DECK_SAVE, (m) => this.surface && m.layout && this.setLayout(M.fromDevice(this.layout, m.layout)));
-    on(T.DECK_APPS, () => this.surface && this._apps());
-    on(T.DECK_WINS, () => this.surface && this._wins());
-    on(T.DECK_PLACE, (m) => this.surface && this._place(m));
-    on(T.DECK_ARRANGE, (m) => this.surface && this._arrange(m));
-    if (this.server.current) this.offer(this.server.current); // loaded with a device already there
+    on(T.DECK_SAVE, (m) => m.layout && this.setLayout(M.fromDevice(this.layout, m.layout)));
+    on(T.DECK_APPS, () => this._apps());
+    on(T.DECK_WINS, () => this._wins());
+    on(T.DECK_PLACE, (m) => this._place(m));
+    on(T.DECK_ARRANGE, (m) => this._arrange(m));
+    this._offerCurrent(); // loaded with a device already there
   }
 
-  offer(ctx) {
-    if (!this.web && ctx && P.isPhoneOs(ctx.os)) this.server.sendToClient({ t: T.DECK_OFFER, v: 2 }); // a computer has no Deck to show
+  _binding(peer = this.server.current) {
+    const link = deckLink(peer, this.server);
+    if (!link || (!this.web && !P.isPhoneOs(peer.os))) return null;
+    // With Bluetooth input enabled, the phone still sends on the session's primary socket
+    // while desktop Deck replies can use its other authenticated socket.
+    const ingress = peer.ws || link;
+    const owner = this.server.route?.session?.ctx || (peer.authed === true && !Object.hasOwn(peer, 'conn') ? peer : null);
+    return { name: peer.name || '', id: peer.deviceId || peer.id, link, ingress, owner };
+  }
+
+  _offerCurrent() {
+    if (this.web || !Deck.all.has(this)) return;
+    const binding = this._binding();
+    if (sameDeckLink(this.offered, binding)) return;
+    this.offered = binding;
+    const prior = this.surface;
+    if (prior && !sameDeckLink(prior, binding)) {
+      // A verified resume keeps the authenticated host context. Give it a new Deck binding
+      // immediately so replies queued for the previous path cannot follow it.
+      this.surface = binding?.owner && binding.owner === prior.owner && binding.id === prior.id ? binding : null;
+      if (!this.surface) this.onChange();
+    }
+    if (binding) this.server.sendToClient({ t: T.DECK_OFFER, v: 2 });
   }
 
   get layout() { return M.normalize(this.load ? this.load() : null); }
@@ -122,13 +190,15 @@ class Deck {
   }
 
   _layout() {
-    if (!this.surface) return;
+    if (!this._surfaceGuard()()) return;
     this.server.sendToClient({ t: T.DECK_LAYOUT, layout: M.forDevice(this.layout, { windows: this.caps.windows }), can: this.can, caps: this.caps, mac: this.platform === 'mac', platform: this.platform });
   }
 
   async _apps() {
+    const current = this._surfaceGuard();
     let apps = [];
     try { apps = await this.sys.apps(); } catch (_) { /* none */ }
+    if (!current()) return;
     const ble = this._ble();
     this.server.sendToClient({ t: T.DECK_APPS, apps: apps.slice(0, 400).map((a) => ({ id: a.id, name: a.name, icon: ble ? '' : a.icon || '' })) });
   }
@@ -144,7 +214,7 @@ class Deck {
     const ws = M.widgets(layout);
     const wantMix = c.mixer && (mix || M.uses(layout, 'mix') || appSliders(layout) || ws.some((w) => w.what === 'mixer'));
     // The coding agents' logs and GitHub: only while a widget shows them (shared/deck-agents.js).
-    const wantAgents = ws.some((w) => w.what === 'agents' || w.what === 'quota');
+    const tools = agentTools(ws);
     const repos = [...new Map(ws.filter((w) => w.what === 'build' && w.repo).map((w) => [`${w.repo}#${w.branch}`, w])).values()].slice(0, 6);
     const [audio, bt, bright, st, ob, apps, ag, bd] = await Promise.all([
       c.audio ? this.sys.audio().catch(() => null) : null,
@@ -153,9 +223,10 @@ class Deck {
       this.sys.state().catch(() => ({})),
       wantObs ? this.obs.state() : null,
       wantMix && this.sys.mix ? this.sys.mix().catch(() => null) : null,
-      wantAgents && this.agents ? this.agents({ quota: ws.some((w) => w.what === 'quota') }).catch(() => null) : null,
+      (tools.sessions.size || tools.usage.size) && this.agents ? this.agents(tools).catch(() => null) : null,
       repos.length && this.build ? Promise.all(repos.map((w) => this.build(w.repo, w.branch).catch(() => null))) : null,
     ]);
+    const allowed = ag && agentTools(M.widgets(this.layout));
     return {
       ...(audio || {}),
       ...(bt ? { bt: { radio: bt.radio, devices: (bt.devices || []).slice(0, 60) } } : {}),
@@ -164,17 +235,16 @@ class Deck {
       perf: this.sys.perf ? this.sys.perf(st || {}) : undefined,
       ...(ob ? { obs: ob } : {}),
       ...(apps ? { mix: apps.slice(0, 40).map((x) => ({ name: x.name, level: x.level, muted: x.muted })) } : {}),
-      ...(ag ? { agents: ag } : {}),
+      ...(allowed && (allowed.sessions.size || allowed.usage.size) ? { agents: {
+        sessions: ag.sessions.filter((s) => allowed.sessions.has(s.tool)),
+        usage: ag.usage.filter((u) => allowed.usage.has(u.tool)),
+      } } : {}),
       ...(bd && this.buildCredential?.() === credential ? { builds: bd.filter(Boolean) } : {}),
     };
   }
   _surfaceGuard() {
     const surface = this.surface;
-    return () => {
-      const peer = this.server.current;
-      if (!surface || this.surface !== surface || !peer || surface.id !== (peer.deviceId || peer.id)) return false;
-      return surface.link === (Object.hasOwn(peer, 'conn') ? peer.conn : peer.ws || peer);
-    };
+    return () => !!surface && this.surface === surface && sameDeckLink(surface, this._binding());
   }
 
   async pushState(obs = false, mix = false, current = this._surfaceGuard()) {
@@ -192,7 +262,7 @@ class Deck {
     if (this.busy) return done(false, 'busy');
     this.busy = true;
     try {
-      await this.exec(t.action);
+      await this.exec(t.action, current);
       done(true);
     } catch (e) {
       done(false, (e && e.message) || 'It didn’t work');
@@ -247,7 +317,7 @@ class Deck {
   }
 
   // Runs one action here (also from this computer's own Deck page: Try).
-  async exec(a) {
+  async exec(a, current = this._surfaceGuard()) {
     a = M.action(a);
     const mac = this.platform === 'mac';
     const s = this.sys;
@@ -260,7 +330,7 @@ class Deck {
       case 'macro':
         for (const st of a.steps) {
           if (st.wait) await new Promise((r) => setTimeout(r, st.wait));
-          await this.exec(st.action);
+          await this.exec(st.action, current);
         }
         return undefined;
       case 'media': return this._press([M.MEDIA[a.what]]);
@@ -321,7 +391,7 @@ class Deck {
         if (!this.obs) throw new Error('Not on this computer');
         return this.obs.run(a.what, a.name);
       case 'clip':
-        if (a.what === 'send') return this.server.sendToClient({ t: T.DECK_CLIP, text: String(this.readClipboard() || '').slice(0, 100000) });
+        if (a.what === 'send') return current() && this.server.sendToClient({ t: T.DECK_CLIP, text: String(this.readClipboard() || '').slice(0, 100000) });
         return this._press(M.codesOf(`Mod+Key${{ copy: 'C', cut: 'X', paste: 'V' }[a.what]}`, mac));
       case 'widget': {
         // A build widget opens its latest run on GitHub; the others are the device's.
@@ -370,17 +440,23 @@ class Deck {
   // The device on Bluetooth: no app icons (pcnow.js sends no artwork there either). The window
   // space's answer with an icon for each of 60 apps, asked again every 4 s, filled the link until
   // it went silent and closed, and the device was back at Loading windows….
-  _ble() { return (this.server.current || {}).transport === 'ble'; }
+  _ble() {
+    const peer = this.server.current;
+    return (deckLink(peer, this.server)?.transport || peer?.transport) === 'ble';
+  }
 
   // The window space: running apps with their windows, and the displays. One answer at a time:
   // asked again while one is being put together, that one goes out.
   async _wins() {
-    if (this._winsBusy) return;
-    this._winsBusy = true;
-    try { await this._winsNow(); } finally { this._winsBusy = false; }
+    const surface = this.surface;
+    if (this._winsBusy === surface) return;
+    this._winsBusy = surface;
+    try { await this._winsNow(this._surfaceGuard()); } finally {
+      if (this._winsBusy === surface) this._winsBusy = null;
+    }
   }
 
-  async _winsNow() {
+  async _winsNow(current) {
     let out = { apps: [], displays: [], front: 0 };
     try {
       const { windows, minimized = [], front } = await this.sys.wins();
@@ -417,7 +493,7 @@ class Deck {
     } catch (e) {
       out.why = e.message;
     }
-    this.server.sendToClient({ t: T.DECK_WINS, ...out });
+    if (current()) this.server.sendToClient({ t: T.DECK_WINS, ...out });
   }
 
   // App icons by the key _wins() groups windows by (Mac: bundle id; Windows: the exe's path).
@@ -438,7 +514,8 @@ class Deck {
   }
 
   async _place(m) {
-    const done = (ok, why) => this.server.sendToClient({ t: T.DECK_DONE, id: 'place', ok, ...(why ? { why } : {}) });
+    const current = this._surfaceGuard();
+    const done = (ok, why) => current() && this.server.sendToClient({ t: T.DECK_DONE, id: 'place', ok, ...(why ? { why } : {}) });
     try {
       if (!this.caps.windows) throw new Error('Not on this computer');
       const wid = Number(m.wid);
@@ -488,7 +565,8 @@ class Deck {
   // Apps side by side: each item's window (the one asked for, else the app's first one not used
   // yet) into its zone of the display. An app with no window is opened, and placed once one shows.
   async _arrange(m) {
-    const done = (ok, why) => this.server.sendToClient({ t: T.DECK_DONE, id: 'arrange', ok, ...(why ? { why } : {}) });
+    const current = this._surfaceGuard();
+    const done = (ok, why) => current() && this.server.sendToClient({ t: T.DECK_DONE, id: 'arrange', ok, ...(why ? { why } : {}) });
     try {
       if (!this.caps.windows) throw new Error('Not on this computer');
       const items = (Array.isArray(m.items) ? m.items : []).slice(0, 6).filter((it) => it && typeof it === 'object' && it.zone)

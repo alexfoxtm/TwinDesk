@@ -92,25 +92,28 @@ async function codexFiles(ms) {
 }
 
 // One Claude Code session from the end of its log.
-function claudeSession(lines, mtime) {
+function claudeSession(lines, mtime, { sessions = true, quota = true } = {}) {
   let cwd = '', branch = '', title = '', prompt = '', last = null, limit = null;
   for (const l of lines) {
+    if (!sessions && !l.includes('"assistant"')) continue;
     const e = json(l);
     if (!e) continue;
-    if (e.cwd) cwd = e.cwd;
-    if (e.gitBranch) branch = e.gitBranch;
-    if (e.type === 'summary' && e.summary) title = e.summary;
-    if (e.type === 'custom-title' && e.customTitle) title = e.customTitle;
+    if (sessions) {
+      if (e.cwd) cwd = e.cwd;
+      if (e.gitBranch) branch = e.gitBranch;
+      if (e.type === 'summary' && e.summary) title = e.summary;
+      if (e.type === 'custom-title' && e.customTitle) title = e.customTitle;
+    }
     if (e.type !== 'user' && e.type !== 'assistant') continue;
     if (e.isMeta) continue;
-    last = e;
-    const c = e.message && e.message.content;
-    if (e.type === 'user' && !e.isSidechain) {
+    if (sessions) last = e;
+    if (sessions && e.type === 'user' && !e.isSidechain) {
+      const c = e.message?.content;
       const text = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((x) => x && x.type === 'text') || {}).text : '';
       if (text && !/^\s*</.test(text) && !/^This session is being continued/.test(text)) prompt = text;
     }
-    if (e.type === 'assistant' && Array.isArray(c)) {
-      for (const x of c) {
+    if (quota && e.type === 'assistant' && Array.isArray(e.message?.content)) {
+      for (const x of e.message.content) {
         const m = x && x.type === 'text' && /usage limit|limit reached/i.test(x.text || '') ? x.text : '';
         if (!m) continue;
         const at = /\|(\d{10})\b/.exec(m);
@@ -118,7 +121,7 @@ function claudeSession(lines, mtime) {
       }
     }
   }
-  if (!last) return null;
+  if (!last) return limit ? { limit } : null;
   const c = last.message && last.message.content;
   const tool = Array.isArray(c) && c.some((x) => x && x.type === 'tool_use');
   const ended = last.type === 'assistant' && !tool && (!last.message.stop_reason || last.message.stop_reason === 'end_turn');
@@ -131,22 +134,25 @@ function claudeSession(lines, mtime) {
 }
 
 // One Codex session: its folder from the first line, its state and usage from the end.
-function codexSession(first, lines, mtime) {
+function codexSession(first, lines, mtime, { sessions = true, quota = true } = {}) {
   let cwd = '', title = '', state = '', limits = null, at = 0;
   for (const l of first) { const e = json(l); if (e && e.type === 'session_meta' && e.payload) { cwd = e.payload.cwd || ''; break; } }
   for (const l of lines) {
+    if (!sessions && !l.includes('"token_count"')) continue;
     const e = json(l);
     if (!e || !e.payload) continue;
     const p = e.payload;
-    if (e.type === 'turn_context' && p.cwd) cwd = p.cwd;
+    if (sessions && e.type === 'turn_context' && p.cwd) cwd = p.cwd;
     if (e.type !== 'event_msg') continue;
-    if (p.type === 'user_message' && p.message) title = p.message;
-    if (p.type === 'task_started') state = 'working';
-    if (p.type === 'task_complete' || p.type === 'turn_aborted') state = 'waiting';
-    if (p.type === 'agent_message' && !state) state = 'waiting';
-    if (p.type === 'token_count' && p.rate_limits) { limits = p.rate_limits; at = ts(e.timestamp); }
+    if (sessions) {
+      if (p.type === 'user_message' && p.message) title = p.message;
+      if (p.type === 'task_started') state = 'working';
+      if (p.type === 'task_complete' || p.type === 'turn_aborted') state = 'waiting';
+      if (p.type === 'agent_message' && !state) state = 'waiting';
+    }
+    if (quota && p.type === 'token_count' && p.rate_limits) { limits = p.rate_limits; at = ts(e.timestamp); }
   }
-  if (!cwd && !title) return null;
+  if (!sessions || (!cwd && !title)) return limits ? { limits, limitsAt: at } : null;
   const quiet = Date.now() - mtime;
   if (state !== 'waiting') state = quiet > STALL_MS ? 'idle' : 'working';
   return { tool: 'codex', project: path.basename(cwd), branch: '', title: short(title), state, ago: Math.max(0, quiet), limits, limitsAt: at };
@@ -179,15 +185,21 @@ function codexUsage(limits, at) {
 }
 
 function Agents() {
-  const seen = new Map(); // file → {mtime, size, s}
+  const seen = new Map(); // file → {mtime, size, sessions, quota, data}
   let usageAt = 0, usageClaude = null;
-  async function read(f, parse) {
-    const c = seen.get(f.file);
-    if (c && c.mtime === f.mtime && c.size === f.size) return c.s && { ...c.s, ago: Math.max(0, Date.now() - f.mtime), state: c.s.state === 'working' && Date.now() - f.mtime > STALL_MS ? 'idle' : c.s.state };
-    let s = null;
-    try { s = await parse(f); } catch (_) { s = null; }
-    seen.set(f.file, { mtime: f.mtime, size: f.size, s });
-    return s;
+  async function read(f, options, parse) {
+    const cached = seen.get(f.file);
+    const { sessions, quota } = options;
+    if (cached && cached.mtime === f.mtime && cached.size === f.size && cached.sessions === sessions && cached.quota === quota) {
+      const data = cached.data;
+      if (!data?.tool) return data;
+      const ago = Math.max(0, Date.now() - f.mtime);
+      return { ...data, ago, state: data.state === 'working' && ago > STALL_MS ? 'idle' : data.state };
+    }
+    let data = null;
+    try { data = await parse(f, options); } catch (_) { /* gone */ }
+    seen.set(f.file, { mtime: f.mtime, size: f.size, sessions, quota, data });
+    return data;
   }
   // Claude Code's window from every log of the last five hours (the assistant's messages' times):
   // read again at most once a minute.
@@ -214,20 +226,31 @@ function Agents() {
     return [{ tool: 'claude', label: '5-hour', used: null, left: usageClaude + WINDOW_MS - now, limited: !!(limit && limit.at > usageClaude) }];
   }
 
-  return async function agents(want = {}) {
-    const [cf, xf] = await Promise.all([claudeFiles(RECENT_MS * 2), codexFiles(RECENT_MS)]);
+  return async function agents({ sessions: sessionTools, usage: usageTools }) {
+    const options = (tool) => ({ sessions: sessionTools.has(tool), quota: usageTools.has(tool) });
+    const claude = options('claude');
+    const codex = options('codex');
+    const [cf, xf] = await Promise.all([
+      claude.sessions || claude.quota ? claudeFiles(claude.quota ? RECENT_MS * 2 : RECENT_MS) : [],
+      codex.sessions || codex.quota ? codexFiles(RECENT_MS) : [],
+    ]);
     const recent = cf.filter((f) => Date.now() - f.mtime < RECENT_MS).slice(0, MAX_SESSIONS);
-    const cs = (await Promise.all(recent.map((f) => read(f, async (x) => claudeSession(await tail(x.file, x.size), x.mtime))))).filter(Boolean);
-    const xs = (await Promise.all(xf.slice(0, MAX_SESSIONS).map((f) => read(f, async (x) => codexSession(await head(x.file), await tail(x.file, x.size), x.mtime))))).filter(Boolean);
-    const sessions = [...cs, ...xs].sort((a, b) => a.ago - b.ago).slice(0, MAX_SESSIONS);
+    const [cs, xs] = await Promise.all([
+      Promise.all(recent.map((f) => read(f, claude, async (x, opts) => claudeSession(await tail(x.file, x.size), x.mtime, opts)))),
+      Promise.all(xf.slice(0, MAX_SESSIONS).map((f) => read(f, codex, async (x, opts) => codexSession(opts.sessions ? await head(x.file) : [], await tail(x.file, x.size), x.mtime, opts)))),
+    ]);
+    const sessions = [...cs, ...xs].filter((s) => s?.tool).sort((a, b) => a.ago - b.ago).slice(0, MAX_SESSIONS);
     const usage = [];
-    if (want.quota !== false) {
-      const limit = cs.map((s) => s.limit).filter(Boolean).sort((a, b) => b.at - a.at)[0];
-      if (cf.length) usage.push(...await claudeUsage(cf, limit));
-      const lx = xs.filter((s) => s.limits).sort((a, b) => b.limitsAt - a.limitsAt)[0];
+    if (claude.quota && cf.length) {
+      const limit = cs.map((s) => s?.limit).filter(Boolean).sort((a, b) => b.at - a.at)[0];
+      usage.push(...await claudeUsage(cf, limit));
+    }
+    if (codex.quota) {
+      const lx = xs.filter((s) => s?.limits).sort((a, b) => b.limitsAt - a.limitsAt)[0];
       if (lx) usage.push(...codexUsage(lx.limits, lx.limitsAt));
     }
-    for (const f of seen.keys()) if (!cf.some((x) => x.file === f) && !xf.some((x) => x.file === f)) seen.delete(f);
+    const files = new Set([...cf, ...xf].map((f) => f.file));
+    for (const f of seen.keys()) if (!files.has(f)) seen.delete(f);
     return {
       sessions: sessions.map(({ tool, project, branch, title, state, ago }) => ({ tool, project, branch, title, state, ago: Math.round(ago) })),
       usage: usage.map((u) => ({ ...u, left: u.left === null ? null : Math.round(u.left) })),
