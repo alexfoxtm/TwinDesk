@@ -40,12 +40,19 @@ final class Usb: Feature {
 
     override init(_ core: Core) {
         super.init(core)
+        // Simulators share the Mac's loopback ports and have no USB cable.
+        #if !targetEnvironment(simulator)
         q.async { self.listenCable() }
         for p in [Proto.port, Self.relayPort] { q.async { self.listenLocal(p) } }
+        #endif
     }
 
     // The files engine's port (welcome fx2) is mirrored too, once known.
-    func mirror(_ port: UInt16) { q.async { if self.locals[port] == nil { self.listenLocal(port) } } }
+    func mirror(_ port: UInt16) {
+        #if !targetEnvironment(simulator)
+        q.async { if self.locals[port] == nil { self.listenLocal(port) } }
+        #endif
+    }
 
     // ---- the Mac's side: connections that arrive through the cable ----
 

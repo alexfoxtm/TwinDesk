@@ -42,7 +42,7 @@ class Wired extends EventEmitter {
   constructor({ adb, raw, peer, getId, getName }) {
     super();
     Object.assign(this, { adb, raw, peer, getId, getName });
-    this.plugged = new Map(); // USB serial -> {nonce, at, linked}
+    this.plugged = new Map(); // USB serial -> current invitation and its result
     this.byDevice = new Map(); // phone deviceId -> USB serial (from phone.wired)
     this.asked = new WeakSet(); // sessions (ctx) not on the cable that were asked onto it once
     this.turn = new TurnThread({ port: TURN_PORT });
@@ -54,6 +54,8 @@ class Wired extends EventEmitter {
     peer.on('t:phone.wired', (m, ctx) => {
       const hit = [...this.plugged].find(([, p]) => p.nonce && p.nonce === m.nonce);
       if (!hit || !ctx.deviceId) return;
+      hit[1].confirmed = true;
+      hit[1].failed = false;
       this.byDevice.set(ctx.deviceId, hit[0]);
       cable.note(ctx.deviceId, hit[0], m);
       console.log(`[wired] ${ctx.name} is on the cable (${hit[0]})`);
@@ -109,6 +111,8 @@ class Wired extends EventEmitter {
     const s = this._serialFor(deviceId);
     if (!s) return false;
     const p = this.plugged.get(s);
+    if (!this.turnOk || p?.failed) return false;
+    if (p?.linked && !p.confirmed) return true;
     if (!p || Date.now() - p.at > 5000) this._invite(s).catch((e) => console.log(`[wired] ${e.message}`));
     return true;
   }
@@ -137,13 +141,15 @@ class Wired extends EventEmitter {
         console.log(`[wired] ${s} unplugged`);
         this.emit('change');
       }
-      if (usb.length) await this._relay(); // started for the first phone on the cable, kept from then on
+      // Keep the current session if the cable relay could not bind.
+      if (usb.length && !(await this._relay())) return;
       // A session with a phone that's on a cable here but not through it (it came back over
       // Bluetooth or Wi-Fi after its app restarted, say): asked onto the cable, once per session.
       const c = this.raw.current;
       const offCable = c && !c.embeddedPeer && c.os === P.OS.ANDROID && !(isLoopback(c.address) && c.transport !== 'ble') && !this.asked.has(c);
       for (const s of usb) {
         const p = this.plugged.get(s);
+        if (p?.failed || (p?.linked && !p.confirmed)) continue;
         if (p && p.linked && offCable && this._serialFor(c.deviceId) === s && Date.now() - p.at > RETRY_MS) {
           this.asked.add(c);
           console.log(`[wired] ${c.name} is on the cable but not through it`);
@@ -166,9 +172,13 @@ class Wired extends EventEmitter {
 
   _relay() {
     if (!this.relayStart) {
-      this.relayStart = this.turn.start().then(() => { this.turnOk = true; }, (e) => {
+      this.relayStart = this.turn.start().then(() => {
+        this.turnOk = true;
+        return true;
+      }, (e) => {
         console.error(`[wired] relay on ${TURN_PORT}: ${e.message}`);
         this.relayStart = null; // tried again with the next poll
+        return false;
       });
     }
     return this.relayStart;
@@ -212,6 +222,7 @@ class Wired extends EventEmitter {
   }
 
   async _invite(serial) {
+    if (!(await this._relay())) return;
     const has = await this.adb.shell(serial, `pm path ${APP_ID}`, { timeout: 5000 });
     if (!/package:/.test(has.out)) return;
     await this._tcpip(serial);
@@ -225,10 +236,17 @@ class Wired extends EventEmitter {
     // allowlist for a moment, it may. (Setup puts it there for good once it's paired: phone-bridge.js.)
     await this.adb.shell(serial, `cmd deviceidle tempwhitelist -d 30000 ${APP_ID}`, { timeout: 5000 });
     // Known before the broadcast: the phone may answer (pair.start) before adb returns.
-    this.plugged.set(serial, { nonce, at: Date.now(), linked: false });
+    const attempt = { nonce, at: Date.now(), linked: false, confirmed: false, failed: false };
+    this.plugged.set(serial, attempt);
     const r = await this.adb.shell(serial, `am broadcast -f 32 -n ${APP_ID}/${APP_CLASS}.WiredReceiver --es host ${this.getId()} --ei port ${port} --es nonce ${nonce} --es name ${name}`, { timeout: 8000 });
     if (!/Broadcast completed/.test(r.out)) throw new Error(`broadcast: ${(r.out || r.err || '').trim()}`);
-    this.plugged.set(serial, { nonce, at: Date.now(), linked: true });
+    attempt.at = Date.now();
+    attempt.linked = true;
+    setTimeout(() => {
+      if (this.plugged.get(serial) !== attempt || attempt.confirmed) return;
+      attempt.failed = true;
+      console.log(`[wired] ${serial}: cable handoff timed out; keeping the next network session`);
+    }, RETRY_MS).unref();
     console.log(`[wired] asked ${serial} to connect through the cable`);
   }
 
