@@ -44,15 +44,14 @@ internal data class FoldPanes(val content: IntRect, val controls: IntRect)
 internal fun WindowHinge?.panes(windowOrigin: IntOffset, width: Int, height: Int): FoldPanes? {
     if (this == null || !splitsWindow) return null
     val band = bounds.translate(-windowOrigin)
+    if (band.top >= height || band.bottom <= 0 || band.right <= 0 || band.left >= width) return null
     return if (vertical) {
-        if (band.top >= height || band.bottom <= 0 || band.right <= 0 || band.left >= width) return null
         val left = IntRect(0, 0, band.left.coerceIn(0, width), height)
         val right = IntRect(band.right.coerceIn(0, width), 0, width, height)
         if (left.width == 0) return FoldPanes(right, right)
         if (right.width == 0) return FoldPanes(left, left)
         if (left.width >= right.width) FoldPanes(left, right) else FoldPanes(right, left)
     } else {
-        if (band.left >= width || band.right <= 0 || band.bottom <= 0 || band.top >= height) return null
         val top = IntRect(0, 0, width, band.top.coerceIn(0, height))
         val bottom = IntRect(0, band.bottom.coerceIn(0, height), width, height)
         when {

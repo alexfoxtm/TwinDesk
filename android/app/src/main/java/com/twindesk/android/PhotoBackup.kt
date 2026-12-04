@@ -119,8 +119,7 @@ class PhotoBackup(core: Core) : Feature(core) {
         if (!moduleOn() || Build.VERSION.SDK_INT < 30) return false
         if (!core.link.peerBackup || core.link.ble || !core.link.connected) return false
         val h = core.host ?: return false
-        if (h.os != "mac" || !token(h.id)) return false
-        return true
+        return h.os == "mac" && token(h.id)
     }
 
     fun hint(name: String): String {
@@ -939,8 +938,7 @@ class PhotoBackup(core: Core) : Feature(core) {
         val id = macId()
         if (id.isEmpty() || !allowed(id) || sinceOf(id) <= 0L) return false
         if (!heard || !remoteOn || remoteSince <= 0L) return false
-        if (!permissionsReady()) return false
-        return true
+        return permissionsReady()
     }
 
     private fun syncWatchLocked() {
