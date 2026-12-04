@@ -207,7 +207,10 @@ struct RootView: View {
                 Text(core.files.shareError)
             }
             .sheet(isPresented: $ui.searching) {
-                NavigationStack { SearchView(sheet: true) }.environmentObject(core).environmentObject(ui)
+                NavigationStack { SearchView(sheet: true) }
+                    .modifier(FoldClearPane())
+                    .environmentObject(core)
+                    .environmentObject(ui)
             }
             .sheet(isPresented: $ui.arranging) { ArrangeSheet() }
             .sheet(isPresented: Binding(get: { ui.history != nil }, set: { if !$0 { ui.history = nil } })) {
