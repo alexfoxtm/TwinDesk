@@ -93,10 +93,13 @@ let notificationCalled = 0;
 let modalCalled = 0;
 let changed = 0;
 
+const opened = [];
 const u = new Updates({
   current: '2.3.0',
   platform: 'win',
   arch: 'x64',
+  full: false,
+  selfUpdate: null,
   getSettings: () => savedSettings,
   save: () => {},
   notify: (title, body, onClick) => {
@@ -105,6 +108,7 @@ const u = new Updates({
   },
   onChange: () => { changed++; },
   onShowModal: () => { modalCalled++; },
+  openUrl: (url) => opened.push(url),
   fetch: async () => ({
     ok: true,
     status: 200,
@@ -114,7 +118,7 @@ const u = new Updates({
       body: notes,
       published_at: '2026-10-27T10:00:00Z',
       html_url: 'https://github.com/InukaAsith/TwinDesk/releases/tag/v2.4.0',
-      assets: [{ name: 'TwinDesk-Setup-2.4.0.exe', browser_download_url: 'https://example.invalid/TwinDesk-Setup-2.4.0.exe', size: 1024 }],
+      assets: [{ name: 'TwinDesk-Setup-2.4.0.exe', browser_download_url: 'https://github.com/InukaAsith/TwinDesk/releases/download/v2.4.0/TwinDesk-Setup-2.4.0.exe', size: 1024 }],
     }),
   }),
 });
@@ -129,6 +133,14 @@ const u = new Updates({
   assert.strictEqual(modalCalled, 1);
   assert.strictEqual(u.view.skippedVersion, '');
   assert.strictEqual(u.status.releaseNotes, notes);
+  u.openDownload();
+  assert.deepStrictEqual(opened, [u.status.download.url]);
+  const download = u.status.download;
+  u.status.download = { ...download, url: 'https://example.invalid/wrong.exe' };
+  u.openDownload();
+  assert.strictEqual(opened.at(-1), u.releasesPage);
+  u.status.download = download;
+
 
   // Skip version 2.4.0
   u.skip('2.4.0');

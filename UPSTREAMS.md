@@ -94,3 +94,15 @@ December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [f58c8824c3456669e39047a1128b63763e3d6273](https://github.com/InukaAsith/TwinDesk/commit/f58c8824c3456669e39047a1128b63763e3d6273), [@InukaAsith](https://github.com/InukaAsith) | Ported the Deck widgets, dashboard appearance, mobile page shortcuts and Android Settings sections. Android keeps its fold layout and safe insets, and iOS keeps its hinge behavior. Windows and Linux Multi-device now wait for the accepted and matching live selection before opening a computer shortcut, as Mac already did. Build tokens require Electron's OS-backed encryption. Widget responses stay with the requesting control window or Deck connection. Omitted README and changelog changes. |
+
+
+### DuoDesk v2.5.0
+
+[00850e781](https://github.com/0xCodez/DuoDesk/releases/tag/v2.5.0), by
+[@0xCodez](https://github.com/0xCodez). Adapted the Aurora Mac installer background,
+local feedback draft, and direct download for the update asset already selected by
+TwinDesk. About links to TwinDesk's sponsorship information. The fork's GitHub
+issues are disabled and its current release has no downloads, so drafts are
+copied explicitly and downloads use the configured feed or its release page.
+Multi-device camera and viewer status are already wired on all three desktops.
+The fork retains its product and driver names, SSH alias, and release feed.

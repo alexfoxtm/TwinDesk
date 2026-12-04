@@ -346,6 +346,13 @@ class Updates {
     return this.status.available && this.status.download ? this.status.download.url : this.status.releaseUrl;
   }
 
+  // Open the matching release asset in the browser without starting the in-app installer.
+  openDownload() {
+    const prefix = this.releasesPage + '/';
+    const url = this.url;
+    this.openUrl(typeof url === 'string' && url.startsWith(prefix) ? url : this.releasesPage);
+  }
+
   // Update: installed in place where this copy can be, else the download (or release page) opened.
   open() {
     if (this.store) return this.openUrl('ms-windows-store://pdp/?ProductId=9NXNB01FXJ5N');

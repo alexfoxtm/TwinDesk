@@ -45,7 +45,7 @@ UI.tab({
     const updNotes = UI.button(t('What’s New'), () => window.UpdaterModal && window.UpdaterModal.show(), 'small');
     const updUnskip = UI.button(t('Don’t skip'), () => api.unskipUpdate && api.unskipUpdate(), 'small');
     const updGet = UI.button(t('Download'), () => api.openUpdate(), 'small primary'); // Install now where this copy updates in place
-    const updWeb = UI.button(t('Download'), () => api.openLink('releases'), 'small'); // the release on GitHub, beside Install now
+    const updWeb = UI.button(t('Download'), () => api.openLink('downloadUpdate'), 'small'); // matching release file, beside Install now
     const updRow = UI.row('TwinDesk', '', [updStatus, updNotes, updUnskip, updGet, updWeb, updCheck], { literal: true });
     const updAuto = UI.switch((v) => api.setUpdates({ auto: v }), { label: t('Check for updates automatically') });
     // Install updates by themselves (shared/selfupdate.js), where this copy can update in place.
@@ -57,6 +57,8 @@ UI.tab({
     const thanksRow = UI.row(t('Thanks'), '', [], { literal: true });
 
     const editions = UI.editions ? UI.editions('mac') : null; // About › Editions (shared/ui-editions.js)
+
+    const feedback = UI.feedback();
 
     body.append(
       hero,
@@ -73,6 +75,7 @@ UI.tab({
         UI.row(t('Log files'), t('What TwinDesk did and any crash, to attach to a bug report'), [link(t('Open log folder'), 'logs')]),
       ], { cls: 'keep-on' }),
       ...(editions ? [editions.card] : []),
+      feedback.card,
       pc,
       build,
       UI.card(t('Licence'), [
@@ -84,6 +87,7 @@ UI.tab({
 
     return (s) => {
       if (editions) editions.render(s);
+      feedback.render(s);
       const a = s.about || { app: {}, pc: {} };
       nameEl.textContent = a.app.name || 'TwinDesk';
       verEl.textContent = t('Version {version}', { version: a.app.version || s.version || '' });

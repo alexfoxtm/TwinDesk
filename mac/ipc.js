@@ -742,6 +742,7 @@ function setupIpc(ctx) {
     },
     openLink(key) { // About page: only its own links, and the log folder
       if (key === 'logs') require('../shared/applog.js').open();
+      else if (key === 'downloadUpdate') ctx.updates.openDownload();
       else if (Object.hasOwn(LINKS, key)) shell.openExternal(LINKS[key]);
     },
     setKeys(partial) {

@@ -145,7 +145,11 @@ function setupIpc(ctx) {
   handle('unskipUpdate', () => ctx.updates && ctx.updates.unskip && ctx.updates.unskip());
   handle('checkUpdates', () => ctx.updates.check(true));
   handle('openUpdate', () => ctx.updates.open());
-  handle('openLink', (key) => (key === 'logs' ? require('../shared/applog.js').open() : Object.hasOwn(LINKS, key) && shell.openExternal(LINKS[key]))); // About page: only its own links, and the log folder
+  handle('openLink', (key) => {
+    if (key === 'logs') return require('../shared/applog.js').open();
+    if (key === 'downloadUpdate') return ctx.updates.openDownload();
+    if (Object.hasOwn(LINKS, key)) return shell.openExternal(LINKS[key]);
+  });
   handle('setMonitor', (partial) => change('monitor', partial, () => { screen.applyAudio(); pcScreen.apply(); })); // apply(): Playback › Steady takes a new session (pcscreen.js)
   handle('setClipboard', (partial) => change('clipboard', partial, () => clip.applySettings()));
   handle('copyHistory', (index) => clip.copyHistory(Number(index)));

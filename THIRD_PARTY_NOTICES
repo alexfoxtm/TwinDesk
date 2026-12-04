@@ -12,7 +12,8 @@ DuoDesk (https://github.com/0xCodez/DuoDesk), Copyright (C) 2026 0xCodez, is a f
 (https://github.com/InukaAsith/TwinDesk), Copyright (C) 2026 inukaasith (Inuka Asith). Both are
 licensed under the GNU General Public License v3.0 (see LICENSE).
 Used in: shared/aurora-shell.js and shared/aurora-shell.css, adapted to TwinDesk's desktop renderers
-and existing search and device navigation. No DuoDesk fonts or other assets are included.
+and existing search and device navigation. The installer background in mac/dmg/ is adapted from
+DuoDesk v2.5.0 (00850e7810a2279273d7cf768721d6ae0e521bdc). TwinDesk uses its own icon and system fonts.
 
 
 jsQR

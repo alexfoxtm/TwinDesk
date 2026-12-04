@@ -236,3 +236,21 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-shell .search-input:
   .au-shell { --au-side-w: 190px; }
   .au-shell #sidebar .app-mark { width: 34px; height: 34px; }
 }
+
+.feedback-form { padding: 12px; }
+.feedback-form summary { cursor: pointer; font-weight: 600; }
+.feedback-form select, .feedback-form textarea, .feedback-form label, .feedback-actions { margin-top: 10px; }
+.feedback-form textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  padding: 9px;
+  font: inherit;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--au-edge);
+  border-radius: 8px;
+}
+.feedback-form pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
