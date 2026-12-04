@@ -3,6 +3,8 @@
 // Run with: node shared/test/deck-look.js
 'use strict';
 const assert = require('assert');
+const fs = require('node:fs');
+const path = require('node:path');
 const M = require('../deck-model.js');
 
 // A layout without a look gets the Deck as it always looked; out-of-range values are brought in.
@@ -95,7 +97,7 @@ console.log('deck-look: ok');
 const { test } = require('node:test');
 const Module = require('node:module');
 const { EventEmitter } = require('node:events');
-const { startDeck } = require('../deck');
+const { Deck, startDeck } = require('../deck');
 const { T } = require('../protocol');
 
 test('Build state stays with its credential and the requesting Deck connection', async (t) => {
@@ -186,4 +188,135 @@ test('Build refuses Linux basic_text and unavailable encryption', (t) => {
     saveSettings: () => assert.fail('weak storage must not persist'), sys: {} });
   assert.deepStrictEqual(api.gitHub('fixture-token'), { hasToken: false, refused: true });
   assert.strictEqual(settings.deckGitHub, undefined);
+});
+
+test('Deck sends only the configured widget data for each agent', async (t) => {
+  const fixture = fs.mkdtempSync(path.join(__dirname, 'deck-agent-fixture-'));
+  for (const [key, dir] of [['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex']]) {
+    const previous = process.env[key];
+    process.env[key] = path.join(fixture, dir);
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const timestamp = new Date().toISOString();
+  const clock = new Date(timestamp);
+  const pad = (n) => String(n).padStart(2, '0');
+  const claude = path.join(fixture, 'claude', 'projects', 'sample', 'session.jsonl');
+  const codex = path.join(fixture, 'codex', 'sessions', String(clock.getFullYear()), pad(clock.getMonth() + 1), pad(clock.getDate()), 'rollout-fixture.jsonl');
+  for (const [file, lines] of [
+    [claude, [
+      { type: 'custom-title', customTitle: 'Claude fixture title' },
+      { type: 'assistant', timestamp, message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] } },
+    ]],
+    [codex, [
+      { type: 'session_meta', payload: { cwd: '/fixture/project' } },
+      { type: 'event_msg', payload: { type: 'user_message', message: 'Codex fixture title' } },
+      { type: 'event_msg', timestamp, payload: { type: 'token_count', rate_limits: { primary: { used_percent: 42, resets_in_seconds: 1800 } } } },
+    ]],
+  ]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lines.map(j).join('\n'));
+  }
+  const scanned = t.mock.method(fs.promises, 'readdir');
+  const opened = t.mock.method(fs.promises, 'open');
+  const server = new EventEmitter();
+  server.current = { os: 'ios', authed: true, deviceId: 'fixture-peer', ws: {} };
+  server.sendToClient = () => {};
+  const settings = {};
+  startDeck({ platform: 'mac', server, settings: () => settings, saveSettings() {}, onChange() {},
+    sys: { caps: () => ({}), state: async () => ({}) } });
+  const deck = [...Deck.all].find((d) => d.server === server);
+  t.after(() => deck.shutdown());
+  server.emit(`t:${T.DECK_HELLO}`, {});
+  const setWidgets = (...widgets) => {
+    settings.deck = { spaces: [{ pages: [{ tiles: widgets.map(([what, tool], x) => ({
+      id: what, x, y: 0, action: { k: 'widget', what, tool },
+    })) }] }] };
+  };
+  for (const [tool, other] of [['claude', 'codex'], ['codex', 'claude']]) {
+    setWidgets(['quota', tool]);
+    scanned.mock.resetCalls();
+    opened.mock.resetCalls();
+    const sent = new Promise((resolve) => {
+      server.sendToClient = (m) => { if (m.t === T.DECK_STATE) resolve(m.state.agents); };
+    });
+    server.emit(`t:${T.DECK_STATE}`, {});
+    const data = await sent;
+    assert.deepStrictEqual(data.sessions, []);
+    assert.deepStrictEqual(data.usage.map((u) => u.tool), [tool]);
+    assert.ok(scanned.mock.calls.every(({ arguments: [dir] }) => !dir.startsWith(path.join(fixture, other))));
+    if (tool === 'codex') assert.deepStrictEqual(opened.mock.calls.map(({ arguments: [file] }) => file), [codex], 'usage skips Codex session metadata');
+  }
+  setWidgets(['agents', 'claude'], ['quota', 'codex']);
+  const mixed = (await deck.pushState()).agents;
+  assert.deepStrictEqual(mixed.sessions.map((x) => [x.tool, x.title]), [['claude', 'Claude fixture title']]);
+  assert.deepStrictEqual(mixed.usage.map((x) => x.tool), ['codex']);
+
+  const inFlight = deck.pushState();
+  setWidgets(['quota', 'codex']);
+  assert.deepStrictEqual((await inFlight).agents.sessions, [], 'layout changes fence in-flight session data');
+});
+
+test('Deck reoffers on authenticated phone resume and fences responses across fallback', async () => {
+  const server = new EventEmitter();
+  const old = { readyState: 1 };
+  const next = { readyState: 1 };
+  const peer = { os: 'ios', authed: true, deviceId: 'fixture-peer', ws: old };
+  server.current = peer;
+  const sent = [];
+  server.outbound = () => peer.alt || peer.ws;
+  server.sendToClient = (m) => sent.push({ ...m, ws: server.outbound() });
+  const states = [];
+  const apps = [];
+  const deck = new Deck({ server, onChange() {},
+    sys: { caps: () => ({}), state: () => new Promise((resolve) => states.push(resolve)),
+      apps: () => new Promise((resolve) => apps.push(resolve)) } });
+  try {
+    server.emit(`t:${T.DECK_HELLO}`, {}, peer, old);
+    server.emit(`t:${T.DECK_STATE}`, {}, peer, old);
+    server.emit(`t:${T.DECK_APPS}`, {}, peer, old);
+
+    peer.ws = next;
+    server.emit('transport', peer);
+    assert.strictEqual(sent.at(-1).t, T.DECK_OFFER);
+    assert.strictEqual(sent.at(-1).ws, next);
+    server.emit(`t:${T.DECK_HELLO}`, {}, peer, old);
+    server.emit(`t:${T.DECK_STATE}`, {}, peer, old);
+    assert.strictEqual(sent.at(-1).t, T.DECK_OFFER, 'a hello on the old socket is ignored');
+    assert.strictEqual(states.length, 1, 'a state request from the old socket is ignored');
+    server.emit(`t:${T.DECK_STATE}`, {}, peer, next);
+    states[1]({ dark: true });
+    await new Promise(setImmediate);
+    assert.strictEqual(sent.at(-1).t, T.DECK_STATE);
+    assert.strictEqual(sent.at(-1).ws, next);
+    assert.strictEqual(sent.at(-1).state.dark, true);
+
+    peer.ws = old;
+    server.emit('transport', peer);
+    assert.strictEqual(sent.at(-1).t, T.DECK_OFFER);
+    assert.strictEqual(sent.at(-1).ws, old);
+    server.emit(`t:${T.DECK_HELLO}`, {}, peer, old);
+    const count = sent.length;
+    states[0]({ dark: false });
+    apps[0]([{ id: 'old-app', name: 'Old app' }]);
+    await new Promise(setImmediate);
+    assert.strictEqual(sent.length, count, 'previous requests stay stale even after returning to their socket');
+
+    // Split Bluetooth input keeps non-input replies on the Wi-Fi socket.
+    peer.ws = next;
+    peer.alt = old;
+    server.emit('transport', peer);
+    assert.strictEqual(sent.at(-1).t, T.DECK_OFFER);
+    assert.strictEqual(sent.at(-1).ws, old);
+    server.emit(`t:${T.DECK_STATE}`, {}, peer, next);
+    states[2]({ dark: true });
+    await new Promise(setImmediate);
+    assert.strictEqual(sent.at(-1).t, T.DECK_STATE);
+    assert.strictEqual(sent.at(-1).ws, old);
+  } finally {
+    deck.shutdown();
+  }
 });
