@@ -439,7 +439,7 @@ class PhotoBackup(core: Core) : Feature(core) {
         synchronized(lock) {
             if (!live(owner) || blocked().isNotEmpty() || !sameRevision(m, owner)) return
             if (!SHA.matches(m.optString("sha256")) || !token(m.optString("req")) || !token(m.optString("batch"))) return
-            settle(m, true, fromFlight = false)
+            settle(m, fromFlight = false)
         }
     }
 
@@ -469,7 +469,7 @@ class PhotoBackup(core: Core) : Feature(core) {
             val size = longField(m.opt("size")) ?: return
             val sha = m.optString("sha256")
             if (size != f.row.size.toLong() || !SHA.matches(sha) || sha != f.sha || f.sha.isEmpty()) return
-            if (!settle(m, true, fromFlight = true)) return
+            if (!settle(m, fromFlight = true)) return
             flight = null
             lock.notifyAll()
             clearAckLocked()
@@ -484,11 +484,11 @@ class PhotoBackup(core: Core) : Feature(core) {
             val req = m.optString("req")
             if (flight?.req == req && token(req)) {
                 if (!terminal) hole = true
-                else settle(m, true, fromFlight = true)
+                else settle(m, fromFlight = true)
                 revokeLocked(false)
                 return
             }
-            if (terminal) settle(m, true, fromFlight = false)
+            if (terminal) settle(m, fromFlight = false)
         }
     }
 
@@ -499,7 +499,7 @@ class PhotoBackup(core: Core) : Feature(core) {
             if (!pumpingLocked(f)) return
             when (fresh) {
                 null -> {
-                    settleRowLocked(f.row, true)
+                    settleRowLocked(f.row)
                     refuseEcho(f, "gone")
                     flight = null
                     lock.notifyAll()
@@ -514,7 +514,7 @@ class PhotoBackup(core: Core) : Feature(core) {
                 }
                 "ok" -> Unit
                 else -> {
-                    settleRowLocked(f.row, true)
+                    settleRowLocked(f.row)
                     refuseEcho(f, "version")
                     flight = null
                     lock.notifyAll()
@@ -603,7 +603,7 @@ class PhotoBackup(core: Core) : Feature(core) {
         synchronized(lock) {
             if (flight !== f) return
             if (!settle) hole = true
-            if (settle) settleRowLocked(f.row, true)
+            if (settle) settleRowLocked(f.row)
             if (why == "stop") {
                 val socket = f.owner.socket
                 flight = null
@@ -780,7 +780,7 @@ class PhotoBackup(core: Core) : Feature(core) {
     private fun sameRevision(m: JSONObject, owner: PbOwner) =
         longField(m.opt("rev")) == owner.rev.toLong() && longField(m.opt("mrev")) == remoteMrev.toLong()
 
-    private fun settle(m: JSONObject, terminal: Boolean, fromFlight: Boolean): Boolean {
+    private fun settle(m: JSONObject, fromFlight: Boolean): Boolean {
         val item = m.optString("item")
         val gen = PbGen.canonical(m.opt("gen")) ?: return false
         val s = scan ?: return false
@@ -788,21 +788,13 @@ class PhotoBackup(core: Core) : Feature(core) {
         val row = offered.firstOrNull { !it.done && it.item == item && it.gen == gen } ?: return false
         if (m.optString("t") == Proto.T.BACKUP_HAVE && longField(m.opt("size")) != row.size.toLong()) return false
         if (fromFlight && (flight?.row !== row && (flight?.row?.item != row.item || flight?.row?.gen != row.gen))) return false
-        if (!terminal) {
-            hole = true
-            return false
-        }
         val flying = flight?.row
         if (!fromFlight && flying != null && flying.item == row.item && flying.gen == row.gen) return false
-        settleRowLocked(row, true)
+        settleRowLocked(row)
         return true
     }
 
-    private fun settleRowLocked(row: Row, terminal: Boolean) {
-        if (!terminal) {
-            hole = true
-            return
-        }
+    private fun settleRowLocked(row: Row) {
         row.done = true
         drainLocked()
     }
@@ -1099,9 +1091,7 @@ class PhotoBackup(core: Core) : Feature(core) {
 
         private fun itemKey(vol: String, ver: String, id: Long): String {
             if (id <= 0L || !fieldOk(vol) || !fieldOk(ver)) return ""
-            val n = id.toString()
-            if (!Regex("^[1-9][0-9]{0,18}$").matches(n)) return ""
-            return vol + SEP + ver + SEP + n
+            return vol + SEP + ver + SEP + id
         }
 
         private fun safeName(name: String): String {
@@ -1109,13 +1099,12 @@ class PhotoBackup(core: Core) : Feature(core) {
             val slash = s.lastIndexOf('/')
             if (slash >= 0) s = s.substring(slash + 1)
             s = s.replace(Regex("[\\u0000-\\u001f<>:\"|?*]"), "").trim().trimStart('.')
-            if (s.isEmpty() || s == "." || s == "..") return ""
             if (s.length > 120) {
                 val dot = s.lastIndexOf('.')
                 val ext = if (dot >= 0) s.substring(dot).take(12) else ""
                 s = s.take((120 - ext.length).coerceAtLeast(1)) + ext
             }
-            return if (s == "." || s == "..") "" else s
+            return s
         }
     }
 }
