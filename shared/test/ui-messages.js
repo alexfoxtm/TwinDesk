@@ -127,6 +127,14 @@ test('Messages opens on All for recent notification chats and keeps the carrier 
 });
 
 test('keeps RCS notification history without structured messaging, and hides it once the phone delivers it', () => {
+  const el = (tag, props = {}, children = []) => ({
+    tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
+    style: {}, classList: { add() {}, toggle() {} },
+    addEventListener() {}, focus() {},
+    setAttribute(key, value) { this.attrs[key] = value; },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+  });
   const history = [{ app: 'com.google.android.apps.messaging', at: 4000, title: 'History fixture', body: 'RCS from history' }];
   const state = {
     ui: { chats: true },
@@ -134,7 +142,33 @@ test('keeps RCS notification history without structured messaging, and hides it 
     notifs: { history },
     chats: [{ app: 'com.whatsapp', key: 'wa', name: 'Chat app fixture', at: 1000, items: [{ text: 'WA', at: 1000 }] }],
   };
-  const { paint, findPill, rows, snippet } = inbox(state);
+  let tab;
+  const UI = {
+    el, state, api: { setChats() {} },
+    tab(def) { tab = def; },
+    hubTop: () => ({ el: el('div'), render() {} }),
+    button(text, onclick) { return el('button', { text, onclick }); },
+    switch: () => ({ set() {} }),
+    select: () => ({ el: el('select'), options() {} }),
+    row: (label, hint) => { const n = el('div'); n.setHint = (t) => { n.hint = t; }; n.setHint(hint); return n; },
+    card: () => el('div'),
+    avatar: () => el('span'),
+    clock: (at) => String(at),
+    hubOn() {},
+    hubAsk() {},
+    hubReady: (s) => s.hub.messages,
+    onShown() {},
+    onDeviceChange() {},
+  };
+  vm.runInNewContext(source, { UI, window: {}, document: { createElement: (tag) => el(tag), createElementNS: () => el('svg') }, clearTimeout, setTimeout, localStorage: { getItem() {} } });
+  const body = el('section');
+  const paint = tab.build(body, {});
+  const pills = body.children[1];
+  const chatsRow = body.children[2] && body.children[2].children && body.children[2].children[0];
+  const chat = body.children[4];
+  const findPill = (label) => pills.children.find((b) => b.text === label);
+  const rows = () => chat.children[0].children[1].children;
+  const snippet = (row) => row.children[1].children[1].text;
   paint(state);
   assert.deepEqual(Array.from(rows(), snippet), ['RCS from history', 'WA']);
   assert.equal(findPill('Messages (Chat)').hidden, false);
@@ -1511,13 +1545,23 @@ test('a Google group header updates when only the member names change', () => {
 });
 
 test('New message to a known Google one-to-one opens that row in All with the text, never a new send', async () => {
-  const pics = pictureEnv();
+  let finish;
+  class FileReader {
+    readAsDataURL() { finish = () => { this.result = 'data:image/jpeg;base64,AA=='; this.onload(); }; }
+  }
+  class Image {
+    constructor() { this.naturalWidth = this.naturalHeight = 1; }
+    set src(_) { this.onload(); }
+  }
+  const document = { createElement: () => ({
+    getContext: () => ({ fillRect() {}, drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,AA==',
+  }) };
   const state = {
     ui: { chats: true },
     hub: { deviceId: gmPhone, session: 1, messages: true, perm: { messages: { mms: true } } },
     googleMessages: connected([{ id: 'paired', name: 'Fixture person', addrs: [gmDest], reply: true, kind: 'rcs', at: 1000 }]),
   };
-  const { received, asked, paint, texts, chat, rows, findPill } = inbox(state, { googleMessages: async () => true }, pics);
+  const { received, asked, paint, texts, chat, rows, findPill } = inbox(state, { googleMessages: async () => true }, { FileReader, Image, document });
   paint(state);
   received.get('sms.threads')({ nanp: true, items: [{ id: 'carrier', addrs: [gmDest], at: 500 }] });
   findPill('Texts').onclick();
@@ -1528,7 +1572,10 @@ test('New message to a known Google one-to-one opens that row in All with the te
   const chip = compose.children[2].children[0];
   const box = compose.children[2].children[1];
   to.value = '(202) 555-0100';
-  await pics.attach(compose.children[4]);
+  compose.children[4].files = [{ type: 'image/jpeg' }];
+  compose.children[4].onchange();
+  finish();
+  await Promise.resolve();
   assert.equal(chip.hidden, false);
   box.value = 'Synthetic text';
   compose.children[3].onclick();

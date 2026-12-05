@@ -91,7 +91,7 @@
     const setTimer = typeof opts.setTimeout === 'function' ? opts.setTimeout : setTimeout;
     const clearTimer = typeof opts.clearTimeout === 'function' ? opts.clearTimeout : clearTimeout;
     const ttlMs = Number.isFinite(opts.ttlMs) && opts.ttlMs >= 0 ? opts.ttlMs : DEFAULT_TTL_MS;
-    const quietMs = Math.max(ttlMs + 5000, 5 * 60000);
+    const quietMs = Number.isFinite(opts.quietMs) && opts.quietMs >= ttlMs ? opts.quietMs : Math.max(ttlMs + 5000, 5 * 60000);
     const readChangeCount = typeof opts.readChangeCount === 'function' ? opts.readChangeCount : null;
 
     if (activeCopy) {

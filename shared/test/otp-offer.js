@@ -28,7 +28,7 @@ function fixture(over = {}) {
   return f;
 }
 
-const sms = (more = {}) => ({ source: 'sms', phoneId: 'phone-a', text: 'Your code is 482913', label: ' Bank \n SMS ', ...more });
+const sms = (more = {}) => ({ source: 'sms', phoneId: 'phone-a', session: 'sms:1', text: 'Your code is 482913', label: ' Bank \n SMS ', ...more });
 
 test('a notification code is offered once, auto-copied only when asked, and its field is captured', async () => {
   const f = fixture();
@@ -175,4 +175,111 @@ test('an offer whose source loses authorization is withdrawn before it can be us
   assert.deepEqual(f.dismissed, [offer.id]);
   assert.deepEqual(f.filled, []);
   assert.deepEqual(f.copied, []);
+});
+
+test('a custom freshness limit and lifetime replace the two-minute defaults', () => {
+  const short = fixture({ freshMs: 5000, ttlMs: 30000 });
+  assert.equal(short.tracker.ingest(sms({ at: short.now - 5001 })), null, 'older than the custom freshness limit');
+  const first = short.tracker.ingest(sms({ at: short.now - 5000 }));
+  assert.equal(first.accepted, true);
+  assert.equal(first.offer.expiresAt, short.now + 30000);
+  assert.equal(short.timers[0].ms, 30000);
+  assert.equal(short.tracker.view.expiresAt, short.now + 30000);
+  short.now += 29999;
+  const repeat = short.tracker.ingest(sms());
+  assert.deepEqual({ accepted: repeat.accepted, duplicate: repeat.duplicate }, { accepted: false, duplicate: true });
+  assert.equal(repeat.offer, first.offer, 'still inside the custom lifetime');
+  short.now += 1;
+  const next = short.tracker.ingest(sms());
+  assert.equal(next.accepted, true, 'the duplicate window ends with the custom lifetime');
+  assert.notEqual(next.offer.id, first.offer.id);
+  assert.deepEqual(short.dismissed, [first.offer.id]);
+
+  const long = fixture({ freshMs: 300000, ttlMs: 600000 });
+  const old = long.tracker.ingest(sms({ at: long.now - 300000 }));
+  assert.equal(old.accepted, true, 'older than two minutes, inside the custom freshness limit');
+  assert.equal(old.offer.expiresAt, long.now + 600000);
+  assert.equal(long.tracker.ingest(sms({ text: 'Your code is 771204', at: long.now - 300001 })), null);
+  long.now += 120000;
+  assert.equal(long.tracker.view.id, old.offer.id, 'alive past the default lifetime');
+  assert.equal(long.tracker.ingest(sms()).offer, old.offer);
+
+  for (const bad of [0, -1, NaN, Infinity, '5000', null]) {
+    const f = fixture({ freshMs: bad, ttlMs: bad });
+    assert.equal(f.tracker.ingest(sms({ at: f.now - 120001 })), null);
+    assert.equal(f.tracker.ingest(sms({ at: f.now - 120000 })).offer.expiresAt, f.now + 120000);
+  }
+});
+
+test('a tracker built without callbacks still accepts an offer and refuses to use it', async () => {
+  const timers = [];
+  let now = 1_000_000;
+  const tracker = new OtpOfferTracker({
+    now: () => now,
+    setTimeout: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
+    clearTimeout: (t) => { t.cleared = true; },
+  });
+  const res = tracker.ingest(sms({ autoCopy: true }));
+  assert.deepEqual({ accepted: res.accepted, duplicate: res.duplicate, copied: res.copied }, { accepted: true, duplicate: false, copied: false });
+  assert.equal(res.offer.code, '482913');
+  assert.equal(res.offer.presentedSynthetic, false);
+  assert.equal(res.offer.targetPromise, null);
+  assert.equal(tracker.view.id, res.offer.id);
+  assert.equal(tracker.copyOffer(res.offer.id), false);
+  assert.deepEqual(await tracker.use(res.offer.id), { ok: false, mode: 'refused', reason: 'helper-unavailable' });
+  const notif = tracker.ingest({ source: 'notif', phoneId: 'phone-a', text: '482913 is your code', notifId: 'n1' });
+  assert.equal(notif.offer, res.offer);
+  now += 120000;
+  timers[0].fn();
+  assert.equal(tracker.view, null);
+
+  const noCopy = fixture({ copy: undefined, cancelTarget: undefined, dismissOffer: undefined });
+  noCopy.fillResult = { filled: false, reason: 'focus-mismatch' };
+  const c = noCopy.tracker.ingest(sms({ autoCopy: true }));
+  assert.equal(c.copied, false);
+  await tick();
+  assert.equal(c.offer.targetToken, 'target-1');
+  assert.deepEqual(await noCopy.tracker.use(c.offer.id), { ok: false, mode: 'refused', reason: 'focus-mismatch' });
+  noCopy.tracker.clearPhone('phone-a');
+  assert.equal(noCopy.tracker.view, null);
+  assert.equal(noCopy.changes, 2);
+
+  const bare = new OtpOfferTracker();
+  const plain = bare.ingest({ source: 'gmessages', phoneId: 'phone-b', code: '9043' });
+  assert.equal(plain.accepted, true);
+  assert.equal(plain.offer.expiresAt, plain.offer.createdAt + 120000);
+  bare.clearPhone('phone-b');
+  bare.clearAll();
+  assert.equal(bare.view, null);
+});
+
+test('with copy and change callbacks but no field helper, Use code copies and reports the helper as unavailable', async () => {
+  const f = fixture({ fill: undefined, captureTarget: undefined });
+  const { offer } = f.tracker.ingest(sms());
+  assert.equal(offer.targetPromise, null, 'no field capture is started');
+  assert.equal(f.changes, 1);
+  await tick();
+  assert.equal(offer.targetToken, '');
+  assert.deepEqual(await f.tracker.armTarget(offer.id), '');
+  assert.deepEqual(await f.tracker.use(offer.id), { ok: true, mode: 'copied', reason: 'helper-unavailable' });
+  assert.deepEqual(f.copied, ['482913']);
+  assert.equal(f.timers.length, 1, 'no wait timer for a capture that never started');
+
+  const captureOnly = fixture({ fill: undefined });
+  const b = captureOnly.tracker.ingest(sms()).offer;
+  await tick();
+  assert.equal(b.targetToken, 'target-1');
+  assert.deepEqual(await captureOnly.tracker.use(b.id), { ok: true, mode: 'copied', reason: 'helper-unavailable' });
+});
+
+test('an offer carries the session it was given, or null', () => {
+  const f = fixture();
+  assert.equal(f.tracker.ingest(sms()).offer.session, 'sms:1');
+  const socket = { id: 'socket-1' };
+  const live = f.tracker.ingest({ source: 'notif', phoneId: 'phone-b', session: socket, code: '1234' });
+  assert.equal(live.offer.session, socket);
+  const none = f.tracker.ingest({ source: 'gmessages', phoneId: 'phone-c', code: '5678' });
+  assert.equal(none.offer.session, null);
+  const empty = f.tracker.ingest({ source: 'gmessages', phoneId: 'phone-d', session: undefined, code: '5678' });
+  assert.equal(empty.offer.session, null);
 });

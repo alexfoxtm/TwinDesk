@@ -295,8 +295,7 @@ class MacSilence extends EventEmitter {
   pick(which, id) {
     const c = this.cfg();
     if (!c || this.held() || this.checking || this.applying || this.closing || !WHICH.includes(which)) return;
-    const wanted = String(id || '').toUpperCase();
-    const found = (this.list || []).find((x) => x.id === wanted);
+    const found = (this.list || []).find((x) => x.id === String(id || '').toUpperCase());
     if ((found ? found.id : '') === this._id(which)) return;
     c[which] = found ? { id: found.id, name: found.name } : null;
     if (which === 'probe') c.proof = null;

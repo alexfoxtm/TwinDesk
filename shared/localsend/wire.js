@@ -104,7 +104,8 @@ function walkSaved(rootReal, rel) {
 
 function readUnder(parent, file) {
   if (!parent || typeof file !== 'string' || !path.isAbsolute(file)) return null;
-  const resolved = path.resolve(file);
+  let resolved;
+  try { resolved = path.resolve(file); } catch { return null; }
   const rel = childRelative(parent.configured, resolved) || childRelative(parent.real, resolved);
   if (!rel) return null;
   return walkSaved(parent.real, rel);
