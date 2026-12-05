@@ -436,11 +436,11 @@ function sendScreenState() {
   // the helper's read says the windows on screen belong to the desktops that are current.
   // A window still visible from another desktop keeps it false. The read does not open
   // Mission Control or call a space setter (mac-helper Spaces.swift).
-  // Read only while the phone is shown a display: nobody watching, no helper call.
+  // Sample once on connect or a view change. Only an active picture needs periodic reads.
   // The demand is fenced to this session, so a late catalog cannot land on the next peer.
   const view = () => (svc.stream && svc.stream.viewedDisplay ? svc.stream.viewedDisplay() : null);
   const viewed = view();
-  if (svc.spaceLook && viewed) svc.spaceLook.demand({
+  if (svc.spaceLook) svc.spaceLook.demand({
     session: c,
     view,
     still: () => peer && peer.current === c,
