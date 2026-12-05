@@ -311,10 +311,11 @@ function funHead(text, k) {
 }
 
 // The offset past the type that starts at offset k of a text, after blanks, or k when none does: its
-// annotations and suspend, then a type in brackets, a function type's parameters or names joined by
-// dots, each with type arguments (Map.Entry<K, V>, a receiver before .(…): Int.(Int) -> Int), then ?
-// marks, -> and the result's type, or & and a second type. Line breaks may stand where Kotlin reads them
-// in a type: around a dot, an arrow or an &, and before ? or type arguments.
+// annotations, suspend and context(…), then a type in brackets, a function type's parameters or names
+// joined by dots, each with type arguments (Map.Entry<K, V>, a receiver before .(…): Int.(Int) -> Int),
+// then ? marks and a receiver's .(…) after them or after a type in brackets (String?.() -> Unit,
+// (() -> Unit).() -> Unit), then -> and the result's type, or & and a second type. Line breaks may stand
+// where Kotlin reads them in a type: around a dot, an arrow or an &, and before ? or type arguments.
 function typeEnd(text, k) {
   let p = skipBlanks(text, k);
   for (;;) {
@@ -324,6 +325,8 @@ function typeEnd(text, k) {
       p = skipBlanks(text, end);
     } else if (keywordAt(text, p, 'suspend') && /[(@\p{L}_]/u.test(text[skipBlanks(text, p + 7)] || '')) {
       p = skipBlanks(text, p + 7);
+    } else if (keywordAt(text, p, 'context') && text[skipBlanks(text, p + 7)] === '(') {
+      p = skipBlanks(text, closing(text, skipBlanks(text, p + 7)) + 1);
     } else break;
   }
   let end;
@@ -351,7 +354,12 @@ function typeEnd(text, k) {
     }
   }
   for (let q = skipBlanks(text, end); text[q] === '?'; q = skipBlanks(text, end)) end = q + 1;
-  const q = skipBlanks(text, end);
+  let q = skipBlanks(text, end);
+  if (text[q] === '.' && text[q + 1] !== '.') {
+    const r = skipBlanks(text, q + 1);
+    if (text[r] === '(') end = closing(text, r) + 1;
+  }
+  q = skipBlanks(text, end);
   const then = text.startsWith('->', q) ? q + 2 : text[q] === '&' && text[q + 1] !== '&' ? q + 1 : -1;
   if (then < 0) return end;
   const rest = typeEnd(text, then);
@@ -956,7 +964,7 @@ function functions(code, view) {
       code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, hidden: /(?:^|\s)private\s/.test(view.slice(line, m.index)),
       scope: around >= 0 ? [around, ends.get(around)] : null, block: around >= 0 && !classBody(view, around), header: m.index,
       companion, first: first && first[1],
-      min: read.filter((p) => !p.optional).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
+      min: read.filter((p) => !p.optional && !p.vararg).length, max: vararg ? Infinity : params.length,
     });
   }
   return out;
@@ -1104,9 +1112,11 @@ function opensWhen(view, open) {
   return k >= 3 && keywordAt(view, k - 3, 'when');
 }
 
-// A line ending in one of these goes on to the next line: :, ,, ., && or ||, the by of a delegation, a
-// companion modifier, an else before its branch, or the where before type constraints.
-const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion|else|where))$/u;
+// A line ending in one of these goes on to the next line: :, ,, ., =, && or ||, the by of a delegation, a
+// companion modifier, an else before its branch, or the where before type constraints. Kotlin ends no
+// statement on an =, so a value or a body may start the next line, with its label or annotations first
+// (by fun(): () -> String =\n    content@{ … }).
+const LINE_GOES_ON = /(?:[:,.&|=]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion|else|where))$/u;
 // The keyword of a class, object or interface at the end of a line. Kotlin takes a name that starts the
 // next line as its name, a soft keyword or a modifier too, but not a hard keyword or an annotation.
 const NAMED_NEXT = /(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface)$/u;
