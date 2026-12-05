@@ -69,6 +69,14 @@
     }
 
     let last = null;
+    // This computer's own alias is what a peer of the same platform types. A Mac reaches it with
+    // `ssh alexfoxtm-twindesk-<name>`; Windows and Linux with `ssh twindesk-<name>`.
+    const reachCommand = (me) => {
+      const mac = me && me.reach && me.reach.mac;
+      const other = me && me.reach && me.reach.other;
+      if (mac && other) return 'ssh ' + mac + ' from a Mac, or ssh ' + other + ' from Windows or Linux';
+      return 'ssh ' + ((me && me.alias) || '');
+    };
     function render(m) {
       last = m;
       if (!m || !Array.isArray(m.devices)) { el.hidden = true; return; }
@@ -88,7 +96,7 @@
 
       // This computer's own nickname: what the others type to reach it.
       const me = m.me || {};
-      const meRow = UI.row(me.nick || me.name, editing === me.id ? (err.id === me.id ? err.text : t('Letters, digits, spaces and dashes')) : t('The others reach this computer with {command}', { command: 'ssh ' + me.alias }),
+      const meRow = UI.row(me.nick || me.name, editing === me.id ? (err.id === me.id ? err.text : t('Letters, digits, spaces and dashes')) : t('The others reach this computer with {command}', { command: reachCommand(me) }),
         editing === me.id ? nickEditor(me.id, me.nick || '', me.name) : [UI.button(me.nick ? t('Rename') : t('Set a nickname'), () => { editing = me.id; lastKey = ''; render(last); }, 'small')], { literal: true });
       body(meCard).replaceChildren(meRow);
 

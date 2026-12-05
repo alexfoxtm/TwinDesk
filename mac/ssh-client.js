@@ -3,6 +3,8 @@
 // `ssh.key`; when the other side answers `ssh.info {enabled}`, write a pinned `Host alexfoxtm-twindesk`
 // entry into ~/.ssh/config so `ssh alexfoxtm-twindesk` works with no password and no "trust this host?"
 // Upstream's `Host twindesk` block and macshare_* key files are left in place.
+// Multi-device writes `Host alexfoxtm-twindesk-<name>` and `alexfoxtm_twindesk_known_hosts-<that name>`.
+// The selected device is also `Host alexfoxtm-twindesk`. That default is not upstream's `Host twindesk`.
 // question.
 //
 // Events: 'change' — this.view changed.
@@ -22,9 +24,21 @@ const KEY = path.join(SSH_DIR, 'alexfoxtm_twindesk_ed25519');
 const KNOWN = path.join(SSH_DIR, 'alexfoxtm_twindesk_known_hosts');
 const safe = (s) => /^[A-Za-z0-9._@ -]{1,100}$/.test(s);
 
+// Last SshClient to write each fork host block and pin. Two mesh devices can share a name, and
+// then aliasFor gives them one alias and one pin path. Removal is allowed for the writer, so the
+// other device's disconnect leaves that block and pin in place.
+const installedBy = new Map();
+const claim = (key, owner) => { if (key) installedBy.set(key, owner); };
+const mayRemove = (key, owner) => {
+  const who = installedBy.get(key);
+  return who == null || who === owner;
+};
+const release = (key, owner) => { if (installedBy.get(key) === owner) installedBy.delete(key); };
+
 class SshClient extends EventEmitter {
-  // mesh (Multi-device, one per device): { alias (its `Host twindesk-<name>`), enabled() (its pair's
-  // switch, shared/consent.js), isDefault() (it's the selected device: `ssh twindesk` is it too) }
+  // mesh (Multi-device, one per device): { alias (its `Host alexfoxtm-twindesk-<name>`, or the
+  // upstream `twindesk-<name>` this method remaps), enabled() (its pair's switch, shared/consent.js),
+  // isDefault() (it's the selected device: `ssh alexfoxtm-twindesk` is it too) }
   constructor(server, getSettings, mesh = null) {
     super();
     this.server = server;
@@ -32,13 +46,21 @@ class SshClient extends EventEmitter {
     this.alias = (mesh && mesh.alias) || SshConfig.ALIAS;
     this.enabledFn = mesh && mesh.enabled;
     this.isDefault = mesh && mesh.isDefault;
-    this.known = this.alias === SshConfig.ALIAS ? KNOWN : path.join(SSH_DIR, `macshare_known_hosts-${this.alias}`);
+    this.known = KNOWN;
     this.host = null; // the entry written last (takeDefault)
+    this.hostKeys = null;
+    this._syncKnownPath();
     this.status = { ready: false, why: null, user: null };
     server.on('client', () => this._offer());
     // Through Bluetooth the session's address is the pipe's own end (127.0.0.1: ssh would reach
     // this Mac): not ready there; on Wi-Fi again, asked again for the new address.
     server.on('transport', () => this._offer());
+    // The mesh route emits 'closed' when this device disconnects (shared/hub-route.js). Without
+    // this, a ready unit keeps its fork block and pin after the peer is gone.
+    // Direct mode installs the replacement connection before the old socket finishes closing
+    // (server.js authenticate). peer.js forwards that authenticated close; it is ignored when
+    // it is not the connection that installed the SSH state.
+    server.on('closed', (ctx) => this._onClosed(ctx));
     server.on(`t:${P.T.SSH_INFO}`, (m, ctx) => this._onInfo(m, ctx));
   }
 
@@ -46,30 +68,143 @@ class SshClient extends EventEmitter {
     return this.enabledFn ? !!this.enabledFn() : !!this.getSettings().terminal.connectPc;
   }
 
-  _setHost(host) {
-    this.host = host;
-    SshConfig.setHost(host, this.alias);
-    if (this.alias !== SshConfig.ALIAS && this.isDefault && this.isDefault()) SshConfig.setHost(host); // `ssh twindesk` too
+  // Host name this unit may write. Direct mode's `twindesk` and a mesh `twindesk-<name>` become
+  // `alexfoxtm-twindesk` and `alexfoxtm-twindesk-<name>`. An alias that is already a fork name stays.
+  // The bare upstream name is never returned: setHost would treat it as upstream's block.
+  _configAlias() {
+    const forkDefault = SshConfig.alias(SSH_SCOPE);
+    const raw = this.alias || SshConfig.ALIAS;
+    if (raw === SshConfig.ALIAS || raw === forkDefault) return forkDefault;
+    if (raw.startsWith(`${forkDefault}-`)) return raw;
+    if (raw.startsWith(`${SshConfig.ALIAS}-`)) return forkDefault + raw.slice(SshConfig.ALIAS.length);
+    return `${forkDefault}-${raw}`;
   }
 
-  // Multi-device: its nickname changed (shared/term-names.js): `ssh twindesk-<new>` instead, the old entry gone.
+  _syncKnownPath() {
+    const name = this._configAlias();
+    this.known = name === SshConfig.alias(SSH_SCOPE)
+      ? KNOWN
+      : path.join(SSH_DIR, `alexfoxtm_twindesk_known_hosts-${name}`);
+  }
+
+  // macshare_* files belong to upstream TwinDesk. Rename and clear must not delete one, including
+  // when an older build stored this device's keys under that name. Windows and Linux terminal.js
+  // still use their own known_hosts files; this Mac build only removes alexfoxtm_twindesk_known_hosts*.
+  _removeKnown(file) {
+    if (!file) return;
+    const base = path.basename(file);
+    if (base.startsWith('macshare')) return;
+    if (!base.startsWith('alexfoxtm_twindesk_known_hosts')) return;
+    if (path.resolve(path.dirname(file)) !== path.resolve(SSH_DIR)) return;
+    const key = `pin:${path.resolve(file)}`;
+    if (!mayRemove(key, this)) return;
+    try { fs.rmSync(file, { force: true }); }
+    catch { return; }
+    release(key, this);
+  }
+
+  _writeKnown(text) {
+    fs.mkdirSync(SSH_DIR, { recursive: true, mode: 0o700 });
+    const body = text.endsWith('\n') ? text : `${text}\n`;
+    fs.writeFileSync(this.known, body, { mode: 0o600 });
+    claim(`pin:${path.resolve(this.known)}`, this);
+  }
+
+  // Every Host block this Mac writes. An unscoped call edits upstream TwinDesk's `Host twindesk`.
+  // Windows and Linux terminal.js still make that call. This file passes SSH_SCOPE or a fork alias.
+  // forceDefault writes `ssh alexfoxtm-twindesk` even when isDefault() is still false: takeDefault is
+  // what makes this unit the selected one, and a stale flag would leave the previous computer there.
+  _setHost(host, forceDefault = false) {
+    this.host = host;
+    const deviceAlias = this._configAlias();
+    const forkDefault = SshConfig.alias(SSH_SCOPE);
+    const entry = host ? { ...host, knownHostsFile: this.known } : null;
+    this._writeAlias(entry, deviceAlias, deviceAlias);
+    if (deviceAlias !== forkDefault && (forceDefault || this._ownsForkBlock())) this._writeAlias(entry, SSH_SCOPE, forkDefault);
+  }
+
+  // scopeName is what setHost already accepts ('fork', or a per-device alias). keyName is the
+  // alias the block is for, so a shared name has one owner.
+  _writeAlias(entry, scopeName, keyName) {
+    const key = `host:${keyName}`;
+    if (!entry && !mayRemove(key, this)) return;
+    SshConfig.setHost(entry, scopeName);
+    if (entry) claim(key, this);
+    else release(key, this);
+  }
+
+  // The connection object that last installed this unit's SSH state. A later close for an
+  // earlier object is the socket the replacement already took over.
+  _noteInstalled(ctx) {
+    if (!ctx || typeof ctx !== 'object') return;
+    if (!this._sessionCtxs) this._sessionCtxs = new WeakSet();
+    this._sessionCtxs.add(ctx);
+    this._installedCtx = ctx;
+  }
+
+  _staleClose(ctx) {
+    if (!ctx || typeof ctx !== 'object') return false;
+    const current = this.server && this.server.current;
+    if (current && current !== ctx) return true;
+    return !!(this._installedCtx && ctx !== this._installedCtx && this._sessionCtxs && this._sessionCtxs.has(ctx));
+  }
+
+  // Multi-device: its nickname changed (shared/term-names.js): `ssh alexfoxtm-twindesk-<new>` instead, the old entry gone.
   rename(alias) {
     if (!alias || alias === this.alias || this.alias === SshConfig.ALIAS) return;
-    try { SshConfig.setHost(null, this.alias); } catch { /* config not writable */ }
-    const old = this.known;
+    const previous = this._configAlias();
+    const oldKnown = this.known;
+    const previousKey = `host:${previous}`;
+    if (mayRemove(previousKey, this)) {
+      try { SshConfig.setHost(null, previous); } catch { /* config not writable */ }
+      release(previousKey, this);
+    }
     this.alias = alias;
-    this.known = path.join(SSH_DIR, `macshare_known_hosts-${alias}`);
-    try { fs.rmSync(old, { force: true }); } catch { /* gone */ }
-    if (!this.status.ready || !this.host || !this.hostKeys) return;
+    this._syncKnownPath();
+    const dropOld = () => {
+      if (path.resolve(oldKnown) !== path.resolve(this.known)) this._removeKnown(oldKnown);
+    };
+    if (!this.status.ready || !this.host || !this.hostKeys) return dropOld();
     try {
-      fs.writeFileSync(this.known, SshConfig.knownHosts(this.hostKeys, [...new Set([this.alias, SshConfig.ALIAS])]), { mode: 0o600 });
+      this._writeKnown(this._knownText(this.hostKeys));
       this._setHost({ ...this.host, knownHostsFile: this.known });
+      dropOld();
     } catch { /* config not writable */ }
   }
 
-  // Multi-device: this device was just selected; `ssh twindesk` is it now (or nothing, while it isn't ready).
+  // Multi-device: this device was just selected; `ssh alexfoxtm-twindesk` is it now
+  // (or nothing, while it isn't ready). Does not remove this device's own alias.
+  // If this unit is ready but its pin file or host block cannot be written, the fork default is
+  // removed so `ssh alexfoxtm-twindesk` does not keep reaching the previous computer.
   takeDefault() {
-    try { SshConfig.setHost(this.status.ready ? this.host : null); } catch { /* config not writable */ }
+    const forkDefault = SshConfig.alias(SSH_SCOPE);
+    const defaultKey = `host:${forkDefault}`;
+    // A failed pin write clears ready. The peer is still connected and authorized, and this
+    // unit still has the host it learned, so selecting it again retries that local install.
+    const retry = !!(this._retryInstall && this.host && this.server && this.server.current);
+    if (!(this.status.ready && this.host) && !retry) {
+      this._retryInstall = false;
+      try { SshConfig.setHost(null, SSH_SCOPE); } catch { /* config not writable */ }
+      release(defaultKey, this);
+      return;
+    }
+    try {
+      if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
+      this._setHost({ ...this.host, knownHostsFile: this.known }, true);
+      this._retryInstall = false;
+      if (!this.status.ready) {
+        this.status = { ready: true, why: null, user: this.status.user };
+        this.emit('change');
+      }
+    } catch (e) {
+      try { SshConfig.setHost(null, SSH_SCOPE); }
+      catch (clearErr) { console.error(`[ssh] could not clear ${forkDefault}: ${clearErr.message}`); }
+      release(defaultKey, this);
+      console.error(`[ssh] could not install ${forkDefault} for ${this._configAlias()}: ${e.message}`);
+      this._retryInstall = !!(this.host && this.server && this.server.current);
+      this.status = { ready: false, why: e.message, user: this.status.user };
+      this.emit('change');
+    }
   }
 
   _pub() {
@@ -81,6 +216,8 @@ class SshClient extends EventEmitter {
   }
 
   _offer() {
+    // A new address is on its way. The previous local failure belongs to the answer we had.
+    this._retryInstall = false;
     if (!this.enabled || !this.server.current) return;
     try {
       this.server.sendToClient({ t: P.T.SSH_KEY, pub: this._pub() });
@@ -94,6 +231,9 @@ class SshClient extends EventEmitter {
   _onInfo(m, ctx) {
     if (!this.enabled) return;
     if (!m.enabled) {
+      // The peer refused the shell. Drop this unit's fork block and pin. The fork default
+      // goes only when this unit is the selected one (see _ownsForkBlock).
+      this._clearUnitFork();
       this.status = { ready: false, why: m.why || 'not_allowed', user: null };
       return this.emit('change');
     }
@@ -109,7 +249,15 @@ class SshClient extends EventEmitter {
       this.status = { ready: false, why: 'bad answer from the other computer', user: null };
       return this.emit('change');
     }
-    this._writeSsh(ctx, user, port, keys);
+    try {
+      this._writeSsh(ctx, user, port, keys);
+    } catch (e) {
+      console.error(`[ssh] could not write ${this._configAlias()}: ${e.message}`);
+      this.status = { ready: false, why: e.message, user: null };
+      return this.emit('change');
+    }
+    this._retryInstall = false;
+    this._noteInstalled(ctx);
     this.status = { ready: true, why: null, user };
     this.emit('change');
   }
@@ -144,60 +292,64 @@ class SshClient extends EventEmitter {
     return text + (extra.length ? `${extra.join('\n')}\n` : '');
   }
 
+  // Direct mode pins `alexfoxtm-twindesk` only. A mesh device pins its own alias, and the
+  // fork default too while that device is the selected one (or takeDefault just made it so).
+  _knownText(keys, asDefault = this._ownsForkBlock()) {
+    const deviceAlias = this._configAlias();
+    if (deviceAlias === SshConfig.alias(SSH_SCOPE)) return SshConfig.knownHosts(keys, SSH_SCOPE);
+    const names = [deviceAlias];
+    if (asDefault) names.push(SSH_SCOPE);
+    return this._knownLines(keys, names);
+  }
+
   _writeSsh(ctx, user, port, keys) {
-    const names = [this.alias];
-    if (this.alias !== SshConfig.ALIAS) names.push(SshConfig.ALIAS);
-    const fork = this._ownsForkBlock();
-    if (fork && this.known === KNOWN) names.push(SSH_SCOPE);
-    fs.writeFileSync(this.known, this._knownLines(keys, names), { mode: 0o600 });
-    const host = { address: ctx.address, port, user, identityFile: KEY, knownHostsFile: this.known };
-    this._setHost(host);
-    if (!fork) return;
-    if (this.known !== KNOWN) {
-      let prev = '';
-      try { prev = fs.readFileSync(KNOWN, 'utf8'); } catch { /* none yet */ }
-      const label = this._aliasLabel(SSH_SCOPE);
-      const kept = prev.split('\n').filter((l) => l && !l.startsWith(`${label} `)).join('\n');
-      const body = `${kept ? kept.replace(/\n*$/, '\n') : ''}${this._knownLines(keys, [SSH_SCOPE])}`;
-      fs.writeFileSync(KNOWN, body.endsWith('\n') ? body : `${body}\n`, { mode: 0o600 });
-    }
-    SshConfig.setHost({ address: ctx.address, port, user, identityFile: KEY, knownHostsFile: KNOWN }, SSH_SCOPE);
+    this.hostKeys = keys;
+    this._syncKnownPath();
+    this._writeKnown(this._knownText(keys));
+    this._setHost({ address: ctx.address, port, user, identityFile: KEY, knownHostsFile: this.known });
   }
 
   _clearHostBlocks() {
-    try { this._setHost(null); } catch { /* config not writable */ }
-    if (this._ownsForkBlock()) {
-      try { SshConfig.setHost(null, SSH_SCOPE); } catch { /* config not writable */ }
-    }
+    const cleared = null;
+    try { this._setHost(cleared); } catch { /* config not writable */ }
   }
 
-  _clearSsh() {
+  // This unit's fork host block and pin file. The fork default is included only while
+  // _ownsForkBlock() is true, so another device's `ssh alexfoxtm-twindesk` stays.
+  // applySettings (the switch off) and a disconnect or a refused shell share this path.
+  _clearUnitFork() {
     this._clearHostBlocks();
-    try { fs.rmSync(this.known, { force: true }); } catch { /* already gone */ }
-    if (this._ownsForkBlock() && this.known !== KNOWN) {
-      try { fs.rmSync(KNOWN, { force: true }); } catch { /* already gone */ }
-    }
+    this._removeKnown(this.known);
+    this.hostKeys = null;
+  }
+
+  _onClosed(ctx) {
+    if (this._staleClose(ctx)) return;
+    this._clearUnitFork();
+    this._installedCtx = null;
+    this._retryInstall = false;
+    this.status = { ready: false, why: null, user: null };
+    this.emit('change');
   }
 
   // After the "Open shells there" switch changed.
   applySettings() {
     if (this.enabled) return this._offer();
     if (this.server.current) this.server.sendToClient({ t: P.T.SSH_FORGET });
-    this._clearSsh();
+    this._clearUnitFork();
     this.status = { ready: false, why: null, user: null };
     this.emit('change');
   }
 
   openShell() {
     if (!this.status.ready) return;
-    const name = this.alias !== SshConfig.ALIAS ? this.alias : SshConfig.alias(SSH_SCOPE);
+    const name = this._configAlias();
     execFile('/usr/bin/osascript', ['-e', `tell application "Terminal" to do script "ssh ${name}"`, '-e', 'tell application "Terminal" to activate'], () => {});
   }
 
   get view() {
     const forkAlias = SshConfig.alias(SSH_SCOPE);
-    const alias = this.alias !== SshConfig.ALIAS ? this.alias : forkAlias;
-    return { ...this.status, alias, upstreamAlias: SshConfig.ALIAS, forkAlias };
+    return { ...this.status, alias: this._configAlias(), upstreamAlias: SshConfig.ALIAS, forkAlias };
   }
 }
 

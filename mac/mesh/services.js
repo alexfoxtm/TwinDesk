@@ -176,13 +176,14 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   appsRef = apps;
   apps.on('change', () => setImmediate(() => { if (!appsBusy()) appsServeRoute.refresh(); })); // free again: the selection (never inside a move)
   // Terminal, this Mac to another computer: one per computer (shared/papps-mesh.js), each with its own
-  // alias, `ssh twindesk-<name>`, and its own pair's switch; `ssh twindesk` is the selected device's (#313).
+  // alias, `ssh alexfoxtm-twindesk-<name>`, and its own pair's switch; `ssh alexfoxtm-twindesk` is the
+  // selected device's. Upstream's Host twindesk block is left in place (#313).
   const SshConfig = require('../../shared/sshconfig.js');
   const sshClient = require('../../shared/papps-mesh.js').appsSet({
-    selectedId: () => meshHub.selectedId, viewAs: 'getter', empty: { ready: false, why: null, user: null, alias: SshConfig.ALIAS },
+    selectedId: () => meshHub.selectedId, viewAs: 'getter', empty: { ready: false, why: null, user: null, alias: SshConfig.alias('fork') },
     all: ['applySettings'], selected: ['openShell'],
   });
-  let sshAlias = (pid, name) => SshConfig.aliasFor(name, pid); // main.js: the mesh's nicknames (shared/term-names.js)
+  let sshAlias = (pid, name) => SshConfig.aliasFor(name, pid, 'fork'); // main.js: the mesh's nicknames (shared/term-names.js, scope fork)
   const sshUnit = (pid) => {
     const x = meshHub.sessions.get(pid);
     if (!x || P.isPhoneOs(x.peerOs)) return;
@@ -198,10 +199,13 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   };
   meshHub.bus.onPeer('welcome', sshUnit);
   for (const x of meshHub.sessions.list()) if (x.connected) sshUnit(x.id);
-  meshHub.on('selected', (pid) => { // `ssh twindesk`: the selected device's, or none
+  meshHub.on('selected', (pid) => { // `ssh alexfoxtm-twindesk`: the selected device's, or none
     const u = sshClient.byId.get(pid);
     if (u) u.takeDefault();
-    else try { SshConfig.setHost(null); } catch { /* config not writable */ }
+    // No unit (a phone, or nothing selected): drop the fork default alias only.
+    // The unscoped call would delete upstream TwinDesk's Host twindesk block.
+    // Windows and Linux mesh mains still clear that block; their terminal.js owns it.
+    else try { SshConfig.setHost(null, 'fork'); } catch { /* config not writable */ }
   });
   const audioPeer = new Peer(meshHub.audioRoute(), meshHub.server);
   // Sound: an Audio per device, both ways at once (audioset.js); the audio route stays the microphone's.

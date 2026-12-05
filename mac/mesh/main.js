@@ -1436,9 +1436,10 @@ app.whenReady().then(() => {
       onPair: (pid) => consent.changed(pid),
       onAsk: () => pushState(), // a computer asks for a shell here: the Terminal page answers
     });
-    // Nicknames (shared/term-names.js): what each computer goes by in `ssh twindesk-<name>`, the mesh's list.
+    // Nicknames (shared/term-names.js): what each computer goes by in `ssh alexfoxtm-twindesk-<name>`, the mesh's list.
     termNames = require('../../shared/term-names.js').termNames({
       bus: hub.bus, mesh, selfId: id.macId, settings: () => settings, save: () => store.saveSettings(settings),
+      scope: 'fork', // this Mac build. Windows and Linux omit scope and keep Host twindesk-<name>.
       isPhone: (pid) => { const x = hub.sessions.get(pid); return !!x && P.isPhoneOs(x.peerOs); },
       names: () => Object.fromEntries([[id.macId, id.macName], ...hub.peers({ indirect: true }).filter((d) => !P.isPhoneOs(d.os)).map((d) => [d.id, d.name || ''])]),
       onChange: (ids) => {
