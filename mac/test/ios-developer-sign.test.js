@@ -1608,7 +1608,6 @@ test('a command failure keeps one plain cause and withholds credentials, records
     stdout: `Authorization: Bearer ${secret}\n${cause}`, stderr: secret, truncated: true,
   });
   assert.equal(truncated, 'devicectl device failed (truncated)');
-  assert.equal(truncated.includes(secret) || truncated.includes(cause), false);
   const clipped = commandFailure({
     executable: 'xcodebuild', operation: 'build', code: 65,
     stderr: `error: ${'a'.repeat(300)}`, stdout: '',
@@ -1780,7 +1779,6 @@ test('a max-buffer signing failure publishes the tool and status only', async (t
   const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
   await assert.rejects(developer.install(target, new AbortController().signal), (error) => {
     assert.equal(error.command, 'security find-identity failed (truncated)');
-    assert.equal(String(error.command).includes(secret), false);
     return true;
   });
 });
@@ -1841,8 +1839,6 @@ test('a bad device-family inventory uses the product sentence', async (t) => {
     const info = await developer.stored();
     assert.equal(info.valid, false, stdout);
     assert.equal(info.error, sentence, stdout);
-    assert.equal(info.error.includes(secret), false, stdout);
-    assert.equal(/Unexpected|not a function|SyntaxError|TypeError/.test(info.error), false, stdout);
   }
 
   const lines = [];

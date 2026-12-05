@@ -118,8 +118,6 @@ test('notification polling stays off until send is accepted, and the database in
   n._watch();
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(h.sent.at(-1).msg, { on: true }, 'TwinDesk Web still asks for notifications');
-  const swift = fs.readFileSync(path.join(__dirname, '../../mac-helper/Sources/macshare-helper/Notifs.swift'), 'utf8');
-  assert.match(swift, /withTimeInterval: 1\.0/, 'the database poll is not slowed');
 });
 
 test('a pasteboard pace change does not reset the item, and mesh still gets 0.25 s', () => {

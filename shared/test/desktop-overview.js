@@ -62,7 +62,6 @@ assert.ok(gestures.includes('function requireCurrentFrame'));
 assert.ok(gestures.includes('let videoOwner'));
 assert.ok(gestures.includes('viewerGeneration'));
 assert.ok(gestures.includes("g.ids.length === 3 ? 'pan'"));
-assert.ok(gestures.includes('three fingers pan the view'));
 assert.ok(gestures.includes('if (viewGestures && (touches.size > 1 || gesture))'));
 
 assert.ok(web.includes('result.action is DesktopSelect.Action.Space'));

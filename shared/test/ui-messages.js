@@ -127,14 +127,6 @@ test('Messages opens on All for recent notification chats and keeps the carrier 
 });
 
 test('keeps RCS notification history without structured messaging, and hides it once the phone delivers it', () => {
-  const el = (tag, props = {}, children = []) => ({
-    tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
-    style: {}, classList: { add() {}, toggle() {} },
-    addEventListener() {}, focus() {},
-    setAttribute(key, value) { this.attrs[key] = value; },
-    append(...nodes) { this.children.push(...nodes); },
-    replaceChildren(...nodes) { this.children = nodes; },
-  });
   const history = [{ app: 'com.google.android.apps.messaging', at: 4000, title: 'History fixture', body: 'RCS from history' }];
   const state = {
     ui: { chats: true },
@@ -142,33 +134,7 @@ test('keeps RCS notification history without structured messaging, and hides it 
     notifs: { history },
     chats: [{ app: 'com.whatsapp', key: 'wa', name: 'Chat app fixture', at: 1000, items: [{ text: 'WA', at: 1000 }] }],
   };
-  let tab;
-  const UI = {
-    el, state, api: { setChats() {} },
-    tab(def) { tab = def; },
-    hubTop: () => ({ el: el('div'), render() {} }),
-    button(text, onclick) { return el('button', { text, onclick }); },
-    switch: () => ({ set() {} }),
-    select: () => ({ el: el('select'), options() {} }),
-    row: (label, hint) => { const n = el('div'); n.setHint = (t) => { n.hint = t; }; n.setHint(hint); return n; },
-    card: () => el('div'),
-    avatar: () => el('span'),
-    clock: (at) => String(at),
-    hubOn() {},
-    hubAsk() {},
-    hubReady: (s) => s.hub.messages,
-    onShown() {},
-    onDeviceChange() {},
-  };
-  vm.runInNewContext(source, { UI, window: {}, document: { createElement: (tag) => el(tag), createElementNS: () => el('svg') }, clearTimeout, setTimeout, localStorage: { getItem() {} } });
-  const body = el('section');
-  const paint = tab.build(body, {});
-  const pills = body.children[1];
-  const chatsRow = body.children[2] && body.children[2].children && body.children[2].children[0];
-  const chat = body.children[4];
-  const findPill = (label) => pills.children.find((b) => b.text === label);
-  const rows = () => chat.children[0].children[1].children;
-  const snippet = (row) => row.children[1].children[1].text;
+  const { paint, findPill, rows, snippet } = inbox(state);
   paint(state);
   assert.deepEqual(Array.from(rows(), snippet), ['RCS from history', 'WA']);
   assert.equal(findPill('Messages (Chat)').hidden, false);
@@ -542,9 +508,6 @@ test('late photo conversion cannot populate or send in another conversation or r
 });
 
 const fire = (node, type, event = {}) => { for (const fn of node.listeners?.[type] || []) fn(event); };
-const bubbleTexts = (chat) => Array.from(chat.children[1].children[1].children[0].children)
-  .filter((node) => node.class?.startsWith('hub-bubble'))
-  .map((node) => Array.from(node.children, (child) => child.text));
 const hints = (chat) => Array.from(chat.children[1].children[1].children[0].children)
   .filter((node) => node.class === 'hint').map((node) => node.text);
 
@@ -653,7 +616,7 @@ test('a structured conversation fully matched to carrier history keeps its live 
   assert.equal(rows().length, 1);
   rows()[0].onclick();
   received.get('sms.thread')({ id: 'carrier', items: [{ id: 's1', at: 100, body: 'Shared text' }] });
-  assert.deepEqual(bubbleTexts(chat), [['Shared text']], 'no duplicated history');
+  assert.deepEqual(bubbleWords(chat), [['Shared text']], 'no duplicated history');
   const composer = chat.children[1].children[3];
   composer.children[2].children[1].value = 'Synthetic reply';
   fire(composer.children[2].children[1], 'input');
@@ -720,7 +683,7 @@ test('matching older history cannot remove a new send before its failure receipt
   const send = asked.findLast((m) => m.t === 'sms.send');
   received.get('sms.new')({ thread: 'carrier', msg: { id: 's-old', at: Date.now() - 60000, body: 'Same text', out: true } });
   received.get('sms.sent')({ ref: send.ref, ok: false, error: 'No service' });
-  const failed = bubbleTexts(chat).filter((b) => b.some((t) => typeof t === 'string' && t.startsWith('Not sent')));
+  const failed = bubbleWords(chat).filter((b) => b.some((t) => typeof t === 'string' && t.startsWith('Not sent')));
   assert.equal(failed.length, 1, 'the failed send keeps its visible failure row');
 });
 
@@ -737,7 +700,7 @@ test('a captioned attachment MMS does not collapse into a plain text projection'
   received.get('sms.threads')({ items: [{ id: 'carrier', addrs: [dest], at: 5000 }] });
   rows()[0].onclick();
   received.get('sms.thread')({ id: 'carrier', items: [{ id: 'm1', at: 5000, body: 'Caption', attachment: true, parts: [] }] });
-  assert.equal(bubbleTexts(chat).length, 2);
+  assert.equal(bubbleWords(chat).length, 2);
 });
 
 test('a draft follows a newer offer of its proven conversation only, and is never discarded', async () => {
@@ -838,7 +801,6 @@ test('a refused carrier request marks its send failed rather than leaving it sen
   compose.children[2].children[1].value = 'Synthetic text';
   compose.children[3].onclick();
   await new Promise((r) => setImmediate(r));
-  assert.equal(asked.filter((m) => m.t === 'sms.send').length, 1);
   const shown = JSON.stringify(texts.children[1].children[1], (k, v) => (k === 'listeners' ? undefined : v));
   assert.match(shown, /Not sent/, 'the refusal is shown, not retried');
   assert.equal(asked.filter((m) => m.t === 'sms.send').length, 1);
@@ -1549,23 +1511,13 @@ test('a Google group header updates when only the member names change', () => {
 });
 
 test('New message to a known Google one-to-one opens that row in All with the text, never a new send', async () => {
-  let finish;
-  class FileReader {
-    readAsDataURL() { finish = () => { this.result = 'data:image/jpeg;base64,AA=='; this.onload(); }; }
-  }
-  class Image {
-    constructor() { this.naturalWidth = this.naturalHeight = 1; }
-    set src(_) { this.onload(); }
-  }
-  const document = { createElement: () => ({
-    getContext: () => ({ fillRect() {}, drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,AA==',
-  }) };
+  const pics = pictureEnv();
   const state = {
     ui: { chats: true },
     hub: { deviceId: gmPhone, session: 1, messages: true, perm: { messages: { mms: true } } },
     googleMessages: connected([{ id: 'paired', name: 'Fixture person', addrs: [gmDest], reply: true, kind: 'rcs', at: 1000 }]),
   };
-  const { received, asked, paint, texts, chat, rows, findPill } = inbox(state, { googleMessages: async () => true }, { FileReader, Image, document });
+  const { received, asked, paint, texts, chat, rows, findPill } = inbox(state, { googleMessages: async () => true }, pics);
   paint(state);
   received.get('sms.threads')({ nanp: true, items: [{ id: 'carrier', addrs: [gmDest], at: 500 }] });
   findPill('Texts').onclick();
@@ -1576,10 +1528,7 @@ test('New message to a known Google one-to-one opens that row in All with the te
   const chip = compose.children[2].children[0];
   const box = compose.children[2].children[1];
   to.value = '(202) 555-0100';
-  compose.children[4].files = [{ type: 'image/jpeg' }];
-  compose.children[4].onchange();
-  finish();
-  await Promise.resolve();
+  await pics.attach(compose.children[4]);
   assert.equal(chip.hidden, false);
   box.value = 'Synthetic text';
   compose.children[3].onclick();
@@ -1713,7 +1662,7 @@ test('a Google send keeps the caption with its picture and clears only an unchan
   }, pics);
   paint(state);
   rows()[0].onclick();
-  const bubbles = bubbleTexts(chat);
+  const bubbles = bubbleWords(chat);
   assert.equal(bubbles.length, 2, 'the attachment stays its own history row');
   assert.ok(bubbles.some((line) => line.includes('Attachment')));
   assert.ok(bubbles.some((line) => line.includes('Hello')));
