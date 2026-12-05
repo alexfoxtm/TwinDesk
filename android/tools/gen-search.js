@@ -845,8 +845,8 @@ function opensWhen(view, open) {
 }
 
 // A line ending in one of these goes on to the next line: :, ,, ., && or ||, the by of a delegation, a
-// companion modifier, or an else before its branch.
-const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion|else))$/u;
+// companion modifier, an else before its branch, or the where before type constraints.
+const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion|else|where))$/u;
 // The keyword of a class, object or interface at the end of a line. Kotlin takes a name that starts the
 // next line as its name, a soft keyword or a modifier too, but not a hard keyword or an annotation.
 const NAMED_NEXT = /(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface)$/u;
@@ -926,35 +926,58 @@ const DECLARES = new Set(['object', 'class', 'interface']);
 const BEFORE_BRACE = new Set(['try', 'finally', 'init', 'do', 'else', 'when', 'by', '->']);
 const BEFORE_PARENS = new Set(['if', 'when', 'catch', 'while', 'for', 'fun']);
 
-// The keyword whose body or block the bracket after a header (braceHeader) is, as { word, at, end }
-// (offsets in the header), or null for a lambda, a function's body or a call's arguments, which no
-// keyword takes. The header is read from its end, and each block it holds takes a keyword of its own
-// first, so an object expression or a when in a delegation keeps its own brace. A name after . or :: is
-// a member's. A named function, a property or a type alias ends the search: the bracket belongs to that
+// The keyword whose body or block the bracket after a header (braceHeader) is, as { word, at, end, n }
+// (offsets in the header, and the keyword's token number), or null for a lambda, a function's body or a
+// call's arguments, which no keyword takes. The header is read from its end, or from token from back,
+// and each block it holds takes a keyword of its own first, so an object expression or a when in a
+// delegation keeps its own brace. A block may have labels and annotations before it (notify@{ … },
+// @Suppress(…) { … }), and an anonymous function a return type after its (…). A name after . or :: is a
+// member's. A named function, a property or a type alias ends the search: the bracket belongs to that
 // declaration, not to one before it.
-function braceOwner(head) {
+function braceOwner(head, from = Infinity) {
   const tokens = [...head.matchAll(/[\p{L}_][\p{L}\p{Nd}_]*|\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|->|::|\S/gu)];
-  const brace = (n) => n >= tokens.length || tokens[n][0][0] === '{';
-  for (let n = tokens.length - 1, waiting = 1; n >= 0; n--) {
+  const name = (n) => n < tokens.length && /^[\p{L}_]/u.test(tokens[n][0]);
+  const touches = (n) => n + 1 < tokens.length && tokens[n].index + tokens[n][0].length === tokens[n + 1].index;
+  // The token after the labels (name@) and annotations (@Name, @a.b.Name, @Name(…), @[…]) from token n.
+  const skip = (n) => {
+    for (;;) {
+      if (name(n) && touches(n) && tokens[n + 1][0] === '@') n += 2;
+      else if (n < tokens.length && tokens[n][0] === '@' && touches(n) && tokens[n + 1][0][0] === '[') n += 2;
+      else if (n < tokens.length && tokens[n][0] === '@' && touches(n) && name(n + 1)) {
+        n += 2;
+        while (tokens[n]?.[0] === '.' && name(n + 1)) n += 2;
+        if (tokens[n]?.[0][0] === '(' && touches(n - 1)) n++;
+      } else return n;
+    }
+  };
+  const brace = (n) => { n = skip(n); return n >= tokens.length || tokens[n][0][0] === '{'; };
+  // The token after the return type that may follow an anonymous function's (…) at token n - 1.
+  const typed = (n) => {
+    if (tokens[n]?.[0] !== ':') return n;
+    for (n++; name(n) || /^(?:[.?<>,*(]|->)/u.test(tokens[n]?.[0] ?? '{'); n++);
+    return n;
+  };
+  for (let n = Math.min(from, tokens.length - 1), waiting = 1; n >= 0; n--) {
     const t = tokens[n][0];
     if (t[0] === '{') { waiting++; continue; }
     if (n && (tokens[n - 1][0] === '.' || tokens[n - 1][0] === '::')) continue;
     if (t === 'val' || t === 'var' || t === 'typealias' || (t === 'fun' && !(n + 1 < tokens.length && tokens[n + 1][0][0] === '('))) return null;
     const takes = DECLARES.has(t) || (BEFORE_BRACE.has(t) && brace(n + 1))
-      || (BEFORE_PARENS.has(t) && n + 1 < tokens.length && tokens[n + 1][0][0] === '(' && brace(n + 2));
-    if (takes && !--waiting) return { word: t, at: tokens[n].index, end: tokens[n].index + t.length };
+      || (BEFORE_PARENS.has(t) && n + 1 < tokens.length && tokens[n + 1][0][0] === '(' && brace(t === 'fun' ? typed(n + 2) : n + 2));
+    if (takes && !--waiting) return { word: t, at: tokens[n].index, end: tokens[n].index + t.length, n };
   }
   return null;
 }
 
 // Whether the { at open in a view opens an enum entry's body: it stands in an enum class's body before
-// the ; that ends the entries, right after an entry's name and its arguments.
+// the ; that ends the entries, right after an entry's annotations (with a use-site target such as
+// @field:, or grouped as @[…]), its name and its arguments.
+const ENTRY_END = /(?:^|,)\s*(?:@(?:[\p{L}_][\p{L}\p{Nd}_]*\s*:\s*)?(?:\[[^\]]*\]|[\p{L}_][\p{L}\p{Nd}_.]*(?:\s*\([^()]*\))?)\s*)*[\p{L}_][\p{L}\p{Nd}_]*\s*(?:\([^()]*\)\s*)?$/u;
 function enumEntry(view, open) {
   const e = enclosing(view, open);
   if (e < 0 || view[e] !== '{' || !/(?:^|[^\p{L}\p{Nd}_])enum\s+class(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, e))) return false;
   const before = flat(view, e + 1, open);
-  return !before.includes(';')
-    && /(?:^|,)\s*(?:@[\p{L}_][\p{L}\p{Nd}_.]*\s*(?:\([^()]*\)\s*)?)*[\p{L}_][\p{L}\p{Nd}_]*\s*(?:\([^()]*\)\s*)?$/u.test(before);
+  return !before.includes(';') && ENTRY_END.test(before);
 }
 
 // Whether the { at open in a view opens a companion object's body: the object that takes it is marked
@@ -980,17 +1003,21 @@ function instanceBody(view, open) {
 }
 
 // Whether the bracket at open in a view (a { or a () holds no instance of a class around it: anything in
-// a companion object's header or body (its delegation runs with no instance either), or a named object
-// (not an object expression), or a class or interface not marked inner, with its header.
+// a companion object's header or body (its delegation runs with no instance either), or the body or
+// header of a named object (not an object expression) or of a class or interface not marked inner. A
+// bracket that an object expression, a lambda or a block owns is read on outwards: in such a declaration's
+// header (class Panel : Hints by object : Hints { … }) it holds no instance either.
 function withoutOuter(view, open) {
   const head = braceHeader(view, open);
   const companion = COMPANION.exec(head);
   if (companion && !DECLARATION.test(head.slice(companion.index + companion[0].length))) return true;
-  const owner = braceOwner(head);
-  if (!owner) return false;
-  if (owner.word === 'object') return /^\s+[\p{L}_]/u.test(head.slice(owner.end));
-  return (owner.word === 'class' || owner.word === 'interface')
-    && !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*$/u.test(head.slice(0, owner.at));
+  for (let owner = braceOwner(head); owner; owner = braceOwner(head, owner.n - 1)) {
+    if (owner.word === 'object' && /^\s+[\p{L}_]/u.test(head.slice(owner.end))) return true;
+    if (owner.word === 'class' || owner.word === 'interface') {
+      return !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*$/u.test(head.slice(0, owner.at));
+    }
+  }
+  return false;
 }
 
 // The entries of the when whose { is at open in a view: each one's conditions (the trimmed texts
