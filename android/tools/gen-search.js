@@ -45,6 +45,8 @@ const NAME_START = '(?<![\\p{L}\\p{Nd}_])';
 const KEYWORDS = new Set('as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while'.split(' '));
 const ESCAPES = { t: '\t', b: '\b', n: '\n', r: '\r', "'": "'", '"': '"', '\\': '\\', $: '$' };
 const isBreak = (c) => c === '\n' || c === '\r';
+// Words whose @label names a label, not a call: return@row, this@row.
+const JUMPS = new Set(['return', 'break', 'continue', 'this', 'super']);
 
 // The index of the last character of the string literal at i ("…", """…""", or Kotlin 2's $$"…"
 // whose templates need that many dollars). A template is stepped over whole: ${…} with any tokens
@@ -132,8 +134,8 @@ function skipBlock(code, i) {
 
 // The code as the scans below read it, at the same offsets. Comments are blanks, their line breaks
 // too, in both forms. In the view, a string or char keeps only its opening quote, so it still reads as
-// one token, and a `backtick name` reads as the bare name, or as ___ when it is not a plain name or is
-// spelled like a keyword.
+// one token, and a `backtick name` reads as the bare name where it starts (return@`row` stays a
+// label), or as ___ when it is not a plain name or is spelled like a keyword.
 function blankOut(code, view) {
   let out = '';
   for (let i = 0; i < code.length; i++) {
@@ -144,22 +146,62 @@ function blankOut(code, view) {
     else if (!view) out += text;
     else if (code[i] === '`') {
       const name = text.slice(1, -1);
-      out += ' ' + (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !KEYWORDS.has(name) ? name : '_'.repeat(name.length)) + ' ';
+      out += (/^[\p{L}_][\p{L}\p{Nd}_]*$/u.test(name) && !KEYWORDS.has(name) ? name : '_'.repeat(name.length)) + '  ';
     } else out += code[i] + text.slice(1).replace(/[^\r\n]/g, ' ');
     i = end;
   }
   return out;
 }
 
-// Whether offset at in a view is at statement level: inside { } or none, not inside ( ) or [ ],
-// where Kotlin reads on past a line break.
-function statementLevel(view, at) {
-  const open = [];
-  for (let i = 0; i < at; i++) {
-    if ('([{'.includes(view[i])) open.push(view[i]);
-    else if (')]}'.includes(view[i])) open.pop();
+// Whether the { at i in a view opens a when's entries: when { or when (subject) {.
+function opensWhen(view, i) {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(view[k])) k--;
+  if (view[k] === ')') {
+    for (let depth = 0; k >= 0; k--) {
+      if (view[k] === ')') depth++;
+      else if (view[k] === '(' && !--depth) break;
+    }
+    k--;
+    while (k >= 0 && /\s/.test(view[k])) k--;
   }
-  return !open.length || open[open.length - 1] === '{';
+  return k >= 3 && view.slice(k - 3, k + 1) === 'when' && !NAME_CHAR.test(view[k - 4] || '');
+}
+
+// Whether a line break at offset at in a view ends the expression there: at statement level (inside
+// { } or none) and in a when entry's body, but not inside ( ), [ ] or a when entry's condition, where
+// Kotlin reads on. An entry's body ends at a ; or at a line break after it starts.
+function statementLevel(view, at) {
+  const open = []; // '(', '[', '{', or a when's entries as { body, started }
+  for (let i = 0; i < at; i++) {
+    const c = view[i];
+    const top = open[open.length - 1];
+    if (typeof top === 'object' && top.body && !/\s/.test(c)) top.started = true;
+    if (c === '(' || c === '[') open.push(c);
+    else if (c === '{') open.push(opensWhen(view, i) ? { body: false, started: false } : '{');
+    else if (c === ')' || c === ']' || c === '}') open.pop();
+    else if (typeof top !== 'object') continue;
+    else if (c === '-' && view[i + 1] === '>') { top.body = true; top.started = false; i++; }
+    else if (c === ';' || (isBreak(c) && top.started)) top.body = false;
+  }
+  const last = open[open.length - 1];
+  return !last || last === '{' || (typeof last === 'object' && last.body);
+}
+
+// Whether the name at offset at in a view can be called there: not an annotation (@Name), not a label
+// after return, break, continue, this or super, not a callable reference (::Name). A label in front,
+// label@Name(), still calls it.
+function callee(view, at) {
+  const before = view.slice(Math.max(0, at - 200), at);
+  const label = /(?:^|[^\p{L}\p{Nd}_])([\p{L}\p{Nd}_]*)@$/u.exec(before);
+  if (label) return label[1] !== '' && !JUMPS.has(label[1]);
+  return !/::\s*$/.test(before);
+}
+
+// The matches of re in a view that are calls (re's match ends at the call's ( or {): the name can be
+// called there, and no line break that ends the expression parts it from its ( or {.
+function* callsIn(view, re) {
+  for (const m of view.matchAll(re)) if (callee(view, m.index) && !(/[\r\n]/.test(m[0]) && statementLevel(view, m.index))) yield m;
 }
 
 // The ) that closes the ( at i in a view.
@@ -185,7 +227,8 @@ function literal(code, i) {
     if (c === '$') {
       let run = 1;
       while (code[j + run] === '$') run++;
-      if (run >= need && /[\p{L}_`{]/u.test(code[j + run] || '')) return null;
+      const next = j + run;
+      if (run >= need && (code[next] === '{' || (code[next] === '`' && skipName(code, next) > next) || /^[\p{L}_]/u.test(code.slice(next, next + 2)))) return null;
       s += '$'.repeat(run);
       j += run - 1;
     } else if (c !== '\\') s += c;
@@ -222,15 +265,10 @@ function title(fn, i) {
   return arg && (fn.view[arg.next] === ',' || fn.view[arg.next] === ')') ? arg.title : null;
 }
 
-// Whether a function calls call(tr("label"), …) as code. At statement level a line break between the
-// name and its ( ends the expression there, so that is no call.
+// Whether a function calls call(tr("label"), …), a call as callsIn reads one.
 function renders(fn, call, label) {
   if (!fn) return false;
-  const re = new RegExp(NAME_START + call + '\\s*\\(', 'gu');
-  for (let m; (m = re.exec(fn.view));) {
-    if (/[\r\n]/.test(m[0]) && statementLevel(fn.view, m.index)) continue;
-    if (title(fn, m.index + m[0].length) === label) return true;
-  }
+  for (const m of callsIn(fn.view, new RegExp(NAME_START + call + '\\s*\\(', 'gu'))) if (title(fn, m.index + m[0].length) === label) return true;
   return false;
 }
 
@@ -290,15 +328,13 @@ function settings(already) {
       if (page === 'Overview' && CONNECTION_ONLY.has(f)) continue;
       const shape = fns[f].view;
       let card = '';
-      const re = new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu');
-      let m;
-      while ((m = re.exec(shape))) {
+      for (const m of callsIn(shape, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'))) {
         if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
         const t = title(fns[f], m.index + m[0].length);
         if (m[1] === 'MacCard') { card = t === null ? '' : t; if (t !== null) add(t, page, ''); }
         else if (t !== null) add(t, page, card);
       }
-      for (const c of shape.matchAll(new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
+      for (const c of callsIn(shape, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
