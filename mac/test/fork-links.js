@@ -1,0 +1,165 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Fork links (alexfoxtm-twindesk://) are claimed and dispatched. Upstream macshare:// links are not.
+// The handlers under test are the production functions in mac/main.js and mac/mesh/main.js.
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const { test } = require('node:test');
+
+const root = path.join(__dirname, '..', '..');
+const FolderMenu = require(path.join(root, 'shared', 'foldermenu.js'));
+
+function cut(source, begin, end) {
+  const a = source.indexOf(begin);
+  const b = source.indexOf(end, a + begin.length);
+  assert.ok(a >= 0 && b > a, begin);
+  return source.slice(a, b);
+}
+
+// Direct and Mesh both: phone/Dock dispatch, the scheme guard, and the cold linkQueue.
+// Mesh also registers the Finder listener that shares a folder and asks who receives files.
+function load(source, mesh) {
+  const parts = [
+    cut(source, 'let pendingPhoneApp = null;', 'let defaultIf'),
+    cut(source, 'function handleSendLink(url)', '// The menu\'s Share Screen'),
+    cut(source, 'function shareFolder(dir)', 'function loadHub()'),
+  ];
+  if (mesh) parts.push(cut(source, 'let folderQueue = [];', '// TwinDesk Web in Multi-device'));
+  const drain = cut(source, 'for (const url of linkQueue.splice(0))', "// The hotkey's double-tap");
+  assert.match(parts[0], /function handleLink\(url\)/);
+  assert.match(parts[0], /e\.preventDefault\(\)/);
+  assert.match(parts[2], /folders\.ask\(dir\)/);
+  if (mesh) assert.match(parts[3], /send\('sendPick'/);
+  else assert.match(parts[1], /function sendLinkFiles\(paths\)/);
+  return { parts, drain };
+}
+
+function exercise(mesh) {
+  const source = fs.readFileSync(path.join(__dirname, mesh ? '../mesh/main.js' : '../main.js'), 'utf8');
+  const { parts, drain } = load(source, mesh);
+  const seen = [];
+  const hudNotes = [];
+  let timer = null;
+  const app = new EventEmitter();
+  const peer = { current: { name: 'Peer' } };
+  const svc = {
+    pcApps: { openFromLink(id) { seen.push(['pc', id]); } },
+    phone: {
+      connected: true,
+      connecting: false,
+      bridge: { state: 'ready' },
+      apps: [{ id: 'com.example.app', name: 'Example' }],
+      nearby() { return []; },
+    },
+    phoneViews: { openApp(pkg, name) { seen.push(['phone', pkg, name]); } },
+    net: { onBle: false },
+  };
+  const ctx = vm.createContext({
+    app,
+    FolderMenu,
+    peer,
+    svc,
+    settings: { papps: { on: true } },
+    hud: { show(...args) { hudNotes.push(args); } },
+    actions: {
+      sendFiles(paths) { seen.push(['send', ...paths]); },
+      setPcApps(v) { seen.push(['papps', v]); },
+    },
+    folders: { ask(dir) { seen.push(['folder', dir]); } },
+    win: {
+      isDestroyed: () => false,
+      webContents: { send(ch, payload) { seen.push([ch, payload]); } },
+    },
+    showWindow() {},
+    setTimeout(fn) { timer = fn; return fn; },
+    clearTimeout(fn) { if (timer === fn) timer = null; },
+  });
+  for (const part of parts) vm.runInContext(part, ctx);
+  const label = mesh ? 'Mesh' : 'Direct';
+  const clear = () => { seen.length = 0; hudNotes.length = 0; };
+  const flush = () => { const fn = timer; timer = null; if (fn) fn(); };
+  const open = (url) => {
+    let claimed = false;
+    app.emit('open-url', { preventDefault() { claimed = true; } }, url);
+    return claimed;
+  };
+  const queued = () => vm.runInContext('linkQueue.length', ctx);
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fork-link-'));
+  const dir = path.resolve(base, 'My Folder', 'Документы');
+  const file = path.resolve(dir, 'отчёт.txt');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, 'x');
+  const hex = (p) => Buffer.from(p).toString('hex');
+  const fork = 'alexfoxtm-twindesk://';
+  const up = 'macshare://';
+  const folderUrl = `share-folder?h=${hex(dir)}`;
+  const sendUrl = `send-files?h=${hex(file)}`;
+  const kinds = [folderUrl, sendUrl, 'pc-app/dock-id', 'pc-app/phone%3Acom.example.app'];
+  try {
+    for (const kind of kinds) {
+      assert.equal(open(up + kind), false, `${label} ignores macshare ${kind} without preventDefault`);
+      assert.deepEqual(seen, [], label);
+      assert.deepEqual(hudNotes, [], label);
+    }
+
+    clear();
+    assert.equal(open(fork + folderUrl), true, `${label} claims share-folder`);
+    assert.deepEqual(seen, [['folder', dir]], `${label} share-folder keeps spaces and non-ASCII`);
+
+    clear();
+    assert.equal(open(fork + sendUrl), true, `${label} claims send-files`);
+    if (mesh) {
+      assert.deepEqual(seen, [], `${label} waits for the recipient picker`);
+      flush();
+      assert.deepEqual(seen.map(([ch, payload]) => [ch, Array.from(payload)]), [['sendPick', [file]]], `${label} send-files keeps spaces and non-ASCII`);
+      flush();
+      assert.deepEqual(seen.map(([ch, payload]) => [ch, Array.from(payload)]), [['sendPick', [file]]], `${label} asks once`);
+    } else {
+      assert.deepEqual(seen, [['send', file]], `${label} sends to the connected peer and keeps spaces and non-ASCII`);
+      clear();
+      peer.current = null;
+      assert.equal(open(fork + sendUrl), true, `${label} claims send-files with no peer`);
+      assert.deepEqual(seen, [], `${label} does not send with no peer`);
+      assert.equal(hudNotes.length, 1, `${label} says it is not connected`);
+      assert.equal(hudNotes[0][0], 'away');
+      assert.equal(hudNotes[0][1].key, 'Not connected');
+      assert.equal(hudNotes[0][2].key, 'Open TwinDesk on the other computer first');
+      peer.current = { name: 'Peer' };
+    }
+
+    clear();
+    assert.equal(open(fork + 'pc-app/dock-id'), true, `${label} claims a Dock app`);
+    assert.deepEqual(seen, [['pc', 'dock-id']], `${label} opens the Dock app`);
+
+    clear();
+    assert.equal(open(fork + 'pc-app/phone%3Acom.example.app'), true, `${label} claims a phone app`);
+    assert.deepEqual(seen, [['phone', 'com.example.app', 'Example']], `${label} opens the phone app`);
+
+    clear();
+    ctx.svc = null;
+    assert.equal(open(fork + 'pc-app/queued'), true, `${label} claims a link before it is ready`);
+    assert.equal(queued(), 1, `${label} queues one link`);
+    assert.deepEqual(seen, [], `${label} does not dispatch while waiting`);
+    assert.equal(open(up + 'pc-app/queued'), false, `${label} does not queue macshare`);
+    assert.equal(queued(), 1, `${label} macshare does not join the queue`);
+    ctx.svc = svc;
+    vm.runInContext(drain, ctx);
+    assert.equal(queued(), 0, `${label} queue is emptied`);
+    assert.deepEqual(seen, [['pc', 'queued']], `${label} handles the queued link once`);
+    vm.runInContext(drain, ctx);
+    assert.deepEqual(seen, [['pc', 'queued']], `${label} does not handle the queued link again`);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+test('fork links are claimed and dispatched; macshare links are ignored', () => {
+  exercise(false);
+  exercise(true);
+});
