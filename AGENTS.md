@@ -26,7 +26,7 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 
 ## 1.2 Delivery and signing
 
-- **Push and fast-forward merge only to the fork, `github.com/alexfoxtm/TwinDesk`.** Check `git remote -v` first and push to the remote with that URL: in the owner's checkout both `alexfoxtm` and `origin` point there, and in a fresh clone it is `origin`. Never push to `upstream` (`InukaAsith/TwinDesk`). Never force-push.
+- **Push and fast-forward merge only to the fork, `github.com/alexfoxtm/TwinDesk`.** Check `git remote -v` first and push to the remote with that URL: in the owner's checkout both `alexfoxtm` and `origin` point there, and in a fresh clone it is `origin`. Never push to `upstream` (`InukaAsith/TwinDesk`) or `duodesk` (`0xCodez/DuoDesk`). Never force-push.
 - **Keep every fork feature.** Losing one counts as High.
 - **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` signs ad-hoc only when `MAC_ADHOC=1` is set and `MAC_IDENTITY` is not; `MAC_ADHOC=1` skips the pinned certificate even when it is configured. Do not set it.
 - **Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise.** It is `CURRENT_PROJECT_VERSION`. macOS and iOS use it as `CFBundleVersion`. Android adds 100000 for `versionCode`.
@@ -107,7 +107,7 @@ There is no root `budgets.json` yet. Add one, and a copy of `check_budgets.py`, 
 
 ## 2.1 What it is
 
-TwinDesk is cross-platform device continuity for one desk: **macOS, iPhone, iPad, Android phones and foldables, Windows, Linux, Android TV, and Web.** Pair the devices, then turn on the features those devices may share: pointer and keyboard, screens, files, clipboard, notifications, and phone apps. This repository is **alexfoxtm's fork** of InukaAsith/TwinDesk (`github.com/alexfoxtm/TwinDesk`), GPL-3.0. Fork device identities, the embedded network, and Apple device support live here; the adopted upstream commits are in `UPSTREAMS.md`.
+TwinDesk is cross-platform device continuity for one desk: **macOS, iPhone, iPad, Android phones and foldables, Windows, Linux, Android TV, and Web.** Pair the devices, then turn on the features those devices may share: pointer and keyboard, screens, files, clipboard, notifications, and phone apps. This repository is **alexfoxtm's fork** of InukaAsith/TwinDesk (`github.com/alexfoxtm/TwinDesk`), GPL-3.0. Fork device identities, the embedded network, and Apple device support live here; it has two upstreams, InukaAsith/TwinDesk and 0xCodez/DuoDesk, and takes the better of the two for each area. The rules for that and the adopted commits are in `UPSTREAMS.md`; read its Rules before porting anything.
 
 ## 2.2 Shape
 

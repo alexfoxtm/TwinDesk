@@ -1,5 +1,25 @@
 # TwinDesk upstream ports
 
+## Rules
+
+This fork has two upstreams. Both are GPL-3.0.
+
+| Remote | Repository | What it is |
+| --- | --- | --- |
+| `upstream` | [InukaAsith/TwinDesk](https://github.com/InukaAsith/TwinDesk) | The original TwinDesk. The fork started from it. |
+| `duodesk` | [0xCodez/DuoDesk](https://github.com/0xCodez/DuoDesk) | The Aurora redesign of TwinDesk. |
+
+Add the second remote with `git remote add duodesk https://github.com/0xCodez/DuoDesk.git`. Both remotes are read-only for us: fetch from them, never push to them.
+
+1. **Take the better of the two.** For each area (a feature, a screen, a fix), compare TwinDesk, DuoDesk and what the fork has, and bring in the one that works best for the owner's devices. When both changed the same thing, don't merge both: pick one and say why in the table below. When neither is better than the fork, skip it and record that.
+2. **Port into the fork; don't merge branches.** Bring a change in as a port or an adaptation on a fork branch. Don't `git merge` an upstream branch into `main`, because both upstreams rewrite files the fork has changed.
+3. **Fork features win.** A port must keep every fork feature: the fork's app identities and the `alexfoxtm-twindesk://` scheme, fork-scoped SSH entries, the embedded network, Apple device support, and the owner's Mac, iPhone, iPad and Galaxy fixes. Losing one is a High finding. If an upstream change can't fit without losing one, adapt it or skip it.
+4. **Skip what isn't ours.** Leave out upstream changelog hunks, release banners, version bumps, update channels, and signing or store settings. The fork keeps its own build number in `ios/ForkBuild.xcconfig`.
+5. **Record every decision here.** One table row per upstream commit or release: the commit link, its author, and what the fork did (ported, adapted, or skipped, with the reason). Give the fork base and the upstream head you compared against. Keep the original authors' credit in the row and the licence headers in the files.
+6. **Check before porting.** Fetch both remotes and compare from the last head recorded below, so nothing is ported twice or missed.
+7. **Review and test like any other change.** A port gets one review, and its affected tests run before it reaches `main`. Anything that changes what the owner sees goes on the test list.
+8. **Nothing goes back without the owner's word.** Don't open a pull request or an issue on either upstream, and don't push there, unless the owner asks for that exact change.
+
 ## Adopted changes
 
 December 1, 2026. Source is [InukaAsith/TwinDesk](https://github.com/InukaAsith/TwinDesk), compared
