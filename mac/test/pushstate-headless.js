@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
+const { createWatch } = require('../win-watch');
 
 const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
 const start = main.indexOf('let pushQueued = false;');
@@ -35,20 +36,15 @@ function run({ win }) {
     calls.push(name);
     return {};
   };
-  const counted = (name) => ({
-    get view() { return touch(name); },
-    view() { return touch(name); },
-    state: {},
-  });
   const svcTarget = {
     kvm: { get view() { return { where: 'home' }; }, server: { current: { id: 'phone' } } },
     fileClip: { syncConnected(on) { calls.push(['clip', !!on]); }, get view() { return {}; } },
-    notifs: counted('notifs'),
-    history: counted('history'),
-    chats: { ...counted('chats'), messaging: () => false },
+    notifs: { get view() { return touch('notifs'); } },
+    history: { view: () => touch('history') },
+    chats: { view: () => touch('chats'), messaging: () => false },
     googleMessages: { sync() {}, view: () => null },
-    drop: counted('drop'),
-    fileSend: counted('fileSend'),
+    drop: { announceRelayReady() {}, get view() { return touch('drop'); } },
+    fileSend: { get view() { return touch('fileSend'); } },
   };
   const svc = new Proxy(svcTarget, {
     get(target, key) {
@@ -59,6 +55,7 @@ function run({ win }) {
   const state = { helper: {}, notifs: { stale: true } };
   const sent = [];
   const box = {
+    controlWatch: createWatch(),
     server: { lockviewRefresh() { calls.push('lockview'); } },
     setImmediate(fn) { fn(); },
     get win() { return slot.win; },
