@@ -37,15 +37,22 @@ const CONNECTION_LABELS = new Map([
 // too. The Doctor walk files them on Connection.
 const ALSO_ON = [['Screen', 'Overview', 'PeerPage', 'row'], ['Messages', 'Overview', 'PeerPage', 'row']];
 
-// The index of the last character of the string literal at i ("…" or """…"""). A ${…} template is
-// stepped over whole, with any strings, chars and comments inside it. An unterminated "…" ends at
-// its line, an unterminated """…""" at the end of the code.
+// The index of the last character of the string literal at i ("…", """…""", or Kotlin 2's $$"…"
+// whose templates need that many dollars). A ${…} template is stepped over whole, with any tokens
+// inside it. An unterminated "…" ends at its line, an unterminated """…""" at the end of the code.
 function skipString(code, i) {
   const raw = code.startsWith('"""', i);
+  let need = 0;
+  for (let k = i - 1; code[k] === '$'; k--) need++;
+  if (need < 2) need = 1;
   for (let j = i + (raw ? 3 : 1); j < code.length; j++) {
     const c = code[j];
-    if (c === '$' && code[j + 1] === '{') j = skipBlock(code, j + 1);
-    else if (raw) {
+    if (c === '$') {
+      let run = 1;
+      while (code[j + run] === '$') run++;
+      if (run >= need && code[j + run] === '{') j = skipBlock(code, j + run);
+      else j += run - 1;
+    } else if (raw) {
       if (code.startsWith('"""', j)) {
         while (code[j + 3] === '"') j++;
         return j + 2;
@@ -57,9 +64,9 @@ function skipString(code, i) {
   return code.length - 1;
 }
 
-// A char literal at i ('"', '\n', '}'): the index of its closing quote, or i when it is not one.
+// A char literal at i ('a', '"', '\'', 'A'): the index of its closing quote, or i when it is not one.
 function skipChar(code, i) {
-  const end = code[i + 1] === '\\' ? code.indexOf("'", i + 2) : i + 2;
+  const end = code[i + 1] !== '\\' ? i + 2 : i + (code[i + 2] === 'u' ? 7 : 3);
   return code[end] === "'" ? end : i;
 }
 
@@ -72,83 +79,93 @@ function skipComment(code, i) {
   return code.length - 1;
 }
 
-// The } that closes the { at i, past the strings, chars and comments between them.
+// The last index of the token at i that can hold braces, quotes or comment markers (a string, a char,
+// a `backtick name` or a comment), or i when no such token starts there.
+function skipToken(code, i) {
+  const c = code[i];
+  if (c === '"') return skipString(code, i);
+  if (c === "'") return skipChar(code, i);
+  if (c === '`') {
+    const end = code.indexOf('`', i + 1);
+    return end < 0 || code.slice(i, end).includes('\n') ? i : end;
+  }
+  if (c === '/' && code[i + 1] === '/') {
+    const end = code.indexOf('\n', i);
+    return end < 0 ? code.length - 1 : end - 1;
+  }
+  if (c === '/' && code[i + 1] === '*') return skipComment(code, i);
+  return i;
+}
+
+// The } that closes the { at i, past the tokens between them.
 function skipBlock(code, i) {
   let depth = 0;
   for (let j = i; j < code.length; j++) {
-    const c = code[j];
-    if (c === '"') j = skipString(code, j);
-    else if (c === "'") j = skipChar(code, j);
-    else if (code.startsWith('//', j)) { j = code.indexOf('\n', j); if (j < 0) return code.length - 1; }
-    else if (code.startsWith('/*', j)) j = skipComment(code, j);
-    else if (c === '{') depth++;
-    else if (c === '}' && !--depth) return j;
+    const end = skipToken(code, j);
+    if (end > j) j = end;
+    else if (code[j] === '{') depth++;
+    else if (code[j] === '}' && !--depth) return j;
   }
   return code.length - 1;
 }
 
-// Kotlin with its comments blanked out (strings and line breaks kept), so a commented-out call is not code.
-function uncomment(code) {
+// code with its comments (blank: true) or all its tokens blanked out, line breaks kept, at the same offsets.
+function blankOut(code, all) {
   let out = '';
   for (let i = 0; i < code.length; i++) {
-    let end = i;
-    let blank = false;
-    if (code[i] === '"') end = skipString(code, i);
-    else if (code[i] === "'") end = skipChar(code, i);
-    else if (code.startsWith('//', i)) { end = code.indexOf('\n', i) - 1; if (end < i) end = code.length - 1; blank = true; }
-    else if (code.startsWith('/*', i)) { end = skipComment(code, i); blank = true; }
+    const end = skipToken(code, i);
     const text = code.slice(i, end + 1);
-    out += blank ? text.replace(/[^\n]/g, ' ') : text;
+    out += end > i && (all || code[i] === '/') ? text.replace(/[^\n]/g, ' ') : text;
     i = end;
   }
   return out;
 }
 
-// Whether body calls `call(tr("label"), …)` as code (outside strings) with that tr() as its whole first argument.
-function renders(body, call, label) {
-  const lit = 'tr(' + JSON.stringify(label) + ')';
-  const blank = (k) => { while (k < body.length && /\s/.test(body[k])) k++; return k; };
-  for (let i = 0; body && i < body.length; i++) {
-    if (body[i] === '"') { i = skipString(body, i); continue; }
-    if (body[i] === "'") { i = skipChar(body, i); continue; }
-    if (!body.startsWith(call, i) || /\w/.test(body[i - 1] || '')) continue;
-    let k = blank(i + call.length);
-    if (body[k] !== '(') continue;
+// Whether a function calls `call(tr("label"), …)` as code, with that tr() as the whole first argument.
+// The call is found in fn.view (every token blanked), the literal and the blanks between in fn.code
+// (comments already blanked there, strings kept).
+function renders(fn, call, label) {
+  if (!fn) return false;
+  const { code, view } = fn;
+  const word = JSON.stringify(label);
+  const blank = (k) => { while (k < code.length && /\s/.test(code[k])) k++; return k; };
+  const re = new RegExp('\\b' + call + '\\s*\\(', 'g');
+  for (let m; (m = re.exec(view));) {
+    let k = blank(m.index + m[0].length);
+    if (!view.startsWith('tr', k) || /\w/.test(view[k + 2] || '')) continue;
+    k = blank(k + 2);
+    if (view[k] !== '(') continue;
     k = blank(k + 1);
-    if (!body.startsWith(lit, k)) continue;
-    k = blank(k + lit.length);
-    if (body[k] === ',' || body[k] === ')') return true;
+    if (!code.startsWith(word, k) || skipString(code, k) !== k + word.length - 1) continue;
+    k = blank(k + word.length);
+    if (view[k] !== ')') continue;
+    k = blank(k + 1);
+    if (view[k] === ',' || view[k] === ')') return true;
   }
   return false;
 }
 
-// Kotlin's functions and their bodies (braces matched outside strings and comments).
-function functions(code) {
+// Kotlin's functions: each one's body as code and as view (tokens blanked), matched on the view.
+function functions(code, view) {
   const out = {};
   const re = /\bfun\s+(?:[A-Za-z_.<>]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
   let m;
-  while ((m = re.exec(code))) {
+  while ((m = re.exec(view))) {
     let i = m.index + m[0].length;
     let depth = 1; // the parameter list
-    for (; i < code.length && depth; i++) {
-      const c = code[i];
-      if (c === '(') depth++;
-      else if (c === ')') depth--;
-      else if (c === '"') i = skipString(code, i);
+    for (; i < view.length && depth; i++) {
+      if (view[i] === '(') depth++;
+      else if (view[i] === ')') depth--;
     }
-    while (i < code.length && code[i] !== '{' && code[i] !== '=' && code[i] !== '\n') i++;
-    if (code[i] !== '{') continue;
+    while (i < view.length && view[i] !== '{' && view[i] !== '=' && view[i] !== '\n') i++;
+    if (view[i] !== '{') continue;
     const start = i;
     depth = 0;
-    for (; i < code.length; i++) {
-      const c = code[i];
-      if (c === '"') { i = skipString(code, i); continue; }
-      if (c === '/' && code[i + 1] === '/') { i = code.indexOf('\n', i); if (i < 0) i = code.length; continue; }
-      if (c === '/' && code[i + 1] === '*') { i = code.indexOf('*/', i) + 1; continue; }
-      if (c === '{') depth++;
-      else if (c === '}' && !--depth) break;
+    for (; i < view.length; i++) {
+      if (view[i] === '{') depth++;
+      else if (view[i] === '}' && !--depth) break;
     }
-    if (!out[m[1]]) out[m[1]] = code.slice(start, i + 1);
+    if (!out[m[1]]) out[m[1]] = { code: code.slice(start, i + 1), view: view.slice(start, i + 1) };
   }
   return out;
 }
@@ -168,12 +185,13 @@ function trArg(body, i) {
 
 function settings(already) {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
-  const code = uncomment(files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n'));
-  const fns = functions(code);
+  const code = blankOut(files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n'), false);
+  const view = blankOut(code, true);
+  const fns = functions(code, view);
   for (const name of CONNECTION_ONLY) if (!fns[name]) throw new Error(`gen-search: ${name} is not in the Android sources`);
   for (const [label, [owner, call]] of CONNECTION_LABELS) if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
   for (const [label, , owner, call] of ALSO_ON) if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
-  const roots = [...code.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
+  const roots = [...view.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
   const seen = new Set(already);
   const out = [];
   const add = (t, page, card) => {
@@ -190,17 +208,17 @@ function settings(already) {
       if (visited.has(f) || !fns[f]) continue;
       visited.add(f);
       if (page === 'Overview' && CONNECTION_ONLY.has(f)) continue;
-      const body = fns[f];
+      const { code: body, view: shape } = fns[f];
       let card = '';
       const re = /\b(MacCard|SwitchRow|MacRow)\s*(\(|\{)/g;
       let m;
-      while ((m = re.exec(body))) {
+      while ((m = re.exec(shape))) {
         if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
         const title = trArg(body, m.index + m[0].length);
         if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, ''); }
         else if (title !== null) add(title, page, card);
       }
-      for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
+      for (const c of shape.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
