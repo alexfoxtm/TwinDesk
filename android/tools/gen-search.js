@@ -844,17 +844,56 @@ function opensWhen(view, open) {
   return k >= 3 && keywordAt(view, k - 3, 'when');
 }
 
+// A line ending in one of these goes on to the next line: :, ,, ., && or ||, the by of a delegation, a
+// companion modifier, or the keyword of a class, object or interface before its name.
+const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion)|(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface))$/u;
+// A line starting with one of these goes on from the line before, as Kotlin reads a header: :, ,, a
+// member access (. or ?.), ?:, && or ||, or as, by, where, else, catch or finally.
+const GOES_ON_LINE = /^(?::|,|\.(?![.\d])|\?[.:]|&&|\|\||(?:as|by|where|else|catch|finally)(?![\p{L}\p{Nd}_]))/u;
+// What follows a } that a delegation can go on after: a member access, ?:, !!, a call, as, an else with
+// a branch, a comma before the next supertype, or a where clause.
+const AFTER_BLOCK = /^\s*(?:[.,(]|\?[.:]|!!|(?:as|else|where)(?![\p{L}\p{Nd}_]))/u;
+// companion object, as a pair of words.
+const COMPANION = /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u;
+// The end of a header's text that still waits for a body of its own: an object expression whose body
+// has not come yet, a when, an if, else, try, catch or finally, or a by (whose delegate is a lambda).
+const WAITS_FOR_BODY = /(?:(?:^|[^\p{L}\p{Nd}_])object(?![\p{L}\p{Nd}_])[^{]*|(?:^|[^\p{L}\p{Nd}_])(?:(?:when|if|catch)\s*(?:\(\s*\))?|else|try|finally|by))\s*$/u;
+
+// The text of a view from from to to, with what its brackets and braces hold blanked out.
+function flat(view, from, to) {
+  let out = '';
+  for (let i = from, depth = 0; i < to; i++) {
+    if (')]}'.includes(view[i])) depth--;
+    out += depth ? ' ' : view[i];
+    if ('([{'.includes(view[i])) depth++;
+  }
+  return out;
+}
+
+// Whether a header's text up to a { leaves that { to the delegate of a class's or object's by: after its
+// last by, an object expression, a when, an if, else, try, catch or finally, or the by itself (a lambda)
+// waits for the brace.
+function delegateBrace(before) {
+  let by = -1;
+  for (const m of before.matchAll(/(?:^|[^\p{L}\p{Nd}_])by(?![\p{L}\p{Nd}_])/gu)) by = m.index;
+  return by >= 0 && /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(before.slice(0, by + 1))
+    && WAITS_FOR_BODY.test(before.slice(by));
+}
+
 // The header of the { at open in a view, with what its brackets and braces hold blanked out. It runs
 // back from the brace (or from the line before, for a brace on a line of its own) past brackets and type
-// arguments opened on earlier lines, past braces that close right before the brace or before an else,
-// catch or finally on the same line (an object expression or a when in a delegation, the earlier blocks
-// of an if or try), and past a line break that a supertype list, a delegation, a where clause or a
-// companion modifier continues across (a line ending in :, ,, by or companion, or the next one starting
-// with :, ,, by or where).
+// arguments opened on earlier lines, past a line break that Kotlin reads a header across (LINE_GOES_ON,
+// GOES_ON_LINE), and past braces that close right before the brace or before an else, catch or finally
+// and its block: a lambda, an object expression or a when in a delegation, the earlier blocks of an if or
+// try. A brace that closes before a member access, a call, ?:, !!, as, an else with a branch, a comma or
+// a where (AFTER_BLOCK) is passed only inside a delegation, where a brace after a call is the body and
+// not a trailing lambda: there it closes an object expression, a when or a block that the delegate
+// holds. Elsewhere the header starts after it.
 function braceHeader(view, open) {
   let j = open - 1;
   while (j >= 0 && /\s/.test(view[j])) j--;
   const end = j + 1;
+  const passed = [];
   for (let depth = 0, angle = 0, mark = end; j >= 0; j--) {
     const c = view[j];
     if (c === ')' || c === ']') depth++;
@@ -862,29 +901,33 @@ function braceHeader(view, open) {
     else if (depth) continue;
     else if (c === '>' && view[j - 1] !== '-' && view[j + 1] !== '=') angle++;
     else if (c === '<') { if (angle) angle--; }
-    else if (c === '}' && enclosing(view, j) >= 0 && /^[ \t]*(?:(?:else|finally|catch[ \t]*\([^]*\))[ \t]*)?$/u.test(view.slice(j + 1, mark))) mark = j = enclosing(view, j);
+    else if (c === '}' && enclosing(view, j) >= 0 && /^\s*(?:(?:else|finally|catch\s*\([^]*\))\s*)?$/u.test(view.slice(j + 1, mark))) mark = j = enclosing(view, j);
+    else if (c === '}' && enclosing(view, j) >= 0 && AFTER_BLOCK.test(view.slice(j + 1, mark))) { passed.push(j); mark = j = enclosing(view, j); }
     else if (c === '{' || c === '}' || c === ';') break;
     else if (isBreak(c) && !angle) {
       let p = j - 1;
       while (p >= 0 && /\s/.test(view[p])) p--;
-      const next = view.slice(j + 1, end).trimStart();
-      const joins = /(?:^|[^\p{L}\p{Nd}_])(?:by|companion)$/u.test(view.slice(Math.max(0, p - 10), p + 1));
-      if (view[p] !== ':' && view[p] !== ',' && !joins && !/^(?::|,|(?:by|where)(?![\p{L}\p{Nd}_]))/u.test(next)) break;
+      if (!LINE_GOES_ON.test(view.slice(Math.max(0, p - 10), p + 1)) && !GOES_ON_LINE.test(view.slice(j + 1, end).trimStart())) break;
       j = p + 1;
     }
   }
-  let head = '';
-  for (let i = j + 1, depth = 0; i < end; i++) {
-    if (')]}'.includes(view[i])) depth--;
-    head += depth ? ' ' : view[i];
-    if ('([{'.includes(view[i])) depth++;
+  // The header starts after the last passed brace that no delegation holds.
+  let start = j + 1;
+  for (let again = true; again;) {
+    again = false;
+    for (const t of passed) {
+      if (t >= start && !delegateBrace(flat(view, start, enclosing(view, t)))) { start = t + 1; again = true; break; }
+    }
   }
-  return head;
+  return flat(view, start, end);
 }
 
-// Whether the { at open in a view opens a companion object's body.
+// Whether the { at open in a view opens a companion object's body: its header declares the companion,
+// and nothing in its delegation still waits for the brace (WAITS_FOR_BODY), as an object expression does.
 function companionBody(view, open) {
-  return /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, open));
+  const head = braceHeader(view, open);
+  const m = COMPANION.exec(head);
+  return !!m && !WAITS_FOR_BODY.test(head.slice(m.index + m[0].length));
 }
 
 // Whether the { at open in a view opens a class, object or interface body (members), not a block of
@@ -899,10 +942,11 @@ function instanceBody(view, open) {
 }
 
 // Whether the { at open in a view opens a declaration that holds no instance of a class around it: a
-// class or interface not marked inner, or a named or companion object (not an object expression).
+// class or interface not marked inner, a named or companion object (not an object expression), or any
+// brace in a companion object's header (its delegation runs with no instance either).
 function withoutOuter(view, open) {
   const head = braceHeader(view, open);
-  return companionBody(view, open)
+  return COMPANION.test(head)
     || /(?:^|[^\p{L}\p{Nd}_.:])object\s+[\p{L}_]/u.test(head)
     || (instanceBody(view, open) && !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*class(?![\p{L}\p{Nd}_])/u.test(head));
 }
