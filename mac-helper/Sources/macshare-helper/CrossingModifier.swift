@@ -30,8 +30,10 @@ func allowsCrossing(required: String, flags: CGEventFlags) -> Bool {
 
 // Coming back through a portal: every configured modifier, and the extra key when one is set.
 // Command alone does not satisfy a portal saved as Command-K.
-func portalReturnAllowed(modifiers: [String], key: UInt16?, flags: CGEventFlags, down: Set<UInt16>) -> Bool {
-  modifiers.allSatisfy { allowsCrossing(required: $0, flags: flags) } && (key.map { down.contains($0) } ?? true)
+func portalReturnAllowed(modifiers: [String], key: UInt16?, flags: CGEventFlags, down: Set<UInt16>,
+                         injectedDown: Set<UInt16> = []) -> Bool {
+  modifiers.allSatisfy { allowsCrossing(required: $0, flags: flags) } &&
+    (key.map { down.contains($0) || injectedDown.contains($0) } ?? true)
 }
 
 // An interrupted push must start over even if the key is pressed again quickly.
