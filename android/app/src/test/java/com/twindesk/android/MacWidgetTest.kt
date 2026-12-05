@@ -11,6 +11,7 @@ import android.view.View
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.TextView
+import androidx.core.view.allViews
 import okhttp3.WebSocket
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -146,10 +147,15 @@ class MacWidgetTest {
         assertEquals("Conectado · Wi-Fi", widgets.getViewFor(connected).findViewById<TextView>(R.id.widget_mac_status).text.toString())
         val tap = action(connected)
         assertEquals(ComponentName(app, MacWidgetTouchpadActivity::class.java), tap.component)
-        val pad = Robolectric.buildActivity(MacWidgetTouchpadActivity::class.java, tap).create().start()
+        val pad = Robolectric.buildActivity(MacWidgetTouchpadActivity::class.java, tap).create().start().visible()
         try {
             assertFalse(pad.get().isFinishing)
-            val page = pad.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as WebView
+            val content = pad.get().findViewById<View>(android.R.id.content)
+            val screen = pad.get().resources.displayMetrics
+            content.measure(View.MeasureSpec.makeMeasureSpec(screen.widthPixels, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(screen.heightPixels, View.MeasureSpec.EXACTLY))
+            content.layout(0, 0, screen.widthPixels, screen.heightPixels)
+            val page = content.allViews.filterIsInstance<WebView>().single()
             val bridge = shadowOf(page).getJavascriptInterface("TD")
             val move = bridge.javaClass.getDeclaredMethod("move", Int::class.javaPrimitiveType,
                 Double::class.javaPrimitiveType, Double::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
