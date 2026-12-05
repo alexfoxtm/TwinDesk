@@ -1,0 +1,123 @@
+# Architecture
+
+alexfoxtm's TwinDesk fork connects that owner's own computers, phones, and tablets so pointer, keyboard, screens, files, clipboard, and notifications can move between them. Pairing is confirmed on both sides. Each feature stays off until that pair turns it on. It runs on macOS, iPhone, iPad, Android phones and foldables, Windows, Linux, Android TV, and Web.
+
+Assumptions a review can check:
+
+- There is no TwinDesk account and no multi-tenant workspace. The trust boundary is the paired device, plus the OS permission and the feature switch on each side.
+- Direct mode is one peer session. Multi-device is a separate process tree, loaded only when `multi.json` says `on`.
+- The Mac app's custom URL scheme is `alexfoxtm-twindesk://`. Upstream `macshare://` is neither registered nor dispatched. See [permissions.md](permissions.md).
+- "No cloud" in older security pages is not the whole fork. This tree embeds Tailscale, can use a user-run relay, and carries some embedded-route media through a per-session TURN relay. See Known risks.
+
+## Stack
+
+| Surface | Where | Runtime |
+|---|---|---|
+| Mac Direct / Mesh | `mac/main.js`, `mac/mesh/main.js` | Electron, Node helper protocol |
+| Windows Direct / Mesh | `windows/`, `windows/mesh/` | Electron |
+| Linux Direct / Mesh | `linux/`, `linux/mesh/` | Electron |
+| Native capture and input | `mac-helper/`, `windows-helper/`, `linux-helper/`, `native/tdfast` | Swift and Objective-C, C# and C++, C, Rust |
+| Android phone | `android/` (`applicationId` `io.github.alexfoxtm.twindesk.android`) | Kotlin |
+| Android TV | `android-tv/` | Kotlin |
+| iPhone and iPad | `ios/` | Swift. Build number from `ios/ForkBuild.xcconfig` |
+| Web | `web/`, served by the computer on the LAN | Browser, after pairing |
+| Shared protocol and UI | `shared/protocol.js`, `shared/` | Plain JS, same messages on every desktop |
+| TwinDesk Network | `network/` | Go embedded Tailscale (`tsnet`). TCP 47800 is TwinDesk's own port |
+
+Desktop `package.json` version and Android `versionName` in this tree are `3.3.2`. `CURRENT_PROJECT_VERSION` is `115`.
+
+## How a session is established
+
+Discovery on the LAN is UDP **47801**. The session is TLS (WSS) on TCP **47800**, pinned to the paired device's certificate, including USB (adb) and Bluetooth LE. Control messages are JSON. The guest sends `hello`; the host answers `welcome`. A field the other side does not know is ignored. Wire detail: [protocol.md](protocol.md). What each field turns on: [capabilities.md](capabilities.md).
+
+Pairing is numeric comparison. Both sides show a 6-digit code from the host certificate fingerprint and a nonce from each side (`P.sasCode` in `shared/protocol.js`). The host stores `sha256(token)` and checks later hellos with `P.tokenMatches` (`timingSafeEqual` on the digests). A miss fails the socket with `BAD_TOKEN` (`mac/pairing.js`, `windows/hostpair.js`, and the mesh pairing modules). Five failed or cancelled attempts from one address in 10 minutes lock that address (`shared/pairfail.js`). `127.0.0.1` is the local Bluetooth/wired pipe and is not locked.
+
+Input can leave the TLS session for an encrypted UDP lane (tdv2, AES-256-GCM, keys derived from a key that `welcome` carries on the TLS session) when both sides advertise `il`. Otherwise input stays on the session (tdv1).
+
+## Modes
+
+| Mode | When | Process |
+|---|---|---|
+| Direct | Multi-device off (the default) | `main.js` on that desktop. Mesh modules are not loaded. |
+| Multi-device | `multi.json` `on`, read once at start | Restart into `mesh/main.js`. One-to-one files are read, not written. Pairings live in `pairings.json` / `paired-mesh.json`. |
+
+Rules and file split: [multi-device.md](multi-device.md). The mesh design notes: [mesh.md](mesh.md), [screen-mesh.md](screen-mesh.md), [mesh-graph.md](mesh-graph.md).
+
+## Trust boundaries
+
+| Boundary | What crosses | What decides |
+|---|---|---|
+| Unpaired peer → host | A pairing attempt on 47800, or a LocalSend transfer only while that feature is on | The person at the host must allow pairing. LocalSend is separate and off until switched on ([localsend.md](localsend.md)). |
+| Paired peer → session | Screen, input, files, clipboard, notifications, phone content | TLS pin, token hash, per-feature switches (`shared/consent.js`), and the OS permission on the sharing device. |
+| Mac open-url → app | Finder, Dock, and Share-extension links | `open-url` returns immediately unless the URL starts with `alexfoxtm-twindesk://` (`mac/main.js`, `mac/mesh/main.js`). Mesh handles `share-folder` and `send-files` in a second `open-url` listener that relies on the `shared/foldermenu.js` protocol check. |
+| This computer → Local API | Scripts on loopback | Off until General › Local API. Binds `127.0.0.1` only. Bearer key, no browser headers ([local-api.md](local-api.md), `shared/localapi.js`). |
+| Mesh computer → another computer's Debug | Status, logs, a fixed diagnostic, or a command | The target lists the asker in `mesh.debug.allow`. A relayed ask counts only when both the asker and the hop are allowed ([debug.md](debug.md)). |
+| Phone or tablet → embedded Mac | The same TLS session, over the tailnet | Same Tailscale account, Mac approval, one-use local bridge, witnessed ingress. A non-Mac node is not a dial target (`network/engine/integration_test.go`). |
+| Either device → user-run relay | Ciphertext bytes | The relay joins two sockets. The session inside is still pinned TLS plus the pairing token ([relay.md](relay.md)). |
+| App → GitHub / Apple | Update check; optional iOS install sign-in | Update check is a public release request. Apple ID material goes to Apple for *Install on iPhone*, not to TwinDesk. [PRIVACY.md](../PRIVACY.md). |
+
+Feature switches are per direction and per device. The selected device follows `settings`; every other device follows its saved pair (`shared/consent.js`). Forget (`Connection › Forget`) drops the token hash and closes that device with `BAD_TOKEN`.
+
+## TwinDesk Network
+
+`network/README.md` is the operator's source. The embedded engine uses its own node identities and profile directory. Sign in to the same Tailscale account on each install. The Mac's pairing QR names its stable node and pins the TwinDesk TLS certificate. The Mac approves new pairings. Each dial uses a short-lived local bridge with a one-use proof before TLS. Stop closes the bridges. Sign out removes the local TwinDesk network profile and leaves other Tailscale state alone.
+
+Already-paired Android phones can return to the exact paired Mac. Wireless debugging over that route still needs Android's own debugging approval. Screen, audio, native mirroring, and shared folders on the embedded route keep the existing screen and folder permissions. USB and Wi-Fi Direct still need the physical link.
+
+## Conditional docs this tree does not add
+
+No `flows.md`: the journeys that move permissions already live in [protocol.md](protocol.md), [multi-device.md](multi-device.md), [permissions.md](permissions.md), [relay.md](relay.md), and [local-api.md](local-api.md). No `variables.md`; secrets called out above are the pairing token hash, the Local API bearer key, the embedded Tailscale profile, and an optional relay key. No `emails.md` (no transactional mail). No `cron.md` (session timers only: quiet pings, the pairing lockout window, the debug command hour, task-alert expiry). No `seo.md` (TwinDesk Web is a paired browser on the LAN, not a public site). No `automation.md` (no embedded LLM agent). `tools/twindesk-mcp` is a local Debug client of the Local API; its allow-list is [debug.md](debug.md).
+
+## Known risks
+
+Each line is what the code does now.
+
+- **Pairing tokens are files.** `paired.json` / `paired-mesh.json` hold `tokenHash` under the app's data directory, with ordinary user file permissions (`mac/pairing.js` writes through `store`). Anyone who can read that account's files can copy them. [SECURITY.md](../SECURITY.md) states the same limit.
+- **File bytes can travel unencrypted on the LAN.** Between two computers, Files › Encrypt file transfers must be off on both to negotiate `fxPlain`. An Android phone always allows it on the LAN, so there the computer's switch alone decides. The plain token from that session's `welcome` still gates the request. Any other token, the session's fx token included, is refused before the body (`shared/test/fx2.js`). Default is encrypted.
+- **Auto-join skips a second pairing code.** With Join every device automatically on, a device you already paired can introduce another paired device (`docs/multi-device.md`, `windows/mesh/test/autojoin.test.js`).
+- **LocalSend is a second front door.** While Files with LocalSend-compatible apps is on, a LocalSend peer is not a TwinDesk pairing ([localsend.md](localsend.md)).
+- **Debug can run a command.** *Allow any command* is a second switch, one hour, then off. Without it, only the fixed diagnostics run ([debug.md](debug.md)).
+- **Older docs disagree with this tree.** These are the owner's to correct:
+  - [SECURITY.md](../SECURITY.md) still says supported fixes are 3.1.x, and that nothing goes through a server. This tree is 3.3.2, embeds Tailscale, and documents a user-run relay.
+  - [guide/privacy-and-security.md](guide/privacy-and-security.md) and [guide/faq.md](guide/faq.md) say there is no relay. [relay.md](relay.md) and `network/README.md` describe a user-run relay and a per-session TURN relay on the embedded route.
+  - [guide/known-limitations.md](guide/known-limitations.md) says the apps are not code-signed. `mac/build-app.sh` signs with a pinned Apple Development identity unless `MAC_ADHOC=1`.
+  - [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md) still open as design notes. [multi-device.md](multi-device.md) describes the mesh that ships.
+  - [peer-logs.md](peer-logs.md) gives the Mac log folder as `~/Library/Logs/TwinDesk`. This fork writes `~/Library/Logs/AlexfoxtmTwinDesk` (`mac/main.js`). Its Windows and Linux `MacShare` folders are what the code still uses.
+
+## Related documents
+
+| Doc | What it holds |
+|---|---|
+| [permissions.md](permissions.md) | Who may do what, URL schemes, where each check runs |
+| [tests.md](tests.md) | Coverage map: existing tests, proposed tests, gaps, the gate |
+| [protocol.md](protocol.md) | tdv1, tdv2, fx, fx2, the TLS session |
+| [capabilities.md](capabilities.md) | hello/welcome fields and what a missing field means |
+| [multi-device.md](multi-device.md) | Direct versus Mesh, storage split, the switch |
+| [mesh.md](mesh.md) | Mesh design: roster, pools, direct links |
+| [mesh-graph.md](mesh-graph.md) | One graph per mesh service |
+| [screen-mesh.md](screen-mesh.md) | Which peer gets which display |
+| [full-kvm.md](full-kvm.md) | Login, UAC, and biometric unlock on Windows and Linux |
+| [drive.md](drive.md) | TwinDesk Drive and per-device shared folders |
+| [localsend.md](localsend.md) | LocalSend-compatible send and receive |
+| [relay.md](relay.md) | A relay you run yourself |
+| [rezume.md](rezume.md) | Continue a tab, document, or phone app on the other device |
+| [local-api.md](local-api.md) | Loopback API and `twindesk-notify` |
+| [debug.md](debug.md) | Mesh Debug allow-list and the MCP client |
+| [peer-logs.md](peer-logs.md) | Copies of other devices' logs |
+| [android-peer.md](android-peer.md) | Phone-to-phone beside the computer session |
+| [i18n.md](i18n.md) | Catalogs and the rule for new strings |
+| [nixos.md](nixos.md) | flake, module, Wayland input |
+| [build-windows-docker.md](build-windows-docker.md) | Windows installer built on Linux |
+| [guide/README.md](guide/README.md) | User guide index |
+| [guide/getting-started.md](guide/getting-started.md) | Install, first launch, pairing |
+| [guide/troubleshooting.md](guide/troubleshooting.md) | Devices that do not find each other, input, screens, files |
+| [guide/known-limitations.md](guide/known-limitations.md) | What the OS or the app still cannot do |
+| [guide/faq.md](guide/faq.md) | Short answers |
+| [guide/privacy-and-security.md](guide/privacy-and-security.md) | What leaves the devices, in the guide's words |
+| [screenshots/README.md](screenshots/README.md) | Provenance of the README captures |
+| [SECURITY.md](../SECURITY.md) | Vulnerability reports and the upstream session model |
+| [PRIVACY.md](../PRIVACY.md) | Privacy policy |
+| [UPSTREAMS.md](../UPSTREAMS.md) | Upstream commits this fork adopted or skipped |
+| [TRANSLATIONS.md](../TRANSLATIONS.md) | The seven languages and how to add one |
+| [network/README.md](../network/README.md) | Embedded Tailscale (TwinDesk Network) |
+| [README.md](../README.md) | Fork overview and build entry points |
