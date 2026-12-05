@@ -148,6 +148,14 @@ function callee(view, at) {
   return !/::\s*$/.test(before) && !/(?:^|[^\p{L}\p{Nd}_])fun\s+(?:<[^>]*>\s*)?(?:[A-Za-z_.<>]+\s*\.\s*)?$/u.test(before);
 }
 
+// Whether the name at offset at in a view follows a receiver (x.Name, x?.Name), with blanks or a line
+// break allowed between the dot and the name.
+function receiverBefore(view, at) {
+  let k = at - 1;
+  while (k >= 0 && /\s/.test(view[k])) k--;
+  return view[k] === '.';
+}
+
 // The last offset of the expression that starts at k in a view. It runs to the end of its line, past
 // any brackets opened on it, and stops at a ; or at the bracket that closes around it. A branch also
 // stops at a , or an else.
@@ -305,8 +313,9 @@ function renders(fn, call, label, apart = []) {
 // Kotlin's functions by name, each name's definitions in file order. A definition has its body as code
 // and as view (matched on the view: a { block } that may open on a later line than the header, or the
 // expression after =), where the body starts, whether it is private (seen only from its own file), the
-// braces it is declared in (a class's or object's body, or a function's, for a local function; null at
-// the top level), its first parameter's name, and how many arguments it takes (min to max).
+// braces it is declared in (a class's or object's body, or a block of code, for a local function; null
+// at the top level) and whether they are a block, where its fun keyword stands, its first parameter's
+// name, and how many arguments it takes (min to max).
 function functions(code, view) {
   const out = Object.create(null);
   const re = new RegExp(NAME_START + 'fun\\s+(?:[A-Za-z_.<>]+\\s*\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*\\(', 'gu');
@@ -346,7 +355,8 @@ function functions(code, view) {
     while (line > 0 && !isBreak(view[line - 1])) line--;
     (out[m[1]] ||= []).push({
       code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, hidden: /(?:^|\s)private\s/.test(view.slice(line, m.index)),
-      scope: around >= 0 ? [around, ends.get(around)] : null, first: first && first[1],
+      scope: around >= 0 ? [around, ends.get(around)] : null, block: around >= 0 && !classBody(view, around), header: m.index,
+      first: first && first[1],
       min: params.filter((p) => !/:[^=]*=/.test(p)).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
     });
   }
@@ -495,6 +505,22 @@ function opensWhen(view, open) {
   return k >= 3 && keywordAt(view, k - 3, 'when');
 }
 
+// Whether the { at open in a view opens a class, object or interface body (members), not a block of
+// code: its header, from the start of its line (past brackets opened on earlier lines, or the line
+// before for a brace on a line of its own), names class, object or interface.
+function classBody(view, open) {
+  let j = open - 1;
+  while (j >= 0 && /\s/.test(view[j])) j--;
+  const end = j + 1;
+  for (let depth = 0; j >= 0; j--) {
+    const c = view[j];
+    if (c === ')' || c === ']') depth++;
+    else if (c === '(' || c === '[') { if (!depth) break; depth--; }
+    else if (!depth && (c === '{' || c === '}' || c === ';' || isBreak(c))) break;
+  }
+  return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(view.slice(j + 1, end));
+}
+
 // The entries of the when whose { is at open in a view: each one's conditions (the trimmed texts
 // between its top-level commas, a trailing comma's empty one left out) and its body as [first, last],
 // read as an if's branch is.
@@ -526,11 +552,18 @@ function settings(already) {
   // Where each file starts in the joined code: a private function is seen only from its own file.
   const starts = sources.map((s, n) => sources.slice(0, n).reduce((sum, t) => sum + t.length + 1, 0));
   const fileOf = (at) => starts.filter((s) => s <= at).length - 1;
-  // A function declared inside another one's braces (a local function, or a member of a local class)
-  // renders where it is called, not where it stands, and sees the flags of the function around it: its
-  // call passes on the caller's flags, under the call's own named arguments.
+  // A function declared inside another one's braces (a local function, or a member of a local class or
+  // object) renders where it is called, not where it stands. A call from inside the function around it
+  // (its owner) passes on the caller's flags, under the call's own named arguments, and the caller's
+  // current card.
   const all = Object.values(fns).flat();
-  for (const d of all) d.local = d.scope !== null && all.some((e) => e.at <= d.scope[0] && d.scope[1] < e.at + e.view.length);
+  // The innermost function whose body holds offset at, or undefined.
+  const ownerOf = (at) => {
+    let best;
+    for (const e of all) if (e.at <= at && at < e.at + e.view.length && (!best || e.at > best.at)) best = e;
+    return best;
+  };
+  for (const d of all) d.owner = d.scope ? ownerOf(d.scope[0]) : undefined;
   const inner = new Map();
   const declared = (fn) => {
     const key = fn.at + ':' + fn.view.length;
@@ -540,12 +573,12 @@ function settings(already) {
   // The definitions a call to name at offset at with n arguments can reach: the ones it sees, narrowed
   // to those that take n arguments when any do. A private one is seen only from its own file, and one
   // declared inside braces (a member, a local function) only from inside them, unless the call names a
-  // receiver (qualified: Obj.Foo()), whose type is not read. Of those that take n arguments, an
-  // unqualified call takes the ones declared closest around it, as Kotlin's local and member
-  // declarations hide outer ones.
+  // receiver (qualified: Obj.Foo()), whose type is not read. A local function in a block of code is
+  // seen only after its fun keyword, as in Kotlin. Of those that take n arguments, an unqualified call
+  // takes the ones declared closest around it, as Kotlin's local and member declarations hide outer ones.
   const targets = (name, at, n, qualified = false) => {
     const seen = (fns[name] || []).filter((d) => (!d.hidden || fileOf(d.at) === fileOf(at))
-      && (!d.scope || qualified || (d.scope[0] < at && at < d.scope[1])));
+      && (!d.scope || qualified || (d.scope[0] < at && at < d.scope[1] && (!d.block || at > d.header))));
     const fit = seen.filter((d) => d.min <= n && n <= d.max);
     if (!fit.length) return seen;
     if (qualified) return fit;
@@ -560,21 +593,22 @@ function settings(already) {
     return args(shape, open).length + (shape[k] === '{' ? 1 : 0);
   };
   // The cards and rows fn renders outside the skip ranges, and the definitions its calls reach, each
-  // with the call's named true/false arguments and whether it also takes the caller's (closure).
+  // with the call's offset, its named true/false arguments, and whether the call stands inside the
+  // definition's owner (closure: it also takes the caller's flags and card).
   const rows = (fn, skip = []) => callsIn(fn.view, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'), skip, declared(fn));
   function* callees(fn, skip = []) {
     for (const c of callsIn(fn.view, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'), skip, declared(fn))) {
       const open = c.index + c[0].length - 1;
-      let before = c.index - 1;
-      while (before >= 0 && /\s/.test(fn.view[before])) before--;
-      const qualified = fn.view[before] === '.';
-      for (const d of targets(c[1], fn.at + c.index, count(fn.view, open), qualified)) {
-        yield { name: c[1], fn: d, flags: flags(fn.view, open), closure: d.local && !qualified };
+      const at = fn.at + c.index;
+      for (const d of targets(c[1], at, count(fn.view, open), receiverBefore(fn.view, c.index))) {
+        const closure = d.owner !== undefined && d.owner.at <= at && at < d.owner.at + d.owner.view.length;
+        yield { name: c[1], index: c.index, fn: d, flags: flags(fn.view, open), closure };
       }
     }
   }
-  // Page's routing: the whens with Tab.X -> XPage(...) entries in the function (Page) that holds the
-  // one with the most, in file order, a when inside another left to that one's walk. Each entry's body
+  // Page's routing: the whens with Tab.X -> XPage(...) entries whose innermost function is the one
+  // (Page) that holds the when with the most, in file order, a when inside another left to that one's
+  // walk; a when in a function declared inside Page is that function's, not routing. Each entry's body
   // (a { block } or an expression) is walked for the pages its Tab.X conditions name. A body that is
   // Unit or empty shows no settings. Any other body must render a row or call a composable defined
   // here, and any other condition (else too, unless its body is Unit or empty) stops generation, so a
@@ -586,12 +620,12 @@ function settings(already) {
   }
   const best = [...tally].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
   const routing = best ? best[0] : -1;
-  const holder = Object.values(fns).flat().filter((fn) => fn.at <= routing && routing < fn.at + fn.view.length).sort((a, b) => b.at - a.at)[0];
+  const holder = ownerOf(routing);
   if (!holder) throw new Error('gen-search: no when (tab) { Tab.X -> XPage(...) } found in a function');
   const whens = [];
   for (const open of [...tally.keys()].sort((a, b) => a - b)) {
     const outer = whens[whens.length - 1];
-    if (open >= holder.at && open < holder.at + holder.view.length && !(outer !== undefined && open < closing(view, outer))) whens.push(open);
+    if (ownerOf(open) === holder && !(outer !== undefined && open < closing(view, outer))) whens.push(open);
   }
   const pages = [];
   for (const { conditions, body: [a, b] } of whens.flatMap((open) => whenEntries(view, open))) {
@@ -605,9 +639,17 @@ function settings(already) {
     for (const page of tabs) pages.push({ page, body });
   }
   // ALSO_ON's rows stand on Page calling PeerPage, and on a definition that call reaches rendering them,
-  // itself or in a function declared inside it that it calls.
-  const shows = (fn, call, label) => renders(fn, call, label, declared(fn))
-    || [...callees(fn)].some((c) => c.fn.at > fn.at && c.fn.at < fn.at + fn.view.length && shows(c.fn, call, label));
+  // itself or in the functions declared inside it that its calls reach.
+  const shows = (root, call, label) => {
+    const looked = new Set();
+    const look = (fn) => {
+      if (looked.has(fn)) return false;
+      looked.add(fn);
+      return renders(fn, call, label, declared(fn))
+        || [...callees(fn)].some((c) => c.fn.at > root.at && c.fn.at < root.at + root.view.length && look(c.fn));
+    };
+    return look(root);
+  };
   for (const [label, , owner, call] of ALSO_ON) {
     const reached = [...callees(holder)].filter((c) => c.name === owner).map((c) => c.fn);
     if (!reached.length) throw new Error(`gen-search: the pages' composable does not call ${owner}`);
@@ -622,22 +664,26 @@ function settings(already) {
   };
   for (const { page, body } of pages) {
     const visited = new Set();
-    const queue = [[body, {}]];
+    const queue = [[body, {}, '']];
     while (queue.length) {
-      const [fn, given] = queue.shift();
-      const key = fn.at + JSON.stringify(Object.entries(given).sort());
+      const [fn, given, from] = queue.shift();
+      const key = fn.at + JSON.stringify(Object.entries(given).sort()) + '|' + from;
       if (visited.has(key)) continue;
       visited.add(key);
       const skip = skipped(fn.view, given);
-      let card = '';
+      // The current card, set by each MacCard in order, starting from the card the walk came in with.
+      let card = from;
+      const changes = [];
       for (const m of rows(fn, skip)) {
-        if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
+        if (m[2] === '{') { if (m[1] === 'MacCard') { card = ''; changes.push([m.index, card]); } continue; }
         const open = m.index + m[0].length - 1;
-        const t = title(fn, open + 1, targets(m[1], fn.at + m.index, count(fn.view, open)).map((d) => d.first));
-        if (m[1] === 'MacCard') { card = t === null ? '' : t; if (t !== null) add(t, page, ''); }
+        const reach = targets(m[1], fn.at + m.index, count(fn.view, open), receiverBefore(fn.view, m.index));
+        const t = title(fn, open + 1, reach.map((d) => d.first));
+        if (m[1] === 'MacCard') { card = t === null ? '' : t; changes.push([m.index, card]); if (t !== null) add(t, page, ''); }
         else if (t !== null) add(t, page, card);
       }
-      for (const c of callees(fn, skip)) queue.push([c.fn, c.closure ? { ...given, ...c.flags } : c.flags]);
+      const cardAt = (i) => changes.reduce((now, [k, value]) => (k < i ? value : now), from);
+      for (const c of callees(fn, skip)) queue.push(c.closure ? [c.fn, { ...given, ...c.flags }, cardAt(c.index)] : [c.fn, c.flags, '']);
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
