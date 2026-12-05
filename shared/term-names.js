@@ -1,13 +1,15 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Terminal nicknames in Multi-device: the name each computer of the mesh goes by in `ssh twindesk-<name>`,
+// Terminal nicknames in Multi-device: the name each computer of the mesh goes by in
+// `ssh twindesk-<name>` on Windows and Linux, and `ssh alexfoxtm-twindesk-<name>` on the Mac fork,
 // set on any computer's Terminal page and the same on all of them. The list is the mesh's
 // (`term.names {list: {id: nickname}, at}` in a pool, the newest wins, kept in settings.termNames); a
 // computer without a nickname goes by its own name (sshconfig.js aliasFor). Two computers never share an
 // alias: a nickname another computer already goes by is refused.
 //
-//   const n = termNames({ bus, mesh, selfId, settings(), save(), isPhone(id), names() → {id: device name}, onChange(id[]) })
+//   const n = termNames({ bus, mesh, selfId, settings(), save(), isPhone(id), names() → {id: device name}, onChange(id[]), scope? })
 //   n.nick(id)          its nickname ('' none)
-//   n.alias(id, name)   twindesk-<nickname, else its name>
+//   n.alias(id, name)   <scope>-<nickname, else its name>. scope defaults to upstream (`twindesk-`).
+//                       'fork' is the Mac build (`alexfoxtm-twindesk-`). Windows and Linux omit it.
 //   n.set(id, nick)     → {ok, why?}  ('' clears it); why: taken, bad
 //   n.view()            {id: nickname}
 'use strict';
@@ -37,7 +39,7 @@ function cleanList(list) {
 
 class TermNames {
   constructor(o) {
-    Object.assign(this, { onChange: () => {}, names: () => ({}) }, o);
+    Object.assign(this, { onChange: () => {}, names: () => ({}), scope: 'upstream' }, o);
     this.pool = new Pool({ name: 'termnames', selfId: this.selfId, peers: () => this.mesh.peers().filter((e) => e.mesh && !this.isPhone(e.id)).map((e) => ({ id: e.id, mesh: true, pool: true, send: (msg) => e.send(msg) })) });
     this.bus.on(T, (m, from) => this._heard(m, from));
     this.bus.onPeer('welcome', () => this._publish());
@@ -54,7 +56,7 @@ class TermNames {
   }
 
   alias(id, name) {
-    return SshConfig.aliasFor(this.nick(id) || name, id);
+    return SshConfig.aliasFor(this.nick(id) || name, id, this.scope);
   }
 
   view() {
@@ -67,10 +69,10 @@ class TermNames {
     if (nick && !n) return { ok: false, why: 'bad' };
     const list = cleanList(this.cfg.list);
     if (n) {
-      const want = SshConfig.aliasFor(n, id);
+      const want = SshConfig.aliasFor(n, id, this.scope);
       const names = this.names() || {};
       const ids = new Set([...Object.keys(names), ...Object.keys(list)]);
-      for (const other of ids) if (other !== id && SshConfig.aliasFor(list[other] || names[other], other) === want) return { ok: false, why: 'taken' };
+      for (const other of ids) if (other !== id && SshConfig.aliasFor(list[other] || names[other], other, this.scope) === want) return { ok: false, why: 'taken' };
       list[id] = n;
     } else delete list[id];
     const was = cleanList(this.cfg.list);

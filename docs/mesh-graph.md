@@ -305,9 +305,12 @@ What still ran on the facade and only served (or heard) the selected device:
   moved windows too, and that device kept capturing them: `papp.policy` has no goodbye). The Apps tab
   lists and opens the selected device's apps; switch changes reach every unit.
 - **Terminal, this computer to another** (`*/terminal.js`, `mac/ssh-client.js`): one per computer, each
-  with its own `Host twindesk-<name>` block (`shared/sshconfig.js` `aliasFor`), known_hosts and pair's
-  switch, so `ssh twindesk-ryzen9` reaches Ryzen9 whichever device is selected; `ssh twindesk` is the
-  selected device's (rewritten when the selection moves, removed while that device isn't ready).
+  with its own host block (`shared/sshconfig.js` `aliasFor`), known_hosts and pair's switch.
+  On Windows and Linux the block is `Host twindesk-<name>`, so `ssh twindesk-ryzen9` reaches Ryzen9
+  whichever device is selected, and `ssh twindesk` is the selected device's (rewritten when the
+  selection moves, removed while that device isn't ready). The Mac fork writes
+  `Host alexfoxtm-twindesk-<name>` and uses `ssh alexfoxtm-twindesk` for the selected device. It does
+  not create, change, or remove upstream's `Host twindesk` block or `macshare_*` files.
 - **The Mac's input** (`mac/input.js`, `bus`): from every device watching this Mac's stream (StreamSet
   streams to all of them; only the selected one's input was taken), each with its own Ctrl/Cmd swap;
   what one device holds is let go when another's input comes. `stream.input` goes to every device.
@@ -325,7 +328,8 @@ What still ran on the facade and only served (or heard) the selected device:
   virtual display go and turned sharing off); a computer that isn't selected can list and open them
   while they're free, one that asks while they're in use is told so. One virtual display, so one
   computer at a time.
-- **Terminal page**: shows `ssh twindesk` (the selected device's) again; `twindesk-<name>` is written too.
+- **Terminal page**: shows the selected device's command again (`ssh twindesk` on Windows and Linux,
+  `ssh alexfoxtm-twindesk` on the Mac fork); the per-device name is written too.
 
 ### Step 5, phase 5a as built: the pairs on the bus, pairFor gone
 

@@ -96,7 +96,13 @@ function main() {
   assert.match(ssh, /alexfoxtm-twindesk@/);
   assert.match(ssh, /setHost\(null, SSH_SCOPE\)/);
   assert.doesNotMatch(ssh, /setHost\(null\)/);
+  assert.doesNotMatch(ssh, /macshare_known_hosts/);
   assert.match(ssh, /knownHosts\(keys, SSH_SCOPE\)/);
+  const meshServices = read('mac/mesh/services.js');
+  assert.match(meshServices, /setHost\(null, 'fork'\)/);
+  assert.doesNotMatch(meshServices, /setHost\(null\)/);
+  assert.match(meshServices, /aliasFor\(name, pid, 'fork'\)/);
+  assert.match(read('mac/mesh/main.js'), /scope: 'fork'/);
   const terminal = read('mac/terminal.js');
   assert.match(terminal, /alexfoxtm-twindesk:\$\{String\(id\)/);
   assert.match(terminal, /\$\{AUTH_KEYS\}\.alexfoxtm-twindesk-tmp/);
