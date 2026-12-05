@@ -126,3 +126,17 @@ issues are disabled and its current release has no downloads, so drafts are
 copied explicitly and downloads use the configured feed or its release page.
 Multi-device camera and viewer status are already wired on all three desktops.
 The fork retains its product and driver names, SSH alias, and release feed.
+
+December 4, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
+Upstream main was [`366c5ae12c1f9bdb97a5222501fb120a95c4c86d`](https://github.com/InukaAsith/TwinDesk/commit/366c5ae12c1f9bdb97a5222501fb120a95c4c86d). The [`v3.3.3` tag](https://github.com/InukaAsith/TwinDesk/tree/v3.3.3) points to `86baa29abbf42d157f7dde39a5f2643a1c3e7bae`.
+The 3.3.2 rows above were rechecked against this range. A portal release or disconnect cancels pending placement. Stop retires a paused iOS Bluetooth service and a pending Windows Start before either advertises.
+The keyed portal return check currently sees only keys held on the driven Mac. Carrying a key held on the driving computer through that check is a separate fix.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [86baa29abbf42d157f7dde39a5f2643a1c3e7bae](https://github.com/InukaAsith/TwinDesk/commit/86baa29abbf42d157f7dde39a5f2643a1c3e7bae), [@InukaAsith](https://github.com/InukaAsith) | Skipped. Mac, Windows and Linux packages keep bundling the fork-signed full APK (`io.github.alexfoxtm.twindesk.android`). The upstream installer would download a differently signed upstream APK. |
+| [366c5ae12c1f9bdb97a5222501fb120a95c4c86d](https://github.com/InukaAsith/TwinDesk/commit/366c5ae12c1f9bdb97a5222501fb120a95c4c86d), [@InukaAsith](https://github.com/InukaAsith) | Skipped upstream 3.3.3 README download links and AltStore source. |
+
+Open upstream pull requests #423 and #424 were not merged upstream and were not taken.
+
+The [upstream 3.3.3 version change](https://github.com/InukaAsith/TwinDesk/commit/f7481c94) remains on a separate candidate. This reconciliation retains the installed 3.3.2 marketing version and build 115.
