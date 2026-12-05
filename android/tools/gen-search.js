@@ -221,8 +221,8 @@ function eagerEnd(view, k) {
   return end;
 }
 
-// Whether the { at open in a view, inside the when, if or try value that starts at offset k, starts a
-// lambda that stays in that value's result instead of running.
+// Whether the { at open in a view, inside the when, if or try value that starts at offset k (with any
+// brackets around it), starts a lambda that stays in that value's result instead of running.
 // A { after an if's ), else, try, catch (…), finally or a when entry's -> opens a block, annotated or
 // labeled too. A { right after a call, or on the line after its ), is that call's trailing lambda, which
 // runs. Any other { starts a lambda, with any annotations or label in front of it (@Composable { … },
@@ -394,9 +394,33 @@ function lambdaValue(view, open, k) {
     }
     return start;
   };
+  // The > that closes the type arguments whose < is at i, or -1.
+  const typeClose = (i) => {
+    for (let j = i, depth = 0; j < view.length; j++) {
+      if (view[j] === '<') depth++;
+      else if (view[j] === '>' && !arrow(j) && !--depth) return j;
+      else if ('{};='.includes(view[j])) return -1;
+    }
+    return -1;
+  };
+  // The offset past the labels (log@) and annotations (@Suppress(…)) that may stand before a trailing
+  // lambda's { at q, and the blanks after each.
+  const pastMarks = (q) => {
+    for (;;) {
+      let n = q;
+      while (NAME_CHAR.test(view[n] || '')) n++;
+      if (n > q && view[n] === '@') n++;
+      else if (view[q] === '@' && NAME_CHAR.test(view[q + 1] || '')) {
+        for (n = q + 1; NAME_CHAR.test(view[n] || '') || view[n] === '.'; n++);
+        if (view[n] === '(') n = closing(view, n) + 1;
+      } else return q;
+      for (q = n; /\s/.test(view[q] || ''); q++);
+    }
+  };
   // Whether the result of the expression that ends at end goes on into a member call (.let { … },
   // ?.invoke(), also from the next line) or a call where it stands (…() on the same line), past any !!,
-  // also, apply, takeIf and takeUnless, which hand it on.
+  // also, apply, takeIf and takeUnless, which hand it on (with type arguments, arguments, and a trailing
+  // lambda that may carry a label or annotations).
   const consumed = (end) => {
     for (;;) {
       let q = end + 1;
@@ -412,7 +436,9 @@ function lambdaValue(view, open, k) {
       if (!['also', 'apply', 'takeIf', 'takeUnless'].includes(view.slice(q, n))) return true;
       end = n - 1;
       for (q = n; /[ \t]/.test(view[q] || ''); q++);
+      if (view[q] === '<' && typeClose(q) >= 0) { end = typeClose(q); for (q = end + 1; /[ \t]/.test(view[q] || ''); q++); }
       if (view[q] === '(') { end = closing(view, q); for (q = end + 1; /\s/.test(view[q] || ''); q++); }
+      q = pastMarks(q);
       if (view[q] === '{') end = closing(view, q);
     }
   };
@@ -467,10 +493,10 @@ function lambdaValue(view, open, k) {
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
 // = or by) has a lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its
 // name is used, so it runs only when the name is used somewhere that runs itself: outside the skip
-// ranges and outside other content that does not run. A value that is a when, an if or a try runs at
-// once, since its braces are blocks of code; only a lambda in it that stays a value (if (c) { { … } }
-// else null) runs where the name is used, unless it lies in the value of a val or var declared inside,
-// which has it instead. A named argument's label (Column(content = …)), an assignment, a callable
+// ranges and outside other content that does not run. A value that is a when, an if or a try, also in
+// brackets ((if (c) { … } else null)?.let { … }), runs at once, since its braces are blocks of code;
+// only a lambda in it that stays a value (if (c) { { … } } else null) runs where the name is used,
+// unless it lies in the value of a val or var declared inside, which has it instead. A named argument's label (Column(content = …)), an assignment, a callable
 // reference (Tab::title) and a member (x.content) are not uses; a call after a receiver
 // (this.content()) is, since it may run a local with a receiver type.
 function deadContent(view, skip) {
@@ -480,8 +506,10 @@ function deadContent(view, skip) {
     let k = valueStart(view, m.index + m[0].length);
     if (k < 0) continue;
     while (k < view.length && /\s/.test(view[k])) k++;
-    const eager = ['when', 'if', 'try'].some((word) => keywordAt(view, k, word));
-    values.push({ m, k, eager, last: eager ? Math.max(expressionEnd(view, k), eagerEnd(view, k)) : expressionEnd(view, k) });
+    let e = k;
+    while (view[e] === '(') for (e++; /\s/.test(view[e] || ''); e++);
+    const eager = ['when', 'if', 'try'].some((word) => keywordAt(view, e, word));
+    values.push({ m, k, eager, last: eager ? Math.max(expressionEnd(view, k), eagerEnd(view, e)) : expressionEnd(view, k) });
   }
   let dead = [];
   for (const { m, k, eager, last } of values) {
