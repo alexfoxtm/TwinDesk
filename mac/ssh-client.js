@@ -110,19 +110,17 @@ class SshClient extends EventEmitter {
     claim(`pin:${path.resolve(this.known)}`, this);
   }
 
-  // Every Host block this Mac writes. Routes that pass a host or a clear:
-  //   _writeSsh, rename, takeDefault (the default alias only), _clearHostBlocks,
-  //   and mac/mesh/services.js when the selection has no terminal unit (scope 'fork').
-  // An unscoped call edits upstream TwinDesk's `Host twindesk`. Windows and Linux terminal.js
-  // still make that call. This file is the fork build (SSH_SCOPE) and must not: `ssh alexfoxtm-twindesk`
-  // is the selected device, and a per-device alias stays under that prefix.
-  _setHost(host) {
+  // Every Host block this Mac writes. An unscoped call edits upstream TwinDesk's `Host twindesk`.
+  // Windows and Linux terminal.js still make that call. This file passes SSH_SCOPE or a fork alias.
+  // forceDefault writes `ssh alexfoxtm-twindesk` even when isDefault() is still false: takeDefault is
+  // what makes this unit the selected one, and a stale flag would leave the previous computer there.
+  _setHost(host, forceDefault = false) {
     this.host = host;
     const deviceAlias = this._configAlias();
     const forkDefault = SshConfig.alias(SSH_SCOPE);
     const entry = host ? { ...host, knownHostsFile: this.known } : null;
     this._writeAlias(entry, deviceAlias, deviceAlias);
-    if (deviceAlias !== forkDefault && this._ownsForkBlock()) this._writeAlias(entry, SSH_SCOPE, forkDefault);
+    if (deviceAlias !== forkDefault && (forceDefault || this._ownsForkBlock())) this._writeAlias(entry, SSH_SCOPE, forkDefault);
   }
 
   // scopeName is what setHost already accepts ('fork', or a per-device alias). keyName is the
@@ -176,8 +174,6 @@ class SshClient extends EventEmitter {
 
   // Multi-device: this device was just selected; `ssh alexfoxtm-twindesk` is it now
   // (or nothing, while it isn't ready). Does not remove this device's own alias.
-  // The default write does not depend on isDefault(): the caller is making this unit the default,
-  // and a stale flag would otherwise leave `ssh alexfoxtm-twindesk` on the previous computer.
   // If this unit is ready but its pin file or host block cannot be written, the fork default is
   // removed so `ssh alexfoxtm-twindesk` does not keep reaching the previous computer.
   takeDefault() {
@@ -194,12 +190,7 @@ class SshClient extends EventEmitter {
     }
     try {
       if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
-      const entry = { ...this.host, knownHostsFile: this.known };
-      this._setHost(entry);
-      if (this._configAlias() !== forkDefault) {
-        SshConfig.setHost(entry, SSH_SCOPE);
-        claim(defaultKey, this);
-      }
+      this._setHost({ ...this.host, knownHostsFile: this.known }, true);
       this._retryInstall = false;
       if (!this.status.ready) {
         this.status = { ready: true, why: null, user: this.status.user };
@@ -325,6 +316,7 @@ class SshClient extends EventEmitter {
 
   // This unit's fork host block and pin file. The fork default is included only while
   // _ownsForkBlock() is true, so another device's `ssh alexfoxtm-twindesk` stays.
+  // applySettings (the switch off) and a disconnect or a refused shell share this path.
   _clearUnitFork() {
     this._clearHostBlocks();
     this._removeKnown(this.known);
@@ -340,16 +332,11 @@ class SshClient extends EventEmitter {
     this.emit('change');
   }
 
-  _clearSsh() {
-    this._clearHostBlocks();
-    this._removeKnown(this.known);
-  }
-
   // After the "Open shells there" switch changed.
   applySettings() {
     if (this.enabled) return this._offer();
     if (this.server.current) this.server.sendToClient({ t: P.T.SSH_FORGET });
-    this._clearSsh();
+    this._clearUnitFork();
     this.status = { ready: false, why: null, user: null };
     this.emit('change');
   }
