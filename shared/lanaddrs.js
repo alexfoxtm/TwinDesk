@@ -13,8 +13,6 @@ const os = require('os');
 const MAX = 3;
 const VIRTUAL = /docker|^br-|^veth|vethernet|virbr|vmnet|virtualbox|vbox|tailscale|^zt|^utun|^tun|^tap|wsl|hyper-v/i;
 
-const isLanInterface = (name) => !VIRTUAL.test(name);
-
 function isPrivate(a) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(a || ''));
   if (!m) return false;
@@ -34,7 +32,7 @@ function mine(ifaces = null) {
   const out = [];
   try {
     for (const [name, list] of Object.entries(ifaces || os.networkInterfaces())) {
-      if (!isLanInterface(name)) continue;
+      if (VIRTUAL.test(name)) continue;
       for (const n of list || []) {
         const v4 = n.family === 'IPv4' || n.family === 4;
         if (!n.internal && v4 && (isPrivate(n.address) || isLinkLocal(n.address)) && !out.includes(n.address)) out.push(n.address);
@@ -45,4 +43,4 @@ function mine(ifaces = null) {
   return [...out.filter(isPrivate), ...out.filter(isLinkLocal)].slice(0, MAX);
 }
 
-module.exports = { mine, isPrivate, isLinkLocal, isLanInterface, MAX };
+module.exports = { mine, isPrivate, isLinkLocal, MAX };

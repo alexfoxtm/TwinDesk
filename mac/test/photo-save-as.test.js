@@ -443,8 +443,7 @@ test('Send files continuation publishes earlier receipts only with a verified cu
   s.offer('original', { id: 'next', drop: 'send', count: 3, rel: 'Project/next.jpg' });
   s.offer('original', { id: 'more', drop: 'send', count: 3, rel: 'Project/more.jpg' });
   assert.equal((await receiveFile(s, 'first')).ok, true);
-  const paused = s.drop._completeBatch.bind(s.drop);
-  const pause = t.mock.method(s.drop, '_completeBatch', (...args) => paused(...args));
+  const pause = t.mock.method(s.drop, '_completeBatch');
   s.receive({ t: T.FILE_CANCEL, id: 'next', pause: true });
   s.receive({ t: T.FILE_CANCEL, id: 'more', pause: true });
   assert.equal(pause.mock.callCount(), 1);
@@ -697,8 +696,7 @@ test('verification times out with only one stat in flight and leaves no queued w
     }
     return stat;
   });
-  const complete = s.drop._completeBatch.bind(s.drop);
-  const finish = t.mock.method(s.drop, '_completeBatch', (...args) => complete(...args));
+  const finish = t.mock.method(s.drop, '_completeBatch');
   const publish = t.mock.fn();
   s.drop.on('batch', publish);
   for (const id of ['first', 'second', 'third']) {

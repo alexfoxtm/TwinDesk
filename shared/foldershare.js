@@ -158,7 +158,7 @@ class FolderShare extends EventEmitter {
   }
 
   async stopped() {
-    this._stopEmbedded();
+    this._revokeCapture();
     this.offer = null;
     this.offerBle = '';
     this.wantMount = false;
@@ -169,7 +169,7 @@ class FolderShare extends EventEmitter {
   }
 
   stop() {
-    this._stopEmbedded();
+    this._revokeCapture();
     clearInterval(this.timer);
     if (this.mountPath) {
       try { this.mounter.unmountSync(this.mountPath); } catch {}
@@ -420,10 +420,6 @@ class FolderShare extends EventEmitter {
         ...(ctx.embeddedPeer ? { embedded: 1 } : {}) });
     }
     this.emit('change');
-  }
-
-  _stopEmbedded() {
-    this._revokeCapture();
   }
 
   _serve(on) {

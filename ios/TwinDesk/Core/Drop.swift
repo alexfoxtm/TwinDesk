@@ -68,7 +68,6 @@ final class Drop: Feature {
         DropPolicy.maySelect(target, members: members.map(\.id))
     }
 
-    private func isId(_ s: String) -> Bool { DropPolicy.isID(s) }
     private func isItemId(_ s: String) -> Bool { DropPolicy.isItemID(s) }
 
     // ---- the room on disk (on q) ----
@@ -221,7 +220,7 @@ final class Drop: Feature {
             guard let raw = m["members"] as? [JSON], raw.count <= 64 else { return true }
             var ids = Set<String>()
             let list = raw.compactMap { member -> Member? in
-                guard let id = member["id"] as? String, isId(id), id != me, ids.insert(id).inserted,
+                guard let id = member["id"] as? String, DropPolicy.isID(id), id != me, ids.insert(id).inserted,
                       let name = member["name"] as? String, !name.isEmpty, name.count <= 64,
                       name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
                 return Member(id: id, name: name, os: member.str("os", max: 10), online: member.bool("online"))
@@ -308,7 +307,7 @@ final class Drop: Feature {
     private func acceptReceipt(_ m: JSON, route captured: Link.FileRoute) {
         guard current(captured), onFlag, let id = m["id"] as? String, isItemId(id),
               let author = m["to"] as? String, author == me,
-              let recipient = m["by"] as? String, isId(recipient),
+              let recipient = m["by"] as? String, DropPolicy.isID(recipient),
               let item = byId[id], item.from == me, item.to == recipient, item.to != "*",
               !item.hid, !item.gone, !item.delivered else { return }
         item.delivered = true

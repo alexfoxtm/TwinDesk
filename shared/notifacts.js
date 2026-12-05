@@ -274,7 +274,7 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
         reply: (it, text) => n.reply(it.id, text, it.from, it.replySession),
         dismiss: (id, it) => n.dismiss(id, it && it.from),
         open: (it) => { const c = { app: it.app, appName: it.appName, ...(it.from ? { originId: it.from } : {}) }; if (n.onClick) n.onClick(c); else if (n.emit) n.emit('click', c); },
-        copy: (c) => copyCode(c),
+        copy: copyCode,
         useCode: typeof n.useOtp === 'function' ? (id, c) => n.useOtp(id, c) : null,
         armTarget: typeof n.armOtpTarget === 'function' ? (id) => n.armOtpTarget(id) : null,
       });

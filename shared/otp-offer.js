@@ -20,8 +20,6 @@ const cleanLabel = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim()
 
 class OtpOfferTracker {
   constructor(opts = {}) {
-    this.ttlMs = Number.isFinite(opts.ttlMs) && opts.ttlMs > 0 ? opts.ttlMs : DEFAULT_TTL_MS;
-    this.freshMs = Number.isFinite(opts.freshMs) && opts.freshMs > 0 ? opts.freshMs : DEFAULT_FRESH_MS;
     this.now = typeof opts.now === 'function' ? opts.now : Date.now;
     this.setTimer = typeof opts.setTimeout === 'function' ? opts.setTimeout : setTimeout;
     this.clearTimer = typeof opts.clearTimeout === 'function' ? opts.clearTimeout : clearTimeout;
@@ -106,7 +104,7 @@ class OtpOfferTracker {
     if (at !== undefined && at !== null) {
       const ts = Number(at);
       if (!Number.isFinite(ts) || ts <= 0) return null;
-      if (now - ts > this.freshMs) return null;
+      if (now - ts > DEFAULT_FRESH_MS) return null;
       if (ts - now > MAX_FUTURE_SKEW_MS) return null;
     }
 
@@ -138,7 +136,7 @@ class OtpOfferTracker {
       label: cleanLabel(label),
       at: Number.isFinite(Number(at)) && Number(at) > 0 ? Math.min(Number(at), now) : now,
       createdAt: now,
-      expiresAt: now + this.ttlMs,
+      expiresAt: now + DEFAULT_TTL_MS,
       notifId: typeof notifId === 'string' ? notifId : '',
       isAuthorized: typeof isAuthorized === 'function' ? isAuthorized : () => true,
       targetToken: '',
