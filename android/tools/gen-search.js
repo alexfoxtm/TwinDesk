@@ -14,17 +14,17 @@ const q = (s) => JSON.stringify(String(s)).replace(/\$/g, '\\$');
 const set = (a) => `setOf(${a.map(q).join(', ')})`;
 
 // Every setting on the phone's pages: the cards' titles and their rows' names, found in the app's
-// own code. Each page's composable (MainActivity's `Tab.X -> XPage(...)`) and the composables it
-// calls, and theirs, are followed, so a row is listed under the page it shows on (the first, if
-// more than one). A call's named true/false arguments decide the if branches of the composable it
-// calls: Overview and Connection both render OverviewPage, with connection = false and true, so
-// an if (connection && …) branch is walked only for Connection. A name with a {placeholder} (a
-// device's, an app's) isn't a setting to look for. An untitled MacCard, or one whose first argument
-// is not a tr("...") literal, clears the current group.
+// own code. Page's routing, its when (tab) { Tab.X -> XPage(...) … }, gives each page's code, and the
+// composables that code calls, and theirs, are followed, so a row is listed under the page it shows
+// on (the first, if more than one). A call's named true/false arguments decide the if branches of
+// the composable it calls: Overview and Connection both render OverviewPage, with connection = false
+// and true, so an if (connection && …) branch is walked only for Connection. A name with a
+// {placeholder} (a device's, an app's) isn't a setting to look for. An untitled MacCard, or one whose
+// first argument is not a tr("...") literal, clears the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
-// PeerPage is not a Tab.X -> Page() target: while a phone is connected, the composable that holds
-// those targets renders PeerPage instead, and its card offers these rows on Overview too. The walk
-// finds the same rows on Connection, in the connection doctor.
+// PeerPage is not a page in the routing: while a phone is connected, Page renders PeerPage instead,
+// and its card offers these rows on Overview too. The walk finds the same rows on Connection, in the
+// connection doctor.
 const ALSO_ON = [['Screen', 'Overview', 'PeerPage', 'row'], ['Messages', 'Overview', 'PeerPage', 'row']];
 
 // Kotlin identifier characters are letters, decimal digits and _. NAME_START is a lookbehind: a name
@@ -163,8 +163,9 @@ function expressionEnd(view, k, branch = false) {
 
 // Ranges of a function's view holding local content that does not run. A val or var whose value has a
 // lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its name is used,
-// so it runs only when the name is mentioned somewhere that runs itself: outside the skip ranges and
-// outside other content that does not run.
+// so it runs only when the name is used somewhere that runs itself: outside the skip ranges and
+// outside other content that does not run. A named argument's label (Column(content = …)), an
+// assignment and a member (x.content) are not uses.
 function deadContent(view, skip) {
   let dead = [];
   const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(?::[^=\\r\\n]*)?=(?!=)', 'gu');
@@ -173,7 +174,8 @@ function deadContent(view, skip) {
     while (k < view.length && /\s/.test(view[k])) k++;
     const last = expressionEnd(view, k);
     if (!view.slice(k, last + 1).includes('{')) continue;
-    const uses = [...view.matchAll(new RegExp(NAME_START + m[1] + '(?![\\p{L}\\p{Nd}_])', 'gu'))].map((u) => u.index).filter((u) => u < m.index || u > last);
+    const use = new RegExp('(?<![\\p{L}\\p{Nd}_.])' + m[1] + '(?![\\p{L}\\p{Nd}_])(?!\\s*=(?!=))', 'gu');
+    const uses = [...view.matchAll(use)].map((u) => u.index).filter((u) => u < m.index || u > last);
     dead.push({ range: [m.index, last], uses });
   }
   const inside = (i, ranges) => ranges.some(([a, b]) => i >= a && i <= b);
@@ -251,34 +253,42 @@ function trArg(code, view, i) {
   return { title, next: blank(closing(view, open) + 1) };
 }
 
-// The title of call(tr("..."), …) at i, just past its (: its first argument, or the argument named
-// as the composable's first parameter (MacCard(title = tr("..."))), when that tr() call is the whole
-// argument; else null.
-function title(fn, i, first) {
+// The title of call(tr("..."), …) at i, just past its (: its first argument, or the argument named as
+// the first parameter of a definition the call reaches (one of names: MacCard(title = tr("..."))), when
+// that tr() call is the whole argument; else null.
+function title(fn, i, names = []) {
   const whole = (k) => {
     const arg = trArg(fn.code, fn.view, k);
     return arg && (fn.view[arg.next] === ',' || fn.view[arg.next] === ')') ? arg.title : null;
   };
   const positional = whole(i);
-  if (positional !== null || !first) return positional;
+  if (positional !== null) return positional;
   for (const [a, b] of args(fn.view, i - 1)) {
-    const named = new RegExp('^\\s*' + first + '\\s*=(?!=)', 'u').exec(fn.view.slice(a, b + 1));
-    if (named) return whole(a + named[0].length);
+    const named = /^\s*([\p{L}_][\p{L}\p{Nd}_]*)\s*=(?!=)/u.exec(fn.view.slice(a, b + 1));
+    if (named && names.includes(named[1])) return whole(a + named[0].length);
   }
   return null;
 }
 
-// The arguments of the call whose ( is at open in a view, as [first, last] offsets, blank ones left out.
-function args(view, open) {
+// The arguments of the call whose ( is at open in a view, or with declaration the parameters of the
+// function declared there, as [first, last] offsets, blank ones left out. A < right after a name opens
+// type arguments (listOf<String, Int>()), and so does any < in a parameter's type, before its default
+// value, so the commas in Map<String, Boolean> do not split. A > after a - is an arrow's.
+function args(view, open, declaration = false) {
   const close = closing(view, open);
   const out = [];
-  for (let j = open + 1, from = j, depth = 0; j <= close; j++) {
+  for (let j = open + 1, from = j, depth = 0, angle = 0, value = !declaration; j <= close; j++) {
     const c = view[j];
-    if (j === close || (!depth && c === ',')) {
+    if (j === close || (!depth && !angle && c === ',')) {
       if (/\S/.test(view.slice(from, j))) out.push([from, j - 1]);
       from = j + 1;
+      value = !declaration;
     } else if ('([{'.includes(c)) depth++;
     else if (')]}'.includes(c)) depth--;
+    else if (depth) continue;
+    else if (c === '=') value = true;
+    else if (c === '<' && (!value || NAME_CHAR.test(view[j - 1]))) angle++;
+    else if (c === '>' && angle && view[j - 1] !== '-') angle--;
   }
   return out;
 }
@@ -292,10 +302,10 @@ function renders(fn, call, label) {
 
 // Kotlin's functions by name, each name's definitions in file order. A definition has its body as code
 // and as view (matched on the view: a { block } that may open on a later line than the header, or the
-// expression after =), where the body starts, its first parameter's name, and how many arguments it
-// takes (min to max).
+// expression after =), where the body starts, whether it is private (seen only from its own file), its
+// first parameter's name, and how many arguments it takes (min to max).
 function functions(code, view) {
-  const out = {};
+  const out = Object.create(null);
   const re = new RegExp(NAME_START + 'fun\\s+(?:[A-Za-z_.<>]+\\s*\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*\\(', 'gu');
   for (const m of view.matchAll(re)) {
     const open = m.index + m[0].length - 1;
@@ -311,11 +321,13 @@ function functions(code, view) {
       if (view[i] !== '{') continue;
       end = closing(view, i);
     }
-    const params = args(view, open).map(([a, b]) => view.slice(a, b + 1));
+    const params = args(view, open, true).map(([a, b]) => view.slice(a, b + 1));
     const vararg = params.some((p) => /^\s*(?:@\S+\s+)*vararg\s/.test(p));
     const first = /^\s*(?:@\S+\s+)*(?:(?:vararg|noinline|crossinline)\s+)?([\p{L}_][\p{L}\p{Nd}_]*)\s*:/u.exec(params[0] || '');
+    let line = m.index;
+    while (line > 0 && !isBreak(view[line - 1])) line--;
     (out[m[1]] ||= []).push({
-      code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, first: first && first[1],
+      code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, hidden: /(?:^|\s)private\s/.test(view.slice(line, m.index)), first: first && first[1],
       min: params.filter((p) => !/:[^=]*=/.test(p)).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
     });
   }
@@ -371,44 +383,112 @@ function flags(view, open) {
   return out;
 }
 
-// The && terms of a condition at its top level: { name, want } for a plain flag or !flag, else {}. A
-// condition with || at its top level is one unknown term, since || binds looser than &&.
-function conjuncts(text) {
+// The parts of text between its top-level op operators (||, && or ,), outside brackets.
+function split(text, op) {
   const out = [];
-  for (let j = 0, from = 0, depth = 0; j <= text.length; j++) {
+  let from = 0;
+  for (let j = 0, depth = 0; j < text.length; j++) {
     const c = text[j];
-    if (c === '(' || c === '[' || c === '{') depth++;
-    else if (c === ')' || c === ']' || c === '}') depth--;
-    else if (!depth && c === '|' && text[j + 1] === '|') return [{}];
-    else if (j === text.length || (!depth && c === '&' && text[j + 1] === '&')) {
-      const m = /^\s*(!?)\s*([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u.exec(text.slice(from, j));
-      out.push(m ? { name: m[2], want: !m[1] } : {});
-      from = j + 2;
-      j++;
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (!depth && text.startsWith(op, j)) {
+      out.push(text.slice(from, j));
+      from = j + op.length;
+      j = from - 1;
     }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
+// The value of a condition with these flags: true, false, or undefined when it depends on anything
+// else. It reads ||, &&, == and != between flags, true, false, ! and parentheses, as Kotlin binds
+// them. === and !== compare identity and are not read.
+function evaluate(text, flags) {
+  const t = text.trim();
+  for (const [op, decides] of [['||', true], ['&&', false]]) {
+    const parts = split(t, op);
+    if (parts.length === 1) continue;
+    const values = parts.map((p) => evaluate(p, flags));
+    if (values.includes(decides)) return decides;
+    return values.every((v) => v === !decides) ? !decides : undefined;
+  }
+  let eq = -1;
+  for (let j = 0, depth = 0; j < t.length; j++) {
+    const c = t[j];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (!depth && (c === '=' || c === '!') && t[j + 1] === '=') {
+      if (t[j + 2] === '=' || eq >= 0) return undefined;
+      eq = j++;
+    }
+  }
+  if (eq >= 0) {
+    const a = evaluate(t.slice(0, eq), flags);
+    const b = evaluate(t.slice(eq + 2), flags);
+    return a === undefined || b === undefined ? undefined : (a === b) === (t[eq] === '=');
+  }
+  if (t[0] === '!') {
+    const v = evaluate(t.slice(1), flags);
+    return v === undefined ? undefined : !v;
+  }
+  if (t[0] === '(' && closing(t, 0) === t.length - 1) return evaluate(t.slice(1, -1), flags);
+  if (t === 'true' || t === 'false') return t === 'true';
+  return Object.hasOwn(flags, t) ? flags[t] : undefined;
+}
+
+// Ranges of a composable's view that do not render with these flags: the branch of each if that its
+// condition rules out, the then branch when the condition is false and the else branch when it is true.
+function skipped(view, flags) {
+  const out = [];
+  for (const m of view.matchAll(new RegExp(NAME_START + 'if\\s*\\(', 'gu'))) {
+    const open = m.index + m[0].length - 1;
+    const close = closing(view, open);
+    const value = evaluate(view.slice(open + 1, close), flags);
+    if (value === undefined) continue;
+    const then = branch(view, close + 1);
+    const ruled = value ? elseAfter(view, then[1] + 1) : then;
+    if (ruled) out.push(ruled);
   }
   return out;
 }
 
-// Ranges of a composable's view that do not render with these flags: the branch of an if whose
-// condition needs a flag the other way (if (connection && …) with connection = false), and the else
-// of an if whose condition is only flags, all as given.
-function skipped(view, flags) {
-  const out = [];
-  if (!Object.keys(flags).length) return out;
-  for (const m of view.matchAll(new RegExp(NAME_START + 'if\\s*\\(', 'gu'))) {
-    const open = m.index + m[0].length - 1;
-    const close = closing(view, open);
-    const terms = conjuncts(view.slice(open + 1, close));
-    const known = (t) => t.name !== undefined && Object.hasOwn(flags, t.name);
-    const then = branch(view, close + 1);
-    if (terms.some((t) => known(t) && flags[t.name] !== t.want)) out.push(then);
-    else if (terms.every(known)) {
-      const otherwise = elseAfter(view, then[1] + 1);
-      if (otherwise) out.push(otherwise);
-    }
+// The bracket left open before offset i in a view, or -1.
+function enclosing(view, i) {
+  for (let j = i - 1, depth = 0; j >= 0; j--) {
+    if (')]}'.includes(view[j])) depth++;
+    else if ('([{'.includes(view[j]) && !depth--) return j;
   }
-  return out;
+  return -1;
+}
+
+// Whether the { at open in a view opens a when: when { or when (subject) {.
+function opensWhen(view, open) {
+  const back = (k) => { while (k >= 0 && /\s/.test(view[k])) k--; return k; };
+  let k = back(open - 1);
+  if (view[k] === ')') k = back(enclosing(view, k) - 1);
+  return k >= 3 && keywordAt(view, k - 3, 'when');
+}
+
+// The entries of the when whose { is at open in a view: each one's conditions (the trimmed texts
+// between its top-level commas, a trailing comma's empty one left out) and its body as [first, last],
+// read as an if's branch is.
+function whenEntries(view, open) {
+  const close = closing(view, open);
+  const out = [];
+  for (let k = open + 1; ;) {
+    while (k < close && /[\s;]/.test(view[k])) k++;
+    if (k >= close) return out;
+    let arrow = k;
+    for (let depth = 0; arrow < close && (depth || !view.startsWith('->', arrow)); arrow++) {
+      if ('([{'.includes(view[arrow])) depth++;
+      else if (')]}'.includes(view[arrow])) depth--;
+    }
+    if (arrow >= close) throw new Error('gen-search: cannot read the page routing');
+    const body = branch(view, arrow + 2);
+    out.push({ conditions: split(view.slice(k, arrow), ',').map((c) => c.trim()).filter(Boolean), body });
+    k = body[1] + 1;
+  }
 }
 
 function settings(already) {
@@ -418,18 +498,15 @@ function settings(already) {
   const code = blankOut(sources.join('\n'), false);
   const view = blankOut(code, true);
   const fns = functions(code, view);
-  const called = (fn, name) => !callsIn(fn.view, new RegExp(NAME_START + name + '\\s*\\(', 'gu')).next().done;
-  // Where each file starts in the joined code: a private function is seen only in its own file.
+  // Where each file starts in the joined code: a private function is seen only from its own file.
   const starts = sources.map((s, n) => sources.slice(0, n).reduce((sum, t) => sum + t.length + 1, 0));
   const fileOf = (at) => starts.filter((s) => s <= at).length - 1;
-  // The definitions a call to name at offset at with n arguments reaches: the ones in the caller's file
-  // when it has any, narrowed to those that take n arguments.
+  // The definitions a call to name at offset at with n arguments can reach: the ones it sees (a private
+  // one only from its own file), narrowed to those that take n arguments when any do.
   const targets = (name, at, n) => {
-    const all = fns[name] || [];
-    const here = all.filter((d) => fileOf(d.at) === fileOf(at));
-    const pool = here.length ? here : all;
-    const fit = pool.filter((d) => d.min <= n && n <= d.max);
-    return fit.length ? fit : pool;
+    const seen = (fns[name] || []).filter((d) => !d.hidden || fileOf(d.at) === fileOf(at));
+    const fit = seen.filter((d) => d.min <= n && n <= d.max);
+    return fit.length ? fit : seen;
   };
   // How many arguments the call whose ( is at open passes, a trailing lambda on its line included.
   const count = (shape, open) => {
@@ -437,25 +514,51 @@ function settings(already) {
     while (shape[k] === ' ' || shape[k] === '\t') k++;
     return args(shape, open).length + (shape[k] === '{' ? 1 : 0);
   };
-  const roots = [...view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*->\\s*(?:\\{\\s*)?([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))]
-    .map((m) => {
-      const open = m.index + m[0].length - 1;
-      return { page: m[1], root: m[2], flags: flags(view, open), at: m.index, n: count(view, open) };
-    });
-  // The composable that holds the Tab.X -> XPage() targets, the innermost function around them. Each of
-  // its Tab.X arms must be one of those targets, or Unit: a page gen-search cannot follow stops it.
-  const at = roots.length ? roots[0].at : -1;
-  const holder = Object.values(fns).flat().filter((fn) => fn.at <= at && at < fn.at + fn.view.length).sort((a, b) => b.at - a.at)[0];
-  if (!holder) throw new Error('gen-search: no Tab.X -> XPage(...) targets found');
-  for (const m of holder.view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*(->|,)', 'gu'))) {
-    const target = roots.some((r) => r.at === holder.at + m.index);
-    const none = m[2] === '->' && /^\s*Unit(?![\p{L}\p{Nd}_])/u.test(holder.view.slice(m.index + m[0].length));
-    if (!target && !none) throw new Error(`gen-search: cannot follow the page for Tab.${m[1]}`);
+  // The cards and rows fn renders outside the skip ranges, and the definitions its calls reach, each
+  // with the call's named true/false arguments.
+  const rows = (fn, skip = []) => callsIn(fn.view, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'), skip);
+  function* callees(fn, skip = []) {
+    for (const c of callsIn(fn.view, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'), skip)) {
+      const open = c.index + c[0].length - 1;
+      for (const d of targets(c[1], fn.at + c.index, count(fn.view, open))) yield { name: c[1], fn: d, flags: flags(fn.view, open) };
+    }
   }
+  // Page's routing: the whens with Tab.X -> XPage(...) entries in the function (Page) that holds the
+  // one with the most, in file order, a when inside another left to that one's walk. Each entry's body
+  // (a { block } or an expression) is walked for the pages its Tab.X conditions name. A body that is
+  // Unit or empty shows no settings. Any other body must render a row or call a composable defined
+  // here, and any other condition (else too, unless its body is Unit or empty) stops generation, so a
+  // page is never dropped silently.
+  const tally = new Map();
+  for (const m of view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*[A-Za-z]+\\s*->\\s*\\{?\\s*[A-Z][A-Za-z0-9]*\\s*\\(', 'gu'))) {
+    const open = enclosing(view, m.index);
+    if (view[open] === '{' && opensWhen(view, open)) tally.set(open, (tally.get(open) || 0) + 1);
+  }
+  const best = [...tally].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  const routing = best ? best[0] : -1;
+  const holder = Object.values(fns).flat().filter((fn) => fn.at <= routing && routing < fn.at + fn.view.length).sort((a, b) => b.at - a.at)[0];
+  if (!holder) throw new Error('gen-search: no when (tab) { Tab.X -> XPage(...) } found in a function');
+  const whens = [];
+  for (const open of [...tally.keys()].sort((a, b) => a - b)) {
+    const outer = whens[whens.length - 1];
+    if (open >= holder.at && open < holder.at + holder.view.length && !(outer !== undefined && open < closing(view, outer))) whens.push(open);
+  }
+  const pages = [];
+  for (const { conditions, body: [a, b] } of whens.flatMap((open) => whenEntries(view, open))) {
+    const body = { code: code.slice(a, b + 1), view: view.slice(a, b + 1), at: a };
+    const none = /^\{?[\s;]*(?:Unit)?[\s;]*\}?$/.test(body.view.trim());
+    const tabs = conditions.map((c) => (/^Tab\s*\.\s*([A-Za-z]+)$/.exec(c) || [])[1]);
+    const unread = conditions.find((c, n) => !tabs[n] && !(c === 'else' && none));
+    if (unread !== undefined) throw new Error(`gen-search: cannot read the page condition ${unread}`);
+    if (none) continue;
+    if (rows(body).next().done && callees(body).next().done) throw new Error(`gen-search: cannot follow the page for Tab.${tabs.join(', Tab.')}`);
+    for (const page of tabs) pages.push({ page, body });
+  }
+  // ALSO_ON's rows stand on Page calling PeerPage, and on a definition that call reaches rendering them.
   for (const [label, , owner, call] of ALSO_ON) {
-    if ((fns[owner] || []).length !== 1) throw new Error(`gen-search: ${owner} needs exactly one definition`);
-    if (!renders(fns[owner][0], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
-    if (!called(holder, owner)) throw new Error(`gen-search: the pages' composable does not call ${owner}`);
+    const reached = [...callees(holder)].filter((c) => c.name === owner).map((c) => c.fn);
+    if (!reached.length) throw new Error(`gen-search: the pages' composable does not call ${owner}`);
+    if (!reached.some((fn) => renders(fn, call, label))) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
   }
   const seen = new Set(already);
   const out = [];
@@ -464,28 +567,24 @@ function settings(already) {
     seen.add(t);
     out.push({ t, page, card });
   };
-  for (const { page, root, flags: rootFlags, at: rootAt, n } of roots) {
+  for (const { page, body } of pages) {
     const visited = new Set();
-    const queue = targets(root, rootAt, n).map((fn) => [fn, rootFlags]);
-    if (!queue.length) throw new Error(`gen-search: cannot follow the page for Tab.${page}: no ${root} found`);
+    const queue = [[body, {}]];
     while (queue.length) {
       const [fn, given] = queue.shift();
       const key = fn.at + JSON.stringify(Object.entries(given).sort());
       if (visited.has(key)) continue;
       visited.add(key);
-      const shape = fn.view;
-      const skip = skipped(shape, given);
+      const skip = skipped(fn.view, given);
       let card = '';
-      for (const m of callsIn(shape, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'), skip)) {
+      for (const m of rows(fn, skip)) {
         if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
-        const t = title(fn, m.index + m[0].length, fns[m[1]] && fns[m[1]][0].first);
+        const open = m.index + m[0].length - 1;
+        const t = title(fn, open + 1, targets(m[1], fn.at + m.index, count(fn.view, open)).map((d) => d.first));
         if (m[1] === 'MacCard') { card = t === null ? '' : t; if (t !== null) add(t, page, ''); }
         else if (t !== null) add(t, page, card);
       }
-      for (const c of callsIn(shape, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'), skip)) {
-        const open = c.index + c[0].length - 1;
-        for (const d of targets(c[1], fn.at + c.index, count(shape, open))) queue.push([d, flags(shape, open)]);
-      }
+      for (const c of callees(fn, skip)) queue.push([c.fn, c.flags]);
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
