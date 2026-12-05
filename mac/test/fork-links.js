@@ -21,6 +21,14 @@ function cut(source, begin, end) {
   return source.slice(a, b);
 }
 
+// The whole source line that holds `text`, so a commented-out line runs as a comment.
+function line(source, text) {
+  const at = source.indexOf(text);
+  assert.ok(at >= 0, text);
+  const end = source.indexOf('\n', at);
+  return source.slice(source.lastIndexOf('\n', at) + 1, end < 0 ? source.length : end);
+}
+
 // Direct and Mesh both: phone/Dock dispatch, the scheme guard, and the cold linkQueue.
 // Mesh also registers the Finder listener that shares a folder and asks who receives files.
 function load(source, mesh) {
@@ -30,7 +38,7 @@ function load(source, mesh) {
     cut(source, 'function shareFolder(dir)', 'function loadHub()'),
   ];
   if (mesh) parts.push(cut(source, 'let folderQueue = [];', '// TwinDesk Web in Multi-device'));
-  const drain = cut(source, 'for (const url of linkQueue.splice(0))', "// The hotkey's double-tap");
+  const drain = line(source, 'for (const url of linkQueue.splice(0))');
   assert.match(parts[0], /function handleLink\(url\)/);
   assert.match(parts[0], /e\.preventDefault\(\)/);
   assert.match(parts[2], /folders\.ask\(dir\)/);
@@ -75,7 +83,7 @@ function exercise(mesh) {
       isDestroyed: () => false,
       webContents: { send(ch, payload) { seen.push([ch, payload]); } },
     },
-    showWindow() {},
+    showWindow() { seen.push(['show']); },
     setTimeout(fn) { timer = fn; return fn; },
     clearTimeout(fn) { if (timer === fn) timer = null; },
   });
@@ -116,10 +124,11 @@ function exercise(mesh) {
     assert.equal(open(fork + sendUrl), true, `${label} claims send-files`);
     if (mesh) {
       assert.deepEqual(seen, [], `${label} waits for the recipient picker`);
+      const picked = () => seen.map(([ch, payload]) => (payload === undefined ? [ch] : [ch, Array.from(payload)]));
       flush();
-      assert.deepEqual(seen.map(([ch, payload]) => [ch, Array.from(payload)]), [['sendPick', [file]]], `${label} send-files keeps spaces and non-ASCII`);
+      assert.deepEqual(picked(), [['show'], ['sendPick', [file]]], `${label} shows the window, then asks; keeps spaces and non-ASCII`);
       flush();
-      assert.deepEqual(seen.map(([ch, payload]) => [ch, Array.from(payload)]), [['sendPick', [file]]], `${label} asks once`);
+      assert.deepEqual(picked(), [['show'], ['sendPick', [file]]], `${label} asks once`);
     } else {
       assert.deepEqual(seen, [['send', file]], `${label} sends to the connected peer and keeps spaces and non-ASCII`);
       clear();
