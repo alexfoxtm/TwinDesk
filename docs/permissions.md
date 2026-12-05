@@ -1,0 +1,97 @@
+# Permissions
+
+Who may do what on this fork, and the code that enforces it. Journeys that move these checks are in [protocol.md](protocol.md), [multi-device.md](multi-device.md), [local-api.md](local-api.md), and [relay.md](relay.md). There is no separate `flows.md`.
+
+Actors are the person at the device, an unpaired peer that can reach a listener, a paired peer, a mesh peer introduced by auto-join, a LocalSend peer, a loopback script, and a Tailscale node on TwinDesk Network. There are no tenant roles and no row-level security. Checks are in process: a token compare, a scheme prefix, an OS permission, or a feature switch.
+
+## URL schemes
+
+Standing rule: register and accept `alexfoxtm-twindesk://` on the Mac. Leave upstream `macshare://` unregistered and unhandled. Do not add `macshare` to a protocol client, an Info.plist URL type, a share extension, or an Android intent filter.
+
+What the tree does today:
+
+| Surface | Scheme it registers or emits | What it accepts | Denied |
+|---|---|---|---|
+| Mac Direct `open-url` | `app.setAsDefaultProtocolClient('alexfoxtm-twindesk')` in `mac/main.js`, only when `app.isPackaged` | URL prefix `alexfoxtm-twindesk://`, then `handleLink`. The prefix check runs whether or not the app is packaged | Any other prefix, including `macshare://`: the handler returns without `preventDefault` and does not queue the URL (`mac/main.js` `open-url`) |
+| Mac Mesh `open-url` | Same call in `mac/mesh/main.js`, only when `app.isPackaged` | Same prefix | Same deny (`mac/test/fork-links.js` runs both handlers) |
+| Finder quick actions and the share extension | Emit `alexfoxtm-twindesk://share-folder`, `send-files`, and `send` | `shared/foldermenu.js` parses only `protocol === 'alexfoxtm-twindesk:'`. Relative paths and non-folders become empty or null | `macshare://` returns null (`shared/test/foldermenu.js`) |
+| Dock stub | Opens `alexfoxtm-twindesk://pc-app/<id>` (`mac-helper/Sources/macshare-dockstub/main.swift`) | `pc-app/` on the Mac handler | A `macshare://pc-app/` link is not claimed |
+| Mac bundle id | `io.github.alexfoxtm.twindesk` via `mac/build-app.sh` | Fork identity | `mac/test/fork-identity.js` fails the build script, both `main.js` files, the share extension, and the Android application id if they still claim `org.macshare.mac` or register `macshare` |
+| Pairing QR | Mac, Windows, and Linux all emit `twindesk://pair?id&n&a&p&k` (`mac/main.js`, `windows/main.js`, `linux/main.js`). The embedded-route QR (`mac/embedded-tailnet.js`) carries `ts` and `fp` instead of `a` | Android `QrActivity` intent filter `android:scheme="twindesk"` host `pair`. iOS `CFBundleURLSchemes` is `twindesk` (`ios/TwinDesk/Info.plist`, `ios/TwinDesk/Core/Core.swift`) | This is the cross-device pairing link. It is not `macshare://`. A change that rewrites it must keep phones and desktops on the same scheme |
+| Windows protocol client | `setAsDefaultProtocolClient('twindesk')` in `windows/main.js` and `windows/mesh/main.js` | The Windows `twindesk` registration | Those files are outside the file list `fork-identity.js` scans. Do not add a `macshare` registration beside `twindesk` |
+
+`window.macshare` in the Electron preload is an in-process bridge name. It is not a URL scheme. Renaming it is a separate change from the scheme rule.
+
+Mac link paths that `handleLink` actually runs, after the prefix check:
+
+| Path | Effect | Refuse |
+|---|---|---|
+| `share-folder?h=<hex absolute path>` | Opens the share sheet for that folder | Relative path, missing folder, or a file: no sheet (`shared/foldermenu.js`) |
+| `send-files?h=<hex>` | Direct: send to the connected peer. Mesh: ask who receives | Direct with no peer: claim the URL, send nothing, say not connected (`mac/test/fork-links.js`) |
+| `send?p=` | Share-extension send | A `send` URL is not a folder URL; `fromUrl` returns null |
+| `pc-app/<id>` | Open that PC app, or `phone:<package>` | Empty services: queue one URL. A `macshare://` URL never enters the queue |
+
+In Mesh, `share-folder` and `send-files` go through a second `open-url` listener in `mac/mesh/main.js`. It has no prefix check of its own and relies on the protocol check in `shared/foldermenu.js`.
+
+## Pairing and the session
+
+| Resource | Operation | Allowed | Denied |
+|---|---|---|---|
+| TCP 47800 | Start pairing | A peer the person at the host allows. Both sides show the same 6-digit code (`P.sasCode`) | Address with 5 failures or cancels in 10 minutes (`shared/pairfail.js`, `MAX = 5`). `127.0.0.1` is not counted |
+| `hello` | Resume a session | `P.tokenMatches(token, stored sha256)` is true. Mesh also accepts up to two previous hashes during rotation (`mac/mesh/pairing.js`) | `BAD_TOKEN`, socket closed. Forget drops the hash and closes the live device with that code |
+| Screen, input, files, clipboard, notifications | Use the feature | Paired, that direction's switch on, OS permission granted on the sharing side | Switch off, permission missing, or the peer was forgotten. A screen offers a control only when both sides advertise the capability ([capabilities.md](capabilities.md)) |
+| Clipboard text | Send | `P.clipAllowed` (UTF-8 size cap). Password-manager private items are dropped before send ([guide/privacy-and-security.md](guide/privacy-and-security.md)) | Over the cap: not sent |
+| File bytes | Transfer | Default: encrypted fx2 / fx. Plain `fxPlain` only when both sides turned encryption off | On the plain server, anything but that session's plain token, including the session's fx token: HTTP 403 before the body (`shared/test/fx2.js`) |
+| Full KVM unlock | Sign in past the lock screen | A key that device enrolled, a fresh nonce, a signature that verifies (`shared/fullkvm/unlock.js`) | Other user, other nonce, other key, garbage signature, or a spent nonce (`shared/test/fullkvm-unlock.js`). Off until Biometric unlock is on ([full-kvm.md](full-kvm.md)) |
+| Mesh auto-join | Add a device | Join every device automatically is on, and the introducer is already paired | Off: each pair is paired by hand (`docs/multi-device.md`) |
+| Android phone screen from a computer | View or control | Wireless debugging or the phone's Accessibility service, as that phone allows | The phone-to-phone screen in [android-peer.md](android-peer.md) is view-only |
+
+Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
+
+## OS permissions the app asks for
+
+The app asks when the feature is turned on. The operating system still decides.
+
+| Platform | Permission | What it gates |
+|---|---|---|
+| macOS | Screen Recording | Capturing this Mac's screen |
+| macOS | Accessibility | Pointer and keyboard into this Mac, window moves. Electron main asks; the helper does not (`mac/test/permission-reset-entrypoints.js`) |
+| macOS | Input Monitoring | Reading this keyboard when Accessibility is not enough. The capturing helper asks |
+| iOS | Local network, camera, microphone, photo library, Face ID, location, Bluetooth | The strings in `ios/TwinDesk/Info.plist`. Face ID confirms a mesh power action or a pairing answer. Rough location (no GPS) keeps the connection while TwinDesk is off screen. Bluetooth keeps a link for background notifications and away from Wi-Fi |
+| Android | Nearby Wi-Fi / Bluetooth / location (legacy) | Discovery. The manifest sets `neverForLocation` on the modern nearby permissions |
+| Android | Notifications, contacts, call log, phone | Calls and notifications, only for those features |
+| Android | Media projection, record audio | Mirroring and sound |
+| Android | All files, photos | Phone storage and photo backup. Backup also needs photo location because the copy keeps metadata |
+| Android wireless debugging | The phone's own ADB approval | Screen and app control that the Accessibility path cannot do. TwinDesk Network does not enroll a new ADB key (`network/README.md`) |
+
+## Local API
+
+Off until General › Local API is on. Mac, Windows, and Linux. The server in `shared/localapi.js`:
+
+| Check | Result |
+|---|---|
+| Listening | `127.0.0.1` only. Stop deletes `local-api.json` and closes the port |
+| `Origin`, `Sec-Fetch-Site`, `Sec-Fetch-Mode`, or `Referer` | 403 |
+| `Host` other than `127.0.0.1:<port>` or `localhost:<port>` | 403 |
+| Missing or wrong `Authorization: Bearer` (48 hex) | 401, compared with `timingSafeEqual` |
+| Key file | Mode `0600` where the platform allows it. New key every start |
+| `GET /v1/debug/devices` and `POST /v1/debug/ask` | 404 outside Multi-device. Inside it, Debug's own allow-list still applies |
+
+`shared/test/localapi.js` pins the 401, 403, and browser-header cases.
+
+## Debug and peer logs
+
+Nobody may debug a computer until Debug › This computer lists them (`mesh.debug.allow` in `multi.json`). A device that is not listed gets `not allowed` for everything except `hello`. A request relayed through another device counts only when both the asker and the hop are listed. *Allow any command* expires after an hour. Android diagnostic reads have a further network limit: the current paired macOS owner, on-link Wi-Fi or Ethernet ([debug.md](debug.md)). Peer log copies are [peer-logs.md](peer-logs.md).
+
+## Embedded network
+
+| Operation | Allowed | Denied |
+|---|---|---|
+| Discover a peer | Same Tailscale account, Mac node only | A phone or tablet is not a dial target. A different account's Mac is not dialable (`network/engine/integration_test.go`) |
+| Claim ingress | The engine witnessed that loopback connection, and the claim's generation is current | Unwitnessed loopback, a stale generation, or the same claim twice |
+| Carry TwinDesk | The approved pairing token on that witnessed route, then ordinary TLS | Wrong bridge token. `unserve` and logout close the streams |
+| Logout | Removes that device's local account directory | Does not drop the Mac's account when the phone logs out |
+
+## Where this is tested
+
+The rows a test already asserts, and the rows nothing asserts, are in [tests.md](tests.md).

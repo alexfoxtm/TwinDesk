@@ -1,0 +1,126 @@
+# AGENTS.md
+
+Master instructions for every coding agent in this repository. Claude Code reads `AGENTS.md` when no `CLAUDE.md` exists. A `CLAUDE.md` that does not import `@AGENTS.md` stops that load, so `CLAUDE.md` is one line: `@AGENTS.md`. Codex, Cursor, and Grok read this file.
+
+Keep must-follow rules in the first 32 KiB. Builders open anything past that budget by name.
+
+Two sections. **Section 1 is how we build** — reuse its mechanics; replace the owner's choices. **Section 2 is this fork.** When they conflict, Section 1 wins on mechanics and Section 2 wins on product. What neither says follows the skills' defaults. Where those are silent too, decide and say so in the summary. When a library or vendored skill conflicts with this file, this file wins.
+
+The longer material lives in `docs/`. **Find the moment you are in before every new task, including after a compaction, and open what that row names before you act.** Several rows can hold at once; open every match. The rule column is the part that is easy to miss. What has no moment is indexed under Related Documents in `docs/architecture.md`.
+
+Precedence: current session owner instruction > this file > user-level instructions > skill defaults.
+
+---
+
+# 1. How we build
+
+## 1.1 Owner's choices (2026-12-04)
+
+Standing choices:
+
+- **Implementation and fixes:** Grok Build, `grok-4.7` at `xhigh` reasoning effort.
+- **De-slop work and its review:** Codex Astra (`gpt-6.2-astra`) or Claude Fable (`claude-fable-5-2`).
+- **Review is read-only, and the session that wrote the code never reviews it.**
+
+Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`, `document-app`, `derive-tests`, `ui-design`, `test-harness`, `code-review`, `independent-review`, `release-gate`, `delegation`. They update themselves. Nothing pins a version. Another agent may not have loaded them; open the skill by name when a row says to.
+
+## 1.2 Delivery and signing
+
+- **Push and fast-forward merge only to the fork, `github.com/alexfoxtm/TwinDesk`.** Check `git remote -v` first and push to the remote with that URL: in the owner's checkout both `alexfoxtm` and `origin` point there, and in a fresh clone it is `origin`. Never push to `upstream` (`InukaAsith/TwinDesk`). Never force-push.
+- **Keep every fork feature.** Losing one counts as High.
+- **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` reaches an ad-hoc identity only when `MAC_ADHOC=1` and no pinned identity is set; do not set that.
+- **Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise.** It is `CURRENT_PROJECT_VERSION`. macOS and iOS use it as `CFBundleVersion`. Android adds 100000 for `versionCode`.
+- **On the owner's build Mac, heavy builds share one compile slot:** `mkdir ~/orca/tmp/twindesk-compile-slot` takes it (retry every 30 s while it exists) and `rmdir` releases it, also after a failure.
+- **Screen state never blocks a device install.** Never send screen input or taps. Never message real contacts.
+- Get the owner's clear go before anything irreversible or outward-facing: a push, a release, a public delete, or spend.
+
+## 1.3 Stack
+
+Electron desktops (`mac/`, `windows/`, `linux/`) and their native helpers, Android (`android/`, `android-tv/`), iOS (`ios/`), TwinDesk Web (`web/`), shared protocol and UI (`shared/`), and the embedded Tailscale engine (`network/`, Go). Depth: `docs/architecture.md`.
+
+This is one person's devices, paired to each other. There is no workspace table, no tenant role, and no billing feature flag. Deterministic code — pairing, the token check, the URL-scheme guard, the OS permission, the feature switch — decides anything that crosses a device boundary. A screen may propose. Secrets stay out of the repository, a URL, a log line, and a client bundle.
+
+## 1.4 Working rules
+
+- Read this file before the first plan.
+- **Apply skill defaults without asking.** Ask when a model or CLI that § 1.1 or a default names is missing or out of usage. Questions about what the product should do stay with the owner.
+- **No play-by-play.** Plan, build, summarize once.
+- **Commit messages go through a heredoc (`git commit -F -`), never `git commit -m`.** A backtick inside `-m` is command substitution, and the text vanishes silently.
+- **Tests and docs are part of the change.** A bug fix lands with a regression test that fails before the fix. Every change updates the doc lines it made false, including the matching row in `docs/tests.md`.
+- **A fix that carries an exclusion says, in its comment, why the excluded case does not need it.**
+- **A comment stating an invariant about a value protects only its file.** List every route that can receive the value and check each.
+- **When a flag's meaning widens, rename it to what it does.**
+- **When this file is silent, apply skill defaults, then decide and report.**
+- **A doc that disagrees with code you did not change:** say so in the summary. The owner decides which side moves.
+- **Read the exit code from the log, never the notification.** An inherited report is a claim, not evidence.
+- **If a delegation brief would be nearly as long as the diff, write the diff.** Apply the `delegation` skill. Keep product decisions, review-finding acceptance, pushes, signing, and secrets in this session.
+- **Skills teach method; this repository owns its docs and checks**, reachable from this file.
+
+Receipts for these rules live in the `agent-instructions` skill (`references/working-rules.md`).
+
+## 1.5 What opens when
+
+At the start of every new task, find the moment you are in — several can hold at once — and open what its row names **before** you act, even a file you read earlier in the session.
+
+| When you are… | The rule that applies | Open |
+|---|---|---|
+| starting a session | Read this file first. Then open every row the task matches. | `docs/architecture.md` |
+| building a feature or changing behaviour | Its tests and its doc lines land in the same change. | `docs/tests.md` · the doc for that behaviour |
+| fixing a bug | A regression test that fails before the fix; correct the doc that described the old behaviour. | `docs/tests.md` |
+| touching pairing, a permission, a URL scheme, or who may see a screen, files, clipboard, or input | The Mac registers and accepts `alexfoxtm-twindesk://` only. Leave upstream `macshare://` unregistered and unhandled. A control gates on the same permission its action checks. | `docs/permissions.md` |
+| changing hello, welcome, or a capability flag | A missing field means the old behaviour. Bump `PROTOCOL_VERSION` only when an older app cannot ignore the change. | `docs/protocol.md` · `docs/capabilities.md` |
+| changing Direct mode, Multi-device, layout, or auto-join | Multi-device off loads none of the mesh. Auto-join on lets an already paired device add another without a new code. | `docs/multi-device.md` · `docs/mesh.md` · `docs/mesh-graph.md` |
+| changing screen sharing across several devices, or Full KVM | | `docs/screen-mesh.md` · `docs/full-kvm.md` |
+| changing files, Drive, shared folders, or LocalSend | LocalSend, while on, talks to a non-TwinDesk peer with no TwinDesk pairing. | `docs/drive.md` · `docs/localsend.md` |
+| changing TwinDesk Network, a relay, or a path off the LAN | The embedded network is the owner's Tailscale account. A user-run relay only copies bytes of an already paired TLS session. | `network/README.md` · `docs/relay.md` |
+| changing ReZume | Off until that pair switches it on. | `docs/rezume.md` |
+| changing copy, a label, or a translation | English source is the key. Render with `textContent`. | `docs/i18n.md` · `TRANSLATIONS.md` |
+| changing what a pair of devices may offer | Offer a control only when both sides can do it. | `docs/capabilities.md` |
+| debugging a mesh device, peer logs, or the Local API | Debug is off until that computer allows the asker. Local API listens on `127.0.0.1` and requires its bearer key. | `docs/debug.md` · `docs/local-api.md` · `docs/peer-logs.md` |
+| changing Android phone-to-phone | It runs beside the computer session. Its screen is view-only. | `docs/android-peer.md` |
+| building on NixOS | | `docs/nixos.md` |
+| building the Windows installer on Linux | | `docs/build-windows-docker.md` |
+| writing a setup, troubleshooting, or privacy answer | Fork installs come from `github.com/alexfoxtm/TwinDesk`. The guide still mentions upstream channels; follow this file when they disagree. | `docs/guide/` · `SECURITY.md` · `PRIVACY.md` · `UPSTREAMS.md` |
+| writing or running a test, or claiming something is verified | Use the command in `docs/tests.md`. Read the exit code from the log. Mark a coverage row existing only when a test in the tree asserts that rule. | `docs/tests.md` · the `test-harness` skill |
+| a product's screens, or a mock of one | Apply `ui-design`. | the `ui-design` skill |
+| reviewing a diff you did not write, or de-slopping | The session that wrote the code never reviews it. Use the reviewers in § 1.1. | the `code-review` skill · the `independent-review` skill |
+| **pushing or merging** — "just push it" is this row | Fast-forward only to `github.com/alexfoxtm/TwinDesk`. Never push to `upstream`. Never force-push. A clean review covers everything the push adds. Losing a fork feature is High. Name any precondition still open. | the `release-gate` skill · the `independent-review` skill |
+| **signing or packaging a Mac or iOS build** | The `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc is refused. Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise. | `mac/build-app.sh` · `ios/ForkBuild.xcconfig` · `mac/scripts/local-signing-identity.js` |
+| installing on a device, or driving a screen | Screen state never blocks the install. Never send screen input or taps. Never message real contacts. Heavy builds take the compile slot in § 1.2. | `docs/permissions.md` |
+| delegating a build or a review | If the brief would be nearly as long as the diff, write the diff. | the `delegation` skill |
+| reading a doc that disagrees with the code | Say so in the summary. The owner decides which side moves. Check mode writes nothing. | the `document-app` skill · the `derive-tests` skill |
+| adding a doc under `docs/` | Link it from the file a session has open at that moment (a router row, or Related Documents in `docs/architecture.md`), then run `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py` on this repo. | the `agent-instructions` skill · `docs/architecture.md` |
+| editing this file, or after a mistake this file should have prevented | Fix it in the moment with the receipt. Route, don't summarize. A rule that depends on memory at the decisive moment becomes a test or a script. | the `agent-instructions` skill |
+
+## 1.6 This file is yours to manage
+
+Edit it without asking, except removing a rule's text, which you propose and the owner decides. Moving a part to `docs/` with a pointer here is an edit.
+
+- **At every release:** read this file top to bottom. Move status narrative out. Keep at most three lines in § 2.4. Run the reachability check.
+- **When a mistake happens because this file was missing or unclear:** fix the line here, with the date and what went wrong.
+
+There is no root `budgets.json` yet. Add one, and a copy of `check_budgets.py`, when the owner adds it to the gate. Until then, keep this file inside the first 32 KiB and keep each area file short enough to read in full.
+
+---
+
+# 2. This product — TwinDesk fork
+
+## 2.1 What it is
+
+TwinDesk is cross-platform device continuity for one desk: **macOS, iPhone, iPad, Android phones and foldables, Windows, Linux, Android TV, and Web.** Pair the devices, then turn on the features those devices may share: pointer and keyboard, screens, files, clipboard, notifications, and phone apps. This repository is **alexfoxtm's fork** of InukaAsith/TwinDesk (`github.com/alexfoxtm/TwinDesk`), GPL-3.0. Fork device identities, the embedded network, and Apple device support live here; the adopted upstream commits are in `UPSTREAMS.md`.
+
+## 2.2 Shape
+
+- **Direct mode** is the default. One computer with one other computer, or with a phone. Multi-device code is not loaded.
+- **Multi-device (Mesh)** is one switch, read at start (`multi.json`). Turning it on restarts into `mesh/main.js`. Several computers and phones stay connected, with one clipboard pool, one notification pool, and a screen edge per device. Depth: `docs/multi-device.md`.
+- **TwinDesk Network** is embedded Tailscale in `network/`. The same Tailscale account on each device, a Mac-approved pairing, and the paired TwinDesk token on a witnessed route. Depth: `network/README.md`.
+- **URL scheme.** On the Mac, register and accept `alexfoxtm-twindesk://` only. Leave upstream `macshare://` unregistered and unhandled. Pairing QR payloads in the current tree use `twindesk://pair` for phones and other desktops. That scheme is not `macshare://`. The matrix and the handlers: `docs/permissions.md`.
+
+## 2.3 Who can do what
+
+The person at each device confirms pairing and each feature switch. A paired peer may use only the features both sides have turned on and the OS has allowed. An unpaired peer can start pairing and nothing else. Forget a device and its token stops matching. The resource matrix is `docs/permissions.md`.
+
+## 2.4 Status
+
+- Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
+- Production: build **3.3.2 (115)** on `alexfoxtm/main` (`ios/ForkBuild.xcconfig` `CURRENT_PROJECT_VERSION = 115`; desktop and Android `versionName` `3.3.2`).
