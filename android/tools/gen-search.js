@@ -46,6 +46,56 @@ function skipString(code, i) {
   return i;
 }
 
+// A char literal at i ('"', '\n', '}'): the index of its closing quote, or i when it is not one.
+function skipChar(code, i) {
+  const end = code[i + 1] === '\\' ? code.indexOf("'", i + 2) : i + 2;
+  return code[end] === "'" ? end : i;
+}
+
+// Kotlin with its comments blanked out (strings and line breaks kept), so a commented-out call is not code.
+function uncomment(code) {
+  let out = '';
+  for (let i = 0; i < code.length; i++) {
+    let end = i;
+    if (code[i] === '"') end = skipString(code, i);
+    else if (code[i] === "'") end = skipChar(code, i);
+    else if (code.startsWith('//', i)) {
+      end = code.indexOf('\n', i);
+      if (end < 0) end = code.length;
+      out += ' '.repeat(end - i);
+      i = end - 1;
+      continue;
+    } else if (code.startsWith('/*', i)) {
+      let depth = 0;
+      for (end = i; end < code.length;) {
+        if (code.startsWith('/*', end)) { depth++; end += 2; } else if (code.startsWith('*/', end)) { end += 2; if (!--depth) break; } else end++;
+      }
+      out += code.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end - 1;
+      continue;
+    }
+    if (end < i) end = code.length - 1;
+    out += code.slice(i, end + 1);
+    i = end;
+  }
+  return out;
+}
+
+// Whether body calls `call(tr("label"), …)` as code (outside strings) with that tr() as its whole first argument.
+function renders(body, call, label) {
+  const lit = 'tr(' + JSON.stringify(label) + ')';
+  for (let i = 0; body && i < body.length; i++) {
+    if (body[i] === '"') { const e = skipString(body, i); i = e < i ? body.length : e; continue; }
+    if (body[i] === "'") { i = skipChar(body, i); continue; }
+    if (!body.startsWith(call, i) || /\w/.test(body[i - 1] || '')) continue;
+    const open = /^\s*\(\s*/.exec(body.slice(i + call.length, i + call.length + 200));
+    if (!open) continue;
+    const at = i + call.length + open[0].length;
+    if (body.startsWith(lit, at) && /^\s*[,)]/.test(body.slice(at + lit.length, at + lit.length + 200))) return true;
+  }
+  return false;
+}
+
 // Kotlin's functions and their bodies (braces matched outside strings and comments).
 function functions(code) {
   const out = {};
@@ -92,13 +142,11 @@ function trArg(body, i) {
 
 function settings(already) {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
-  const code = files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+  const code = uncomment(files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n'));
   const fns = functions(code);
   for (const name of CONNECTION_ONLY) if (!fns[name]) throw new Error(`gen-search: ${name} is not in the Android sources`);
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const renders = (label, owner, call) => new RegExp('\\b' + call + '\\s*\\(\\s*tr\\(' + esc(JSON.stringify(label)) + '\\)').test(fns[owner] || '');
-  for (const [label, [owner, call]] of CONNECTION_LABELS) if (!renders(label, owner, call)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
-  for (const [label, , owner, call] of ALSO_ON) if (!renders(label, owner, call)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
+  for (const [label, [owner, call]] of CONNECTION_LABELS) if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
+  for (const [label, , owner, call] of ALSO_ON) if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
   const roots = [...code.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
   const seen = new Set(already);
   const out = [];
