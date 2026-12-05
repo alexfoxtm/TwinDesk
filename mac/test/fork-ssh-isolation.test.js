@@ -636,3 +636,78 @@ test('a failed config write leaves the alias-only pin in place', () => {
   unit.peer.emit('closed');
   upstream('readonly config', false);
 });
+
+test('a rename before the first reply leaves the read-only config pin in place', () => {
+  writeSeed();
+  const alias = 'alexfoxtm-twindesk-studio';
+  const legacy = knownPath(alias);
+  const host = {
+    address: '10.4.4.1', port: 22, user: 'alex',
+    identityFile: path.join(sshDir, 'alexfoxtm_twindesk_ed25519'), knownHostsFile: legacy,
+  };
+  fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
+  SshConfig.setHost(host, alias);
+  SshConfig.setHost(host, 'fork');
+  const before = fs.readFileSync(configPath);
+  const unit = open('twindesk-studio', () => true, 'device-1');
+  locked(configPath, 0o400, () => {
+    captureError(() => unit.client.rename('twindesk-mini'));
+    assert.equal(fs.readFileSync(configPath).equals(before), true);
+    assert.equal(knownFile(alias), legacy);
+    assert.equal(knownFile('alexfoxtm-twindesk'), legacy);
+    assert.equal(fs.existsSync(legacy), true);
+    assert.equal(fs.readFileSync(legacy, 'utf8'), 'build-116\n');
+  });
+});
+
+test('an unselected reconnect keeps the pin the default block still names', () => {
+  writeSeed();
+  const alias = 'alexfoxtm-twindesk-studio';
+  const legacy = knownPath(alias);
+  const host = {
+    address: '10.4.4.1', port: 22, user: 'alex',
+    identityFile: path.join(sshDir, 'alexfoxtm_twindesk_ed25519'), knownHostsFile: legacy,
+  };
+  fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
+  SshConfig.setHost(host, alias);
+  SshConfig.setHost(host, 'fork');
+  let selected = false;
+  const unit = open('twindesk-studio', () => selected, 'device-1');
+  connect(unit.peer, '10.4.4.1');
+  assert.equal(unit.client.status.ready, true);
+  assert.equal(knownFile(alias), unit.client.known);
+  assert.equal(knownFile('alexfoxtm-twindesk'), legacy);
+  assert.equal(fs.existsSync(legacy), true);
+  assert.equal(fs.readFileSync(legacy, 'utf8'), 'build-116\n');
+  selected = true;
+  unit.client.takeDefault();
+  assert.equal(knownFile(alias), unit.client.known);
+  assert.equal(knownFile('alexfoxtm-twindesk'), unit.client.known);
+  assert.equal(fs.existsSync(legacy), false);
+  unit.peer.emit('closed');
+  upstream('unselected reconnect', false);
+});
+
+test('a failed clear does not reinstall ssh entries while the switch is off', () => {
+  writeSeed();
+  const unit = open('twindesk-studio', () => true, 'device-1');
+  connect(unit.peer, '10.4.4.1');
+  const pin = unit.client.known;
+  const before = fs.readFileSync(configPath);
+  locked(configPath, 0o400, () => {
+    captureError(() => unit.client.takeDefault());
+    captureError(() => off(unit));
+    assert.equal(unit.client.enabled, false);
+    assert.equal(unit.client.status.ready, false);
+    assert.equal(fs.readFileSync(configPath).equals(before), true);
+    assert.equal(fs.existsSync(pin), true);
+  });
+  captureError(() => unit.client.rename('twindesk-mini'));
+  captureError(() => unit.client.takeDefault());
+  assert.equal(unit.client.enabled, false);
+  assert.equal(unit.client.status.ready, false);
+  assert.equal(hasHost('alexfoxtm-twindesk-mini'), false);
+  assert.equal(fs.existsSync(unit.client.known), false);
+  assert.equal(read().includes(path.basename(unit.client.known)), false);
+  upstream('failed clear');
+});

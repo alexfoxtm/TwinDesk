@@ -26,8 +26,8 @@ const safe = (s) => /^[A-Za-z0-9._@ -]{1,100}$/.test(s);
 
 // Last writer of each fork Host block. Same-name devices still share that one block.
 // The pin file is keyed by device id, so one device cannot overwrite or delete another's.
-// No id keeps the alias-only pin from build 116, and only its writer may remove it. An id-keyed
-// unit removes that old file only after the Host blocks that named it point at the new pin.
+// No id keeps the alias-only pin from build 116, and only its writer may remove it.
+// A pin file is removed only when the SSH config on disk does not name that path.
 const installedBy = new Map();
 const claim = (key, owner) => { if (key) installedBy.set(key, owner); };
 const mayRemove = (key, owner) => {
@@ -118,14 +118,35 @@ class SshClient extends EventEmitter {
       : this._legacyKnown(name);
   }
 
-  // Build 116 stored the pin as alexfoxtm_twindesk_known_hosts-<alias>. Remove that file only
-  // after this unit's Host blocks name the new pin. The same checks as _removeKnown: not macshare_*,
-  // not a pin another unit in this process still owns, and not this unit's own current file.
+  // Build 116's alexfoxtm_twindesk_known_hosts-<alias>. Not this unit's current pin.
   _dropLegacy(alias = this._configAlias()) {
     if (!alias || alias === SshConfig.alias(SSH_SCOPE)) return;
     const file = this._legacyKnown(alias);
     if (this.known && path.resolve(file) === path.resolve(this.known)) return;
     this._removeKnown(file);
+  }
+
+  // True when a UserKnownHostsFile resolves to this pin, or the config is there and cannot be read.
+  // A missing config names nothing. Paths are compared resolved, including quotes and a leading ~.
+  _configNames(file) {
+    let text;
+    try { text = fs.readFileSync(path.join(SSH_DIR, 'config'), 'utf8'); }
+    catch (e) { return !e || e.code !== 'ENOENT'; }
+    const target = path.resolve(file);
+    const home = os.homedir();
+    for (const raw of text.split('\n')) {
+      const line = raw.trim();
+      if (!line || line[0] === '#') continue;
+      const found = /^UserKnownHostsFile(?:=|\s+)(.+)$/i.exec(line);
+      if (!found) continue;
+      for (let value of found[1].match(/"[^"]*"|[^\s"]+/g) || []) {
+        if (value[0] === '"') value = value.slice(1, value.endsWith('"') ? -1 : value.length);
+        if (value === '~') value = home;
+        else if (value.startsWith('~/')) value = path.join(home, value.slice(2));
+        if (path.resolve(value) === target) return true;
+      }
+    }
+    return false;
   }
 
   // macshare_* files belong to upstream TwinDesk. Rename and clear must not delete one, including
@@ -139,6 +160,7 @@ class SshClient extends EventEmitter {
     if (path.resolve(path.dirname(file)) !== path.resolve(SSH_DIR)) return;
     const key = `pin:${path.resolve(file)}`;
     if (!mayRemove(key, this)) return;
+    if (this._configNames(file)) return;
     try { fs.rmSync(file, { force: true }); }
     catch { return; }
     release(key, this);
@@ -202,20 +224,17 @@ class SshClient extends EventEmitter {
     }
     this.alias = alias;
     this._syncKnownPath();
-    const dropOld = () => {
-      if (path.resolve(oldKnown) !== path.resolve(this.known)) this._removeKnown(oldKnown);
-      this._dropLegacy(previous);
-      this._dropLegacy();
-    };
-    // A unit that has not installed yet has no blocks naming these files. One that has,
-    // including a connect whose config write failed, drops the old pin only after the new
-    // blocks are written. A failed write leaves the file the blocks still name.
-    if (!this.host || !this.hostKeys) return dropOld();
-    try {
-      this._writeKnown(this._knownText(this.hostKeys));
-      this._setHost({ ...this.host, knownHostsFile: this.known });
-      dropOld();
-    } catch { /* config not writable; the pins the blocks still name stay */ }
+    // Off, or no host yet: do not install a pin or a Host block. Old files are still offered
+    // to _removeKnown, which keeps any path the config on disk still names.
+    if (this.enabled && this.host && this.hostKeys) {
+      try {
+        this._writeKnown(this._knownText(this.hostKeys));
+        this._setHost({ ...this.host, knownHostsFile: this.known });
+      } catch { /* config not writable */ }
+    }
+    if (path.resolve(oldKnown) !== path.resolve(this.known)) this._removeKnown(oldKnown);
+    this._dropLegacy(previous);
+    this._dropLegacy();
   }
 
   // Multi-device: this device was just selected; `ssh alexfoxtm-twindesk` is it now
@@ -225,10 +244,10 @@ class SshClient extends EventEmitter {
   takeDefault() {
     const forkDefault = SshConfig.alias(SSH_SCOPE);
     const defaultKey = `host:${forkDefault}`;
-    // A failed pin write clears ready. The peer is still connected and authorized, and this
-    // unit still has the host it learned, so selecting it again retries that local install.
-    const retry = !!(this._retryInstall && this.host && this.server && this.server.current);
-    if (!(this.status.ready && this.host) && !retry) {
+    // The switch off installs nothing. A failed pin write clears ready. The peer is still
+    // connected and authorized, so selecting this unit again retries that local install.
+    const retry = !!(this.enabled && this._retryInstall && this.host && this.server && this.server.current);
+    if (!(this.enabled && this.status.ready && this.host) && !retry) {
       this._retryInstall = false;
       try { SshConfig.setHost(null, SSH_SCOPE); } catch { /* config not writable */ }
       release(defaultKey, this);
@@ -365,20 +384,15 @@ class SshClient extends EventEmitter {
   // This unit's fork host block and pin file. The fork default is included only while
   // _ownsForkBlock() is true, so another device's `ssh alexfoxtm-twindesk` stays.
   // applySettings (the switch off) and a disconnect or a refused shell share this path.
-  // Pins go only after the blocks that named them are gone. A failed config write leaves
-  // the file those blocks still name.
+  // Host, keys and retry are dropped even when the config write fails, so nothing here can
+  // put the entries back while the switch is off. The pin stays while the config names it.
   _clearUnitFork() {
-    const host = this.host;
-    const cleared = null;
-    try {
-      this._setHost(cleared);
-    } catch {
-      this.host = host;
-      return;
-    }
+    this._clearHostBlocks();
     this._removeKnown(this.known);
     this._dropLegacy();
+    this.host = null;
     this.hostKeys = null;
+    this._retryInstall = false;
   }
 
   _onClosed(ctx) {
