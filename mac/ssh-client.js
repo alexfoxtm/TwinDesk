@@ -27,7 +27,7 @@ const safe = (s) => /^[A-Za-z0-9._@ -]{1,100}$/.test(s);
 // Last writer of each fork Host block. Same-name devices still share that one block.
 // The pin file is keyed by device id, so one device cannot overwrite or delete another's.
 // No id keeps the alias-only pin from build 116, and only its writer may remove it. An id-keyed
-// unit also removes that old file when it writes or clears its own pin.
+// unit removes that old file only after the Host blocks that named it point at the new pin.
 const installedBy = new Map();
 const claim = (key, owner) => { if (key) installedBy.set(key, owner); };
 const mayRemove = (key, owner) => {
@@ -85,13 +85,18 @@ class SshClient extends EventEmitter {
 
   // A safe file token for the device id. Empty when this unit has no id (direct mode, or a mesh
   // unit that was not given one): the pin then stays the build 116 alias-only name.
-  // The whole id is kept, so two ids that share a prefix stay two files. An id that is already
-  // [A-Za-z0-9_-] is used as itself; anything else is its utf-8 hex, so a slash never enters the path.
+  // One form per id. The two forms cannot name the same file on a case-insensitive volume:
+  // an id that is already [a-z0-9_-] is `id-<id>`; anything else, including uppercase, is
+  // `hex-` plus the hex of its UTF-16 code units. An uppercase id and its lowercase form differ,
+  // and a lone surrogate does not share U+FFFD's name. The whole id is kept, so a shared prefix stays two files.
   _deviceToken() {
     const id = this.deviceId;
     if (id == null || id === '') return '';
     const raw = String(id);
-    return /^[A-Za-z0-9_-]+$/.test(raw) ? `id-${raw}` : `hex-${Buffer.from(raw, 'utf8').toString('hex')}`;
+    if (/^[a-z0-9_-]+$/.test(raw)) return `id-${raw}`;
+    let hex = '';
+    for (let i = 0; i < raw.length; i++) hex += raw.charCodeAt(i).toString(16).padStart(4, '0');
+    return `hex-${hex}`;
   }
 
   _legacyKnown(alias) {
@@ -99,7 +104,7 @@ class SshClient extends EventEmitter {
   }
 
   // Direct mode pins alexfoxtm_twindesk_known_hosts. A mesh device with an id pins
-  // alexfoxtm_twindesk_known_hosts-<alias>--id-<id> (or --hex-<hex>). aliasFor never emits `--`,
+  // alexfoxtm_twindesk_known_hosts-<alias>--id-<id> (or --hex-<utf16 hex>). aliasFor never emits `--`,
   // so that file is never the build 116 alias-only pin. No id keeps alexfoxtm_twindesk_known_hosts-<alias>.
   _syncKnownPath() {
     const name = this._configAlias();
@@ -113,8 +118,8 @@ class SshClient extends EventEmitter {
       : this._legacyKnown(name);
   }
 
-  // Build 116 stored the pin as alexfoxtm_twindesk_known_hosts-<alias>. Remove that file when
-  // this unit writes or clears its own pin. The same checks as _removeKnown: not macshare_*,
+  // Build 116 stored the pin as alexfoxtm_twindesk_known_hosts-<alias>. Remove that file only
+  // after this unit's Host blocks name the new pin. The same checks as _removeKnown: not macshare_*,
   // not a pin another unit in this process still owns, and not this unit's own current file.
   _dropLegacy(alias = this._configAlias()) {
     if (!alias || alias === SshConfig.alias(SSH_SCOPE)) return;
@@ -144,7 +149,6 @@ class SshClient extends EventEmitter {
     const body = text.endsWith('\n') ? text : `${text}\n`;
     fs.writeFileSync(this.known, body, { mode: 0o600 });
     claim(`pin:${path.resolve(this.known)}`, this);
-    this._dropLegacy();
   }
 
   // Every Host block this Mac writes. An unscoped call edits upstream TwinDesk's `Host twindesk`.
@@ -203,12 +207,15 @@ class SshClient extends EventEmitter {
       this._dropLegacy(previous);
       this._dropLegacy();
     };
-    if (!this.status.ready || !this.host || !this.hostKeys) return dropOld();
+    // A unit that has not installed yet has no blocks naming these files. One that has,
+    // including a connect whose config write failed, drops the old pin only after the new
+    // blocks are written. A failed write leaves the file the blocks still name.
+    if (!this.host || !this.hostKeys) return dropOld();
     try {
       this._writeKnown(this._knownText(this.hostKeys));
       this._setHost({ ...this.host, knownHostsFile: this.known });
       dropOld();
-    } catch { /* config not writable */ }
+    } catch { /* config not writable; the pins the blocks still name stay */ }
   }
 
   // Multi-device: this device was just selected; `ssh alexfoxtm-twindesk` is it now
@@ -230,6 +237,7 @@ class SshClient extends EventEmitter {
     try {
       if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
       this._setHost({ ...this.host, knownHostsFile: this.known }, true);
+      this._dropLegacy();
       this._retryInstall = false;
       if (!this.status.ready) {
         this.status = { ready: true, why: null, user: this.status.user };
@@ -346,6 +354,7 @@ class SshClient extends EventEmitter {
     this._syncKnownPath();
     this._writeKnown(this._knownText(keys));
     this._setHost({ address: ctx.address, port, user, identityFile: KEY, knownHostsFile: this.known });
+    this._dropLegacy();
   }
 
   _clearHostBlocks() {
@@ -356,8 +365,17 @@ class SshClient extends EventEmitter {
   // This unit's fork host block and pin file. The fork default is included only while
   // _ownsForkBlock() is true, so another device's `ssh alexfoxtm-twindesk` stays.
   // applySettings (the switch off) and a disconnect or a refused shell share this path.
+  // Pins go only after the blocks that named them are gone. A failed config write leaves
+  // the file those blocks still name.
   _clearUnitFork() {
-    this._clearHostBlocks();
+    const host = this.host;
+    const cleared = null;
+    try {
+      this._setHost(cleared);
+    } catch {
+      this.host = host;
+      return;
+    }
     this._removeKnown(this.known);
     this._dropLegacy();
     this.hostKeys = null;

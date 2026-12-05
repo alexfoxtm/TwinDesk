@@ -61,6 +61,13 @@ function blockBody(text, host) {
   return rest.slice(0, end);
 }
 
+function knownFile(host) {
+  const line = blockBody(read(), host).split('\n').find((entry) => entry.startsWith('  UserKnownHostsFile '));
+  assert.ok(line, `missing UserKnownHostsFile for ${host}`);
+  const value = line.slice('  UserKnownHostsFile '.length);
+  return value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+}
+
 function writeSeed() {
   fs.rmSync(sshDir, { recursive: true, force: true });
   fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
@@ -514,8 +521,8 @@ test('same-name devices keep their own pin files', () => {
   assert.equal(path.basename(pinA), 'alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--id-studio-aaa');
   assert.equal(path.basename(pinB), 'alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--id-studio-aaab');
   assert.equal(aBytes.equals(bBytes), false);
-  assert.ok(blockBody(read(), alias).includes(path.basename(pinB)));
-  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinA)));
+  assert.equal(knownFile(alias), pinB);
+  assert.equal(knownFile('alexfoxtm-twindesk'), pinA);
   b.peer.emit('closed');
   assert.equal(bytes(pinA).equals(aBytes), true);
   assert.equal(fs.existsSync(pinB), false);
@@ -528,19 +535,19 @@ test('same-name devices keep their own pin files', () => {
   assert.equal(fs.existsSync(knownPath('alexfoxtm-twindesk-mini')), false);
   const pinB2 = b.client.known;
   assert.equal(bytes(pinA).equals(aBytes), true);
-  assert.ok(blockBody(read(), 'alexfoxtm-twindesk-mini').includes(path.basename(pinB2)));
-  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinA)));
+  assert.equal(knownFile('alexfoxtm-twindesk-mini'), pinB2);
+  assert.equal(knownFile('alexfoxtm-twindesk'), pinA);
   selected = 'b';
   b.client.takeDefault();
   assert.equal(bytes(pinA).equals(aBytes), true);
-  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinB2)));
-  assert.ok(blockBody(read(), 'alexfoxtm-twindesk-mini').includes(path.basename(pinB2)));
+  assert.equal(knownFile('alexfoxtm-twindesk'), pinB2);
+  assert.equal(knownFile('alexfoxtm-twindesk-mini'), pinB2);
   const bSelected = bytes(pinB2);
   selected = 'a';
   a.client.takeDefault();
   assert.equal(bytes(pinB2).equals(bSelected), true);
-  assert.ok(blockBody(read(), alias).includes(path.basename(pinA)));
-  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinA)));
+  assert.equal(knownFile(alias), pinA);
+  assert.equal(knownFile('alexfoxtm-twindesk'), pinA);
   fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
   a.peer.emit('closed');
   assert.equal(fs.existsSync(legacy), false);
@@ -555,7 +562,11 @@ test('an unsafe device id never shares a pin or a macshare file', () => {
   const keyB = KEYLINE.replace('000000', '00000C');
   connect(a.peer, '10.4.4.1');
   connect(b.peer, '10.4.4.2', keyB);
-  const hex = (id) => Buffer.from(id, 'utf8').toString('hex');
+  const hex = (id) => {
+    let out = '';
+    for (let i = 0; i < id.length; i++) out += id.charCodeAt(i).toString(16).padStart(4, '0');
+    return out;
+  };
   assert.equal(path.basename(a.client.known), `alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--hex-${hex('aa/1')}`);
   assert.equal(path.basename(b.client.known), `alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--hex-${hex('aa/2')}`);
   const aBytes = fs.readFileSync(a.client.known);
@@ -565,4 +576,63 @@ test('an unsafe device id never shares a pin or a macshare file', () => {
   assert.equal(fs.readFileSync(a.client.known).equals(aBytes), true);
   assert.equal(fs.existsSync(b.client.known), false);
   upstream('unsafe id');
+});
+
+test('device ids that differ only in case keep different pins', () => {
+  writeSeed();
+  const a = open('twindesk-studio', () => true, 'DeskA');
+  const b = open('twindesk-studio', () => false, 'deska');
+  assert.notEqual(path.basename(a.client.known).toLowerCase(), path.basename(b.client.known).toLowerCase());
+  const keyB = KEYLINE.replace('000000', '00000D');
+  connect(a.peer, '10.4.4.1');
+  const aBytes = fs.readFileSync(a.client.known);
+  connect(b.peer, '10.4.4.2', keyB);
+  const bBytes = fs.readFileSync(b.client.known);
+  assert.equal(aBytes.equals(bBytes), false);
+  assert.equal(fs.readFileSync(a.client.known).equals(aBytes), true);
+  assert.equal(knownFile('alexfoxtm-twindesk-studio'), b.client.known);
+  assert.equal(knownFile('alexfoxtm-twindesk'), a.client.known);
+  b.peer.emit('closed');
+  assert.equal(fs.readFileSync(a.client.known).equals(aBytes), true);
+  assert.equal(fs.existsSync(b.client.known), false);
+  connect(b.peer, '10.4.4.2', keyB);
+  const bAgain = fs.readFileSync(b.client.known);
+  a.peer.emit('closed');
+  assert.equal(fs.readFileSync(b.client.known).equals(bAgain), true);
+  assert.equal(fs.existsSync(a.client.known), false);
+  b.peer.emit('closed');
+  upstream('case ids');
+});
+
+test('a failed config write leaves the alias-only pin in place', () => {
+  writeSeed();
+  const alias = 'alexfoxtm-twindesk-studio';
+  const legacy = knownPath(alias);
+  const host = {
+    address: '10.4.4.1', port: 22, user: 'alex',
+    identityFile: path.join(sshDir, 'alexfoxtm_twindesk_ed25519'), knownHostsFile: legacy,
+  };
+  fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
+  SshConfig.setHost(host, alias);
+  SshConfig.setHost(host, 'fork');
+  assert.equal(knownFile(alias), legacy);
+  assert.equal(knownFile('alexfoxtm-twindesk'), legacy);
+  const before = fs.readFileSync(configPath);
+  const unit = open('twindesk-studio', () => true, 'device-1');
+  locked(configPath, 0o400, () => {
+    captureError(() => connect(unit.peer, '10.4.4.1'));
+    assert.equal(unit.client.status.ready, false);
+    assert.equal(fs.readFileSync(configPath).equals(before), true);
+    assert.equal(fs.existsSync(legacy), true);
+    assert.equal(fs.existsSync(knownFile(alias)), true);
+    assert.equal(fs.existsSync(knownFile('alexfoxtm-twindesk')), true);
+  });
+  connect(unit.peer, '10.4.4.1');
+  assert.equal(unit.client.status.ready, true);
+  assert.equal(knownFile(alias), unit.client.known);
+  assert.equal(knownFile('alexfoxtm-twindesk'), unit.client.known);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(fs.existsSync(unit.client.known), true);
+  unit.peer.emit('closed');
+  upstream('readonly config', false);
 });
