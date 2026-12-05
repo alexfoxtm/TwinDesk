@@ -148,25 +148,49 @@ function callee(view, at) {
   return !/::\s*$/.test(before);
 }
 
-// Ranges of a function's view inside a lambda bound to a local name (val content = @Composable { … })
-// that nothing else in the function mentions: that code never runs.
-function deadLambdas(view) {
-  const out = [];
-  const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(?::[^=\\r\\n]*)?=\\s*(?:@Composable\\s*)?\\{', 'gu');
-  for (const m of view.matchAll(re)) {
-    const end = closing(view, m.index + m[0].length - 1);
-    const uses = [...view.matchAll(new RegExp(NAME_START + m[1] + '(?![\\p{L}\\p{Nd}_])', 'gu'))];
-    if (!uses.some((u) => u.index < m.index || u.index > end)) out.push([m.index, end]);
+// The last offset of the expression that starts at k in a view. It runs to the end of its line, past
+// any brackets opened on it, and stops at a ; or at the bracket that closes around it. A branch also
+// stops at a , or an else.
+function expressionEnd(view, k, branch = false) {
+  for (let depth = 0; k < view.length; k++) {
+    const c = view[k];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) { if (!depth) break; depth--; }
+    else if (!depth && (isBreak(c) || c === ';' || (branch && (c === ',' || (c === 'e' && keywordAt(view, k, 'else')))))) break;
   }
-  return out;
+  return k - 1;
+}
+
+// Ranges of a function's view holding local content that does not run. A val or var whose value has a
+// lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its name is used,
+// so it runs only when the name is mentioned somewhere that runs itself: outside the skip ranges and
+// outside other content that does not run.
+function deadContent(view, skip) {
+  let dead = [];
+  const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(?::[^=\\r\\n]*)?=(?!=)', 'gu');
+  for (const m of view.matchAll(re)) {
+    let k = m.index + m[0].length;
+    while (k < view.length && /\s/.test(view[k])) k++;
+    const last = expressionEnd(view, k);
+    if (!view.slice(k, last + 1).includes('{')) continue;
+    const uses = [...view.matchAll(new RegExp(NAME_START + m[1] + '(?![\\p{L}\\p{Nd}_])', 'gu'))].map((u) => u.index).filter((u) => u < m.index || u > last);
+    dead.push({ range: [m.index, last], uses });
+  }
+  const inside = (i, ranges) => ranges.some(([a, b]) => i >= a && i <= b);
+  for (;;) {
+    const ranges = skip.concat(dead.map((d) => d.range));
+    const live = dead.filter((d) => d.uses.some((u) => !inside(u, ranges)));
+    if (!live.length) return dead.map((d) => d.range);
+    dead = dead.filter((d) => !live.includes(d));
+  }
 }
 
 // The matches of re in a view (its match ends at the call's ( or {) where the name is called, outside
-// lambdas that never run and outside the skip ranges. A line break before the bracket means no call:
-// Kotlin ends the expression there at statement level. Inside brackets or a when condition Kotlin
-// reads on, and such a call is missed.
+// the skip ranges and outside local content that does not run. A line break before the bracket means
+// no call: Kotlin ends the expression there at statement level. Inside brackets or a when condition
+// Kotlin reads on, and such a call is missed.
 function* callsIn(view, re, skip = []) {
-  const gone = skip.concat(deadLambdas(view));
+  const gone = skip.concat(deadContent(view, skip));
   for (const m of view.matchAll(re)) {
     if (/[\r\n]/.test(m[0]) || !callee(view, m.index) || gone.some(([a, b]) => m.index >= a && m.index <= b)) continue;
     yield m;
@@ -227,11 +251,36 @@ function trArg(code, view, i) {
   return { title, next: blank(closing(view, open) + 1) };
 }
 
-// The title of call(tr("..."), …) at i, just past its (, when that tr() call is the call's whole
-// first argument; else null.
-function title(fn, i) {
-  const arg = trArg(fn.code, fn.view, i);
-  return arg && (fn.view[arg.next] === ',' || fn.view[arg.next] === ')') ? arg.title : null;
+// The title of call(tr("..."), …) at i, just past its (: its first argument, or the argument named
+// as the composable's first parameter (MacCard(title = tr("..."))), when that tr() call is the whole
+// argument; else null.
+function title(fn, i, first) {
+  const whole = (k) => {
+    const arg = trArg(fn.code, fn.view, k);
+    return arg && (fn.view[arg.next] === ',' || fn.view[arg.next] === ')') ? arg.title : null;
+  };
+  const positional = whole(i);
+  if (positional !== null || !first) return positional;
+  for (const [a, b] of args(fn.view, i - 1)) {
+    const named = new RegExp('^\\s*' + first + '\\s*=(?!=)', 'u').exec(fn.view.slice(a, b + 1));
+    if (named) return whole(a + named[0].length);
+  }
+  return null;
+}
+
+// The arguments of the call whose ( is at open in a view, as [first, last] offsets, blank ones left out.
+function args(view, open) {
+  const close = closing(view, open);
+  const out = [];
+  for (let j = open + 1, from = j, depth = 0; j <= close; j++) {
+    const c = view[j];
+    if (j === close || (!depth && c === ',')) {
+      if (/\S/.test(view.slice(from, j))) out.push([from, j - 1]);
+      from = j + 1;
+    } else if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+  }
+  return out;
 }
 
 // Whether a function calls call(tr("label"), …), a call as callsIn reads one.
@@ -241,29 +290,34 @@ function renders(fn, call, label) {
   return false;
 }
 
-// Kotlin's functions: each one's body as code and as view, matched on the view. The body may open on
-// a later line than the header.
+// Kotlin's functions by name, each name's definitions in file order. A definition has its body as code
+// and as view (matched on the view: a { block } that may open on a later line than the header, or the
+// expression after =), where the body starts, its first parameter's name, and how many arguments it
+// takes (min to max).
 function functions(code, view) {
   const out = {};
   const re = new RegExp(NAME_START + 'fun\\s+(?:[A-Za-z_.<>]+\\s*\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*\\(', 'gu');
-  let m;
-  while ((m = re.exec(view))) {
-    let i = m.index + m[0].length;
-    let depth = 1; // the parameter list
-    for (; i < view.length && depth; i++) {
-      if (view[i] === '(') depth++;
-      else if (view[i] === ')') depth--;
-    }
+  for (const m of view.matchAll(re)) {
+    const open = m.index + m[0].length - 1;
+    let i = closing(view, open) + 1;
     while (i < view.length && view[i] !== '{' && view[i] !== '=' && !isBreak(view[i])) i++;
-    while (i < view.length && /\s/.test(view[i])) i++;
-    if (view[i] !== '{') continue;
-    const start = i;
-    depth = 0;
-    for (; i < view.length; i++) {
-      if (view[i] === '{') depth++;
-      else if (view[i] === '}' && !--depth) break;
+    let end;
+    if (view[i] === '=' && view[i + 1] !== '=') {
+      i++;
+      while (i < view.length && /\s/.test(view[i])) i++;
+      end = expressionEnd(view, i);
+    } else {
+      while (i < view.length && /\s/.test(view[i])) i++;
+      if (view[i] !== '{') continue;
+      end = closing(view, i);
     }
-    if (!out[m[1]]) out[m[1]] = { code: code.slice(start, i + 1), view: view.slice(start, i + 1), at: start };
+    const params = args(view, open).map(([a, b]) => view.slice(a, b + 1));
+    const vararg = params.some((p) => /^\s*(?:@\S+\s+)*vararg\s/.test(p));
+    const first = /^\s*(?:@\S+\s+)*(?:(?:vararg|noinline|crossinline)\s+)?([\p{L}_][\p{L}\p{Nd}_]*)\s*:/u.exec(params[0] || '');
+    (out[m[1]] ||= []).push({
+      code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, first: first && first[1],
+      min: params.filter((p) => !/:[^=]*=/.test(p)).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
+    });
   }
   return out;
 }
@@ -291,13 +345,7 @@ function branch(view, i) {
       return [first, (elseAfter(view, then[1] + 1) || then)[1]];
     }
   }
-  for (let depth = 0; k < view.length; k++) {
-    const c = view[k];
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) { if (!depth) break; depth--; }
-    else if (!depth && (isBreak(c) || c === ';' || c === ',' || (c === 'e' && keywordAt(view, k, 'else')))) break;
-  }
-  return [first, k - 1];
+  return [first, expressionEnd(view, k, true)];
 }
 
 // The else branch after offset i in a view (past blanks, line breaks and one ;), or null. An else ->
@@ -313,27 +361,25 @@ function elseAfter(view, i) {
   return view.startsWith('->', a) ? null : branch(view, k + 4);
 }
 
-// The named true/false arguments of the call whose ( is at i in a view: { connection: true }.
-function flags(view, i) {
-  const end = closing(view, i);
-  let args = '';
-  for (let j = i + 1, depth = 0; j < end; j++) {
-    if ('([{'.includes(view[j])) depth++;
-    args += depth ? ' ' : view[j];
-    if (')]}'.includes(view[j])) depth--;
-  }
+// The named true/false arguments of the call whose ( is at open in a view: { connection: true }.
+function flags(view, open) {
   const out = {};
-  for (const m of args.matchAll(new RegExp(NAME_START + '([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*=\\s*(true|false)(?![\\p{L}\\p{Nd}_])', 'gu'))) out[m[1]] = m[2] === 'true';
+  for (const [a, b] of args(view, open)) {
+    const m = /^\s*([\p{L}_][\p{L}\p{Nd}_]*)\s*=\s*(true|false)\s*$/u.exec(view.slice(a, b + 1));
+    if (m) out[m[1]] = m[2] === 'true';
+  }
   return out;
 }
 
-// The && terms of a condition at its top level: { name, want } for a plain flag or !flag, else {}.
+// The && terms of a condition at its top level: { name, want } for a plain flag or !flag, else {}. A
+// condition with || at its top level is one unknown term, since || binds looser than &&.
 function conjuncts(text) {
   const out = [];
   for (let j = 0, from = 0, depth = 0; j <= text.length; j++) {
     const c = text[j];
     if (c === '(' || c === '[' || c === '{') depth++;
     else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (!depth && c === '|' && text[j + 1] === '|') return [{}];
     else if (j === text.length || (!depth && c === '&' && text[j + 1] === '&')) {
       const m = /^\s*(!?)\s*([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u.exec(text.slice(from, j));
       out.push(m ? { name: m[2], want: !m[1] } : {});
@@ -373,14 +419,43 @@ function settings(already) {
   const view = blankOut(code, true);
   const fns = functions(code, view);
   const called = (fn, name) => !callsIn(fn.view, new RegExp(NAME_START + name + '\\s*\\(', 'gu')).next().done;
-  const roots = [...view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*->\\s*([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))]
-    .map((m) => ({ page: m[1], root: m[2], flags: flags(view, m.index + m[0].length - 1), at: m.index }));
-  // The composable that holds the Tab.X -> XPage() targets, the innermost function around them.
+  // Where each file starts in the joined code: a private function is seen only in its own file.
+  const starts = sources.map((s, n) => sources.slice(0, n).reduce((sum, t) => sum + t.length + 1, 0));
+  const fileOf = (at) => starts.filter((s) => s <= at).length - 1;
+  // The definitions a call to name at offset at with n arguments reaches: the ones in the caller's file
+  // when it has any, narrowed to those that take n arguments.
+  const targets = (name, at, n) => {
+    const all = fns[name] || [];
+    const here = all.filter((d) => fileOf(d.at) === fileOf(at));
+    const pool = here.length ? here : all;
+    const fit = pool.filter((d) => d.min <= n && n <= d.max);
+    return fit.length ? fit : pool;
+  };
+  // How many arguments the call whose ( is at open passes, a trailing lambda on its line included.
+  const count = (shape, open) => {
+    let k = closing(shape, open) + 1;
+    while (shape[k] === ' ' || shape[k] === '\t') k++;
+    return args(shape, open).length + (shape[k] === '{' ? 1 : 0);
+  };
+  const roots = [...view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*->\\s*(?:\\{\\s*)?([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))]
+    .map((m) => {
+      const open = m.index + m[0].length - 1;
+      return { page: m[1], root: m[2], flags: flags(view, open), at: m.index, n: count(view, open) };
+    });
+  // The composable that holds the Tab.X -> XPage() targets, the innermost function around them. Each of
+  // its Tab.X arms must be one of those targets, or Unit: a page gen-search cannot follow stops it.
   const at = roots.length ? roots[0].at : -1;
-  const holder = Object.values(fns).filter((fn) => fn.at <= at && at < fn.at + fn.view.length).sort((a, b) => b.at - a.at)[0];
+  const holder = Object.values(fns).flat().filter((fn) => fn.at <= at && at < fn.at + fn.view.length).sort((a, b) => b.at - a.at)[0];
+  if (!holder) throw new Error('gen-search: no Tab.X -> XPage(...) targets found');
+  for (const m of holder.view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*(->|,)', 'gu'))) {
+    const target = roots.some((r) => r.at === holder.at + m.index);
+    const none = m[2] === '->' && /^\s*Unit(?![\p{L}\p{Nd}_])/u.test(holder.view.slice(m.index + m[0].length));
+    if (!target && !none) throw new Error(`gen-search: cannot follow the page for Tab.${m[1]}`);
+  }
   for (const [label, , owner, call] of ALSO_ON) {
-    if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
-    if (!holder || !called(holder, owner)) throw new Error(`gen-search: the pages' composable does not call ${owner}`);
+    if ((fns[owner] || []).length !== 1) throw new Error(`gen-search: ${owner} needs exactly one definition`);
+    if (!renders(fns[owner][0], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
+    if (!called(holder, owner)) throw new Error(`gen-search: the pages' composable does not call ${owner}`);
   }
   const seen = new Set(already);
   const out = [];
@@ -389,24 +464,28 @@ function settings(already) {
     seen.add(t);
     out.push({ t, page, card });
   };
-  for (const { page, root, flags: rootFlags } of roots) {
+  for (const { page, root, flags: rootFlags, at: rootAt, n } of roots) {
     const visited = new Set();
-    const queue = [[root, rootFlags]];
+    const queue = targets(root, rootAt, n).map((fn) => [fn, rootFlags]);
+    if (!queue.length) throw new Error(`gen-search: cannot follow the page for Tab.${page}: no ${root} found`);
     while (queue.length) {
-      const [f, given] = queue.shift();
-      const key = f + JSON.stringify(Object.entries(given).sort());
-      if (visited.has(key) || !fns[f]) continue;
+      const [fn, given] = queue.shift();
+      const key = fn.at + JSON.stringify(Object.entries(given).sort());
+      if (visited.has(key)) continue;
       visited.add(key);
-      const shape = fns[f].view;
+      const shape = fn.view;
       const skip = skipped(shape, given);
       let card = '';
       for (const m of callsIn(shape, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'), skip)) {
         if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
-        const t = title(fns[f], m.index + m[0].length);
+        const t = title(fn, m.index + m[0].length, fns[m[1]] && fns[m[1]][0].first);
         if (m[1] === 'MacCard') { card = t === null ? '' : t; if (t !== null) add(t, page, ''); }
         else if (t !== null) add(t, page, card);
       }
-      for (const c of callsIn(shape, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'), skip)) if (fns[c[1]]) queue.push([c[1], flags(shape, c.index + c[0].length - 1)]);
+      for (const c of callsIn(shape, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'), skip)) {
+        const open = c.index + c[0].length - 1;
+        for (const d of targets(c[1], fn.at + c.index, count(shape, open))) queue.push([d, flags(shape, open)]);
+      }
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
