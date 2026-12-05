@@ -845,19 +845,24 @@ function opensWhen(view, open) {
 }
 
 // A line ending in one of these goes on to the next line: :, ,, ., && or ||, the by of a delegation, a
-// companion modifier, or the keyword of a class, object or interface before its name.
-const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion)|(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface))$/u;
+// companion modifier, or an else before its branch.
+const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion|else))$/u;
+// The keyword of a class, object or interface at the end of a line. Kotlin takes a name that starts the
+// next line as its name, a soft keyword or a modifier too, but not a hard keyword or an annotation.
+const NAMED_NEXT = /(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface)$/u;
+const HARD_KEYWORD = /^(?:as|break|class|continue|do|else|false|for|fun|if|in|interface|is|null|object|package|return|super|this|throw|true|try|typealias|typeof|val|var|when|while)(?![\p{L}\p{Nd}_])/u;
+// A member declaration in a header's text: a named function, a property or a type alias. Nothing in a
+// class's or object's header is one (an anonymous function, fun (…), is not).
+const DECLARATION = /(?:^|[^\p{L}\p{Nd}_.])(?:val|var|typealias|fun(?!\s*\())(?![\p{L}\p{Nd}_])/u;
 // A line starting with one of these goes on from the line before, as Kotlin reads a header: :, ,, a
-// member access (. or ?.), ?:, && or ||, or as, by, where, else, catch or finally.
-const GOES_ON_LINE = /^(?::|,|\.(?![.\d])|\?[.:]|&&|\|\||(?:as|by|where|else|catch|finally)(?![\p{L}\p{Nd}_]))/u;
-// What follows a } that a delegation can go on after: a member access, ?:, !!, a call, as, an else with
-// a branch, a comma before the next supertype, or a where clause.
-const AFTER_BLOCK = /^\s*(?:[.,(]|\?[.:]|!!|(?:as|else|where)(?![\p{L}\p{Nd}_]))/u;
+// member access (. or ?.), ?:, && or ||, a brace (a body or block on a line of its own), or as, by,
+// where, else, catch or finally.
+const GOES_ON_LINE = /^(?::|,|\.(?![.\d])|\?[.:]|&&|\|\||\{|(?:as|by|where|else|catch|finally)(?![\p{L}\p{Nd}_]))/u;
+// What a header can go on with after a } it holds: nothing more before the brace, a member access, ?:,
+// !!, a call, a comma before the next supertype or enum entry, as, else, catch, finally or where.
+const AFTER_BLOCK = /^\s*(?:$|[.,(]|\?[.:]|!!|(?:as|else|catch|finally|where)(?![\p{L}\p{Nd}_]))/u;
 // companion object, as a pair of words.
 const COMPANION = /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u;
-// The end of a header's text that still waits for a body of its own: an object expression whose body
-// has not come yet, a when, an if, else, try, catch or finally, or a by (whose delegate is a lambda).
-const WAITS_FOR_BODY = /(?:(?:^|[^\p{L}\p{Nd}_])object(?![\p{L}\p{Nd}_])[^{]*|(?:^|[^\p{L}\p{Nd}_])(?:(?:when|if|catch)\s*(?:\(\s*\))?|else|try|finally|by))\s*$/u;
 
 // The text of a view from from to to, with what its brackets and braces hold blanked out.
 function flat(view, from, to) {
@@ -870,30 +875,28 @@ function flat(view, from, to) {
   return out;
 }
 
-// Whether a header's text up to a { leaves that { to the delegate of a class's or object's by: after its
-// last by, an object expression, a when, an if, else, try, catch or finally, or the by itself (a lambda)
-// waits for the brace.
-function delegateBrace(before) {
-  let by = -1;
-  for (const m of before.matchAll(/(?:^|[^\p{L}\p{Nd}_])by(?![\p{L}\p{Nd}_])/gu)) by = m.index;
-  return by >= 0 && /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(before.slice(0, by + 1))
-    && WAITS_FOR_BODY.test(before.slice(by));
+// Whether the ) at p in a view closes the condition or subject of an if, when, catch, while or for, whose
+// branch or block can start on the next line.
+function headerParen(view, p) {
+  if (view[p] !== ')') return false;
+  let k = enclosing(view, p) - 1;
+  if (k < -1) return false;
+  while (k >= 0 && /\s/.test(view[k])) k--;
+  return /(?:^|[^\p{L}\p{Nd}_.])(?:if|when|catch|while|for)$/u.test(view.slice(Math.max(0, k - 5), k + 1));
 }
 
-// The header of the { at open in a view, with what its brackets and braces hold blanked out. It runs
-// back from the brace (or from the line before, for a brace on a line of its own) past brackets and type
-// arguments opened on earlier lines, past a line break that Kotlin reads a header across (LINE_GOES_ON,
-// GOES_ON_LINE), and past braces that close right before the brace or before an else, catch or finally
-// and its block: a lambda, an object expression or a when in a delegation, the earlier blocks of an if or
-// try. A brace that closes before a member access, a call, ?:, !!, as, an else with a branch, a comma or
-// a where (AFTER_BLOCK) is passed only inside a delegation, where a brace after a call is the body and
-// not a trailing lambda: there it closes an object expression, a when or a block that the delegate
-// holds. Elsewhere the header starts after it.
+// The header of the bracket at open in a view (a { or a (), with what its brackets and braces hold
+// blanked out. It runs back from the bracket (or from the line before, for one on a line of its own)
+// past brackets and type arguments opened on earlier lines, past a line break that Kotlin reads a header
+// across (LINE_GOES_ON, GOES_ON_LINE, the ) of an if's, a when's or a catch's condition, or a name after
+// NAMED_NEXT), and past
+// braces it holds that close before something it goes on with (AFTER_BLOCK): an earlier block of an if
+// or a try, a lambda, an object expression or a when in a delegation, an earlier enum entry. braceOwner()
+// reads which keyword the bracket belongs to.
 function braceHeader(view, open) {
   let j = open - 1;
   while (j >= 0 && /\s/.test(view[j])) j--;
   const end = j + 1;
-  const passed = [];
   for (let depth = 0, angle = 0, mark = end; j >= 0; j--) {
     const c = view[j];
     if (c === ')' || c === ']') depth++;
@@ -901,54 +904,93 @@ function braceHeader(view, open) {
     else if (depth) continue;
     else if (c === '>' && view[j - 1] !== '-' && view[j + 1] !== '=') angle++;
     else if (c === '<') { if (angle) angle--; }
-    else if (c === '}' && enclosing(view, j) >= 0 && /^\s*(?:(?:else|finally|catch\s*\([^]*\))\s*)?$/u.test(view.slice(j + 1, mark))) mark = j = enclosing(view, j);
-    else if (c === '}' && enclosing(view, j) >= 0 && AFTER_BLOCK.test(view.slice(j + 1, mark))) { passed.push(j); mark = j = enclosing(view, j); }
+    else if (c === '}' && enclosing(view, j) >= 0 && AFTER_BLOCK.test(view.slice(j + 1, mark))) mark = j = enclosing(view, j);
     else if (c === '{' || c === '}' || c === ';') break;
     else if (isBreak(c) && !angle) {
       let p = j - 1;
       while (p >= 0 && /\s/.test(view[p])) p--;
-      if (!LINE_GOES_ON.test(view.slice(Math.max(0, p - 10), p + 1)) && !GOES_ON_LINE.test(view.slice(j + 1, end).trimStart())) break;
+      const before = view.slice(Math.max(0, p - 10), p + 1);
+      const next = view.slice(j + 1, end).trimStart();
+      if (!LINE_GOES_ON.test(before) && !headerParen(view, p) && !GOES_ON_LINE.test(next)
+        && !(NAMED_NEXT.test(before) && /^[\p{L}_]/u.test(next) && !HARD_KEYWORD.test(next))) break;
       j = p + 1;
     }
   }
-  // The header starts after the last passed brace that no delegation holds.
-  let start = j + 1;
-  for (let again = true; again;) {
-    again = false;
-    for (const t of passed) {
-      if (t >= start && !delegateBrace(flat(view, start, enclosing(view, t)))) { start = t + 1; again = true; break; }
-    }
-  }
-  return flat(view, start, end);
+  return flat(view, j + 1, end);
 }
 
-// Whether the { at open in a view opens a companion object's body: its header declares the companion,
-// and nothing in its delegation still waits for the brace (WAITS_FOR_BODY), as an object expression does.
+// The keywords a brace can be the body or block of. object, class and interface take it after a header
+// of any length (an object expression always has a body); the others only right after them (a lambda
+// delegate after by, a when entry's block after ->) or right after their (…), as an anonymous function's.
+const DECLARES = new Set(['object', 'class', 'interface']);
+const BEFORE_BRACE = new Set(['try', 'finally', 'init', 'do', 'else', 'when', 'by', '->']);
+const BEFORE_PARENS = new Set(['if', 'when', 'catch', 'while', 'for', 'fun']);
+
+// The keyword whose body or block the bracket after a header (braceHeader) is, as { word, at, end }
+// (offsets in the header), or null for a lambda, a function's body or a call's arguments, which no
+// keyword takes. The header is read from its end, and each block it holds takes a keyword of its own
+// first, so an object expression or a when in a delegation keeps its own brace. A name after . or :: is
+// a member's. A named function, a property or a type alias ends the search: the bracket belongs to that
+// declaration, not to one before it.
+function braceOwner(head) {
+  const tokens = [...head.matchAll(/[\p{L}_][\p{L}\p{Nd}_]*|\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|->|::|\S/gu)];
+  const brace = (n) => n >= tokens.length || tokens[n][0][0] === '{';
+  for (let n = tokens.length - 1, waiting = 1; n >= 0; n--) {
+    const t = tokens[n][0];
+    if (t[0] === '{') { waiting++; continue; }
+    if (n && (tokens[n - 1][0] === '.' || tokens[n - 1][0] === '::')) continue;
+    if (t === 'val' || t === 'var' || t === 'typealias' || (t === 'fun' && !(n + 1 < tokens.length && tokens[n + 1][0][0] === '('))) return null;
+    const takes = DECLARES.has(t) || (BEFORE_BRACE.has(t) && brace(n + 1))
+      || (BEFORE_PARENS.has(t) && n + 1 < tokens.length && tokens[n + 1][0][0] === '(' && brace(n + 2));
+    if (takes && !--waiting) return { word: t, at: tokens[n].index, end: tokens[n].index + t.length };
+  }
+  return null;
+}
+
+// Whether the { at open in a view opens an enum entry's body: it stands in an enum class's body before
+// the ; that ends the entries, right after an entry's name and its arguments.
+function enumEntry(view, open) {
+  const e = enclosing(view, open);
+  if (e < 0 || view[e] !== '{' || !/(?:^|[^\p{L}\p{Nd}_])enum\s+class(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, e))) return false;
+  const before = flat(view, e + 1, open);
+  return !before.includes(';')
+    && /(?:^|,)\s*(?:@[\p{L}_][\p{L}\p{Nd}_.]*\s*(?:\([^()]*\)\s*)?)*[\p{L}_][\p{L}\p{Nd}_]*\s*(?:\([^()]*\)\s*)?$/u.test(before);
+}
+
+// Whether the { at open in a view opens a companion object's body: the object that takes it is marked
+// companion.
 function companionBody(view, open) {
   const head = braceHeader(view, open);
-  const m = COMPANION.exec(head);
-  return !!m && !WAITS_FOR_BODY.test(head.slice(m.index + m[0].length));
+  const owner = braceOwner(head);
+  return !!owner && owner.word === 'object'
+    && /(?:^|[^\p{L}\p{Nd}_])companion\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*$/u.test(head.slice(0, owner.at));
 }
 
 // Whether the { at open in a view opens a class, object or interface body (members), not a block of
-// code: its header names class, object or interface.
+// code: a class, an object or an interface takes it, or it is an enum entry's body.
 function classBody(view, open) {
-  return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, open));
+  const owner = braceOwner(braceHeader(view, open));
+  return owner ? DECLARES.has(owner.word) : enumEntry(view, open);
 }
 
 // Whether the { at open in a view opens a class or interface body, whose members belong to an instance.
 function instanceBody(view, open) {
-  return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|interface)(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, open));
+  const owner = braceOwner(braceHeader(view, open));
+  return !!owner && (owner.word === 'class' || owner.word === 'interface');
 }
 
-// Whether the { at open in a view opens a declaration that holds no instance of a class around it: a
-// class or interface not marked inner, a named or companion object (not an object expression), or any
-// brace in a companion object's header (its delegation runs with no instance either).
+// Whether the bracket at open in a view (a { or a () holds no instance of a class around it: anything in
+// a companion object's header or body (its delegation runs with no instance either), or a named object
+// (not an object expression), or a class or interface not marked inner, with its header.
 function withoutOuter(view, open) {
   const head = braceHeader(view, open);
-  return COMPANION.test(head)
-    || /(?:^|[^\p{L}\p{Nd}_.:])object\s+[\p{L}_]/u.test(head)
-    || (instanceBody(view, open) && !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*class(?![\p{L}\p{Nd}_])/u.test(head));
+  const companion = COMPANION.exec(head);
+  if (companion && !DECLARATION.test(head.slice(companion.index + companion[0].length))) return true;
+  const owner = braceOwner(head);
+  if (!owner) return false;
+  if (owner.word === 'object') return /^\s+[\p{L}_]/u.test(head.slice(owner.end));
+  return (owner.word === 'class' || owner.word === 'interface')
+    && !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*$/u.test(head.slice(0, owner.at));
 }
 
 // The entries of the when whose { is at open in a view: each one's conditions (the trimmed texts
@@ -1008,11 +1050,12 @@ function settings(already) {
   // takes the ones declared closest around it, as Kotlin's local and member declarations hide outer ones.
   // A companion's member ranks just after the class's own members, or first for a call inside the
   // companion. A class's own members are not seen from a nested class or object of it (one not marked
-  // inner, a companion too), which holds no instance of it.
+  // inner, a companion too), which holds no instance of it, nor from its header (the arguments and
+  // delegation of a nested class or of the companion).
   const outerless = (d, at) => {
     if (!d.scope || d.block || d.companion || !instanceBody(view, d.scope[0])) return false;
     for (let b = enclosing(view, at); b > d.scope[0]; b = enclosing(view, b)) {
-      if (view[b] === '{' && withoutOuter(view, b) && classBody(view, enclosing(view, b))) return true;
+      if ((view[b] === '{' || view[b] === '(') && withoutOuter(view, b) && classBody(view, enclosing(view, b))) return true;
     }
     return false;
   };
