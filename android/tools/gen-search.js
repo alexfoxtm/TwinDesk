@@ -138,14 +138,231 @@ function blankOut(code, view) {
   return out;
 }
 
+// Kotlin's annotations, labels and function heads, read alike wherever they stand: before a lambda or
+// a block, an enum entry, a parameter or a primary constructor, in a header and in a return type. Each
+// reader takes a view, or a flat text (its brackets blanked), and an offset in it.
+const NAME_AT = /[\p{L}_][\p{L}\p{Nd}_]*/uy;
+// A use-site target after an annotation's @: @field:WireName, @get:[…].
+const TARGET_AT = /(?:field|file|property|get|set|receiver|param|setparam|delegate|all)\s*:(?!:)/uy;
+
+// The offset past the name at offset k of a text, or -1 when no name starts there.
+function nameEnd(text, k) {
+  NAME_AT.lastIndex = k;
+  return NAME_AT.test(text) ? NAME_AT.lastIndex : -1;
+}
+
+// The first offset from k of a text that is not blank.
+function skipBlanks(text, k) {
+  while (k < text.length && /\s/.test(text[k])) k++;
+  return k;
+}
+
+// The offset past the type arguments whose < is at offset k of a text (nested ones and brackets
+// inside; a > after a - is an arrow's), or -1 when they do not close before a brace, a ; or an =.
+function typeArgsEnd(text, k) {
+  for (let j = k, depth = 0; j < text.length; j++) {
+    const c = text[j];
+    if (c === '(' || c === '[') j = closing(text, j);
+    else if (c === '<') depth++;
+    else if (c === '>' && text[j - 1] !== '-') { if (!--depth) return j + 1; }
+    else if ('{};=)]'.includes(c)) return -1;
+  }
+  return -1;
+}
+
+// The offset past the annotation at offset k of a text, or -1 when none starts there: @Name or
+// @a.b.Name, each part with type arguments, then its arguments, with a use-site target before the name
+// (@field:Name), or a group (@[A B(…)]). Blanks may stand before the type arguments and the arguments,
+// as Kotlin reads them, but in a type (inType) a ( after a blank starts a function type instead
+// (@Composable () -> Unit).
+function annotationEnd(text, k, inType = false) {
+  if (text[k] !== '@') return -1;
+  let p = k + 1;
+  TARGET_AT.lastIndex = p;
+  if (TARGET_AT.test(text)) p = skipBlanks(text, TARGET_AT.lastIndex);
+  if (text[p] === '[') return closing(text, p) + 1;
+  let end = nameEnd(text, p);
+  if (end < 0) return -1;
+  for (;;) {
+    let q = skipBlanks(text, end);
+    if (text[q] === '<') {
+      const close = typeArgsEnd(text, q);
+      if (close < 0) break;
+      end = close;
+      q = skipBlanks(text, end);
+    }
+    if (text[q] !== '.' || text[q + 1] === '.') break;
+    const next = nameEnd(text, skipBlanks(text, q + 1));
+    if (next < 0) break;
+    end = next;
+  }
+  const open = skipBlanks(text, end);
+  return text[open] === '(' && (!inType || open === end) ? closing(text, open) + 1 : end;
+}
+
+// The offset past the label at offset k of a text (name@), or -1 when none starts there.
+function labelEnd(text, k) {
+  const end = nameEnd(text, k);
+  return end >= 0 && text[end] === '@' ? end + 1 : -1;
+}
+
+// The offset past the annotations and the label at offset k of a text, with the blanks after each, as
+// they may stand before a lambda or a block (@Composable, @Tag<String>("x"), @[A B], slot@), or k.
+function pastMarks(text, k) {
+  for (;;) {
+    const end = text[k] === '@' ? annotationEnd(text, k) : labelEnd(text, k);
+    if (end < 0) return k;
+    k = skipBlanks(text, end);
+  }
+}
+
+// The first offset of the annotations and the label before the { at b in a view, as pastMarks reads
+// them forwards, or b. Each mark is found by walking back on its line over its name, qualifiers, type
+// arguments and brackets to its @, and is taken only when it reads forwards up to the marks after it.
+function marksStart(view, b) {
+  for (let start = b; ;) {
+    let mark = -1;
+    let i = start - 1;
+    while (i >= 0 && /\s/.test(view[i])) i--;
+    for (let j = i, angle = 0; j >= 0; j--) {
+      const c = view[j];
+      if (c === ')' || c === ']') {
+        j = enclosing(view, j);
+        if (j < 0) break;
+      } else if (c === '>' && view[j - 1] === '-') {
+        if (!angle) break;
+        j--;
+      } else if (c === '>') angle++;
+      else if (c === '<') {
+        if (!angle) break;
+        angle--;
+      } else if (c === '@') {
+        if (NAME_CHAR.test(view[j - 1] || '')) {
+          let s = j - 1;
+          while (s > 0 && NAME_CHAR.test(view[s - 1])) s--;
+          if (labelEnd(view, s) === j + 1 && skipBlanks(view, j + 1) === start) mark = s;
+        } else {
+          const end = annotationEnd(view, j);
+          if (end >= 0 && skipBlanks(view, end) === start) mark = j;
+        }
+        break;
+      } else if (!(NAME_CHAR.test(c) || c === '.' || c === ':' || c === ' ' || c === '\t' || (angle && /[\s,?*]/.test(c)))) break;
+    }
+    if (mark < 0) return start;
+    start = mark;
+  }
+}
+
+// The head of the fun whose keyword ends at offset k of a text: { name, at, open } for a named function
+// (fun name(…), fun <T> Receiver.name(…), at being its name's offset), or { name: null, open } for an
+// anonymous one (fun (…), or fun Receiver.(…) with a receiver: fun String.(…), fun List<Int>?.(…),
+// fun (() -> Unit).(…)), open being the offset of the ( of its parameters; null when no function head
+// follows (fun interface).
+function funHead(text, k) {
+  let p = skipBlanks(text, k);
+  if (text[p] === '<') {
+    const close = typeArgsEnd(text, p);
+    if (close < 0) return null;
+    p = skipBlanks(text, close);
+  }
+  while (text[p] === '@') {
+    const end = annotationEnd(text, p, true);
+    if (end < 0) return null;
+    p = skipBlanks(text, end);
+  }
+  let end;
+  if (text[p] === '(') {
+    end = closing(text, p) + 1;
+    const q = skipBlanks(text, end);
+    if (text[q] !== '.' && text[q] !== '?') return { name: null, open: p };
+  } else {
+    // Names joined by dots, each with type arguments: the last one, right before the (, is the
+    // function's name; a . right before the ( ends the receiver of an anonymous function.
+    let start = p;
+    end = nameEnd(text, p);
+    if (end < 0) return null;
+    for (;;) {
+      let q = skipBlanks(text, end);
+      if (text[q] === '(') return start < 0 ? null : { name: text.slice(start, end), at: start, open: q };
+      if (text[q] === '<') {
+        const close = typeArgsEnd(text, q);
+        if (close < 0) return null;
+        end = close;
+        start = -1;
+        q = skipBlanks(text, end);
+      }
+      if (text[q] !== '.' || text[q + 1] === '.') break;
+      const r = skipBlanks(text, q + 1);
+      const next = nameEnd(text, r);
+      if (next < 0) break;
+      start = r;
+      end = next;
+    }
+  }
+  // A receiver's ? marks, then .( for an anonymous function or .name( for a named one.
+  for (let q = skipBlanks(text, end); text[q] === '?'; q = skipBlanks(text, end)) end = q + 1;
+  const dot = skipBlanks(text, end);
+  if (text[dot] !== '.') return null;
+  const r = skipBlanks(text, dot + 1);
+  if (text[r] === '(') return { name: null, open: r };
+  const next = nameEnd(text, r);
+  const open = next < 0 ? -1 : skipBlanks(text, next);
+  return open >= 0 && text[open] === '(' ? { name: text.slice(r, next), at: r, open } : null;
+}
+
+// The offset past the return type after an anonymous function's parameters, read from offset k of a
+// text: a : and a type of names, qualifiers, type arguments, brackets, ?, &, *, -> and annotations
+// (fun(): @Composable () -> Unit). k itself when no : follows.
+function returnTypeEnd(text, k) {
+  let p = skipBlanks(text, k);
+  if (text[p] !== ':' || text[p + 1] === ':') return k;
+  for (p = skipBlanks(text, p + 1); p < text.length;) {
+    const c = text[p];
+    let end;
+    if (c === '@') end = annotationEnd(text, p, true);
+    else if (c === '(' || c === '[') end = closing(text, p) + 1;
+    else if (c === '<') end = typeArgsEnd(text, p);
+    else if (c === '-' && text[p + 1] === '>') end = p + 2;
+    else if ('.?&*'.includes(c)) end = p + 1;
+    else end = nameEnd(text, p);
+    if (end < 0) break;
+    p = skipBlanks(text, end);
+  }
+  return p;
+}
+
+// A function parameter's text past its annotations and its vararg, noinline and crossinline modifiers,
+// and whether one of them is vararg.
+function parameter(text) {
+  let k = 0;
+  let vararg = false;
+  for (;;) {
+    k = skipBlanks(text, k);
+    if (text[k] === '@') {
+      const end = annotationEnd(text, k);
+      if (end < 0) break;
+      k = end;
+      continue;
+    }
+    const modifier = /^(vararg|noinline|crossinline)(?![\p{L}\p{Nd}_])/u.exec(text.slice(k));
+    if (!modifier) break;
+    vararg ||= modifier[1] === 'vararg';
+    k += modifier[0].length;
+  }
+  return { rest: text.slice(k), vararg };
+}
+
 // Whether the name at offset at in a view is called there: not an annotation (@Name), not a label
 // after return, break, continue, this or super, not a callable reference (::Name), and not a function
-// declaration (fun Name(, fun Type.Name(, fun <T> Name(). A label in front, label@Name(), still calls it.
+// declaration (fun Name(, fun Type.Name(, fun <T> Name(), as funHead reads one). A label in front,
+// label@Name(), still calls it.
 function callee(view, at) {
   const before = view.slice(Math.max(0, at - 200), at);
   const label = /(?:^|[^\p{L}\p{Nd}_])([\p{L}\p{Nd}_]*)@$/u.exec(before);
   if (label) return label[1] !== '' && !JUMPS.has(label[1]);
-  return !/::\s*$/.test(before) && !/(?:^|[^\p{L}\p{Nd}_])fun\s+(?:<[^>]*>\s*)?(?:[A-Za-z_.<>]+\s*\.\s*)?$/u.test(before);
+  if (/::\s*$/.test(before)) return false;
+  const fun = [...before.matchAll(/(?:^|[^\p{L}\p{Nd}_])fun(?![\p{L}\p{Nd}_])/gu)].pop();
+  return !fun || funHead(view, at - before.length + fun.index + fun[0].length)?.at !== at;
 }
 
 // Whether the name at offset at in a view follows a receiver (x.Name, x?.Name), with blanks or a line
@@ -321,17 +538,8 @@ function lambdaValue(view, open, k) {
   // The first offset of the { at b with the annotations and label in front of it, and the last offset
   // of the token before those.
   function front(b) {
-    let start = b;
-    let t = back(b - 1);
-    if (view[t] === '@' && NAME_CHAR.test(view[t - 1] || '')) { start = nameStart(t - 1); t = back(start - 1); }
-    for (;;) {
-      const end = view[t] === ')' ? back(enclosing(view, t) - 1) : t;
-      const s = nameStart(end);
-      if (s > end || view[s - 1] !== '@' || NAME_CHAR.test(view[s - 2] || '')) break;
-      start = s - 1;
-      t = back(start - 1);
-    }
-    return [start, t];
+    const start = marksStart(view, b);
+    return [start, back(start - 1)];
   }
   // What the { at b opens: ['block', the start of its if, when or try, or -1 for a loop's, a when's
   // entries or another body], ['call', the call's last offset before the {], or ['lambda', its start].
@@ -404,20 +612,6 @@ function lambdaValue(view, open, k) {
     }
     return -1;
   };
-  // The offset past the labels (log@) and annotations (@Suppress(…)) that may stand before a trailing
-  // lambda's { at q, and the blanks after each.
-  const pastMarks = (q) => {
-    for (;;) {
-      let n = q;
-      while (NAME_CHAR.test(view[n] || '')) n++;
-      if (n > q && view[n] === '@') n++;
-      else if (view[q] === '@' && NAME_CHAR.test(view[q + 1] || '')) {
-        for (n = q + 1; NAME_CHAR.test(view[n] || '') || view[n] === '.'; n++);
-        if (view[n] === '(') n = closing(view, n) + 1;
-      } else return q;
-      for (q = n; /\s/.test(view[q] || ''); q++);
-    }
-  };
   // Whether the result of the expression that ends at end goes on into a member call (.let { … },
   // ?.invoke(), also from the next line) or a call where it stands (…() on the same line), past any !!,
   // also, apply, takeIf and takeUnless, which hand it on (with type arguments, arguments, and a trailing
@@ -439,7 +633,7 @@ function lambdaValue(view, open, k) {
       for (q = n; /[ \t]/.test(view[q] || ''); q++);
       if (view[q] === '<' && typeClose(q) >= 0) { end = typeClose(q); for (q = end + 1; /[ \t]/.test(view[q] || ''); q++); }
       if (view[q] === '(') { end = closing(view, q); for (q = end + 1; /\s/.test(view[q] || ''); q++); }
-      q = pastMarks(q);
+      q = pastMarks(view, q);
       if (view[q] === '{') end = closing(view, q);
     }
   };
@@ -654,8 +848,13 @@ function renders(fn, call, label, apart = []) {
 // braces, its first parameter's name, and how many arguments it takes (min to max).
 function functions(code, view) {
   const out = Object.create(null);
-  const re = new RegExp(NAME_START + 'fun\\s+(?:[A-Za-z_.<>]+\\s*\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*\\(', 'gu');
-  const matches = [...view.matchAll(re)];
+  // Each named function's fun keyword (index), name, and the ( of its parameters (open), as funHead
+  // reads them.
+  const matches = [];
+  for (const m of view.matchAll(new RegExp(NAME_START + 'fun(?![\\p{L}\\p{Nd}_])', 'gu'))) {
+    const head = funHead(view, m.index + 3);
+    if (head && head.name !== null) matches.push({ index: m.index, name: head.name, open: head.open });
+  }
   // The innermost bracket open at each definition, in one pass over the view.
   const within = [];
   for (let j = 0, next = 0, stack = []; next < matches.length; j++) {
@@ -674,7 +873,7 @@ function functions(code, view) {
       around = enclosing(view, around);
     }
     if (around >= 0 && !ends.has(around)) ends.set(around, closing(view, around));
-    const open = m.index + m[0].length - 1;
+    const open = m.open;
     let i = closing(view, open) + 1;
     while (i < view.length && view[i] !== '{' && view[i] !== '=' && !isBreak(view[i])) i++;
     let end;
@@ -688,11 +887,12 @@ function functions(code, view) {
       end = closing(view, i);
     }
     const params = args(view, open, true).map(([a, b]) => view.slice(a, b + 1));
-    const vararg = params.some((p) => /^\s*(?:@\S+\s+)*vararg\s/.test(p));
-    const first = /^\s*(?:@\S+\s+)*(?:(?:vararg|noinline|crossinline)\s+)?([\p{L}_][\p{L}\p{Nd}_]*)\s*:/u.exec(params[0] || '');
+    const read = params.map(parameter);
+    const vararg = read.some((p) => p.vararg);
+    const first = /^([\p{L}_][\p{L}\p{Nd}_]*)\s*:/u.exec(read.length ? read[0].rest : '');
     let line = m.index;
     while (line > 0 && !isBreak(view[line - 1])) line--;
-    (out[m[1]] ||= []).push({
+    (out[m.name] ||= []).push({
       code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, hidden: /(?:^|\s)private\s/.test(view.slice(line, m.index)),
       scope: around >= 0 ? [around, ends.get(around)] : null, block: around >= 0 && !classBody(view, around), header: m.index,
       companion, first: first && first[1],
@@ -851,9 +1051,14 @@ const LINE_GOES_ON = /(?:[:,.&|]|(?:^|[^\p{L}\p{Nd}_])(?:by|companion|else|where
 // next line as its name, a soft keyword or a modifier too, but not a hard keyword or an annotation.
 const NAMED_NEXT = /(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface)$/u;
 const HARD_KEYWORD = /^(?:as|break|class|continue|do|else|false|for|fun|if|in|interface|is|null|object|package|return|super|this|throw|true|try|typealias|typeof|val|var|when|while)(?![\p{L}\p{Nd}_])/u;
-// A member declaration in a header's text: a named function, a property or a type alias. Nothing in a
-// class's or object's header is one (an anonymous function, fun (…), is not).
-const DECLARATION = /(?:^|[^\p{L}\p{Nd}_.])(?:val|var|typealias|fun(?!\s*\())(?![\p{L}\p{Nd}_])/u;
+// The keywords of a member declaration in a header's text: a function, a property or a type alias.
+const DECLARING = /(?:^|[^\p{L}\p{Nd}_.])(val|var|typealias|fun)(?![\p{L}\p{Nd}_])/gu;
+// Type parameters or arguments in a flat text, nested up to three levels deep: <T>, <K, V : List<T>>.
+const ANGLES = '<(?:->|[^<>]|<(?:->|[^<>]|<(?:->|[^<>])*>)*>)*>';
+// A class's name and type parameters at the end of a flat text: class Rows, class Rows<T : Any>.
+const CLASS_NAME_END = new RegExp(`(?:^|[^\\p{L}\\p{Nd}_.])class\\s+[\\p{L}_][\\p{L}\\p{Nd}_]*\\s*(?:${ANGLES})?\\s*$`, 'u');
+// A modifier that may stand before a primary constructor's keyword.
+const CONSTRUCTOR_MODIFIER = /(?:public|private|protected|internal|actual|expect)(?![\p{L}\p{Nd}_])/uy;
 // A line starting with one of these goes on from the line before, as Kotlin reads a header: :, ,, a
 // member access (. or ?.), ?:, && or ||, a brace (a body or block on a line of its own), or as, by,
 // where, else, catch or finally.
@@ -885,11 +1090,35 @@ function headerParen(view, p) {
   return /(?:^|[^\p{L}\p{Nd}_.])(?:if|when|catch|while|for)$/u.test(view.slice(Math.max(0, k - 5), k + 1));
 }
 
+// Whether the line after the break at j in a view starts a primary constructor that goes on from the
+// class header before it, whose last character is at p: the constructor keyword after any modifiers and
+// annotations (@Inject internal constructor(…)), or the ( of its parameters right after the class's
+// name and type parameters.
+function primaryNext(view, p, j) {
+  let k = skipBlanks(view, j + 1);
+  if (view[k] === '(') {
+    let s = p;
+    while (s > 0 && !isBreak(view[s - 1])) s--;
+    return CLASS_NAME_END.test(flat(view, s, p + 1));
+  }
+  for (;;) {
+    if (view[k] === '@') {
+      const end = annotationEnd(view, k);
+      if (end < 0) return false;
+      k = skipBlanks(view, end);
+      continue;
+    }
+    CONSTRUCTOR_MODIFIER.lastIndex = k;
+    if (!CONSTRUCTOR_MODIFIER.test(view)) return keywordAt(view, k, 'constructor');
+    k = skipBlanks(view, CONSTRUCTOR_MODIFIER.lastIndex);
+  }
+}
+
 // The header of the bracket at open in a view (a { or a (), with what its brackets and braces hold
 // blanked out. It runs back from the bracket (or from the line before, for one on a line of its own)
 // past brackets and type arguments opened on earlier lines, past a line break that Kotlin reads a header
-// across (LINE_GOES_ON, GOES_ON_LINE, the ) of an if's, a when's or a catch's condition, or a name after
-// NAMED_NEXT), and past
+// across (LINE_GOES_ON, GOES_ON_LINE, the ) of an if's, a when's or a catch's condition, a name after
+// NAMED_NEXT, or a primary constructor on a line of its own, primaryNext), and past
 // braces it holds that close before something it goes on with (AFTER_BLOCK): an earlier block of an if
 // or a try, a lambda, an object expression or a when in a delegation, an earlier enum entry. braceOwner()
 // reads which keyword the bracket belongs to.
@@ -912,7 +1141,7 @@ function braceHeader(view, open) {
       const before = view.slice(Math.max(0, p - 10), p + 1);
       const next = view.slice(j + 1, end).trimStart();
       if (!LINE_GOES_ON.test(before) && !headerParen(view, p) && !GOES_ON_LINE.test(next)
-        && !(NAMED_NEXT.test(before) && /^[\p{L}_]/u.test(next) && !HARD_KEYWORD.test(next))) break;
+        && !(NAMED_NEXT.test(before) && /^[\p{L}_]/u.test(next) && !HARD_KEYWORD.test(next)) && !primaryNext(view, p, j)) break;
       j = p + 1;
     }
   }
@@ -921,63 +1150,99 @@ function braceHeader(view, open) {
 
 // The keywords a brace can be the body or block of. object, class and interface take it after a header
 // of any length (an object expression always has a body); the others only right after them (a lambda
-// delegate after by, a when entry's block after ->) or right after their (…), as an anonymous function's.
+// delegate after by, a when entry's block after ->) or right after their (…). An anonymous function
+// (funHead) takes it right after its (…) and its return type.
 const DECLARES = new Set(['object', 'class', 'interface']);
 const BEFORE_BRACE = new Set(['try', 'finally', 'init', 'do', 'else', 'when', 'by', '->']);
-const BEFORE_PARENS = new Set(['if', 'when', 'catch', 'while', 'for', 'fun']);
+const BEFORE_PARENS = new Set(['if', 'when', 'catch', 'while', 'for']);
 
 // The keyword whose body or block the bracket after a header (braceHeader) is, as { word, at, end, n }
 // (offsets in the header, and the keyword's token number), or null for a lambda, a function's body or a
 // call's arguments, which no keyword takes. The header is read from its end, or from token from back,
 // and each block it holds takes a keyword of its own first, so an object expression or a when in a
 // delegation keeps its own brace. A block may have labels and annotations before it (notify@{ … },
-// @Suppress(…) { … }), and an anonymous function a return type after its (…). A name after . or :: is a
-// member's. A named function, a property or a type alias ends the search: the bracket belongs to that
-// declaration, not to one before it.
+// @Suppress(…) { … }, read by pastMarks), and an anonymous function a receiver and a return type. A
+// brace after an =, a ?:, && or || is a lambda as a value (by fun(): () -> String = { … }), which no
+// keyword takes. A name after . or :: is a member's. A named function, a property or a type alias ends
+// the search: the bracket belongs to that declaration, not to one before it.
 function braceOwner(head, from = Infinity) {
   const tokens = [...head.matchAll(/[\p{L}_][\p{L}\p{Nd}_]*|\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|->|::|\S/gu)];
-  const name = (n) => n < tokens.length && /^[\p{L}_]/u.test(tokens[n][0]);
-  const touches = (n) => n + 1 < tokens.length && tokens[n].index + tokens[n][0].length === tokens[n + 1].index;
-  // The token after the labels (name@) and annotations (@Name, @a.b.Name, @Name(…), @[…]) from token n.
-  const skip = (n) => {
-    for (;;) {
-      if (name(n) && touches(n) && tokens[n + 1][0] === '@') n += 2;
-      else if (n < tokens.length && tokens[n][0] === '@' && touches(n) && tokens[n + 1][0][0] === '[') n += 2;
-      else if (n < tokens.length && tokens[n][0] === '@' && touches(n) && name(n + 1)) {
-        n += 2;
-        while (tokens[n]?.[0] === '.' && name(n + 1)) n += 2;
-        if (tokens[n]?.[0][0] === '(' && touches(n - 1)) n++;
-      } else return n;
-    }
-  };
-  const brace = (n) => { n = skip(n); return n >= tokens.length || tokens[n][0][0] === '{'; };
-  // The token after the return type that may follow an anonymous function's (…) at token n - 1.
-  const typed = (n) => {
-    if (tokens[n]?.[0] !== ':') return n;
-    for (n++; name(n) || /^(?:[.?<>,*(]|->)/u.test(tokens[n]?.[0] ?? '{'); n++);
+  // The number of the first token at or after offset at of the header.
+  const tokenAt = (at) => {
+    let n = 0;
+    while (n < tokens.length && tokens[n].index < at) n++;
     return n;
   };
+  // Whether token n, past the labels and annotations from it, is a brace or the header's end.
+  const brace = (n) => {
+    if (n < tokens.length) n = tokenAt(pastMarks(head, tokens[n].index));
+    return n >= tokens.length || tokens[n][0][0] === '{';
+  };
+  const value = (at) => /(?:=|\?:|&&|\|\|)\s*$/.test(head.slice(0, at));
+  if (from === Infinity && value(head.length)) return null;
   for (let n = Math.min(from, tokens.length - 1), waiting = 1; n >= 0; n--) {
     const t = tokens[n][0];
-    if (t[0] === '{') { waiting++; continue; }
+    if (t[0] === '{') {
+      if (!value(tokens[n].index)) waiting++;
+      continue;
+    }
     if (n && (tokens[n - 1][0] === '.' || tokens[n - 1][0] === '::')) continue;
-    if (t === 'val' || t === 'var' || t === 'typealias' || (t === 'fun' && !(n + 1 < tokens.length && tokens[n + 1][0][0] === '('))) return null;
-    const takes = DECLARES.has(t) || (BEFORE_BRACE.has(t) && brace(n + 1))
-      || (BEFORE_PARENS.has(t) && n + 1 < tokens.length && tokens[n + 1][0][0] === '(' && brace(t === 'fun' ? typed(n + 2) : n + 2));
+    if (t === 'val' || t === 'var' || t === 'typealias') return null;
+    let takes;
+    if (t === 'fun') {
+      const fn = funHead(head, tokens[n].index + t.length);
+      if (!fn || fn.name !== null) return null;
+      takes = brace(tokenAt(returnTypeEnd(head, closing(head, fn.open) + 1)));
+    } else {
+      takes = DECLARES.has(t) || (BEFORE_BRACE.has(t) && brace(n + 1))
+        || (BEFORE_PARENS.has(t) && n + 1 < tokens.length && tokens[n + 1][0][0] === '(' && brace(n + 2));
+    }
     if (takes && !--waiting) return { word: t, at: tokens[n].index, end: tokens[n].index + t.length, n };
   }
   return null;
 }
 
+// Whether a header's text declares a member from offset k on: a named function, a property or a type
+// alias. Nothing in a class's or object's header does (an anonymous function, as funHead reads one, is
+// not a declaration).
+function declares(text, k) {
+  for (const m of text.slice(k).matchAll(DECLARING)) {
+    if (m[1] !== 'fun') return true;
+    const fn = funHead(text, k + m.index + m[0].length);
+    if (!fn || fn.name !== null) return true;
+  }
+  return false;
+}
+
+// Whether the flat text of an enum class's body before a { ends with an entry's annotations, name and
+// arguments, so the { opens that entry's body. The entry starts at the body's start or after a comma,
+// tried from the last one back, since a comma may also stand in an annotation's type arguments.
+function entryBefore(text) {
+  const starts = [0];
+  for (let i = text.indexOf(','); i >= 0; i = text.indexOf(',', i + 1)) starts.push(i + 1);
+  return starts.reverse().some((s) => {
+    let k = skipBlanks(text, s);
+    while (text[k] === '@') {
+      const end = annotationEnd(text, k);
+      if (end < 0) return false;
+      k = skipBlanks(text, end);
+    }
+    const end = nameEnd(text, k);
+    if (end < 0) return false;
+    k = skipBlanks(text, end);
+    if (text[k] === '(') k = skipBlanks(text, closing(text, k) + 1);
+    return k === text.length;
+  });
+}
+
 // Whether the { at open in a view opens an enum entry's body: it stands in an enum class's body before
-// the ; that ends the entries, right after an entry's annotations (with a use-site target such as
-// @field:, or grouped as @[…]), its name and its arguments.
-const ENTRY_END = /(?:^|,)\s*(?:@(?:[\p{L}_][\p{L}\p{Nd}_]*\s*:\s*)?(?:\[[^\]]*\]|[\p{L}_][\p{L}\p{Nd}_.]*(?:\s*\([^()]*\))?)\s*)*[\p{L}_][\p{L}\p{Nd}_]*\s*(?:\([^()]*\)\s*)?$/u;
+// the ; that ends the entries, right after an entry's annotations (annotationEnd: type arguments, a
+// use-site target such as @field:, or grouped as @[…]), its name and its arguments.
 function enumEntry(view, open) {
   const e = enclosing(view, open);
   if (e < 0 || view[e] !== '{' || !/(?:^|[^\p{L}\p{Nd}_])enum\s+class(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, e))) return false;
   const before = flat(view, e + 1, open);
-  return !before.includes(';') && ENTRY_END.test(before);
+  return !before.includes(';') && entryBefore(before);
 }
 
 // Whether the { at open in a view opens a companion object's body: the object that takes it is marked
@@ -1010,7 +1275,7 @@ function instanceBody(view, open) {
 function withoutOuter(view, open) {
   const head = braceHeader(view, open);
   const companion = COMPANION.exec(head);
-  if (companion && !DECLARATION.test(head.slice(companion.index + companion[0].length))) return true;
+  if (companion && !declares(head, companion.index + companion[0].length)) return true;
   for (let owner = braceOwner(head); owner; owner = braceOwner(head, owner.n - 1)) {
     if (owner.word === 'object' && /^\s+[\p{L}_]/u.test(head.slice(owner.end))) return true;
     if (owner.word === 'class' || owner.word === 'interface') {
@@ -1100,10 +1365,10 @@ function settings(already) {
     const near = Math.max(...fit.map(depth));
     return fit.filter((d) => depth(d) === near);
   };
-  // How many arguments the call whose ( is at open passes, a trailing lambda on its line included.
+  // How many arguments the call whose ( is at open passes, a trailing lambda included: Kotlin takes one
+  // on the call's line or a later one, with its annotations and label (content@{ … }, @Composable { … }).
   const count = (shape, open) => {
-    let k = closing(shape, open) + 1;
-    while (shape[k] === ' ' || shape[k] === '\t') k++;
+    const k = pastMarks(shape, skipBlanks(shape, closing(shape, open) + 1));
     return args(shape, open).length + (shape[k] === '{' ? 1 : 0);
   };
   // The cards and rows fn renders outside the skip ranges, and the definitions its calls reach, each
