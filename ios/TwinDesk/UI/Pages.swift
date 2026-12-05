@@ -557,13 +557,9 @@ private func remotePane(_ mode: String, hinge: DuoHinge, geometry: GeometryProxy
     guard let minimum = remoteControlsMinimum(mode), panes.controls.minY > panes.picture.minY else {
         return panes.controls
     }
-    let overlap = paneBottomOverlap(panes.controls.maxY, panes.controls.height, full.height, safe.bottom)
-    return panes.controls.height - overlap < minimum ? panes.picture : panes.controls
-}
-
-private func paneBottomOverlap(_ paneMaxY: CGFloat, _ paneHeight: CGFloat, _ viewHeight: CGFloat, _ bottomInset: CGFloat) -> CGFloat {
-    if bottomInset <= 0 || viewHeight <= 0 || paneHeight <= 0 { return 0 }
-    return min(paneHeight, max(0, paneMaxY - (viewHeight - bottomInset)))
+    // GeometryReader already lays out inside the keyboard safe area.
+    let lowerHeight = panes.controls.height
+    return lowerHeight < minimum && panes.picture.height > lowerHeight ? panes.picture : panes.controls
 }
 
 // The screen kept on while any of these asks for it (the viewer, the camera, the Remote, the Deck

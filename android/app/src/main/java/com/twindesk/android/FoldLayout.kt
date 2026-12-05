@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -112,9 +111,8 @@ internal fun FoldLayout(
 ) {
     val hinge = LocalWindowHinge.current
     var origin by remember { mutableStateOf(IntOffset.Zero) }
-    val density = LocalDensity.current
-    val imeBottom = WindowInsets.ime.getBottom(density)
-    val windowHeight = LocalView.current.rootView.height
+    val ime = WindowInsets.ime
+    val view = LocalView.current
     Layout(
         modifier = modifier.fillMaxSize().onGloballyPositioned {
             val p = it.positionInWindow()
@@ -150,15 +148,14 @@ internal fun FoldLayout(
             }
         } else {
             val minControls = if (controlsPaneMin == Dp.Unspecified) 0 else controlsPaneMin.roundToPx()
-            val covered = if (minControls == 0 || panes == null) 0
-                else controlsImeCover(origin.y + panes.controls.bottom, panes.controls.height, windowHeight, imeBottom)
-            // A vertical hinge gives both panes the same height, so only a short
-            // tabletop lower pane moves the page. The 72dp check above is the
-            // navigation row. Voice and the touchpad pass a taller minimum, and
-            // the inset is only what a resize has not already taken off this layout.
-            val shortControls = minControls > 0 && panes != null && panes.controls.top > panes.content.top &&
-                panes.controls.height - covered < minControls
-            val picture = (if (useControlsPane && !shortControls) panes?.controls else panes?.content) ?: full
+            // The inset is only what a resize has not already removed from the pane.
+            val moveToContent = minControls > 0 && panes != null && panes.controls.top > panes.content.top && run {
+                val covered = controlsImeCover(origin.y + panes.controls.bottom, panes.controls.height,
+                    view.rootView.height, ime.getBottom(this))
+                val lowerHeight = panes.controls.height - covered
+                lowerHeight < minControls && panes.content.height > lowerHeight
+            }
+            val picture = (if (useControlsPane && !moveToContent) panes?.controls else panes?.content) ?: full
             val actions = panes?.controls ?: full
             val a = children[0].measure(Constraints.fixed(picture.width, picture.height))
             val b = controlsChild?.measure(Constraints.fixed(actions.width, actions.height))

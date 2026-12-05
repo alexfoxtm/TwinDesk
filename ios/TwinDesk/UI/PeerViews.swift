@@ -390,6 +390,7 @@ struct PeerPhotosView: View {
                 ZStack {
                     if let b = big { Image(uiImage: b).resizable().scaledToFit() } else { ProgressView() }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
                     Button(tr("Save to this iPhone")) { core.peer.ask("media.save", ["ids": [w.id]]) { _ in }; viewing = nil }.primaryButton().padding()
                 }

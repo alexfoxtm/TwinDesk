@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.time.Duration
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
@@ -166,8 +169,21 @@ class FoldLayoutTest {
             if (remote) {
                 checkFold(null, 800, 1000, whole, whole)
                 checkFold(horizontal, 800, 1000, IntRect(0, 496, 800, 1000), whole)
+                fun setIme(bottom: Int) {
+                    val ime = WindowInsetsCompat.Type.ime()
+                    val insets = WindowInsetsCompat.Builder()
+                        .setInsets(ime, Insets.of(0, 0, 0, bottom))
+                        .setVisible(ime, bottom > 0)
+                        .build()
+                    ViewCompat.dispatchApplyWindowInsets(compose.getChildAt(0), insets)
+                }
+                setIme(240)
+                checkFold(horizontal, 800, 1000, IntRect(0, 0, 800, 481), whole)
+                setIme(0)
                 // 200px under the hinge is more than the 72dp bar and less than the touchpad stack.
                 checkFold(horizontal, 800, 696, IntRect(0, 0, 800, 481), whole)
+                val smallerUpper = WindowHinge(local(IntRect(0, 250, 800, 265)), false, true, true, true)
+                checkFold(smallerUpper, 800, 563, IntRect(0, 265, 800, 563), whole)
             } else if (home) {
                 checkFold(null, 800, 1000, IntRect(0, 0, 800, 928), IntRect(0, 928, 800, 1000))
                 checkFold(horizontal, 800, 1000, IntRect(0, 0, 800, 481), IntRect(0, 928, 800, 1000))
