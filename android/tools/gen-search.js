@@ -16,33 +16,21 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // Every setting on the phone's pages: the cards' titles and their rows' names, found in the app's
 // own code. Each page's composable (MainActivity's `Tab.X -> XPage(...)`) and the composables it
 // calls, and theirs, are followed, so a row is listed under the page it shows on (the first, if
-// more than one), except Screen and Messages, which PeerPage also shows on Overview. A name with a
-// {placeholder} (a device's, an app's) isn't a setting to look for. Overview and Connection both
-// render OverviewPage, and Overview is walked first, so the names below are skipped there and filed
-// on Connection. An untitled MacCard, or one whose first argument is not a tr("...") literal, clears
-// the current group.
+// more than one). A call's named true/false arguments decide the if branches of the composable it
+// calls: Overview and Connection both render OverviewPage, with connection = false and true, so
+// an if (connection && …) branch is walked only for Connection. A name with a {placeholder} (a
+// device's, an app's) isn't a setting to look for. An untitled MacCard, or one whose first argument
+// is not a tr("...") literal, clears the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
-// Composables that render only on Connection (pairing, nearby computers, the Android section, the
-// Doctor and its details).
-const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSection', 'ConnectionDoctorCard', 'ConnectionDoctorDetails', 'ConnectionFeatureRows']);
-// Connection-only labels inline on OverviewPage or in a composable General shares, each with the
-// composable and the call that render it. The same text elsewhere does not stand in for a renamed one.
-const CONNECTION_LABELS = new Map([
-  ['Switch to', ['OverviewPage', 'MacCard']],
-  ['USB cable only', ['OverviewPage', 'SwitchRow']],
-  ['TwinDesk Network', ['EmbeddedNetworkCard', 'MacCard']],
-  ['Bluetooth with computers', ['BleSwitch', 'SwitchRow']],
-]);
-// PeerPage is not a Tab.X -> Page() target: a connected phone's card offers these rows on Overview
-// too. The Doctor walk files them on Connection.
+// PeerPage is not a Tab.X -> Page() target: while a phone is connected, the composable that holds
+// those targets renders PeerPage instead, and its card offers these rows on Overview too. The walk
+// finds the same rows on Connection, in the connection doctor.
 const ALSO_ON = [['Screen', 'Overview', 'PeerPage', 'row'], ['Messages', 'Overview', 'PeerPage', 'row']];
 
 // Kotlin identifier characters are letters, decimal digits and _. NAME_START is a lookbehind: a name
 // matched after it is not the tail of a longer one.
 const NAME_CHAR = /[\p{L}\p{Nd}_]/u;
 const NAME_START = '(?<![\\p{L}\\p{Nd}_])';
-// Kotlin's hard keywords. A `backtick name` spelled like one is a name, not the keyword.
-const KEYWORDS = new Set('as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while'.split(' '));
 const ESCAPES = { t: '\t', b: '\b', n: '\n', r: '\r', "'": "'", '"': '"', '\\': '\\', $: '$' };
 const isBreak = (c) => c === '\n' || c === '\r';
 // Words whose @label names a label, not a call: return@row, this@row.
@@ -134,8 +122,7 @@ function skipBlock(code, i) {
 
 // The code as the scans below read it, at the same offsets. Comments are blanks, their line breaks
 // too, in both forms. In the view, a string or char keeps only its opening quote, so it still reads as
-// one token, and a `backtick name` reads as the bare name where it starts (return@`row` stays a
-// label), or as ___ when it is not a plain name or is spelled like a keyword.
+// one token, and a `backtick name` reads as ___, a name none of the scans look for.
 function blankOut(code, view) {
   let out = '';
   for (let i = 0; i < code.length; i++) {
@@ -144,53 +131,16 @@ function blankOut(code, view) {
     const text = code.slice(i, end + 1);
     if (code[i] === '/') out += ' '.repeat(text.length);
     else if (!view) out += text;
-    else if (code[i] === '`') {
-      const name = text.slice(1, -1);
-      out += (/^[\p{L}_][\p{L}\p{Nd}_]*$/u.test(name) && !KEYWORDS.has(name) ? name : '_'.repeat(name.length)) + '  ';
-    } else out += code[i] + text.slice(1).replace(/[^\r\n]/g, ' ');
+    else if (code[i] === '`') out += '_'.repeat(text.length);
+    else out += code[i] + text.slice(1).replace(/[^\r\n]/g, ' ');
     i = end;
   }
   return out;
 }
 
-// Whether the { at i in a view opens a when's entries: when { or when (subject) {.
-function opensWhen(view, i) {
-  let k = i - 1;
-  while (k >= 0 && /\s/.test(view[k])) k--;
-  if (view[k] === ')') {
-    for (let depth = 0; k >= 0; k--) {
-      if (view[k] === ')') depth++;
-      else if (view[k] === '(' && !--depth) break;
-    }
-    k--;
-    while (k >= 0 && /\s/.test(view[k])) k--;
-  }
-  return k >= 3 && view.slice(k - 3, k + 1) === 'when' && !NAME_CHAR.test(view[k - 4] || '');
-}
-
-// Whether a line break at offset at in a view ends the expression there: at statement level (inside
-// { } or none) and in a when entry's body, but not inside ( ), [ ] or a when entry's condition, where
-// Kotlin reads on. An entry's body ends at a ; or at a line break after it starts.
-function statementLevel(view, at) {
-  const open = []; // '(', '[', '{', or a when's entries as { body, started }
-  for (let i = 0; i < at; i++) {
-    const c = view[i];
-    const top = open[open.length - 1];
-    if (typeof top === 'object' && top.body && !/\s/.test(c)) top.started = true;
-    if (c === '(' || c === '[') open.push(c);
-    else if (c === '{') open.push(opensWhen(view, i) ? { body: false, started: false } : '{');
-    else if (c === ')' || c === ']' || c === '}') open.pop();
-    else if (typeof top !== 'object') continue;
-    else if (c === '-' && view[i + 1] === '>') { top.body = true; top.started = false; i++; }
-    else if (c === ';' || (isBreak(c) && top.started)) top.body = false;
-  }
-  const last = open[open.length - 1];
-  return !last || last === '{' || (typeof last === 'object' && last.body);
-}
-
-// Whether the name at offset at in a view can be called there: not an annotation (@Name), not a label
-// after return, break, continue, this or super, not a callable reference (::Name). A label in front,
-// label@Name(), still calls it.
+// Whether the name at offset at in a view is called there: not an annotation (@Name), not a label
+// after return, break, continue, this or super, and not a callable reference (::Name). A label in
+// front, label@Name(), still calls it.
 function callee(view, at) {
   const before = view.slice(Math.max(0, at - 200), at);
   const label = /(?:^|[^\p{L}\p{Nd}_])([\p{L}\p{Nd}_]*)@$/u.exec(before);
@@ -198,18 +148,37 @@ function callee(view, at) {
   return !/::\s*$/.test(before);
 }
 
-// The matches of re in a view that are calls (re's match ends at the call's ( or {): the name can be
-// called there, and no line break that ends the expression parts it from its ( or {.
-function* callsIn(view, re) {
-  for (const m of view.matchAll(re)) if (callee(view, m.index) && !(/[\r\n]/.test(m[0]) && statementLevel(view, m.index))) yield m;
+// Ranges of a function's view inside a lambda bound to a local name (val content = @Composable { … })
+// that nothing else in the function mentions: that code never runs.
+function deadLambdas(view) {
+  const out = [];
+  const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(?::[^=\\r\\n]*)?=\\s*(?:@Composable\\s*)?\\{', 'gu');
+  for (const m of view.matchAll(re)) {
+    const end = closing(view, m.index + m[0].length - 1);
+    const uses = [...view.matchAll(new RegExp(NAME_START + m[1] + '(?![\\p{L}\\p{Nd}_])', 'gu'))];
+    if (!uses.some((u) => u.index < m.index || u.index > end)) out.push([m.index, end]);
+  }
+  return out;
 }
 
-// The ) that closes the ( at i in a view.
+// The matches of re in a view (its match ends at the call's ( or {) where the name is called, outside
+// lambdas that never run and outside the skip ranges. A line break before the bracket means no call:
+// Kotlin ends the expression there at statement level. Inside brackets or a when condition Kotlin
+// reads on, and such a call is missed.
+function* callsIn(view, re, skip = []) {
+  const gone = skip.concat(deadLambdas(view));
+  for (const m of view.matchAll(re)) {
+    if (/[\r\n]/.test(m[0]) || !callee(view, m.index) || gone.some(([a, b]) => m.index >= a && m.index <= b)) continue;
+    yield m;
+  }
+}
+
+// The bracket that closes the one at i in a view.
 function closing(view, i) {
   let depth = 0;
   for (let j = i; j < view.length; j++) {
-    if (view[j] === '(') depth++;
-    else if (view[j] === ')' && !--depth) return j;
+    if ('([{'.includes(view[j])) depth++;
+    else if (')]}'.includes(view[j]) && !--depth) return j;
   }
   return view.length - 1;
 }
@@ -294,7 +263,104 @@ function functions(code, view) {
       if (view[i] === '{') depth++;
       else if (view[i] === '}' && !--depth) break;
     }
-    if (!out[m[1]]) out[m[1]] = { code: code.slice(start, i + 1), view: view.slice(start, i + 1) };
+    if (!out[m[1]]) out[m[1]] = { code: code.slice(start, i + 1), view: view.slice(start, i + 1), at: start };
+  }
+  return out;
+}
+
+// Whether the keyword word stands at offset k in a view.
+function keywordAt(view, k, word) {
+  const re = new RegExp(NAME_START + word + '(?![\\p{L}\\p{Nd}_])', 'uy');
+  re.lastIndex = k;
+  return re.test(view);
+}
+
+// The branch that starts after offset i in a view, as [first, last]: a { block }, an if with its own
+// else, or one statement or argument, which runs to the end of its line (past any brackets opened on
+// it), to a ; or a , or to an else.
+function branch(view, i) {
+  let k = i;
+  while (k < view.length && /\s/.test(view[k])) k++;
+  if (view[k] === '{') return [k, closing(view, k)];
+  const first = k;
+  if (keywordAt(view, k, 'if')) {
+    let p = k + 2;
+    while (/\s/.test(view[p] || '')) p++;
+    if (view[p] === '(') {
+      const then = branch(view, closing(view, p) + 1);
+      return [first, (elseAfter(view, then[1] + 1) || then)[1]];
+    }
+  }
+  for (let depth = 0; k < view.length; k++) {
+    const c = view[k];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) { if (!depth) break; depth--; }
+    else if (!depth && (isBreak(c) || c === ';' || c === ',' || (c === 'e' && keywordAt(view, k, 'else')))) break;
+  }
+  return [first, k - 1];
+}
+
+// The else branch after offset i in a view (past blanks, line breaks and one ;), or null. An else ->
+// is a when's last entry, not an else.
+function elseAfter(view, i) {
+  let k = i;
+  const blanks = () => { while (k < view.length && /\s/.test(view[k])) k++; };
+  blanks();
+  if (view[k] === ';') { k++; blanks(); }
+  if (!keywordAt(view, k, 'else')) return null;
+  let a = k + 4;
+  while (/\s/.test(view[a] || '')) a++;
+  return view.startsWith('->', a) ? null : branch(view, k + 4);
+}
+
+// The named true/false arguments of the call whose ( is at i in a view: { connection: true }.
+function flags(view, i) {
+  const end = closing(view, i);
+  let args = '';
+  for (let j = i + 1, depth = 0; j < end; j++) {
+    if ('([{'.includes(view[j])) depth++;
+    args += depth ? ' ' : view[j];
+    if (')]}'.includes(view[j])) depth--;
+  }
+  const out = {};
+  for (const m of args.matchAll(new RegExp(NAME_START + '([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*=\\s*(true|false)(?![\\p{L}\\p{Nd}_])', 'gu'))) out[m[1]] = m[2] === 'true';
+  return out;
+}
+
+// The && terms of a condition at its top level: { name, want } for a plain flag or !flag, else {}.
+function conjuncts(text) {
+  const out = [];
+  for (let j = 0, from = 0, depth = 0; j <= text.length; j++) {
+    const c = text[j];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (j === text.length || (!depth && c === '&' && text[j + 1] === '&')) {
+      const m = /^\s*(!?)\s*([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u.exec(text.slice(from, j));
+      out.push(m ? { name: m[2], want: !m[1] } : {});
+      from = j + 2;
+      j++;
+    }
+  }
+  return out;
+}
+
+// Ranges of a composable's view that do not render with these flags: the branch of an if whose
+// condition needs a flag the other way (if (connection && …) with connection = false), and the else
+// of an if whose condition is only flags, all as given.
+function skipped(view, flags) {
+  const out = [];
+  if (!Object.keys(flags).length) return out;
+  for (const m of view.matchAll(new RegExp(NAME_START + 'if\\s*\\(', 'gu'))) {
+    const open = m.index + m[0].length - 1;
+    const close = closing(view, open);
+    const terms = conjuncts(view.slice(open + 1, close));
+    const known = (t) => t.name !== undefined && Object.hasOwn(flags, t.name);
+    const then = branch(view, close + 1);
+    if (terms.some((t) => known(t) && flags[t.name] !== t.want)) out.push(then);
+    else if (terms.every(known)) {
+      const otherwise = elseAfter(view, then[1] + 1);
+      if (otherwise) out.push(otherwise);
+    }
   }
   return out;
 }
@@ -306,35 +372,41 @@ function settings(already) {
   const code = blankOut(sources.join('\n'), false);
   const view = blankOut(code, true);
   const fns = functions(code, view);
-  for (const name of CONNECTION_ONLY) if (!fns[name]) throw new Error(`gen-search: ${name} is not in the Android sources`);
-  for (const [label, [owner, call]] of CONNECTION_LABELS) if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
-  for (const [label, , owner, call] of ALSO_ON) if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
-  const roots = [...view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*->\\s*([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))].map((m) => [m[1], m[2]]);
+  const called = (fn, name) => !callsIn(fn.view, new RegExp(NAME_START + name + '\\s*\\(', 'gu')).next().done;
+  const roots = [...view.matchAll(new RegExp(NAME_START + 'Tab\\s*\\.\\s*([A-Za-z]+)\\s*->\\s*([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))]
+    .map((m) => ({ page: m[1], root: m[2], flags: flags(view, m.index + m[0].length - 1), at: m.index }));
+  // The composable that holds the Tab.X -> XPage() targets, the innermost function around them.
+  const at = roots.length ? roots[0].at : -1;
+  const holder = Object.values(fns).filter((fn) => fn.at <= at && at < fn.at + fn.view.length).sort((a, b) => b.at - a.at)[0];
+  for (const [label, , owner, call] of ALSO_ON) {
+    if (!renders(fns[owner], call, label)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
+    if (!holder || !called(holder, owner)) throw new Error(`gen-search: the pages' composable does not call ${owner}`);
+  }
   const seen = new Set(already);
   const out = [];
   const add = (t, page, card) => {
     if (t.includes('{') || t.length > 80 || seen.has(t)) return;
-    if (page === 'Overview' && CONNECTION_LABELS.has(t)) return;
     seen.add(t);
     out.push({ t, page, card });
   };
-  for (const [page, root] of roots) {
+  for (const { page, root, flags: rootFlags } of roots) {
     const visited = new Set();
-    const queue = [root];
+    const queue = [[root, rootFlags]];
     while (queue.length) {
-      const f = queue.shift();
-      if (visited.has(f) || !fns[f]) continue;
-      visited.add(f);
-      if (page === 'Overview' && CONNECTION_ONLY.has(f)) continue;
+      const [f, given] = queue.shift();
+      const key = f + JSON.stringify(Object.entries(given).sort());
+      if (visited.has(key) || !fns[f]) continue;
+      visited.add(key);
       const shape = fns[f].view;
+      const skip = skipped(shape, given);
       let card = '';
-      for (const m of callsIn(shape, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'))) {
+      for (const m of callsIn(shape, new RegExp(NAME_START + '(MacCard|SwitchRow|MacRow)\\s*([({])', 'gu'), skip)) {
         if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
         const t = title(fns[f], m.index + m[0].length);
         if (m[1] === 'MacCard') { card = t === null ? '' : t; if (t !== null) add(t, page, ''); }
         else if (t !== null) add(t, page, card);
       }
-      for (const c of callsIn(shape, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'))) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
+      for (const c of callsIn(shape, new RegExp(NAME_START + '([A-Z][A-Za-z0-9]*)\\s*\\(', 'gu'), skip)) if (fns[c[1]]) queue.push([c[1], flags(shape, c.index + c[0].length - 1)]);
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });

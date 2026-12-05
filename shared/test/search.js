@@ -78,6 +78,7 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     ['Pair a computer', '', 'Connection'],
     ['Scan a QR code', 'Pair a computer', 'Connection'],
     ['USB cable only', '', 'Connection'],
+    ['Switch to', '', 'Connection'],
     ['Screen', '', 'Overview'],
     ['Screen', '', 'Connection'],
     ['Messages', '', 'Overview'],
