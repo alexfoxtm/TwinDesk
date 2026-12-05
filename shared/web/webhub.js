@@ -1007,7 +1007,7 @@ class WebHub extends EventEmitter {
       const binding = { target, owner: pending, extend: choice.mode === 'virtual' || choice.displaySlot != null,
         mode: choice.mode === 'virtual' ? 'extend' : 'mirror' };
       if (!target()) { this.screenPicker.release(pending); return reply(false); }
-      this._screenStart(dev, { ...req.m, mode: choice.mode === 'virtual' ? 'extend' : 'mirror' }, ws, binding);
+      this._screenStart(dev, { ...req.m, mode: binding.mode }, ws, binding);
       reply(true);
     } catch (_) {
       reply(false);

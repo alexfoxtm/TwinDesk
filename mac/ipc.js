@@ -881,12 +881,14 @@ function setupIpc(ctx) {
 
   ipcMain.handle('getState', () => ctx.state);
   const controlURL = pathToFileURL(`${__dirname}/control.html`).href;
-  ipcMain.handle('videoHandoff', ({ sender, senderFrame }, request) => {
-    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return { ok: false };
+  const fromControl = ({ sender, senderFrame }) =>
+    senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  ipcMain.handle('videoHandoff', (event, request) => {
+    if (!fromControl(event)) return { ok: false };
     return require('../shared/video-handoff.js').sendVideo(ctx.server, request);
   });
-  ipcMain.handle('notifReply', ({ sender, senderFrame }, r) => {
-    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return false;
+  ipcMain.handle('notifReply', (event, r) => {
+    if (!fromControl(event)) return false;
     if (!r || typeof r !== 'object') return false;
     if (r.chat) {
       return typeof r.chat === 'string' && ctx.chats?.reply?.(r.chat, r.text, r.image, r.remove === true, r.from, r.replySession) === true;
@@ -896,18 +898,18 @@ function setupIpc(ctx) {
     if (Number.isInteger(r.act)) return ctx.notifs?.act?.(r.id, r.act) === true;
     return ctx.notifs?.reply?.(r.id, r.text, r.from, r.replySession) === true;
   });
-  ipcMain.handle('copyNotif', ({ sender, senderFrame }, arg) => {
-    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return false;
+  ipcMain.handle('copyNotif', (event, arg) => {
+    if (!fromControl(event)) return false;
     if (!arg || typeof arg.id !== 'string' || typeof arg.from !== 'string' || typeof arg.copySession !== 'string') return false;
     return ctx.notifs?.copyText?.(arg.id, arg.from, arg.copySession, arg.includeTitle === true) === true;
   });
-  ipcMain.handle('copyOtp', ({ sender, senderFrame }, code) => {
-    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return false;
+  ipcMain.handle('copyOtp', (event, code) => {
+    if (!fromControl(event)) return false;
     if (typeof code !== 'string' || !/^\d{4,8}$/.test(code.trim())) return false;
     return ctx.notifs?.copyOtp ? ctx.notifs.copyOtp(code.trim()) === true : require('../shared/otp.js').quietCopy(code.trim()) === true;
   });
-  ipcMain.handle('useOtp', ({ sender, senderFrame }, id) => {
-    if (!senderFrame || senderFrame !== sender.mainFrame || senderFrame.url.split(/[?#]/, 1)[0] !== controlURL) return { ok: false, mode: 'refused' };
+  ipcMain.handle('useOtp', (event, id) => {
+    if (!fromControl(event)) return { ok: false, mode: 'refused' };
     if (typeof id !== 'string' || !id || !ctx.notifs?.useOtp) return { ok: false, mode: 'refused' };
     return ctx.notifs.useOtp(id);
   });
@@ -951,8 +953,6 @@ function setupIpc(ctx) {
     return ctx.deck?.setObs(v) ?? { on: false };
   });
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
-  const fromControl = ({ sender, senderFrame }) =>
-    senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
   ipcMain.handle('phoneRetryApps', (event, id) => fromControl(event) && ctx.phone.retryApps(id));
   ipcMain.handle('qrPair', (event, route) => {
     if (!ctx.qrPair || (route === 'embedded-tailnet' && !fromControl(event))) return { url: '' };

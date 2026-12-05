@@ -58,7 +58,7 @@ function childRelative(root, file) {
   const base = root.endsWith(path.sep) ? root : root + path.sep;
   if (file.length < base.length) return '';
   const head = file.slice(0, base.length);
-  if (!(process.platform === 'linux' ? head === base : namesMatch(head, base))) return '';
+  if (!namesMatch(head, base)) return '';
   const rel = file.slice(base.length);
   if (!rel || rel.split(path.sep).some((part) => !part || part === '.' || part === '..')) return '';
   return rel;

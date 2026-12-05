@@ -1,0 +1,39 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Electron as the File Shelf tests see it: windows and IPC that record what the shelf did.
+'use strict';
+const { EventEmitter } = require('node:events');
+const Module = require('node:module');
+
+const ipcMain = new EventEmitter();
+const handles = new Map();
+ipcMain.handle = (name, fn) => handles.set(name, fn);
+const revealed = [], dragged = [];
+let windowId = 0;
+class Window extends EventEmitter {
+  constructor(opts) {
+    super(); this.opts = opts; this.destroyed = false;
+    this.webContents = new EventEmitter();
+    Object.assign(this.webContents, { id: ++windowId, mainFrame: {}, send() {}, setWindowOpenHandler() {}, startDrag(item) { dragged.push(item); } });
+  }
+  loadFile() { return Promise.resolve(); }
+  isDestroyed() { return this.destroyed; }
+  show() { this.shown = true; }
+  focus() {}
+  close() { this.destroy(); }
+  destroy() { this.destroyed = true; this.emit('closed'); }
+}
+
+// Runs load() with require('electron') answered by the doubles above.
+function withElectron(load) {
+  const original = Module._load;
+  Module._load = function(name) {
+    if (name === 'electron') return { BrowserWindow: Window, ipcMain,
+      screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
+      nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
+      shell: { showItemInFolder: p => revealed.push(p) } };
+    return original.apply(this, arguments);
+  };
+  try { return load(); } finally { Module._load = original; }
+}
+
+module.exports = { ipcMain, handles, revealed, dragged, withElectron };

@@ -523,7 +523,6 @@ class PcScreen {
 
   applyInput() {
     if (!this.cfg.remote) this.pendingViewerMirror = null;
-    if (!this.input.allowed) this.input.release();
     this._syncInput();
   }
 
