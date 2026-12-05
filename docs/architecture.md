@@ -73,7 +73,7 @@ No `flows.md`: the journeys that move permissions already live in [protocol.md](
 Each line is what the code does now.
 
 - **Pairing tokens are files.** `paired.json` / `paired-mesh.json` hold `tokenHash` under the app's data directory, with ordinary user file permissions (`mac/pairing.js` writes through `store`). Anyone who can read that account's files can copy them. [SECURITY.md](../SECURITY.md) states the same limit.
-- **File bytes can travel unencrypted on the LAN.** Files › Encrypt file transfers off, on both sides, negotiates `fxPlain`. The plain token from that session's `welcome` still gates the request. Any other token, the session's fx token included, is refused before the body (`shared/test/fx2.js`). Default is encrypted.
+- **File bytes can travel unencrypted on the LAN.** Between two computers, Files › Encrypt file transfers must be off on both to negotiate `fxPlain`. An Android phone always allows it on the LAN, so there the computer's switch alone decides. The plain token from that session's `welcome` still gates the request. Any other token, the session's fx token included, is refused before the body (`shared/test/fx2.js`). Default is encrypted.
 - **Auto-join skips a second pairing code.** With Join every device automatically on, a device you already paired can introduce another paired device (`docs/multi-device.md`, `windows/mesh/test/autojoin.test.js`).
 - **LocalSend is a second front door.** While Files with LocalSend-compatible apps is on, a LocalSend peer is not a TwinDesk pairing ([localsend.md](localsend.md)).
 - **Debug can run a command.** *Allow any command* is a second switch, one hour, then off. Without it, only the fixed diagnostics run ([debug.md](debug.md)).

@@ -28,7 +28,7 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 
 - **Push and fast-forward merge only to the fork, `github.com/alexfoxtm/TwinDesk`.** Check `git remote -v` first and push to the remote with that URL: in the owner's checkout both `alexfoxtm` and `origin` point there, and in a fresh clone it is `origin`. Never push to `upstream` (`InukaAsith/TwinDesk`). Never force-push.
 - **Keep every fork feature.** Losing one counts as High.
-- **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` reaches an ad-hoc identity only when `MAC_ADHOC=1` and no pinned identity is set; do not set that.
+- **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` signs ad-hoc only when `MAC_ADHOC=1` is set and `MAC_IDENTITY` is not; `MAC_ADHOC=1` skips the pinned certificate even when it is configured. Do not set it.
 - **Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise.** It is `CURRENT_PROJECT_VERSION`. macOS and iOS use it as `CFBundleVersion`. Android adds 100000 for `versionCode`.
 - **On the owner's build Mac, heavy builds share one compile slot:** `mkdir ~/orca/tmp/twindesk-compile-slot` takes it (retry every 30 s while it exists) and `rmdir` releases it, also after a failure.
 - **Screen state never blocks a device install.** Never send screen input or taps. Never message real contacts.
