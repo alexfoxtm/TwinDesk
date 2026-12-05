@@ -23,11 +23,19 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
-// Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
+// Doctor and its details).
 const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSection', 'ConnectionDoctorCard', 'ConnectionDoctorDetails', 'ConnectionFeatureRows']);
-const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers']);
-// PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
-const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
+// Connection-only labels inline on OverviewPage or in a composable General shares, each with the
+// composable and the call that render it. The same text elsewhere does not stand in for a renamed one.
+const CONNECTION_LABELS = new Map([
+  ['Switch to', ['OverviewPage', 'MacCard']],
+  ['USB cable only', ['OverviewPage', 'SwitchRow']],
+  ['TwinDesk Network', ['EmbeddedNetworkCard', 'MacCard']],
+  ['Bluetooth with computers', ['BleSwitch', 'SwitchRow']],
+]);
+// PeerPage is not a Tab.X -> Page() target: a connected phone's card offers these rows on Overview
+// too. The Doctor walk files them on Connection.
+const ALSO_ON = [['Screen', 'Overview', 'PeerPage', 'row'], ['Messages', 'Overview', 'PeerPage', 'row']];
 
 function skipString(code, i) {
   if (code.startsWith('"""', i)) return code.indexOf('"""', i + 3) + 2;
@@ -85,11 +93,12 @@ function trArg(body, i) {
 function settings(already) {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
   const code = files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
-  for (const name of [...CONNECTION_ONLY, ...CONNECTION_LABELS, ...ALSO_ON.map((p) => p[0])]) {
-    const ok = CONNECTION_ONLY.has(name) ? new RegExp('\\bfun\\s+' + name + '\\s*\\(').test(code) : code.includes('tr(' + JSON.stringify(name) + ')');
-    if (!ok) throw new Error(`gen-search: ${name} is not in the Android sources`);
-  }
   const fns = functions(code);
+  for (const name of CONNECTION_ONLY) if (!fns[name]) throw new Error(`gen-search: ${name} is not in the Android sources`);
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const renders = (label, owner, call) => new RegExp('\\b' + call + '\\s*\\(\\s*tr\\(' + esc(JSON.stringify(label)) + '\\)').test(fns[owner] || '');
+  for (const [label, [owner, call]] of CONNECTION_LABELS) if (!renders(label, owner, call)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
+  for (const [label, , owner, call] of ALSO_ON) if (!renders(label, owner, call)) throw new Error(`gen-search: ${label} is not a ${call} in ${owner}`);
   const roots = [...code.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
   const seen = new Set(already);
   const out = [];
