@@ -398,6 +398,22 @@ function bodyAt(view, close) {
   return view[p] === '{' || (view[p] === '=' && view[p + 1] !== '=') ? p : -1;
 }
 
+// The anonymous functions whose fun keyword lies from offset a to offset b of a view (fun() { … },
+// @Composable fun(): Unit = …, fun String.() { … }), as { at, body, end }: the offset of the fun, of
+// the { or = of its body, and of its last character. An expression body ends as expressionEnd reads it.
+function anonymousFunctions(view, a, b) {
+  const out = [];
+  for (let at = view.indexOf('fun', a); at >= 0 && at <= b; at = view.indexOf('fun', at + 3)) {
+    if (!keywordAt(view, at, 'fun')) continue;
+    const head = funHead(view, at + 3);
+    if (!head || head.name !== null) continue;
+    const body = bodyAt(view, closing(view, head.open));
+    if (body < 0) continue;
+    out.push({ at, body, end: view[body] === '{' ? closing(view, body) : expressionEnd(view, skipBlanks(view, body + 1)) });
+  }
+  return out;
+}
+
 // A function parameter's text past its annotations and its vararg, noinline and crossinline modifiers,
 // whether one of them is vararg, and whether it has a default value (an = outside the brackets of its
 // type, where an annotation's arguments may hold one: @Mark(enabled = true)). Such a word followed by
@@ -508,13 +524,16 @@ function eagerEnd(view, k) {
   return end;
 }
 
-// Whether the { at open in a view, inside the when, if or try value that starts at offset k (with any
-// brackets around it), starts a lambda that stays in that value's result instead of running.
+// Whether the { at open in a view, or the anonymous function whose fun is at open, inside the when, if
+// or try value that starts at offset k (with any brackets, annotations or label in front of it), starts
+// a lambda that stays in that value's result instead of running.
 // A { after an if's ), else, try, catch (…), finally or a when entry's -> opens a block, annotated or
 // labeled too. A { right after a call, or on the line after its ), is that call's trailing lambda, which
 // runs. Any other { starts a lambda, with any annotations or label in front of it (@Composable { … },
-// slot@{ … }). movableContentOf's content (qualified, in brackets or named too) goes where the factory's
-// result goes.
+// slot@{ … }). An anonymous function is a lambda too, from its annotations: the { of its body, or its
+// fun when the body is an expression (fun() = …). movableContentOf's content and lazy's initializer
+// (qualified, in brackets or named too) go where the call's result goes: the content runs where that
+// result is called, the initializer where the Lazy's value is read (a delegated val's name, x.value).
 // The lambda stays in the result only when Kotlin hands it on there, through each step out:
 // - a statement of a block of the value, or of an if, when or try inside it
 // - the right side of a ?:, or brackets that only group
@@ -571,7 +590,7 @@ function lambdaValue(view, open, k) {
     if (view[i] === '>' && !arrow(i) && typeOpen(i) >= 0) i = back(typeOpen(i) - 1);
     return word(i).split('.').pop();
   };
-  const factory = (i) => /^movableContent(?:WithReceiver)?Of$/.test(callee(i));
+  const factory = (i) => /^(?:movableContent(?:WithReceiver)?Of|lazy)$/.test(callee(i));
   // The start of the if whose else starts at e, of the try whose catch or finally starts at e, and of
   // the when whose entries' { is at o, or -1.
   // A then branch is a block right after the if's header, or an expression back to that header, which
@@ -611,9 +630,19 @@ function lambdaValue(view, open, k) {
     const start = marksStart(view, b);
     return [start, back(start - 1)];
   }
+  // The start of the anonymous function whose body is the { at b, with its annotations (fun() { … },
+  // @Composable fun(): Unit { … }, fun String.() { … }), or -1. A function's head is short, so its fun
+  // is looked for in the few hundred characters before the {.
+  const anonymous = (b) => {
+    const fn = anonymousFunctions(view, Math.max(0, b - 600), b).find((f) => f.body === b);
+    return fn ? marksStart(view, fn.at) : -1;
+  };
   // What the { at b opens: ['block', the start of its if, when or try, or -1 for a loop's, a when's
   // entries or another body], ['call', the call's last offset before the {], or ['lambda', its start].
+  // An anonymous function's body counts as a lambda: the function is a value, like a lambda.
   const kind = (b) => {
+    const fun = anonymous(b);
+    if (fun >= 0) return ['lambda', fun];
     const [start, t] = front(b);
     const c = view[t];
     const line = broken(t, start);
@@ -724,6 +753,8 @@ function lambdaValue(view, open, k) {
   const flows = (p, end) => {
     for (;;) {
       if (end >= 0 && consumed(end)) return false;
+      // An expression's annotations and label belong to it (@Suppress("X") if …, check@ when …).
+      p = marksStart(view, p);
       if (p <= k) return true;
       const t = back(p - 1);
       const c = view[t];
@@ -747,6 +778,7 @@ function lambdaValue(view, open, k) {
       end = what === 'block' ? tail(at) : closing(view, block);
     }
   };
+  if (view[open] !== '{') return flows(marksStart(view, open), anonymousFunctions(view, open, open)[0].end);
   const [what, at] = kind(open);
   if (what === 'call') return factory(at) && flows(exprStart(at), closing(view, open));
   if (what === 'block') return false;
@@ -756,10 +788,11 @@ function lambdaValue(view, open, k) {
 }
 
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
-// = or by) has a lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its
-// name is used, so it runs only when the name is used somewhere that runs itself: outside the skip
+// = or by) has a lambda in it (val row = @Composable { … }, or remember { … } around one), or an
+// anonymous function (val row = fun() = MacRow(…)), runs where its name is used, so it runs only when the name is used somewhere that runs itself: outside the skip
 // ranges and outside other content that does not run. A value that is a when, an if or a try, also in
-// brackets ((if (c) { … } else null)?.let { … }), runs at once, since its braces are blocks of code;
+// brackets ((if (c) { … } else null)?.let { … }) or after annotations (@Suppress("X") if …), runs at
+// once, since its braces are blocks of code;
 // only a lambda in it that stays a value (if (c) { { … } } else null) runs where the name is used,
 // unless it lies in the value of a val or var declared inside, which has it instead. A named argument's label (Column(content = …)), an assignment, a callable
 // reference (Tab::title) and a member (x.content) are not uses; a call after a receiver
@@ -771,20 +804,34 @@ function deadContent(view, skip) {
     let k = valueStart(view, m.index + m[0].length);
     if (k < 0) continue;
     while (k < view.length && /\s/.test(view[k])) k++;
+    // Past brackets that only group and an expression's annotations and label, in any order
+    // (@Suppress("DEPRECATION") if (…) …), to the if, when or try that runs at once.
     let e = k;
-    while (view[e] === '(') for (e++; /\s/.test(view[e] || ''); e++);
+    for (let past = -1; past !== e;) {
+      past = e;
+      while (view[e] === '(') for (e++; /\s/.test(view[e] || ''); e++);
+      e = pastMarks(view, e);
+    }
     const eager = ['when', 'if', 'try'].some((word) => keywordAt(view, e, word));
-    values.push({ m, k, eager, last: eager ? Math.max(expressionEnd(view, k), eagerEnd(view, e)) : expressionEnd(view, k) });
+    let last = eager ? Math.max(expressionEnd(view, k), eagerEnd(view, e)) : expressionEnd(view, k);
+    // An anonymous function's expression body may start on the next line (fun() =\n …).
+    const funs = anonymousFunctions(view, k, last);
+    for (const f of funs) last = Math.max(last, f.end);
+    values.push({ m, k, eager, last, funs });
   }
   let dead = [];
-  for (const { m, k, eager, last } of values) {
-    if (!view.slice(k, last + 1).includes('{')) continue;
+  for (const { m, k, eager, last, funs } of values) {
+    if (!view.slice(k, last + 1).includes('{') && !funs.length) continue;
     const use = new RegExp(NAME_START + '(?<!::)(?:(?<!\\.)' + m[1] + '(?![\\p{L}\\p{Nd}_])(?!\\s*=(?!=))|' + m[1] + '(?=\\s*[({]))', 'gu');
     const uses = [...view.matchAll(use)].map((u) => u.index).filter((u) => u < m.index || u > last);
     if (!eager) { dead.push({ range: [m.index, last], uses }); continue; }
     const nested = values.filter((v) => v.m.index > k && v.m.index <= last).map((v) => [v.k, v.last]);
     for (let o = view.indexOf('{', k); o >= 0 && o <= last; o = view.indexOf('{', o + 1)) {
       if (!nested.some(([a, b]) => o >= a && o <= b) && lambdaValue(view, o, k)) dead.push({ range: [o, closing(view, o)], uses });
+    }
+    // An anonymous function with an expression body has no { of its own: its fun stands for it.
+    for (const f of funs) {
+      if (view[f.body] === '=' && !nested.some(([a, b]) => f.at >= a && f.at <= b) && lambdaValue(view, f.at, k)) dead.push({ range: [f.at, f.end], uses });
     }
   }
   const inside = (i, ranges) => ranges.some(([a, b]) => i >= a && i <= b);
