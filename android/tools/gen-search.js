@@ -221,54 +221,207 @@ function eagerEnd(view, k) {
   return end;
 }
 
-// Whether the { at open in a view starts a lambda that Kotlin keeps as a value where it stands instead
-// of running it, with any annotations or label in front of it (@Composable { … }, slot@{ … }): a lambda
-// that stands as a statement, the right side of a ?: outside brackets, or movableContentOf's content.
+// Whether the { at open in a view, inside the when, if or try value that starts at offset k, starts a
+// lambda that stays in that value's result instead of running.
+// A { after an if's ), else, try, catch (…), finally or a when entry's -> opens a block, annotated or
+// labeled too. A { right after a call, or on the line after its ), is that call's trailing lambda, which
+// runs. Any other { starts a lambda, with any annotations or label in front of it (@Composable { … },
+// slot@{ … }). movableContentOf's content (qualified, in brackets or named too) goes where the factory's
+// result goes.
+// The lambda stays in the result only when Kotlin hands it on there, through each step out:
+// - a statement of a block of the value, or of an if, when or try inside it
+// - the right side of a ?:, or brackets that only group
+// - a braceless branch of such an if or when
+// - the statements of the trailing lambda of remember, rememberSaveable, run, let, with or key, which
+//   go where the call's result goes
+// Statements in other lambdas (Column { … }), loops and when conditions count as in the result too. A
+// lambda that goes into an assignment, a call's arguments, an operator or a return runs.
 // A statement starts after the { of a block or lambda, after a ; or a lambda's ->, and on a new line
-// unless the line before ends in a call's ) (the { is then that call's trailing lambda), in a keyword or
-// header that takes a block (else, try, if (…), catch (…)), or in an operator or punctuation the
-// expression goes on past. A { after an if's ), else, try, finally or a when entry's -> opens a block,
-// annotated or labeled too.
-function lambdaValue(view, open) {
-  const back = (k) => { while (k >= 0 && /\s/.test(view[k])) k--; return k; };
-  const nameStart = (k) => { while (k >= 0 && (NAME_CHAR.test(view[k]) || view[k] === '.')) k--; return k + 1; };
-  const word = (k) => view.slice(nameStart(k), k + 1);
+// unless the line before ends in a keyword or header that takes a block (else, try, if (…), catch (…)),
+// or in an operator or punctuation the expression goes on past.
+function lambdaValue(view, open, k) {
+  const back = (i) => { while (i >= 0 && /\s/.test(view[i])) i--; return i; };
+  const nameStart = (i) => { while (i >= 0 && (NAME_CHAR.test(view[i]) || view[i] === '.')) i--; return i + 1; };
+  const word = (i) => view.slice(nameStart(i), i + 1);
+  const broken = (a, b) => /[\r\n]/.test(view.slice(a + 1, b));
+  const arrow = (i) => view[i] === '>' && view[i - 1] === '-';
+  // The keyword of the header whose ( is at p (if, while, for, when or catch), or ''.
+  const header = (p) => { const w = word(back(p - 1)); return ['if', 'while', 'for', 'when', 'catch'].includes(w) ? w : ''; };
   // Whether the ( at p opens an expression in brackets, not a call's arguments or a header's condition.
   const grouping = (p) => {
     const q = back(p - 1);
-    if (view[q] === '>' && view[q - 1] === '-') return true;
+    if (arrow(q)) return true;
     if (NAME_CHAR.test(view[q] || '')) return ['return', 'else', 'throw', 'in', 'is', 'as'].includes(word(q));
-    if (view[q] === ')') return ['if', 'while', 'for', 'when', 'catch'].includes(word(back(enclosing(view, q) - 1)));
+    if (view[q] === ')') return header(enclosing(view, q)) !== '';
     return !']}>'.includes(view[q]) && !(view[q] === '!' && view[q - 1] === '!');
   };
-  let start = open;
-  let k = back(open - 1);
-  if (view[k] === '@' && NAME_CHAR.test(view[k - 1] || '')) { start = nameStart(k - 1); k = back(start - 1); }
-  for (;;) {
-    const end = view[k] === ')' ? back(enclosing(view, k) - 1) : k;
-    const s = nameStart(end);
-    if (s > end || view[s - 1] !== '@' || NAME_CHAR.test(view[s - 2] || '')) break;
-    start = s - 1;
-    k = back(start - 1);
+  // Whether a statement ends with the token whose last character is at i, when a line break follows.
+  const ends = (i) => {
+    const c = view[i];
+    if (c === ')') return header(enclosing(view, i)) === '';
+    if ('}]"\'?'.includes(c)) return true;
+    if (c === '>') return !arrow(i);
+    if (c === '!' || c === '+' || c === '-') return view[i - 1] === c;
+    return NAME_CHAR.test(c || '') && !['else', 'try', 'finally', 'do', 'when', 'object', 'init', 'in', 'is', 'as'].includes(word(i));
+  };
+  // The < that opens the type arguments whose > is at i, or -1.
+  const typeOpen = (i) => {
+    for (let j = i, depth = 0; j >= 0; j--) {
+      if (view[j] === '>' && !arrow(j)) depth++;
+      else if (view[j] === '<' && !--depth) return j;
+      else if ('{};='.includes(view[j])) return -1;
+    }
+    return -1;
+  };
+  // The name of the function called by the call whose last offset before its arguments or lambda is
+  // at i, without its receiver.
+  const callee = (i) => {
+    if (view[i] === ')') i = back(enclosing(view, i) - 1);
+    if (view[i] === '>' && !arrow(i) && typeOpen(i) >= 0) i = back(typeOpen(i) - 1);
+    return word(i).split('.').pop();
+  };
+  const factory = (i) => /^movableContent(?:WithReceiver)?Of$/.test(callee(i));
+  // The start of the if whose else starts at e, of the try whose catch or finally starts at e, and of
+  // the when whose entries' { is at o, or -1.
+  const ifAt = (e) => {
+    let t = back(e - 1);
+    if (view[t] === ';') t = back(t - 1);
+    if (view[t] === '}') {
+      const h = front(enclosing(view, t))[1];
+      return view[h] === ')' && header(enclosing(view, h)) === 'if' ? nameStart(back(enclosing(view, h) - 1)) : -1;
+    }
+    for (let i = t; i >= 0;) {
+      if (')]}'.includes(view[i])) {
+        const o = enclosing(view, i);
+        if (view[i] === ')' && header(o) === 'if') return nameStart(back(o - 1));
+        i = back(o - 1);
+      } else if ('([{;,'.includes(view[i])) return -1;
+      else i = back(i - 1);
+    }
+    return -1;
+  };
+  const tryAt = (e) => {
+    for (let t = back(e - 1); view[t] === '}';) {
+      const h = back(enclosing(view, t) - 1);
+      if (word(h) === 'try') return nameStart(h);
+      if (view[h] !== ')' || header(enclosing(view, h)) !== 'catch') return -1;
+      t = back(nameStart(back(enclosing(view, h) - 1)) - 1);
+    }
+    return -1;
+  };
+  const whenAt = (o) => {
+    let t = back(o - 1);
+    if (view[t] === ')') t = back(enclosing(view, t) - 1);
+    return word(t) === 'when' ? nameStart(t) : -1;
+  };
+  // The first offset of the { at b with the annotations and label in front of it, and the last offset
+  // of the token before those.
+  function front(b) {
+    let start = b;
+    let t = back(b - 1);
+    if (view[t] === '@' && NAME_CHAR.test(view[t - 1] || '')) { start = nameStart(t - 1); t = back(start - 1); }
+    for (;;) {
+      const end = view[t] === ')' ? back(enclosing(view, t) - 1) : t;
+      const s = nameStart(end);
+      if (s > end || view[s - 1] !== '@' || NAME_CHAR.test(view[s - 2] || '')) break;
+      start = s - 1;
+      t = back(start - 1);
+    }
+    return [start, t];
   }
-  const c = view[k];
-  if (c === '{' || c === ';') return true;
-  if (c === '>' && view[k - 1] === '-') {
-    const around = enclosing(view, k - 1);
-    return !(view[around] === '{' && opensWhen(view, around));
-  }
-  if (c === ':' && view[k - 1] === '?') {
-    const around = enclosing(view, k);
-    return view[around] === '{' || (view[around] === '(' && grouping(around));
-  }
-  if (c === '(') return grouping(k);
-  if (/(?<![\p{L}\p{Nd}_.])movableContent(?:WithReceiver)?Of\s*(?:<[^{}();]*>\s*)?$/u.test(view.slice(Math.max(0, start - 300), start))) return true;
-  if (!/[\r\n]/.test(view.slice(k + 1, start))) return false;
-  if ('}]"\'?>'.includes(c)) return true;
-  if (c === '!' || c === '+' || c === '-') return view[k - 1] === c;
-  if (c === ')') return grouping(enclosing(view, k));
-  const token = word(k);
-  return token !== '' && !['else', 'try', 'finally', 'do', 'when', 'object', 'init', 'in', 'is', 'as'].includes(token);
+  // What the { at b opens: ['block', the start of its if, when or try, or -1 for a loop's, a when's
+  // entries or another body], ['call', the call's last offset before the {], or ['lambda', its start].
+  const kind = (b) => {
+    const [start, t] = front(b);
+    const c = view[t];
+    const line = broken(t, start);
+    if (arrow(t)) {
+      const around = enclosing(view, t - 1);
+      return view[around] === '{' && opensWhen(view, around) ? ['block', whenAt(around)] : ['lambda', start];
+    }
+    if (c === ')') {
+      const o = enclosing(view, t);
+      const h = header(o);
+      if (h === 'if') return ['block', nameStart(back(o - 1))];
+      if (h === 'catch') return ['block', tryAt(nameStart(back(o - 1)))];
+      if (h) return ['block', -1];
+      return line && grouping(o) ? ['lambda', start] : ['call', t];
+    }
+    if (NAME_CHAR.test(c || '')) {
+      const w = word(t);
+      if (w === 'else') return ['block', ifAt(nameStart(t))];
+      if (w === 'try') return ['block', nameStart(t)];
+      if (w === 'finally') return ['block', tryAt(nameStart(t))];
+      if (['do', 'when', 'object', 'init'].includes(w)) return ['block', -1];
+      return line || ['in', 'is', 'as', 'return', 'throw'].includes(w) ? ['lambda', start] : ['call', t];
+    }
+    return c === '>' && !line ? ['call', t] : ['lambda', start];
+  };
+  // The first offset of the expression whose last character is at i: back past names, literals,
+  // brackets and operators, to a ; , = -> or : , an opening bracket around it, a header's ), else,
+  // return or throw, or a line break that ends a statement (unless the next line starts with ., ?.,
+  // ?:, && or ||).
+  const exprStart = (i) => {
+    let start = i + 1;
+    for (i = back(i); i >= 0; i = back(i)) {
+      const c = view[i];
+      if (broken(i, start) && ends(i) && !/^(?:\.(?!\.)|\?[.:]|&&|\|\|)/.test(view.slice(start, start + 2))) break;
+      if (')]}'.includes(c)) {
+        const o = enclosing(view, i);
+        if (c === ')' && header(o)) break;
+        start = o;
+        i = o - 1;
+      } else if (NAME_CHAR.test(c)) {
+        const s = nameStart(i);
+        if (['else', 'return', 'throw', 'val', 'var'].includes(view.slice(s, i + 1))) break;
+        start = s;
+        i = s - 1;
+      } else if (c === '=') {
+        let j = i;
+        while (view[j - 1] === '=') j--;
+        if (j === i && !'!<>'.includes(view[j - 1] || ' ')) break;
+        if ('!<>'.includes(view[j - 1] || ' ')) j--;
+        start = j;
+        i = j - 1;
+      } else if (',;([{'.includes(c) || arrow(i) || (c === ':' && view[i - 1] !== '?' && view[i - 1] !== ':' && view[i + 1] !== ':')) break;
+      else {
+        start = i;
+        i--;
+      }
+    }
+    return start;
+  };
+  // Whether the expression that starts at p goes on into the value's result, step by step outwards.
+  const flows = (p) => {
+    while (p > k) {
+      const t = back(p - 1);
+      const c = view[t];
+      let block;
+      if (c === '{') block = t;
+      else if (c === ';') block = enclosing(view, p);
+      else if (arrow(t)) {
+        const around = enclosing(view, t - 1);
+        if (view[around] === '{' && opensWhen(view, around)) { p = whenAt(around); if (p < 0) return true; continue; }
+        block = around;
+      } else if (c === ':' && view[t - 1] === '?') { p = exprStart(t - 2); continue; }
+      else if (c === '(') { if (!grouping(t)) return false; p = t; continue; }
+      else if (c === ')' && header(enclosing(view, t)) === 'if') { p = nameStart(back(enclosing(view, t) - 1)); continue; }
+      else if (NAME_CHAR.test(c || '') && word(t) === 'else') { p = ifAt(nameStart(t)); if (p < 0) return true; continue; }
+      else if (broken(t, p) && ends(t)) block = enclosing(view, p);
+      else return false;
+      if (view[block] !== '{') return false;
+      const [what, at] = kind(block);
+      if (what === 'lambda' || at < 0 || (what === 'call' && !['remember', 'rememberSaveable', 'run', 'let', 'with', 'key'].includes(callee(at)))) return true;
+      p = what === 'block' ? at : exprStart(at);
+    }
+    return true;
+  };
+  const [what, at] = kind(open);
+  if (what === 'call') return factory(at) && flows(exprStart(at));
+  if (what === 'block') return false;
+  const o = enclosing(view, at);
+  if (view[o] === '(' && /^\s*(?:[\p{L}_][\p{L}\p{Nd}_]*\s*=\s*)?$/u.test(view.slice(o + 1, at)) && factory(back(o - 1))) return flows(exprStart(closing(view, o)));
+  return flows(at);
 }
 
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
@@ -298,7 +451,7 @@ function deadContent(view, skip) {
     if (!eager) { dead.push({ range: [m.index, last], uses }); continue; }
     const nested = values.filter((v) => v.m.index > k && v.m.index <= last).map((v) => [v.k, v.last]);
     for (let o = view.indexOf('{', k); o >= 0 && o <= last; o = view.indexOf('{', o + 1)) {
-      if (!nested.some(([a, b]) => o >= a && o <= b) && lambdaValue(view, o)) dead.push({ range: [o, closing(view, o)], uses });
+      if (!nested.some(([a, b]) => o >= a && o <= b) && lambdaValue(view, o, k)) dead.push({ range: [o, closing(view, o)], uses });
     }
   }
   const inside = (i, ranges) => ranges.some(([a, b]) => i >= a && i <= b);
