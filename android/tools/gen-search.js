@@ -251,9 +251,10 @@ function lambdaValue(view, open, k) {
   // The keyword of the header whose ( is at p (if, while, for, when or catch), or ''.
   const header = (p) => { const w = word(back(p - 1)); return ['if', 'while', 'for', 'when', 'catch'].includes(w) ? w : ''; };
   // Whether the ( at p opens an expression in brackets, not a call's arguments or a header's condition.
+  // A ( on a new line after a statement's end starts the next statement.
   const grouping = (p) => {
     const q = back(p - 1);
-    if (arrow(q)) return true;
+    if (arrow(q) || (broken(q, p) && ends(q))) return true;
     if (NAME_CHAR.test(view[q] || '')) return ['return', 'else', 'throw', 'in', 'is', 'as'].includes(word(q));
     if (view[q] === ')') return header(enclosing(view, q)) !== '';
     return !']}>'.includes(view[q]) && !(view[q] === '!' && view[q - 1] === '!');
@@ -668,7 +669,7 @@ function functions(code, view) {
     // A companion object's members are seen from the class around it too (its own braces are kept for
     // ranking: the class's own members come first).
     let companion = null;
-    if (around >= 0 && /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?:\s+[\p{L}_][\p{L}\p{Nd}_]*)?\s*(?::[^{}]*)?$/u.test(view.slice(Math.max(0, around - 200), around))) {
+    if (around >= 0 && companionBody(view, around)) {
       companion = [around, closing(view, around)];
       around = enclosing(view, around);
     }
@@ -843,31 +844,47 @@ function opensWhen(view, open) {
   return k >= 3 && keywordAt(view, k - 3, 'when');
 }
 
-// The header of the { at open in a view. It runs back from the brace (or from the line before, for a
-// brace on a line of its own) past brackets and type arguments opened on earlier lines, and past a line
-// break that a supertype list or where clause continues across (a line ending in : or , or the next one
-// starting with :, , or where).
+// The header of the { at open in a view, with what its brackets and braces hold blanked out. It runs
+// back from the brace (or from the line before, for a brace on a line of its own) past brackets and type
+// arguments opened on earlier lines, past braces that close right before the brace or before an else,
+// catch or finally on the same line (an object expression or a when in a delegation, the earlier blocks
+// of an if or try), and past a line break that a supertype list, a delegation, a where clause or a
+// companion modifier continues across (a line ending in :, ,, by or companion, or the next one starting
+// with :, ,, by or where).
 function braceHeader(view, open) {
   let j = open - 1;
   while (j >= 0 && /\s/.test(view[j])) j--;
   const end = j + 1;
-  for (let depth = 0, angle = 0; j >= 0; j--) {
+  for (let depth = 0, angle = 0, mark = end; j >= 0; j--) {
     const c = view[j];
     if (c === ')' || c === ']') depth++;
     else if (c === '(' || c === '[') { if (!depth) break; depth--; }
     else if (depth) continue;
     else if (c === '>' && view[j - 1] !== '-' && view[j + 1] !== '=') angle++;
     else if (c === '<') { if (angle) angle--; }
+    else if (c === '}' && enclosing(view, j) >= 0 && /^[ \t]*(?:(?:else|finally|catch[ \t]*\([^]*\))[ \t]*)?$/u.test(view.slice(j + 1, mark))) mark = j = enclosing(view, j);
     else if (c === '{' || c === '}' || c === ';') break;
     else if (isBreak(c) && !angle) {
       let p = j - 1;
       while (p >= 0 && /\s/.test(view[p])) p--;
       const next = view.slice(j + 1, end).trimStart();
-      if (view[p] !== ':' && view[p] !== ',' && !/^(?::|,|where(?![\p{L}\p{Nd}_]))/u.test(next)) break;
+      const joins = /(?:^|[^\p{L}\p{Nd}_])(?:by|companion)$/u.test(view.slice(Math.max(0, p - 10), p + 1));
+      if (view[p] !== ':' && view[p] !== ',' && !joins && !/^(?::|,|(?:by|where)(?![\p{L}\p{Nd}_]))/u.test(next)) break;
       j = p + 1;
     }
   }
-  return view.slice(j + 1, end);
+  let head = '';
+  for (let i = j + 1, depth = 0; i < end; i++) {
+    if (')]}'.includes(view[i])) depth--;
+    head += depth ? ' ' : view[i];
+    if ('([{'.includes(view[i])) depth++;
+  }
+  return head;
+}
+
+// Whether the { at open in a view opens a companion object's body.
+function companionBody(view, open) {
+  return /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, open));
 }
 
 // Whether the { at open in a view opens a class, object or interface body (members), not a block of
@@ -885,7 +902,7 @@ function instanceBody(view, open) {
 // class or interface not marked inner, or a named or companion object (not an object expression).
 function withoutOuter(view, open) {
   const head = braceHeader(view, open);
-  return /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u.test(head)
+  return companionBody(view, open)
     || /(?:^|[^\p{L}\p{Nd}_.:])object\s+[\p{L}_]/u.test(head)
     || (instanceBody(view, open) && !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*class(?![\p{L}\p{Nd}_])/u.test(head));
 }
