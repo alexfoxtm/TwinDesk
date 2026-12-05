@@ -4,6 +4,7 @@
 // entry into ~/.ssh/config so `ssh alexfoxtm-twindesk` works with no password and no "trust this host?"
 // Upstream's `Host twindesk` block and macshare_* key files are left in place.
 // Multi-device writes `Host alexfoxtm-twindesk-<name>` and a pin file for that device id.
+// An older alias-only pin file is left where it is.
 // The selected device is also `Host alexfoxtm-twindesk`. That default is not upstream's `Host twindesk`.
 // question.
 //
@@ -27,6 +28,7 @@ const safe = (s) => /^[A-Za-z0-9._@ -]{1,100}$/.test(s);
 // Last writer of each fork Host block. Same-name devices still share that one block.
 // The pin file is keyed by device id, so one device cannot overwrite or delete another's.
 // No id keeps the alias-only pin from build 116, and only its writer may remove it.
+// An older alias-only file is left where it is.
 // A pin file is removed only when the SSH config on disk does not name that path.
 const installedBy = new Map();
 const claim = (key, owner) => { if (key) installedBy.set(key, owner); };
@@ -118,14 +120,6 @@ class SshClient extends EventEmitter {
       : this._legacyKnown(name);
   }
 
-  // Build 116's alexfoxtm_twindesk_known_hosts-<alias>. Not this unit's current pin.
-  _dropLegacy(alias = this._configAlias()) {
-    if (!alias || alias === SshConfig.alias(SSH_SCOPE)) return;
-    const file = this._legacyKnown(alias);
-    if (this.known && path.resolve(file) === path.resolve(this.known)) return;
-    this._removeKnown(file);
-  }
-
   // True when a UserKnownHostsFile resolves to this pin, or the config is there and cannot be read.
   // A missing config names nothing. Paths are compared resolved, including quotes and a leading ~.
   _configNames(file) {
@@ -152,6 +146,7 @@ class SshClient extends EventEmitter {
   // macshare_* files belong to upstream TwinDesk. Rename and clear must not delete one, including
   // when an older build stored this device's keys under that name. Windows and Linux terminal.js
   // still use their own known_hosts files; this Mac build only removes alexfoxtm_twindesk_known_hosts*.
+  // An older alias-only pin file is left where it is.
   _removeKnown(file) {
     if (!file) return;
     const base = path.basename(file);
@@ -233,8 +228,6 @@ class SshClient extends EventEmitter {
       } catch { /* config not writable */ }
     }
     if (path.resolve(oldKnown) !== path.resolve(this.known)) this._removeKnown(oldKnown);
-    this._dropLegacy(previous);
-    this._dropLegacy();
   }
 
   // Multi-device: this device was just selected; `ssh alexfoxtm-twindesk` is it now
@@ -256,7 +249,6 @@ class SshClient extends EventEmitter {
     try {
       if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
       this._setHost({ ...this.host, knownHostsFile: this.known }, true);
-      this._dropLegacy();
       this._retryInstall = false;
       if (!this.status.ready) {
         this.status = { ready: true, why: null, user: this.status.user };
@@ -373,7 +365,6 @@ class SshClient extends EventEmitter {
     this._syncKnownPath();
     this._writeKnown(this._knownText(keys));
     this._setHost({ address: ctx.address, port, user, identityFile: KEY, knownHostsFile: this.known });
-    this._dropLegacy();
   }
 
   _clearHostBlocks() {
@@ -389,7 +380,6 @@ class SshClient extends EventEmitter {
   _clearUnitFork() {
     this._clearHostBlocks();
     this._removeKnown(this.known);
-    this._dropLegacy();
     this.host = null;
     this.hostKeys = null;
     this._retryInstall = false;
