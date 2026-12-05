@@ -314,8 +314,8 @@ function renders(fn, call, label, apart = []) {
 // and as view (matched on the view: a { block } that may open on a later line than the header, or the
 // expression after =), where the body starts, whether it is private (seen only from its own file), the
 // braces it is declared in (a class's or object's body, or a block of code, for a local function; null
-// at the top level) and whether they are a block, where its fun keyword stands, its first parameter's
-// name, and how many arguments it takes (min to max).
+// at the top level) and whether they are a block, where its fun keyword stands, a companion member's own
+// braces, its first parameter's name, and how many arguments it takes (min to max).
 function functions(code, view) {
   const out = Object.create(null);
   const re = new RegExp(NAME_START + 'fun\\s+(?:[A-Za-z_.<>]+\\s*\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*\\(', 'gu');
@@ -330,8 +330,11 @@ function functions(code, view) {
   const ends = new Map();
   for (const [n, m] of matches.entries()) {
     let around = within[n];
-    // A companion object's members are seen from the class around it too.
+    // A companion object's members are seen from the class around it too (its own braces are kept for
+    // ranking: the class's own members come first).
+    let companion = null;
     if (around >= 0 && /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?:\s+[\p{L}_][\p{L}\p{Nd}_]*)?\s*(?::[^{}]*)?$/u.test(view.slice(Math.max(0, around - 200), around))) {
+      companion = [around, closing(view, around)];
       around = enclosing(view, around);
     }
     if (around >= 0 && !ends.has(around)) ends.set(around, closing(view, around));
@@ -356,7 +359,7 @@ function functions(code, view) {
     (out[m[1]] ||= []).push({
       code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, hidden: /(?:^|\s)private\s/.test(view.slice(line, m.index)),
       scope: around >= 0 ? [around, ends.get(around)] : null, block: around >= 0 && !classBody(view, around), header: m.index,
-      first: first && first[1],
+      companion, first: first && first[1],
       min: params.filter((p) => !/:[^=]*=/.test(p)).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
     });
   }
@@ -506,8 +509,10 @@ function opensWhen(view, open) {
 }
 
 // Whether the { at open in a view opens a class, object or interface body (members), not a block of
-// code: its header, from the start of its line (past brackets opened on earlier lines, or the line
-// before for a brace on a line of its own), names class, object or interface.
+// code: its header names class, object or interface. The header runs back from the brace (or from
+// the line before, for a brace on a line of its own) past brackets opened on earlier lines, and past a
+// line break that a supertype list or where clause continues across (a line ending in : or , or the
+// next one starting with :, , or where).
 function classBody(view, open) {
   let j = open - 1;
   while (j >= 0 && /\s/.test(view[j])) j--;
@@ -516,7 +521,14 @@ function classBody(view, open) {
     const c = view[j];
     if (c === ')' || c === ']') depth++;
     else if (c === '(' || c === '[') { if (!depth) break; depth--; }
-    else if (!depth && (c === '{' || c === '}' || c === ';' || isBreak(c))) break;
+    else if (!depth && (c === '{' || c === '}' || c === ';')) break;
+    else if (!depth && isBreak(c)) {
+      let p = j - 1;
+      while (p >= 0 && /\s/.test(view[p])) p--;
+      const next = view.slice(j + 1, end).trimStart();
+      if (view[p] !== ':' && view[p] !== ',' && !/^(?::|,|where(?![\p{L}\p{Nd}_]))/u.test(next)) break;
+      j = p + 1;
+    }
   }
   return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(view.slice(j + 1, end));
 }
@@ -576,13 +588,19 @@ function settings(already) {
   // receiver (qualified: Obj.Foo()), whose type is not read. A local function in a block of code is
   // seen only after its fun keyword, as in Kotlin. Of those that take n arguments, an unqualified call
   // takes the ones declared closest around it, as Kotlin's local and member declarations hide outer ones.
+  // A companion's member ranks just after the class's own members, or first for a call inside the
+  // companion.
   const targets = (name, at, n, qualified = false) => {
     const seen = (fns[name] || []).filter((d) => (!d.hidden || fileOf(d.at) === fileOf(at))
       && (!d.scope || qualified || (d.scope[0] < at && at < d.scope[1] && (!d.block || at > d.header))));
     const fit = seen.filter((d) => d.min <= n && n <= d.max);
     if (!fit.length) return seen;
     if (qualified) return fit;
-    const depth = (d) => (d.scope ? d.scope[0] : -1);
+    const depth = (d) => {
+      if (!d.scope) return -1;
+      if (!d.companion) return d.scope[0];
+      return d.companion[0] < at && at < d.companion[1] ? d.companion[0] : d.scope[0] - 0.5;
+    };
     const near = Math.max(...fit.map(depth));
     return fit.filter((d) => depth(d) === near);
   };
@@ -622,10 +640,13 @@ function settings(already) {
   const routing = best ? best[0] : -1;
   const holder = ownerOf(routing);
   if (!holder) throw new Error('gen-search: no when (tab) { Tab.X -> XPage(...) } found in a function');
+  // A when in Page's local content that does not run (an unused val holding a lambda) is not routing.
+  const unused = deadContent(holder.view, []).map(([a, b]) => [holder.at + a, holder.at + b]);
   const whens = [];
   for (const open of [...tally.keys()].sort((a, b) => a - b)) {
     const outer = whens[whens.length - 1];
-    if (ownerOf(open) === holder && !(outer !== undefined && open < closing(view, outer))) whens.push(open);
+    if (ownerOf(open) === holder && !unused.some(([a, b]) => open >= a && open <= b)
+      && !(outer !== undefined && open < closing(view, outer))) whens.push(open);
   }
   const pages = [];
   for (const { conditions, body: [a, b] } of whens.flatMap((open) => whenEntries(view, open))) {
