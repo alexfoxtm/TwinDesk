@@ -16,11 +16,18 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // Every setting on the phone's pages: the cards' titles and their rows' names, found in the app's
 // own code. Each page's composable (MainActivity's `Tab.X -> XPage(...)`) and the composables it
 // calls, and theirs, are followed, so a row is listed under the page it shows on (the first, if
-// more than one). A name with a {placeholder} (a device's, an app's) isn't a setting to look for.
+// more than one), except Screen and Messages, which PeerPage also shows on Overview. A name with a
+// {placeholder} (a device's, an app's) isn't a setting to look for. Overview and Connection both
+// render OverviewPage, and Overview is walked first, so the names below are skipped there and filed
+// on Connection. An untitled MacCard, or one whose first argument is not a tr("...") literal, clears
+// the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
-// The fork's Doctor is rendered only on Connection. The two tabs share OverviewPage, and the
-// traversal cannot tell which connection flag exposes the Doctor and its Wireless debugging row.
-const connectionDoctorLabels = new Set(['Connection Doctor', 'Wireless debugging']);
+// Composables that render only on Connection (pairing, nearby computers, the Android section, the
+// Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
+const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSection', 'ConnectionDoctorCard', 'ConnectionDoctorDetails', 'ConnectionFeatureRows']);
+const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers']);
+// PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
+const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
 
 function skipString(code, i) {
   if (code.startsWith('"""', i)) return code.indexOf('"""', i + 3) + 2;
@@ -62,14 +69,36 @@ function functions(code) {
   return out;
 }
 
+// The tr("...") literal at i, or null when the first argument is not one.
+function trArg(body, i) {
+  while (i < body.length && (body[i] === ' ' || body[i] === '\n' || body[i] === '\r' || body[i] === '\t')) i++;
+  if (!body.startsWith('tr("', i)) return null;
+  let s = '';
+  for (let j = i + 4; j < body.length; j++) {
+    if (body[j] === '\\') { s += body[j] + (body[++j] || ''); continue; }
+    if (body[j] === '"') return JSON.parse('"' + s + '"');
+    s += body[j];
+  }
+  return null;
+}
+
 function settings(already) {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
   const code = files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+  for (const name of [...CONNECTION_ONLY, ...CONNECTION_LABELS, ...ALSO_ON.map((p) => p[0])]) {
+    const ok = CONNECTION_ONLY.has(name) ? new RegExp('\\bfun\\s+' + name + '\\s*\\(').test(code) : code.includes('tr(' + JSON.stringify(name) + ')');
+    if (!ok) throw new Error(`gen-search: ${name} is not in the Android sources`);
+  }
   const fns = functions(code);
   const roots = [...code.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
   const seen = new Set(already);
   const out = [];
-  const label = /\b(MacCard|SwitchRow|MacRow)\(\s*tr\("((?:[^"\\]|\\.)*)"/g;
+  const add = (t, page, card) => {
+    if (t.includes('{') || t.length > 80 || seen.has(t)) return;
+    if (page === 'Overview' && CONNECTION_LABELS.has(t)) return;
+    seen.add(t);
+    out.push({ t, page, card });
+  };
   for (const [page, root] of roots) {
     const visited = new Set();
     const queue = [root];
@@ -77,18 +106,21 @@ function settings(already) {
       const f = queue.shift();
       if (visited.has(f) || !fns[f]) continue;
       visited.add(f);
+      if (page === 'Overview' && CONNECTION_ONLY.has(f)) continue;
       const body = fns[f];
       let card = '';
-      for (const m of body.matchAll(label)) {
-        const t = JSON.parse('"' + m[2] + '"');
-        if (m[1] === 'MacCard') card = t;
-        if (t.includes('{') || t.length > 80 || seen.has(t)) continue;
-        seen.add(t);
-        out.push({ t, page: connectionDoctorLabels.has(t) ? 'Connection' : page, card: m[1] === 'MacCard' ? '' : card });
+      const re = /\b(MacCard|SwitchRow|MacRow)\s*(\(|\{)/g;
+      let m;
+      while ((m = re.exec(body))) {
+        if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
+        const title = trArg(body, m.index + m[0].length);
+        if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, ''); }
+        else if (title !== null) add(title, page, card);
       }
       for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
     }
   }
+  for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
   return out;
 }
 

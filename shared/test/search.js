@@ -68,6 +68,29 @@ const sw = fs.readFileSync(path.join(ROOT, 'ios/TwinDesk/UI/RootView.swift'), 'u
 const cases = new Set(sw.match(/enum Page[^{]*\{\s*case ([^\n]+)/)[1].split(',').map((x) => x.trim()));
 for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.id}`);
 
+// Overview and Connection share OverviewPage. A row that renders only when connection is true is
+// indexed on Connection, an untitled MacCard does not keep the previous card's group, and Screen
+// and Messages stay on Overview as well as Connection.
+{
+  const generated = require(path.join(ROOT, 'android/tools/gen-search.js')).make();
+  const line = (en, k, page) => `        Entry(${JSON.stringify(en)}, { tr(${JSON.stringify(en)}) }, ${JSON.stringify(k)}, ${JSON.stringify(page)}, ""),`;
+  for (const [en, k, page] of [
+    ['Pair a computer', '', 'Connection'],
+    ['Scan a QR code', 'Pair a computer', 'Connection'],
+    ['USB cable only', '', 'Connection'],
+    ['Screen', '', 'Overview'],
+    ['Screen', '', 'Connection'],
+    ['Messages', '', 'Overview'],
+    ['Messages', '', 'Connection'],
+    ['Connected', '', 'Connection'],
+    ['Pages', '', 'Connection'],
+  ]) assert.ok(generated.includes(line(en, k, page)), `${en}: expected page ${page}, group ${k || '(none)'}`);
+  for (const en of ['Connected', 'Pages']) {
+    assert.ok(!generated.includes(line(en, 'Pairing with {name}', 'Connection')), `${en} kept Pairing with {name}`);
+    assert.ok(!generated.includes(line(en, 'Pairing with {name}', 'Overview')), `${en} kept Pairing with {name}`);
+  }
+}
+
 // The phones' copies.
 for (const g of ['android/tools/gen-search.js', 'ios/tools/gen-search.js']) {
   const { make, OUT } = require(path.join(ROOT, g));
