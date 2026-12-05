@@ -221,59 +221,84 @@ function eagerEnd(view, k) {
   return end;
 }
 
-// Whether the { at open in a view starts a lambda that stands as a statement, with any annotations or
-// label in front of it (@Composable { … }, slot@{ … }): after the { of a block or lambda, after a ; or a
-// lambda's ->, or first on its line after a name, a literal or a }. Kotlin does not run such a lambda
-// where it stands; it is the value of the block around it, or unused. A { after an if's ), else, try,
-// finally or a when entry's -> opens a block, annotated or labeled too, and one first on the line after
-// a call is that call's trailing lambda.
-function lambdaStatement(view, open) {
+// Whether the { at open in a view starts a lambda that Kotlin keeps as a value where it stands instead
+// of running it, with any annotations or label in front of it (@Composable { … }, slot@{ … }): a lambda
+// that stands as a statement, the right side of a ?: outside brackets, or movableContentOf's content.
+// A statement starts after the { of a block or lambda, after a ; or a lambda's ->, and on a new line
+// unless the line before ends in a call's ) (the { is then that call's trailing lambda), in a keyword or
+// header that takes a block (else, try, if (…), catch (…)), or in an operator or punctuation the
+// expression goes on past. A { after an if's ), else, try, finally or a when entry's -> opens a block,
+// annotated or labeled too.
+function lambdaValue(view, open) {
   const back = (k) => { while (k >= 0 && /\s/.test(view[k])) k--; return k; };
   const nameStart = (k) => { while (k >= 0 && (NAME_CHAR.test(view[k]) || view[k] === '.')) k--; return k + 1; };
+  const word = (k) => view.slice(nameStart(k), k + 1);
+  // Whether the ( at p opens an expression in brackets, not a call's arguments or a header's condition.
+  const grouping = (p) => {
+    const q = back(p - 1);
+    if (view[q] === '>' && view[q - 1] === '-') return true;
+    if (NAME_CHAR.test(view[q] || '')) return ['return', 'else', 'throw', 'in', 'is', 'as'].includes(word(q));
+    if (view[q] === ')') return ['if', 'while', 'for', 'when', 'catch'].includes(word(back(enclosing(view, q) - 1)));
+    return !']}>'.includes(view[q]) && !(view[q] === '!' && view[q - 1] === '!');
+  };
   let start = open;
   let k = back(open - 1);
   if (view[k] === '@' && NAME_CHAR.test(view[k - 1] || '')) { start = nameStart(k - 1); k = back(start - 1); }
   for (;;) {
     const end = view[k] === ')' ? back(enclosing(view, k) - 1) : k;
     const s = nameStart(end);
-    if (s > end || view[s - 1] !== '@') break;
+    if (s > end || view[s - 1] !== '@' || NAME_CHAR.test(view[s - 2] || '')) break;
     start = s - 1;
     k = back(start - 1);
   }
-  if (view[k] === '{' || view[k] === ';') return true;
-  if (view[k] === '>' && view[k - 1] === '-') {
+  const c = view[k];
+  if (c === '{' || c === ';') return true;
+  if (c === '>' && view[k - 1] === '-') {
     const around = enclosing(view, k - 1);
     return !(view[around] === '{' && opensWhen(view, around));
   }
+  if (c === ':' && view[k - 1] === '?') {
+    const around = enclosing(view, k);
+    return view[around] === '{' || (view[around] === '(' && grouping(around));
+  }
+  if (c === '(') return grouping(k);
+  if (/(?<![\p{L}\p{Nd}_.])movableContent(?:WithReceiver)?Of\s*(?:<[^{}();]*>\s*)?$/u.test(view.slice(Math.max(0, start - 300), start))) return true;
   if (!/[\r\n]/.test(view.slice(k + 1, start))) return false;
-  if (view[k] === '}' || view[k] === '"' || view[k] === "'") return true;
-  const token = view.slice(nameStart(k), k + 1);
-  return token !== '' && !['else', 'try', 'finally', 'do', 'when', 'object', 'init'].includes(token);
+  if ('}]"\'?>'.includes(c)) return true;
+  if (c === '!' || c === '+' || c === '-') return view[k - 1] === c;
+  if (c === ')') return grouping(enclosing(view, k));
+  const token = word(k);
+  return token !== '' && !['else', 'try', 'finally', 'do', 'when', 'object', 'init', 'in', 'is', 'as'].includes(token);
 }
 
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
 // = or by) has a lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its
 // name is used, so it runs only when the name is used somewhere that runs itself: outside the skip
 // ranges and outside other content that does not run. A value that is a when, an if or a try runs at
-// once, since its braces are blocks of code; only a lambda standing as a statement in it (if (c) { { … } }
-// else null) runs where the name is used. A named argument's label (Column(content = …)), an
-// assignment, a callable reference (Tab::title) and a member (x.content) are not uses; a call after a
-// receiver (this.content()) is, since it may run a local with a receiver type.
+// once, since its braces are blocks of code; only a lambda in it that stays a value (if (c) { { … } }
+// else null) runs where the name is used, unless it lies in the value of a val or var declared inside,
+// which has it instead. A named argument's label (Column(content = …)), an assignment, a callable
+// reference (Tab::title) and a member (x.content) are not uses; a call after a receiver
+// (this.content()) is, since it may run a local with a receiver type.
 function deadContent(view, skip) {
-  let dead = [];
   const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)', 'gu');
+  const values = [];
   for (const m of view.matchAll(re)) {
     let k = valueStart(view, m.index + m[0].length);
     if (k < 0) continue;
     while (k < view.length && /\s/.test(view[k])) k++;
     const eager = ['when', 'if', 'try'].some((word) => keywordAt(view, k, word));
-    const last = eager ? Math.max(expressionEnd(view, k), eagerEnd(view, k)) : expressionEnd(view, k);
+    values.push({ m, k, eager, last: eager ? Math.max(expressionEnd(view, k), eagerEnd(view, k)) : expressionEnd(view, k) });
+  }
+  let dead = [];
+  for (const { m, k, eager, last } of values) {
     if (!view.slice(k, last + 1).includes('{')) continue;
     const use = new RegExp(NAME_START + '(?<!::)(?:(?<!\\.)' + m[1] + '(?![\\p{L}\\p{Nd}_])(?!\\s*=(?!=))|' + m[1] + '(?=\\s*[({]))', 'gu');
     const uses = [...view.matchAll(use)].map((u) => u.index).filter((u) => u < m.index || u > last);
     if (!eager) { dead.push({ range: [m.index, last], uses }); continue; }
+    const nested = values.filter((v) => v.m.index > k && v.m.index <= last).map((v) => [v.k, v.last]);
     for (let o = view.indexOf('{', k); o >= 0 && o <= last; o = view.indexOf('{', o + 1)) {
-      if (lambdaStatement(view, o)) dead.push({ range: [o, closing(view, o)], uses });
+      if (!nested.some(([a, b]) => o >= a && o <= b) && lambdaValue(view, o)) dead.push({ range: [o, closing(view, o)], uses });
     }
   }
   const inside = (i, ranges) => ranges.some(([a, b]) => i >= a && i <= b);
