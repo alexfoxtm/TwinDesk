@@ -24,6 +24,17 @@ const KEY = path.join(SSH_DIR, 'alexfoxtm_twindesk_ed25519');
 const KNOWN = path.join(SSH_DIR, 'alexfoxtm_twindesk_known_hosts');
 const safe = (s) => /^[A-Za-z0-9._@ -]{1,100}$/.test(s);
 
+// Last SshClient to write each fork host block and pin. Two mesh devices can share a name, and
+// then aliasFor gives them one alias and one pin path. Removal is allowed for the writer, so the
+// other device's disconnect leaves that block and pin in place.
+const installedBy = new Map();
+const claim = (key, owner) => { if (key) installedBy.set(key, owner); };
+const mayRemove = (key, owner) => {
+  const who = installedBy.get(key);
+  return who == null || who === owner;
+};
+const release = (key, owner) => { if (installedBy.get(key) === owner) installedBy.delete(key); };
+
 class SshClient extends EventEmitter {
   // mesh (Multi-device, one per device): { alias (its `Host alexfoxtm-twindesk-<name>`, or the
   // upstream `twindesk-<name>` this method remaps), enabled() (its pair's switch, shared/consent.js),
@@ -46,7 +57,10 @@ class SshClient extends EventEmitter {
     server.on('transport', () => this._offer());
     // The mesh route emits 'closed' when this device disconnects (shared/hub-route.js). Without
     // this, a ready unit keeps its fork block and pin after the peer is gone.
-    server.on('closed', () => this._onClosed());
+    // Direct mode installs the replacement connection before the old socket finishes closing
+    // (server.js authenticate). peer.js forwards that authenticated close; it is ignored when
+    // it is not the connection that installed the SSH state.
+    server.on('closed', (ctx) => this._onClosed(ctx));
     server.on(`t:${P.T.SSH_INFO}`, (m, ctx) => this._onInfo(m, ctx));
   }
 
@@ -82,13 +96,18 @@ class SshClient extends EventEmitter {
     if (base.startsWith('macshare')) return;
     if (!base.startsWith('alexfoxtm_twindesk_known_hosts')) return;
     if (path.resolve(path.dirname(file)) !== path.resolve(SSH_DIR)) return;
-    try { fs.rmSync(file, { force: true }); } catch { /* gone */ }
+    const key = `pin:${path.resolve(file)}`;
+    if (!mayRemove(key, this)) return;
+    try { fs.rmSync(file, { force: true }); }
+    catch { return; }
+    release(key, this);
   }
 
   _writeKnown(text) {
     fs.mkdirSync(SSH_DIR, { recursive: true, mode: 0o700 });
     const body = text.endsWith('\n') ? text : `${text}\n`;
     fs.writeFileSync(this.known, body, { mode: 0o600 });
+    claim(`pin:${path.resolve(this.known)}`, this);
   }
 
   // Every Host block this Mac writes. Routes that pass a host or a clear:
@@ -102,8 +121,34 @@ class SshClient extends EventEmitter {
     const deviceAlias = this._configAlias();
     const forkDefault = SshConfig.alias(SSH_SCOPE);
     const entry = host ? { ...host, knownHostsFile: this.known } : null;
-    SshConfig.setHost(entry, deviceAlias);
-    if (deviceAlias !== forkDefault && this._ownsForkBlock()) SshConfig.setHost(entry, SSH_SCOPE);
+    this._writeAlias(entry, deviceAlias, deviceAlias);
+    if (deviceAlias !== forkDefault && this._ownsForkBlock()) this._writeAlias(entry, SSH_SCOPE, forkDefault);
+  }
+
+  // scopeName is what setHost already accepts ('fork', or a per-device alias). keyName is the
+  // alias the block is for, so a shared name has one owner.
+  _writeAlias(entry, scopeName, keyName) {
+    const key = `host:${keyName}`;
+    if (!entry && !mayRemove(key, this)) return;
+    SshConfig.setHost(entry, scopeName);
+    if (entry) claim(key, this);
+    else release(key, this);
+  }
+
+  // The connection object that last installed this unit's SSH state. A later close for an
+  // earlier object is the socket the replacement already took over.
+  _noteInstalled(ctx) {
+    if (!ctx || typeof ctx !== 'object') return;
+    if (!this._sessionCtxs) this._sessionCtxs = new WeakSet();
+    this._sessionCtxs.add(ctx);
+    this._installedCtx = ctx;
+  }
+
+  _staleClose(ctx) {
+    if (!ctx || typeof ctx !== 'object') return false;
+    const current = this.server && this.server.current;
+    if (current && current !== ctx) return true;
+    return !!(this._installedCtx && ctx !== this._installedCtx && this._sessionCtxs && this._sessionCtxs.has(ctx));
   }
 
   // Multi-device: its nickname changed (shared/term-names.js): `ssh alexfoxtm-twindesk-<new>` instead, the old entry gone.
@@ -111,7 +156,11 @@ class SshClient extends EventEmitter {
     if (!alias || alias === this.alias || this.alias === SshConfig.ALIAS) return;
     const previous = this._configAlias();
     const oldKnown = this.known;
-    try { SshConfig.setHost(null, previous); } catch { /* config not writable */ }
+    const previousKey = `host:${previous}`;
+    if (mayRemove(previousKey, this)) {
+      try { SshConfig.setHost(null, previous); } catch { /* config not writable */ }
+      release(previousKey, this);
+    }
     this.alias = alias;
     this._syncKnownPath();
     const dropOld = () => {
@@ -133,19 +182,35 @@ class SshClient extends EventEmitter {
   // removed so `ssh alexfoxtm-twindesk` does not keep reaching the previous computer.
   takeDefault() {
     const forkDefault = SshConfig.alias(SSH_SCOPE);
-    if (!(this.status.ready && this.host)) {
+    const defaultKey = `host:${forkDefault}`;
+    // A failed pin write clears ready. The peer is still connected and authorized, and this
+    // unit still has the host it learned, so selecting it again retries that local install.
+    const retry = !!(this._retryInstall && this.host && this.server && this.server.current);
+    if (!(this.status.ready && this.host) && !retry) {
+      this._retryInstall = false;
       try { SshConfig.setHost(null, SSH_SCOPE); } catch { /* config not writable */ }
+      release(defaultKey, this);
       return;
     }
     try {
       if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
       const entry = { ...this.host, knownHostsFile: this.known };
       this._setHost(entry);
-      if (this._configAlias() !== forkDefault) SshConfig.setHost(entry, SSH_SCOPE);
+      if (this._configAlias() !== forkDefault) {
+        SshConfig.setHost(entry, SSH_SCOPE);
+        claim(defaultKey, this);
+      }
+      this._retryInstall = false;
+      if (!this.status.ready) {
+        this.status = { ready: true, why: null, user: this.status.user };
+        this.emit('change');
+      }
     } catch (e) {
       try { SshConfig.setHost(null, SSH_SCOPE); }
       catch (clearErr) { console.error(`[ssh] could not clear ${forkDefault}: ${clearErr.message}`); }
+      release(defaultKey, this);
       console.error(`[ssh] could not install ${forkDefault} for ${this._configAlias()}: ${e.message}`);
+      this._retryInstall = !!(this.host && this.server && this.server.current);
       this.status = { ready: false, why: e.message, user: this.status.user };
       this.emit('change');
     }
@@ -160,6 +225,8 @@ class SshClient extends EventEmitter {
   }
 
   _offer() {
+    // A new address is on its way. The previous local failure belongs to the answer we had.
+    this._retryInstall = false;
     if (!this.enabled || !this.server.current) return;
     try {
       this.server.sendToClient({ t: P.T.SSH_KEY, pub: this._pub() });
@@ -198,6 +265,8 @@ class SshClient extends EventEmitter {
       this.status = { ready: false, why: e.message, user: null };
       return this.emit('change');
     }
+    this._retryInstall = false;
+    this._noteInstalled(ctx);
     this.status = { ready: true, why: null, user };
     this.emit('change');
   }
@@ -262,8 +331,11 @@ class SshClient extends EventEmitter {
     this.hostKeys = null;
   }
 
-  _onClosed() {
+  _onClosed(ctx) {
+    if (this._staleClose(ctx)) return;
     this._clearUnitFork();
+    this._installedCtx = null;
+    this._retryInstall = false;
     this.status = { ready: false, why: null, user: null };
     this.emit('change');
   }

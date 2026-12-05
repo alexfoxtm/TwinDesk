@@ -13,7 +13,8 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const vm = require('node:vm');
 const Module = require('node:module');
-const { test } = require('node:test');
+const { execFileSync } = require('node:child_process');
+const { test, after } = require('node:test');
 
 const root = path.join(__dirname, '..', '..');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fork-ssh-'));
@@ -21,6 +22,14 @@ const prevHome = process.env.HOME;
 const prevProfile = process.env.USERPROFILE;
 process.env.HOME = home;
 process.env.USERPROFILE = home;
+
+after(() => {
+  fs.rmSync(home, { recursive: true, force: true });
+  if (prevHome === undefined) delete process.env.HOME;
+  else process.env.HOME = prevHome;
+  if (prevProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = prevProfile;
+});
 
 const P = require('../../shared/protocol.js');
 const SshConfig = require('../../shared/sshconfig.js');
@@ -184,7 +193,6 @@ function connect(peer, address = '10.9.9.9') {
 }
 
 test('fork multi-device SSH leaves upstream Host twindesk and macshare files untouched', () => {
-  try {
     writeSeed();
     const seeded = read();
     assert.equal(seeded, SEEDED);
@@ -388,13 +396,6 @@ test('fork multi-device SSH leaves upstream Host twindesk and macshare files unt
     assert.equal(names().alias('peer', 'Ryzen9'), 'twindesk-ryzen9');
     assert.equal(SshConfig.aliasFor('Ryzen9', 'x', 'fork'), 'alexfoxtm-twindesk-ryzen9');
     assert.equal(SshConfig.aliasFor('Ryzen9', 'x'), 'twindesk-ryzen9');
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
-    if (prevProfile === undefined) delete process.env.USERPROFILE;
-    else process.env.USERPROFILE = prevProfile;
-  }
 });
 
 function captureError(fn) {
@@ -778,5 +779,176 @@ test('every viewer sees how each platform reaches this computer', () => {
     assert.match(hint, /ssh twindesk-studio/);
     const into = els.filter((node) => node.opts.class === 'sf-dev-os').map((node) => node.opts.text);
     assert.deepEqual(into, ['ssh ' + view.devices[0].alias]);
+  }
+});
+
+test('a late close of the replaced direct connection keeps the new fork SSH entry', () => {
+  writeSeed();
+  const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fork-ssh-cert-'));
+  const keyPath = path.join(certDir, 'k.pem');
+  const certPath = path.join(certDir, 'c.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+    '-keyout', keyPath, '-out', certPath, '-days', '1', '-subj', '/CN=Test',
+  ], { stdio: 'ignore' });
+  const { Server } = require('../server.js');
+  const { Peer } = require('../peer.js');
+  const saved = { TWINDESK_NO_FX2: process.env.TWINDESK_NO_FX2, TWINDESK_NO_IL: process.env.TWINDESK_NO_IL };
+  process.env.TWINDESK_NO_FX2 = '1';
+  process.env.TWINDESK_NO_IL = '1';
+  const raw = new Server({ keyPem: fs.readFileSync(keyPath, 'utf8'), certPem: fs.readFileSync(certPath, 'utf8') }, { hold: true });
+  const link = new EventEmitter();
+  link.poke = () => {};
+  let peer;
+  try {
+    peer = new Peer(raw, link);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const ssh = new SshClient(peer, () => ({ terminal: { connectPc: true } }));
+  const socket = (address) => {
+    const ctx = { authed: false, address, transport: 'wifi', os: P.OS.WIN, released: false, connectedAt: Date.now(), lastRx: Date.now() };
+    const ws = {
+      readyState: 1, OPEN: 1, address, transport: 'ip', lastRx: ctx.lastRx, ctx,
+      send() {},
+      close() { ws.closeAsked = true; },
+      terminate() {},
+    };
+    ctx.ws = ws;
+    return ctx;
+  };
+  const info = { t: P.T.SSH_INFO, enabled: true, user: 'alex', port: 22, hostKeys: [KEYLINE] };
+  try {
+    const older = socket('10.5.5.1');
+    raw.sockets.add(older);
+    raw.authenticate(older, { deviceId: 'dev-a', name: 'Alpha', os: P.OS.WIN }, { t: P.T.WELCOME });
+    raw.emit('message', info, older);
+    assert.equal(ssh.status.ready, true);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.5\.5\.1/);
+
+    const newer = socket('10.5.5.2');
+    raw.sockets.add(newer);
+    raw.authenticate(newer, { deviceId: 'dev-b', name: 'Beta', os: P.OS.WIN }, { t: P.T.WELCOME });
+    assert.equal(older.ws.closeAsked, true, 'the replacement did not close the previous socket');
+    assert.equal(raw.current, newer);
+    raw.emit('message', info, newer);
+    assert.equal(ssh.status.ready, true);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.5\.5\.2/);
+    const pin = path.join(sshDir, 'alexfoxtm_twindesk_known_hosts');
+    const pinned = fs.readFileSync(pin, 'utf8');
+
+    // The previous socket's close is what server.js emits after authenticate has already installed B.
+    raw._onSocketClose(older.ws, 1000, Buffer.from('replaced'));
+    assert.equal(raw.current, newer);
+    assert.equal(ssh.status.ready, true, 'the replaced connection was marked unready');
+    assert.equal(ssh.status.why, null);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.5\.5\.2/);
+    assert.equal(fs.readFileSync(pin, 'utf8'), pinned);
+    assertUpstream('replaced direct connection');
+  } finally {
+    raw.close();
+    fs.rmSync(certDir, { recursive: true, force: true });
+  }
+});
+
+test('disconnecting an unselected device with the same name leaves the selected pin', () => {
+  writeSeed();
+  assert.equal(SshConfig.aliasFor('Studio', 'device-a', 'fork'), 'alexfoxtm-twindesk-studio');
+  assert.equal(SshConfig.aliasFor('Studio', 'device-b', 'fork'), 'alexfoxtm-twindesk-studio');
+  assert.equal(SshConfig.aliasFor('Studio', 'device-a'), 'twindesk-studio');
+  assert.equal(SshConfig.aliasFor('Studio', 'device-b'), 'twindesk-studio');
+  let selected = 'b';
+  const aPeer = server();
+  const a = new SshClient(aPeer, () => ({ terminal: { connectPc: true } }), {
+    alias: 'twindesk-studio',
+    isDefault: () => selected === 'a',
+    enabled: () => true,
+  });
+  const bPeer = server();
+  const b = new SshClient(bPeer, () => ({ terminal: { connectPc: true } }), {
+    alias: 'twindesk-studio',
+    isDefault: () => selected === 'b',
+    enabled: () => true,
+  });
+  connect(aPeer, '10.4.4.1');
+  connect(bPeer, '10.4.4.2');
+  const alias = 'alexfoxtm-twindesk-studio';
+  const pin = knownPath(alias);
+  assert.equal(a.status.ready, true);
+  assert.equal(b.status.ready, true);
+  assert.match(blockBody(read(), alias), /HostName 10\.4\.4\.2/);
+  assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.4\.4\.2/);
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pin)));
+  const pinned = fs.readFileSync(pin, 'utf8');
+
+  aPeer.emit('closed');
+  assert.equal(a.status.ready, false);
+  assert.equal(a.status.why, null);
+  assert.equal(b.status.ready, true, 'the selected device was marked unready');
+  assert.match(blockBody(read(), alias), /HostName 10\.4\.4\.2/);
+  assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.4\.4\.2/);
+  assert.equal(fs.readFileSync(pin, 'utf8'), pinned, 'the unselected device removed the selected pin');
+  assertUpstream('same-name disconnect');
+  assertDirectFileUntouched('same-name disconnect');
+
+  bPeer.emit('closed');
+  assert.equal(b.status.ready, false);
+  assert.equal(hosts(read()).includes(`Host ${alias}`), false, 'the device that installed the alias left its block');
+  assert.equal(hosts(read()).includes('Host alexfoxtm-twindesk'), false, 'the selected device left the fork default');
+  assert.equal(fs.existsSync(pin), false);
+  assertUpstream('same-name owner disconnect');
+});
+
+test('reselecting a connected device retries a failed fork install', () => {
+  writeSeed();
+  let selected = 'a';
+  const aPeer = server();
+  const a = new SshClient(aPeer, () => ({ terminal: { connectPc: true } }), {
+    alias: 'twindesk-ryzen9',
+    isDefault: () => selected === 'a',
+    enabled: () => true,
+  });
+  const bPeer = server();
+  const b = new SshClient(bPeer, () => ({ terminal: { connectPc: true } }), {
+    alias: 'twindesk-mini',
+    isDefault: () => selected === 'b',
+    enabled: () => true,
+  });
+  connect(aPeer, '10.1.1.1');
+  connect(bPeer, '10.2.2.2');
+  assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.1\.1\.1/);
+  const bKnown = knownPath('alexfoxtm-twindesk-mini');
+  fs.chmodSync(bKnown, 0o400);
+  try {
+    selected = 'b';
+    const failed = captureError(() => b.takeDefault());
+    assert.equal(hosts(read()).includes('Host alexfoxtm-twindesk'), false, 'a failed install left the previous computer selected');
+    assert.equal(b.status.ready, false);
+    assert.match(b.status.why, /EACCES/);
+    assert.equal(a.status.ready, true);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk-ryzen9'), /HostName 10\.1\.1\.1/);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk-mini'), /HostName 10\.2\.2\.2/);
+    assert.ok(failed.some((line) => line.includes('could not install alexfoxtm-twindesk')), failed.join('\n'));
+
+    fs.chmodSync(bKnown, 0o600);
+    selected = 'a';
+    a.takeDefault();
+    assert.equal(a.status.ready, true);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.1\.1\.1/);
+    selected = 'b';
+    b.takeDefault();
+    assert.equal(b.status.ready, true, 'reselecting B left it unready');
+    assert.equal(b.status.why, null);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk'), /HostName 10\.2\.2\.2/);
+    assert.match(blockBody(read(), 'alexfoxtm-twindesk-mini'), /HostName 10\.2\.2\.2/);
+    assert.ok(fs.readFileSync(bKnown, 'utf8').includes(KEYLINE));
+    assert.equal(a.status.ready, true);
+    assertUpstream('reselect after a failed install');
+    assertDirectFileUntouched('reselect after a failed install');
+  } finally {
+    chmodBack(bKnown);
   }
 });
