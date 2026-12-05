@@ -198,29 +198,83 @@ function valueStart(view, i) {
   return keywordAt(view, k, 'by') ? k + 2 : -1;
 }
 
+// The last offset of the if, when or try expression at k in a view, with its else, its entries, or its
+// catch and finally blocks, any of which may start on a later line.
+function eagerEnd(view, k) {
+  const blanks = (p) => { while (p < view.length && /\s/.test(view[p])) p++; return p; };
+  if (keywordAt(view, k, 'if')) return branch(view, k)[1];
+  const when = keywordAt(view, k, 'when');
+  let p = blanks(k + (when ? 4 : 3));
+  if (when && view[p] === '(') p = blanks(closing(view, p) + 1);
+  if (view[p] !== '{') return expressionEnd(view, k);
+  let end = closing(view, p);
+  while (!when) {
+    p = blanks(end + 1);
+    if (keywordAt(view, p, 'catch')) {
+      p = blanks(p + 5);
+      if (view[p] === '(') p = blanks(closing(view, p) + 1);
+    } else if (keywordAt(view, p, 'finally')) p = blanks(p + 7);
+    else break;
+    if (view[p] !== '{') break;
+    end = closing(view, p);
+  }
+  return end;
+}
+
+// Whether the { at open in a view starts a lambda that stands as a statement, with any annotations or
+// label in front of it (@Composable { … }, slot@{ … }): after the { of a block or lambda, after a ; or a
+// lambda's ->, or first on its line after a name, a literal or a }. Kotlin does not run such a lambda
+// where it stands; it is the value of the block around it, or unused. A { after an if's ), else, try,
+// finally or a when entry's -> opens a block, annotated or labeled too, and one first on the line after
+// a call is that call's trailing lambda.
+function lambdaStatement(view, open) {
+  const back = (k) => { while (k >= 0 && /\s/.test(view[k])) k--; return k; };
+  const nameStart = (k) => { while (k >= 0 && (NAME_CHAR.test(view[k]) || view[k] === '.')) k--; return k + 1; };
+  let start = open;
+  let k = back(open - 1);
+  if (view[k] === '@' && NAME_CHAR.test(view[k - 1] || '')) { start = nameStart(k - 1); k = back(start - 1); }
+  for (;;) {
+    const end = view[k] === ')' ? back(enclosing(view, k) - 1) : k;
+    const s = nameStart(end);
+    if (s > end || view[s - 1] !== '@') break;
+    start = s - 1;
+    k = back(start - 1);
+  }
+  if (view[k] === '{' || view[k] === ';') return true;
+  if (view[k] === '>' && view[k - 1] === '-') {
+    const around = enclosing(view, k - 1);
+    return !(view[around] === '{' && opensWhen(view, around));
+  }
+  if (!/[\r\n]/.test(view.slice(k + 1, start))) return false;
+  if (view[k] === '}' || view[k] === '"' || view[k] === "'") return true;
+  const token = view.slice(nameStart(k), k + 1);
+  return token !== '' && !['else', 'try', 'finally', 'do', 'when', 'object', 'init'].includes(token);
+}
+
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
 // = or by) has a lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its
 // name is used, so it runs only when the name is used somewhere that runs itself: outside the skip
 // ranges and outside other content that does not run. A value that is a when, an if or a try runs at
-// once: its braces are blocks of code. With lambdas only, just a value that is a lambda itself (val row =
-// { … }, @Composable { … }) counts, not one handed to a call (run { … }, which may run at once). A named
-// argument's label (Column(content = …)), an assignment, a callable reference (Tab::title) and a member
-// (x.content) are not uses; a call after a receiver (this.content()) is, since it may run a local with a
-// receiver type.
-function deadContent(view, skip, lambdas = false) {
+// once, since its braces are blocks of code; only a lambda standing as a statement in it (if (c) { { … } }
+// else null) runs where the name is used. A named argument's label (Column(content = …)), an
+// assignment, a callable reference (Tab::title) and a member (x.content) are not uses; a call after a
+// receiver (this.content()) is, since it may run a local with a receiver type.
+function deadContent(view, skip) {
   let dead = [];
   const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)', 'gu');
   for (const m of view.matchAll(re)) {
     let k = valueStart(view, m.index + m[0].length);
     if (k < 0) continue;
     while (k < view.length && /\s/.test(view[k])) k++;
-    if (['when', 'if', 'try'].some((word) => keywordAt(view, k, word))) continue;
-    if (lambdas && !/^(?:@[\p{L}_][\p{L}\p{Nd}_.]*\s*)*\{/u.test(view.slice(k, k + 200))) continue;
-    const last = expressionEnd(view, k);
+    const eager = ['when', 'if', 'try'].some((word) => keywordAt(view, k, word));
+    const last = eager ? Math.max(expressionEnd(view, k), eagerEnd(view, k)) : expressionEnd(view, k);
     if (!view.slice(k, last + 1).includes('{')) continue;
     const use = new RegExp(NAME_START + '(?<!::)(?:(?<!\\.)' + m[1] + '(?![\\p{L}\\p{Nd}_])(?!\\s*=(?!=))|' + m[1] + '(?=\\s*[({]))', 'gu');
     const uses = [...view.matchAll(use)].map((u) => u.index).filter((u) => u < m.index || u > last);
-    dead.push({ range: [m.index, last], uses });
+    if (!eager) { dead.push({ range: [m.index, last], uses }); continue; }
+    for (let o = view.indexOf('{', k); o >= 0 && o <= last; o = view.indexOf('{', o + 1)) {
+      if (lambdaStatement(view, o)) dead.push({ range: [o, closing(view, o)], uses });
+    }
   }
   const inside = (i, ranges) => ranges.some(([a, b]) => i >= a && i <= b);
   for (;;) {
@@ -587,7 +641,7 @@ function withoutOuter(view, open) {
   const head = braceHeader(view, open);
   return /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u.test(head)
     || /(?:^|[^\p{L}\p{Nd}_.:])object\s+[\p{L}_]/u.test(head)
-    || (instanceBody(view, open) && !/(?:^|[^\p{L}\p{Nd}_])inner(?![\p{L}\p{Nd}_])/u.test(head));
+    || (instanceBody(view, open) && !/(?:^|[^\p{L}\p{Nd}_])inner\s+(?:[\p{L}_][\p{L}\p{Nd}_]*\s+)*class(?![\p{L}\p{Nd}_])/u.test(head));
 }
 
 // The entries of the when whose { is at open in a view: each one's conditions (the trimmed texts
@@ -705,9 +759,8 @@ function settings(already) {
   const routing = best ? best[0] : -1;
   const holder = ownerOf(routing);
   if (!holder) throw new Error('gen-search: no when (tab) { Tab.X -> XPage(...) } found in a function');
-  // A when in a lambda that Page keeps in a val and never runs is not routing. One in a lambda handed to
-  // a call in a val's value (run { … }) is, since the call may run it at once.
-  const unused = deadContent(holder.view, [], true).map(([a, b]) => [holder.at + a, holder.at + b]);
+  // A when in Page's local content that does not run is not routing, read as the walk reads it.
+  const unused = deadContent(holder.view, []).map(([a, b]) => [holder.at + a, holder.at + b]);
   const whens = [];
   for (const open of [...tally.keys()].sort((a, b) => a - b)) {
     const outer = whens[whens.length - 1];
