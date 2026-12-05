@@ -216,9 +216,10 @@ function stampApp(appPath) {
   if (infoBuf.length >= 6 && infoBuf.subarray(0, 6).toString('ascii') === 'bplist') {
     fail('Info.plist is binary; refusing to stamp');
   }
-  const bundleId = plistString(infoBuf.toString('utf8'), 'CFBundleIdentifier');
+  const info = infoBuf.toString('utf8');
+  const bundleId = plistString(info, 'CFBundleIdentifier');
   if (bundleId !== BUNDLE_ID) fail(`refusing to stamp bundle id ${bundleId}`);
-  const exeName = plistString(infoBuf.toString('utf8'), 'CFBundleExecutable');
+  const exeName = plistString(info, 'CFBundleExecutable');
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}$/.test(exeName)) fail('CFBundleExecutable is not a single file name');
   const macos = path.join(appPath, 'Contents', 'MacOS');
   const executable = path.join(macos, exeName);
@@ -234,11 +235,12 @@ function stampApp(appPath) {
     if (seen.has(key)) fail('fat archive repeats an architecture');
     seen.add(key);
     const uuid = uuidForSlice(original, slice);
-    if (uuids.some((row) => row.uuid === formatUuid(uuid))) fail('architectures produced the same UUID');
+    const text = formatUuid(uuid);
+    if (uuids.some((row) => row.uuid === text)) fail('architectures produced the same UUID');
     uuid.copy(next, slice.uuidOff);
     uuids.push({
       arch: archName(slice.cputype, slice.cpusubtype),
-      uuid: formatUuid(uuid),
+      uuid: text,
       offset: slice.uuidOff,
     });
   }

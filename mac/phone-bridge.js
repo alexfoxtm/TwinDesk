@@ -1145,9 +1145,10 @@ class PhoneBridge extends EventEmitter {
   _crossCtl() {
     const c = this._cross;
     if (!c) return;
+    const ctl = this.ctl;
     let kind = 'none';
-    if (this.ctl && this.control && this.ctl === this.control) kind = 'scrcpy';
-    else if (this.ctl && this.ctl === this.input) kind = 'session';
+    if (ctl && this.control && ctl === this.control) kind = 'scrcpy';
+    else if (ctl && ctl === this.input) kind = 'session';
     if (c.ctl === 'none') c.ctl = kind;
     else if (kind !== 'none' && c.ctl !== kind) c.ctl = 'mixed';
   }
