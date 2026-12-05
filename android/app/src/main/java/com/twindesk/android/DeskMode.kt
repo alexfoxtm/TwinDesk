@@ -95,12 +95,17 @@ class DeskModeActivity : ComponentActivity() {
         awake = DeskScreenAwake(window)
         ContextCompat.registerReceiver(this, power, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         TwinService.start(this)
+        val fold = FoldWindow(this)
         setContent {
             val version by core.version.collectAsState()
             @Suppress("UNUSED_EXPRESSION") version
             val mediaEnabled = core.moduleOn("media")
             LaunchedEffect(mediaEnabled) { core.pcMedia.desk(resumed && mediaEnabled) }
-            Theme { DeskModeScreen(core, battery, plugged, ::finish, ::openFiles) }
+            Theme { fold.Content {
+                FoldLayout(Modifier.background(pal.content).safeDrawingPadding(), content = {
+                    DeskModeScreen(core, battery, plugged, ::finish, ::openFiles)
+                })
+            } }
         }
     }
 
@@ -152,7 +157,7 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
     val host = core.host
     val connected = host != null && core.link.connected
     val playing = core.pcMedia.now.takeIf { connected && core.moduleOn("media") }
-    BoxWithConstraints(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 650.dp
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),

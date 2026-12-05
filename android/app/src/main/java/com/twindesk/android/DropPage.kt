@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -116,7 +115,7 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
                     val label = if (to == "*") tr("Everyone") else members.firstOrNull { it.id == to }?.name ?: tr("one device")
                     Text("$label  ▾", color = pal.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true }.padding(horizontal = 8.dp, vertical = 8.dp))
-                    DropdownMenu(picking, { picking = false }) {
+                    FoldDropdownMenu(picking, { picking = false }, inContentPane = true) {
                         DropdownMenuItem({ Text(tr("Everyone")) }, { to = "*"; picking = false })
                         for (m in members.filter { it.online }) DropdownMenuItem({ Text(m.name) }, { to = m.id; picking = false })
                     }

@@ -17,10 +17,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.FileProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -76,11 +79,12 @@ class CaptureActivity : ComponentActivity() {
             paths.forEachIndexed { i, p -> if (File(p).isFile) pages.add(ScanPage(p, degs.getOrNull(i) ?: 0)) }
             pending = saved.getString("pending")?.takeIf { File(it).isFile }
         }
-        setContent {
-            Theme {
+        val fold = FoldWindow(this)
+        setContent { Theme { fold.Content {
+            FoldLayout(Modifier.background(pal.content).safeDrawingPadding(), content = {
                 ScanScreen(pages, DocScanPdf.saving, note, ::shot, ::removeLast, ::rotateLast, ::retake, ::savePdf, ::cancelScan)
-            }
-        }
+            })
+        } } }
         onBackPressedDispatcher.addCallback(this) {
             if (DocScanPdf.saving) return@addCallback
             cancelScan()

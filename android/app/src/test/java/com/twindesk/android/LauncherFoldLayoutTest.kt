@@ -47,7 +47,7 @@ class LauncherFoldLayoutTest {
     private val frames = BroadcastFrameClock()
 
     @OptIn(InternalComposeUiApi::class)
-    @Test fun launcherKeepsDeckDraftAndBackHistoryFromTabletopToBook() {
+    @Test fun launcherKeepsDeckDraftAndBackHistoryFromTabletopToBookToFlat() {
         val context = RuntimeEnvironment.getApplication()
         val core = core(context)
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
@@ -118,10 +118,14 @@ class LauncherFoldLayoutTest {
                     val currentEditor = dialog.window!!.decorView
                     assertSame(editor, currentEditor)
                     assertEquals("Unsaved fixture draft", label(currentEditor).config[SemanticsProperties.EditableText].text)
+                    poses.value = WindowLayoutInfo(emptyList())
+                    settle(content, currentEditor)
+                    assertEquals("Unsaved fixture draft", label(currentEditor).config[SemanticsProperties.EditableText].text)
                     click(currentEditor, "Cancel")
                     settle(content)
                     launcher.onBackPressedDispatcher.onBackPressed()
                     settle(content)
+                    assertTrue("Back on the flat inner window must keep the launcher open", !launcher.isFinishing)
                     assertTrue(nodes(content).any { hasText(it, "Deck") && it.config.getOrNull(SemanticsActions.OnClick) != null })
                     assertTrue(nodes(content).none { hasText(it, "Open Deck") })
                 }

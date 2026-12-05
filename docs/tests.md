@@ -10,6 +10,20 @@ Those other suites are real tests. They are outside the hosted gate. A change th
 
 Local command for a shared test, matching the header in the file: `node shared/test/<file>.js`. Mac fork-link tests use the node test runner: `node --test mac/test/fork-links.js`. Read the exit code from the log.
 
+Run the Android fold fixtures from `android/` with `./gradlew :app:testFullDebugUnitTest --tests '*FoldLayoutTest'`.
+
+### Foldable simulator checks
+
+Install an iOS simulator build made with Xcode 27.1 or later on iPhone Duo and a debug APK on a foldable Android AVD. Open the app through T3 Device. Change pose with the bound `agent-device fold closed`, `fold half-open`, and `fold open` commands. Take a new snapshot after each pose since the old coordinates refer to the previous window.
+
+| Pose | Expected |
+|---|---|
+| Closed | One column, with Pair and Search reachable. Android uses the bottom bar. The Duo's native tabs and side status area have their own space. |
+| Half-open | Check book and tabletop orientations. Page content stays clear of the hinge. A dialog and menu fit where their controls are reachable. In the computer viewer, inspect the picture and controls on opposite sides. Show the keyboard and confirm that Android's bottom bar remains usable if it moves to the upper pane. |
+| Unfolded | On Duo, Overview and Connection show their groups side by side when wide enough. On Android, the sidebar and selected page appear together. Enter a test address without submitting it, scroll, open and close the fold, and check the draft, scroll position, selection, and Back destination. |
+
+Use test profiles or a test peer for the pairing, Remote, and media checks. The Android fixtures cover window geometry and editor identity without a live peer.
+
 ## Existing coverage
 
 | Use case | Rule | Expected, including the deny | Evidence | Type | Status |
@@ -27,6 +41,7 @@ Local command for a shared test, matching the header in the file: `node shared/t
 | Embedded session attach | Control and TURN follow a witnessed engine | `claimIngress` requires the current generation. No login UI is opened | `mac/embedded-tailnet.js` · `mac/test/embedded-tailnet.test.js` | unit (engine request stubbed) | existing |
 | macOS permission prompts | Accessibility is asked by Electron main | The helper is not asked for Accessibility. Input Monitoring still asks the helper | `mac/test/permission-reset-entrypoints.js` | unit | existing |
 | Mesh auto-join | An already paired hub can introduce two guests with no second code | With auto-join on, M and P (each paired only to W) get a direct link and M stores P. With it off, there is no M–P link and no intro message. A forged grant is ignored | [multi-device.md](multi-device.md) · `windows/mesh/test/autojoin.test.js` | integration (loopback, test certs) | existing |
+| Android fold layout | Keep the viewer and launcher state while changing panes | A viewer and its editor keep their identity. Navigation and a Deck editor draft survive tabletop, book and flat. Back on the flat inner window returns to More. A keyboard-sized window keeps the bottom bar clear of the hinge | [FoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/FoldLayoutTest.kt) · [LauncherFoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/LauncherFoldLayoutTest.kt) | Robolectric (local) | existing |
 
 `mac/test/fork-links.js`, `mac/test/fork-identity.js`, `mac/test/fork-isolation.js`, and `mac/test/fork-ssh-isolation.test.js` are outside `test.yml`. They exist; the hosted gate does not run them.
 

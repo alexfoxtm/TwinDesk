@@ -331,7 +331,12 @@ class PeerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val what = intent.getStringExtra("what") ?: "messages"
-        setContent { Theme { PeerBrowse(Core.get(this), what) { finish() } } }
+        val fold = FoldWindow(this)
+        setContent { Theme { fold.Content {
+            FoldLayout(Modifier.background(pal.content).safeDrawingPadding(), content = {
+                PeerBrowse(Core.get(this@PeerActivity), what) { finish() }
+            })
+        } } }
     }
 
     companion object {

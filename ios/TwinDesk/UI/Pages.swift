@@ -13,7 +13,7 @@ struct ReceiveScreenView: View {
     @EnvironmentObject var ui: AppUI
 
     var body: some View {
-        PageScroll(title: tr("Receive screen")) {
+        PageScroll(title: tr("Receive screen"), columnBreakpoint: 720) {
             if !core.connected { NeedsComputer(what: tr("its screen")) }
             Columns {
                 VStack(alignment: .leading, spacing: 14) {
@@ -491,16 +491,23 @@ struct RemoteView: View {
 struct RemoteScreen: View {
     @EnvironmentObject var core: Core
     @EnvironmentObject var ui: AppUI
+    @Environment(\.duoHinge) private var hinge
     let mode: String
     @State private var host: WebHost?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            // Voice typing keeps inside the safe area and above the keyboard (its box and keys in
-            // sight while Dictation listens); the touchpad and gamepad take the whole screen.
-            if let h = host {
-                if mode == "voice" { WebPageView(host: h) } else { WebPageView(host: h).ignoresSafeArea() }
+        GeometryReader { geometry in
+            let safe = geometry.safeAreaInsets
+            let full = CGRect(origin: .zero, size: geometry.size)
+            let bleed = CGRect(x: -safe.leading, y: -safe.top,
+                               width: full.width + safe.leading + safe.trailing,
+                               height: full.height + safe.top + safe.bottom)
+            let available = hinge.panes(in: geometry)?.controls ?? (mode == "voice" || hinge != .unknown ? full : bleed)
+            ZStack {
+                Color.black.ignoresSafeArea()
+                // The same WebView keeps its focus and input state as the controls move below
+                // a tabletop hinge or into the cover display's safe area.
+                if let h = host { WebPageView(host: h).foldFrame(available) }
             }
         }
         .statusBarHidden(mode != "voice")

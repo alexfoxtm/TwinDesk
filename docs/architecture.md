@@ -26,6 +26,11 @@ Assumptions a review can check:
 
 Desktop `package.json` version and Android `versionName` in this tree are `3.3.2`. `CURRENT_PROJECT_VERSION` is `115`.
 
+### Mobile layout
+
+- iOS uses SwiftUI navigation, with UIKit and WKWebView for media and remote controls. On an unfolded iPhone Duo, Overview, Connection, and Receive Screen present two groups side by side when the safe area is wide enough. Compact widths and accessibility text sizes stack the groups in the same view hierarchy. At an active hinge, the navigation stack stays in one clear pane, the system keeps its native tab bar, and the computer viewer separates the picture from the controls. Remote, peer screen, and photo preview keep their interactive content in a clear pane. Build with the iOS 27.1 SDK or later for the reserved-region APIs. The deployment target remains iOS 16.
+- The Android phone app uses Material 3 Compose and Jetpack WindowManager. The cover has bottom navigation. A wide, non-compact-height window has a sidebar and detail, a half-open book uses the two sides of the hinge, and tabletop puts navigation below the page. When the keyboard leaves too little space below the hinge, the bottom bar moves into the page's clear pane. The current destination, saved page state, and Back history sit above these layouts. The screen viewer, Remote, peer screens and browser, scan review, Desk Mode, and Android share target use the same window fold data. In-app dialogs and menus constrain their actions to a clear pane.
+
 ## How a session is established
 
 Discovery on the LAN is UDP **47801**. The session is TLS (WSS) on TCP **47800**, pinned to the paired device's certificate, including USB (adb) and Bluetooth LE. Control messages are JSON. The guest sends `hello`; the host answers `welcome`. A field the other side does not know is ignored. Wire detail: [protocol.md](protocol.md). What each field turns on: [capabilities.md](capabilities.md).

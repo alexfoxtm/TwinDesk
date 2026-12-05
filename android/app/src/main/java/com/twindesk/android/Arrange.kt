@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -110,8 +109,9 @@ fun ArrangeDialog(store: Store, items: List<ArrangeItem>, barNow: Int, onClose: 
     val list = remember { mutableStateListOf<ArrangeItem>().apply { addAll(items) } }
     var bar by remember { mutableIntStateOf(barNow.coerceIn(NavOrder.MIN_BAR, NavOrder.MAX_BAR)) }
     var search by remember { mutableStateOf(NavOrder.searchButton(store)) }
-    AlertDialog(
+    FoldAlertDialog(
         onDismissRequest = onClose,
+        scrollText = false,
         containerColor = pal.card,
         title = { Text(tr("Arrange the pages"), color = pal.text) },
         text = {

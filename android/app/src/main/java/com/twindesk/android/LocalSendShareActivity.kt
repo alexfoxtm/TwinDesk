@@ -48,7 +48,10 @@ class LocalSendShareActivity : ComponentActivity() {
             core.localSend.start()
             core.localSend.refresh()
         }
-        setContent { Theme { Picker() } }
+        val fold = FoldWindow(this)
+        setContent { Theme { fold.Content {
+            FoldLayout(Modifier.background(pal.content).safeDrawingPadding(), content = { Picker() })
+        } } }
     }
 
     private fun sharedFiles(intent: Intent): List<Uri> = runCatching {
@@ -105,7 +108,7 @@ class LocalSendShareActivity : ComponentActivity() {
         val ls = core.localSend
         val transfer = ls.transfers.firstOrNull { it.id == transferId }
         val sending = preparing || transfer?.live == true
-        Box(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
                 PageHead(getString(R.string.label_send_nearby), trCount(uris.size, "file"))
                 when {

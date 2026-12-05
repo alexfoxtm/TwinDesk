@@ -17,13 +17,14 @@ struct OverviewView: View {
 
     var body: some View {
         PageScroll(title: tr("Overview"), columnBreakpoint: 720) {
-            Hero(overview: true)
             Columns {
+                Hero(overview: true)
                 if core.connected { actions }
                 if core.connected && core.mesh.devices.count >= 2 { MeshCard() }
                 else { ComputersCard() }
                 if core.connected && (core.dev.can.contains(.volume) || core.dev.can.contains(.lock)) { controls }
             } right: {
+                if UIDevice.current.userInterfaceIdiom != .pad || width != .regular { SearchFieldButton() }
                 if core.connected { VideoHandoffCard() }
                 if core.connected, let n = core.media.now { NowPlayingCard(now: n) }
                 if core.connected { UnlockCard() }
@@ -32,7 +33,6 @@ struct OverviewView: View {
             // At the bottom: this TwinDesk runs out within 7 days (its own provisioning profile); off in App refresh.
             // Only for a TwinDesk a computer installed (AltStore and SideStore refresh their own).
             if core.signer.homeCard, core.signer.mine, Signer.expires > 0, Signer.expires - Date().timeIntervalSince1970 < 7 * 86400 { ExpiryCard() }
-            if UIDevice.current.userInterfaceIdiom != .pad || width != .regular { SearchFieldButton() }
         }
         .onAppear { core.computers.look(true); core.mesh.look(true) }
         .onDisappear { core.computers.look(false); core.mesh.look(false) }

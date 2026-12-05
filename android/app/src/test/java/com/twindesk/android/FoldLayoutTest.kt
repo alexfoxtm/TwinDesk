@@ -126,6 +126,7 @@ class FoldLayoutTest {
             if (home) {
                 checkFold(null, 800, 1000, IntRect(0, 0, 800, 928), IntRect(0, 928, 800, 1000))
                 checkFold(horizontal, 800, 1000, IntRect(0, 0, 800, 481), IntRect(0, 928, 800, 1000))
+                checkFold(horizontal, 800, 520, IntRect(0, 0, 800, 409), IntRect(0, 409, 800, 481))
                 checkFold(vertical, 800, 1000, IntRect(390, 0, 800, 1000), IntRect(0, 928, 390, 1000))
             } else {
                 checkFold(horizontal.copy(halfOpen = false), 800, 1000, whole, whole)

@@ -477,13 +477,11 @@ struct Columns<Left: View, Right: View>: View {
     @ViewBuilder var right: () -> Right
 
     var body: some View {
-        if wide {
-            HStack(alignment: .top, spacing: 20) {
-                VStack(spacing: 16) { left() }.frame(maxWidth: .infinity)
-                VStack(spacing: 16) { right() }.frame(maxWidth: .infinity)
-            }
-        } else {
-            VStack(spacing: 16) { left(); right() }
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+                          : AnyLayout(VStackLayout(spacing: 16))
+        layout {
+            VStack(spacing: 16) { left() }.frame(maxWidth: .infinity)
+            VStack(spacing: 16) { right() }.frame(maxWidth: .infinity)
         }
     }
 }

@@ -57,10 +57,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.layout.offset
@@ -91,6 +89,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,10 +105,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -394,17 +394,28 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     val hinge = LocalWindowHinge.current.value
     val folded = hinge?.splitsWindow == true
     val book = folded && hinge.vertical
-    val wide = !folded && LocalConfiguration.current.screenWidthDp >= 600
+    val config = LocalConfiguration.current
+    val mediumWidth = config.screenWidthDp >= 600
+    val wide = !folded && mediumWidth && config.screenHeightDp >= 480
     // A book fold gives the controls pane a full-height side, so the sidebar lives there. A tabletop
     // fold keeps the bottom bar in the lower pane. Width, not the device model, decides the rest.
     val sideNav = wide || book
-    val showDock = sideNav || (folded && !book && LocalConfiguration.current.screenWidthDp >= 600)
+    val showDock = sideNav || (folded && mediumWidth)
+    val history = rememberSaveable(saver = listSaver(
+        save = { entries -> entries.map { (page, overflow) -> if (overflow) "+${page.name}" else page.name } },
+        restore = { values -> androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>().apply {
+            for (value in values) {
+                Tab.entries.firstOrNull { it.name == value.removePrefix("+") }?.let { add(it to value.startsWith("+")) }
+            }
+        } },
+    )) { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
+    val pageState = rememberSaveableStateHolder()
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
     if (!shell.adbOff) adbAsked = false
     if (shell.adbOff && !adbAsked && !shell.ble && !core.store.flag("adb.noAsk", false)) {
         val name = shell.debugHost
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = { adbAsked = true },
             containerColor = pal.card,
             title = { Text(tr("Turn on wireless debugging"), color = pal.text) },
@@ -433,7 +444,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     // only on the notification and the Connection page.
     if (shell.ringing) {
         val who = shell.hostName ?: tr("Your computer")
-        AlertDialog(
+        FoldAlertDialog(
             onDismissRequest = {},
             containerColor = pal.card,
             title = { Text(tr("Ringing"), color = pal.text) },
@@ -504,13 +515,8 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     }
     // A history's own view (History.kt): from its page or an Overview shortcut.
     History.view.value?.let { what -> return FoldLayout(content = { CoreUpdates(core) { HistoryScreen(core, it, what) } }) }
-    // Keep the open page and its back history in the same composition slots through a pose change.
-    val history = remember { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
-    val pageState = rememberSaveableStateHolder()
     val go = { t: Tab, m: Boolean ->
-        // A flat tablet keeps every destination in the sidebar, so Back is the system's. A phone and
-        // either fold keep the stack, including after the window turns from tabletop into a book.
-        if (!wide && (tab to more) != (t to m)) {
+        if ((tab to more) != (t to m)) {
             history.add(tab to more)
             if (history.size > 40) history.removeAt(0)
         }
@@ -522,7 +528,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { go(it, false) }
         }
     })
-    androidx.activity.compose.BackHandler(enabled = !wide && history.isNotEmpty()) {
+    androidx.activity.compose.BackHandler(enabled = history.isNotEmpty()) {
         var back = history.removeAt(history.lastIndex)
         while (!shown(core, back.first) && history.isNotEmpty()) back = history.removeAt(history.lastIndex)
         if (shown(core, back.first)) { tab = back.first; more = back.second }
@@ -542,9 +548,9 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                     )
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.fillMaxSize()) { go(it, false) } }
-                    else pageState.SaveableStateProvider(tab.name) {
-                        Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) go(it, false) }
+                    pageState.SaveableStateProvider(if (more) "more" else tab.name) {
+                        if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.fillMaxSize()) { go(it, false) } }
+                        else Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) go(it, false) }
                     }
                 }
                 if (showDock) AuroraCommandBar(
@@ -852,15 +858,21 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
 
 @Composable
 private fun WorkspaceColumns(leading: @Composable () -> Unit, trailing: @Composable () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Use the pane's width after sidebar, hinge and page insets. Each group needs room for its controls.
-        if (maxWidth >= 570.dp && LocalDensity.current.fontScale <= 1.3f) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(Modifier.weight(1f)) { leading() }
-                Column(Modifier.weight(1f)) { trailing() }
-            }
-        } else {
-            Column { leading(); trailing() }
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        Column { leading() }
+        Column { trailing() }
+    }) { children, constraints ->
+        val width = constraints.maxWidth
+        val sideBySide = width >= 570.dp.roundToPx() && fontScale <= 1.3f
+        val gap = if (sideBySide) 16.dp.roundToPx() else 0
+        val aWidth = if (sideBySide) (width - gap) / 2 else width
+        val bWidth = if (sideBySide) width - gap - aWidth else width
+        val a = children[0].measure(Constraints.fixedWidth(aWidth))
+        val b = children[1].measure(Constraints.fixedWidth(bWidth))
+        val height = if (sideBySide) maxOf(a.height, b.height) else a.height + b.height
+        layout(width, height) {
+            a.placeRelative(0, 0)
+            b.placeRelative(if (sideBySide) aWidth + gap else 0, if (sideBySide) 0 else a.height)
         }
     }
 }
@@ -950,7 +962,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
                 IconButton(onClick = { accountMenu = true }) {
                     Icon(Ico.more, contentDescription = tr("Network account"), tint = pal.muted)
                 }
-                DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
+                FoldDropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }, inContentPane = true) {
                     if (connection && status.state == "running") DropdownMenuItem(
                         text = {
                             Column {
@@ -1536,8 +1548,7 @@ private fun ScreenPage(core: Core, v: Int) {
         }
         if (s.remote) {
             if (modes.isNotEmpty()) MacRow(tr("Mode"), if ("extend" in modes) tr("Extend uses this device as a second display for {name}", "name" to name) else "") {
-                // A phone: Mirror and Extend across the row's width, under the label.
-                SingleChoiceSegmentedButtonRow(if (LocalConfiguration.current.screenWidthDp < 600) Modifier.fillMaxWidth() else Modifier) {
+                PaneSegments {
                     modes.forEachIndexed { i, m ->
                         val label = if (m == "mirror") tr("Mirror") else tr("Extend")
                         val selected = sharing && (mode == m || (m == "mirror" && mode == "custom" && displayId.isNotEmpty()))
@@ -1583,7 +1594,7 @@ private fun ScreenPage(core: Core, v: Int) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         // The same setting as Share screen › Resolution on the computer (pair.sync "res"): either side changes both.
         MacRow(tr("Resolution"), tr("The same as Share screen › Resolution on {name}", "name" to name), first = true) {
-            SingleChoiceSegmentedButtonRow(if (LocalConfiguration.current.screenWidthDp < 600) Modifier.fillMaxWidth() else Modifier) {
+            PaneSegments {
                 val sizes = listOf(1080 to "1080p", 1440 to "1440p", 2160 to "4K", 0 to tr("Full"))
                 sizes.forEachIndexed { i, (h, label) ->
                     SegmentedButton(selected = res == h.toString(), onClick = { core.sync.setValue("res", h) }, shape = SegmentedButtonDefaults.itemShape(i, sizes.size)) { Text(label, maxLines = 1) }
@@ -1592,6 +1603,16 @@ private fun ScreenPage(core: Core, v: Int) {
         }
         SwitchRow(tr("{name}’s sound with the screen", "name" to name), tr("When {name} shares audio with its screen", "name" to name), core.store.flag("screen.sound", false)) { s.setOpt("screen.sound", it) }
         SwitchRow(tr("Smooth motion"), tr("Smoother playback with about one frame of added delay"), core.store.flag("screen.smooth", false)) { s.setOpt("screen.smooth", it) }
+    }
+}
+
+@Composable
+private fun PaneSegments(content: @Composable androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.() -> Unit) {
+    BoxWithConstraints {
+        SingleChoiceSegmentedButtonRow(
+            modifier = if (maxWidth < 600.dp) Modifier.fillMaxWidth() else Modifier,
+            content = content,
+        )
     }
 }
 

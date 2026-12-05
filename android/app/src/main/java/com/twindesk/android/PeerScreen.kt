@@ -45,6 +45,16 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.viewinterop.AndroidView
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
@@ -63,6 +73,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 object PeerScreen {
     private val main = Handler(Looper.getMainLooper())
@@ -872,7 +883,7 @@ class PeerCaptureService : Service() {
 }
 
 // The other phone's screen, full screen. Back closes it (and the other phone stops).
-class PeerViewActivity : Activity(), SurfaceHolder.Callback {
+class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var view: SurfaceView
     private lateinit var label: TextView
     private lateinit var frame: FrameLayout
@@ -891,8 +902,23 @@ class PeerViewActivity : Activity(), SurfaceHolder.Callback {
         label = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(48, 48, 48, 48) }
         frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
         frame.addView(label, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        setContentView(frame)
-        MirrorRail(this) { view }.attach() // the side rail: Auto-rotate, Screenshot
+        frame.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            val (w, h) = size
+            if (w > 0 && h > 0 && (r - l != oldR - oldL || b - t != oldB - oldT)) fit(w, h)
+        }
+        val fold = FoldWindow(this)
+        val rail = MirrorRail(this) { view }
+        setContent { fold.Content {
+            FoldLayout(Modifier.background(androidx.compose.ui.graphics.Color.Black).safeDrawingPadding(), content = {
+                AndroidView({ frame }, Modifier.fillMaxSize().onGloballyPositioned {
+                    val origin = it.positionInWindow()
+                    val left = origin.x.roundToInt()
+                    val top = origin.y.roundToInt()
+                    rail.alignEdge(IntRect(left, top, left + it.size.width, top + it.size.height))
+                })
+            })
+        } }
+        rail.attach()
         view.holder.addCallback(this)
         val peer = Core.get(this).peer
         if (!peer.connected) { finish(); return }
@@ -1003,7 +1029,11 @@ class PeerViewActivity : Activity(), SurfaceHolder.Callback {
         val fw = frame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val fh = frame.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val k = minOf(fw.toDouble() / w, fh.toDouble() / h)
-        view.layoutParams = FrameLayout.LayoutParams((w * k).toInt(), (h * k).toInt(), Gravity.CENTER)
+        val playerWidth = (w * k).toInt()
+        val playerHeight = (h * k).toInt()
+        if (view.layoutParams.width != playerWidth || view.layoutParams.height != playerHeight) {
+            view.layoutParams = FrameLayout.LayoutParams(playerWidth, playerHeight, Gravity.CENTER)
+        }
     }
 }
 

@@ -392,6 +392,7 @@ struct PeerPhotosView: View {
             .overlay(alignment: .bottom) {
                 Button(tr("Save to this iPhone")) { core.peer.ask("media.save", ["ids": [w.id]]) { _ in }; viewing = nil }.primaryButton().padding()
             }
+            .modifier(FoldClearPane())
         }
     }
 
@@ -600,21 +601,26 @@ struct PeerScreenView: View {
         let _ = core.tick
         ZStack {
             Color.black.ignoresSafeArea()
-            LayerView(layer: core.peer.screen.layer).ignoresSafeArea()
-            if !core.peer.screenError.isEmpty {
-                Text(core.peer.screenError).foregroundStyle(.white).padding().background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
-            } else if core.peer.screen.size == .zero {
-                VStack(spacing: 10) {
-                    ProgressView().tint(.white)
-                    Text(tr("Allow it on {name}", ["name": core.peer.peerName])).foregroundStyle(.white.opacity(0.8))
+            ZStack {
+                LayerView(layer: core.peer.screen.layer)
+                if !core.peer.screenError.isEmpty {
+                    Text(core.peer.screenError).foregroundStyle(.white).padding().background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                } else if core.peer.screen.size == .zero {
+                    VStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text(tr("Allow it on {name}", ["name": core.peer.peerName])).foregroundStyle(.white.opacity(0.8))
+                    }
                 }
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            Button { core.peer.stopScreen(); dismiss() } label: {
-                Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle())
+            .overlay(alignment: .topTrailing) {
+                Button { core.peer.stopScreen(); dismiss() } label: {
+                    Image(systemName: "xmark").font(.headline)
+                        .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel(tr("Close"))
+                .padding()
             }
-            .padding()
+            .modifier(FoldClearPane())
         }
         .statusBarHidden()
         .onChange(of: core.peer.screenOn) { on in if !on { dismiss() } }

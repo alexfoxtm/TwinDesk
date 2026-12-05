@@ -10,6 +10,16 @@ import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -229,16 +239,16 @@ open class RemoteActivity : ComponentActivity() {
             }
         }
         host = h
-        if (mode == "voice") {
-            val frame = android.widget.FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.rgb(11, 11, 13)) }
-            frame.addView(h.view, android.widget.FrameLayout.LayoutParams(-1, -1))
-            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(frame) { v, ins ->
-                val b = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout())
-                v.setPadding(b.left, b.top, b.right, b.bottom)
-                WindowInsetsCompat.CONSUMED
+        val fold = FoldWindow(this)
+        setContent {
+            fold.Content {
+                val insets = if (mode == "voice") Modifier.safeDrawingPadding()
+                    else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+                FoldLayout(Modifier.background(Color(0xFF0B0B0D)).then(insets), useControlsPane = true, content = {
+                    AndroidView({ h.view }, Modifier.fillMaxSize())
+                })
             }
-            setContentView(frame)
-        } else setContentView(h.view)
+        }
     }
 
     // The presentation remote: the volume keys go back (up) and forward (down) a slide, as on a clicker.

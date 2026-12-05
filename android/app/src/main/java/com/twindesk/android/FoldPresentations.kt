@@ -54,7 +54,12 @@ internal fun foldedMenuPosition(pane: IntRect, anchor: IntRect, popup: IntSize, 
 }
 
 @Composable
-internal fun FoldDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun FoldDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    inContentPane: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val root = LocalView.current.rootView
     val hinge = LocalWindowHinge.current.value
     if (hinge?.splitsWindow != true) {
@@ -68,8 +73,9 @@ internal fun FoldDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, c
         val origin = IntOffset(cutout?.left ?: 0, cutout?.top ?: 0)
         val bounds = IntRect(origin.x, origin.y, root.width - (cutout?.right ?: 0), root.height - (cutout?.bottom ?: 0))
         if (bounds.width <= 0 || bounds.height <= 0) return
-        val controls = hinge.panes(origin, bounds.width, bounds.height)?.controls?.translate(origin) ?: bounds
-        val pane = controls.intersect(IntRect(visible.left, visible.top, visible.right, visible.bottom))
+        val panes = hinge.panes(origin, bounds.width, bounds.height)
+        val target = (if (inContentPane) panes?.content else panes?.controls)?.translate(origin) ?: bounds
+        val pane = target.intersect(IntRect(visible.left, visible.top, visible.right, visible.bottom))
         if (pane.width <= 0 || pane.height <= 0) return
         val provider = object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset =

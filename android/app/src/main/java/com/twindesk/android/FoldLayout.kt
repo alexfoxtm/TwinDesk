@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -100,6 +101,7 @@ internal fun FoldLayout(
     content: @Composable BoxScope.() -> Unit,
     controlsModifier: Modifier = Modifier,
     flatControls: FlatControls? = null,
+    useControlsPane: Boolean = false,
     controls: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val hinge = LocalWindowHinge.current
@@ -118,7 +120,10 @@ internal fun FoldLayout(
         val full = IntRect(0, 0, constraints.maxWidth, constraints.maxHeight)
         val panes = hinge.value.panes(origin, full.width, full.height)
         val controlsChild = children.getOrNull(1)
-        if ((panes == null || panes.content == panes.controls) && flatControls != null && controlsChild != null) {
+        // The IME can use nearly all of the tabletop's lower pane. Keep the bar
+        // with the page when the remaining space would clip its touch targets.
+        val shortBottomPane = flatControls == FlatControls.Bottom && panes != null && panes.controls.height < 72.dp.roundToPx()
+        if ((panes == null || panes.content == panes.controls || shortBottomPane) && flatControls != null && controlsChild != null) {
             val clear = panes?.content ?: full
             val sidebar = flatControls == FlatControls.Start
             val b = controlsChild.measure(
@@ -135,7 +140,7 @@ internal fun FoldLayout(
                 b.place(if (rtlSidebar) clear.right - b.width else clear.left, clear.top + if (sidebar) 0 else a.height)
             }
         } else {
-            val picture = panes?.content ?: full
+            val picture = (if (useControlsPane) panes?.controls else panes?.content) ?: full
             val actions = panes?.controls ?: full
             val a = children[0].measure(Constraints.fixed(picture.width, picture.height))
             val b = controlsChild?.measure(Constraints.fixed(actions.width, actions.height))
