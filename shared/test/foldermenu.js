@@ -28,11 +28,13 @@ fs.writeFileSync(file, 'x');
   assert.strictEqual(F.fromArgv(['x', '--send-files', dir]), null);
 
   const hex = Buffer.from(dir, 'utf8').toString('hex');
-  assert.strictEqual(F.fromUrl(`macshare://share-folder?h=${hex}`), dir);
-  assert.strictEqual(F.fromUrl('macshare://share-folder?h=zz'), '');
-  assert.strictEqual(F.fromUrl(`macshare://share-folder?h=${Buffer.from('rel').toString('hex')}`), '');
-  assert.strictEqual(F.fromUrl('macshare://send?p=/tmp'), null);
+  assert.strictEqual(F.fromUrl(`alexfoxtm-twindesk://share-folder?h=${hex}`), dir);
+  assert.strictEqual(F.fromUrl('alexfoxtm-twindesk://share-folder?h=zz'), '');
+  assert.strictEqual(F.fromUrl(`alexfoxtm-twindesk://share-folder?h=${Buffer.from('rel').toString('hex')}`), '');
+  assert.strictEqual(F.fromUrl('alexfoxtm-twindesk://send?p=/tmp'), null);
   assert.strictEqual(F.fromUrl('not a url'), null);
+  assert.strictEqual(F.fromUrl(`macshare://share-folder?h=${hex}`), null);
+  assert.strictEqual(F.sendFromUrl(`macshare://send-files?h=${hex}`), null);
 
   // Share folder opens the sheet (shared/folders-host.js); Share adds the folder with the devices picked
   const { foldersHost } = require('../folders-host.js');
@@ -77,12 +79,14 @@ fs.writeFileSync(file, 'x');
   assert.strictEqual(finder.install({ dir: qa }), true);
   assert.strictEqual(finder.install({ dir: qa }), false, 'unchanged: not written again');
   const wf = fs.readFileSync(path.join(qa, 'document.wflow'), 'utf8');
-  assert.ok(wf.includes('/usr/bin/open -g "macshare://share-folder?h='));
+  assert.ok(wf.includes('/usr/bin/open -g "alexfoxtm-twindesk://share-folder?h='));
   assert.ok(fs.readFileSync(path.join(qa, 'Info.plist'), 'utf8').includes('<string>public.folder</string>'));
   if (process.platform !== 'win32') {
     const out = require('child_process').execFileSync('/bin/sh', ['-c', finder.script('echo'), 'sh', dir, file], { encoding: 'utf8' }).trim().split('\n');
     assert.strictEqual(out.length, 1, 'folders only');
     assert.strictEqual(F.fromUrl(out[0]), dir);
+    const send = require('child_process').execFileSync('/bin/sh', ['-c', finder.script('echo', 'send'), 'sh', file], { encoding: 'utf8' }).trim();
+    assert.strictEqual(F.sendFromUrl(send), file);
   }
 
   fs.rmSync(root, { recursive: true, force: true });

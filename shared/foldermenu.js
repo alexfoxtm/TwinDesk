@@ -6,7 +6,7 @@
 // through their Files app (shared/foldershare.js).
 //   Windows, Linux: TwinDesk is started with `--td share <folder>` (a running one gets it as
 //                   second-instance argv).
-//   Mac:            macshare://share-folder?h=<the path's UTF-8 bytes in hex> (open-url), hex so a
+//   Mac:            alexfoxtm-twindesk://share-folder?h=<the path's UTF-8 bytes in hex> (open-url), hex so a
 //                   Quick Action's script needs no escaping.
 'use strict';
 
@@ -30,10 +30,11 @@ function fromArgv(argv) {
   return path.isAbsolute(dir) && dir.length <= MAX_PATH && isDir(dir) ? path.resolve(dir) : '';
 }
 
-// macshare://share-folder?h=…: the folder ('' when it isn't one), or null when it isn't ours.
+// alexfoxtm-twindesk://share-folder?h=…: the folder ('' when it isn't one), or null when it isn't ours.
 function fromUrl(url) {
   let u;
   try { u = new URL(String(url)); } catch { return null; }
+  if (u.protocol !== 'alexfoxtm-twindesk:') return null;
   if (u.host !== 'share-folder' && u.pathname.replace(/^\/+/, '') !== 'share-folder') return null;
   const h = u.searchParams.get('h') || '';
   if (!/^(?:[0-9a-fA-F]{2}){1,1000}$/.test(h)) return '';
@@ -41,10 +42,11 @@ function fromUrl(url) {
   return path.isAbsolute(dir) && dir.length <= MAX_PATH && isDir(dir) ? path.resolve(dir) : '';
 }
 
-// macshare://send-files?h=… (Finder › Send with TwinDesk): the file or folder ('' when it isn't one), or null.
+// alexfoxtm-twindesk://send-files?h=… (Finder › Send with TwinDesk): the file or folder ('' when it isn't one), or null.
 function sendFromUrl(url) {
   let u;
   try { u = new URL(String(url)); } catch { return null; }
+  if (u.protocol !== 'alexfoxtm-twindesk:') return null;
   if (u.host !== 'send-files' && u.pathname.replace(/^\/+/, '') !== 'send-files') return null;
   const h = u.searchParams.get('h') || '';
   if (!/^(?:[0-9a-fA-F]{2}){1,1000}$/.test(h)) return '';
