@@ -4,7 +4,9 @@ package com.twindesk.android
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
@@ -18,7 +20,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -102,10 +107,14 @@ internal fun FoldLayout(
     controlsModifier: Modifier = Modifier,
     flatControls: FlatControls? = null,
     useControlsPane: Boolean = false,
+    controlsPaneMin: Dp = Dp.Unspecified,
     controls: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val hinge = LocalWindowHinge.current
     var origin by remember { mutableStateOf(IntOffset.Zero) }
+    val density = LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    val windowHeight = LocalView.current.rootView.height
     Layout(
         modifier = modifier.fillMaxSize().onGloballyPositioned {
             val p = it.positionInWindow()
@@ -140,7 +149,16 @@ internal fun FoldLayout(
                 b.place(if (rtlSidebar) clear.right - b.width else clear.left, clear.top + if (sidebar) 0 else a.height)
             }
         } else {
-            val picture = (if (useControlsPane) panes?.controls else panes?.content) ?: full
+            val minControls = if (controlsPaneMin == Dp.Unspecified) 0 else controlsPaneMin.roundToPx()
+            val covered = if (minControls == 0 || panes == null) 0
+                else controlsImeCover(origin.y + panes.controls.bottom, panes.controls.height, windowHeight, imeBottom)
+            // A vertical hinge gives both panes the same height, so only a short
+            // tabletop lower pane moves the page. The 72dp check above is the
+            // navigation row. Voice and the touchpad pass a taller minimum, and
+            // the inset is only what a resize has not already taken off this layout.
+            val shortControls = minControls > 0 && panes != null && panes.controls.top > panes.content.top &&
+                panes.controls.height - covered < minControls
+            val picture = (if (useControlsPane && !shortControls) panes?.controls else panes?.content) ?: full
             val actions = panes?.controls ?: full
             val a = children[0].measure(Constraints.fixed(picture.width, picture.height))
             val b = controlsChild?.measure(Constraints.fixed(actions.width, actions.height))
@@ -150,4 +168,9 @@ internal fun FoldLayout(
             }
         }
     }
+}
+
+private fun controlsImeCover(paneBottom: Int, paneHeight: Int, windowHeight: Int, imeHeight: Int): Int {
+    if (imeHeight <= 0 || windowHeight <= 0 || paneHeight <= 0) return 0
+    return paneImeOverlap(paneBottom, paneHeight, windowHeight, imeHeight)
 }

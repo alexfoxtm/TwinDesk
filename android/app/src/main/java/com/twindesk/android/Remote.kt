@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -189,6 +191,13 @@ class Remote(core: Core) : Feature(core) {
     }
 }
 
+// remote.css, in CSS pixels (one dp in the WebView). Voice: #top 48, #voice-view
+// padding 12 and 14, #voice-card min-height 140, the 12px gap, #voice-keys 50.
+// Touchpad: #top 48, #pad-view padding 10 and 14, #keys 40, two 10px gaps, #pad
+// min-height 120, #clicks 64. Gamepad, air, and present are not this stack.
+internal val RemoteVoicePaneMin = (48 + 12 + 140 + 12 + 50 + 14).dp
+internal val RemotePadPaneMin = (48 + 10 + 40 + 10 + 120 + 10 + 64 + 14).dp
+
 // Full screen: the touchpad and keyboard (any way up), the gamepad (held sideways), or voice typing.
 class MacWidgetTouchpadActivity : RemoteActivity()
 
@@ -244,7 +253,13 @@ open class RemoteActivity : ComponentActivity() {
             fold.Content {
                 val insets = if (mode == "voice") Modifier.safeDrawingPadding()
                     else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
-                FoldLayout(Modifier.background(Color(0xFF0B0B0D)).then(insets), useControlsPane = true, content = {
+                // Gamepad, air, and present stay in the lower pane: they are not this chrome.
+                val paneMin = when (mode) {
+                    "voice" -> RemoteVoicePaneMin
+                    "pad" -> RemotePadPaneMin
+                    else -> Dp.Unspecified
+                }
+                FoldLayout(Modifier.background(Color(0xFF0B0B0D)).then(insets), useControlsPane = true, controlsPaneMin = paneMin, content = {
                     AndroidView({ h.view }, Modifier.fillMaxSize())
                 })
             }

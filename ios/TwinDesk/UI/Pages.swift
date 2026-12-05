@@ -497,16 +497,12 @@ struct RemoteScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let safe = geometry.safeAreaInsets
-            let full = CGRect(origin: .zero, size: geometry.size)
-            let bleed = CGRect(x: -safe.leading, y: -safe.top,
-                               width: full.width + safe.leading + safe.trailing,
-                               height: full.height + safe.top + safe.bottom)
-            let available = hinge.panes(in: geometry)?.controls ?? (mode == "voice" || hinge != .unknown ? full : bleed)
+            let available = remotePane(mode, hinge: hinge, geometry: geometry)
             ZStack {
                 Color.black.ignoresSafeArea()
-                // The same WebView keeps its focus and input state as the controls move below
-                // a tabletop hinge or into the cover display's safe area.
+                // The same WebView keeps its focus and input state as it moves below
+                // a tabletop hinge, up when the keyboard shrinks that pane, or into
+                // the cover display's safe area.
                 if let h = host { WebPageView(host: h).foldFrame(available) }
             }
         }
@@ -534,6 +530,40 @@ struct RemoteScreen: View {
             Awake.hold("remote", false)
         }
     }
+}
+
+// remote.css, in points. Voice: toolbar 48, padding 12 and 14, card 140, gap 12, keys 50.
+// Touchpad: toolbar 48, padding 10 and 14, keys 40, two gaps of 10, pad 120, clicks 64.
+private func remoteControlsMinimum(_ mode: String) -> CGFloat? {
+    switch mode {
+    case "voice": return 48 + 12 + 140 + 12 + 50 + 14
+    case "pad": return 48 + 10 + 40 + 10 + 120 + 10 + 64 + 14
+    default: return nil
+    }
+}
+
+private func remotePane(_ mode: String, hinge: DuoHinge, geometry: GeometryProxy) -> CGRect {
+    let safe = geometry.safeAreaInsets
+    let full = CGRect(origin: .zero, size: geometry.size)
+    let bleed = CGRect(x: -safe.leading, y: -safe.top,
+                       width: full.width + safe.leading + safe.trailing,
+                       height: full.height + safe.top + safe.bottom)
+    // Voice stays inside the safe area. A known hinge, including the cover, does too.
+    // Old iOS reports no hinge, and the touchpad still bleeds under the bars.
+    let fallback = mode == "voice" || hinge != .unknown ? full : bleed
+    guard let panes = hinge.panes(in: geometry) else { return fallback }
+    // Gamepad, air, and present are not the voice card or the touchpad stack.
+    // A vertical hinge is the same height on both sides, so the page stays there.
+    guard let minimum = remoteControlsMinimum(mode), panes.controls.minY > panes.picture.minY else {
+        return panes.controls
+    }
+    let overlap = paneBottomOverlap(panes.controls.maxY, panes.controls.height, full.height, safe.bottom)
+    return panes.controls.height - overlap < minimum ? panes.picture : panes.controls
+}
+
+private func paneBottomOverlap(_ paneMaxY: CGFloat, _ paneHeight: CGFloat, _ viewHeight: CGFloat, _ bottomInset: CGFloat) -> CGFloat {
+    if bottomInset <= 0 || viewHeight <= 0 || paneHeight <= 0 { return 0 }
+    return min(paneHeight, max(0, paneMaxY - (viewHeight - bottomInset)))
 }
 
 // The screen kept on while any of these asks for it (the viewer, the camera, the Remote, the Deck

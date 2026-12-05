@@ -2,15 +2,20 @@
 package com.twindesk.android
 
 import android.os.Looper
+import android.view.Gravity
+import android.view.SurfaceView
 import android.view.View
 import android.webkit.WebView
 import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -22,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -48,9 +54,34 @@ class FoldLayoutTest {
     fun viewerAndEditorStayMountedAndHomeNavigationMovesAcrossPanes() {
         checkPaneLayout(home = false)
         checkPaneLayout(home = true)
+        checkPaneLayout(remote = true)
     }
 
-    private fun checkPaneLayout(home: Boolean) {
+    @Test
+    fun peerPictureMeasuresTheSurfaceToTheFrameItIsGiven() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val frame = PeerPictureFrame(controller.get())
+            val surface = SurfaceView(controller.get())
+            frame.addView(surface, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+            frame.videoWidth = 1080
+            frame.videoHeight = 1920
+            fun check(width: Int, height: Int) {
+                val fitted = checkNotNull(fittedPlayerSize(width, height, 1080, 1920))
+                frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                frame.layout(0, 0, width, height)
+                assertEquals(fitted.first, surface.width)
+                assertEquals(fitted.second, surface.height)
+            }
+            check(800, 1000)
+            val tall = surface.height
+            check(800, 481)
+            assertTrue(surface.height < tall)
+        }
+    }
+
+    private fun checkPaneLayout(home: Boolean = false, remote: Boolean = false) {
         val hinge = mutableStateOf<WindowHinge?>(null)
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
@@ -67,16 +98,25 @@ class FoldLayoutTest {
                 val y = position.y.roundToInt()
                 return IntRect(x, y, x + coordinates.size.width, y + coordinates.size.height)
             }
+            val controlsContent: (@Composable BoxScope.() -> Unit)? = if (remote) null else {
+                {
+                    val size = if (home) Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp) else Modifier.fillMaxSize()
+                    AndroidView({ toolbar }, size.onGloballyPositioned { toolbarBounds = bounds(it) })
+                    if (!home) ViewerLoginEditor(editor, bar = false, keyboard = false)
+                }
+            }
             val compose = ComposeView(activity).apply {
                 setContent {
                     CompositionLocalProvider(LocalWindowHinge provides hinge) {
-                        FoldLayout(flatControls = if (home) FlatControls.Bottom else null, content = {
-                            AndroidView({ mounts++; web }, Modifier.fillMaxSize().onGloballyPositioned { pictureBounds = bounds(it) })
-                        }, controls = {
-                            val size = if (home) Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp) else Modifier.fillMaxSize()
-                            AndroidView({ toolbar }, size.onGloballyPositioned { toolbarBounds = bounds(it) })
-                            if (!home) ViewerLoginEditor(editor, bar = false, keyboard = false)
-                        })
+                        FoldLayout(
+                            flatControls = if (home) FlatControls.Bottom else null,
+                            useControlsPane = remote,
+                            controlsPaneMin = if (remote) RemotePadPaneMin else Dp.Unspecified,
+                            content = {
+                                AndroidView({ mounts++; web }, Modifier.fillMaxSize().onGloballyPositioned { pictureBounds = bounds(it) })
+                            },
+                            controls = controlsContent,
+                        )
                     }
                 }
             }
@@ -102,8 +142,8 @@ class FoldLayoutTest {
                 }
                 assertEquals("number of WebView mounts", 1, mounts)
                 assertEquals(picture, pictureBounds)
-                assertEquals(controls, toolbarBounds)
-                if (!home) {
+                if (!remote) assertEquals(controls, toolbarBounds)
+                if (!home && !remote) {
                     val actual = IntArray(2).also(editor::getLocationInWindow)
                     val editorWidth = minOf(480, controls.width)
                     assertEquals(origin[0] + controls.left + (controls.width - editorWidth) / 2, actual[0])
@@ -123,7 +163,12 @@ class FoldLayoutTest {
             val whole = IntRect(0, 0, 800, 1000)
             val horizontal = WindowHinge(local(IntRect(0, 481, 800, 496)), false, true, true, true)
             val vertical = WindowHinge(local(IntRect(390, 0, 390, 1000)), true, true, true, false)
-            if (home) {
+            if (remote) {
+                checkFold(null, 800, 1000, whole, whole)
+                checkFold(horizontal, 800, 1000, IntRect(0, 496, 800, 1000), whole)
+                // 200px under the hinge is more than the 72dp bar and less than the touchpad stack.
+                checkFold(horizontal, 800, 696, IntRect(0, 0, 800, 481), whole)
+            } else if (home) {
                 checkFold(null, 800, 1000, IntRect(0, 0, 800, 928), IntRect(0, 928, 800, 1000))
                 checkFold(horizontal, 800, 1000, IntRect(0, 0, 800, 481), IntRect(0, 928, 800, 1000))
                 checkFold(horizontal, 800, 520, IntRect(0, 0, 800, 409), IntRect(0, 409, 800, 481))

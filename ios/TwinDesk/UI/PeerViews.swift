@@ -387,12 +387,14 @@ struct PeerPhotosView: View {
         .sheet(item: Binding(get: { viewing.map { Wrap(id: $0) } }, set: { viewing = $0?.id })) { w in
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let b = big { Image(uiImage: b).resizable().scaledToFit() } else { ProgressView() }
+                ZStack {
+                    if let b = big { Image(uiImage: b).resizable().scaledToFit() } else { ProgressView() }
+                }
+                .overlay(alignment: .bottom) {
+                    Button(tr("Save to this iPhone")) { core.peer.ask("media.save", ["ids": [w.id]]) { _ in }; viewing = nil }.primaryButton().padding()
+                }
+                .modifier(FoldClearPane())
             }
-            .overlay(alignment: .bottom) {
-                Button(tr("Save to this iPhone")) { core.peer.ask("media.save", ["ids": [w.id]]) { _ in }; viewing = nil }.primaryButton().padding()
-            }
-            .modifier(FoldClearPane())
         }
     }
 

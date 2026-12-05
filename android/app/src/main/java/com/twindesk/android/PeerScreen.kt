@@ -41,6 +41,7 @@ import android.view.Gravity
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View.MeasureSpec
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -882,30 +883,53 @@ class PeerCaptureService : Service() {
     }
 }
 
+internal fun fittedPlayerSize(frameWidth: Int, frameHeight: Int, videoWidth: Int, videoHeight: Int): Pair<Int, Int>? {
+    if (frameWidth <= 0 || frameHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return null
+    val scale = minOf(frameWidth.toDouble() / videoWidth, frameHeight.toDouble() / videoHeight)
+    return (videoWidth * scale).toInt() to (videoHeight * scale).toInt()
+}
+
+// The frame the peer picture is measured in. The surface's aspect is applied in
+// this pass, so a hinge shrink does not keep the previous pixel size.
+internal class PeerPictureFrame(context: Context) : FrameLayout(context) {
+    var videoWidth = 0
+    var videoHeight = 0
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val fitted = fittedPlayerSize(measuredWidth, measuredHeight, videoWidth, videoHeight) ?: return
+        var surface: SurfaceView? = null
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child is SurfaceView) surface = child
+        }
+        val picture = surface ?: return
+        val (width, height) = fitted
+        if (picture.measuredWidth == width && picture.measuredHeight == height) return
+        picture.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+    }
+}
+
 // The other phone's screen, full screen. Back closes it (and the other phone stops).
 class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var view: SurfaceView
     private lateinit var label: TextView
-    private lateinit var frame: FrameLayout
+    private lateinit var frame: PeerPictureFrame
     private val ready = CountDownLatch(1)
     @Volatile private var surface: Surface? = null
     @Volatile private var codec: MediaCodec? = null
     @Volatile private var call: Call? = null
     @Volatile private var alive = true
-    private var size = Pair(0, 0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        frame = PeerPictureFrame(this).apply { setBackgroundColor(Color.BLACK) }
         view = SurfaceView(this)
         label = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(48, 48, 48, 48) }
         frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
         frame.addView(label, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        frame.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-            val (w, h) = size
-            if (w > 0 && h > 0 && (r - l != oldR - oldL || b - t != oldB - oldT)) fit(w, h)
-        }
         val fold = FoldWindow(this)
         val rail = MirrorRail(this) { view }
         setContent { fold.Content {
@@ -1023,17 +1047,13 @@ class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
         runCatching { c.release() }
     }
 
-    // The picture as big as fits, its shape kept.
+    // The picture as big as fits, its shape kept. Display metrics are the whole
+    // window, so they stay larger than a hinge pane and are not used: the frame
+    // measures the surface from the pane's specs in that pass.
     private fun fit(w: Int, h: Int) {
-        size = Pair(w, h)
-        val fw = frame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val fh = frame.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        val k = minOf(fw.toDouble() / w, fh.toDouble() / h)
-        val playerWidth = (w * k).toInt()
-        val playerHeight = (h * k).toInt()
-        if (view.layoutParams.width != playerWidth || view.layoutParams.height != playerHeight) {
-            view.layoutParams = FrameLayout.LayoutParams(playerWidth, playerHeight, Gravity.CENTER)
-        }
+        frame.videoWidth = w
+        frame.videoHeight = h
+        frame.requestLayout()
     }
 }
 
