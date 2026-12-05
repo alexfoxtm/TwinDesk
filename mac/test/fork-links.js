@@ -21,12 +21,15 @@ function cut(source, begin, end) {
   return source.slice(a, b);
 }
 
-// The whole source line that holds `text`, so a commented-out line runs as a comment.
-function line(source, text) {
-  const at = source.indexOf(text);
-  assert.ok(at >= 0, text);
-  const end = source.indexOf('\n', at);
-  return source.slice(source.lastIndexOf('\n', at) + 1, end < 0 ? source.length : end);
+// Startup as written, from the packaged-only protocol registration up to the hotkey setup, comments
+// included: a drain that is commented out or moved out of startup leaves the queued link unhandled.
+function startup(source) {
+  const reg = source.indexOf("app.setAsDefaultProtocolClient('alexfoxtm-twindesk')");
+  assert.ok(reg >= 0, 'the fork scheme is registered at startup');
+  const from = source.lastIndexOf('\n', source.lastIndexOf('if (app.isPackaged)', reg)) + 1;
+  const to = source.indexOf("// The hotkey's double-tap", reg);
+  assert.ok(from > 0 && to > reg, 'startup runs from the registration to the hotkey setup');
+  return source.slice(from, to);
 }
 
 // Direct and Mesh both: phone/Dock dispatch, the scheme guard, and the cold linkQueue.
@@ -38,7 +41,7 @@ function load(source, mesh) {
     cut(source, 'function shareFolder(dir)', 'function loadHub()'),
   ];
   if (mesh) parts.push(cut(source, 'let folderQueue = [];', '// TwinDesk Web in Multi-device'));
-  const drain = line(source, 'for (const url of linkQueue.splice(0))');
+  const drain = startup(source);
   assert.match(parts[0], /function handleLink\(url\)/);
   assert.match(parts[0], /e\.preventDefault\(\)/);
   assert.match(parts[2], /folders\.ask\(dir\)/);
@@ -54,6 +57,9 @@ function exercise(mesh) {
   const hudNotes = [];
   let timer = null;
   const app = new EventEmitter();
+  const registered = [];
+  const installs = [];
+  app.setAsDefaultProtocolClient = (scheme) => { registered.push(scheme); return true; };
   const peer = { current: { name: 'Peer' } };
   const svc = {
     pcApps: { openFromLink(id) { seen.push(['pc', id]); } },
@@ -84,6 +90,10 @@ function exercise(mesh) {
       webContents: { send(ch, payload) { seen.push([ch, payload]); } },
     },
     showWindow() { seen.push(['show']); },
+    require(name) {
+      assert.equal(name, './finder', 'startup loads only the Finder actions');
+      return { install() { installs.push(name); } };
+    },
     setTimeout(fn) { timer = fn; return fn; },
     clearTimeout(fn) { if (timer === fn) timer = null; },
   });
@@ -158,7 +168,10 @@ function exercise(mesh) {
     assert.equal(open(up + 'pc-app/queued'), false, `${label} does not queue macshare`);
     assert.equal(queued(), 1, `${label} macshare does not join the queue`);
     ctx.svc = svc;
+    app.isPackaged = true;
     vm.runInContext(drain, ctx);
+    assert.deepEqual(registered, ['alexfoxtm-twindesk'], `${label} registers only the fork scheme`);
+    assert.deepEqual(installs, mesh ? [] : ['./finder'], `${label} installs the Finder actions where it owns them`);
     assert.equal(queued(), 0, `${label} queue is emptied`);
     assert.deepEqual(seen, [['pc', 'queued']], `${label} handles the queued link once`);
     vm.runInContext(drain, ctx);
