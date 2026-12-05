@@ -37,13 +37,24 @@ const CONNECTION_LABELS = new Map([
 // too. The Doctor walk files them on Connection.
 const ALSO_ON = [['Screen', 'Overview', 'PeerPage', 'row'], ['Messages', 'Overview', 'PeerPage', 'row']];
 
+// The index of the last character of the string literal at i ("…" or """…"""). A ${…} template is
+// stepped over whole, with any strings, chars and comments inside it. An unterminated "…" ends at
+// its line, an unterminated """…""" at the end of the code.
 function skipString(code, i) {
-  if (code.startsWith('"""', i)) return code.indexOf('"""', i + 3) + 2;
-  for (i++; i < code.length; i++) {
-    if (code[i] === '\\') i++;
-    else if (code[i] === '"') return i;
+  const raw = code.startsWith('"""', i);
+  for (let j = i + (raw ? 3 : 1); j < code.length; j++) {
+    const c = code[j];
+    if (c === '$' && code[j + 1] === '{') j = skipBlock(code, j + 1);
+    else if (raw) {
+      if (code.startsWith('"""', j)) {
+        while (code[j + 3] === '"') j++;
+        return j + 2;
+      }
+    } else if (c === '\\') j++;
+    else if (c === '"') return j;
+    else if (c === '\n') return j - 1;
   }
-  return i;
+  return code.length - 1;
 }
 
 // A char literal at i ('"', '\n', '}'): the index of its closing quote, or i when it is not one.
@@ -52,30 +63,42 @@ function skipChar(code, i) {
   return code[end] === "'" ? end : i;
 }
 
+// A block comment at i, nested ones included: the index of its last character.
+function skipComment(code, i) {
+  let depth = 0;
+  for (let j = i; j < code.length; j++) {
+    if (code.startsWith('/*', j)) { depth++; j++; } else if (code.startsWith('*/', j)) { j++; if (!--depth) return j; }
+  }
+  return code.length - 1;
+}
+
+// The } that closes the { at i, past the strings, chars and comments between them.
+function skipBlock(code, i) {
+  let depth = 0;
+  for (let j = i; j < code.length; j++) {
+    const c = code[j];
+    if (c === '"') j = skipString(code, j);
+    else if (c === "'") j = skipChar(code, j);
+    else if (code.startsWith('//', j)) { j = code.indexOf('\n', j); if (j < 0) return code.length - 1; }
+    else if (code.startsWith('/*', j)) j = skipComment(code, j);
+    else if (c === '{') depth++;
+    else if (c === '}' && !--depth) return j;
+  }
+  return code.length - 1;
+}
+
 // Kotlin with its comments blanked out (strings and line breaks kept), so a commented-out call is not code.
 function uncomment(code) {
   let out = '';
   for (let i = 0; i < code.length; i++) {
     let end = i;
+    let blank = false;
     if (code[i] === '"') end = skipString(code, i);
     else if (code[i] === "'") end = skipChar(code, i);
-    else if (code.startsWith('//', i)) {
-      end = code.indexOf('\n', i);
-      if (end < 0) end = code.length;
-      out += ' '.repeat(end - i);
-      i = end - 1;
-      continue;
-    } else if (code.startsWith('/*', i)) {
-      let depth = 0;
-      for (end = i; end < code.length;) {
-        if (code.startsWith('/*', end)) { depth++; end += 2; } else if (code.startsWith('*/', end)) { end += 2; if (!--depth) break; } else end++;
-      }
-      out += code.slice(i, end).replace(/[^\n]/g, ' ');
-      i = end - 1;
-      continue;
-    }
-    if (end < i) end = code.length - 1;
-    out += code.slice(i, end + 1);
+    else if (code.startsWith('//', i)) { end = code.indexOf('\n', i) - 1; if (end < i) end = code.length - 1; blank = true; }
+    else if (code.startsWith('/*', i)) { end = skipComment(code, i); blank = true; }
+    const text = code.slice(i, end + 1);
+    out += blank ? text.replace(/[^\n]/g, ' ') : text;
     i = end;
   }
   return out;
@@ -84,14 +107,17 @@ function uncomment(code) {
 // Whether body calls `call(tr("label"), …)` as code (outside strings) with that tr() as its whole first argument.
 function renders(body, call, label) {
   const lit = 'tr(' + JSON.stringify(label) + ')';
+  const blank = (k) => { while (k < body.length && /\s/.test(body[k])) k++; return k; };
   for (let i = 0; body && i < body.length; i++) {
-    if (body[i] === '"') { const e = skipString(body, i); i = e < i ? body.length : e; continue; }
+    if (body[i] === '"') { i = skipString(body, i); continue; }
     if (body[i] === "'") { i = skipChar(body, i); continue; }
     if (!body.startsWith(call, i) || /\w/.test(body[i - 1] || '')) continue;
-    const open = /^\s*\(\s*/.exec(body.slice(i + call.length, i + call.length + 200));
-    if (!open) continue;
-    const at = i + call.length + open[0].length;
-    if (body.startsWith(lit, at) && /^\s*[,)]/.test(body.slice(at + lit.length, at + lit.length + 200))) return true;
+    let k = blank(i + call.length);
+    if (body[k] !== '(') continue;
+    k = blank(k + 1);
+    if (!body.startsWith(lit, k)) continue;
+    k = blank(k + lit.length);
+    if (body[k] === ',' || body[k] === ')') return true;
   }
   return false;
 }
