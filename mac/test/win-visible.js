@@ -34,12 +34,14 @@ function run({ win, controlWatch }) {
   const sent = [];
   const slot = { win };
   const touch = (name) => { calls.push(name); return {}; };
-  const counted = (name) => ({ get view() { return touch(name); }, view() { return touch(name); }, state: {} });
   const svcTarget = {
     kvm: { get view() { return { where: 'home' }; }, server: { current: { id: 'phone' } } },
     fileClip: { syncConnected(on) { calls.push(['clip', !!on]); }, get view() { return {}; } },
-    notifs: counted('notifs'), history: counted('history'), chats: counted('chats'),
-    drop: counted('drop'), fileSend: counted('fileSend'),
+    notifs: { get view() { return touch('notifs'); } },
+    history: { view: () => touch('history') },
+    chats: { view: () => touch('chats'), messaging: () => false },
+    drop: { announceRelayReady() {}, get view() { return touch('drop'); } },
+    fileSend: { get view() { return touch('fileSend'); } },
   };
   const svc = new Proxy(svcTarget, { get(target, key) { return key in target ? target[key] : bag(); } });
   const box = {
@@ -164,12 +166,14 @@ function runRtt({ win, controlWatch }) {
   const sent = [];
   let windowBuilds = 0;
   const touch = (name) => { windowBuilds += 1; calls.push(name); return {}; };
-  const counted = (name) => ({ get view() { return touch(name); }, view() { return touch(name); }, state: {} });
   const svcTarget = {
     kvm: { get view() { return { where: 'home' }; }, server: { current: { id: 'phone' } } },
     fileClip: { syncConnected(on) { calls.push(['clip', !!on]); }, get view() { return {}; } },
-    notifs: counted('notifs'), history: counted('history'), chats: counted('chats'),
-    drop: counted('drop'), fileSend: counted('fileSend'),
+    notifs: { get view() { return touch('notifs'); } },
+    history: { view: () => touch('history') },
+    chats: { view: () => touch('chats'), messaging: () => false },
+    drop: { announceRelayReady() {}, get view() { return touch('drop'); } },
+    fileSend: { get view() { return touch('fileSend'); } },
   };
   const svc = new Proxy(svcTarget, { get(target, key) { return key in target ? target[key] : bag(); } });
   const server = new EventEmitter();

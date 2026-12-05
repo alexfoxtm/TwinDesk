@@ -16,7 +16,7 @@ const Clip = require('../clip.js');
 const Notifs = require('../notifs.js');
 const { runTests } = require('./lib/run.js');
 const { loadTestCert } = require('./lib/testcert.js');
-const { HOST, close, waitFor, pair, pairPhone, helloPhone, hello, rawConnect, memoryStorage } = require('./lib/mesh.js');
+const { HOST, close, waitFor, pair, pairPhone, helloPhone, hello, memoryStorage } = require('./lib/mesh.js');
 const { FakeHelper, fakeNotificationFor } = require('./support/fake-net.js');
 
 // A computer: Server + Pairing (host side) + LinkManager (guest side) + Mesh + Hub.

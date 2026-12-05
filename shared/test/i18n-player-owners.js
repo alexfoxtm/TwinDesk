@@ -159,10 +159,11 @@ for (const file of ['windows/phoneview.js', 'mac/phoneview.js']) {
   const old = { id: 1, kind: 'app', app, title: 'App', keepPanelOff: false, started: true,
     session: { videoStarted: false }, win: { show() {}, focus() { focused.push(true); } } };
   owner.views = new Map([[old.id, old]]);
+  owner.server = { current: null };
   owner.getSettings = () => f.settings;
   owner.bridge = { sessionOpts: (_kind, options) => options };
   owner.close = (id) => owner.views.delete(id);
-  owner._open = (options) => opened.push(options);
+  owner._open = (options) => { opened.push(options); return options; };
   owner.applyOpts = () => {};
   f.settings.phone.keepPanelOff = true;
   owner.panelPreferenceChanged();

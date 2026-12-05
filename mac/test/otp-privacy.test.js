@@ -14,7 +14,6 @@ const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
 
 const P = require('../../shared/protocol.js');
-const { Mesh } = require('../../shared/mesh.js');
 const { PhoneHub } = require('../../shared/phonehub.js');
 const { GoogleMessages } = require('../google-messages.js');
 const Otp = require('../../shared/otp.js');

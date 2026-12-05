@@ -72,17 +72,6 @@
     status.hidden = !key;
   };
 
-  // The first picture is a black canvas and this line. A restore that still needs a keyframe
-  // does the same, so the frame from before the gap is not left up. Clicks still go to the phone
-  // once its size is known, as they do while the first picture is on its way.
-  function showWaitingPicture() {
-    if (canvas.width > 0 && canvas.height > 0) {
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    setStatus('Waiting for the picture…');
-  }
-
   function renderClosedStatus(s) {
     const key = s.closedKey || (localStatuses.has(s.closed) ? s.closed : '');
     setStatus('The phone stopped sharing ({reason}).', { reason: key ? I.t(key, s.closedVars) : s.closed });
@@ -140,9 +129,6 @@
 
   let rail = null;
   let minimized = false;
-  // True once this minimize gap dropped decoder state. Restore waits for a keyframe only then.
-  // A camera, and a recording, never set it: their pictures kept coming.
-  let skipped = false;
   // The capture closed or failed: its message stays, and nothing asks for a keyframe until a new one starts.
   let ended = false;
   let previewCapture = null;
@@ -168,22 +154,11 @@
   let decodeErrors = 0;
   let heldFrame = null;
   let videoEpoch = 0;
-  let codecName = null;
-  // Outputs older than this are from before a minimize gap. Null: paint. Infinity: drop until the
-  // next keyframe we submit (its timestamp replaces this).
-  let acceptPts = null;
 
   // A camera stays live while minimized: vcam.push, on this same path, is the virtual camera
   // and the Camera tab (shared/vcam-feed.js). A recording is the canvas. Everything else skips.
   function skipMinimized() {
     return minimized && kind !== 'camera' && !rail?.recording();
-  }
-
-  // Keep the phone screen off (phoneview.js appFrame) even though this window is not painting.
-  function flushAppFrame() {
-    if (ended || kind !== 'app' || typeof appFrame !== 'string' || freshAppFrame || !skipMinimized()) return;
-    api.send({ t: 'appFrame', capture: appFrame });
-    appFrame = null;
   }
 
   function releaseHeldFrame() {
@@ -217,14 +192,7 @@
     decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: hwDecode ? 'prefer-hardware' : 'prefer-software' });
   }
 
-  // Drop compressed frames already queued. They would decode into the gap and smear on restore.
-  function discardPending() {
-    if (!decoder || decoder.state === 'closed' || typeof decoder.reset !== 'function' || !codecName) return;
-    try { decoder.reset(); configureDecoder(codecName); } catch {}
-  }
-
   function makeDecoder(codec) {
-    codecName = codec;
     if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch {}
     releaseHeldFrame();
     const epoch = ++videoEpoch;
@@ -300,9 +268,7 @@
       chunk.set(data, config.length);
     }
     waitingKey = false;
-    if (p.key) skipped = false;
     stopKeyRetry();
-    if (p.key && acceptPts != null) acceptPts = p.pts;
     if (p.key && freshAppFrame && freshAppFrame.epoch !== videoEpoch) {
       freshAppFrame = { epoch: videoEpoch, pts: p.pts };
     }

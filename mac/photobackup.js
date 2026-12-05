@@ -380,15 +380,14 @@ function attach({ store, settings, peer, pushState, save, enabled = () => true }
   function persist(ctx, next) {
     Object.defineProperty(peers(), ctx.deviceId, { value: next, configurable: true, writable: true, enumerable: true });
     generation++;
-    const apply = () => refresh();
-    if (!next.on) apply(); // in-memory revoke is immediate even if saving fails
+    if (!next.on) refresh(); // in-memory revoke is immediate even if saving fails
     try { save(); } catch {
       next.on = false;
-      apply();
+      refresh();
       pushState();
       return false;
     }
-    if (next.on) apply();
+    if (next.on) refresh();
     pushState();
     return true;
   }

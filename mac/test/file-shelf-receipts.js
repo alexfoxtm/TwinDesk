@@ -5,44 +5,18 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const Module = require('node:module');
 const { test } = require('node:test');
 
-const ipcMain = new EventEmitter();
-const handles = new Map();
-ipcMain.handle = (name, fn) => handles.set(name, fn);
-const revealed = [], dragged = [];
-let windowId = 0;
-class Window extends EventEmitter {
-  constructor(opts) {
-    super(); this.opts = opts; this.destroyed = false;
-    this.webContents = new EventEmitter();
-    Object.assign(this.webContents, { id: ++windowId, mainFrame: {}, send() {}, setWindowOpenHandler() {}, startDrag(item) { dragged.push(item); } });
-  }
-  loadFile() { return Promise.resolve(); }
-  isDestroyed() { return this.destroyed; }
-  show() { this.shown = true; }
-  focus() {}
-  close() { this.destroy(); }
-  destroy() { this.destroyed = true; this.emit('closed'); }
-}
-const original = Module._load;
-Module._load = function(name) {
-  if (name === 'electron') return { BrowserWindow: Window, ipcMain,
-    screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
-    nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
-    shell: { showItemInFolder: p => revealed.push(p) } };
-  return original.apply(this, arguments);
-};
-const { FileShelf: BaseShelf } = require('../file-shelf.js');
-const { attachReceipts } = require('../file-shelf-receipts.js');
+const { ipcMain, handles, revealed, dragged, withElectron } = require('./lib/file-shelf-electron.js');
+const { BaseShelf, attachReceipts } = withElectron(() => ({
+  BaseShelf: require('../file-shelf.js').FileShelf, attachReceipts: require('../file-shelf-receipts.js').attachReceipts,
+}));
 class FileShelf extends BaseShelf {
   constructor(options) {
     super(options);
     attachReceipts(this, options.receipts, options.latestPhoto, options.recheckPhoto);
   }
 }
-Module._load = original;
 const event = shelf => ({ sender: shelf.win.webContents, senderFrame: shelf.win.webContents.mainFrame });
 const read = shelf => handles.get('file-shelf:read')(event(shelf));
 const tmp = () => fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'twindesk-shelf-test-'));
@@ -194,7 +168,6 @@ test('completed LocalSend receipts show on the shelf and in activity from histor
     const receipts = fs.readFileSync(path.join(root, 'shared/timeline-receipts.js'), 'utf8');
     assert.match(receipts, /if \(m\.ls\)/);
     assert.doesNotMatch(receipts, /lsReveal\(\s*it\.path/);
-    shelf.shutdown();
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -334,7 +307,6 @@ test('unfinished, linked, cleared and supplied LocalSend paths are not revealed'
       assert.deepEqual(leaked, []);
       assert.deepEqual(service.receipts, []);
     } finally { service.shutdown(); }
-    shelf.shutdown();
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

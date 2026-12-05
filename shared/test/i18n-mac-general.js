@@ -28,6 +28,7 @@ function render(locale) {
     switch: (change, options) => ({ change, ...options, set(value) { this.value = value; }, disable() {} }),
     select: (options, change) => el('select', { options, change, set(value) { this.value = value; } }),
     segmented: (options, change) => ({ el: el('segmented', { options, change }), set(value) { this.value = value; } }),
+    feedback: () => ({ card: el('card'), render() {} }),
     mediaControlsRow: () => ({ el: el('media'), update() {} }),
     enginesRows: () => ({ rows: [], update() {} }), // shared/ui-engines.js
     // shared/ui-look.js

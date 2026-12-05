@@ -12,6 +12,7 @@ const entries = ['mac/control.html', 'mac/mesh/control.html', 'windows/app.html'
   'windows/mesh/app.html', 'linux/app.html', 'linux/mesh/app.html'];
 const I18n = create('zh-CN');
 const t = I18n.t;
+const macMeshDescription = 'Choose a Mac display and the device that should receive it.';
 const me = 'Studio {name} $&';
 const peer = { os: 'win', name: 'Desk {me} $&' };
 
@@ -120,8 +121,10 @@ test('Share screen uses the localized computer name while disconnected in every 
     const page = view.page;
     if (mac) UI.names(offline, page); // root-scoped pass for a newly built page
     const [description] = page.querySelectorAll('p');
-    const template = mesh ? 'Show {me}’s screens on your other devices.'
+    const template = mac && mesh ? macMeshDescription
+      : mesh ? 'Show {me}’s screens on your other devices.'
       : mac ? 'Use {me} as a second screen for {name}.' : 'See {me} in a window on the other computer.';
+    assert.notEqual(t(template), template, entry + ' has a Chinese description');
     assert.equal(description.textContent, t(template, { me: '本机', name: t('the other device') }), entry);
   }
 });
@@ -140,10 +143,19 @@ test('Connecting and disconnecting refresh peer text while preserving literal ho
     literal.dataset.peer = peer.name;
     connection.append(named, literal);
     pages.append(connection);
+    const localLabel = UI.el('span', { text: '{me}' });
+    localLabel.dataset.peer = '{me}';
+    page.append(localLabel);
     ctx.render(offline);
+    assert.equal(localLabel.textContent, '本机', entry);
     const disconnectedText = description.textContent;
     ctx.render(online);
-    assert.ok(description.textContent.includes(t('this device')), entry);
+    assert.equal(localLabel.textContent, t('this device'), entry);
+    if (entry === 'mac/mesh/control.html') {
+      assert.equal(description.textContent, t(macMeshDescription), entry);
+    } else {
+      assert.ok(description.textContent.includes(t('this device')), entry);
+    }
     assert.equal(named.textContent, `${me} → ${peer.name}`, entry);
     assert.equal(literal.textContent, peer.name, entry);
     if (!mac) {
@@ -151,6 +163,7 @@ test('Connecting and disconnecting refresh peer text while preserving literal ho
       assert.equal(view.headText.textContent, t('{device} on {host}', { device: me, host: peer.name }), entry);
     }
     ctx.render(offline);
+    assert.equal(localLabel.textContent, '本机', entry);
     assert.equal(description.textContent, disconnectedText, entry);
   }
 });

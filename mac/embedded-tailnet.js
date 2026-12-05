@@ -51,10 +51,6 @@ class EmbeddedTailnet {
     return { available: this.available, enabled: this.enabled, state: this.state, ready: !!this.generation };
   }
 
-  _notice() {
-    this.onChange();
-  }
-
   _launch() {
     const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'ignore'] });
     this.child = child;
@@ -75,7 +71,7 @@ class EmbeddedTailnet {
       this.child = null;
       this._reset();
       this.state = 'error';
-      this._notice();
+      this.onChange();
     };
     child.on('error', gone);
     child.on('exit', gone);
@@ -219,7 +215,7 @@ class EmbeddedTailnet {
       }
     } finally {
       if (this.refreshing === refresh) this.refreshing = null;
-      if (epoch === this.epoch && (oldState !== this.state || wasReady !== !!this.generation)) this._notice();
+      if (epoch === this.epoch && (oldState !== this.state || wasReady !== !!this.generation)) this.onChange();
     }
   }
 
@@ -233,12 +229,12 @@ class EmbeddedTailnet {
       this.wantLogin = true;
     }
     this.state = 'starting';
-    this._notice();
+    this.onChange();
     const reply = await this._request('start', { dir: this.dir, role: 'mac', displayName: this.identity.macName });
     if (epoch !== this.epoch) return this.view();
     if (!reply?.ok) {
       this.state = 'error';
-      this._notice();
+      this.onChange();
       return this.view();
     }
     if (interactive) await this._request('login');
@@ -264,7 +260,7 @@ class EmbeddedTailnet {
     this.close();
     this.state = logout && !result?.ok ? 'error' : 'stopped';
     this.stopping = false;
-    this._notice();
+    this.onChange();
     return { ...this.view(), ...(result?.warning ? { warning: result.warning } : {}) };
   }
 

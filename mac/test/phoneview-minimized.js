@@ -414,8 +414,6 @@ function appStartup(dark, adb = null, lockedDisplay = false) {
   };
 }
 
-const phoneviewConflicted = fs.readFileSync(path.join(__dirname, '../phoneview.js'), 'utf8').includes('<<<<<<<');
-
 test('a dark app starts on its own display while the physical Galaxy stays locked', async () => {
   const f = appStartup(true, null, true);
   const statuses = [];
@@ -453,7 +451,7 @@ test('a locked app receipt waits for a fresh decoded keyframe', () => {
   assert.deepEqual(f.sent.filter((message) => message.t === 'appFrame'), [{ t: 'appFrame', capture: 'locked attempt' }]);
 });
 
-test('app startup cleans up the session when the view or lease is retired after start', { skip: phoneviewConflicted ? 'mac/phoneview.js still has merge markers (mac-direct)' : false }, async () => {
+test('app startup cleans up the session when the view or lease is retired after start', async () => {
   const ending = appStartup(false);
   const end = ending.start();
   await new Promise(setImmediate);
@@ -485,7 +483,7 @@ test('app startup cleans up the session when the view or lease is retired after 
   assert.equal(live.view.session.closed, undefined);
 });
 
-test('app startup cleans up if the dark lease is lost during HyperOS activity lookup', { skip: phoneviewConflicted ? 'mac/phoneview.js still has merge markers (mac-direct)' : false }, async () => {
+test('app startup cleans up if the dark lease is lost during HyperOS activity lookup', async () => {
   const calls = [];
   let answer;
   const activity = new Promise((resolve) => { answer = resolve; });
@@ -505,7 +503,7 @@ test('app startup cleans up if the dark lease is lost during HyperOS activity lo
   assert.equal(f.view.session.closed, true, 'the unused virtual display must stop');
 });
 
-test('unlock resumes panel blanking when no video preceded the app-frame request', { skip: phoneviewConflicted ? 'mac/phoneview.js still has merge markers (mac-direct)' : false }, async () => {
+test('unlock resumes panel blanking when no video preceded the app-frame request', async () => {
   const renderer = fixture();
   const { view, views } = appStartup(true);
   view.panelLease = views.appPanel.begin();

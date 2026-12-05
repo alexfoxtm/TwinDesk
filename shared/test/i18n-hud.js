@@ -65,7 +65,11 @@ for (const platform of ['windows', 'mac']) {
     const drop = new EventEmitter();
     const clip = new FileClip({ server, helper: {}, fileSend: {}, drop, getSettings: () => ({ files: { shortcuts: false } }) });
     clip.on('popup', (kind, text) => captures.push(text));
-    drop.emit('batch', { kind: 'paste', ok: false, files: 1, count: 2 });
+    const route = { deviceId: 'phone', conn: {} };
+    const paste = { id: 'b', route, live: () => clip.pasting === paste };
+    clip.pasting = paste;
+    drop.forgetPaste = () => {};
+    drop.emit('batch', { kind: 'paste', paste, batch: paste.id, from: route.deviceId, conn: route.conn, ok: false, files: 1, count: 2 });
     assert.deepEqual(JSON.parse(JSON.stringify(captures[0])), { key: 'Pasted {count} of {total} files', vars: { count: 1, total: 2 } });
   }
 }

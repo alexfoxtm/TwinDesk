@@ -55,11 +55,7 @@
   function withReceipts(state) {
     const rows = fromState(state);
     const seen = new Set(rows.filter(it => it.kind === 'file' && it.path && it.meta.dir === 'in' && it.meta.ok !== false).map(it => it.path));
-    const records = localSendRecords(state?.localsend?.transfers).filter(record => {
-      if (seen.has(record.path)) return false;
-      seen.add(record.path);
-      return true;
-    });
+    const records = localSendRecords(state?.localsend?.transfers).filter(record => !seen.has(record.path));
     for (const [i, row] of fromState({ received: records }).entries()) {
       const { ls, index } = records[i];
       row.id = `file:ls:${ls}:${index}`;

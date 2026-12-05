@@ -593,7 +593,7 @@ class PhoneViews extends EventEmitter {
     }
     const id = nextId++;
     // backgroundThrottling stays off: a window that is only unfocused still decodes and plays
-    // sound. Minimized is told to the page, which stops decoding until the window is shown.
+    // sound.
     const win = new BrowserWindow({
       width, height, minWidth: 220, minHeight: 300, title, show: false,
       titleBarStyle: 'hiddenInset', backgroundColor: '#000000',

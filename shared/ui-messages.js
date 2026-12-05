@@ -580,7 +580,7 @@ UI.tab({
     }
     function markGoogleRead(t) {
       if (page.hidden || !t.loaded) return;
-      const last = [...t.msgs].reverse().find((m) => !m.me);
+      const last = t.msgs.findLast((m) => !m.me);
       if (!last || last.id === gmRead) return;
       gmRead = last.id;
       gmAct('read', { chat: t.id, message: last.id });

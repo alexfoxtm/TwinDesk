@@ -506,14 +506,15 @@ class IosSign extends EventEmitter {
   _udid({ session = false } = {}) {
     const c = this.cfg();
     const local = this._local();
-    const have = new Set(this.devices.filter((d) => local ? d.coreId : !this.developer || d.muxUdid).map((d) => d.udid));
-    const bound = this._boundUdid();
-    if (this.developer && session) return !local && have.has(bound) ? bound : '';
     if (local) {
+      if (session) return '';
       const roster = this._roster();
       const focus = str(c.localDevice).toUpperCase();
       return roster[focus] ? focus : Object.keys(roster)[0] || '';
     }
+    const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
+    const bound = this._boundUdid();
+    if (this.developer && session) return have.has(bound) ? bound : '';
     const picked = this.developer ? c.appleDevice || bound || c.alone : this._ios() ? bound : c.alone;
     const exact = str(picked, 64).toUpperCase();
     if (!this.developer) {

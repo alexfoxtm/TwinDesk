@@ -26,7 +26,6 @@ UI.tab({
       },
     });
     const portals = CursorPortalsUI.create();
-    // Hotkey (double-tap: cursor sharing on or off), here from the Keyboard page, in every edition.
     const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => api.setKeys({ hotkey: v }));
     const hotkeyRow = UI.row(I18n.t('Hotkey'), I18n.t('Double-tap to turn cursor sharing on or off'), [hotkey]);
     const hotkeyCard = UI.card(I18n.t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });

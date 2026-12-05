@@ -34,7 +34,6 @@ final class Files: Feature {
     private func receiveTargets(_ message: JSON) {
         guard let route = message["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) else { return }
         let oldRoute = advertisedRoute
-        advertisedTargets = []
         advertisedRoute = route
         advertisedTargets = FileShareTarget.advertised(message["targets"], excluding: core.link.host?.id)
         if oldRoute != nil && oldRoute != route {

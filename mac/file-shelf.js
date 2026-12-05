@@ -82,8 +82,9 @@ class FileShelf {
   _snapshot() {
     const previous = this.items;
     this.items = new Map();
+    const earlier = [...previous.values()];
     const items = this._sources().map(source => {
-      const old = [...previous.values()].find(item => item.path === source.path && item.kind === source.kind && same(item.identity, source.identity));
+      const old = earlier.find(item => item.path === source.path && item.kind === source.kind && same(item.identity, source.identity));
       const item = { ...source, id: old?.id || randomUUID() };
       this.items.set(item.id, item);
       return { id: item.id, name: item.name, size: item.identity.folder ? null : item.identity.size,

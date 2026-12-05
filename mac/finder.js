@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Finder's right-click › Quick Actions › Share folder (TwinDesk), on folders: a Quick Action in
 // ~/Library/Services (an Automator service, as macOS makes them) that opens
-// macshare://share-folder?h=<the folder's path in hex> for each folder chosen; main.js takes it
+// alexfoxtm-twindesk://share-folder?h=<the folder's path in hex> for each folder chosen; main.js takes it
 // (open-url) and opens the Share <folder> with… sheet (shared/folders-host.js): which devices get it.
 // The path goes as hex so the script needs no quoting; it runs nothing but /usr/bin/open. Written at
 // start when it isn't there or differs (the app's bundle id may change), and switched off in
@@ -13,7 +13,7 @@ const os = require('os');
 const path = require('path');
 
 const NAME = 'Share folder (TwinDesk)';
-// Send with TwinDesk: any files and folders, to the devices TwinDesk then asks for (macshare://send-files?h=…).
+// Send with TwinDesk: any files and folders, to the devices TwinDesk then asks for (alexfoxtm-twindesk://send-files?h=…).
 const SEND_NAME = 'Send with TwinDesk';
 const SEND_DIR = path.join(os.homedir(), 'Library', 'Services', `${SEND_NAME}.workflow`, 'Contents');
 const OLD_NAMES = ['Share with phone (TwinDesk)']; // its name before shared folders: removed
@@ -26,7 +26,7 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-/
 // What the Quick Action runs, each chosen item as an argument (inputMethod 1). cmd: the opener (tests swap it).
 function script(cmd = '/usr/bin/open -g', kind = 'share') {
   const send = kind === 'send';
-  return `for f in "$@"; do\n  ${send ? '[ -e "$f" ]' : '[ -d "$f" ]'} || continue\n  ${cmd} "macshare://${send ? 'send-files' : 'share-folder'}?h=$(/usr/bin/printf %s "$f" | /usr/bin/xxd -p | /usr/bin/tr -d '\\n')"\ndone\n`;
+  return `for f in "$@"; do\n  ${send ? '[ -e "$f" ]' : '[ -d "$f" ]'} || continue\n  ${cmd} "alexfoxtm-twindesk://${send ? 'send-files' : 'share-folder'}?h=$(/usr/bin/printf %s "$f" | /usr/bin/xxd -p | /usr/bin/tr -d '\\n')"\ndone\n`;
 }
 
 function infoPlist(kind = 'share') {

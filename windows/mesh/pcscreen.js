@@ -129,7 +129,7 @@ class PcScreen {
     }
     if (assign && !assign()) return;
     const was = this.mode;
-    if (mode !== was && mode !== 'last') this._stopSend(true);
+    if (mode !== was) this._stopSend(true);
     if (mode === 'extend' && this.virtualTarget) {
       this.virtualTarget = null;
       this.monitorId = null;
@@ -523,7 +523,6 @@ class PcScreen {
 
   applyInput() {
     if (!this.cfg.remote) this.pendingViewerMirror = null;
-    if (!this.input.allowed) this.input.release();
     this._syncInput();
   }
 

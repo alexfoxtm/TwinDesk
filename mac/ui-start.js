@@ -84,8 +84,6 @@
   }
 
   function scheduleRest() {
-    if (scheduleRest.done) return;
-    scheduleRest.done = true;
     const later = (step) => {
       if (window.requestIdleCallback) window.requestIdleCallback(() => step(), { timeout: 800 });
       else setTimeout(step, 1);

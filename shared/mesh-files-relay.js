@@ -216,7 +216,6 @@ class FilesRelay {
       if (sent && this.active.get(b.source.id) === b) b.timer.refresh();
       return sent;
     };
-    b.output = output;
     b.sender = this.makeSender(output, result => this.finish(b, result.ok));
     b.forwardId = crypto.randomUUID();
     const sent = b.sender.sendBatch(received.placed, 'send', b.forwardId);

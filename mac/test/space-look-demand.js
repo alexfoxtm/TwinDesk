@@ -181,8 +181,8 @@ async function checkMesh() {
   let viewA = null;
   let viewB = null;
   const stream = { byId: new Map([
-    [phoneA.deviceId, { peer: { current: phoneA }, viewedDisplay: () => viewA }],
-    [phoneB.deviceId, { peer: { current: phoneB }, viewedDisplay: () => viewB }],
+    [phoneA.deviceId, { peer: { current: phoneA }, _sharing: () => true, viewedDisplay: () => viewA }],
+    [phoneB.deviceId, { peer: { current: phoneB }, _sharing: () => true, viewedDisplay: () => viewB }],
   ]), restart() {} };
   let sendState;
   let timer;

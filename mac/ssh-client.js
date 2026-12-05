@@ -114,14 +114,6 @@ class SshClient extends EventEmitter {
     this.emit('change');
   }
 
-  _forkAlias() {
-    try {
-      return typeof SshConfig.alias === 'function' ? SshConfig.alias(SSH_SCOPE) : 'alexfoxtm-twindesk';
-    } catch {
-      return 'alexfoxtm-twindesk';
-    }
-  }
-
   // The selected device, or the only direct client, also owns Host alexfoxtm-twindesk.
   // Another mesh device must not replace that one block.
   _ownsForkBlock() {
@@ -198,12 +190,12 @@ class SshClient extends EventEmitter {
 
   openShell() {
     if (!this.status.ready) return;
-    const name = this.alias !== SshConfig.ALIAS ? this.alias : this._forkAlias();
+    const name = this.alias !== SshConfig.ALIAS ? this.alias : SshConfig.alias(SSH_SCOPE);
     execFile('/usr/bin/osascript', ['-e', `tell application "Terminal" to do script "ssh ${name}"`, '-e', 'tell application "Terminal" to activate'], () => {});
   }
 
   get view() {
-    const forkAlias = this._forkAlias();
+    const forkAlias = SshConfig.alias(SSH_SCOPE);
     const alias = this.alias !== SshConfig.ALIAS ? this.alias : forkAlias;
     return { ...this.status, alias, upstreamAlias: SshConfig.ALIAS, forkAlias };
   }

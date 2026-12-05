@@ -785,7 +785,10 @@ func (b *inbox) attachment(ctx context.Context, cmd command) bool {
 		return false
 	}
 	media := parts[cmd.Part].GetMediaContent()
-	if media == nil || mediaImage(media) || !attachmentOf(cmd.Part, media).Save || cmd.Revision == "" || attachmentOf(cmd.Part, media).Revision != cmd.Revision {
+	if media == nil || mediaImage(media) {
+		return false
+	}
+	if a := attachmentOf(cmd.Part, media); !a.Save || cmd.Revision == "" || a.Revision != cmd.Revision {
 		return false
 	}
 	reader, err := b.client.DownloadMedia(ctx, media.GetMediaID(), media.GetDecryptionKey())

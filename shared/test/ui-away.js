@@ -175,15 +175,6 @@ function decl(body, prop) {
   const travel = frames['td-travel'].replace(/\s+/g, ' ');
   assert.match(travel, /from \{ transform: translateX\(0\); \}/);
   assert.match(travel, /to \{ transform: translateX\(100%\); \}/);
-  const W = 200;
-  for (const p of [0, 0.5, 1]) {
-    const shift = p * (W + 40);
-    const x0 = -40 + shift;
-    const x1 = x0 + 40;
-    if (p === 0) assert.ok(x1 <= 0, 'the pulse starts fully left of the link');
-    else if (p === 1) assert.ok(x0 >= W, 'the pulse ends fully right of the link');
-    else assert.ok(x0 < W && x1 > 0, 'the pulse crosses the link in the middle');
-  }
 }
 
 // Dashes: one 24px tile, starting one tile left of the link, so [0, W] stays painted

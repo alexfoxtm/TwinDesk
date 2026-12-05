@@ -181,12 +181,9 @@ async function main() {
     fs.truncateSync(collision, size);
     const hash = createHash('sha256');
     const payload = Buffer.alloc(PB.CHUNK);
-    let outstanding = 0;
     for (let seq = 0; seq < size / PB.CHUNK; seq++) {
       payload.writeUInt32LE(seq);
       hash.update(payload);
-      outstanding += payload.length;
-      assert.ok(outstanding <= PB.CHUNK);
       send({ ...take, t: 'backup.chunk', seq, data: payload.toString('base64') });
       advance(320);
       if (seq === 1280) {
@@ -209,7 +206,6 @@ async function main() {
       assert.equal(credit.req, take.req);
       assert.equal(credit.upTo, Math.min(size, (seq + 1) * PB.CHUNK + take.credit));
       assert.equal(credit.written, (seq + 1) * PB.CHUNK);
-      outstanding -= PB.CHUNK;
     }
     const sha256 = hash.digest('hex');
     send({ ...take, t: 'backup.end', sha256 });

@@ -57,7 +57,6 @@ class Chats {
     this.sessionUp = false;
     this.sentWant = null; // what the phone was told (null: nothing this session)
     this.heard = false; // the phone sent one this session: it knows chat.conv
-    this.heardMessaging = false; // a Google/Samsung projection arrived this session
     this.messageReplies = new Map(); // live notification tokens, never from disk
     this.matchCount = 0;
     try {
@@ -94,7 +93,6 @@ class Chats {
     link.on('welcome', () => {
       this.sessionUp = true;
       this.sentWant = null;
-      this.heardMessaging = false;
       this.messageReplies.clear();
       this.matchRequest = null;
       this.sync();
@@ -102,7 +100,6 @@ class Chats {
     link.on('closed', () => {
       this.sessionUp = false;
       this.sentWant = null;
-      this.heardMessaging = false;
       this.messageReplies.clear();
       this.matchRequest = null;
     });
@@ -138,7 +135,6 @@ class Chats {
       if (socket !== this.chatSocket) {
         this.chatSocket = socket;
         this.sentWant = null;
-        this.heardMessaging = false;
         this.messageReplies.clear();
         this.matchRequest = null;
       }
@@ -177,7 +173,6 @@ class Chats {
     if (messaging ? (m.source !== 'messaging' || dev !== this.who() || !this.live || !this.want()) : !isChatApp(app)) return;
     this.heard = true;
     if (messaging) {
-      this.heardMessaging = true;
       this.messagingPhones[dev] = true;
     }
     const convs = (this.phones[dev] = this.phones[dev] || {});
@@ -354,7 +349,8 @@ class Chats {
     }, 1500);
   }
 
-  // True once this session's exact socket has delivered a Google/Samsung projection.
+  // True while a socket is up for a phone that has ever delivered a Google/Samsung projection.
+  // The per-phone mark is saved, so it survives disconnect, reconnect and restart.
   messaging() {
     return !!(this.socket && this.messagingPhones[this.who()]);
   }

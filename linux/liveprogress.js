@@ -14,8 +14,8 @@ class LiveProgress {
     this.icon = icon;
     this.ids = {}; // tag -> the notification's id (0: none yet)
     this.busy = {}; // tag -> a call is running (updates in between are dropped; the next one says it all)
-    this.at = {};
-    this.pendingDone = {}; // tag -> when it was last updated
+    this.at = {}; // tag -> when it was last updated
+    this.pendingDone = {};
   }
 
   // value: 0..100, or -1 when it isn't known.

@@ -57,9 +57,13 @@ class Hud {
     this.win.setAlwaysOnTop(true, 'screen-saver');
     this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     this.win.setContentProtection(true); // never in a screen share or Monitor 2
-    this.ready = this.win.loadFile(path.join(__dirname, 'hud.html'), { query: { language: I18n.resolveLanguage((this.getSettings().ui || {}).language, app.getLocale()) } })
+    const win = this.win;
+    this.ready = win.loadFile(path.join(__dirname, 'hud.html'), { query: { language: I18n.resolveLanguage((this.getSettings().ui || {}).language, app.getLocale()) } })
       // The files replaced under a running app (a package upgrade): no card rather than a crash report.
-      .catch((e) => console.log('[hud] ' + (e && e.message)));
+      .catch((e) => {
+        if (this.win === win) this._forget();
+        console.log('[hud] ' + (e && e.message));
+      });
     return this.ready;
   }
 

@@ -469,7 +469,7 @@
         // ---- the devices ----
         const near = v.near || [];
         const sess = v.session;
-        const dk = JSON.stringify([devs, near, sess, v.udid, local]);
+        const dk = local ? '' : JSON.stringify([devs, near, sess, v.udid, local]);
         if (!local && dk !== devKey) {
           devKey = dk;
           const pick = !!v.developer || devs.length > 1;

@@ -542,9 +542,6 @@ test('late photo conversion cannot populate or send in another conversation or r
 });
 
 const fire = (node, type, event = {}) => { for (const fn of node.listeners?.[type] || []) fn(event); };
-const bubbleTexts = (chat) => Array.from(chat.children[1].children[1].children[0].children)
-  .filter((node) => node.class?.startsWith('hub-bubble'))
-  .map((node) => Array.from(node.children, (child) => child.text));
 const hints = (chat) => Array.from(chat.children[1].children[1].children[0].children)
   .filter((node) => node.class === 'hint').map((node) => node.text);
 
@@ -653,7 +650,7 @@ test('a structured conversation fully matched to carrier history keeps its live 
   assert.equal(rows().length, 1);
   rows()[0].onclick();
   received.get('sms.thread')({ id: 'carrier', items: [{ id: 's1', at: 100, body: 'Shared text' }] });
-  assert.deepEqual(bubbleTexts(chat), [['Shared text']], 'no duplicated history');
+  assert.deepEqual(bubbleWords(chat), [['Shared text']], 'no duplicated history');
   const composer = chat.children[1].children[3];
   composer.children[2].children[1].value = 'Synthetic reply';
   fire(composer.children[2].children[1], 'input');
@@ -720,7 +717,7 @@ test('matching older history cannot remove a new send before its failure receipt
   const send = asked.findLast((m) => m.t === 'sms.send');
   received.get('sms.new')({ thread: 'carrier', msg: { id: 's-old', at: Date.now() - 60000, body: 'Same text', out: true } });
   received.get('sms.sent')({ ref: send.ref, ok: false, error: 'No service' });
-  const failed = bubbleTexts(chat).filter((b) => b.some((t) => typeof t === 'string' && t.startsWith('Not sent')));
+  const failed = bubbleWords(chat).filter((b) => b.some((t) => typeof t === 'string' && t.startsWith('Not sent')));
   assert.equal(failed.length, 1, 'the failed send keeps its visible failure row');
 });
 
@@ -737,7 +734,7 @@ test('a captioned attachment MMS does not collapse into a plain text projection'
   received.get('sms.threads')({ items: [{ id: 'carrier', addrs: [dest], at: 5000 }] });
   rows()[0].onclick();
   received.get('sms.thread')({ id: 'carrier', items: [{ id: 'm1', at: 5000, body: 'Caption', attachment: true, parts: [] }] });
-  assert.equal(bubbleTexts(chat).length, 2);
+  assert.equal(bubbleWords(chat).length, 2);
 });
 
 test('a draft follows a newer offer of its proven conversation only, and is never discarded', async () => {
@@ -838,7 +835,6 @@ test('a refused carrier request marks its send failed rather than leaving it sen
   compose.children[2].children[1].value = 'Synthetic text';
   compose.children[3].onclick();
   await new Promise((r) => setImmediate(r));
-  assert.equal(asked.filter((m) => m.t === 'sms.send').length, 1);
   const shown = JSON.stringify(texts.children[1].children[1], (k, v) => (k === 'listeners' ? undefined : v));
   assert.match(shown, /Not sent/, 'the refusal is shown, not retried');
   assert.equal(asked.filter((m) => m.t === 'sms.send').length, 1);
@@ -1713,7 +1709,7 @@ test('a Google send keeps the caption with its picture and clears only an unchan
   }, pics);
   paint(state);
   rows()[0].onclick();
-  const bubbles = bubbleTexts(chat);
+  const bubbles = bubbleWords(chat);
   assert.equal(bubbles.length, 2, 'the attachment stays its own history row');
   assert.ok(bubbles.some((line) => line.includes('Attachment')));
   assert.ok(bubbles.some((line) => line.includes('Hello')));

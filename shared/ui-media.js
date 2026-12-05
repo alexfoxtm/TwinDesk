@@ -221,7 +221,7 @@ UI.tab({
       if (!panning) return;
       const id = panning.id;
       panning = null;
-      try { viewerStage.releasePointerCapture?.(id); } catch (_) {}
+      try { viewerStage.releasePointerCapture(id); } catch (_) {}
       applyZoom();
     }
 
@@ -250,9 +250,9 @@ UI.tab({
       applyZoom();
     }
 
-    viewerStage.addEventListener?.('wheel', (e) => {
+    viewerStage.addEventListener('wheel', (e) => {
       if (viewer.hidden || !viewing || isButtonTarget(e.target)) return;
-      e.preventDefault?.();
+      e.preventDefault();
       if (panning) return;
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
       if (!Number.isFinite(dy) || dy === 0) return;
@@ -260,22 +260,22 @@ UI.tab({
       zoomAt(zoom * factor, e.clientX, e.clientY);
     }, { passive: false });
 
-    viewerStage.addEventListener?.('dblclick', (e) => {
+    viewerStage.addEventListener('dblclick', (e) => {
       if (viewer.hidden || !viewing || isButtonTarget(e.target)) return;
-      e.preventDefault?.();
+      e.preventDefault();
       if (zoom > MIN_ZOOM) resetZoom();
       else zoomAt(DOUBLE_CLICK_ZOOM, e.clientX, e.clientY);
     });
 
-    viewerStage.addEventListener?.('pointerdown', (e) => {
+    viewerStage.addEventListener('pointerdown', (e) => {
       if (viewer.hidden || !viewing || zoom <= MIN_ZOOM || e.button !== 0 || isButtonTarget(e.target)) return;
       panning = { id: e.pointerId, startX: e.clientX, startY: e.clientY, basePanX: panX, basePanY: panY };
-      try { viewerStage.setPointerCapture?.(e.pointerId); } catch (_) {}
-      e.preventDefault?.();
+      try { viewerStage.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
       applyZoom();
     });
 
-    viewerStage.addEventListener?.('pointermove', (e) => {
+    viewerStage.addEventListener('pointermove', (e) => {
       if (!panning || e.pointerId !== panning.id) return;
       const m = zoomMetrics();
       [panX, panY] = clampPan(
@@ -290,10 +290,10 @@ UI.tab({
     const stopPanEvent = (e) => {
       if (panning && (e.pointerId === undefined || e.pointerId === panning.id)) endPan();
     };
-    viewerStage.addEventListener?.('pointerup', stopPanEvent);
-    viewerStage.addEventListener?.('pointercancel', stopPanEvent);
-    viewerStage.addEventListener?.('lostpointercapture', stopPanEvent);
-    window.addEventListener?.('resize', () => {
+    viewerStage.addEventListener('pointerup', stopPanEvent);
+    viewerStage.addEventListener('pointercancel', stopPanEvent);
+    viewerStage.addEventListener('lostpointercapture', stopPanEvent);
+    window.addEventListener('resize', () => {
       if (viewer.hidden || zoom <= MIN_ZOOM) return;
       const m = zoomMetrics();
       [panX, panY] = clampPan(panX, panY, zoom, m);
@@ -349,8 +349,8 @@ UI.tab({
     function cancelDrag() {
       if (!drag) return;
       const id = drag.id;
-      scrollRoot?.removeEventListener?.('scroll', onDragScroll);
-      try { grid.releasePointerCapture?.(id); } catch (_) {}
+      scrollRoot?.removeEventListener('scroll', onDragScroll);
+      try { grid.releasePointerCapture(id); } catch (_) {}
       clearDragHits();
       dragBox.hidden = true;
       grid.classList.remove('dragging');
@@ -361,8 +361,8 @@ UI.tab({
     function finishDrag() {
       if (!drag) return;
       const { id, active, add, exceeds } = drag;
-      scrollRoot?.removeEventListener?.('scroll', onDragScroll);
-      try { grid.releasePointerCapture?.(id); } catch (_) {}
+      scrollRoot?.removeEventListener('scroll', onDragScroll);
+      try { grid.releasePointerCapture(id); } catch (_) {}
       clearDragHits();
       dragBox.hidden = true;
       grid.classList.remove('dragging');
@@ -384,14 +384,14 @@ UI.tab({
       paint();
     }
 
-    grid.addEventListener?.('click', (e) => {
+    grid.addEventListener('click', (e) => {
       if (!suppressClick) return;
       suppressClick = false;
-      e.stopPropagation?.();
-      e.preventDefault?.();
+      e.stopPropagation();
+      e.preventDefault();
     }, true);
 
-    grid.addEventListener?.('pointerdown', (e) => {
+    grid.addEventListener('pointerdown', (e) => {
       if (!selecting || e.button !== 0 || !items.length) return;
       const gr = typeof grid.getBoundingClientRect === 'function' ? grid.getBoundingClientRect() : null;
       if (!gr || gr.width <= 0 || gr.height <= 0) return;
@@ -412,7 +412,7 @@ UI.tab({
       };
     });
 
-    grid.addEventListener?.('pointermove', (e) => {
+    grid.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
       if (!(e.buttons & 1)) return cancelDrag();
       drag.lastX = e.clientX;
@@ -423,22 +423,22 @@ UI.tab({
         if (dragBox.parentNode !== grid) grid.append(dragBox);
         dragBox.hidden = false;
         grid.classList.add('dragging');
-        try { grid.setPointerCapture?.(drag.id); } catch (_) {}
-        scrollRoot?.addEventListener?.('scroll', onDragScroll, { passive: true });
+        try { grid.setPointerCapture(drag.id); } catch (_) {}
+        scrollRoot?.addEventListener('scroll', onDragScroll, { passive: true });
       }
-      e.preventDefault?.();
+      e.preventDefault();
       updateDrag(e.clientX, e.clientY);
     });
 
-    grid.addEventListener?.('pointerup', (e) => {
+    grid.addEventListener('pointerup', (e) => {
       if (drag && e.pointerId === drag.id && e.button === 0) finishDrag();
     });
 
     const cancelDragEvent = (e) => {
       if (drag && (e.pointerId === undefined || e.pointerId === drag.id)) cancelDrag();
     };
-    grid.addEventListener?.('pointercancel', cancelDragEvent);
-    grid.addEventListener?.('lostpointercapture', cancelDragEvent);
+    grid.addEventListener('pointercancel', cancelDragEvent);
+    grid.addEventListener('lostpointercapture', cancelDragEvent);
 
     function dayKeyOf(it) {
       const n = Number(it && it.at);

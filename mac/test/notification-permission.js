@@ -19,7 +19,7 @@ function page() {
     pair: () => node('pair'), dir: () => node('dir'), card: () => node('card'),
     historyCard: () => ({ el: node('history'), update() {} }),
   };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-notifs.js'), 'utf8'), { UI, I18n: { t: (s) => s } });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-notifs.js'), 'utf8'), { UI, window: {}, I18n: { t: (s) => s } });
   const render = tab.build({ append() {} });
   return { render: (nativeAccess, nativeFailure = false) => render({ notifs: { receive: true, nativeAccess, nativeFailure, apps: [], muted: [] } }),
     row: rows.find((r) => r.label === 'macOS notifications'), calls };

@@ -176,8 +176,8 @@ function pairedDevices(devices) {
     const usb = !!prior?.usb || (available && conn.transportType === 'wired');
     const wifi = !!prior?.wifi || (available && conn.transportType === 'localNetwork');
     const status = state?.developerModeStatus;
-    const variants = Object.keys(status || {});
-    const mode = typeof status === 'string' ? status : variants.length === 1 ? variants[0] : '';
+    const variants = typeof status === 'string' ? [status] : Object.keys(status || {});
+    const mode = variants.length === 1 ? variants[0] : '';
     const dm = available && (usb || wifi) ? (mode === 'enabled' ? 'on' : mode === 'disabled' ? 'off' : 'unknown') : 'unknown';
     paired.set(udid, {
       udid, coreId, klass,

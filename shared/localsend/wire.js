@@ -38,7 +38,6 @@ function chosenParent(dir) {
     if (typeof dir === 'function') dir = dir();
     if (typeof dir !== 'string' || !dir) return null;
     const configured = path.resolve(dir);
-    if (!path.isAbsolute(configured)) return null;
     const real = fs.realpathSync(configured);
     const st = fs.lstatSync(real);
     if (st.isSymbolicLink() || !st.isDirectory()) return null;
@@ -59,7 +58,7 @@ function childRelative(root, file) {
   const base = root.endsWith(path.sep) ? root : root + path.sep;
   if (file.length < base.length) return '';
   const head = file.slice(0, base.length);
-  if (!(process.platform === 'linux' ? head === base : namesMatch(head, base))) return '';
+  if (!namesMatch(head, base)) return '';
   const rel = file.slice(base.length);
   if (!rel || rel.split(path.sep).some((part) => !part || part === '.' || part === '..')) return '';
   return rel;

@@ -202,10 +202,12 @@ function openPhoneApp(pkg) {
 let linkQueue = [];
 function handleLink(url) {
   if (!svc) return linkQueue.push(url);
-  if (/^macshare:\/\/send\b/.test(String(url)) || /^alexfoxtm-twindesk:\/\/send\b/.test(String(url))) return handleSendLink(String(url));
+  const item = FolderMenu.sendFromUrl(url);
+  if (item !== null) return item && sendLinkFiles([item]);
+  if (/^alexfoxtm-twindesk:\/\/send(?=[/?#]|$)/.test(String(url))) return handleSendLink(String(url));
   const folder = FolderMenu.fromUrl(url);
   if (folder !== null) return folder && shareFolder(folder);
-  const m = /^macshare:\/\/pc-app\/(.+)$/.exec(String(url)) || /^alexfoxtm-twindesk:\/\/pc-app\/(.+)$/.exec(String(url));
+  const m = /^alexfoxtm-twindesk:\/\/pc-app\/(.+)$/.exec(String(url));
   if (!m) return;
   const id = decodeURIComponent(m[1]).slice(0, 1024);
   if (id.startsWith('phone:')) return openPhoneApp(id.slice(6));
@@ -213,6 +215,7 @@ function handleLink(url) {
   svc.pcApps.openFromLink(id);
 }
 app.on('open-url', (e, url) => {
+  if (!url.startsWith('alexfoxtm-twindesk://')) return;
   e.preventDefault();
   handleLink(url);
 });
@@ -436,11 +439,11 @@ function sendScreenState() {
   // the helper's read says the windows on screen belong to the desktops that are current.
   // A window still visible from another desktop keeps it false. The read does not open
   // Mission Control or call a space setter (mac-helper Spaces.swift).
-  // Read only while the phone is shown a display: nobody watching, no helper call.
+  // Sample once on connect or a view change. Only an active picture needs periodic reads.
   // The demand is fenced to this session, so a late catalog cannot land on the next peer.
   const view = () => (svc.stream && svc.stream.viewedDisplay ? svc.stream.viewedDisplay() : null);
   const viewed = view();
-  if (svc.spaceLook && viewed) svc.spaceLook.demand({
+  if (svc.spaceLook) svc.spaceLook.demand({
     session: c,
     view,
     still: () => peer && peer.current === c,
@@ -508,7 +511,10 @@ function onScreenCtl(m) {
 function handleSendLink(url) {
   let u;
   try { u = new URL(url); } catch { return; }
-  const paths = u.searchParams.getAll('p').filter((x) => x.startsWith('/')).slice(0, 1000);
+  sendLinkFiles(u.searchParams.getAll('p').filter((x) => x.startsWith('/')).slice(0, 1000));
+}
+
+function sendLinkFiles(paths) {
   if (!paths.length) return;
   if (!peer.current) return hud && hud.show('away', { key: 'Not connected' }, { key: 'Open TwinDesk on the other computer first' });
   actions.sendFiles(paths);
@@ -630,7 +636,7 @@ function createWindow() {
     dockIcon();
   });
   // The close button hides the window. Bounds stay with it. After five minutes idle,
-  // destroy() runs this same closed path, and the next open is a new 1060×720 window.
+  // destroy() runs this same closed path, and the next open is a new window.
   idleCtl = attachIdle(w, {
     quitting: () => quitting,
     onDead(dead) {
@@ -1525,9 +1531,8 @@ app.whenReady().then(() => {
   svc.pcApps.on('popup', (kind, text) => hud.show(kind, text));
   svc.phone.bridge.on('popup', (kind, text) => hud.show(kind, text));
   if (app.isPackaged) {
-    app.setAsDefaultProtocolClient('macshare');
     app.setAsDefaultProtocolClient('alexfoxtm-twindesk');
-    require('./finder').install(); // Finder › Quick Actions › Share with phone (macshare://share-folder)
+    require('./finder').install(); // Finder › Quick Actions › Share with phone (alexfoxtm-twindesk://share-folder)
   }
   for (const url of linkQueue.splice(0)) handleLink(url);
   // The hotkey's double-tap: the big card "Cursor sharing on/off" (also when the other side switched it).
@@ -1902,7 +1907,7 @@ function setupHub() {
 }
 
 let callwin = null;
-// Share this folder from Finder's Quick Action (shared/foldermenu.js, mac/finder.js): macshare://share-folder?h=….
+// Share this folder from Finder's Quick Action (shared/foldermenu.js, mac/finder.js): alexfoxtm-twindesk://share-folder?h=….
 function shareFolder(dir) {
   if (folders) folders.ask(dir); // the sheet: which devices (shared/folders-host.js)
 }

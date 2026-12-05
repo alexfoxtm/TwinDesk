@@ -181,7 +181,7 @@ function openPhoneApp(pkg) {
 let linkQueue = [];
 function handleLink(url) {
   if (!svc) return linkQueue.push(url);
-  if (/^alexfoxtm-twindesk:\/\/send\b/.test(String(url))) return handleSendLink(String(url));
+  if (/^alexfoxtm-twindesk:\/\/send(?=[/?#]|$)/.test(String(url))) return handleSendLink(String(url));
   const m = /^alexfoxtm-twindesk:\/\/pc-app\/(.+)$/.exec(String(url));
   if (!m) return;
   const id = decodeURIComponent(m[1]).slice(0, 1024);
@@ -190,6 +190,7 @@ function handleLink(url) {
   svc.pcApps.openFromLink(id);
 }
 app.on('open-url', (e, url) => {
+  if (!url.startsWith('alexfoxtm-twindesk://')) return;
   e.preventDefault();
   handleLink(url);
 });
@@ -1768,7 +1769,7 @@ function setupHub() {
 }
 
 let callwin = null;
-// Share this folder from Finder's Quick Action (shared/foldermenu.js, mac/finder.js): macshare://share-folder?h=….
+// Share this folder from Finder's Quick Action (shared/foldermenu.js, mac/finder.js): alexfoxtm-twindesk://share-folder?h=….
 function shareFolder(dir) {
   if (folders) folders.ask(dir); // the sheet: which devices (shared/folders-host.js)
 }

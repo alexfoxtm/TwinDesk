@@ -96,22 +96,12 @@ class Server extends EventEmitter {
     ws.on('message', (data, isBinary) => this._onMessage(ws.ctx, data, isBinary, ws));
     CloseInfo.watch(ws, req.socket, now);
     ws.on('close', (code, reason) => this._onSocketClose(ws, code, reason));
-    ws.on('error', (err) => console.error(`[server] socket ${ws.address}: ${err.message}`));
-    // Once open, ws destroys the socket on a TCP error without passing it on (the close says only
-    // 1006): its code (ECONNRESET, ETIMEDOUT, EPIPE…) is kept for the close's line (#327).
-    if (ws._socket) ws._socket.on('error', (err) => { ws.sockErr = err.code || err.message; });
   }
 
   _onSocketClose(ws, code, reason) {
     const ctx = ws.ctx;
     if (ws.detached) return;
-    if (ctx.authed && (ctx.ws === ws || ctx.alt === ws)) {
-      CloseInfo.log(ws, code, reason, Date.now());
-      const why = Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason || '');
-      const where = ws.transport === 'ble' ? 'Bluetooth' : ws.transport === 'embedded-tailnet' ? `embedded tailnet ${ws.address}` : ws.address;
-      const heard = ws.lastRx ? `, last heard ${((Date.now() - ws.lastRx) / 1000).toFixed(1)} s before` : '';
-      console.log(`[server] ${ctx.name}: ${ctx.alt === ws ? 'fallback' : 'session'} socket on ${where} closed (${code || '?'}${why ? ` ${why}` : ''}${ws.sockErr ? `, ${ws.sockErr}` : ''}) after ${Math.round((Date.now() - ctx.connectedAt) / 1000)} s${heard}`);
-    }
+    if (ctx.authed && (ctx.ws === ws || ctx.alt === ws)) CloseInfo.log(ws, code, reason, Date.now());
     if (ctx.alt === ws) {
       ctx.alt = null;
       return this.emit('transport', ctx);
@@ -122,7 +112,7 @@ class Server extends EventEmitter {
     if (alt && alt.readyState === alt.OPEN) {
       ctx.alt = null;
       Object.assign(ctx, { ws: alt, transport: alt.transport, address: alt.address });
-      console.log(`[server] ${ctx.name}: back on ${alt.transport === 'ble' ? 'Bluetooth' : alt.address}`);
+      console.log('[server] switched to the fallback socket');
       return this.emit('transport', ctx);
     }
     this.sockets.delete(ctx);
