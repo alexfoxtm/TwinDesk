@@ -44,6 +44,9 @@ class SshClient extends EventEmitter {
     // Through Bluetooth the session's address is the pipe's own end (127.0.0.1: ssh would reach
     // this Mac): not ready there; on Wi-Fi again, asked again for the new address.
     server.on('transport', () => this._offer());
+    // The mesh route emits 'closed' when this device disconnects (shared/hub-route.js). Without
+    // this, a ready unit keeps its fork block and pin after the peer is gone.
+    server.on('closed', () => this._onClosed());
     server.on(`t:${P.T.SSH_INFO}`, (m, ctx) => this._onInfo(m, ctx));
   }
 
@@ -126,17 +129,26 @@ class SshClient extends EventEmitter {
   // (or nothing, while it isn't ready). Does not remove this device's own alias.
   // The default write does not depend on isDefault(): the caller is making this unit the default,
   // and a stale flag would otherwise leave `ssh alexfoxtm-twindesk` on the previous computer.
+  // If this unit is ready but its pin file or host block cannot be written, the fork default is
+  // removed so `ssh alexfoxtm-twindesk` does not keep reaching the previous computer.
   takeDefault() {
+    const forkDefault = SshConfig.alias(SSH_SCOPE);
+    if (!(this.status.ready && this.host)) {
+      try { SshConfig.setHost(null, SSH_SCOPE); } catch { /* config not writable */ }
+      return;
+    }
     try {
-      if (this.status.ready && this.host) {
-        if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
-        const entry = { ...this.host, knownHostsFile: this.known };
-        this._setHost(entry);
-        if (this._configAlias() !== SshConfig.alias(SSH_SCOPE)) SshConfig.setHost(entry, SSH_SCOPE);
-      } else {
-        SshConfig.setHost(null, SSH_SCOPE);
-      }
-    } catch { /* config not writable */ }
+      if (this.hostKeys) this._writeKnown(this._knownText(this.hostKeys, true));
+      const entry = { ...this.host, knownHostsFile: this.known };
+      this._setHost(entry);
+      if (this._configAlias() !== forkDefault) SshConfig.setHost(entry, SSH_SCOPE);
+    } catch (e) {
+      try { SshConfig.setHost(null, SSH_SCOPE); }
+      catch (clearErr) { console.error(`[ssh] could not clear ${forkDefault}: ${clearErr.message}`); }
+      console.error(`[ssh] could not install ${forkDefault} for ${this._configAlias()}: ${e.message}`);
+      this.status = { ready: false, why: e.message, user: this.status.user };
+      this.emit('change');
+    }
   }
 
   _pub() {
@@ -161,6 +173,9 @@ class SshClient extends EventEmitter {
   _onInfo(m, ctx) {
     if (!this.enabled) return;
     if (!m.enabled) {
+      // The peer refused the shell. Drop this unit's fork block and pin. The fork default
+      // goes only when this unit is the selected one (see _ownsForkBlock).
+      this._clearUnitFork();
       this.status = { ready: false, why: m.why || 'not_allowed', user: null };
       return this.emit('change');
     }
@@ -176,7 +191,13 @@ class SshClient extends EventEmitter {
       this.status = { ready: false, why: 'bad answer from the other computer', user: null };
       return this.emit('change');
     }
-    this._writeSsh(ctx, user, port, keys);
+    try {
+      this._writeSsh(ctx, user, port, keys);
+    } catch (e) {
+      console.error(`[ssh] could not write ${this._configAlias()}: ${e.message}`);
+      this.status = { ready: false, why: e.message, user: null };
+      return this.emit('change');
+    }
     this.status = { ready: true, why: null, user };
     this.emit('change');
   }
@@ -231,6 +252,20 @@ class SshClient extends EventEmitter {
   _clearHostBlocks() {
     const cleared = null;
     try { this._setHost(cleared); } catch { /* config not writable */ }
+  }
+
+  // This unit's fork host block and pin file. The fork default is included only while
+  // _ownsForkBlock() is true, so another device's `ssh alexfoxtm-twindesk` stays.
+  _clearUnitFork() {
+    this._clearHostBlocks();
+    this._removeKnown(this.known);
+    this.hostKeys = null;
+  }
+
+  _onClosed() {
+    this._clearUnitFork();
+    this.status = { ready: false, why: null, user: null };
+    this.emit('change');
   }
 
   _clearSsh() {

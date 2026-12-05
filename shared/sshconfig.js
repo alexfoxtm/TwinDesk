@@ -91,7 +91,11 @@ function setHost(host, scopeName) {
   let text = '';
   try {
     text = fs.readFileSync(CONFIG, 'utf8');
-  } catch { /* no config yet */ }
+  } catch (e) {
+    // A missing file is an empty config. Any other read error (EACCES on mode 0200,
+    // for example) must not be treated as empty: the write below would erase the file.
+    if (!e || e.code !== 'ENOENT') throw e;
+  }
   const next = renderConfig(text, host, scopeName);
   if (next === text) return;
   fs.mkdirSync(SSH_DIR, { recursive: true, mode: 0o700 });
