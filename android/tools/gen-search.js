@@ -235,7 +235,10 @@ function eagerEnd(view, k) {
 // - the statements of the trailing lambda of remember, rememberSaveable, run, let, with or key, which
 //   go where the call's result goes
 // Statements in other lambdas (Column { … }), loops and when conditions count as in the result too. A
-// lambda that goes into an assignment, a call's arguments, an operator or a return runs.
+// lambda that goes into an assignment, a call's arguments, an operator, a return, a member call
+// (….let { … }, also on the next line) or a call where it stands ({ … }()) runs; !!, also, apply,
+// takeIf and takeUnless hand it on. A member call after an if, when or try that ends in a block takes
+// the whole expression; after a braceless else or an else if it takes that branch.
 // A statement starts after the { of a block or lambda, after a ; or a lambda's ->, and on a new line
 // unless the line before ends in a keyword or header that takes a block (else, try, if (…), catch (…)),
 // or in an operator or punctuation the expression goes on past.
@@ -283,16 +286,16 @@ function lambdaValue(view, open, k) {
   const factory = (i) => /^movableContent(?:WithReceiver)?Of$/.test(callee(i));
   // The start of the if whose else starts at e, of the try whose catch or finally starts at e, and of
   // the when whose entries' { is at o, or -1.
+  // A then branch is a block right after the if's header, or an expression back to that header, which
+  // may end in a lambda's } (if (c) movableContentOf { … } else …).
   const ifAt = (e) => {
     let t = back(e - 1);
     if (view[t] === ';') t = back(t - 1);
-    if (view[t] === '}') {
-      const h = front(enclosing(view, t))[1];
-      return view[h] === ')' && header(enclosing(view, h)) === 'if' ? nameStart(back(enclosing(view, h) - 1)) : -1;
-    }
     for (let i = t; i >= 0;) {
       if (')]}'.includes(view[i])) {
         const o = enclosing(view, i);
+        const h = view[i] === '}' ? front(o)[1] : -1;
+        if (view[h] === ')' && header(enclosing(view, h)) === 'if') return nameStart(back(enclosing(view, h) - 1));
         if (view[i] === ')' && header(o) === 'if') return nameStart(back(o - 1));
         i = back(o - 1);
       } else if ('([{;,'.includes(view[i])) return -1;
@@ -391,9 +394,46 @@ function lambdaValue(view, open, k) {
     }
     return start;
   };
-  // Whether the expression that starts at p goes on into the value's result, step by step outwards.
-  const flows = (p) => {
-    while (p > k) {
+  // Whether the result of the expression that ends at end goes on into a member call (.let { … },
+  // ?.invoke(), also from the next line) or a call where it stands (…() on the same line), past any !!,
+  // also, apply, takeIf and takeUnless, which hand it on.
+  const consumed = (end) => {
+    for (;;) {
+      let q = end + 1;
+      while (/[ \t]/.test(view[q] || '')) q++;
+      if (view[q] === '(') return true;
+      if (view[q] === '!' && view[q + 1] === '!') { end = q + 1; continue; }
+      while (/\s/.test(view[q] || '')) q++;
+      if (view[q] === '?' && view[q + 1] === '.') q++;
+      if (view[q] !== '.' || view[q + 1] === '.') return false;
+      for (q++; /\s/.test(view[q] || ''); q++);
+      let n = q;
+      while (NAME_CHAR.test(view[n] || '')) n++;
+      if (!['also', 'apply', 'takeIf', 'takeUnless'].includes(view.slice(q, n))) return true;
+      end = n - 1;
+      for (q = n; /[ \t]/.test(view[q] || ''); q++);
+      if (view[q] === '(') { end = closing(view, q); for (q = end + 1; /\s/.test(view[q] || ''); q++); }
+      if (view[q] === '{') end = closing(view, q);
+    }
+  };
+  // The } that ends the if, when or try at s when a member call after it takes the whole expression (a
+  // when's entries, a try's last block, an if's else block), or -1.
+  const tail = (s) => {
+    if (keywordAt(view, s, 'if')) {
+      let p = s + 2;
+      while (/\s/.test(view[p] || '')) p++;
+      const other = view[p] === '(' ? elseAfter(view, branch(view, closing(view, p) + 1)[1] + 1) : null;
+      return other && view[other[0]] === '{' ? other[1] : -1;
+    }
+    const e = eagerEnd(view, s);
+    return view[e] === '}' ? e : -1;
+  };
+  // Whether the expression from p to end (or of unknown end, -1) goes on into the value's result, step
+  // by step outwards. A result that goes into a member call goes there instead, the value's own too.
+  const flows = (p, end) => {
+    for (;;) {
+      if (end >= 0 && consumed(end)) return false;
+      if (p <= k) return true;
       const t = back(p - 1);
       const c = view[t];
       let block;
@@ -401,27 +441,27 @@ function lambdaValue(view, open, k) {
       else if (c === ';') block = enclosing(view, p);
       else if (arrow(t)) {
         const around = enclosing(view, t - 1);
-        if (view[around] === '{' && opensWhen(view, around)) { p = whenAt(around); if (p < 0) return true; continue; }
+        if (view[around] === '{' && opensWhen(view, around)) { p = whenAt(around); if (p < 0) return true; end = tail(p); continue; }
         block = around;
       } else if (c === ':' && view[t - 1] === '?') { p = exprStart(t - 2); continue; }
-      else if (c === '(') { if (!grouping(t)) return false; p = t; continue; }
-      else if (c === ')' && header(enclosing(view, t)) === 'if') { p = nameStart(back(enclosing(view, t) - 1)); continue; }
-      else if (NAME_CHAR.test(c || '') && word(t) === 'else') { p = ifAt(nameStart(t)); if (p < 0) return true; continue; }
+      else if (c === '(') { if (!grouping(t)) return false; p = t; end = closing(view, t); continue; }
+      else if (c === ')' && header(enclosing(view, t)) === 'if') { p = nameStart(back(enclosing(view, t) - 1)); end = tail(p); continue; }
+      else if (NAME_CHAR.test(c || '') && word(t) === 'else') { p = ifAt(nameStart(t)); if (p < 0) return true; end = tail(p); continue; }
       else if (broken(t, p) && ends(t)) block = enclosing(view, p);
       else return false;
       if (view[block] !== '{') return false;
       const [what, at] = kind(block);
       if (what === 'lambda' || at < 0 || (what === 'call' && !['remember', 'rememberSaveable', 'run', 'let', 'with', 'key'].includes(callee(at)))) return true;
       p = what === 'block' ? at : exprStart(at);
+      end = what === 'block' ? tail(at) : closing(view, block);
     }
-    return true;
   };
   const [what, at] = kind(open);
-  if (what === 'call') return factory(at) && flows(exprStart(at));
+  if (what === 'call') return factory(at) && flows(exprStart(at), closing(view, open));
   if (what === 'block') return false;
   const o = enclosing(view, at);
-  if (view[o] === '(' && /^\s*(?:[\p{L}_][\p{L}\p{Nd}_]*\s*=\s*)?$/u.test(view.slice(o + 1, at)) && factory(back(o - 1))) return flows(exprStart(closing(view, o)));
-  return flows(at);
+  if (view[o] === '(' && /^\s*(?:[\p{L}_][\p{L}\p{Nd}_]*\s*=\s*)?$/u.test(view.slice(o + 1, at)) && factory(back(o - 1))) return flows(exprStart(closing(view, o)), closing(view, o));
+  return flows(at, closing(view, open));
 }
 
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
