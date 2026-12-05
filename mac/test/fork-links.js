@@ -21,6 +21,17 @@ function cut(source, begin, end) {
   return source.slice(a, b);
 }
 
+// Protocol registrations in a file, counted by name, so a call before the packaged guard, elsewhere in
+// startup, or in a module startup loads (stubbed below) counts as well.
+function registrations(source) {
+  return source.split('setAsDefaultProtocolClient').length - 1;
+}
+
+function onlyForkScheme(source, label) {
+  assert.equal(registrations(source), 1, `${label} registers one protocol`);
+  assert.ok(source.includes("app.setAsDefaultProtocolClient('alexfoxtm-twindesk')"), `${label} registers the fork scheme`);
+}
+
 // Startup as written, from the packaged-only protocol registration up to the hotkey setup, comments
 // included: a drain that is commented out or moved out of startup leaves the queued link unhandled.
 function startup(source) {
@@ -184,4 +195,24 @@ function exercise(mesh) {
 test('fork links are claimed and dispatched; macshare links are ignored', () => {
   exercise(false);
   exercise(true);
+});
+
+test('the Mac registers one protocol, the fork scheme', () => {
+  for (const [file, label] of [['../main.js', 'Direct'], ['../mesh/main.js', 'Mesh']]) {
+    const source = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    onlyForkScheme(source, label);
+    // A second registration just before the packaged guard runs outside the startup slice above.
+    const reg = source.indexOf("app.setAsDefaultProtocolClient('alexfoxtm-twindesk')");
+    const guard = source.lastIndexOf('if (app.isPackaged)', reg);
+    const extra = source.slice(0, guard) + "if (app.isPackaged) app.setAsDefaultProtocolClient('macshare');\n  " + source.slice(guard);
+    assert.throws(() => onlyForkScheme(extra, label), /registers one protocol/, `${label} catches a registration before the guard`);
+  }
+  // The modules the main files load register nothing.
+  for (const dir of ['..', '../mesh']) {
+    for (const name of fs.readdirSync(path.join(__dirname, dir))) {
+      if (!name.endsWith('.js') || name === 'main.js') continue;
+      const source = fs.readFileSync(path.join(__dirname, dir, name), 'utf8');
+      assert.equal(registrations(source), 0, `${path.join('mac', dir, name)} registers no protocol`);
+    }
+  }
 });
