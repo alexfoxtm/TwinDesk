@@ -320,7 +320,11 @@ function functions(code, view) {
   }
   const ends = new Map();
   for (const [n, m] of matches.entries()) {
-    const around = within[n];
+    let around = within[n];
+    // A companion object's members are seen from the class around it too.
+    if (around >= 0 && /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?:\s+[\p{L}_][\p{L}\p{Nd}_]*)?\s*(?::[^{}]*)?$/u.test(view.slice(Math.max(0, around - 200), around))) {
+      around = enclosing(view, around);
+    }
     if (around >= 0 && !ends.has(around)) ends.set(around, closing(view, around));
     const open = m.index + m[0].length - 1;
     let i = closing(view, open) + 1;
@@ -536,12 +540,18 @@ function settings(already) {
   // The definitions a call to name at offset at with n arguments can reach: the ones it sees, narrowed
   // to those that take n arguments when any do. A private one is seen only from its own file, and one
   // declared inside braces (a member, a local function) only from inside them, unless the call names a
-  // receiver (qualified: Obj.Foo()), whose type is not read.
+  // receiver (qualified: Obj.Foo()), whose type is not read. Of those that take n arguments, an
+  // unqualified call takes the ones declared closest around it, as Kotlin's local and member
+  // declarations hide outer ones.
   const targets = (name, at, n, qualified = false) => {
     const seen = (fns[name] || []).filter((d) => (!d.hidden || fileOf(d.at) === fileOf(at))
       && (!d.scope || qualified || (d.scope[0] < at && at < d.scope[1])));
     const fit = seen.filter((d) => d.min <= n && n <= d.max);
-    return fit.length ? fit : seen;
+    if (!fit.length) return seen;
+    if (qualified) return fit;
+    const depth = (d) => (d.scope ? d.scope[0] : -1);
+    const near = Math.max(...fit.map(depth));
+    return fit.filter((d) => depth(d) === near);
   };
   // How many arguments the call whose ( is at open passes, a trailing lambda on its line included.
   const count = (shape, open) => {
