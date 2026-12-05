@@ -2,7 +2,7 @@
 // Writes android/app/src/main/java/com/twindesk/android/SearchIndex.kt from shared/search-index.js:
 // Search's entries for this app (with their pages as MainActivity's Tab names) and its words, so the
 // phone finds what the computers find. Run: node android/tools/gen-search.js
-// (shared/test/search.js checks it's up to date)
+// (shared/test/search.js checks it's up to date). Forms it can't read: android/tools/gen-search-limits.md
 'use strict';
 
 const fs = require('fs');
