@@ -77,15 +77,17 @@ function upstream(label, direct = true) {
   if (direct) assert.equal(fs.readFileSync(directPath, 'utf8'), DIRECT_KNOWN, label);
 }
 
-function open(alias, isDefault = () => true) {
+function open(alias, isDefault = () => true, id) {
   const peer = new EventEmitter();
   peer.current = { transport: 'wifi' };
   peer.sendToClient = () => {};
   const box = { on: true };
-  const client = new SshClient(peer, () => ({ terminal: { connectPc: box.on } }), alias ? { alias, isDefault, enabled: () => box.on } : null);
+  const mesh = alias ? { alias, isDefault, enabled: () => box.on } : null;
+  if (mesh && id !== undefined) mesh.id = id;
+  const client = new SshClient(peer, () => ({ terminal: { connectPc: box.on } }), mesh);
   return { peer, client, box };
 }
-const connect = (peer, address = '10.9.9.9') => peer.emit(`t:${P.T.SSH_INFO}`, INFO, { transport: 'wifi', address });
+const connect = (peer, address = '10.9.9.9', key = KEYLINE) => peer.emit(`t:${P.T.SSH_INFO}`, { ...INFO, hostKeys: [key] }, { transport: 'wifi', address });
 const off = (unit) => { unit.box.on = false; unit.client.applySettings(); };
 function captureError(fn) {
   const lines = [];
@@ -115,6 +117,10 @@ test('upstream host blocks stay byte for byte', () => {
 
   const air = open('twindesk-air', () => false);
   connect(air.peer, '10.8.8.8');
+  assert.equal(air.client.isDefault(), false);
+  air.client.takeDefault();
+  at('alexfoxtm-twindesk', '10.8.8.8');
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(knownPath('alexfoxtm-twindesk-air'))));
   const ble = open('twindesk-ble');
   connect(ble.peer, '10.7.7.7');
   ble.peer.emit(`t:${P.T.SSH_INFO}`, INFO, { transport: 'ble', address: '127.0.0.1' });
@@ -332,6 +338,7 @@ test('rename leaves the upstream device alias', () => {
   const main = open('twindesk-ryzen9');
   connect(main.peer, '10.9.9.9');
   main.client.rename('twindesk-mini');
+  assert.equal(fs.existsSync(knownPath('alexfoxtm-twindesk-ryzen9')), false);
   assert.match(read(), /Host twindesk-ryzen9\n {2}HostName 10\.0\.0\.21/);
   assert.equal(hasHost('alexfoxtm-twindesk-ryzen9'), false);
   assert.equal(hasHost('alexfoxtm-twindesk-mini'), true);
@@ -485,4 +492,77 @@ test('reselecting retries a failed fork install', () => {
     assert.equal(a.client.status.ready, true);
     upstream('reselect');
   });
+});
+
+test('same-name devices keep their own pin files', () => {
+  writeSeed();
+  let selected = 'a';
+  const a = open('twindesk-studio', () => selected === 'a', 'studio-aaa');
+  const b = open('twindesk-studio', () => selected === 'b', 'studio-aaab');
+  const alias = 'alexfoxtm-twindesk-studio';
+  const legacy = knownPath(alias);
+  const keyB = KEYLINE.replace('000000', '00000B');
+  fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
+  connect(a.peer, '10.4.4.1');
+  connect(b.peer, '10.4.4.2', keyB);
+  const pinA = a.client.known;
+  const pinB = b.client.known;
+  const bytes = (file) => fs.readFileSync(file);
+  const aBytes = bytes(pinA);
+  const bBytes = bytes(pinB);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(path.basename(pinA), 'alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--id-studio-aaa');
+  assert.equal(path.basename(pinB), 'alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--id-studio-aaab');
+  assert.equal(aBytes.equals(bBytes), false);
+  assert.ok(blockBody(read(), alias).includes(path.basename(pinB)));
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinA)));
+  b.peer.emit('closed');
+  assert.equal(bytes(pinA).equals(aBytes), true);
+  assert.equal(fs.existsSync(pinB), false);
+  fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
+  connect(b.peer, '10.4.4.2', keyB);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(bytes(pinA).equals(aBytes), true);
+  b.client.rename('twindesk-mini');
+  assert.equal(fs.existsSync(pinB), false);
+  assert.equal(fs.existsSync(knownPath('alexfoxtm-twindesk-mini')), false);
+  const pinB2 = b.client.known;
+  assert.equal(bytes(pinA).equals(aBytes), true);
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk-mini').includes(path.basename(pinB2)));
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinA)));
+  selected = 'b';
+  b.client.takeDefault();
+  assert.equal(bytes(pinA).equals(aBytes), true);
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinB2)));
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk-mini').includes(path.basename(pinB2)));
+  const bSelected = bytes(pinB2);
+  selected = 'a';
+  a.client.takeDefault();
+  assert.equal(bytes(pinB2).equals(bSelected), true);
+  assert.ok(blockBody(read(), alias).includes(path.basename(pinA)));
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk').includes(path.basename(pinA)));
+  fs.writeFileSync(legacy, 'build-116\n', { mode: 0o600 });
+  a.peer.emit('closed');
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(bytes(pinB2).equals(bSelected), true);
+  upstream('own pins');
+});
+
+test('an unsafe device id never shares a pin or a macshare file', () => {
+  writeSeed();
+  const a = open('twindesk-studio', () => true, 'aa/1');
+  const b = open('twindesk-studio', () => false, 'aa/2');
+  const keyB = KEYLINE.replace('000000', '00000C');
+  connect(a.peer, '10.4.4.1');
+  connect(b.peer, '10.4.4.2', keyB);
+  const hex = (id) => Buffer.from(id, 'utf8').toString('hex');
+  assert.equal(path.basename(a.client.known), `alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--hex-${hex('aa/1')}`);
+  assert.equal(path.basename(b.client.known), `alexfoxtm_twindesk_known_hosts-alexfoxtm-twindesk-studio--hex-${hex('aa/2')}`);
+  const aBytes = fs.readFileSync(a.client.known);
+  assert.equal(aBytes.equals(fs.readFileSync(b.client.known)), false);
+  assert.ok(blockBody(read(), 'alexfoxtm-twindesk-studio').includes(path.basename(b.client.known)));
+  b.peer.emit('closed');
+  assert.equal(fs.readFileSync(a.client.known).equals(aBytes), true);
+  assert.equal(fs.existsSync(b.client.known), false);
+  upstream('unsafe id');
 });

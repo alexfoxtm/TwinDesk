@@ -177,7 +177,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   apps.on('change', () => setImmediate(() => { if (!appsBusy()) appsServeRoute.refresh(); })); // free again: the selection (never inside a move)
   // Terminal, this Mac to another computer: one per computer (shared/papps-mesh.js), each with its own
   // alias, `ssh alexfoxtm-twindesk-<name>`, and its own pair's switch; `ssh alexfoxtm-twindesk` is the
-  // selected device's. Upstream's Host twindesk block is left in place (#313).
+  // selected device's. The pin file is keyed by this device's id. Upstream's Host twindesk block is
+  // left in place (#313).
   const SshConfig = require('../../shared/sshconfig.js');
   const sshClient = require('../../shared/papps-mesh.js').appsSet({
     selectedId: () => meshHub.selectedId, viewAs: 'getter', empty: { ready: false, why: null, user: null, alias: SshConfig.alias('fork') },
@@ -190,7 +191,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
     sshClient.ensure(pid, () => {
       const p = new (require('./phones').ScopedPhonePeer)(meshHub, meshHub.server, null);
       const u = new SshClient(p, s, {
-        alias: sshAlias(pid, x.displayName()), isDefault: () => meshHub.selectedId === pid,
+        alias: sshAlias(pid, x.displayName()), id: pid, isDefault: () => meshHub.selectedId === pid,
         enabled: () => (consent ? consent.get(pid, 'terminal', 'in') : !!s().terminal.connectPc),
       });
       p.bind(pid); // after it listens: its 'client' now

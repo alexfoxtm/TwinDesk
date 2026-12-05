@@ -3,7 +3,7 @@
 // `ssh.key`; when the other side answers `ssh.info {enabled}`, write a pinned `Host alexfoxtm-twindesk`
 // entry into ~/.ssh/config so `ssh alexfoxtm-twindesk` works with no password and no "trust this host?"
 // Upstream's `Host twindesk` block and macshare_* key files are left in place.
-// Multi-device writes `Host alexfoxtm-twindesk-<name>` and `alexfoxtm_twindesk_known_hosts-<that name>`.
+// Multi-device writes `Host alexfoxtm-twindesk-<name>` and a pin file for that device id.
 // The selected device is also `Host alexfoxtm-twindesk`. That default is not upstream's `Host twindesk`.
 // question.
 //
@@ -24,9 +24,10 @@ const KEY = path.join(SSH_DIR, 'alexfoxtm_twindesk_ed25519');
 const KNOWN = path.join(SSH_DIR, 'alexfoxtm_twindesk_known_hosts');
 const safe = (s) => /^[A-Za-z0-9._@ -]{1,100}$/.test(s);
 
-// Last SshClient to write each fork host block and pin. Two mesh devices can share a name, and
-// then aliasFor gives them one alias and one pin path. Removal is allowed for the writer, so the
-// other device's disconnect leaves that block and pin in place.
+// Last writer of each fork Host block. Same-name devices still share that one block.
+// The pin file is keyed by device id, so one device cannot overwrite or delete another's.
+// No id keeps the alias-only pin from build 116, and only its writer may remove it. An id-keyed
+// unit also removes that old file when it writes or clears its own pin.
 const installedBy = new Map();
 const claim = (key, owner) => { if (key) installedBy.set(key, owner); };
 const mayRemove = (key, owner) => {
@@ -37,13 +38,15 @@ const release = (key, owner) => { if (installedBy.get(key) === owner) installedB
 
 class SshClient extends EventEmitter {
   // mesh (Multi-device, one per device): { alias (its `Host alexfoxtm-twindesk-<name>`, or the
-  // upstream `twindesk-<name>` this method remaps), enabled() (its pair's switch, shared/consent.js),
+  // upstream `twindesk-<name>` this method remaps), id (the mesh device id, keys the pin file),
+  // enabled() (its pair's switch, shared/consent.js),
   // isDefault() (it's the selected device: `ssh alexfoxtm-twindesk` is it too) }
   constructor(server, getSettings, mesh = null) {
     super();
     this.server = server;
     this.getSettings = getSettings;
     this.alias = (mesh && mesh.alias) || SshConfig.ALIAS;
+    this.deviceId = mesh ? mesh.id : '';
     this.enabledFn = mesh && mesh.enabled;
     this.isDefault = mesh && mesh.isDefault;
     this.known = KNOWN;
@@ -80,11 +83,44 @@ class SshClient extends EventEmitter {
     return `${forkDefault}-${raw}`;
   }
 
+  // A safe file token for the device id. Empty when this unit has no id (direct mode, or a mesh
+  // unit that was not given one): the pin then stays the build 116 alias-only name.
+  // The whole id is kept, so two ids that share a prefix stay two files. An id that is already
+  // [A-Za-z0-9_-] is used as itself; anything else is its utf-8 hex, so a slash never enters the path.
+  _deviceToken() {
+    const id = this.deviceId;
+    if (id == null || id === '') return '';
+    const raw = String(id);
+    return /^[A-Za-z0-9_-]+$/.test(raw) ? `id-${raw}` : `hex-${Buffer.from(raw, 'utf8').toString('hex')}`;
+  }
+
+  _legacyKnown(alias) {
+    return path.join(SSH_DIR, `alexfoxtm_twindesk_known_hosts-${alias}`);
+  }
+
+  // Direct mode pins alexfoxtm_twindesk_known_hosts. A mesh device with an id pins
+  // alexfoxtm_twindesk_known_hosts-<alias>--id-<id> (or --hex-<hex>). aliasFor never emits `--`,
+  // so that file is never the build 116 alias-only pin. No id keeps alexfoxtm_twindesk_known_hosts-<alias>.
   _syncKnownPath() {
     const name = this._configAlias();
-    this.known = name === SshConfig.alias(SSH_SCOPE)
-      ? KNOWN
-      : path.join(SSH_DIR, `alexfoxtm_twindesk_known_hosts-${name}`);
+    if (name === SshConfig.alias(SSH_SCOPE)) {
+      this.known = KNOWN;
+      return;
+    }
+    const token = this._deviceToken();
+    this.known = token
+      ? path.join(SSH_DIR, `alexfoxtm_twindesk_known_hosts-${name}--${token}`)
+      : this._legacyKnown(name);
+  }
+
+  // Build 116 stored the pin as alexfoxtm_twindesk_known_hosts-<alias>. Remove that file when
+  // this unit writes or clears its own pin. The same checks as _removeKnown: not macshare_*,
+  // not a pin another unit in this process still owns, and not this unit's own current file.
+  _dropLegacy(alias = this._configAlias()) {
+    if (!alias || alias === SshConfig.alias(SSH_SCOPE)) return;
+    const file = this._legacyKnown(alias);
+    if (this.known && path.resolve(file) === path.resolve(this.known)) return;
+    this._removeKnown(file);
   }
 
   // macshare_* files belong to upstream TwinDesk. Rename and clear must not delete one, including
@@ -108,6 +144,7 @@ class SshClient extends EventEmitter {
     const body = text.endsWith('\n') ? text : `${text}\n`;
     fs.writeFileSync(this.known, body, { mode: 0o600 });
     claim(`pin:${path.resolve(this.known)}`, this);
+    this._dropLegacy();
   }
 
   // Every Host block this Mac writes. An unscoped call edits upstream TwinDesk's `Host twindesk`.
@@ -163,6 +200,8 @@ class SshClient extends EventEmitter {
     this._syncKnownPath();
     const dropOld = () => {
       if (path.resolve(oldKnown) !== path.resolve(this.known)) this._removeKnown(oldKnown);
+      this._dropLegacy(previous);
+      this._dropLegacy();
     };
     if (!this.status.ready || !this.host || !this.hostKeys) return dropOld();
     try {
@@ -320,6 +359,7 @@ class SshClient extends EventEmitter {
   _clearUnitFork() {
     this._clearHostBlocks();
     this._removeKnown(this.known);
+    this._dropLegacy();
     this.hostKeys = null;
   }
 
