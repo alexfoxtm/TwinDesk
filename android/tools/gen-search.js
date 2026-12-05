@@ -310,29 +310,90 @@ function funHead(text, k) {
   return open >= 0 && text[open] === '(' ? { name: text.slice(r, next), at: r, open } : null;
 }
 
-// The offset past the return type after an anonymous function's parameters, read from offset k of a
-// text: a : and a type of names, qualifiers, type arguments, brackets, ?, &, *, -> and annotations
-// (fun(): @Composable () -> Unit). k itself when no : follows.
-function returnTypeEnd(text, k) {
+// The offset past the type that starts at offset k of a text, after blanks, or k when none does: its
+// annotations and suspend, then a type in brackets, a function type's parameters or names joined by
+// dots, each with type arguments (Map.Entry<K, V>, a receiver before .(…): Int.(Int) -> Int), then ?
+// marks, -> and the result's type, or & and a second type. Line breaks may stand where Kotlin reads them
+// in a type: around a dot, an arrow or an &, and before ? or type arguments.
+function typeEnd(text, k) {
   let p = skipBlanks(text, k);
-  if (text[p] !== ':' || text[p + 1] === ':') return k;
-  for (p = skipBlanks(text, p + 1); p < text.length;) {
-    const c = text[p];
-    let end;
-    if (c === '@') end = annotationEnd(text, p, true);
-    else if (c === '(' || c === '[') end = closing(text, p) + 1;
-    else if (c === '<') end = typeArgsEnd(text, p);
-    else if (c === '-' && text[p + 1] === '>') end = p + 2;
-    else if ('.?&*'.includes(c)) end = p + 1;
-    else end = nameEnd(text, p);
-    if (end < 0) break;
-    p = skipBlanks(text, end);
+  for (;;) {
+    if (text[p] === '@') {
+      const end = annotationEnd(text, p, true);
+      if (end < 0) return k;
+      p = skipBlanks(text, end);
+    } else if (keywordAt(text, p, 'suspend') && /[(@\p{L}_]/u.test(text[skipBlanks(text, p + 7)] || '')) {
+      p = skipBlanks(text, p + 7);
+    } else break;
   }
-  return p;
+  let end;
+  if (text[p] === '(') end = closing(text, p) + 1;
+  else {
+    end = nameEnd(text, p);
+    if (end < 0) return k;
+    for (;;) {
+      let q = skipBlanks(text, end);
+      if (text[q] === '<') {
+        const close = typeArgsEnd(text, q);
+        if (close < 0) break;
+        end = close;
+        q = skipBlanks(text, end);
+      }
+      if (text[q] !== '.' || text[q + 1] === '.') break;
+      const r = skipBlanks(text, q + 1);
+      if (text[r] === '(') {
+        end = closing(text, r) + 1;
+        break;
+      }
+      const next = nameEnd(text, r);
+      if (next < 0) break;
+      end = next;
+    }
+  }
+  for (let q = skipBlanks(text, end); text[q] === '?'; q = skipBlanks(text, end)) end = q + 1;
+  const q = skipBlanks(text, end);
+  const then = text.startsWith('->', q) ? q + 2 : text[q] === '&' && text[q + 1] !== '&' ? q + 1 : -1;
+  if (then < 0) return end;
+  const rest = typeEnd(text, then);
+  return rest === then ? end : rest;
+}
+
+// The offset past the return type after a function's parameters, read from offset k of a text (a : and
+// a type, typeEnd: fun(): @Composable () -> Unit), or k itself when no : follows.
+function returnTypeEnd(text, k) {
+  const p = skipBlanks(text, k);
+  return text[p] === ':' && text[p + 1] !== ':' ? typeEnd(text, p + 1) : k;
+}
+
+// The offset of the body of the function whose parameters close at offset close of a view: the { of its
+// block or the = of its expression body, past its return type and its type constraints (where T :
+// CharSequence, T : Comparable<T>), each of which may start a line of its own, as may the body; -1 for a
+// function without a body.
+function bodyAt(view, close) {
+  let p = skipBlanks(view, returnTypeEnd(view, close + 1));
+  if (keywordAt(view, p, 'where')) {
+    for (p += 5; ; p++) {
+      p = skipBlanks(view, p);
+      while (view[p] === '@') {
+        const end = annotationEnd(view, p);
+        if (end < 0) return -1;
+        p = skipBlanks(view, end);
+      }
+      const name = nameEnd(view, p);
+      if (name < 0) return -1;
+      p = skipBlanks(view, name);
+      if (view[p] !== ':' || view[p + 1] === ':') return -1;
+      p = skipBlanks(view, typeEnd(view, p + 1));
+      if (view[p] !== ',') break;
+    }
+  }
+  return view[p] === '{' || (view[p] === '=' && view[p + 1] !== '=') ? p : -1;
 }
 
 // A function parameter's text past its annotations and its vararg, noinline and crossinline modifiers,
-// and whether one of them is vararg.
+// whether one of them is vararg, and whether it has a default value (an = outside the brackets of its
+// type, where an annotation's arguments may hold one: @Mark(enabled = true)). Such a word followed by
+// its : is the parameter's name (vararg: String).
 function parameter(text) {
   let k = 0;
   let vararg = false;
@@ -345,11 +406,12 @@ function parameter(text) {
       continue;
     }
     const modifier = /^(vararg|noinline|crossinline)(?![\p{L}\p{Nd}_])/u.exec(text.slice(k));
-    if (!modifier) break;
+    if (!modifier || text[skipBlanks(text, k + modifier[0].length)] === ':') break;
     vararg ||= modifier[1] === 'vararg';
     k += modifier[0].length;
   }
-  return { rest: text.slice(k), vararg };
+  const rest = text.slice(k);
+  return { rest, vararg, optional: /:[^=]*=/.test(flat(rest, 0, rest.length)) };
 }
 
 // Whether the name at offset at in a view is called there: not an annotation (@Name), not a label
@@ -874,16 +936,14 @@ function functions(code, view) {
     }
     if (around >= 0 && !ends.has(around)) ends.set(around, closing(view, around));
     const open = m.open;
-    let i = closing(view, open) + 1;
-    while (i < view.length && view[i] !== '{' && view[i] !== '=' && !isBreak(view[i])) i++;
+    let i = bodyAt(view, closing(view, open));
+    if (i < 0) continue;
     let end;
-    if (view[i] === '=' && view[i + 1] !== '=') {
+    if (view[i] === '=') {
       i++;
       while (i < view.length && /\s/.test(view[i])) i++;
       end = expressionEnd(view, i);
     } else {
-      while (i < view.length && /\s/.test(view[i])) i++;
-      if (view[i] !== '{') continue;
       end = closing(view, i);
     }
     const params = args(view, open, true).map(([a, b]) => view.slice(a, b + 1));
@@ -896,7 +956,7 @@ function functions(code, view) {
       code: code.slice(i, end + 1), view: view.slice(i, end + 1), at: i, hidden: /(?:^|\s)private\s/.test(view.slice(line, m.index)),
       scope: around >= 0 ? [around, ends.get(around)] : null, block: around >= 0 && !classBody(view, around), header: m.index,
       companion, first: first && first[1],
-      min: params.filter((p) => !/:[^=]*=/.test(p)).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
+      min: read.filter((p) => !p.optional).length - (vararg ? 1 : 0), max: vararg ? Infinity : params.length,
     });
   }
   return out;
@@ -1053,10 +1113,6 @@ const NAMED_NEXT = /(?:^|[^\p{L}\p{Nd}_.:])(?:object|class|interface)$/u;
 const HARD_KEYWORD = /^(?:as|break|class|continue|do|else|false|for|fun|if|in|interface|is|null|object|package|return|super|this|throw|true|try|typealias|typeof|val|var|when|while)(?![\p{L}\p{Nd}_])/u;
 // The keywords of a member declaration in a header's text: a function, a property or a type alias.
 const DECLARING = /(?:^|[^\p{L}\p{Nd}_.])(val|var|typealias|fun)(?![\p{L}\p{Nd}_])/gu;
-// Type parameters or arguments in a flat text, nested up to three levels deep: <T>, <K, V : List<T>>.
-const ANGLES = '<(?:->|[^<>]|<(?:->|[^<>]|<(?:->|[^<>])*>)*>)*>';
-// A class's name and type parameters at the end of a flat text: class Rows, class Rows<T : Any>.
-const CLASS_NAME_END = new RegExp(`(?:^|[^\\p{L}\\p{Nd}_.])class\\s+[\\p{L}_][\\p{L}\\p{Nd}_]*\\s*(?:${ANGLES})?\\s*$`, 'u');
 // A modifier that may stand before a primary constructor's keyword.
 const CONSTRUCTOR_MODIFIER = /(?:public|private|protected|internal|actual|expect)(?![\p{L}\p{Nd}_])/uy;
 // A line starting with one of these goes on from the line before, as Kotlin reads a header: :, ,, a
@@ -1090,16 +1146,36 @@ function headerParen(view, p) {
   return /(?:^|[^\p{L}\p{Nd}_.])(?:if|when|catch|while|for)$/u.test(view.slice(Math.max(0, k - 5), k + 1));
 }
 
-// Whether the line after the break at j in a view starts a primary constructor that goes on from the
-// class header before it, whose last character is at p: the constructor keyword after any modifiers and
-// annotations (@Inject internal constructor(…)), or the ( of its parameters right after the class's
-// name and type parameters.
-function primaryNext(view, p, j) {
+// Whether the text of a view before offset e ends with the keyword of words (a regular expression's
+// alternatives), a declaration's name and its type parameters, which may wrap: class Rows,
+// class Rows<T : Comparable<T>>, class Rows<\n    T,\n>.
+function declaredNameEnd(view, e, words) {
+  let k = e - 1;
+  while (k >= 0 && /\s/.test(view[k])) k--;
+  if (view[k] === '>' && view[k - 1] !== '-') {
+    for (let depth = 0; ; k--) {
+      if (k < 0 || '{};='.includes(view[k])) return false;
+      if (view[k] === ')' || view[k] === ']') k = enclosing(view, k);
+      else if (view[k] === '>' && view[k - 1] !== '-') depth++;
+      else if (view[k] === '<' && !--depth) break;
+    }
+    for (k--; k >= 0 && /\s/.test(view[k]); k--);
+  }
+  let s = k + 1;
+  while (s > 0 && NAME_CHAR.test(view[s - 1])) s--;
+  return s <= k && new RegExp(`(?:^|[^\\p{L}\\p{Nd}_.])(?:${words})\\s+$`, 'u').test(view.slice(Math.max(0, s - 20), s));
+}
+
+// Whether the line after the break at j in a view goes on with the class header before it, whose last
+// character is at p: its type parameters after its name (class Rows\n<T>), or its primary constructor,
+// as the constructor keyword after any modifiers and annotations (@Inject internal constructor(…)) or as
+// the ( of its parameters right after the constructor keyword or after the class's name and type
+// parameters.
+function classHeaderNext(view, p, j) {
   let k = skipBlanks(view, j + 1);
+  if (view[k] === '<') return declaredNameEnd(view, p + 1, 'class|interface');
   if (view[k] === '(') {
-    let s = p;
-    while (s > 0 && !isBreak(view[s - 1])) s--;
-    return CLASS_NAME_END.test(flat(view, s, p + 1));
+    return /(?:^|[^\p{L}\p{Nd}_.])constructor$/u.test(view.slice(Math.max(0, p - 12), p + 1)) || declaredNameEnd(view, p + 1, 'class');
   }
   for (;;) {
     if (view[k] === '@') {
@@ -1118,7 +1194,8 @@ function primaryNext(view, p, j) {
 // blanked out. It runs back from the bracket (or from the line before, for one on a line of its own)
 // past brackets and type arguments opened on earlier lines, past a line break that Kotlin reads a header
 // across (LINE_GOES_ON, GOES_ON_LINE, the ) of an if's, a when's or a catch's condition, a name after
-// NAMED_NEXT, or a primary constructor on a line of its own, primaryNext), and past
+// NAMED_NEXT, or a class's type parameters or primary constructor on a line of its own, classHeaderNext),
+// and past
 // braces it holds that close before something it goes on with (AFTER_BLOCK): an earlier block of an if
 // or a try, a lambda, an object expression or a when in a delegation, an earlier enum entry. braceOwner()
 // reads which keyword the bracket belongs to.
@@ -1141,7 +1218,7 @@ function braceHeader(view, open) {
       const before = view.slice(Math.max(0, p - 10), p + 1);
       const next = view.slice(j + 1, end).trimStart();
       if (!LINE_GOES_ON.test(before) && !headerParen(view, p) && !GOES_ON_LINE.test(next)
-        && !(NAMED_NEXT.test(before) && /^[\p{L}_]/u.test(next) && !HARD_KEYWORD.test(next)) && !primaryNext(view, p, j)) break;
+        && !(NAMED_NEXT.test(before) && /^[\p{L}_]/u.test(next) && !HARD_KEYWORD.test(next)) && !classHeaderNext(view, p, j)) break;
       j = p + 1;
     }
   }
@@ -1162,8 +1239,8 @@ const BEFORE_PARENS = new Set(['if', 'when', 'catch', 'while', 'for']);
 // and each block it holds takes a keyword of its own first, so an object expression or a when in a
 // delegation keeps its own brace. A block may have labels and annotations before it (notify@{ … },
 // @Suppress(…) { … }, read by pastMarks), and an anonymous function a receiver and a return type. A
-// brace after an =, a ?:, && or || is a lambda as a value (by fun(): () -> String = { … }), which no
-// keyword takes. A name after . or :: is a member's. A named function, a property or a type alias ends
+// brace after an =, a ?:, && or ||, with its own annotations and label (by fun(): () -> String =
+// label@{ … }), is a lambda as a value, which no keyword takes. A name after . or :: is a member's. A named function, a property or a type alias ends
 // the search: the bracket belongs to that declaration, not to one before it.
 function braceOwner(head, from = Infinity) {
   const tokens = [...head.matchAll(/[\p{L}_][\p{L}\p{Nd}_]*|\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|->|::|\S/gu)];
@@ -1178,7 +1255,8 @@ function braceOwner(head, from = Infinity) {
     if (n < tokens.length) n = tokenAt(pastMarks(head, tokens[n].index));
     return n >= tokens.length || tokens[n][0][0] === '{';
   };
-  const value = (at) => /(?:=|\?:|&&|\|\|)\s*$/.test(head.slice(0, at));
+  // Whether the brace at offset at of the header follows =, ?:, && or ||, past its annotations and label.
+  const value = (at) => /(?:=|\?:|&&|\|\|)\s*$/.test(head.slice(0, marksStart(head, at)));
   if (from === Infinity && value(head.length)) return null;
   for (let n = Math.min(from, tokens.length - 1), waiting = 1; n >= 0; n--) {
     const t = tokens[n][0];
