@@ -1,9 +1,6 @@
 package com.twindesk.android
 
-import android.content.Context
-import okhttp3.Request
 import okhttp3.WebSocket
-import okio.ByteString
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -12,7 +9,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.Base64
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
@@ -100,7 +96,7 @@ class ForkUpdateTest {
 
             socket.frames.clear()
             begin(core, updater, socket, 4)
-            val replacement = Socket()
+            val replacement = RecordingSocket()
             connect(core, replacement)
             updater.onMessage("fork.update.chunk", chunk(0), oldRoute)
             drain(updater)
@@ -113,23 +109,13 @@ class ForkUpdateTest {
         }
     }
 
-    private class Socket : WebSocket {
-        val frames = CopyOnWriteArrayList<String>()
-        override fun request() = Request.Builder().url("wss://127.0.0.1").build()
-        override fun queueSize() = 0L
-        override fun send(text: String) = frames.add(text)
-        override fun send(bytes: ByteString) = false
-        override fun close(code: Int, reason: String?) = true
-        override fun cancel() {}
-    }
-
-    private fun requests(socket: Socket) = socket.frames.map(::JSONObject)
+    private fun requests(socket: RecordingSocket) = socket.frames.map(::JSONObject)
         .filter { it.optString("t") == "fork.update.request" }
 
     private fun chunk(index: Int) = JSONObject().put("id", "a".repeat(32)).put("offset", index * 16)
         .put("data", Base64.getEncoder().encodeToString(ByteArray(16) { index.toByte() })).put("done", false)
 
-    private fun begin(core: Core, updater: ForkUpdate, socket: Socket, window: Int?) {
+    private fun begin(core: Core, updater: ForkUpdate, socket: RecordingSocket, window: Int?) {
         updater.checkNow()
         drain(updater)
         val check = socket.frames.map(::JSONObject).last { it.optString("t") == "fork.update.check" }
@@ -145,7 +131,7 @@ class ForkUpdateTest {
         assertEquals("downloading", updater.stage)
     }
 
-    private fun connect(core: Core, socket: Socket) {
+    private fun connect(core: Core, socket: RecordingSocket) {
         val host = Host("mac-a", "Mac", "mac", "192.0.2.1", 4321, "fp-a", "token", 0)
         Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(core.link, host)
         Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(core.link, socket)
@@ -159,11 +145,11 @@ class ForkUpdateTest {
         (updater.read("io") as ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
     }
 
-    private fun withClient(block: (Core, ForkUpdate, Socket) -> Unit) {
+    private fun withClient(block: (Core, ForkUpdate, RecordingSocket) -> Unit) {
         val context = RuntimeEnvironment.getApplication()
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context)
+        val core = core(context)
         val updater = core.updates.fork
-        val socket = Socket()
+        val socket = RecordingSocket()
         try {
             connect(core, socket)
             drain(updater)

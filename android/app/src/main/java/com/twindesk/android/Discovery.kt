@@ -292,7 +292,7 @@ class Discovery(
     fun sendTo(m: JSONObject, address: String) { send(m, address) }
 
     fun probe(address: String? = null) {
-        if (address == null) synchronized(targetLock) { cachedTargets = null }
+        if (address == null) invalidateTargets()
         val m = JSONObject().put("t", Proto.T.PROBE).put("v", Proto.VERSION).put("id", self().getString("id"))
         if (address != null) send(m, address) else targets().forEach { send(m, it) }
     }

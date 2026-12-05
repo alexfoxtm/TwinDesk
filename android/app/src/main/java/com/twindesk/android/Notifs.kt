@@ -176,7 +176,7 @@ class Notifs(core: Core) : Feature(core) {
     internal fun releasePlan(recipient: SensitiveNotif.Recipient, toPhone: Boolean): SensitiveNotif.Plan {
         val feature = core.companion.supported
         val privileged = core.companion.maySeeSensitive()
-        val bound = NotifListener.running != null && hasAccess && !CompanionApproval.holdNotifications(core.ctx)
+        val bound = listenerBound()
         val approved = !toPhone && recipient.mac && feature && bound &&
             core.companion.approvedIdentity(recipient.id, recipient.fingerprint)
         return SensitiveNotif.plan(

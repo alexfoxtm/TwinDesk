@@ -2,7 +2,6 @@
 package com.twindesk.android
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -50,8 +49,7 @@ class LauncherFoldLayoutTest {
     @OptIn(InternalComposeUiApi::class)
     @Test fun launcherKeepsDeckDraftAndBackHistoryFromTabletopToBook() {
         val context = RuntimeEnvironment.getApplication()
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(context)
+        val core = core(context)
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         Core::class.java.getDeclaredField("started").apply { isAccessible = true }.set(core, true)
         Link::class.java.getDeclaredField("host").apply { isAccessible = true }

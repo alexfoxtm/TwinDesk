@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
         core.foreground(reconnect = !widgetEntry)
         if (widgetConnect != null) dispatchWidgetConnect(core)
         Core.get(this).adb.check() // back from Settings: is wireless debugging on now?
-        Core.get(this).photos.permsChanged() // photo backup stops if photo or location access changed in Settings
+        core.photos.permsChanged() // photo backup stops if photo or location access changed in Settings
         Core.get(this).hub.let { if (it.callsOn || it.messagesOn || it.mediaOn || it.filesOn) it.permsChanged() }
         Core.get(this).taskAlerts.linkChanged()
         Core.get(this).share.let { if (it.on && it.serving != it.allowed) it.core.bg.execute { it.sync() } } // All files access just allowed (or taken away)

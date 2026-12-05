@@ -604,8 +604,3 @@ class PingKeepaliveTest {
         } finally { h.close() }
     }
 }
-
-private fun Any.read(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
-private fun Any.write(name: String, value: Any?) {
-    javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
-}

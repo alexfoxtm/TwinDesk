@@ -133,8 +133,10 @@ class DevCtl(core: Core) : Feature(core) {
                 computer = m
                 if (m.optInt("asks") == 1) peerAsks = true
                 val asking = m.optBoolean("ask")
-                if (asking) noteAsk(SystemClock.elapsedRealtime() + DEV_ASKED_MS)
-                if (asking) sendState()
+                if (asking) {
+                    noteAsk(SystemClock.elapsedRealtime() + DEV_ASKED_MS)
+                    sendState()
+                }
                 refreshWatch()
                 core.changed()
                 main.post { onComputer?.invoke() }

@@ -2,7 +2,6 @@ package com.twindesk.android
 
 import android.Manifest
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -101,8 +100,7 @@ class RuntimeGrantTest {
 
     private fun withPeer(test: (Core) -> Unit) {
         val context = RuntimeEnvironment.getApplication()
-        val core = Core::class.java.getDeclaredConstructor(Context::class.java)
-            .apply { isAccessible = true }.newInstance(context)
+        val core = core(context)
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         val previous = instance.get(null)
         instance.set(null, core)

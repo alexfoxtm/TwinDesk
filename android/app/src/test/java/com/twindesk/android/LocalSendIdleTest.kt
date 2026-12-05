@@ -1,6 +1,5 @@
 package com.twindesk.android
 
-import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.PowerManager
 import org.junit.Assert.assertEquals
@@ -177,9 +176,6 @@ class LocalSendIdleTest {
             (node.field("pool").get(node) as java.util.concurrent.ExecutorService).shutdownNow()
         }
     }
-
-    private fun core(context: Context): Core = Core::class.java.getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }.newInstance(context)
 
     private fun await(phone: LocalSend) {
         (phone.field("life").get(phone) as ScheduledExecutorService).submit {}.get(3, TimeUnit.SECONDS)

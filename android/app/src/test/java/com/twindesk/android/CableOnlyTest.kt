@@ -237,15 +237,6 @@ class CableOnlyTest {
         }
     }
 
-    private fun core() = Core::class.java.getDeclaredConstructor(Context::class.java)
-        .apply { isAccessible = true }.newInstance(context)
-
-    private fun Any.read(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
-
-    private fun Any.write(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
-    }
-
     private fun queueExec(): Pair<ScheduledExecutorService, ArrayDeque<Runnable>> {
         val tasks = ArrayDeque<Runnable>()
         val exec = Proxy.newProxyInstance(

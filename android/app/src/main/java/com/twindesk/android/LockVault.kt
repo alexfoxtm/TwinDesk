@@ -19,7 +19,7 @@ class LockVault(context: Context) {
     private val prefs = context.getSharedPreferences("lock-credentials", Context.MODE_PRIVATE)
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     val secure: Boolean get() = keyguard?.isDeviceSecure == true
-    private fun name(id: String) = MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    private fun name(id: String) = MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8)).hex()
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey("twindesk-lock-v1", null) as? SecretKey)?.let { return it }

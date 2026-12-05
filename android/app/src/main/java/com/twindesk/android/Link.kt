@@ -315,7 +315,7 @@ class Link(
             else -> saidSig
         }
         if (spec.isNotEmpty() && spec != saidSig) {
-            val body = msg(QUIET_IDLE, "on" to (spec == "on" || spec == "on-perf" || spec == "on-keep"))
+            val body = msg(QUIET_IDLE, "on" to advertiseOn)
             if (spec == "on-keep" || spec == "on-perf" || spec == "off-perf") body.put("perf", 1)
             if (spec == "on-keep") body.put("keep", 1)
             ws?.let { w -> if (!ble && w.send(body.toString())) saidSig = spec }
