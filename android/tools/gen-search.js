@@ -169,18 +169,53 @@ function expressionEnd(view, k, branch = false) {
   return k - 1;
 }
 
+// Where the value of the val or var whose name ends at i in a view starts (past its = or by), or -1 when
+// it has none. Its type may run over lines inside brackets (a function type's parameters, type
+// arguments), after a line that ends in -> or in the type's colon, and up to an = or by that starts the
+// next line.
+function valueStart(view, i) {
+  let k = i;
+  while (k < view.length && /\s/.test(view[k])) k++;
+  if (view[k] === ':' && view[k + 1] !== ':') {
+    const type = ++k;
+    for (let depth = 0; k < view.length; k++) {
+      const c = view[k];
+      if (c === '(' || c === '[' || c === '<') depth++;
+      else if (c === ')' || c === ']' || (c === '>' && view[k - 1] !== '-')) { if (!depth) return -1; depth--; }
+      else if (depth) continue;
+      else if (c === '=' || c === '{' || c === '}' || c === ';' || keywordAt(view, k, 'by')) break;
+      else if (isBreak(c)) {
+        let p = k - 1;
+        while (p >= type && /\s/.test(view[p])) p--;
+        let n = k;
+        while (n < view.length && /\s/.test(view[n])) n++;
+        const onward = p < type || (view[p] === '>' && view[p - 1] === '-');
+        if (!onward && !(view[n] === '=' && view[n + 1] !== '=') && !keywordAt(view, n, 'by')) return -1;
+      }
+    }
+  }
+  if (view[k] === '=' && view[k + 1] !== '=') return k + 1;
+  return keywordAt(view, k, 'by') ? k + 2 : -1;
+}
+
 // Ranges of a function's view holding local content that does not run. A val or var whose value (after
 // = or by) has a lambda in it (val row = @Composable { … }, or remember { … } around one) runs where its
 // name is used, so it runs only when the name is used somewhere that runs itself: outside the skip
-// ranges and outside other content that does not run. A named argument's label (Column(content = …)),
-// an assignment, a callable reference (Tab::title) and a member (x.content) are not uses; a call after a
-// receiver (this.content()) is, since it may run a local with a receiver type.
-function deadContent(view, skip) {
+// ranges and outside other content that does not run. A value that is a when, an if or a try runs at
+// once: its braces are blocks of code. With lambdas only, just a value that is a lambda itself (val row =
+// { … }, @Composable { … }) counts, not one handed to a call (run { … }, which may run at once). A named
+// argument's label (Column(content = …)), an assignment, a callable reference (Tab::title) and a member
+// (x.content) are not uses; a call after a receiver (this.content()) is, since it may run a local with a
+// receiver type.
+function deadContent(view, skip, lambdas = false) {
   let dead = [];
-  const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)\\s*(?::[^=\\r\\n]*?)?(?:=(?!=)|' + NAME_START + 'by(?![\\p{L}\\p{Nd}_]))', 'gu');
+  const re = new RegExp(NAME_START + '(?:val|var)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)', 'gu');
   for (const m of view.matchAll(re)) {
-    let k = m.index + m[0].length;
+    let k = valueStart(view, m.index + m[0].length);
+    if (k < 0) continue;
     while (k < view.length && /\s/.test(view[k])) k++;
+    if (['when', 'if', 'try'].some((word) => keywordAt(view, k, word))) continue;
+    if (lambdas && !/^(?:@[\p{L}_][\p{L}\p{Nd}_.]*\s*)*\{/u.test(view.slice(k, k + 200))) continue;
     const last = expressionEnd(view, k);
     if (!view.slice(k, last + 1).includes('{')) continue;
     const use = new RegExp(NAME_START + '(?<!::)(?:(?<!\\.)' + m[1] + '(?![\\p{L}\\p{Nd}_])(?!\\s*=(?!=))|' + m[1] + '(?=\\s*[({]))', 'gu');
@@ -508,21 +543,23 @@ function opensWhen(view, open) {
   return k >= 3 && keywordAt(view, k - 3, 'when');
 }
 
-// Whether the { at open in a view opens a class, object or interface body (members), not a block of
-// code: its header names class, object or interface. The header runs back from the brace (or from
-// the line before, for a brace on a line of its own) past brackets opened on earlier lines, and past a
-// line break that a supertype list or where clause continues across (a line ending in : or , or the
-// next one starting with :, , or where).
-function classBody(view, open) {
+// The header of the { at open in a view. It runs back from the brace (or from the line before, for a
+// brace on a line of its own) past brackets and type arguments opened on earlier lines, and past a line
+// break that a supertype list or where clause continues across (a line ending in : or , or the next one
+// starting with :, , or where).
+function braceHeader(view, open) {
   let j = open - 1;
   while (j >= 0 && /\s/.test(view[j])) j--;
   const end = j + 1;
-  for (let depth = 0; j >= 0; j--) {
+  for (let depth = 0, angle = 0; j >= 0; j--) {
     const c = view[j];
     if (c === ')' || c === ']') depth++;
     else if (c === '(' || c === '[') { if (!depth) break; depth--; }
-    else if (!depth && (c === '{' || c === '}' || c === ';')) break;
-    else if (!depth && isBreak(c)) {
+    else if (depth) continue;
+    else if (c === '>' && view[j - 1] !== '-' && view[j + 1] !== '=') angle++;
+    else if (c === '<') { if (angle) angle--; }
+    else if (c === '{' || c === '}' || c === ';') break;
+    else if (isBreak(c) && !angle) {
       let p = j - 1;
       while (p >= 0 && /\s/.test(view[p])) p--;
       const next = view.slice(j + 1, end).trimStart();
@@ -530,7 +567,27 @@ function classBody(view, open) {
       j = p + 1;
     }
   }
-  return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(view.slice(j + 1, end));
+  return view.slice(j + 1, end);
+}
+
+// Whether the { at open in a view opens a class, object or interface body (members), not a block of
+// code: its header names class, object or interface.
+function classBody(view, open) {
+  return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|object|interface)(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, open));
+}
+
+// Whether the { at open in a view opens a class or interface body, whose members belong to an instance.
+function instanceBody(view, open) {
+  return /(?:^|[^\p{L}\p{Nd}_.:])(?:class|interface)(?![\p{L}\p{Nd}_])/u.test(braceHeader(view, open));
+}
+
+// Whether the { at open in a view opens a declaration that holds no instance of a class around it: a
+// class or interface not marked inner, or a named or companion object (not an object expression).
+function withoutOuter(view, open) {
+  const head = braceHeader(view, open);
+  return /(?:^|[^\p{L}\p{Nd}_])companion\s+object(?![\p{L}\p{Nd}_])/u.test(head)
+    || /(?:^|[^\p{L}\p{Nd}_.:])object\s+[\p{L}_]/u.test(head)
+    || (instanceBody(view, open) && !/(?:^|[^\p{L}\p{Nd}_])inner(?![\p{L}\p{Nd}_])/u.test(head));
 }
 
 // The entries of the when whose { is at open in a view: each one's conditions (the trimmed texts
@@ -589,10 +646,18 @@ function settings(already) {
   // seen only after its fun keyword, as in Kotlin. Of those that take n arguments, an unqualified call
   // takes the ones declared closest around it, as Kotlin's local and member declarations hide outer ones.
   // A companion's member ranks just after the class's own members, or first for a call inside the
-  // companion.
+  // companion. A class's own members are not seen from a nested class or object of it (one not marked
+  // inner, a companion too), which holds no instance of it.
+  const outerless = (d, at) => {
+    if (!d.scope || d.block || d.companion || !instanceBody(view, d.scope[0])) return false;
+    for (let b = enclosing(view, at); b > d.scope[0]; b = enclosing(view, b)) {
+      if (view[b] === '{' && withoutOuter(view, b) && classBody(view, enclosing(view, b))) return true;
+    }
+    return false;
+  };
   const targets = (name, at, n, qualified = false) => {
     const seen = (fns[name] || []).filter((d) => (!d.hidden || fileOf(d.at) === fileOf(at))
-      && (!d.scope || qualified || (d.scope[0] < at && at < d.scope[1] && (!d.block || at > d.header))));
+      && (!d.scope || qualified || (d.scope[0] < at && at < d.scope[1] && (!d.block || at > d.header) && !outerless(d, at))));
     const fit = seen.filter((d) => d.min <= n && n <= d.max);
     if (!fit.length) return seen;
     if (qualified) return fit;
@@ -640,8 +705,9 @@ function settings(already) {
   const routing = best ? best[0] : -1;
   const holder = ownerOf(routing);
   if (!holder) throw new Error('gen-search: no when (tab) { Tab.X -> XPage(...) } found in a function');
-  // A when in Page's local content that does not run (an unused val holding a lambda) is not routing.
-  const unused = deadContent(holder.view, []).map(([a, b]) => [holder.at + a, holder.at + b]);
+  // A when in a lambda that Page keeps in a val and never runs is not routing. One in a lambda handed to
+  // a call in a val's value (run { … }) is, since the call may run it at once.
+  const unused = deadContent(holder.view, [], true).map(([a, b]) => [holder.at + a, holder.at + b]);
   const whens = [];
   for (const open of [...tally.keys()].sort((a, b) => a - b)) {
     const outer = whens[whens.length - 1];
