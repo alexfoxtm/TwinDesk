@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +50,7 @@ private val menuColors = darkColorScheme(
 
 internal data class ViewerMenuEntry(val label: String, val selected: Boolean, val action: () -> Unit)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MacViewerToolbar(
     title: String,
@@ -86,8 +91,8 @@ internal fun MacViewerToolbar(
                 Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     if (inline) ViewerTitle(title, detail, Modifier.padding(start = 10.dp, end = 8.dp).widthIn(min = 126.dp, max = 224.dp), centered = false)
                     if (canDisplay || spaces) Box {
-                        // With this Mac's desktop catalog the button opens the Dock (Dock.kt); Mirror,
-                        // Extend and previous / next desktop are then in View options.
+                        // With this Mac's desktop catalog the button opens the Dock (Dock.kt); Mirror and
+                        // Extend are then in View options, previous / next desktop on the line below.
                         ViewerTool(tr("Displays & desktops"), Ico.display, menu == "display") {
                             if (dockReady) onDock() else onMenu("display")
                         }
@@ -107,27 +112,15 @@ internal fun MacViewerToolbar(
                         }
                     }
                     val dockModes = dockReady && modes.isNotEmpty()
-                    val dockSpaces = dockReady && spaces
-                    if (canScale || dockModes || dockSpaces) Box {
+                    val resolutions = canScale && canResolution
+                    if (dockModes || resolutions) Box {
                         ViewerTool(tr("View options"), Ico.viewScale, menu == "view") { onMenu("view") }
                         FoldDropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
                             if (dockModes) for (choice in modes) {
                                 ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
                             }
-                            if (dockSpaces) {
+                            if (resolutions) {
                                 if (dockModes) HorizontalDivider()
-                                ViewerChoice(tr("Previous desktop"), false, onMenu) { onSpace("prev") }
-                                ViewerChoice(tr("Next desktop"), false, onMenu) { onSpace("next") }
-                            }
-                            if (canScale) {
-                                if (dockModes || dockSpaces) HorizontalDivider()
-                                ViewerMenuLabel(tr("Scale"))
-                                ViewerChoice(tr("Fill"), scale == "fill", onMenu) { onScale("fill") }
-                                ViewerChoice(tr("Fit"), scale == "fit", onMenu) { onScale("fit") }
-                                ViewerChoice(tr("Actual size") + " · 100%", scale == "actual", onMenu) { onScale("actual") }
-                            }
-                            if (canScale && canResolution) {
-                                HorizontalDivider()
                                 ViewerMenuLabel(tr("Resolution"))
                                 for ((value, label) in listOf(1080 to "1080p", 1440 to "1440p", 2160 to "4K", 0 to tr("Full"))) {
                                     ViewerChoice(label, resolution == value.toString(), onMenu) { onResolution(value) }
@@ -153,6 +146,22 @@ internal fun MacViewerToolbar(
                     }
                     ViewerTool(tr("Close"), Ico.close, false, onClose)
                 }
+                // One tap each (ViewerQuickTools.kt): Fill, Fit and Actual size while sharing, previous
+                // and next desktop when this viewer may switch them. Wraps on a narrow cover screen.
+                val quick = ViewerQuickTools.tools(canScale, scale, spaces, onScale, onSpace)
+                if (quick.isNotEmpty()) FlowRow(Modifier.padding(bottom = 2.dp),
+                    horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
+                    for (tool in quick) {
+                        val run = { onMenu(""); tool.run() }
+                        when (tool.id) {
+                            "prev" -> ViewerTool(tr("Previous desktop"), Ico.left, false, run)
+                            "next" -> ViewerTool(tr("Next desktop"), Ico.right, false, run)
+                            "fill" -> ViewerPreset(tr("Fill"), tr("Fill"), tool.selected, run)
+                            "fit" -> ViewerPreset(tr("Fit"), tr("Fit"), tool.selected, run)
+                            else -> ViewerPreset("100%", tr("Actual size"), tool.selected, run)
+                        }
+                    }
+                }
             }
         }
     }
@@ -173,6 +182,17 @@ private fun ViewerTool(label: String, icon: ImageVector, active: Boolean, click:
         .background(if (active) Color(0x334E8BD9) else Color.Transparent)
         .clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = if (active) accent else Color.White, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun ViewerPreset(label: String, description: String, selected: Boolean, click: () -> Unit) {
+    Box(Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(11.dp))
+        .background(if (selected) Color(0x334E8BD9) else Color.Transparent)
+        .clickable(role = Role.Button, onClick = click)
+        .semantics { contentDescription = description; this.selected = selected }
+        .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = if (selected) accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

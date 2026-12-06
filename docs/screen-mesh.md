@@ -143,8 +143,9 @@ gives it an app display).
   phone's input (local-input preemption is unchanged).
 - **Mirror and a second device** (`ExtendShape.viewScale`, `ScreenStart.viewScale`): when the picture
   is not the pane's shape (Mirror of a real screen, or slot 0 shaped by the device used last), the
-  viewer fills the pane with no bars and pans to show the rest. Fit and Actual size are one tap away:
-  in the iOS bar while sharing a Mac's screen, and in Android's View options. The choice is saved on the
+  viewer fills the pane with no bars and pans to show the rest. Fill, Fit and Actual size are one tap
+  away while sharing a Mac's screen: in the iOS bar, and on the second line of Android's toolbar
+  (`ViewerQuickTools.kt`: Fill, Fit, 100%), which wraps on a narrow cover screen. The choice is saved on the
   device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
 
 ## Dock (Android and iOS viewers of a Mac)
@@ -166,8 +167,10 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
 - **Showing and hiding** (`DockModel.Visibility`): hidden by default. A small handle at the bottom shows
   it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
-  it, and that outside tap, never reach the Mac. On Android, Mirror, Extend and previous / next desktop
-  move into View options while the Dock is in use; on iOS they stay in the bar.
+  it, and that outside tap, never reach the Mac. On Android, previous / next desktop are on the
+  toolbar's second line, and Mirror and Extend move into View options while the Dock is in use: on the
+  Galaxy Z Fold cover (about 377 dp for a line) the second line already takes up to 346 dp, so they do
+  not fit beside it. On iOS they stay in the bar.
 - **No pictures**: tiles are numbers and a display glyph. The desktop stills the sheet showed are gone
   on both sides: no `screen.preview.want` or `screen.preview`, no helper `displayShot`
   (`shared/test/no-desktop-pictures.js`).
