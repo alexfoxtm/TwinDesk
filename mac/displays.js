@@ -12,6 +12,7 @@
 
 const { screen, systemPreferences, desktopCapturer } = require('electron');
 const { EventEmitter } = require('events');
+const { slotShape } = require('../shared/slot-shape.js');
 
 const WAIT_DISPLAY_MS = 5000;
 const RETRY_RETIREMENT_MS = 1000;
@@ -223,11 +224,11 @@ class Displays extends EventEmitter {
     });
   }
 
-  // A phone viewing Extend: the virtual display takes the phone's shape (its pixels at 2x, HiDPI),
-  // in place of settings.virtual's size. null = settings.virtual again.
+  // A phone viewing Extend: the virtual display takes the shape of the phone's pane (shared/slot-shape.js:
+  // its aspect, 2x HiDPI, a long side of at least 800 pt), in place of settings.virtual's size.
+  // null = settings.virtual again.
   setOverride(o) {
-    const next = o && o.width > 0 && o.height > 0
-      ? { width: Math.max(480, Math.round(o.width / 2)), height: Math.max(360, Math.round(o.height / 2)), hiDPI: true } : null;
+    const next = o ? slotShape(o) : null;
     if (JSON.stringify(next) === JSON.stringify(this.override || null)) return;
     this.override = next;
     const v = this.getSettings().virtual;

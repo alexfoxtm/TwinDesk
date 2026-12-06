@@ -109,3 +109,13 @@ test('no live display: made, without the reshape flag', async () => {
     assert.equal(creates(calls).at(-1).args.reshape, undefined);
   } finally { cleanup(displays); }
 });
+
+test('a narrow cover screen keeps its shape (no one-side floor)', async () => {
+  const { displays, calls } = setup();
+  try {
+    displays.setOverride({ width: 932, height: 1356 }); // 466 x 678 pt at 2x
+    await displays.applying;
+    const { width, height, hiDPI } = creates(calls)[0].args;
+    assert.deepEqual({ width, height, hiDPI }, { width: 550, height: 800, hiDPI: true });
+  } finally { cleanup(displays); }
+});

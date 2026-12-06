@@ -92,6 +92,12 @@ picture fills the device with no bars while the Mac's real screens keep their re
 and windows. One display for TwinDesk: with two devices, the one whose viewer sent its pane last shapes
 it.
 
+- **Size** (`shared/slot-shape.js`, `shared/test/slot-shape.js`): from the pane the viewer reports in
+  `screen.policy {width, height}` (device pixels). The pane's aspect ratio, 2x HiDPI (its pixels at half
+  are the points), a long side of at least 800 pt (macOS keeps a virtual display at 2x only then, so a
+  narrow cover screen is scaled up whole), even sizes, at most 2160 pt on the long side. A pane past 4:1
+  keeps 4:1. The old one-side floor (480 x 360 pt) is gone: it turned a 466 pt cover into a different
+  shape.
 - **Reshape in place** (`mac-helper/.../VirtualDisplayReshape.swift`, `mac-helper/test/virtual-display-reshape.swift`,
   `mac/test/displays-reshape.js`): slot 0 is made with a square maximum-pixel envelope (at least
   4320 px, 1.5x the first size, at most 8192 px) that holds every phone and tablet shape in both
