@@ -129,6 +129,27 @@ it.
   in the iOS bar while sharing a Mac's screen, and in Android's View options. The choice is saved on the
   device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
 
+## Dock (Android and iOS viewers of a Mac)
+
+A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` and `DockModel.kt`,
+`ios/TwinDesk/UI/Dock.swift` and `Core/DockModel.swift`).
+
+- **Items** (`DockModel.items`, a pure function of the Mac's desktop catalog and the app windows): with
+  several displays, one tile per display first (main, virtual, or an unstarted virtual slot), then a
+  divider; then one tile per desktop of the display this viewer shows, numbered, with a dot under the
+  current one. A tap on a display switches the picture to it; a tap on a desktop switches the Mac to it
+  (the same requests the sheet made). At most 8 displays and 64 desktops; it scrolls sideways, and a
+  trailing … says the Mac has more desktops than listed. Per-app window tiles come last, only for a
+  viewer that shows single app windows; no viewer does yet, so the Dock lists displays and desktops only.
+- **Look**: rounded tiles on a translucent bar along the bottom, a dot under the current item.
+- **Overlay**: it never takes room from the picture, never letterboxes it and never changes the viewer
+  size the Mac gets.
+- **Showing and hiding** (`DockModel.Visibility`): hidden by default. A small handle at the bottom shows
+  it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
+  it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
+  it, and that outside tap, never reach the Mac. On Android, Mirror, Extend and previous / next desktop
+  move into View options while the Dock is in use; on iOS they stay in the bar.
+
 ## Out of scope for the original design
 
 The phone as a monitor, editing the arrangement from the phone, and drag-to-reposition of an existing display's real position

@@ -1138,5 +1138,11 @@
   "{n} min": "{n} 分钟",
   "Fill": "填充",
   "Fit": "适合屏幕",
-  "Actual size": "实际大小"
+  "Actual size": "实际大小",
+  "Current": "当前",
+  "Display {n}": "显示器 {n}",
+  "More desktops are on this Mac than this list shows": "这台 Mac 上的桌面比此列表多",
+  "Virtual display": "虚拟显示器",
+  "Show Dock": "显示程序坞",
+  "Hide Dock": "隐藏程序坞"
 }

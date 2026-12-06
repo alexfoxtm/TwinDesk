@@ -1138,5 +1138,11 @@
   "{n} min": "{n} dk",
   "Fill": "Doldur",
   "Fit": "Sığdır",
-  "Actual size": "Gerçek boyut"
+  "Actual size": "Gerçek boyut",
+  "Current": "Güncel",
+  "Display {n}": "Ekran {n}",
+  "More desktops are on this Mac than this list shows": "Bu Mac’te bu listenin gösterdiğinden daha fazla masaüstü var",
+  "Virtual display": "Sanal ekran",
+  "Show Dock": "Dock'u göster",
+  "Hide Dock": "Dock'u gizle"
 }

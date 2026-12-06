@@ -59,8 +59,8 @@ internal fun MacViewerToolbar(
     resolution: String,
     onResolution: (Int) -> Unit,
     onScale: (String) -> Unit,
-    sheetReady: Boolean,
-    onOverview: () -> Unit,
+    dockReady: Boolean,
+    onDock: () -> Unit,
     modes: List<String>,
     mode: String,
     displays: List<MacDisplay>,
@@ -86,10 +86,12 @@ internal fun MacViewerToolbar(
                 Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     if (inline) ViewerTitle(title, detail, Modifier.padding(start = 10.dp, end = 8.dp).widthIn(min = 126.dp, max = 224.dp), centered = false)
                     if (canDisplay || spaces) Box {
+                        // With this Mac's desktop catalog the button opens the Dock (Dock.kt); Mirror,
+                        // Extend and previous / next desktop are then in View options.
                         ViewerTool(tr("Displays & desktops"), Ico.display, menu == "display") {
-                            if (sheetReady) onOverview() else onMenu("display")
+                            if (dockReady) onDock() else onMenu("display")
                         }
-                        FoldDropdownMenu(expanded = menu == "display" && !sheetReady, onDismissRequest = { onMenu("") }) {
+                        FoldDropdownMenu(expanded = menu == "display" && !dockReady, onDismissRequest = { onMenu("") }) {
                             for (choice in modes) {
                                 ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
                             }
@@ -104,14 +106,27 @@ internal fun MacViewerToolbar(
                             }
                         }
                     }
-                    if (canScale) Box {
+                    val dockModes = dockReady && modes.isNotEmpty()
+                    val dockSpaces = dockReady && spaces
+                    if (canScale || dockModes || dockSpaces) Box {
                         ViewerTool(tr("View options"), Ico.viewScale, menu == "view") { onMenu("view") }
                         FoldDropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
-                            ViewerMenuLabel(tr("Scale"))
-                            ViewerChoice(tr("Fill"), scale == "fill", onMenu) { onScale("fill") }
-                            ViewerChoice(tr("Fit"), scale == "fit", onMenu) { onScale("fit") }
-                            ViewerChoice(tr("Actual size") + " · 100%", scale == "actual", onMenu) { onScale("actual") }
-                            if (canResolution) {
+                            if (dockModes) for (choice in modes) {
+                                ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
+                            }
+                            if (dockSpaces) {
+                                if (dockModes) HorizontalDivider()
+                                ViewerChoice(tr("Previous desktop"), false, onMenu) { onSpace("prev") }
+                                ViewerChoice(tr("Next desktop"), false, onMenu) { onSpace("next") }
+                            }
+                            if (canScale) {
+                                if (dockModes || dockSpaces) HorizontalDivider()
+                                ViewerMenuLabel(tr("Scale"))
+                                ViewerChoice(tr("Fill"), scale == "fill", onMenu) { onScale("fill") }
+                                ViewerChoice(tr("Fit"), scale == "fit", onMenu) { onScale("fit") }
+                                ViewerChoice(tr("Actual size") + " · 100%", scale == "actual", onMenu) { onScale("actual") }
+                            }
+                            if (canScale && canResolution) {
                                 HorizontalDivider()
                                 ViewerMenuLabel(tr("Resolution"))
                                 for ((value, label) in listOf(1080 to "1080p", 1440 to "1440p", 2160 to "4K", 0 to tr("Full"))) {

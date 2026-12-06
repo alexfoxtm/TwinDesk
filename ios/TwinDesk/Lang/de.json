@@ -1138,5 +1138,11 @@
   "{n} min": "{n} Min.",
   "Fill": "Ausfüllen",
   "Fit": "Einpassen",
-  "Actual size": "Originalgröße"
+  "Actual size": "Originalgröße",
+  "Current": "Aktuell",
+  "Display {n}": "Bildschirm {n}",
+  "More desktops are on this Mac than this list shows": "Auf diesem Mac gibt es mehr Schreibtische, als diese Liste zeigt",
+  "Virtual display": "Virtueller Bildschirm",
+  "Show Dock": "Dock einblenden",
+  "Hide Dock": "Dock ausblenden"
 }

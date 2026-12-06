@@ -1138,5 +1138,11 @@
   "{n} min": "{n} min",
   "Fill": "Preencher",
   "Fit": "Ajustar",
-  "Actual size": "Tamanho real"
+  "Actual size": "Tamanho real",
+  "Current": "Atual",
+  "Display {n}": "Tela {n}",
+  "More desktops are on this Mac than this list shows": "Há mais áreas de trabalho neste Mac do que esta lista mostra",
+  "Virtual display": "Tela virtual",
+  "Show Dock": "Mostrar Dock",
+  "Hide Dock": "Ocultar Dock"
 }

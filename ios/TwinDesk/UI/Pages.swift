@@ -105,7 +105,8 @@ struct ViewerScreen: View {
     @State private var keyboard = false
     @State private var seenOn = false
     @State private var hide: DispatchWorkItem?
-    @State private var displaysOpen = false
+    // The Dock (DockModel): hidden by default, opened by its handle or the bar's Displays & desktops.
+    @State private var dock = DockModel.Visibility()
     // As the computers' phone windows and Android's side rail: Auto-rotate (off: held the way it is
     // now) and Screenshot (the picture, into Photos).
     @AppStorage("viewer.autoRotate") private var autoRotate = true
@@ -154,6 +155,23 @@ struct ViewerScreen: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .foldFrame(controls)
+                let items = dockItems
+                if !items.isEmpty {
+                    if dock.shown {
+                        // A tap outside the Dock hides it and does not reach the Mac (both panes on Duo).
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { dock = dock.outside() }
+                            .accessibilityLabel(tr("Hide Dock"))
+                            .frame(width: whole.width, height: whole.height)
+                    }
+                    MacDock(dock: $dock, items: items, note: core.screen.displayNote,
+                            onDisplay: pickDockDisplay, onDesktop: pickDockDesktop)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .foldFrame(controls)
+                }
+            }
+            .onChange(of: dock.shown) { open in
+                if open { keyboard = false; core.screen.refreshDesktops() }
             }
             .onAppear {
                 let h = host ?? WebHost("viewer.html", core: core)
@@ -178,7 +196,6 @@ struct ViewerScreen: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .animation(.easeInOut(duration: 0.2), value: bar)
-        .sheet(isPresented: $displaysOpen) { displaysSheet }
         .onDisappear {
             hide?.cancel()
             if let h = host { core.screen.detach(h); h.destroy() }
@@ -224,9 +241,9 @@ struct ViewerScreen: View {
                     }
                 }
                 if s.sharing && !s.displays.isEmpty {
-                    barButton(tr("Displays & desktops"), icon: "display", folded: folded) {
+                    barButton(tr("Displays & desktops"), icon: "display", selected: dock.shown, folded: folded) {
                         keyboard = false
-                        displaysOpen = true
+                        dock = dock.toggle(ProcessInfo.processInfo.systemUptime)
                     }
                 }
                 barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
@@ -249,58 +266,20 @@ struct ViewerScreen: View {
         .frame(maxWidth: 720)
     }
 
-    private var displaysSheet: some View {
+    // The Dock's tiles while this Mac shares its screen (displays, then the viewed display's desktops).
+    private var dockItems: [DockModel.Item] {
         let s = core.screen
-        return NavigationStack {
-            List {
-                if !s.displayNote.isEmpty { Text(s.displayNote).foregroundStyle(.secondary) }
-                ForEach(s.displays, id: \.selectionId) { display in
-                    Section {
-                        Button { s.pickDisplay(display) } label: {
-                            HStack {
-                                Label(display.name.isEmpty ? tr("This screen") : display.name, systemImage: "display")
-                                Spacer()
-                                if display.id == s.viewedDisplay {
-                                    Text(tr("Viewing")).font(.caption).foregroundStyle(.secondary)
-                                } else if display.starting && display.selectable {
-                                    Text(tr("Start virtual display")).font(.caption).foregroundStyle(.secondary)
-                                } else if display.primary {
-                                    Text(tr("Main display")).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .disabled(!s.sharing || !display.selectable || display.id == s.viewedDisplay)
-                        ForEach(display.spaces.indices, id: \.self) { index in
-                            Button { s.pickDesktop(display, index: index) } label: {
-                                HStack {
-                                    Text(tr("Desktop {n}", ["n": index + 1]))
-                                    Spacer()
-                                    if index == display.current { Image(systemName: "checkmark") }
-                                }
-                            }
-                            .disabled(!s.canSwitchDesktop(display) || index == display.current)
-                        }
-                    }
-                }
-                if s.remote && s.sharing && !s.modes.isEmpty {
-                    Section {
-                        ForEach(["mirror", "extend"].filter { s.modes.contains($0) }, id: \.self) { mode in
-                            Button { s.pick(mode) } label: {
-                                HStack {
-                                    Text(mode == "mirror" ? tr("Mirror") : tr("Extend"))
-                                    Spacer()
-                                    if s.mode == mode { Image(systemName: "checkmark") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle(tr("Displays & desktops"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { displaysOpen = false } } }
-            .onAppear { s.refreshDesktops() }
-        }
+        guard s.sharing, !s.displays.isEmpty else { return [] }
+        return DockModel.items(displays: s.displays, viewing: s.viewedDisplay, sharing: s.sharing,
+                               canSwitchDesktop: { s.canSwitchDesktop($0) })
+    }
+
+    private func pickDockDisplay(_ tile: DockModel.DisplayTile) {
+        if let d = core.screen.displays.first(where: { $0.selectionId == tile.selectionId }) { core.screen.pickDisplay(d) }
+    }
+
+    private func pickDockDesktop(_ tile: DockModel.DesktopTile) {
+        if let d = core.screen.displays.first(where: { $0.id == tile.displayId }) { core.screen.pickDesktop(d, index: tile.index) }
     }
 
     private func barButton(_ title: String, icon: String? = nil, selected: Bool = false, folded: Bool, _ run: @escaping () -> Void) -> some View {

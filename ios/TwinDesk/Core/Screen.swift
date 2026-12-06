@@ -10,19 +10,7 @@ import Foundation
 import UIKit
 
 final class Screen: Feature {
-    struct Display: Identifiable {
-        let id: String
-        let name: String
-        let slot: Int?
-        let primary: Bool
-        let selectable: Bool
-        let current: Int
-        let count: Int
-        let spaces: [String]
-
-        var selectionId: String { slot.map { "slot:\($0)" } ?? id }
-        var starting: Bool { slot.map { id == "slot:\($0)" } ?? false }
-    }
+    typealias Display = DeskDisplay // DockModel.swift
 
     private(set) var state: JSON? // the computer's screen.state
     private(set) var inputOn = true

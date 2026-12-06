@@ -249,7 +249,7 @@ internal fun BoxScope.ViewerChrome(
     started: Boolean,
     barState: MutableState<Boolean>,
     keyboard: Boolean,
-    overviewState: MutableState<Boolean>,
+    dockState: MutableState<DockModel.Visibility>,
     toggleKeyboard: () -> Unit,
     stop: () -> Unit,
     close: () -> Unit,
@@ -259,7 +259,8 @@ internal fun BoxScope.ViewerChrome(
     val revision by core.version.collectAsState()
     @Suppress("UNUSED_EXPRESSION") revision
     var bar by barState
-    var overview by overviewState
+    var dock by dockState
+    val dockOpen = dock.shown
     var autoRotate by remember { mutableStateOf(rail.autoOn) }
     var menu by remember(core.host?.id) { mutableStateOf("") }
     var action by remember { mutableStateOf(0) }
@@ -279,8 +280,8 @@ internal fun BoxScope.ViewerChrome(
     }
     BackHandler(menu.isNotEmpty()) { menu = ""; action++ }
     LaunchedEffect(folded) { if (folded) bar = true }
-    LaunchedEffect(bar, s.spaceNote, menu, overview, action, keyboard, macViewer, s.sharing, touchExploration, folded) {
-        if (!folded && bar && menu.isEmpty() && !overview && s.spaceNote.isEmpty() && !keyboard &&
+    LaunchedEffect(bar, s.spaceNote, menu, dockOpen, action, keyboard, macViewer, s.sharing, touchExploration, folded) {
+        if (!folded && bar && menu.isEmpty() && !dockOpen && s.spaceNote.isEmpty() && !keyboard &&
             (!macViewer || (s.sharing && !touchExploration))) {
             delay(4000)
             bar = false
@@ -290,22 +291,18 @@ internal fun BoxScope.ViewerChrome(
         if (s.spaceNote.isNotEmpty()) bar = true
     }
     val desks = s.desktopCatalog
-    // A catalog from this Mac, while it is sharing and taking input, is the new sheet.
-    // The bar then drops the controls that sheet already has.
-    val sheetReady = desks != null && desks.displays.isNotEmpty() && core.host?.os == "mac" && s.sharing && (s.inputOn || s.displayPicker)
-    LaunchedEffect(overview) { if (overview) s.refreshDesktops() }
-    LaunchedEffect(sheetReady, s.sharing, s.remote, s.spaces) {
-        if (!sheetReady) overview = false
-        if ((menu == "view" && !s.sharing) || (menu == "display" && (sheetReady || (!s.remote && !s.spaces)))) menu = ""
+    // A catalog from this Mac, while it is sharing and taking input, is the Dock's (Dock.kt).
+    // The bar's Displays & desktops button then opens the Dock instead of its menu.
+    val dockReady = desks != null && desks.displays.isNotEmpty() && core.host?.os == "mac" && s.sharing && (s.inputOn || s.displayPicker)
+    LaunchedEffect(dockOpen) { if (dockOpen) s.refreshDesktops() }
+    LaunchedEffect(dockReady, s.sharing, s.remote, s.spaces) {
+        if (!dockReady) dock = DockModel.Visibility()
+        if ((menu == "view" && !s.sharing && !dockReady) || (menu == "display" && (dockReady || (!s.remote && !s.spaces)))) menu = ""
     }
-    LaunchedEffect(overview) { if (!overview) action++ }
-    LaunchedEffect(overview, sheetReady, started, s.previewEpoch) {
-        s.previewSheet(overview && sheetReady && started)
-    }
-    DisposableEffect(s) { onDispose { s.previewSheet(false) } }
+    LaunchedEffect(dockOpen) { if (!dockOpen) action++ }
     val name = core.host?.name ?: "Mac"
     // The handle remains available when the Mac toolbar has faded.
-    if (macViewer && !overview && (!bar || !keyboard)) {
+    if (macViewer && !dockOpen && (!bar || !keyboard)) {
         val label = if (bar) tr("Hide viewer controls") else tr("Show viewer controls")
         Box(Modifier.align(Alignment.TopCenter).width(64.dp).height(48.dp)
             .clip(RoundedCornerShape(16.dp)).semantics { contentDescription = label }
@@ -318,7 +315,7 @@ internal fun BoxScope.ViewerChrome(
         Modifier.align(Alignment.TopCenter).padding(top = 4.dp).width(72.dp).height(18.dp)
             .clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)).clickable { bar = !bar },
     )
-    AnimatedVisibility(bar && !overview,
+    AnimatedVisibility(bar && !dockOpen,
         enter = if (reduceMotion) EnterTransition.None else fadeIn(),
         exit = if (reduceMotion) ExitTransition.None else fadeOut(),
         modifier = Modifier.align(Alignment.TopCenter).padding(top = if (macViewer) 40.dp else 28.dp,
@@ -331,16 +328,16 @@ internal fun BoxScope.ViewerChrome(
                     detail = listOfNotNull(transport, if (s.videoPlaying && s.sharing) s.lastDoctorSample?.summary()
                         ?: s.decodedSize?.let { "${it.first} × ${it.second}" } else null).joinToString(" · "),
                     menu = menu, onMenu = { menu = it; action++ },
-                    canDisplay = sheetReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
+                    canDisplay = dockReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
                     canScale = s.sharing, scale = s.viewScale,
                     canResolution = s.remote && s.sharing && core.link.connected,
                     resolution = core.sync.value("res"),
                     onResolution = { value -> if (core.link.connected && core.host?.os == "mac" && s.remote && s.sharing) core.sync.setValue("res", value) },
                     onScale = { s.setViewScale(host, it) },
-                    sheetReady = sheetReady,
-                    onOverview = {
+                    dockReady = dockReady,
+                    onDock = {
                         if (folded && keyboard) toggleKeyboard()
-                        overview = true
+                        dock = dock.toggle(android.os.SystemClock.uptimeMillis())
                         menu = ""
                         action++
                     },
@@ -375,7 +372,7 @@ internal fun BoxScope.ViewerChrome(
                             .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                     if (s.remote) {
-                        for (mode in if (sheetReady) emptyList() else modes) {
+                        for (mode in if (dockReady) emptyList() else modes) {
                             val on = s.sharing && (s.mode == mode || (mode == "mirror" && s.mode == "custom" && s.displayId.isNotEmpty()))
                             val label = if (mode == "mirror") tr("Mirror") else tr("Extend")
                             if (on) FilledTonalButton(onClick = { bar = true }) { Text(label) }
@@ -383,8 +380,8 @@ internal fun BoxScope.ViewerChrome(
                         }
                         if (s.sharing) TextButton(onClick = { stop() }) { Text(tr("Stop"), color = Color.White) }
                     }
-                    if (sheetReady) TextButton(
-                        onClick = { overview = true; bar = true },
+                    if (dockReady) TextButton(
+                        onClick = { dock = dock.open(android.os.SystemClock.uptimeMillis()); bar = true },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(tr("Displays & desktops"), color = Color.White) }
                     for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }) {
@@ -404,7 +401,7 @@ internal fun BoxScope.ViewerChrome(
                             .padding(horizontal = 8.dp, vertical = 4.dp))
                 }
 
-                if (!sheetReady && s.remote && s.displays.size > 1) {
+                if (!dockReady && s.remote && s.displays.size > 1) {
                     Row(
                         Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 8.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.Center,
@@ -413,7 +410,7 @@ internal fun BoxScope.ViewerChrome(
                     }
                 }
             }
-            if (s.spaceNote.isNotEmpty() && !overview) Text(
+            if (s.spaceNote.isNotEmpty() && !dockOpen) Text(
                 s.spaceNote,
                 color = Color.White,
                 fontSize = 12.sp,
@@ -421,35 +418,14 @@ internal fun BoxScope.ViewerChrome(
             )
         }
     }
-    if (overview && sheetReady) {
-        Box(Modifier.fillMaxSize().zIndex(2f)) {
-            DesktopOverview(
-                catalog = desks,
-                pendingDisplayId = s.pendingDisplayId,
-                note = s.spaceNote,
-                mode = s.mode,
-                sharing = s.sharing,
-                remote = s.remote,
-                modes = modes,
-                reduceMotion = reduceMotion,
-                previews = s.desktopPreviews,
-                spaceHold = s.state?.optString("spaceHold").orEmpty(),
-                onDone = { overview = false },
-                onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
-                desktopControl = s.desktopControl,
-                canSelectDisplay = s::canSelectDisplay,
-                onDisplay = s::selectDisplay,
-                onMode = { s.pick(it) },
-            )
-        }
-    }
-}
-
-@Composable
-internal fun OverviewPictureShield() {
-    Box(Modifier.fillMaxSize().clickable(
-        interactionSource = null, indication = null, onClick = {},
-    ).semantics { hideFromAccessibility() })
+    if (macViewer && dockReady) MacDock(
+        state = dockState,
+        items = DockModel.items(desks, s.pendingDisplayId, s.desktopControl, s::canSelectDisplay),
+        note = s.spaceNote,
+        reduceMotion = reduceMotion,
+        onDisplay = s::selectDisplay,
+        onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
+    )
 }
 
 @Composable

@@ -1138,5 +1138,11 @@
   "{n} min": "{n} мин",
   "Fill": "Заполнить",
   "Fit": "Вписать",
-  "Actual size": "Фактический размер"
+  "Actual size": "Фактический размер",
+  "Current": "Сейчас",
+  "Display {n}": "Дисплей {n}",
+  "More desktops are on this Mac than this list shows": "На этом Mac больше рабочих столов, чем в этом списке",
+  "Virtual display": "Виртуальный дисплей",
+  "Show Dock": "Показать Dock",
+  "Hide Dock": "Скрыть Dock"
 }

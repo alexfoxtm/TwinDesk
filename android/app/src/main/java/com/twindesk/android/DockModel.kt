@@ -1,0 +1,99 @@
+// TwinDesk — GPL-3.0, see LICENSE.
+// The Mac viewer's Dock (Dock.kt draws it): what it lists and when it shows. Pure, as
+// ios/TwinDesk/Core/DockModel.swift; DockModelTest runs it.
+// Items: with several displays, one tile per display first, then a divider; then one tile per desktop
+// of the display this viewer shows, the current one marked. Per-app window tiles come last, after
+// another divider, only for a viewer that shows single app windows; none does yet, so the viewers pass
+// no windows and the Dock lists displays and desktops only.
+// Visibility: hidden by default; the handle shows it (a tap, or an upward swipe that starts on it); it
+// hides 3 s after the last touch on it, right after a pick, or on a tap outside it.
+package com.twindesk.android
+
+object DockModel {
+    const val MAX_DISPLAYS = 8
+    const val MAX_DESKTOPS = 64
+    const val HIDE_MS = 3000L
+    // An upward swipe that starts on the handle opens the Dock once it has moved this far (dp).
+    const val SWIPE_DP = 12f
+
+    sealed class Item {
+        data class Display(
+            val selectionId: String,
+            val id: String,
+            val number: Int,
+            val name: String,
+            val current: Boolean,
+            val switching: Boolean,
+            val enabled: Boolean,
+            val starting: Boolean,
+            val virtual: Boolean,
+            val primary: Boolean,
+        ) : Item()
+        data object Divider : Item()
+        data class Desktop(val displayId: String, val spaceId: String, val number: Int, val current: Boolean, val enabled: Boolean) : Item()
+        data class Window(val wid: Long, val title: String, val current: Boolean) : Item()
+        // The Mac has more desktops on this display than the catalog lists.
+        data object More : Item()
+    }
+
+    data class AppWindow(val wid: Long, val title: String, val focused: Boolean)
+
+    // The display whose desktops the Dock lists: the one this viewer shows, else the only one.
+    fun viewed(catalog: DesktopSelect.Catalog?): DesktopSelect.Display? {
+        val displays = catalog?.displays ?: return null
+        return displays.find { it.id == catalog.viewing } ?: displays.singleOrNull()
+    }
+
+    fun items(
+        catalog: DesktopSelect.Catalog?,
+        pendingDisplayId: String,
+        desktopControl: Boolean,
+        canSelectDisplay: (String) -> Boolean,
+        windows: List<AppWindow> = emptyList(),
+    ): List<Item> {
+        val displays = catalog?.displays?.take(MAX_DISPLAYS).orEmpty()
+        val out = ArrayList<Item>()
+        val shown = viewed(catalog)
+        if (displays.size > 1) {
+            displays.forEachIndexed { index, d ->
+                val current = d.id == catalog?.viewing
+                val switching = !current && pendingDisplayId.isNotEmpty() && (d.id == pendingDisplayId || d.selectionId == pendingDisplayId)
+                out += Item.Display(
+                    selectionId = d.selectionId, id = d.id, number = index + 1, name = d.name,
+                    current = current, switching = switching,
+                    enabled = !current && !switching && canSelectDisplay(d.selectionId),
+                    starting = d.slot != null && d.id == d.selectionId && d.selectable,
+                    virtual = d.slot != null, primary = d.primary,
+                )
+            }
+            if (shown != null && shown.desktops.isNotEmpty()) out += Item.Divider
+        }
+        if (shown != null) {
+            for (desk in shown.desktops.take(MAX_DESKTOPS)) {
+                out += Item.Desktop(shown.id, desk.id, desk.index + 1, desk.current, desktopControl && desk.selectable && !desk.current)
+            }
+            if (shown.truncated || shown.desktops.size > MAX_DESKTOPS) out += Item.More
+        }
+        if (windows.isNotEmpty()) {
+            if (out.isNotEmpty()) out += Item.Divider
+            for (w in windows) out += Item.Window(w.wid, w.title, w.focused)
+        }
+        return out
+    }
+
+    // Hidden by default. lastTouch: the last touch on the Dock (or when it opened), in ms.
+    data class Visibility(val shown: Boolean = false, val lastTouch: Long = 0L) {
+        fun open(now: Long) = Visibility(true, now)
+        fun touch(now: Long) = if (shown) copy(lastTouch = now) else this
+        fun picked() = Visibility()
+        fun outside() = Visibility()
+        fun toggle(now: Long) = if (shown) Visibility() else open(now)
+        // Whether the Dock should hide at now.
+        fun due(now: Long) = shown && now - lastTouch >= HIDE_MS
+        // How long until it hides (0: now; null: hidden).
+        fun left(now: Long): Long? = if (!shown) null else (HIDE_MS - (now - lastTouch)).coerceAtLeast(0L)
+    }
+
+    // An upward swipe that started on the handle (dy < 0 is up, in dp) opens the Dock.
+    fun swipeOpens(startedOnHandle: Boolean, dyDp: Float): Boolean = startedOnHandle && dyDp <= -SWIPE_DP
+}

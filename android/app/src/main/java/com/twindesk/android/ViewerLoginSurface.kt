@@ -137,10 +137,10 @@ internal fun ViewerWithLogin(
     val showLogin = login && !fast
     ObserveViewerLogin(core, login, openLogin, closeLogin) { bar.value = true }
     val folded = LocalWindowHinge.current.value?.splitsWindow == true
-    val overview = remember(core.host?.id, showLogin) { mutableStateOf(false) }
+    val dock = remember(core.host?.id, showLogin) { mutableStateOf(DockModel.Visibility()) }
     ViewerFrame(core, host, close, pictureOverlay = {
         if (login) ViewerLoginSurface(lockPage, fast, bar.value && !folded, keyboard)
-        if (folded && overview.value) OverviewPictureShield()
+        if (folded && dock.value.shown) DockPictureShield { dock.value = dock.value.outside() }
     }, rail = rail) {
         val stop: () -> Unit = { closeLogin(); core.screen.control(share = false) }
         val end: () -> Unit = { closeLogin(); core.screen.end(); close() }
@@ -189,7 +189,7 @@ internal fun ViewerWithLogin(
             } else emptyList()
             val toggleKeyboard: () -> Unit = { core.screen.keyboard(!keyboard) }
             ViewerChrome(core, host, rail, started, bar, keyboard,
-                overviewState = overview,
+                dockState = dock,
                 toggleKeyboard = toggleKeyboard,
                 stop = stop,
                 close = end,

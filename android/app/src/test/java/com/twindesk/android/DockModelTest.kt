@@ -1,0 +1,130 @@
+// TwinDesk — GPL-3.0, see LICENSE.
+package com.twindesk.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// The Dock's items from the Mac's desktop catalog, and when it shows (pure, as ios/test/dock-model.swift).
+class DockModelTest {
+    private fun row(id: String, count: Int, current: Int = 0, name: String = "", primary: Boolean = false, slot: Int? = null, selectable: Boolean = false) =
+        DesktopSelect.WireDisplay(id, name, primary, current, count, false, (1..count).map { "${id}0$it" }, slot, selectable)
+
+    private fun catalog(viewing: String, vararg rows: DesktopSelect.WireDisplay, picker: Boolean = false) =
+        DesktopSelect.accept(7, viewing, 1, rows.toList(), capture = 1, picker = picker)!!
+
+    private val any: (String) -> Boolean = { true }
+
+    @Test fun fullScreenListsOneTilePerDesktopOfTheViewedDisplay() {
+        val items = DockModel.items(catalog("1", row("1", 4, current = 2, primary = true)), "", true, any)
+        assertEquals(4, items.size)
+        val desks = items.filterIsInstance<DockModel.Item.Desktop>()
+        assertEquals(listOf(1, 2, 3, 4), desks.map { it.number })
+        assertEquals(listOf(false, false, true, false), desks.map { it.current })
+        assertEquals("the current desktop is not a pick", listOf(true, true, false, true), desks.map { it.enabled })
+        assertTrue(desks.all { it.displayId == "1" })
+    }
+
+    @Test fun severalDisplaysComeFirstThenADividerThenTheViewedDisplaysDesktops() {
+        val c = catalog("2", row("1", 3, primary = true, name = "Built-in"), row("2", 2, current = 1, name = "Left"))
+        val items = DockModel.items(c, "", true, any)
+        assertTrue(items[0] is DockModel.Item.Display && items[1] is DockModel.Item.Display)
+        assertEquals(DockModel.Item.Divider, items[2])
+        val displays = items.filterIsInstance<DockModel.Item.Display>()
+        assertEquals(listOf(1, 2), displays.map { it.number })
+        assertEquals(listOf(false, true), displays.map { it.current })
+        assertEquals("the viewed display is not a pick", listOf(true, false), displays.map { it.enabled })
+        val desks = items.filterIsInstance<DockModel.Item.Desktop>()
+        assertEquals(listOf("2", "2"), desks.map { it.displayId })
+        assertEquals(listOf(false, true), desks.map { it.current })
+    }
+
+    @Test fun eightDisplaysAndSixtyFourDesktops() {
+        val rows = (1..8).map { row("$it", if (it == 3) 64 else 2, current = if (it == 3) 63 else 0) }
+        val items = DockModel.items(catalog("3", *rows.toTypedArray()), "", true, any)
+        assertEquals(8, items.filterIsInstance<DockModel.Item.Display>().size)
+        val desks = items.filterIsInstance<DockModel.Item.Desktop>()
+        assertEquals(64, desks.size)
+        assertEquals(64, desks.single { it.current }.number)
+        assertEquals(8 + 1 + 64, items.size)
+    }
+
+    @Test fun oneAndSixteenDesktops() {
+        assertEquals(1, DockModel.items(catalog("1", row("1", 1)), "", true, any).size)
+        assertEquals(16, DockModel.items(catalog("1", row("1", 16, current = 15)), "", true, any).size)
+    }
+
+    @Test fun aDisplayBeingSwitchedToAndAnUnstartedSlot() {
+        val c = catalog("1", row("1", 2, primary = true), row("slot:1", 0, slot = 1, selectable = true), picker = true)
+        val displays = DockModel.items(c, "slot:1", true, any).filterIsInstance<DockModel.Item.Display>()
+        val slot = displays[1]
+        assertTrue(slot.switching)
+        assertFalse("no second tap while switching", slot.enabled)
+        assertTrue(slot.starting && slot.virtual)
+        assertEquals("slot:1", slot.selectionId)
+        val refused = DockModel.items(c, "", true, canSelectDisplay = { false }).filterIsInstance<DockModel.Item.Display>()
+        assertFalse(refused[1].enabled)
+    }
+
+    @Test fun withoutDesktopControlTheTilesShowButDoNotPick() {
+        val desks = DockModel.items(catalog("1", row("1", 3)), "", false, any).filterIsInstance<DockModel.Item.Desktop>()
+        assertEquals(3, desks.size)
+        assertTrue(desks.none { it.enabled })
+    }
+
+    @Test fun aDesktopChangedOnTheMacMovesTheMark() {
+        val before = DockModel.items(catalog("1", row("1", 3, current = 0)), "", true, any)
+        val after = DockModel.items(catalog("1", row("1", 3, current = 2)), "", true, any)
+        assertEquals(1, before.filterIsInstance<DockModel.Item.Desktop>().single { it.current }.number)
+        assertEquals(3, after.filterIsInstance<DockModel.Item.Desktop>().single { it.current }.number)
+    }
+
+    @Test fun moreDesktopsThanListedEndsWithMore() {
+        val wide = DesktopSelect.WireDisplay("1", "", true, 0, 70, true, (1..64).map { "10$it" })
+        val items = DockModel.items(DesktopSelect.accept(1, "1", 1, listOf(wide), capture = 1)!!, "", true, any)
+        assertEquals(DockModel.Item.More, items.last())
+    }
+
+    @Test fun noPerAppViewMeansNoWindowTiles() {
+        val c = catalog("1", row("1", 2))
+        assertTrue(DockModel.items(c, "", true, any).none { it is DockModel.Item.Window })
+        // The model supports window tiles for a viewer that shows single app windows (none does yet).
+        val withWindows = DockModel.items(c, "", true, any, listOf(DockModel.AppWindow(9, "Notes", true)))
+        assertEquals(DockModel.Item.Divider, withWindows[2])
+        assertEquals(DockModel.Item.Window(9, "Notes", true), withWindows[3])
+    }
+
+    @Test fun noCatalogNoItems() {
+        assertTrue(DockModel.items(null, "", true, any).isEmpty())
+        assertNull(DockModel.viewed(null))
+    }
+
+    @Test fun hiddenByDefaultAndHidesThreeSecondsAfterTheLastTouch() {
+        var v = DockModel.Visibility()
+        assertFalse(v.shown)
+        assertNull(v.left(0))
+        v = v.open(1_000)
+        assertFalse(v.due(3_999))
+        assertEquals(1L, v.left(3_999))
+        v = v.touch(3_500)
+        assertFalse("a touch restarts the 3 s", v.due(4_000))
+        assertTrue(v.due(6_500))
+        assertFalse(DockModel.Visibility().touch(5_000).shown)
+    }
+
+    @Test fun aPickOrATapOutsideHidesItAtOnce() {
+        assertFalse(DockModel.Visibility().open(0).picked().shown)
+        assertFalse(DockModel.Visibility().open(0).outside().shown)
+        assertFalse(DockModel.Visibility().open(0).toggle(1).shown)
+        assertTrue(DockModel.Visibility().toggle(1).shown)
+    }
+
+    @Test fun onlyAnUpwardSwipeFromTheHandleOpensIt() {
+        assertTrue(DockModel.swipeOpens(startedOnHandle = true, dyDp = -20f))
+        assertFalse(DockModel.swipeOpens(startedOnHandle = true, dyDp = -4f))
+        assertFalse(DockModel.swipeOpens(startedOnHandle = true, dyDp = 30f))
+        assertFalse(DockModel.swipeOpens(startedOnHandle = false, dyDp = -40f))
+    }
+}
