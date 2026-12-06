@@ -1,5 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Mac viewer's overlay; its size never changes the WebView or the Extend display.
+// One row, as wide as the pane allows (never wider): the host's name, the one-tap tools that fit
+// (ViewerQuickTools.kt), Displays & desktops, View options, Keyboard, More and Close.
 package com.twindesk.android
 
 import androidx.compose.foundation.background
@@ -9,17 +11,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -33,7 +35,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +55,9 @@ private val menuColors = darkColorScheme(
 
 internal data class ViewerMenuEntry(val label: String, val selected: Boolean, val action: () -> Unit)
 
-@OptIn(ExperimentalLayoutApi::class)
+private const val TITLE_MAX_DP = 224f
+private val presetStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+
 @Composable
 internal fun MacViewerToolbar(
     title: String,
@@ -84,92 +91,127 @@ internal fun MacViewerToolbar(
 ) {
     MaterialTheme(colorScheme = menuColors) {
         BoxWithConstraints {
-            val inline = maxWidth >= 404.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.35f
-            Column(Modifier.widthIn(max = 520.dp).clip(chromeShape).background(chrome).border(1.dp, border, chromeShape)
-                .padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!inline) ViewerTitle(title, detail, Modifier.padding(top = 4.dp, start = 8.dp, end = 8.dp, bottom = 1.dp), centered = true)
-                Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    if (inline) ViewerTitle(title, detail, Modifier.padding(start = 10.dp, end = 8.dp).widthIn(min = 126.dp, max = 224.dp), centered = false)
-                    if (canDisplay || spaces) Box {
-                        // With this Mac's desktop catalog the button opens the Dock (Dock.kt); Mirror and
-                        // Extend are then in View options, previous / next desktop on the line below.
-                        ViewerTool(tr("Displays & desktops"), Ico.display, menu == "display") {
-                            if (dockReady) onDock() else onMenu("display")
+            // The row's room for the quick tools: the pane's width less the bar's padding, the title at its
+            // least and the buttons always there. What does not fit goes into View options and More.
+            val density = LocalDensity.current
+            val measurer = rememberTextMeasurer()
+            val presetLabel = { id: String -> when (id) { "fill" -> tr("Fill"); "fit" -> tr("Fit"); else -> "100%" } }
+            val quick = ViewerQuickTools.tools(canScale, scale, spaces, onScale, onSpace)
+            val dockModes = dockReady && modes.isNotEmpty()
+            val resolutions = canScale && canResolution
+            val buttons = listOf(canDisplay || spaces, dockModes || resolutions, true, true, true).count { it }
+            // The presets' labels as ViewerPreset draws them: this theme's text style, the phone's font size.
+            val style = LocalTextStyle.current.merge(presetStyle)
+            val row = ViewerQuickTools.row(quick, ViewerQuickTools.room(maxWidth.value, buttons),
+                width = { tool ->
+                    if (tool.id !in ViewerQuickTools.scalePresets) ViewerQuickTools.TOOL_DP
+                    else maxOf(ViewerQuickTools.TOOL_DP,
+                        with(density) { measurer.measure(presetLabel(tool.id), style, maxLines = 1).size.width.toDp().value } + 20f)
+                },
+                gap = ViewerQuickTools.GROUP_GAP_DP)
+            // What does not fit goes into a menu already on the bar, never another button: the presets into
+            // View options, or More without it; previous / next desktop into More, unless the Displays &
+            // desktops menu (no Dock) has them.
+            val viewOptions = dockModes || resolutions
+            val presetsInView = row.scaleInMenu && viewOptions
+            val presetsInMore = row.scaleInMenu && !viewOptions
+            val spacesInMore = row.spacesInMenu && dockReady
+            Row(Modifier.clip(chromeShape).background(chrome).border(1.dp, border, chromeShape)
+                .padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // It gives up width first (ellipsis), so the buttons at the end are never cut off.
+                ViewerTitle(title, detail, Modifier.weight(1f, fill = false)
+                    .padding(start = 10.dp, end = 8.dp).widthIn(max = TITLE_MAX_DP.dp))
+                // One tap each: Fill, Fit and Actual size while sharing, previous and next desktop when this
+                // viewer may switch them; as many groups as fit on the row.
+                var group = ""
+                for (tool in row.inline) {
+                    val g = if (tool.id in ViewerQuickTools.scalePresets) "scale" else "spaces"
+                    if (g != group) ViewerDivider()
+                    group = g
+                    val run = { onMenu(""); tool.run() }
+                    when (tool.id) {
+                        "prev" -> ViewerTool(tr("Previous desktop"), Ico.left, false, run)
+                        "next" -> ViewerTool(tr("Next desktop"), Ico.right, false, run)
+                        "fill" -> ViewerPreset(presetLabel(tool.id), tr("Fill"), tool.selected, run)
+                        "fit" -> ViewerPreset(presetLabel(tool.id), tr("Fit"), tool.selected, run)
+                        else -> ViewerPreset(presetLabel(tool.id), tr("Actual size"), tool.selected, run)
+                    }
+                }
+                if (row.inline.isNotEmpty()) ViewerDivider()
+                if (canDisplay || spaces) Box {
+                    // With this Mac's desktop catalog the button opens the Dock (Dock.kt); Mirror and
+                    // Extend are then in View options, previous / next desktop on the row or in More.
+                    ViewerTool(tr("Displays & desktops"), Ico.display, menu == "display") {
+                        if (dockReady) onDock() else onMenu("display")
+                    }
+                    FoldDropdownMenu(expanded = menu == "display" && !dockReady, onDismissRequest = { onMenu("") }) {
+                        for (choice in modes) {
+                            ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
                         }
-                        FoldDropdownMenu(expanded = menu == "display" && !dockReady, onDismissRequest = { onMenu("") }) {
+                        if (displays.size > 1) {
+                            if (modes.isNotEmpty()) HorizontalDivider()
+                            for (display in displays) ViewerChoice(display.label(), display.id == displayId && mode != "extend", onMenu) { onDisplay(display.id) }
+                        }
+                        if (spaces) {
+                            HorizontalDivider()
+                            ViewerChoice(tr("Previous desktop"), false, onMenu) { onSpace("prev") }
+                            ViewerChoice(tr("Next desktop"), false, onMenu) { onSpace("next") }
+                        }
+                    }
+                }
+                if (viewOptions) Box {
+                    ViewerTool(tr("View options"), Ico.viewScale, menu == "view") { onMenu("view") }
+                    FoldDropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
+                        if (presetsInView) ViewerPresetChoices(scale, onMenu, onScale)
+                        if (dockModes) {
+                            if (presetsInView) HorizontalDivider()
                             for (choice in modes) {
                                 ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
                             }
-                            if (displays.size > 1) {
-                                if (modes.isNotEmpty()) HorizontalDivider()
-                                for (display in displays) ViewerChoice(display.label(), display.id == displayId && mode != "extend", onMenu) { onDisplay(display.id) }
-                            }
-                            if (spaces) {
-                                HorizontalDivider()
-                                ViewerChoice(tr("Previous desktop"), false, onMenu) { onSpace("prev") }
-                                ViewerChoice(tr("Next desktop"), false, onMenu) { onSpace("next") }
-                            }
                         }
-                    }
-                    val dockModes = dockReady && modes.isNotEmpty()
-                    val resolutions = canScale && canResolution
-                    if (dockModes || resolutions) Box {
-                        ViewerTool(tr("View options"), Ico.viewScale, menu == "view") { onMenu("view") }
-                        FoldDropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
-                            if (dockModes) for (choice in modes) {
-                                ViewerChoice(if (choice == "mirror") tr("Mirror") else tr("Extend"), mode == choice, onMenu) { onMode(choice) }
+                        if (resolutions) {
+                            if (dockModes || presetsInView) HorizontalDivider()
+                            ViewerMenuLabel(tr("Resolution"))
+                            for ((value, label) in listOf(1080 to "1080p", 1440 to "1440p", 2160 to "4K", 0 to tr("Full"))) {
+                                ViewerChoice(label, resolution == value.toString(), onMenu) { onResolution(value) }
                             }
-                            if (resolutions) {
-                                if (dockModes) HorizontalDivider()
-                                ViewerMenuLabel(tr("Resolution"))
-                                for ((value, label) in listOf(1080 to "1080p", 1440 to "1440p", 2160 to "4K", 0 to tr("Full"))) {
-                                    ViewerChoice(label, resolution == value.toString(), onMenu) { onResolution(value) }
-                                }
-                            }
-                        }
-                    }
-                    ViewerTool(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), Ico.keyboard, keyboard, onKeyboard)
-                    Box {
-                        ViewerTool(tr("More"), Ico.more, menu == "more") { onMenu("more") }
-                        FoldDropdownMenu(expanded = menu == "more", onDismissRequest = { onMenu("") }) {
-                            if (canScale) {
-                                ViewerChoice(tr("Touchpad"), touchpad, onMenu) { onTouchpad(true) }
-                                ViewerChoice(tr("Direct touch"), !touchpad, onMenu) { onTouchpad(false) }
-                                HorizontalDivider()
-                            }
-                            for (entry in moreEntries) ViewerChoice(entry.label, entry.selected, onMenu, entry.action)
-                            if (onStop != null) {
-                                HorizontalDivider()
-                                ViewerChoice(tr("Stop"), false, onMenu, onStop)
-                            }
-                        }
-                    }
-                    ViewerTool(tr("Close"), Ico.close, false, onClose)
-                }
-                // One tap each (ViewerQuickTools.kt): Fill, Fit and Actual size while sharing, previous
-                // and next desktop when this viewer may switch them. Wraps on a narrow cover screen.
-                val quick = ViewerQuickTools.tools(canScale, scale, spaces, onScale, onSpace)
-                if (quick.isNotEmpty()) FlowRow(Modifier.padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
-                    for (tool in quick) {
-                        val run = { onMenu(""); tool.run() }
-                        when (tool.id) {
-                            "prev" -> ViewerTool(tr("Previous desktop"), Ico.left, false, run)
-                            "next" -> ViewerTool(tr("Next desktop"), Ico.right, false, run)
-                            "fill" -> ViewerPreset(tr("Fill"), tr("Fill"), tool.selected, run)
-                            "fit" -> ViewerPreset(tr("Fit"), tr("Fit"), tool.selected, run)
-                            else -> ViewerPreset("100%", tr("Actual size"), tool.selected, run)
                         }
                     }
                 }
+                ViewerTool(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), Ico.keyboard, keyboard, onKeyboard)
+                Box {
+                    ViewerTool(tr("More"), Ico.more, menu == "more") { onMenu("more") }
+                    FoldDropdownMenu(expanded = menu == "more", onDismissRequest = { onMenu("") }) {
+                        if (presetsInMore) {
+                            ViewerPresetChoices(scale, onMenu, onScale)
+                            HorizontalDivider()
+                        }
+                        if (spacesInMore) {
+                            ViewerChoice(tr("Previous desktop"), false, onMenu) { onSpace("prev") }
+                            ViewerChoice(tr("Next desktop"), false, onMenu) { onSpace("next") }
+                            HorizontalDivider()
+                        }
+                        if (canScale) {
+                            ViewerChoice(tr("Touchpad"), touchpad, onMenu) { onTouchpad(true) }
+                            ViewerChoice(tr("Direct touch"), !touchpad, onMenu) { onTouchpad(false) }
+                            HorizontalDivider()
+                        }
+                        for (entry in moreEntries) ViewerChoice(entry.label, entry.selected, onMenu, entry.action)
+                        if (onStop != null) {
+                            HorizontalDivider()
+                            ViewerChoice(tr("Stop"), false, onMenu, onStop)
+                        }
+                    }
+                }
+                ViewerTool(tr("Close"), Ico.close, false, onClose)
             }
         }
     }
 }
 
 @Composable
-private fun ViewerTitle(title: String, detail: String, modifier: Modifier, centered: Boolean) {
-    Column(modifier, horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+private fun ViewerTitle(title: String, detail: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.Start) {
         Text(title, color = Color.White, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(detail, color = muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -194,6 +236,20 @@ private fun ViewerPreset(label: String, description: String, selected: Boolean, 
         .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (selected) accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
+}
+
+// Fill, Fit and Actual size in a menu, when they are not on the row.
+@Composable
+private fun ViewerPresetChoices(scale: String, onMenu: (String) -> Unit, onScale: (String) -> Unit) {
+    for (preset in ViewerQuickTools.scalePresets) {
+        val label = when (preset) { "fill" -> tr("Fill"); "fit" -> tr("Fit"); else -> tr("Actual size") }
+        ViewerChoice(label, scale == preset, onMenu) { onScale(preset) }
+    }
+}
+
+@Composable
+private fun ViewerDivider() {
+    Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(border))
 }
 
 @Composable

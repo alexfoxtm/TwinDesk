@@ -161,9 +161,19 @@ gives it an app display).
 - **Mirror and a second device** (`ExtendShape.viewScale`, `ScreenStart.viewScale`): when the picture
   is not the pane's shape (Mirror of a real screen, or slot 0 shaped by the device used last), the
   viewer fills the pane with no bars and pans to show the rest. Fill, Fit and Actual size are one tap
-  away while sharing a Mac's screen: in the iOS bar, and on the second line of Android's toolbar
-  (`ViewerQuickTools.kt`: Fill, Fit, 100%), which wraps on a narrow cover screen. The choice is saved on the
-  device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
+  away while sharing a Mac's screen: in the iOS bar, and on Android's one-row toolbar (Fill, Fit, 100%)
+  when the pane has room for them, otherwise in View options (More when View options is not there). The
+  choice is saved on the device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
+- **Android's Mac viewer toolbar** (`MacViewerToolbar.kt`, `ViewerQuickTools.kt`, mounted by
+  `ViewerBarOverlay`): one row, never two, as wide as the pane allows less 10 dp each side (no 520 dp cap).
+  In order: the host's name (it keeps 126 dp before a quick tool goes on the row, and gives up width
+  before any button), Fill / Fit / 100%, previous / next desktop, Displays & desktops, View options,
+  Keyboard, More, Close. Each group of quick tools goes on the row whole while it fits, measured with the
+  phone's font size and language; what does not fit goes into a menu already on the bar, never another
+  button: the presets into View options (More without it), previous / next desktop into More (into the
+  Displays & desktops menu when the Dock is not in use). On the Galaxy Z Fold unfolded (752 dp) all of
+  them fit in English; on its cover (360 dp) the row holds the name and the five buttons. Buttons stay
+  48 dp. A desktop note under the bar is as wide as the bar.
 
 ## Dock (Android and iOS viewers of a Mac)
 
@@ -185,9 +195,8 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
   it, and that outside tap, never reach the Mac. On Android, previous / next desktop are on the
-  toolbar's second line, and Mirror and Extend move into View options while the Dock is in use: on the
-  Galaxy Z Fold cover (about 377 dp for a line) the second line already takes up to 346 dp, so they do
-  not fit beside it. On iOS they stay in the bar.
+  toolbar's row when they fit (in More otherwise), and Mirror and Extend move into View options while the
+  Dock is in use, so the Galaxy Z Fold cover (360 dp) keeps one row. On iOS they stay in the bar.
 - **No pictures**: tiles are numbers and a display glyph. The desktop stills the sheet showed are gone
   on both sides: no `screen.preview.want` or `screen.preview`, no helper `displayShot`
   (`shared/test/no-desktop-pictures.js`).
