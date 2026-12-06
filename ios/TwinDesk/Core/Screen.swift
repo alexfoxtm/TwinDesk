@@ -6,7 +6,11 @@
 // trackpad and the keyboard go back as in.*. On the USB cable the computer adds its relay (TURN).
 //
 // And the computer's sound here (audio m2w) without the screen: audio.html in a hidden page.
+//
+// On an iPhone a tap in a Mac text field opens the keyboard (TextFocus.swift): the tap goes out
+// numbered, and the Mac's screen.textFocus for that number opens KeyProxy, once.
 import Foundation
+import GameController
 import UIKit
 
 final class Screen: Feature {
@@ -35,6 +39,8 @@ final class Screen: Feature {
     private var decodedCapture: Int?
     private(set) var displayNote = ""
     private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
+    private var textFocus = TextFocusProbe()
+    private var keyboardAsk: Bool? // the Mac's answer for our tap: open the keyboard (secure: a password field)
     // The computer started sharing by itself while we're in front: the page opens the viewer.
     var autoOpen = false
 
@@ -210,6 +216,7 @@ final class Screen: Feature {
     }
 
     func pick(_ mode: String) {
+        dropTextFocus()
         if mode == "mirror" || mode == "extend" { core.store.setString("screen.mode", mode) } // the next start's mode
         if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
         if sharing, displayPicker { sendDisplayPick(["mode": mode]) }
@@ -218,6 +225,7 @@ final class Screen: Feature {
 
     func pickDisplay(_ display: Display) {
         guard display.selectable, display.id != viewedDisplay else { return }
+        dropTextFocus()
         if displayPicker {
             if let slot = display.slot { sendDisplayPick(["displaySlot": slot]) }
             else { sendDisplayPick(["displayId": display.id]) }
@@ -249,6 +257,7 @@ final class Screen: Feature {
     func pickDesktop(_ display: Display, index: Int) {
         guard canSwitchDesktop(display), display.spaces.indices.contains(index), index != display.current,
               let rev = desktopCatalog?["rev"] as? Int else { return }
+        dropTextFocus()
         sendViewer(msg("screen.space", ["displayId": display.id, "spaceId": display.spaces[index],
                                          "index": index, "count": display.count, "rev": rev]))
     }
@@ -262,6 +271,35 @@ final class Screen: Feature {
         offerCapture = nil
         decodedCapture = nil
         netemOffer = nil
+        dropTextFocus()
+    }
+
+    // ---- the keyboard after a tap in a Mac text field (TextFocus.swift) ----
+
+    // Only an iPhone without a hardware keyboard asks, and only while it may control this Mac's screen in
+    // front of the person (not an iPad, whose viewer stays as it is, nor an iPhone app on a Mac).
+    private var autoKeyboard: Bool {
+        !Device.isPad && !ProcessInfo.processInfo.isiOSAppOnMac && GCKeyboard.coalesced == nil &&
+            core.host?.os == "mac" && sharing && inputOn && viewing && host != nil &&
+            viewerComputer == core.link.host?.id && UIApplication.shared.applicationState == .active
+    }
+
+    private var textFocusScope: TextFocusScope? {
+        guard let link = core.link.sessionID, let computer = viewerComputer else { return nil }
+        return TextFocusScope(link: link, computer: computer, session: inputPolicy?["session"] as? Int,
+                              inputEpoch: inputPolicy?["inputEpoch"] as? Int)
+    }
+
+    /// The tap waited on, or an answer not yet taken, no longer opens the keyboard.
+    func dropTextFocus() {
+        textFocus.reset()
+        keyboardAsk = nil
+    }
+
+    /// The viewer opens its keyboard when this is set (true: for a password field), once.
+    func takeKeyboardAsk() -> Bool? {
+        defer { keyboardAsk = nil }
+        return autoKeyboard ? keyboardAsk : nil
     }
 
     private func viewerFrame(_ sender: WebHost, _ m: JSON) {
@@ -314,6 +352,7 @@ final class Screen: Feature {
         case "stream.input":
             inputOn = (m["on"] as? Bool) ?? true
             inputPolicy = m
+            dropTextFocus()
             host?.post(m)
             if m.bool("refreshViewer"), viewing, viewerComputer == core.link.host?.id {
                 retireViewerOffer()
@@ -350,6 +389,13 @@ final class Screen: Feature {
             refreshDesktops()
             core.changed()
         case "screen.desktops": break
+        case "screen.textFocus":
+            // Only an answer for our latest tap opens the keyboard; an Android-style answer (no number) never.
+            guard let token = m["focus"] as? Int else { return true }
+            if textFocus.accept(token, scope: textFocusScope, now: ProcessInfo.processInfo.systemUptime, allowed: autoKeyboard) {
+                keyboardAsk = m.bool("secure")
+                core.changed()
+            }
         case "rtc.ice": host?.post(m)
         default: return false
         }
@@ -403,7 +449,12 @@ final class Screen: Feature {
             guard let epoch = policy["inputEpoch"] as? Int, let session = policy["session"] as? Int,
                   m["inputEpoch"] as? Int == epoch, m["session"] as? Int == session else { return }
         }
-        core.link.send(m, session: linkSession)
+        var out = m
+        out.removeValue(forKey: "focus") // only this numbers a tap
+        if let n = textFocus.outgoing(m, scope: textFocusScope, now: ProcessInfo.processInfo.systemUptime, allowed: autoKeyboard) {
+            out["focus"] = n
+        }
+        core.link.send(out, session: linkSession)
     }
 }
 
@@ -525,6 +576,7 @@ final class KeyProxy: UIView, UIKeyInput {
     var smartQuotesType: UITextSmartQuotesType = .no
     var smartDashesType: UITextSmartDashesType = .no
     var keyboardType: UIKeyboardType = .asciiCapable
+    var isSecureTextEntry = false // a Mac password field (screen.textFocus secure)
 
     func insertText(_ text: String) { onText(text) }
     func deleteBackward() { onKey("Backspace", true); onKey("Backspace", false) }

@@ -17,7 +17,7 @@ const S = require('../../shared/screen-mesh.js');
 const Spaces = require('../../shared/mac-spaces.js');
 const Picks = require('../../shared/screen-pick.js');
 const P = require('../../shared/protocol.js');
-const { IN_TYPES } = require('../input.js');
+const { IN_TYPES, focusToken, probesFocus } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 const { channel, MAX: MAX_CH } = require('../../shared/screen-ch.js');
 const { outboundOf } = require('../../shared/hub-route.js');
@@ -270,9 +270,13 @@ class StreamSet extends EventEmitter {
     const scrollAt = Number.isFinite(m.x) && Number.isFinite(m.y) ? { x: m.x, y: m.y }
       : owner.point || { x: 0.5, y: 0.5 };
     this.input.inject(m, grant.target, { swapKeys: this.swapKeys?.(c), meshScreen: grant.inputEpoch, scrollAt });
-    if (t === P.T.IN_UP && b === 0 && c.os === P.OS.ANDROID) {
-      this.input.textFocus(() => this.inputOwner === owner && st.peer.current?.conn === ws &&
-        this.input.enabled() && !!st.inputTarget(), (m) => st.peer.sendToClient(m));
+    // A text field focused by this tap opens the viewer's keyboard (input.js textFocus): any Android viewer,
+    // or an iPhone that numbered this tap. Only after the release above was accepted and injected, so a
+    // view-only viewer never gets here; the hint is dropped if the grant or owner changed before it.
+    const focus = focusToken(m);
+    if (t === P.T.IN_UP && b === 0 && probesFocus(c.os, focus)) {
+      this.input.textFocus(() => this.inputOwner === owner && st.inputGrant === grant && st.peer.current?.conn === ws &&
+        this.input.enabled() && !!st.inputTarget(), (m) => st.peer.sendToClient(m), focus);
     }
   }
 

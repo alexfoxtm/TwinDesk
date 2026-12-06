@@ -15,6 +15,13 @@ const P = require('../shared/protocol.js');
 const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_DOWN, P.T.IN_KEY_UP];
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+// The text-field check after a tap (`screen.textFocus`). Android asks after every primary release. An iPhone
+// asks only for a tap it numbered itself (`focus` on that tap's in.mu); an iPad, or an older iPhone, sends no
+// number and so is never sent the hint. The number is not a permission: the release must first be input
+// this Mac accepted and injected.
+const focusToken = (msg) => (Number.isSafeInteger(msg?.focus) && msg.focus > 0 ? msg.focus : 0);
+const probesFocus = (os, token) => os === P.OS.ANDROID || (os === P.OS.IOS && token > 0);
+
 class Input {
   constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true, webScreen = false } = {}) {
     this.server = server;
@@ -56,8 +63,9 @@ class Input {
     const swap = typeof this.swapKeys === 'function' ? !!this.swapKeys(from) : !!this.swapKeys;
     if (!this.inject(msg, this.displays.target(), { swapKeys: swap })) return;
     const samePeer = () => ctx?.authed && ctx.ws && this.server.current?.ws === ctx.ws && this.server.current?.deviceId === ctx.deviceId;
-    if (msg.t === P.T.IN_UP && (num(msg.b) | 0) <= 0 && ctx?.os === 'android' && samePeer()) {
-      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m));
+    const focus = focusToken(msg);
+    if (msg.t === P.T.IN_UP && (num(msg.b) | 0) <= 0 && probesFocus(ctx?.os, focus) && samePeer()) {
+      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m), focus);
     }
   }
 
@@ -97,14 +105,18 @@ class Input {
     return true;
   }
 
-  textFocus(still, reply) {
+  // After a tap's release: is a text field focused on the Mac now? Only its role is read (TextFocus.swift),
+  // never its text. `token`: the iPhone's tap number, echoed so that phone opens its keyboard for that tap only.
+  textFocus(still, reply, token = 0) {
     const request = ++this.focusRequest;
     setTimeout(async () => {
       const current = () => request === this.focusRequest && still();
       if (!current()) return;
       try {
         const focus = await this.helper.request('textFocus', {}, 1000);
-        if (current() && focus.editable === true) reply({ t: 'screen.textFocus', secure: focus.secure === true });
+        if (current() && focus.editable === true) {
+          reply({ t: 'screen.textFocus', secure: focus.secure === true, ...(token ? { focus: token } : {}) });
+        }
       } catch (_) { /* The viewer's Keyboard button remains available. */ }
     }, 150);
   }
@@ -117,4 +129,4 @@ class Input {
   }
 }
 
-module.exports = { Input, IN_TYPES };
+module.exports = { Input, IN_TYPES, focusToken, probesFocus };

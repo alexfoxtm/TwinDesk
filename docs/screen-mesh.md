@@ -174,6 +174,19 @@ gives it an app display).
   Displays & desktops menu when the Dock is not in use). On the Galaxy Z Fold unfolded (752 dp) all of
   them fit in English; on its cover (360 dp) the row holds the name and the five buttons. Buttons stay
   48 dp. A desktop note under the bar is as wide as the bar.
+- **The keyboard after a tap in a Mac text field** (`mac/input.js` `textFocus`, mac-helper `TextFocus.swift`,
+  `ios/TwinDesk/Core/TextFocus.swift`): after injecting a tap the Mac waits 150 ms, asks its helper whether
+  a text field is focused (by its accessibility role only, never its text) and sends that viewer
+  `screen.textFocus {secure}`. Android asks after every primary release and opens its keyboard. An iPhone
+  numbers a tap (`focus` on its in.mu) only while it may control this Mac's screen in front of the person
+  with no hardware keyboard, and the Mac echoes the number; the iPhone opens its own keyboard (KeyProxy,
+  no suggestions, secure for a password field) only for its latest tap, on the same link, computer and
+  input grant, within 2.5 s, once. A later press, scroll or key, a new grant, another display or desktop,
+  Stop, leaving the viewer or the app going to the background drops it. An iPad never numbers a tap, so
+  its viewer and the iPad view-only policy are unchanged. The Mac asks only after input it accepted and
+  injected (Direct: the current authenticated peer with Receive input on; Multi-device: the stream's
+  input grant and owner), so a view-only viewer never gets the hint, and a grant gone before the answer
+  drops it. The bar's Keyboard button still opens and closes the keyboard by hand.
 
 ## Dock (Android and iOS viewers of a Mac)
 

@@ -103,6 +103,7 @@ struct ViewerScreen: View {
     @State private var host: WebHost?
     @State private var bar = true
     @State private var keyboard = false
+    @State private var secureKeyboard = false // opened for a Mac password field: no suggestions, nothing learned
     @State private var seenOn = false
     @State private var hide: DispatchWorkItem?
     // The Dock (DockModel): hidden by default, opened by its handle or the bar's Displays & desktops.
@@ -147,7 +148,7 @@ struct ViewerScreen: View {
                     .foldFrame(picture)
                 }
                 ZStack(alignment: .top) {
-                    KeyProxyView(on: $keyboard, screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
+                    KeyProxyView(on: $keyboard, secure: secureKeyboard, screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
                     Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6).padding(.top, 6)
                         .padding(.horizontal, 30).padding(.bottom, 14).contentShape(Rectangle())
                         .onTapGesture { bar.toggle(); autoHide(folded) }
@@ -202,8 +203,16 @@ struct ViewerScreen: View {
             host = nil
             if !autoRotate { Orientation.free() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            core.screen.dropTextFocus() // locked, or another app: a late answer opens nothing
+        }
         .onChange(of: core.tick) { _ in
             if !core.screen.inputOn { keyboard = false }
+            // An iPhone tap in a Mac text field (Screen.swift, TextFocus.swift): the keyboard opens by itself.
+            if let secure = core.screen.takeKeyboardAsk(), !dock.shown {
+                secureKeyboard = secure
+                keyboard = true
+            }
             if core.screen.sharing { seenOn = true }
             else if seenOn && core.screen.autoOpened && core.screen.state != nil { close() }
             if !core.connected { close() }
@@ -249,7 +258,9 @@ struct ViewerScreen: View {
                 barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
                     s.setOpt("screen.touchpad", !s.touchpad)
                 }
-                if s.inputOn { barButton(tr("Keyboard"), icon: "keyboard", selected: keyboard, folded: folded) { keyboard.toggle() } }
+                if s.inputOn {
+                    barButton(tr("Keyboard"), icon: "keyboard", selected: keyboard, folded: folded) { secureKeyboard = false; keyboard.toggle() }
+                }
                 barButton(tr("Auto-rotate"), icon: autoRotate ? "arrow.triangle.2.circlepath" : "lock.rotation", selected: autoRotate, folded: folded) {
                     autoRotate.toggle()
                     if autoRotate { Orientation.free() } else { Orientation.lockAsNow() }
@@ -340,6 +351,7 @@ struct ViewerScreen: View {
 // The on-screen keyboard for the viewer (KeyProxy takes what's typed).
 struct KeyProxyView: UIViewRepresentable {
     @Binding var on: Bool
+    var secure = false
     let screen: Screen
 
     func makeUIView(context: Context) -> KeyProxy {
@@ -352,6 +364,10 @@ struct KeyProxyView: UIViewRepresentable {
 
     func updateUIView(_ v: KeyProxy, context: Context) {
         DispatchQueue.main.async {
+            if v.isSecureTextEntry != secure {
+                v.isSecureTextEntry = secure
+                if v.isFirstResponder { v.reloadInputViews() }
+            }
             if on && !v.isFirstResponder { v.becomeFirstResponder() }
             else if !on && v.isFirstResponder { v.resignFirstResponder() }
         }
