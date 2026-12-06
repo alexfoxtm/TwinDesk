@@ -1,12 +1,51 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Physical keyboard state and remote-chord gating for Multi-device keyed return portals.
+// Physical keyboard state, helper IPC reply formatting, and remote-chord gating
+// for Multi-device keyed return portals.
 import CoreGraphics
 
+/// Builds the JSON-line reply envelope written by macshare-helper (`reply()`).
+/// Kept here so tests exercise the exact production envelope writer that stamps `id` and `ok`.
+func helperReplyObject(id: Any, fields: [String: Any] = [:]) -> [String: Any] {
+  var o = fields
+  o["id"] = id
+  o["ok"] = true
+  return o
+}
+
+/// Evaluates a `portalChordHeld` command payload against `physical` and returns its reply fields.
+/// Uses `chordId` (never `id`) for the matched portal rule so `helperReplyObject` keeps the numeric
+/// JSON-RPC request `id` intact.
+func portalChordHeldReplyFields(
+  msg: [String: Any],
+  physical: PhysicalKeyState,
+  vkLookup: (String) -> UInt16? = { KeyCodes.vk($0) }
+) -> [String: Any] {
+  let raw = (msg["chords"] as? [[String: Any]]) ?? []
+  let chords: [(id: String, modifiers: [String], key: UInt16?)] = raw.prefix(32).compactMap { entry in
+    guard let cid = entry["id"] as? String, !cid.isEmpty,
+          let mods = entry["modifiers"] as? [String],
+          mods.allSatisfy({ ["Command", "Control", "Alt", "Shift"].contains($0) }) else { return nil }
+    let keyName = (entry["key"] as? String) ?? ""
+    let vk = keyName.isEmpty ? nil : vkLookup(keyName)
+    guard keyName.isEmpty || vk != nil else { return nil }
+    guard !mods.isEmpty || vk != nil else { return nil }
+    return (cid, mods, vk)
+  }
+  if let matched = physical.firstHeld(chords) {
+    return ["held": true, "chordId": matched]
+  }
+  return ["held": false]
+}
+
 /// Tracks physical keys and modifiers currently held on this Mac's own keyboard.
-/// Updated from non-injected HID tap events so it stays accurate across capture entry/exit,
-/// key autorepeats, keyboard-sharing-off, layout changes, and other sessions' injected keys.
+/// Seeded and recovered from authoritative HID state (excluding TwinDesk's own injector)
+/// and updated from non-injected HID tap events so it stays accurate across startup,
+/// tap timeouts, capture entry/exit, autorepeats, keyboard-sharing-off, layout changes,
+/// and other sessions' injected keys.
 struct PhysicalKeyState {
   private(set) var downKeys = Set<UInt16>()
+
+  static let trackedVirtualKeys: [UInt16] = Array(Set(KeyCodes.toMac.values)).sorted()
 
   private static let commandVKs: Set<UInt16> = [0x37, 0x36]
   private static let controlVKs: Set<UInt16> = [0x3B, 0x3E]
@@ -30,6 +69,37 @@ struct PhysicalKeyState {
     if !downKeys.isDisjoint(with: Self.alternateVKs) { flags.insert(.maskAlternate) }
     if !downKeys.isDisjoint(with: Self.shiftVKs) { flags.insert(.maskShift) }
     return flags
+  }
+
+  /// Replaces the cached state from an authoritative OS HID snapshot at tap startup or tap recovery,
+  /// excluding keys and modifier flags currently held by our own injector so injected input never leaks in.
+  mutating func sync(
+    trackedKeys: [UInt16] = PhysicalKeyState.trackedVirtualKeys,
+    isKeyDown: (UInt16) -> Bool,
+    flags: CGEventFlags,
+    excludedKeys: Set<UInt16> = [],
+    excludedFlags: CGEventFlags = []
+  ) {
+    var next = Set<UInt16>()
+    for vk in trackedKeys {
+      if excludedKeys.contains(vk) { continue }
+      if isKeyDown(vk) { next.insert(vk) }
+    }
+    let families: [(flag: CGEventFlags, vks: Set<UInt16>, left: UInt16, leftDev: UInt64, right: UInt16, rightDev: UInt64)] = [
+      (.maskCommand, Self.commandVKs, 0x37, 0x08, 0x36, 0x10),
+      (.maskControl, Self.controlVKs, 0x3B, 0x01, 0x3E, 0x2000),
+      (.maskAlternate, Self.alternateVKs, 0x3A, 0x20, 0x3D, 0x40),
+      (.maskShift, Self.shiftVKs, 0x38, 0x02, 0x3C, 0x04),
+    ]
+    for fam in families {
+      guard flags.contains(fam.flag), !excludedFlags.contains(fam.flag) else { continue }
+      if !next.isDisjoint(with: fam.vks) { continue }
+      let raw = flags.rawValue
+      if raw & fam.leftDev != 0, !excludedKeys.contains(fam.left) { next.insert(fam.left) }
+      if raw & fam.rightDev != 0, !excludedKeys.contains(fam.right) { next.insert(fam.right) }
+      if next.isDisjoint(with: fam.vks), !excludedKeys.contains(fam.left) { next.insert(fam.left) }
+    }
+    downKeys = next
   }
 
   mutating func recordKey(_ vk: UInt16, down: Bool) {
@@ -67,18 +137,28 @@ struct PhysicalKeyState {
 enum PortalChordAccess: Equatable {
   case allowed    // no chord, locally held, or legacy-satisfied for an older driver
   case askDriver  // capable driver; not held on the receiver's own keyboard
-  case denied     // older driver and local/legacy check did not match
+  case denied     // older driver and build-118 legacy check did not match
 }
 
 /// Decides whether a return portal may cross locally, needs the current driver's answer, or is denied.
-/// When `remoteChordCheck` is true (a capable driver), shared injector flags are never trusted.
+/// When `remoteChordCheck` is false (older driver), preserves build 118's exact decision.
+/// When `remoteChordCheck` is true (capable driver), shared injector flags are never trusted.
 func portalChordAccess(modifiers: [String], key: UInt16?, remoteChordCheck: Bool,
                        physical: PhysicalKeyState, legacyFlags: CGEventFlags,
                        legacyDown: Set<UInt16>) -> PortalChordAccess {
+  if !remoteChordCheck {
+    return portalReturnAllowed(modifiers: modifiers, key: key, flags: legacyFlags, down: legacyDown) ? .allowed : .denied
+  }
   if modifiers.isEmpty && key == nil { return .allowed }
   if physical.satisfies(modifiers: modifiers, key: key) { return .allowed }
-  if remoteChordCheck { return .askDriver }
-  return portalReturnAllowed(modifiers: modifiers, key: key, flags: legacyFlags, down: legacyDown) ? .allowed : .denied
+  return .askDriver
+}
+
+struct PortalReturnRule {
+  let side: String
+  let modifiers: [String]
+  let key: UInt16?
+  let stop: PortalReturnStop?
 }
 
 struct PortalReturnCandidate: Equatable {
@@ -97,6 +177,13 @@ struct PortalReturnPending: Equatable {
   let at: Double
 }
 
+enum PortalReturnStepResult: Equatable {
+  case none
+  case localPortal(index: Int, side: String, offset: Double, local: Double)
+  case ordinaryEdgeCrossed
+  case askDriver(PortalReturnPending)
+}
+
 struct PortalReturnCheckState {
   private var nextToken = 0
   private(set) var pending: PortalReturnPending?
@@ -107,6 +194,18 @@ struct PortalReturnCheckState {
   mutating func reset() {
     pending = nil
     deniedUntil.removeAll()
+  }
+
+  /// Retires any active pending ask and returns its token if one was cleared.
+  @discardableResult
+  mutating func retire() -> Int? {
+    guard let p = pending else { return nil }
+    pending = nil
+    return p.token
+  }
+
+  mutating func clearDenied(index: Int) {
+    deniedUntil.removeValue(forKey: index)
   }
 
   func isDenied(index: Int, now: Double) -> Bool {
@@ -123,6 +222,28 @@ struct PortalReturnCheckState {
     return true
   }
 
+  /// Updates an active pending ask after pointer motion, pruning candidates whose hit the pointer left.
+  /// Returns the retired token if no valid candidates remain.
+  @discardableResult
+  mutating func prune(
+    point: CGPoint,
+    update: (PortalReturnCandidate) -> (offset: Double, local: Double)?
+  ) -> Int? {
+    guard let p = pending else { return nil }
+    let kept: [PortalReturnCandidate] = p.candidates.compactMap { cand in
+      guard let fresh = update(cand) else { return nil }
+      return PortalReturnCandidate(
+        index: cand.index, side: cand.side, offset: fresh.offset, local: fresh.local,
+        modifiers: cand.modifiers, key: cand.key)
+    }
+    if kept.isEmpty {
+      pending = nil
+      return p.token
+    }
+    pending = PortalReturnPending(token: p.token, point: point, candidates: kept, at: p.at)
+    return nil
+  }
+
   mutating func begin(point: CGPoint, candidates: [PortalReturnCandidate], now: Double) -> PortalReturnPending? {
     guard !candidates.isEmpty, !isBusy(now: now) else { return nil }
     nextToken += 1
@@ -131,24 +252,45 @@ struct PortalReturnCheckState {
     return p
   }
 
-  mutating func commit(token: Int, portal index: Int) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
-    guard let p = pending, p.token == token,
-          let hit = p.candidates.first(where: { $0.index == index }) else { return nil }
+  mutating func commit(
+    token: Int,
+    portal index: Int,
+    stillValid: (PortalReturnCandidate) -> (point: CGPoint, offset: Double, local: Double)?
+  ) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
+    guard let p = pending, p.token == token else { return nil }
     pending = nil
+    guard let hit = p.candidates.first(where: { $0.index == index }),
+          let fresh = stillValid(hit) else {
+      return nil
+    }
     deniedUntil.removeAll()
-    return (p.point, hit)
+    let updated = PortalReturnCandidate(
+      index: hit.index, side: hit.side, offset: fresh.offset, local: fresh.local,
+      modifiers: hit.modifiers, key: hit.key)
+    return (fresh.point, updated)
   }
 
   /// Clears a pending ask on cancel, denial, or timeout. On timeout, falls back to checking the
-  /// receiver's own physical keyboard and returns the first satisfied candidate if any.
-  mutating func cancel(token: Int, denied: Bool, timeout: Bool, now: Double,
-                       physical: PhysicalKeyState) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
+  /// receiver's own physical keyboard only for candidates whose hit is still valid.
+  mutating func cancel(
+    token: Int,
+    denied: Bool,
+    timeout: Bool,
+    now: Double,
+    physical: PhysicalKeyState,
+    stillValid: (PortalReturnCandidate) -> (point: CGPoint, offset: Double, local: Double)?
+  ) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
     guard let p = pending, p.token == token else { return nil }
     pending = nil
     if timeout {
-      if let hit = p.candidates.first(where: { physical.satisfies(modifiers: $0.modifiers, key: $0.key) }) {
+      for cand in p.candidates {
+        guard let fresh = stillValid(cand),
+              physical.satisfies(modifiers: cand.modifiers, key: cand.key) else { continue }
         deniedUntil.removeAll()
-        return (p.point, hit)
+        let updated = PortalReturnCandidate(
+          index: cand.index, side: cand.side, offset: fresh.offset, local: fresh.local,
+          modifiers: cand.modifiers, key: cand.key)
+        return (fresh.point, updated)
       }
       for c in p.candidates { deniedUntil[c.index] = now + denyCooldown }
       return nil
@@ -158,4 +300,166 @@ struct PortalReturnCheckState {
     }
     return nil
   }
+}
+
+/// Evaluates a pointer move while return portals are armed.
+/// - Retires pending candidates whose hit the move just left.
+/// - Clears denial cooldown for any portal the pointer left, so retreating and pushing again asks immediately.
+/// - Crosses locally satisfied portals first, then checks eligible ordinary edges (when `!portalOnly`)
+///   without losing or delaying them behind a remote keyed ask, and only starts a remote ask when no
+///   local portal or ordinary edge crossed.
+func evaluatePortalReturn(
+  point p: CGPoint,
+  rules: [PortalReturnRule],
+  portalOnly: Bool,
+  remoteChordCheck: Bool,
+  physical: PhysicalKeyState,
+  legacyFlags: CGEventFlags,
+  legacyDown: Set<UInt16>,
+  now t: Double,
+  state: inout PortalReturnCheckState,
+  screenOffset: (_ point: CGPoint, _ side: String) -> Double,
+  pushPortal: (_ index: Int, _ side: String, _ onEdge: Bool) -> Double?,
+  resetPortalPush: (_ index: Int) -> Void,
+  checkOrdinaryEdges: () -> Bool,
+  onRetire: (_ token: Int) -> Void = { _ in }
+) -> PortalReturnStepResult {
+  if let retired = state.prune(point: p, update: { cand in
+    guard cand.index >= 0, cand.index < rules.count,
+          let stop = rules[cand.index].stop,
+          portalReturnContains(p, stop: stop) else { return nil }
+    return (offset: screenOffset(p, rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
+  }) {
+    onRetire(retired)
+  }
+
+  let busy = state.isBusy(now: t)
+  var hit: (index: Int, side: String, offset: Double, local: Double)? = nil
+  var remoteCandidates: [PortalReturnCandidate] = []
+
+  for (i, portal) in rules.enumerated() {
+    guard let stop = portal.stop else {
+      state.clearDenied(index: i)
+      resetPortalPush(i)
+      continue
+    }
+    let onEdge = portalReturnContains(p, stop: stop)
+    if !onEdge { state.clearDenied(index: i) }
+    let access = portalChordAccess(modifiers: portal.modifiers, key: portal.key,
+                                   remoteChordCheck: remoteChordCheck,
+                                   physical: physical,
+                                   legacyFlags: legacyFlags, legacyDown: legacyDown)
+    switch access {
+    case .denied:
+      resetPortalPush(i)
+      continue
+    case .allowed:
+      let off = pushPortal(i, portal.side, onEdge)
+      if hit == nil, let off = off { hit = (i, portal.side, off, portalLocalOffset(p, stop: stop)) }
+    case .askDriver:
+      if busy || state.isDenied(index: i, now: t) {
+        resetPortalPush(i)
+        continue
+      }
+      let off = pushPortal(i, portal.side, onEdge)
+      if let off = off {
+        remoteCandidates.append(PortalReturnCandidate(
+          index: i, side: portal.side, offset: off, local: portalLocalOffset(p, stop: stop),
+          modifiers: portal.modifiers, key: portal.key))
+      }
+    }
+  }
+
+  if let portal = hit {
+    return .localPortal(index: portal.index, side: portal.side, offset: portal.offset, local: portal.local)
+  }
+  if !portalOnly, checkOrdinaryEdges() {
+    state.reset()
+    return .ordinaryEdgeCrossed
+  }
+  if !remoteCandidates.isEmpty, let req = state.begin(point: p, candidates: remoteCandidates, now: t) {
+    return .askDriver(req)
+  }
+  return .none
+}
+
+/// Shared completion hook for local portal returns, timeout fallbacks, and committed remote-chord
+/// returns: runs edge flash, Finder/TwinDesk drag handoff (`returnDrag`), and grabbed-window handoff.
+func buildPortalReturnOutcome(
+  at point: CGPoint,
+  side: String,
+  leaveFlash: (CGPoint, String) -> Void,
+  returnDrag: (CGPoint) -> [String: Any]?,
+  takeWindowGrab: () -> (moving: Int, pid: Int)
+) -> [String: Any] {
+  leaveFlash(point, side)
+  var out: [String: Any] = [:]
+  if let d = returnDrag(point) { out["drag"] = d }
+  let grab = takeWindowGrab()
+  if grab.moving != 0 {
+    out["moving"] = grab.moving
+    out["movingPid"] = grab.pid
+  }
+  return out
+}
+
+/// Rechecks that the committed portal hit is still active at `currentPoint`, disarms return watching,
+/// and runs the exact same flash / drag / window-grab handoff as a local return.
+func performPortalReturnCommit(
+  token: Int,
+  portal index: Int,
+  armed: Bool,
+  currentPoint: CGPoint?,
+  rules: [PortalReturnRule],
+  state: inout PortalReturnCheckState,
+  screenOffset: (_ point: CGPoint, _ side: String) -> Double,
+  disarm: () -> Void,
+  leaveFlash: (CGPoint, String) -> Void,
+  returnDrag: (CGPoint) -> [String: Any]?,
+  takeWindowGrab: () -> (moving: Int, pid: Int)
+) -> [String: Any] {
+  guard armed, let p = currentPoint,
+        let committed = state.commit(token: token, portal: index, stillValid: { cand in
+          guard cand.index >= 0, cand.index < rules.count,
+                let stop = rules[cand.index].stop,
+                portalReturnContains(p, stop: stop) else { return nil }
+          return (point: p, offset: screenOffset(p, rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
+        }) else {
+    return ["stale": true]
+  }
+  disarm()
+  var out = buildPortalReturnOutcome(at: committed.point, side: committed.candidate.side,
+                                     leaveFlash: leaveFlash, returnDrag: returnDrag,
+                                     takeWindowGrab: takeWindowGrab)
+  out["stale"] = false
+  out["side"] = committed.candidate.side
+  out["offset"] = committed.candidate.offset
+  out["portalOffset"] = committed.candidate.local
+  return out
+}
+
+/// Cancels a pending ask on cancel, denial, or timeout. A timeout falls back to `physical` only if
+/// return watching is still armed and `currentPoint` still sits inside the candidate's portal hit.
+func performPortalReturnCancel(
+  token: Int,
+  denied: Bool,
+  timeout: Bool,
+  now t: Double,
+  armed: Bool,
+  currentPoint: CGPoint?,
+  rules: [PortalReturnRule],
+  physical: PhysicalKeyState,
+  state: inout PortalReturnCheckState,
+  screenOffset: (_ point: CGPoint, _ side: String) -> Double
+) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
+  guard let fallback = state.cancel(token: token, denied: denied, timeout: timeout, now: t,
+                                    physical: physical, stillValid: { cand in
+    guard armed, let p = currentPoint,
+          cand.index >= 0, cand.index < rules.count,
+          let stop = rules[cand.index].stop,
+          portalReturnContains(p, stop: stop) else { return nil }
+    return (point: p, offset: screenOffset(p, rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
+  }) else { return nil }
+  guard armed else { return nil }
+  return fallback
 }

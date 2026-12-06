@@ -49,6 +49,15 @@ final class Injector {
     return f
   }
 
+  /// Virtual keys currently held by this injector (excluded when syncing physical key state from HID).
+  var injectedVirtualKeys: Set<UInt16> {
+    var vks = heldKeys
+    for code in heldMods {
+      if let vk = KeyCodes.toMac[code] { vks.insert(vk) }
+    }
+    return vks
+  }
+
   /// Caps Lock (#131): set != nil turns it that way, the real one (its light too) and the one our
   /// keys carry. Returns whether it is on.
   func caps(set: Bool?) -> Bool {

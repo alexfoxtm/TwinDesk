@@ -26,10 +26,7 @@ func log(_ s: String) {
 
 func reply(_ id: Any?, _ fields: [String: Any] = [:]) {
   guard let id = id else { return }
-  var o = fields
-  o["id"] = id
-  o["ok"] = true
-  emit(o)
+  emit(helperReplyObject(id: id, fields: fields))
 }
 
 func replyError(_ id: Any?, _ message: String) {
@@ -272,22 +269,7 @@ func handle(_ line: String) {
     if let ev = msg["ev"] as? [String: Any] { injector.injectRel(ev) }
 #if MULTI
   case "portalChordHeld":
-    let raw = (msg["chords"] as? [[String: Any]]) ?? []
-    let chords: [(id: String, modifiers: [String], key: UInt16?)] = raw.prefix(32).compactMap { entry in
-      guard let cid = entry["id"] as? String, !cid.isEmpty,
-            let mods = entry["modifiers"] as? [String],
-            mods.allSatisfy({ ["Command", "Control", "Alt", "Shift"].contains($0) }) else { return nil }
-      let keyName = (entry["key"] as? String) ?? ""
-      let vk = keyName.isEmpty ? nil : KeyCodes.vk(keyName)
-      guard keyName.isEmpty || vk != nil else { return nil }
-      guard !mods.isEmpty || vk != nil else { return nil }
-      return (cid, mods, vk)
-    }
-    if let matched = Capture.shared.firstHeldPortalChord(chords) {
-      reply(id, ["held": true, "id": matched])
-    } else {
-      reply(id, ["held": false])
-    }
+    reply(id, Capture.shared.portalChordHeldReply(msg))
   case "portalReturnCommit":
     guard let token = (msg["token"] as? NSNumber)?.intValue,
           let index = (msg["portal"] as? NSNumber)?.intValue else {

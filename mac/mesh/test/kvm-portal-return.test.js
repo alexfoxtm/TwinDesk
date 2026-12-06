@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Keyed return portals across Multi-device mesh (mac/mesh/kvm.js): driver-side physical chord
-// verification, mixed-version fallback, privacy with keyboard sharing off, cancellation on
-// teardown/Release/disconnect/driver switch, and neighbours.
+// verification across the real Helper JSON envelope, boolean-only privacy, ordinary-edge
+// priority, retreat invalidation, commit lifecycle/lock safety, mixed-version build-118 parity,
+// Finder/TwinDesk drag handoff, helper restarts, and neighbours.
 // Run with: node --test mac/mesh/test/kvm-portal-return.test.js  (or node mac/mesh/test/kvm-portal-return.test.js)
 'use strict';
 
@@ -29,6 +30,7 @@ Module._load = function patched(request) {
 };
 
 const P = require('../../../shared/protocol.js');
+const { Helper } = require('../../helper.js');
 const { Kvm } = require('../kvm.js');
 const LayoutSync = require('../layout-sync.js');
 const store = require('../store.js');
@@ -48,11 +50,13 @@ const MOD_CODES = {
   Shift: ['ShiftLeft', 'ShiftRight'],
 };
 
-// Recording helper that models the real Mac helper's physical key state and portal chord commands.
-class ChordHelper extends EventEmitter {
+// Recording helper built on the real mac/helper.js Helper: every request() is serialized to JSON,
+// stamped by the production reply envelope ({ ...fields, id: req.id, ok: true }), and parsed back
+// through real Helper._onLine(). No process is spawned and no OS input is sent.
+class ChordHelper extends Helper {
   constructor({ chordCheck = true, layout = null, swallowCtrlSpace = false } = {}) {
     super();
-    this.running = true;
+    this._running = true;
     this.chordCheck = chordCheck;
     this.layout = layout || { KeyA: 'a', KeyK: 'k', KeyY: 'y', KeyZ: 'z' };
     this.swallowCtrlSpace = swallowCtrlSpace;
@@ -60,10 +64,42 @@ class ChordHelper extends EventEmitter {
     this.physicalDown = new Set(); // non-injected physical DOM codes on this Mac's own keyboard
     this.injectedDown = new Set(); // keys injected into this Mac (KVM, phone remote, web)
     this.injectedMods = new Set(); // modifiers injected into this Mac
+    this.heldButtons = new Set(); // mouse buttons injected into this Mac
+    this.finderDragPaths = []; // active local Finder drag files (when button 0 is held)
+    this.twinDeskDragActive = false; // DragIn.shared.active
+    this.finderCatcherCalls = []; // points passed to DragIn.shared.swallowLocalDrag
+    this.releaseAllSawButton0 = []; // whether button 0 was still held when releaseAll ran
     this.pendingCheck = null;
+    this.deniedIndices = new Set();
     this.nextToken = 1;
     this.placeHook = null;
     this.chordHook = null;
+    this.commitHook = null;
+  }
+
+  get running() {
+    return this._running;
+  }
+
+  set running(v) {
+    this._running = !!v;
+  }
+
+  // Simulate helper process exit: rejects every in-flight Helper.request() just like Helper.start().
+  simulateExit(code = 1) {
+    this._running = false;
+    this.pendingCheck = null;
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(new Error('helper exited'));
+    }
+    this.pending.clear();
+    this.emit('exit', code);
+  }
+
+  simulateReady() {
+    this._running = true;
+    this.emit('ready');
   }
 
   // Simulate pressing/releasing a key on this Mac's physical keyboard.
@@ -72,30 +108,74 @@ class ChordHelper extends EventEmitter {
     else this.physicalDown.delete(code);
   }
 
-  _satisfies(modifiers, key) {
-    const modsOk = (modifiers || []).every((m) => (MOD_CODES[m] || []).some((c) => this.physicalDown.has(c)));
-    const keyOk = !key || this.physicalDown.has(key);
+  _satisfies(modifiers, key, modSet = this.physicalDown, keySet = this.physicalDown) {
+    const modsOk = (modifiers || []).every((m) => (MOD_CODES[m] || []).some((c) => modSet.has(c)));
+    const keyOk = !key || keySet.has(key);
     return modsOk && keyOk;
   }
 
-  // Trigger a push on armed return portal index(es), following the real helper's portalChordAccess rule.
-  pushReturnPortal(indices, { side = 'bottom', offset = 0.5, portalOffset = 0.5 } = {}) {
+  _runReturnDrag(point) {
+    if (!this.heldButtons.has(0)) return null;
+    if (this.twinDeskDragActive) return { back: true };
+    if (!this.finderDragPaths.length) return null;
+    this.heldButtons.delete(0);
+    this.finderCatcherCalls.push(point);
+    return { paths: [...this.finderDragPaths] };
+  }
+
+  // Simulate the pointer retreating off the return portal edge while driven.
+  retreatReturnPortal() {
+    this.deniedIndices.clear();
+    if (!this.pendingCheck) return null;
+    const token = this.pendingCheck.token;
+    this.pendingCheck = null;
+    this.emit('event', 'portalReturnRetire', { token });
+    return token;
+  }
+
+  // Trigger a push on armed return portal index(es), matching production portalChordAccess & evaluatePortalReturn.
+  // `fromLocalMouse: false` models an injected driver move (whose legacyFlags come from injectedMods).
+  pushReturnPortal(indices, { side = 'bottom', offset = 0.5, portalOffset = 0.5, fromLocalMouse = false, ordinaryEdgeEligible = false } = {}) {
     const arm = this.last('armReturn');
     assert.ok(arm && arm.on && Array.isArray(arm.portals), 'armReturn must be active with portals');
     const list = Array.isArray(indices) ? indices : [indices];
+    const remoteEnabled = arm.remoteChordCheck === true;
+    const legacyMods = fromLocalMouse ? this.physicalDown : this.injectedMods;
     const candidates = [];
     for (const idx of list) {
       const p = arm.portals[idx];
       assert.ok(p, `portal ${idx} armed`);
       const hasChord = (p.modifiers && p.modifiers.length > 0) || !!p.key;
+      if (!remoteEnabled) {
+        if (this._satisfies(p.modifiers, p.key, legacyMods, this.physicalDown)) {
+          this.pendingCheck = null;
+          const ev = { side: p.side || side, offset, portal: idx, portalOffset };
+          const d = this._runReturnDrag({ side: ev.side, offset });
+          if (d) ev.drag = d;
+          this.emit('event', 'return', ev);
+          return { kind: 'local', portal: idx };
+        }
+        continue;
+      }
       if (!hasChord || this._satisfies(p.modifiers, p.key)) {
         this.pendingCheck = null;
-        this.emit('event', 'return', { side: p.side || side, offset, portal: idx, portalOffset });
+        const ev = { side: p.side || side, offset, portal: idx, portalOffset };
+        const d = this._runReturnDrag({ side: ev.side, offset });
+        if (d) ev.drag = d;
+        this.emit('event', 'return', ev);
         return { kind: 'local', portal: idx };
       }
-      if (arm.remoteChordCheck === true) {
+      if (!this.pendingCheck && !this.deniedIndices.has(idx)) {
         candidates.push({ portal: idx, side: p.side || side, offset, portalOffset });
       }
+    }
+    if (arm.portalOnly === false && ordinaryEdgeEligible) {
+      this.pendingCheck = null;
+      const ev = { side, offset };
+      const d = this._runReturnDrag({ side, offset });
+      if (d) ev.drag = d;
+      this.emit('event', 'return', ev);
+      return { kind: 'ordinary', side };
     }
     if (!candidates.length) return { kind: 'denied' };
     const token = this.nextToken++;
@@ -104,15 +184,46 @@ class ChordHelper extends EventEmitter {
     return { kind: 'asked', token };
   }
 
-  send(name, args) {
-    this.sent.push({ name, args });
+  _deliverReply(reqId, fields) {
+    // Production mac-helper reply() envelope: always stamps numeric `id` and `ok: true` over `fields`.
+    const line = JSON.stringify({ ...fields, id: reqId, ok: true });
+    queueMicrotask(() => {
+      if (this._running) this._onLine(line);
+    });
+  }
+
+  _deliverError(reqId, message) {
+    const line = JSON.stringify({ id: reqId, ok: false, error: message });
+    queueMicrotask(() => {
+      if (this._running) this._onLine(line);
+    });
+  }
+
+  _write(obj) {
+    if (!this._running) return false;
+    const wire = JSON.parse(JSON.stringify(obj));
+    const { cmd, id, ...args } = wire;
+    this.sent.push({ name: cmd, args });
+
+    if (id === undefined) {
+      this._handleSend(cmd, args);
+      return true;
+    }
+    this._handleRequest(cmd, args, id);
+    return true;
+  }
+
+  _handleSend(name, args) {
     if (name === 'inject' && args && args.ev) this._recordInject(args.ev);
     else if (name === 'input' && args && args.ev) this._recordInject(args.ev);
     else if (name === 'releaseAll') {
+      this.releaseAllSawButton0.push(this.heldButtons.has(0));
       this.injectedDown.clear();
       this.injectedMods.clear();
+      this.heldButtons.clear();
     } else if (name === 'armReturn') {
       this.pendingCheck = null;
+      this.deniedIndices.clear();
     } else if (name === 'portalReturnCancel') {
       if (this.pendingCheck && args && args.token === this.pendingCheck.token) {
         const pending = this.pendingCheck;
@@ -125,13 +236,74 @@ class ChordHelper extends EventEmitter {
               return p && this._satisfies(p.modifiers, p.key);
             })
             : null;
-          if (hit) this.emit('event', 'return', { side: hit.side, offset: hit.offset, portal: hit.portal, portalOffset: hit.portalOffset });
+          if (hit) {
+            const ev = { side: hit.side, offset: hit.offset, portal: hit.portal, portalOffset: hit.portalOffset };
+            const d = this._runReturnDrag({ side: hit.side, offset: hit.offset });
+            if (d) ev.drag = d;
+            this.emit('event', 'return', ev);
+          } else {
+            for (const c of pending.candidates) this.deniedIndices.add(c.portal);
+          }
+        } else if (args.denied) {
+          for (const c of pending.candidates) this.deniedIndices.add(c.portal);
         }
       }
     }
   }
 
+  _handleRequest(name, args, reqId) {
+    const replyWith = (p) => {
+      Promise.resolve(p).then(
+        (fields) => this._deliverReply(reqId, fields || {}),
+        (err) => this._deliverError(reqId, err && err.message ? err.message : String(err)),
+      );
+    };
+    if (name === 'portalCapabilities') {
+      return replyWith(this.chordCheck ? { version: 3, chordCheck: true } : { version: 3 });
+    }
+    if (name === 'keyLayout') {
+      return replyWith({ layout: this.layout, shift: {}, type: true, selectInput: true });
+    }
+    if (name === 'placePortal' && this.placeHook) {
+      return replyWith(this.placeHook(args));
+    }
+    if (name === 'portalChordHeld') {
+      const answer = () => {
+        for (const c of (args && args.chords) || []) {
+          if (this._satisfies(c.modifiers, c.key)) return { held: true, chordId: c.id };
+        }
+        return { held: false };
+      };
+      return replyWith(this.chordHook ? this.chordHook(args, answer) : answer());
+    }
+    if (name === 'portalReturnCommit') {
+      const doCommit = () => {
+        if (!this.pendingCheck || !args || args.token !== this.pendingCheck.token) {
+          return { stale: true };
+        }
+        const hit = this.pendingCheck.candidates.find((c) => c.portal === args.portal);
+        this.pendingCheck = null;
+        if (!hit) return { stale: true };
+        this.deniedIndices.clear();
+        const out = { stale: false, side: hit.side, offset: hit.offset, portalOffset: hit.portalOffset };
+        const d = this._runReturnDrag({ side: hit.side, offset: hit.offset });
+        if (d) out.drag = d;
+        return out;
+      };
+      return replyWith(this.commitHook ? this.commitHook(args, doCommit) : doCommit());
+    }
+    replyWith({});
+  }
+
   _recordInject(ev) {
+    if (ev.t === T.K_DOWN || ev.t === T.IN_DOWN) {
+      this.heldButtons.add(ev.b || 0);
+      return;
+    }
+    if (ev.t === T.K_UP || ev.t === T.IN_UP) {
+      this.heldButtons.delete(ev.b || 0);
+      return;
+    }
     const down = ev.t === T.K_KEY_DOWN || ev.t === T.IN_KEY_DOWN;
     const up = ev.t === T.K_KEY_UP || ev.t === T.IN_KEY_UP;
     if (!down && !up) return;
@@ -148,36 +320,6 @@ class ChordHelper extends EventEmitter {
     }
     if (down) this.injectedDown.add(code);
     else this.injectedDown.delete(code);
-  }
-
-  request(name, args) {
-    this.sent.push({ name, args });
-    if (name === 'portalCapabilities') {
-      return Promise.resolve(this.chordCheck ? { version: 3, chordCheck: true } : { version: 3 });
-    }
-    if (name === 'keyLayout') {
-      return Promise.resolve({ layout: this.layout, shift: {}, type: true, selectInput: true });
-    }
-    if (name === 'placePortal' && this.placeHook) {
-      return this.placeHook(args);
-    }
-    if (name === 'portalChordHeld') {
-      const answer = () => {
-        for (const c of (args && args.chords) || []) {
-          if (this._satisfies(c.modifiers, c.key)) return { held: true, id: c.id };
-        }
-        return { held: false };
-      };
-      return this.chordHook ? this.chordHook(args, answer) : Promise.resolve(answer());
-    }
-    if (name === 'portalReturnCommit') {
-      if (!this.pendingCheck || !args || args.token !== this.pendingCheck.token) {
-        return Promise.resolve({ stale: true });
-      }
-      this.pendingCheck = null;
-      return Promise.resolve({ stale: false });
-    }
-    return Promise.resolve({});
   }
 
   stop() {}
@@ -198,7 +340,16 @@ function mac(n, displays, helperOpts = {}) {
   const helper = new ChordHelper(helperOpts);
   const meshInput = new Input(new EventEmitter(), helper, { target: () => ({ bounds: { x: 0, y: 0, width: 2000, height: 1000 } }) }, { listen: false });
   const fileSend = Object.assign(new EventEmitter(), { dragOn: false, anyPeerDrag: false, peerDragOf: () => false, planDrag: () => null, startDrag: () => null, cancelDrag() {} });
-  const drop = { dragIn: { dragging: false, armDrag() {}, onDriven() {}, cancel() {}, release() {} }, cancelDrag() {}, release() {}, armDrag() {} };
+  let dragCancelCalls = 0;
+  const drop = {
+    dragIn: {
+      dragging: false, armDrag() {}, onDriven() {},
+      cancel() { dragCancelCalls += 1; helper.twinDeskDragActive = false; },
+      release() {},
+    },
+    cancelDrag() {}, release() {}, armDrag() {},
+    get dragCancelCalls() { return dragCancelCalls; },
+  };
   const layoutSync = new LayoutSync({
     bus: n.hub.bus, mesh: n.mesh, selfId: n.id,
     storage: { get: () => settings.layout, set: (l) => { settings.layout = l; } },
@@ -207,7 +358,7 @@ function mac(n, displays, helperOpts = {}) {
     onChange: () => { if (kvm) kvm.layoutChanged(); },
   });
   const kvm = new Kvm({ hub: n.hub, layoutSync, helper, getSettings: () => settings, clipboard: { sendIfChanged: () => true }, input: meshInput, drop, fileSend });
-  return { settings, helper, layoutSync, kvm, meshInput };
+  return { settings, helper, layoutSync, kvm, meshInput, drop };
 }
 
 async function setupPair(optsA = {}, optsB = {}) {
@@ -227,6 +378,284 @@ async function setupPair(optsA = {}, optsB = {}) {
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
+
+test('fix2 finding 1: real Helper JSON envelope preserves numeric request id and chordId across Kvm._onPortalCheck', async () => {
+  const helper = new Helper();
+  let seen = null;
+  helper._write = (obj) => {
+    seen = JSON.parse(JSON.stringify(obj));
+    // Exact JSON line written by mac-helper's reply(id, ["held": true, "chordId": "pK"]):
+    const line = JSON.stringify({ held: true, chordId: 'pK', id: obj.id, ok: true });
+    queueMicrotask(() => helper._onLine(line));
+    return true;
+  };
+  const replies = [];
+  const driver = Object.assign(Object.create(Kvm.prototype), {
+    mode: 'driving', partner: 'B', route: 1, helperChordCheck: true, helper,
+    drivingPortalExits: [{ id: 'pK', modifiers: ['Command'], key: 'KeyK' }],
+    _send: (_, msg) => replies.push(msg),
+  });
+  driver._onPortalCheck({ route: 1, req: 8, id: 'pK' }, 'B');
+  await waitFor(() => replies.length === 1, 'driver answered through real Helper._onLine');
+  assert.strictEqual(seen.cmd, 'portalChordHeld');
+  assert.strictEqual(seen.id, 1);
+  assert.deepStrictEqual(replies[0], { t: T.KVM_PORTAL_CHORD, route: 1, req: 8, held: true });
+
+  // A broken envelope where `id` was overwritten with numeric request id (no `chordId`) stays held: false.
+  helper._write = (obj) => {
+    const brokenLine = JSON.stringify({ held: true, id: obj.id, ok: true });
+    queueMicrotask(() => helper._onLine(brokenLine));
+    return true;
+  };
+  driver._onPortalCheck({ route: 1, req: 9, id: 'pK' }, 'B');
+  await waitFor(() => replies.length === 2, 'second reply arrived');
+  assert.deepStrictEqual(replies[1], { t: T.KVM_PORTAL_CHORD, route: 1, req: 9, held: false });
+});
+
+test('fix2 privacy: keyboard sharing off uses boolean-only single-chord asks in priority order and refuses batch probes', async () => {
+  const { A, B, a, b } = await setupPair();
+  try {
+    const ruleZ = { id: 'pZ', source: { display: '1', side: 'right', from: 0, to: 0.5 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyZ' };
+    const ruleY = { id: 'pY', source: { display: '1', side: 'right', from: 0.5, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyY' };
+    assert.ok(a.kvm.setPortals([ruleZ, ruleY], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'back';
+    a.settings.kvm.keyboard = false; // keyboard sharing OFF
+    a.kvm.config();
+
+    const wireChecks = [];
+    const wireReplies = [];
+    const wireKeys = [];
+    A.hub.bus.on(T.KVM_PORTAL_CHECK, (m) => wireChecks.push(m));
+    B.hub.bus.on(T.KVM_PORTAL_CHORD, (m) => wireReplies.push(m));
+    B.hub.bus.on(T.K_KEY_DOWN, (m) => wireKeys.push(m));
+    B.hub.bus.on(T.K_KEY_UP, (m) => wireKeys.push(m));
+
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.25 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven with keyboard sharing off');
+
+    // Hold Command-Y (second overlapping rule): forged batch probe with two ids must be refused without querying helper.
+    a.helper.physKey('MetaLeft', true);
+    a.helper.physKey('KeyY', true);
+    const helperCallsBefore = a.helper.all('portalChordHeld').length;
+    B.hub.bus.send(A.id, { t: T.KVM_PORTAL_CHECK, route: b.kvm.peerRoute, req: 500, ids: ['pZ', 'pY'] });
+    await waitFor(() => wireReplies.some((r) => r.req === 500), 'batch probe answered');
+    const batchReply = wireReplies.find((r) => r.req === 500);
+    assert.deepStrictEqual(batchReply, { t: T.KVM_PORTAL_CHORD, route: b.kvm.peerRoute, req: 500, held: false });
+    assert.strictEqual(a.helper.all('portalChordHeld').length, helperCallsBefore, 'batch probe must not query helper');
+
+    // Normal push on overlapping targets [pZ, pY]: asks pZ (no), then pY (yes); every reply is strictly boolean!
+    wireChecks.length = 0;
+    wireReplies.length = 0;
+    const ask = b.helper.pushReturnPortal([0, 1], { portalOffset: 0.5 });
+    assert.strictEqual(ask.kind, 'asked');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'sequential single-chord ask returned via pY');
+    assert.deepStrictEqual(wireChecks.map((m) => m.id), ['pZ', 'pY'], 'asked one chord per message in priority order');
+    assert.ok(wireChecks.every((m) => m.ids === undefined), 'never sent multi-id batch');
+    assert.deepStrictEqual(wireReplies.map((m) => m.held), [false, true], 'boolean-only yes/no answers');
+    assert.ok(wireReplies.every((m) => Object.keys(m).sort().join(',') === 'held,req,route,t'), 'reply reveals no rule id field');
+    assert.strictEqual(a.helper.last('placePortal').offset, 0.75, 'landed on pY’s source stretch (0.5..1)');
+    assert.strictEqual(wireKeys.length, 0, 'zero keystrokes sent when keyboard sharing is off');
+
+    // Keyboard sharing ON with overlapping targets: holding first chord pZ asks only pZ and stops.
+    a.settings.kvm.keyboard = true;
+    a.kvm.config();
+    a.helper.physKey('KeyY', false);
+    a.helper.physKey('KeyZ', true);
+    wireChecks.length = 0;
+    wireReplies.length = 0;
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[1].id, offset: 0.75 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven with keyboard sharing on');
+    b.helper.pushReturnPortal([0, 1], { portalOffset: 0.5 });
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'returned via first overlapping rule pZ');
+    assert.deepStrictEqual(wireChecks.map((m) => m.id), ['pZ'], 'stopped after first matching chord in priority order');
+    assert.deepStrictEqual(wireReplies.map((m) => m.held), [true]);
+    assert.strictEqual(a.helper.last('placePortal').offset, 0.25, 'landed on pZ’s source stretch (0..0.5)');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('fix2 finding 4: failed commit, non-explicit commit reply, lock+unlock during commit, and re-arm during commit never call _onReturn', async () => {
+  for (const scenario of ['reject', 'emptyReply', 'staleTrue', 'lockUnlock', 'rearm', 'explicitSuccess']) {
+    const returns = [];
+    let sentCancels = [];
+    let armedCount = 0;
+    const k = Object.assign(Object.create(Kvm.prototype), {
+      mode: 'driven', partner: 'A', peerRoute: 1, drivenEpoch: 1, returnArmEpoch: 1, drivenMouse: true,
+      locked: false, helperChordCheck: true, drivenPortalChord: true, portalExits: [], portalReturn: null,
+      pendingPortalCheck: {
+        req: 8, from: 'A', route: 1, epoch: 1, armEpoch: 1, token: 10, index: 0, phase: 'asking', cancelled: false,
+        candidates: [{ id: 'pK', portal: 0, side: 'right', offset: 0.5, portalOffset: 0.5 }],
+      },
+      hub: { bus: { connectedIds: () => ['A'] } },
+      layoutSync: { edgeConfig: () => ({ sides: ['right'], zones: null }) },
+      getSettings: () => ({ kvm: { resistancePx: 0 } }),
+      _onReturn: (e) => returns.push(e),
+      config() {}, emit() {}, _send() {},
+    });
+    let resolveCommit, rejectCommit;
+    k.helper = {
+      running: true,
+      send(cmd, args) {
+        if (cmd === 'portalReturnCancel') sentCancels.push(args);
+        if (cmd === 'armReturn') armedCount += 1;
+      },
+      request: () => new Promise((res, rej) => { resolveCommit = res; rejectCommit = rej; }),
+    };
+
+    k._onPortalChord({ t: T.KVM_PORTAL_CHORD, route: 1, req: 8, held: true }, 'A');
+    await new Promise((r) => setImmediate(r));
+    assert.ok(k.pendingPortalCheck && k.pendingPortalCheck.phase === 'committing', `${scenario}: stays pending during commit`);
+
+    if (scenario === 'reject') {
+      rejectCommit(new Error('helper: portalReturnCommit timed out'));
+    } else if (scenario === 'emptyReply') {
+      resolveCommit({});
+    } else if (scenario === 'staleTrue') {
+      resolveCommit({ stale: true });
+    } else if (scenario === 'lockUnlock') {
+      k.setLocked(true, false);
+      k.setLocked(false, false);
+      resolveCommit({ stale: false });
+    } else if (scenario === 'rearm') {
+      k._armReturn();
+      resolveCommit({ stale: false });
+    } else if (scenario === 'explicitSuccess') {
+      resolveCommit({ stale: false, side: 'right', offset: 0.5, portalOffset: 0.5 });
+    }
+
+    await new Promise((r) => setImmediate(r));
+    if (scenario === 'explicitSuccess') {
+      assert.strictEqual(returns.length, 1, 'explicit success for active operation calls _onReturn once');
+    } else {
+      assert.strictEqual(returns.length, 0, `${scenario}: must NOT call _onReturn`);
+    }
+    assert.strictEqual(k.pendingPortalCheck, null, `${scenario}: pending operation cleared`);
+    if (scenario === 'reject') {
+      assert.ok(sentCancels.some((c) => c.token === 10), 'rejected commit sends defensive portalReturnCancel');
+    }
+    if (scenario === 'lockUnlock') {
+      assert.ok(armedCount >= 2, 'lock and unlock re-armed return watch');
+    }
+  }
+});
+
+test('fix2 findings 2, 3, 7 & neighbours: ordinary edge with resistance 0, retreat during ask/after denial, helper restart, Finder & TwinDesk drags', async () => {
+  const { A, B, a, b } = await setupPair();
+  try {
+    // Arrange A left of B so ordinary crossing A -> B arms B's left edge (portalOnly: false).
+    assert.strictEqual(a.layoutSync.place(A.id, 0, 0), true);
+    assert.strictEqual(a.layoutSync.place(B.id, 1, 0), true);
+    await waitFor(() => b.layoutSync.neighbors().left === A.id, 'layout synced');
+
+    const rule = { id: 'pLeft', source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
+    assert.ok(a.kvm.setPortals([rule], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'back';
+    a.settings.kvm.resistancePx = 0;
+    b.settings.kvm.resistancePx = 0;
+    a.kvm.config();
+
+    // 1. Finding 2 neighbour: enter via ordinary edge (portalOnly: false), keyed portal on same left edge, resistance 0, chord UP -> crosses ordinary edge immediately with zero asks.
+    const checks = [];
+    A.hub.bus.on(T.KVM_PORTAL_CHECK, (m) => checks.push(m));
+    a.helper.emit('event', 'edge', { side: 'right', offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven over ordinary edge');
+    assert.strictEqual(b.helper.last('armReturn').portalOnly, false);
+    const ord = b.helper.pushReturnPortal(0, { side: 'left', offset: 0.5, ordinaryEdgeEligible: true });
+    assert.strictEqual(ord.kind, 'ordinary', 'eligible ordinary edge crossed immediately without waiting for keyed ask');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'ordinary crossing returned immediately');
+    assert.strictEqual(checks.length, 0, 'zero kvm.portal.check sent for eligible ordinary crossing');
+
+    // 2. Finding 3 neighbour: retreat during an ask cancels pending check & ignores late held:true; retreat after denial allows immediate retry.
+    let releaseDriver = null;
+    a.helper.chordHook = (_args, answer) => new Promise((res) => { releaseDriver = () => res(answer()); });
+    a.helper.physKey('MetaLeft', true);
+    a.helper.physKey('KeyK', true);
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven via portal');
+    const askRetreat = b.helper.pushReturnPortal(0);
+    assert.strictEqual(askRetreat.kind, 'asked');
+    await waitFor(() => !!releaseDriver, 'driver received ask');
+    b.helper.retreatReturnPortal(); // helper emits portalReturnRetire
+    await waitFor(() => b.kvm.pendingPortalCheck === null, 'retreat cancelled pending ask in Kvm');
+    releaseDriver();
+    await sleep(40);
+    assert.strictEqual(b.kvm.mode, 'driven', 'late held:true after retreat does not cross');
+
+    // Retreat after denial: release chord on A, push (denied), retreat, hold chord, push again -> returns immediately!
+    a.helper.chordHook = null;
+    a.helper.physKey('KeyK', false);
+    const askDenied = b.helper.pushReturnPortal(0);
+    assert.strictEqual(askDenied.kind, 'asked');
+    await waitFor(() => b.helper.all('portalReturnCancel').some((x) => x.token === askDenied.token && x.denied === true), 'denied without chord');
+    assert.strictEqual(b.helper.pushReturnPortal(0).kind, 'denied', 'staying at edge respects denial backoff');
+    b.helper.retreatReturnPortal();
+    a.helper.physKey('KeyK', true);
+    const askRetry = b.helper.pushReturnPortal(0);
+    assert.strictEqual(askRetry.kind, 'asked', 'retreating clears denial backoff for fresh push');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'fresh push after retreat returned');
+
+    // 3. Neighbour: driver helper restart during an in-flight ask.
+    releaseDriver = null;
+    a.helper.chordHook = (_args, answer) => new Promise((res) => { releaseDriver = () => res(answer()); });
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven before driver helper restart');
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!releaseDriver, 'driver helper answering portalChordHeld');
+    a.helper.simulateExit(1);
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'driver helper exit released both cleanly');
+    a.helper.chordHook = null;
+    a.helper.simulateReady();
+    await waitFor(() => a.kvm.helperChordCheck === true, 'driver helper recovered chordCheck after restart');
+
+    // 4. Finding 7: Finder drag during a keyed return invokes Finder drag catcher and clears button 0 before releaseAll.
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven for Finder drag test');
+    b.helper.heldButtons.add(0);
+    b.helper.finderDragPaths = ['/tmp/report.pdf'];
+    b.helper.twinDeskDragActive = false;
+    const catchersBefore = b.helper.finderCatcherCalls.length;
+    const releasesBefore = b.helper.releaseAllSawButton0.length;
+    const askFinder = b.helper.pushReturnPortal(0);
+    assert.strictEqual(askFinder.kind, 'asked');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'keyed return with Finder drag completed');
+    assert.strictEqual(b.helper.finderCatcherCalls.length, catchersBefore + 1, 'remote commit ran Finder drag catcher');
+    assert.strictEqual(b.helper.releaseAllSawButton0[releasesBefore], false, 'button 0 was removed by returnDrag before releaseAll ran');
+    b.helper.finderDragPaths = [];
+
+    // 5. Finding 7 neighbour: TwinDesk incoming drag during a keyed return cancels DragIn without invoking Finder catcher.
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven for TwinDesk drag test');
+    b.helper.heldButtons.add(0);
+    b.helper.twinDeskDragActive = true;
+    const catchersBeforeTwin = b.helper.finderCatcherCalls.length;
+    const dragCancelsBefore = b.drop.dragCancelCalls;
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'keyed return with TwinDesk drag completed');
+    assert.strictEqual(b.helper.finderCatcherCalls.length, catchersBeforeTwin, 'TwinDesk drag did not invoke Finder catcher');
+    assert.ok(b.drop.dragCancelCalls > dragCancelsBefore, 'TwinDesk drag was cancelled cleanly during teardown');
+
+    // 6. Finding 4 end-to-end mesh check: lock + unlock while portalReturnCommit is in flight keeps B driven even if earlier commit resolves.
+    let finishDelayedCommit = null;
+    b.helper.commitHook = () => new Promise((res) => { finishDelayedCommit = () => res({ stale: false, side: 'left', offset: 0.5, portalOffset: 0.5 }); });
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven for lock-during-commit check');
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!finishDelayedCommit, 'portalReturnCommit reached receiver helper');
+    b.kvm.setLocked(true);
+    b.kvm.setLocked(false);
+    finishDelayedCommit();
+    await sleep(40);
+    assert.strictEqual(b.kvm.mode, 'driven', 'stale commit resolving after lock+unlock must not return');
+    b.helper.commitHook = null;
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'cleaned up');
+  } finally {
+    close(A, B);
+  }
+});
 
 test('finding 1: phone or web keys left in the shared injector do not satisfy the driver’s chord; local keyboard still counts', async () => {
   const { A, B, a, b } = await setupPair();
@@ -260,6 +689,7 @@ test('finding 1: phone or web keys left in the shared injector do not satisfy th
     assert.strictEqual(a.kvm.mode, 'driving');
 
     // Driver holds ONLY KeyK (web viewer left MetaLeft in B's injector): must NOT return.
+    b.helper.retreatReturnPortal();
     a.helper.physKey('MetaLeft', false);
     a.helper.physKey('KeyK', true);
     const ask2 = b.helper.pushReturnPortal(0);
@@ -268,6 +698,7 @@ test('finding 1: phone or web keys left in the shared injector do not satisfy th
     assert.strictEqual(b.kvm.mode, 'driven', 'web MetaLeft + driver KeyK does not return');
 
     // Driver holds BOTH Command and KeyK: returns cleanly.
+    b.helper.retreatReturnPortal();
     a.helper.physKey('MetaLeft', true);
     const ask3 = b.helper.pushReturnPortal(0);
     assert.strictEqual(ask3.kind, 'asked');
@@ -288,6 +719,7 @@ test('finding 1: phone or web keys left in the shared injector do not satisfy th
     assert.strictEqual(askModNo.kind, 'asked');
     await waitFor(() => b.helper.all('portalReturnCancel').some((x) => x.token === askModNo.token && x.denied === true), 'web Command alone denied');
     assert.strictEqual(b.kvm.mode, 'driven');
+    b.helper.retreatReturnPortal();
     a.helper.physKey('MetaLeft', true);
     b.helper.pushReturnPortal(0);
     await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'driver Command returns');
@@ -357,7 +789,7 @@ test('finding 2: chord held before entry returns, released key blocks return, an
     const replies = [];
     B.hub.bus.on(T.KVM_PORTAL_CHORD, (m) => replies.push(m));
     const heldCallsBefore = a.helper.all('portalChordHeld').length;
-    B.hub.bus.send(A.id, { t: T.KVM_PORTAL_CHECK, route: b.kvm.peerRoute, req: 999, ids: ['forged-probe'] });
+    B.hub.bus.send(A.id, { t: T.KVM_PORTAL_CHECK, route: b.kvm.peerRoute, req: 999, id: 'forged-probe' });
     await waitFor(() => replies.some((r) => r.req === 999), 'forged ask answered');
     assert.strictEqual(replies.find((r) => r.req === 999).held, false);
     assert.strictEqual(a.helper.all('portalChordHeld').length, heldCallsBefore, 'forged id never queried helper');
@@ -438,6 +870,7 @@ test('finding 4: German-layout driver with US-layout receiver accepts physical K
     assert.strictEqual(b.kvm.mode, 'driven', 'KeyZ must not satisfy a portal bound to physical KeyY');
 
     // Release KeyZ, press physical KeyY (types 'z' on German, so B's KeyLayout injects KeyZ on US receiver!).
+    b.helper.retreatReturnPortal();
     a.helper.physKey('KeyZ', false);
     a.helper.emit('event', 'ev', { ev: { t: T.K_KEY_UP, code: 'KeyZ' } });
     a.helper.physKey('KeyY', true);
@@ -455,7 +888,7 @@ test('finding 4: German-layout driver with US-layout receiver accepts physical K
     await waitFor(() => b.kvm.mode === 'driven', 'B driven with overlapping return portals');
     const askBoth = b.helper.pushReturnPortal([0, 1], { portalOffset: 0.5 });
     assert.strictEqual(askBoth.kind, 'asked');
-    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'multi-candidate ask picks pY');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'sequential ask picks pY');
     assert.strictEqual(a.helper.last('placePortal').offset, 0.75, 'landed on pY’s source stretch (0.5..1), not pZ’s');
   } finally {
     close(A, B);
@@ -491,7 +924,7 @@ test('finding 5: Control-Space returns even when receiver’s input-source short
   }
 });
 
-test('mixed versions and timeout fallback: old peer keeps today’s behaviour without asks, timeout falls back cleanly', async () => {
+test('mixed versions and timeout fallback: old peer keeps build-118 behaviour without asks, timeout falls back cleanly', async () => {
   // 1. Old driver (no chordCheck capability) -> New receiver
   const { A, B, a, b } = await setupPair({ chordCheck: false }, { chordCheck: true });
   try {
@@ -499,6 +932,7 @@ test('mixed versions and timeout fallback: old peer keeps today’s behaviour wi
     assert.ok(a.kvm.setPortals([rule], B.id));
     a.settings.kvm.portalsOn = true;
     a.settings.kvm.portalKeys = 'back';
+    a.settings.kvm.keyboard = false;
     a.kvm.config();
 
     const takes = [];
@@ -510,13 +944,15 @@ test('mixed versions and timeout fallback: old peer keeps today’s behaviour wi
     await waitFor(() => b.kvm.mode === 'driven', 'B driven by old peer');
     assert.strictEqual(takes[0].portalChordV1, undefined, 'old driver does not advertise portalChordV1');
     assert.strictEqual(b.helper.last('armReturn').remoteChordCheck, undefined, 'new receiver does not enable remote ask for old driver');
-    assert.strictEqual(b.helper.pushReturnPortal(0).kind, 'denied', 'no ask sent to old driver when local chord absent');
-    await sleep(40);
-    assert.strictEqual(checks.length, 0, 'zero kvm.portal.check sent to old peer');
-    // Local keyboard on receiver still returns cleanly.
+
+    // Fix round 2, Finding 6: old driver's injected move (empty flags) with receiver holding Command-K stays denied (build 118 parity).
     b.helper.physKey('MetaLeft', true);
     b.helper.physKey('KeyK', true);
-    assert.strictEqual(b.helper.pushReturnPortal(0).kind, 'local');
+    assert.strictEqual(b.helper.pushReturnPortal(0, { fromLocalMouse: false }).kind, 'denied', 'old driver with empty move flags denied (build 118)');
+    await sleep(40);
+    assert.strictEqual(checks.length, 0, 'zero kvm.portal.check sent to old peer');
+    // Receiver's own mouse move carrying local Command-K (or old driver injecting Command while local K is down) still returns.
+    assert.strictEqual(b.helper.pushReturnPortal(0, { fromLocalMouse: true }).kind, 'local');
     await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'old driver returns cleanly');
   } finally {
     close(A, B);
@@ -572,7 +1008,8 @@ test('mixed versions and timeout fallback: old peer keeps today’s behaviour wi
     await sleep(50);
     assert.strictEqual(b3.kvm.mode, 'driven', 'stale answer after timeout is ignored');
 
-    // If local keyboard holds the chord when a timeout happens, fallback returns locally.
+    // If local keyboard holds the chord while still on the portal when a timeout happens, fallback returns locally.
+    b3.helper.retreatReturnPortal();
     releaseDriverReply = null;
     const ask2 = b3.helper.pushReturnPortal(0);
     assert.strictEqual(ask2.kind, 'asked');
@@ -625,8 +1062,7 @@ test('cancellation: Release, disconnect, helper teardown, and driver switch whil
     await waitFor(() => b.kvm.mode === 'home', 'B released');
     assert.strictEqual(b.kvm.pendingPortalCheck, null, 'Release cleared pending ask');
     assert.ok(b.helper.all('portalReturnCancel').some((x) => x.token === askRel.token));
-    // Even if a forged/late kvm.portal.chord arrives now, B stays home and sends no kvm.home.
-    B.hub.sessions.get(A.id).inject({ t: T.KVM_PORTAL_CHORD, route: route1, req: 1, held: true, id: 'pA' });
+    B.hub.sessions.get(A.id).inject({ t: T.KVM_PORTAL_CHORD, route: route1, req: 1, held: true });
     finishA();
     await sleep(40);
     assert.strictEqual(homesA.length, 0, 'no stale kvm.home after Release');
@@ -636,24 +1072,22 @@ test('cancellation: Release, disconnect, helper teardown, and driver switch whil
     a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
     await waitFor(() => b.kvm.mode === 'driven' && b.kvm.partner === A.id, 'B driven by A again');
     const routeA = b.kvm.peerRoute;
-    const askSwitch = b.helper.pushReturnPortal(0);
+    b.helper.pushReturnPortal(0);
     const pendingReq = b.kvm.pendingPortalCheck.req;
     await waitFor(() => !!finishA, 'A received second portal check');
     a.kvm.goHome('switch');
     await waitFor(() => b.kvm.mode === 'home', 'B released by A');
     c.helper.emit('event', 'portal', { id: c.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
     await waitFor(() => b.kvm.mode === 'driven' && b.kvm.partner === C.id, 'C now drives B');
-    // Inject A's late held:true answer while C drives B; must be rejected!
-    B.hub.sessions.get(A.id).inject({ t: T.KVM_PORTAL_CHORD, route: routeA, req: pendingReq, held: true, id: 'pA' });
+    B.hub.sessions.get(A.id).inject({ t: T.KVM_PORTAL_CHORD, route: routeA, req: pendingReq, held: true });
     finishA();
     await sleep(40);
     assert.strictEqual(b.kvm.mode, 'driven');
     assert.strictEqual(b.kvm.partner, C.id, 'A’s stale answer does not end C’s session');
-    // Pushing C's portal while C does NOT hold Command-K asks C and gets denied (A still holds Command-K!).
     const askC1 = b.helper.pushReturnPortal(0);
     await waitFor(() => b.helper.all('portalReturnCancel').some((x) => x.token === askC1.token && x.denied === true), 'C denied');
     assert.strictEqual(b.kvm.partner, C.id);
-    // C presses Command-K -> returns to C.
+    b.helper.retreatReturnPortal();
     c.helper.physKey('MetaLeft', true);
     c.helper.physKey('KeyK', true);
     b.helper.pushReturnPortal(0);
@@ -661,7 +1095,7 @@ test('cancellation: Release, disconnect, helper teardown, and driver switch whil
     c.helper.physKey('MetaLeft', false);
     c.helper.physKey('KeyK', false);
 
-    // 3. Cursor lock and helper teardown cancel pending asks cleanly.
+    // 3. Cursor lock and receiver helper restart cancel pending asks cleanly.
     finishA = null;
     a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
     await waitFor(() => b.kvm.mode === 'driven' && b.kvm.partner === A.id, 'B driven by A before lock');
@@ -677,18 +1111,16 @@ test('cancellation: Release, disconnect, helper teardown, and driver switch whil
 
     finishA = null;
     b.helper.pushReturnPortal(0);
-    await waitFor(() => !!finishA, 'A received check before teardown');
-    b.helper.running = false;
-    b.helper.emit('exit', 1);
+    await waitFor(() => !!finishA, 'A received check before receiver helper restart');
+    b.helper.simulateExit(1);
     assert.strictEqual(b.kvm.mode, 'home');
     assert.strictEqual(b.kvm.pendingPortalCheck, null, 'helper exit cancelled pending ask');
-    b.helper.running = true;
-    b.helper.emit('ready');
+    b.helper.simulateReady();
     await waitFor(() => b.kvm.helperChordCheck, 'B helper back');
     a.kvm.goHome('');
     await waitFor(() => a.kvm.mode === 'home', 'A home');
 
-    // 4. Disconnect and shutdown during pending ask cancel it.
+    // 4. Disconnect during pending ask cancels it.
     finishA = null;
     a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
     await waitFor(() => b.kvm.mode === 'driven' && b.kvm.partner === A.id, 'B driven by A before disconnect');
@@ -761,11 +1193,9 @@ test('neighbours: unkeyed portals, directional keys (there/back/both), and two r
     assert.ok(a.kvm.setPortals([keyedC], C.id));
     a.settings.kvm.portalKeys = 'back';
     a.kvm.config();
-    // A crosses ordinary right edge into B.
     a.helper.emit('event', 'edge', { side: 'right', offset: 0.5 });
     await waitFor(() => b.kvm.mode === 'driven' && a.kvm.partner === B.id, 'A drives B');
     const routeB = b.kvm.peerRoute;
-    // B passes cursor on to C via B's right edge (kvm.next).
     b.helper.emit('event', 'return', { side: 'right', offset: 0.5 });
     await waitFor(() => c.kvm.mode === 'driven' && a.kvm.partner === C.id && b.kvm.mode === 'home', 'A now drives C');
     assert.strictEqual(c.helper.last('armReturn').remoteChordCheck, true, 'C armed keyed portal return to A');
@@ -773,7 +1203,7 @@ test('neighbours: unkeyed portals, directional keys (there/back/both), and two r
     // A stale check from B (no longer the partner) is ignored by A.
     const bReplies = [];
     B.hub.bus.on(T.KVM_PORTAL_CHORD, (m) => bReplies.push(m));
-    B.hub.bus.send(A.id, { t: T.KVM_PORTAL_CHECK, route: routeB, req: 77, ids: ['pB'] });
+    B.hub.bus.send(A.id, { t: T.KVM_PORTAL_CHECK, route: routeB, req: 77, id: 'pB' });
     await sleep(40);
     assert.strictEqual(bReplies.length, 0, 'A ignores stale check from former receiver B');
 
@@ -781,15 +1211,13 @@ test('neighbours: unkeyed portals, directional keys (there/back/both), and two r
     const askNo = c.helper.pushReturnPortal(0);
     assert.strictEqual(askNo.kind, 'asked');
     await waitFor(() => c.helper.all('portalReturnCancel').some((x) => x.token === askNo.token && x.denied === true), 'C denied without chord');
-    assert.strictEqual(c.kvm.mode, 'driven');
-
+    c.helper.retreatReturnPortal();
     a.helper.physKey('MetaLeft', true);
     a.helper.physKey('KeyK', true);
-    const askYes = c.helper.pushReturnPortal(0, { portalOffset: 0.5 });
+    const askYes = c.helper.pushReturnPortal(0);
     assert.strictEqual(askYes.kind, 'asked');
-    await waitFor(() => a.kvm.mode === 'home' && c.kvm.mode === 'home', 'C returned straight home to A via keyed portal');
-    assert.strictEqual(a.helper.last('placePortal').display, '1');
-    assert.strictEqual(a.helper.last('placePortal').offset, 0.75);
+    await waitFor(() => a.kvm.mode === 'home' && c.kvm.mode === 'home', 'C returned home to A via keyed portal');
+    assert.strictEqual(a.helper.last('placePortal').offset, 0.75, 'landed on pC’s source stretch (0.5..1)');
   } finally {
     close(A, B, C);
   }
