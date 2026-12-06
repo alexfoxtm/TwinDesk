@@ -9,6 +9,15 @@ switches on only when both sides have it ([how that's decided](docs/capabilities
 Numbers like (#143) are [issues and pull requests](https://github.com/InukaAsith/TwinDesk/issues).
 Everyone who sent code, reported a problem or tested is thanked under their version.
 
+## Fork 3.3.2, build 120
+
+- The Galaxy Mac viewer uses one toolbar row, expanding across the unfolded screen. Its menus keep scale and desktop actions accessible on the cover.
+- On iPhone, tapping an editable field in a Mac full-screen view opens the software keyboard when the session has input permission. Moving to a second field keeps it open.
+- PC window crops follow display changes, ReZume keeps windows inside the available physical display, and an active viewer can take over virtual-display sizing when another switches to Bluetooth.
+- A return portal can use a shortcut held on the driving Mac. Releasing a dragged file during an interrupted handback preserves its release position.
+
+[Build 120 release notes](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.2-120)
+
 ## Fork 3.3.2, build 119
 
 - Full screen can open on a TwinDesk display shaped to the viewing device. Rotating or folding the device updates its display size. Mirror fills the viewer and offers Fit for the entire picture.

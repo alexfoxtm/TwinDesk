@@ -123,4 +123,4 @@ The person at each device confirms pairing and each feature switch. A paired pee
 ## 2.4 Status
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
-- Production: build **3.3.2 (119)** on `alexfoxtm/main` (`ios/ForkBuild.xcconfig` `CURRENT_PROJECT_VERSION = 119`; desktop and Android `versionName` `3.3.2`).
+- Production: build **3.3.2 (120)** on `alexfoxtm/main` (`ios/ForkBuild.xcconfig` `CURRENT_PROJECT_VERSION = 120`; desktop and Android `versionName` `3.3.2`).
