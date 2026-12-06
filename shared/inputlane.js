@@ -1093,6 +1093,12 @@ class LaneMesh {
     if (d) d.take(route);
   }
 
+  // Hold/release native lane moves for `id` while a driven portal commit defers post-release input.
+  hold(id, on) {
+    const d = this._driven(id);
+    if (d) d.hold(on);
+  }
+
   // Pinged more often while driving or driven, on the partner's lane only.
   active(on) {
     const p = this.o.partner();

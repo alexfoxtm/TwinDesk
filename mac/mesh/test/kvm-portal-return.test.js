@@ -68,7 +68,9 @@ class ChordHelper extends Helper {
     this.finderDragPaths = []; // active local Finder drag files (when button 0 is held)
     this.twinDeskDragActive = false; // DragIn.shared.active
     this.finderCatcherCalls = []; // points passed to DragIn.shared.swallowLocalDrag
-    this.postedButtonUps = []; // button numbers actually posted up by Injector.button
+    this.pointer = { x: 99, y: 50 };
+    this.postedMoves = []; // { x, y, dragged } matching InjectRelative.swift:38-41
+    this.postedButtonUps = []; // { b, x, y, teardown } matching Inject.swift:170-171 and releaseAll:290-291
     this.releaseAllSawButton0 = []; // whether button 0 was still held when releaseAll ran
     this.pendingCheck = null;
     this.preparedCommit = null;
@@ -244,11 +246,19 @@ class ChordHelper extends Helper {
     return true;
   }
 
+  sendMove(dx, dy) {
+    return this._write({ cmd: 'inject', ev: { t: T.K_MOVE, dx, dy } });
+  }
+
   _handleSend(name, args) {
     if (name === 'inject' && args && args.ev) this._recordInject(args.ev);
     else if (name === 'input' && args && args.ev) this._recordInject(args.ev);
     else if (name === 'releaseAll') {
       this.releaseAllSawButton0.push(this.heldButtons.has(0));
+      // Mirror production Inject.swift:290-291: releaseAll posts a real button-up at the current pointer for each held button.
+      for (const b of this.heldButtons) {
+        this.postedButtonUps.push({ b, x: this.pointer.x, y: this.pointer.y, teardown: true });
+      }
       this.injectedDown.clear();
       this.injectedMods.clear();
       this.heldButtons.clear();
@@ -362,13 +372,20 @@ class ChordHelper extends Helper {
   }
 
   _recordInject(ev) {
+    if (ev.t === T.K_MOVE) {
+      this.pointer = { x: this.pointer.x + (Number(ev.dx) || 0), y: this.pointer.y + (Number(ev.dy) || 0) };
+      this.postedMoves.push({ x: this.pointer.x, y: this.pointer.y, dragged: this.heldButtons.has(0) });
+      return;
+    }
     if (ev.t === T.K_DOWN || ev.t === T.IN_DOWN) {
       this.heldButtons.add(ev.b || 0);
       return;
     }
     if (ev.t === T.K_UP || ev.t === T.IN_UP) {
       const b = ev.b || 0;
-      if (this.heldButtons.delete(b)) this.postedButtonUps.push(b);
+      if (this.heldButtons.delete(b)) {
+        this.postedButtonUps.push({ b, x: this.pointer.x, y: this.pointer.y, teardown: false });
+      }
       return;
     }
     const down = ev.t === T.K_KEY_DOWN || ev.t === T.IN_KEY_DOWN;
@@ -1673,13 +1690,14 @@ test('build120 finder-release race: left-up during prepare has one owner across 
     const enterWithFinderDrag = async () => {
       a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
       await waitFor(() => b.kvm.mode === 'driven', 'B driven');
+      b.helper.pointer = { x: 99, y: 50 };
       b.helper.heldButtons.add(0);
       b.helper.finderDragPaths = ['/tmp/finder-drag.pdf'];
       b.helper.twinDeskDragActive = false;
     };
 
-    // 1. Main path (accepted handback): left-up arrives while prepare success is in transit.
-    // Finish must claim the Finder drag before any releaseAll and must NEVER inject k.mu beforehand.
+    // 1. Main path (accepted handback): left-up at (99,50) + motion dy:+20 while prepare success is in transit.
+    // Finish must claim the Finder drag at (99,50) before releaseAll with zero drag after up and zero posted ups.
     await enterWithFinderDrag();
     let releasePrepared = null;
     b.helper.commitHook = (_args, doCommit) => {
@@ -1689,10 +1707,14 @@ test('build120 finder-release race: left-up during prepare has one owner across 
     const sentBefore1 = b.helper.sent.length;
     const catchersBefore1 = b.helper.finderCatcherCalls.length;
     const upsBefore1 = b.helper.postedButtonUps.length;
+    const movesBefore1 = b.helper.postedMoves.length;
     const releasesBefore1 = b.helper.releaseAllSawButton0.length;
     b.helper.pushReturnPortal(0);
     await waitFor(() => !!releasePrepared && b.kvm.pendingPortalCheck && b.kvm.pendingPortalCheck.phase === 'committing', 'commit in flight');
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(b.helper.pointer.y, 50, 'no pointer drag to y=70 after physical release during commit');
     assert.strictEqual(b.helper.postedButtonUps.length, upsBefore1, 'left-up deferred during committing');
     assert.strictEqual(b.helper.heldButtons.has(0), true, 'button 0 remains held for portalReturnFinish');
     releasePrepared();
@@ -1700,10 +1722,12 @@ test('build120 finder-release race: left-up during prepare has one owner across 
     const seq1 = b.helper.sent.slice(sentBefore1).map((x) => (x.name === 'inject' ? `inject ${x.args.ev.t}` : x.name));
     assert.deepStrictEqual(seq1, ['portalReturnCommit', 'portalReturnFinish', 'caps', 'releaseAll', 'armReturn', 'emergencyActive']);
     assert.strictEqual(b.helper.finderCatcherCalls.length, catchersBefore1 + 1, 'Finder catcher claimed drag on accepted handback');
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore1, 'no local k.mu dropped Finder file on accepted handback');
+    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore1, 'zero local/teardown ups dropped Finder file on accepted handback');
+    assert.strictEqual(b.helper.postedMoves.length, movesBefore1, 'post-up motion discarded on accepted handback');
     assert.strictEqual(b.helper.releaseAllSawButton0[releasesBefore1], false, 'button 0 removed before releaseAll');
 
-    // 2. Timeout failure: left-up during prepare is honored ONCE after portalReturnCancel and before re-arm.
+    // 2. Timeout failure with pre-release coalesced motion (dy:+5 -> up at y=55 -> dy:+20 to y=75):
+    // pre-release move flushes before up so release honors y=55, then dy:+20 runs AFTER up as non-dragged motion.
     await enterWithFinderDrag();
     b.kvm.portalCommitTimeoutMs = 50;
     b.helper.commitHook = (_args, doCommit) => {
@@ -1713,20 +1737,30 @@ test('build120 finder-release race: left-up during prepare has one owner across 
     const sentBefore2 = b.helper.sent.length;
     const catchersBefore2 = b.helper.finderCatcherCalls.length;
     const upsBefore2 = b.helper.postedButtonUps.length;
+    const movesBefore2 = b.helper.postedMoves.length;
     b.helper.pushReturnPortal(0);
     await waitFor(() => b.kvm.pendingPortalCheck && b.kvm.pendingPortalCheck.phase === 'committing', 'timeout commit in flight');
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 5 }, A.id); // coalesced in injectMoves right before k.mu
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(b.helper.pointer.y, 55, 'pre-release move flushed to y=55; post-release move held behind k.mu');
     await sleep(150);
     assert.strictEqual(b.kvm.mode, 'driven', 'timed-out commit stays driven');
     assert.strictEqual(b.helper.finderCatcherCalls.length, catchersBefore2, 'timed-out commit did not invoke catcher');
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore2 + 1, 'timed-out commit honored user left-up exactly once');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore2), [{ b: 0, x: 99, y: 55, teardown: false }], 'timed-out commit honored user left-up at exact y=55');
+    assert.deepStrictEqual(b.helper.postedMoves.slice(movesBefore2), [
+      { x: 99, y: 55, dragged: true },
+      { x: 99, y: 75, dragged: false },
+    ], 'post-release motion ran as non-dragged mouseMoved after up');
     assert.strictEqual(b.helper.heldButtons.has(0), false, 'button 0 is not stranded after timed-out commit');
     const seq2 = b.helper.sent.slice(sentBefore2).map((x) => (x.name === 'inject' ? `inject ${x.args.ev.t}` : x.name));
-    assert.deepStrictEqual(seq2, ['portalReturnCommit', 'portalReturnCancel', 'inject k.mu', 'armReturn']);
+    assert.deepStrictEqual(seq2, ['portalReturnCommit', 'inject k.mm', 'portalReturnCancel', 'inject k.mu', 'inject k.mm', 'armReturn']);
     b.kvm.portalCommitTimeoutMs = undefined;
     b.helper.commitHook = null;
 
-    // 3. Stale rejection ({ stale: true }) + up->down ordering: replays in exact FIFO order once.
+    // 3. Stale rejection ({ stale: true }) + up -> move -> down ordering: replays in exact FIFO order once.
+    b.helper.pointer = { x: 99, y: 50 };
     b.helper.heldButtons.add(0);
     let resolveStale = null;
     b.helper.commitHook = (args, doCommit) => {
@@ -1736,16 +1770,20 @@ test('build120 finder-release race: left-up during prepare has one owner across 
       return new Promise((res) => { resolveStale = () => res(out); });
     };
     const upsBefore3 = b.helper.postedButtonUps.length;
+    const movesBefore3 = b.helper.postedMoves.length;
     b.helper.pushReturnPortal(0);
     await waitFor(() => !!resolveStale, 'stale commit in flight');
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._laneMove(0, 20, A.id);
     b.kvm._onK({ t: T.K_DOWN, b: 0 }, A.id);
     resolveStale();
     await waitFor(() => b.kvm.pendingPortalCheck === null, 'stale commit resolved');
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore3 + 1, 'stale commit honored deferred left-up once');
-    assert.strictEqual(b.helper.heldButtons.has(0), true, 'subsequent k.md replayed after k.mu preserves held state');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore3), [{ b: 0, x: 99, y: 50, teardown: false }], 'stale commit honored deferred left-up at y=50');
+    assert.deepStrictEqual(b.helper.postedMoves.slice(movesBefore3), [{ x: 99, y: 70, dragged: false }], 'laneMove after up moved non-dragged to y=70');
+    assert.strictEqual(b.helper.heldButtons.has(0), true, 'subsequent k.md replayed after k.mu+move preserves held state');
 
-    // 4. Lock fence: setLocked(true) cancels commit and honors deferred left-up once (never stranded, late reply never replays).
+    // 4. Lock fence after up + motion: setLocked(true) cancels commit and flushes drop at y=50 BEFORE lock takes effect.
+    b.helper.pointer = { x: 99, y: 50 };
     let resolveLocked = null;
     b.helper.commitHook = (_args, doCommit) => {
       const out = doCommit();
@@ -1753,11 +1791,16 @@ test('build120 finder-release race: left-up during prepare has one owner across 
     };
     const catchersBefore4 = b.helper.finderCatcherCalls.length;
     const upsBefore4 = b.helper.postedButtonUps.length;
+    const movesBefore4 = b.helper.postedMoves.length;
     b.helper.pushReturnPortal(0);
     await waitFor(() => !!resolveLocked, 'lock commit in flight');
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(b.helper.pointer.y, 50, 'no drag before lock fence');
     b.kvm.setLocked(true);
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore4 + 1, 'lock fence honored deferred left-up once');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore4), [{ b: 0, x: 99, y: 50, teardown: false }], 'lock fence honored deferred left-up at exact y=50');
+    assert.deepStrictEqual(b.helper.postedMoves.slice(movesBefore4), [{ x: 99, y: 70, dragged: false }], 'post-up motion applied non-dragged after release');
     assert.strictEqual(b.helper.heldButtons.has(0), false, 'button 0 not stranded while locked');
     resolveLocked();
     await sleep(30);
@@ -1766,72 +1809,112 @@ test('build120 finder-release race: left-up during prepare has one owner across 
     assert.strictEqual(b.helper.postedButtonUps.length, upsBefore4 + 1, 'late locked reply never replayed left-up');
     b.kvm.setLocked(false);
 
-    // 5. Retirement + replacement fence: left-up during token 1 flushes once on retirement; token 1 expiry never replays or cancels token 2.
-    b.kvm.portalCommitTimeoutMs = 90;
+    // 5. Same-peer route replacement (_onTake route+1) after up + motion: honors y=50 on old route before new route accepts.
+    b.helper.pointer = { x: 99, y: 50 };
     b.helper.heldButtons.add(0);
-    b.helper.commitHook = (args, doCommit) => (args.token === b.kvm.pendingPortalCheck.token && args.token === askToken1 ? new Promise(() => {}) : doCommit());
+    let resolveReplace = null;
+    b.helper.commitHook = (_args, doCommit) => {
+      const out = doCommit();
+      return new Promise((res) => { resolveReplace = () => res(out); });
+    };
+    const upsBefore5r = b.helper.postedButtonUps.length;
+    const oldRoute = b.kvm.peerRoute;
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!resolveReplace, 'replace commit in flight');
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    await new Promise((r) => setImmediate(r));
+    b.kvm._onTake({ route: oldRoute + 1, mouse: true, side: 'left' }, A.id);
+    assert.strictEqual(b.kvm.peerRoute, oldRoute + 1, 'moved to new route');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore5r), [{ b: 0, x: 99, y: 50, teardown: false }], 'route replacement honored up at exact y=50 on old route');
+    assert.strictEqual(b.helper.heldButtons.has(0), false, 'button 0 not stranded on new route');
+    resolveReplace();
+    await sleep(30);
+    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore5r + 1, 'late commit after route replacement never replayed');
+    b.helper.commitHook = null;
+    b.kvm._drivenHome('');
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'synced home after synthetic route replacement');
+
+    // 6. Retirement + replacement fence: left-up during token 1 flushes once at y=50 on retirement; token 1 expiry never replays or cancels token 2.
+    await enterWithFinderDrag();
+    b.kvm.portalCommitTimeoutMs = 90;
     let askToken1 = 0;
-    const upsBefore5 = b.helper.postedButtonUps.length;
-    const armBefore5 = b.kvm.returnArmEpoch;
+    b.helper.commitHook = (args, doCommit) => (args.token === askToken1 ? new Promise(() => {}) : doCommit());
+    const upsBefore6t = b.helper.postedButtonUps.length;
+    const armBefore6t = b.kvm.returnArmEpoch;
     const ask5a = b.helper.pushReturnPortal(0);
     askToken1 = ask5a.token;
     await waitFor(() => b.kvm.pendingPortalCheck && b.kvm.pendingPortalCheck.phase === 'committing', 'token 1 committing');
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
     b.helper.retreatReturnPortal();
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore5 + 1, 'retirement honored token 1 left-up once');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore6t), [{ b: 0, x: 99, y: 50, teardown: false }], 'retirement honored token 1 left-up at y=50');
     assert.strictEqual(b.helper.heldButtons.has(0), false, 'button 0 released on retirement');
     b.helper.heldButtons.add(0); // fresh drag before token 2
     let releaseDriver2 = null;
     a.helper.chordHook = (_args, answer) => new Promise((res) => { releaseDriver2 = () => res(answer()); });
     b.helper.commitHook = (_args, doCommit) => doCommit();
-    const ask5b = b.helper.pushReturnPortal(0);
+    b.helper.pushReturnPortal(0);
     await waitFor(() => !!releaseDriver2, 'driver received token 2 check');
     await sleep(110); // past token 1's 90 ms timeout
-    assert.strictEqual(b.kvm.returnArmEpoch, armBefore5, 'token 1 expiry did not bump arm');
+    assert.strictEqual(b.kvm.returnArmEpoch, armBefore6t, 'token 1 expiry did not bump arm');
     assert.strictEqual(b.helper.heldButtons.has(0), true, 'token 1 expiry did not replay stale left-up onto token 2 drag');
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore5 + 1, 'no stale left-up replay from token 1');
+    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore6t + 1, 'no stale left-up replay from token 1');
     releaseDriver2();
     a.helper.chordHook = null;
     await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'token 2 returned cleanly');
     b.kvm.portalCommitTimeoutMs = undefined;
 
-    // 6. Release fence (kvm.release -> _drivenHome): discards deferred left-up before dragIn.cancel/releaseAll, never strands button 0 or replays late.
+    // 7. Release fence (kvm.release -> _drivenHome) after up + motion + extra click:
+    // never drags to y=70, never replays extra click, real releaseAll posts one teardown up at exact y=50.
     await enterWithFinderDrag();
     let resolveReleased = null;
     b.helper.commitHook = (_args, doCommit) => {
       const out = doCommit();
       return new Promise((res) => { resolveReleased = () => res(out); });
     };
-    const upsBefore6 = b.helper.postedButtonUps.length;
+    const upsBefore7 = b.helper.postedButtonUps.length;
     b.helper.pushReturnPortal(0);
     await waitFor(() => !!resolveReleased, 'release commit in flight');
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    b.kvm._onK({ t: T.K_DOWN, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    await new Promise((r) => setImmediate(r));
     a.kvm.goHome('');
     await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'release returned both home');
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore6, 'release discarded deferred k.mu before releaseAll');
+    assert.strictEqual(b.helper.pointer.y, 50, 'release never dragged pointer to y=70');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore7), [{ b: 0, x: 99, y: 50, teardown: true }], 'real releaseAll released button 0 once at exact y=50 without replaying stale clicks');
     assert.strictEqual(b.helper.heldButtons.has(0), false, 'releaseAll cleared button 0');
     resolveReleased();
     await sleep(30);
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore6, 'late commit after release never replayed k.mu');
+    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore7 + 1, 'late commit after release never replayed');
 
-    // 7. Disconnect fence (_onPeerDown -> _drivenHome): discards deferred left-up, releaseAll clears button 0, late commit never replays.
+    // 8. Disconnect fence (_onPeerDown -> _drivenHome) after up + motion + extra click:
+    // pointer stays at y=50, zero stale clicks replayed, real releaseAll releases once at y=50, late commit no-op.
     await enterWithFinderDrag();
     let resolveDisc = null;
     b.helper.commitHook = (_args, doCommit) => {
       const out = doCommit();
       return new Promise((res) => { resolveDisc = () => res(out); });
     };
-    const upsBefore7 = b.helper.postedButtonUps.length;
+    const upsBefore8 = b.helper.postedButtonUps.length;
     b.helper.pushReturnPortal(0);
     await waitFor(() => !!resolveDisc, 'disconnect commit in flight');
     b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    b.kvm._onK({ t: T.K_DOWN, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    await new Promise((r) => setImmediate(r));
     b.kvm._onPeerDown(A.id);
     assert.strictEqual(b.kvm.mode, 'home');
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore7, 'disconnect discarded deferred k.mu before releaseAll');
+    assert.strictEqual(b.helper.pointer.y, 50, 'disconnect never dragged pointer to y=70');
+    assert.deepStrictEqual(b.helper.postedButtonUps.slice(upsBefore8), [{ b: 0, x: 99, y: 50, teardown: true }], 'real releaseAll released button 0 once at exact y=50 on disconnect');
     assert.strictEqual(b.helper.heldButtons.has(0), false, 'releaseAll cleared button 0 on disconnect');
     resolveDisc();
     await sleep(30);
-    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore7, 'late commit after disconnect never replayed k.mu');
+    assert.strictEqual(b.helper.postedButtonUps.length, upsBefore8 + 1, 'late commit after disconnect never replayed');
     b.helper.finderDragPaths = [];
     b.helper.commitHook = null;
   } finally {
