@@ -107,6 +107,12 @@ it.
 - **Capability**: the Mac sends `extendFill: true` in `screen.state`. A viewer that sees it may send its
   new pane while sharing (rotation, fold, Split View). An older Mac does not send it, and the viewer
   keeps holding its size during a fold, as before.
+- **Start in Extend** (`ios/TwinDesk/Core/ScreenStart.swift`, `android/.../ExtendShape.kt`): a phone or
+  tablet viewer that opens a Mac's screen asks for Extend when the Mac sends `extendFill` and offers
+  Extend. The viewer's own last Mirror or Extend tap (`screen.mode`, saved on the device) wins, and in
+  Multi-device an explicit display pick for that device wins on the Mac. An older Mac starts in Mirror, as
+  before. While extending, the iPad, the Duo and the Fold send each new pane (debounced) so slot 0 follows
+  rotation, a fold and Split View; on an older Mac the iPad keeps sending its landscape screen size.
 
 ## Out of scope for the original design
 

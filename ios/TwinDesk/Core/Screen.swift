@@ -52,6 +52,8 @@ final class Screen: Feature {
     var mode: String { state?.str("mode") ?? "" }
     var remote: Bool { (state?["remote"] as? Bool) ?? true }
     var modes: [String] { (state?["modes"] as? [String]) ?? ["mirror", "extend"] }
+    // This Mac shapes Extend's display like this pane and reshapes it in place (ScreenStart.swift).
+    var extendFill: Bool { state?.bool("extendFill") == true }
     private var displayPicker: Bool { state?.bool("displayPicker") == true }
     private var desktopCatalog: JSON? { state?["desktops"] as? JSON }
     var viewedDisplay: String { desktopCatalog?.str("viewing") ?? "" }
@@ -146,19 +148,22 @@ final class Screen: Feature {
         self.foldAware = self.foldAware || foldAware
     }
 
+    // Debounced by the page (a rotation, a fold, Split View). While extending on a Mac that
+    // reshapes in place, the new pane goes to it, so Extend's display follows this device.
     func publishViewport(_ h: WebHost) {
-        if host === h, !sharing { flushViewport() }
+        if host === h, ScreenStart.publishesPane(sharing: sharing, mode: mode, extendFill: extendFill) { flushViewport() }
     }
 
     private func flushViewport() {
-        guard foldAware, advertisedViewport != viewerViewport, viewing, host != nil,
-              core.connected, viewerComputer == core.link.host?.id else { return }
+        guard ScreenStart.measuresPane(foldAware: foldAware, extendFill: extendFill), advertisedViewport != viewerViewport,
+              viewing, host != nil, core.connected, viewerComputer == core.link.host?.id else { return }
         sendViewerPolicy()
     }
 
     private func sendViewerPolicy(keepCapture: Bool = false) {
+        let measures = ScreenStart.measuresPane(foldAware: foldAware, extendFill: extendFill)
         let measuredViewport = keepCapture ? advertisedViewport :
-            (foldAware && viewerViewport.width > 0 && viewerViewport.height > 0 ? viewerViewport : nil)
+            (measures && viewerViewport.width > 0 && viewerViewport.height > 0 ? viewerViewport : nil)
         let px = measuredViewport ?? UIScreen.main.nativeBounds.size
         let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
         if core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
@@ -176,11 +181,13 @@ final class Screen: Feature {
         sendViewerPolicy()
     }
 
+    // Extend by default on a Mac that reshapes in place; this viewer's own last Mirror or Extend
+    // choice wins; an older Mac starts in Mirror as before.
     private func startIfNeeded() {
         wantStart = false
         guard viewing, viewerComputer == core.link.host?.id, !sharing, remote else { return }
         startedByUs = true
-        control(share: true, mode: modes.contains("mirror") ? "mirror" : (modes.first ?? "mirror"))
+        control(share: true, mode: ScreenStart.mode(offered: modes, saved: core.store.string("screen.mode", ""), extendFill: extendFill))
     }
 
     func control(share: Bool? = nil, mode: String? = nil, close: Bool = false) {
@@ -194,6 +201,7 @@ final class Screen: Feature {
     }
 
     func pick(_ mode: String) {
+        if mode == "mirror" || mode == "extend" { core.store.setString("screen.mode", mode) } // the next start's mode
         if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
         if sharing, displayPicker { sendDisplayPick(["mode": mode]) }
         else { control(share: true, mode: mode) }
@@ -277,6 +285,9 @@ final class Screen: Feature {
             state = m
             host?.post(m)
             let on = m.bool("on")
+            // A Mac that reshapes in place gets the measured pane before its Extend starts or while
+            // extending, not the screen's landscape size sent at attach.
+            if viewing, ScreenStart.publishesPane(sharing: on, mode: mode, extendFill: extendFill) { flushViewport() }
             // Off → on, not asked for here: Share Screen on the computer. Open the viewer (in front)
             // or say so in a notification.
             if let w = was, !w.bool("on"), on, !viewing, !startedByUs {

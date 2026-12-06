@@ -213,6 +213,38 @@ class IdleWiringTest {
         }
     }
 
+    // Opening the viewer on a Mac that reshapes in place starts Extend (slot 0 shaped like this pane);
+    // the viewer's own saved Mirror wins, and an older Mac starts in Mirror as before.
+    @Test fun openingTheViewerStartsInExtendOnAMacThatReshapesInPlace() {
+        fun startMode(extendFill: Boolean, saved: String?): String {
+            val core = core()
+            if (saved != null) core.store.setPrefsString("screen.mode", saved)
+            val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+            val viewer = WebHost(context, "viewer.html", core)
+            val sent = mutableListOf<JSONObject>()
+            try {
+                val socket = viewerSocket(core, owner, mutableListOf(), sent)
+                core.onMessage(msg("screen.state", "on" to false, "modes" to org.json.JSONArray(listOf("mirror", "extend")),
+                    "extendFill" to extendFill), core.link.currentTrustedRoute(), socket)
+                shadowOf(Looper.getMainLooper()).idle()
+                core.screen.attach(viewer, 800, 600)
+                shadowOf(Looper.getMainLooper()).idle()
+                val ctl = sent.filter { it.optString("t") == "screen.ctl" && it.optBoolean("share") }
+                assertEquals(1, ctl.size)
+                return ctl.single().optString("mode")
+            } finally {
+                core.screen.detach(viewer)
+                viewer.destroy()
+                core.bg.shutdownNow()
+                core.timers.shutdownNow()
+            }
+        }
+        assertEquals("extend", startMode(extendFill = true, saved = null))
+        assertEquals("mirror", startMode(extendFill = true, saved = "mirror"))
+        assertEquals("mirror", startMode(extendFill = false, saved = null))
+        assertEquals("extend", startMode(extendFill = false, saved = "extend"))
+    }
+
     @Test fun flatResizeBeforeUnfoldPublicationAdvertisesTheSettledSizeOnce() {
         val core = core()
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }

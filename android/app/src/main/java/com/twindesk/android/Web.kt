@@ -523,15 +523,14 @@ class Screen(core: Core) : Feature(core) {
         if (!viewing || sharing || !remote ||
             (route != null && (core.lockView.locked || !core.link.embeddedMediaReady(route)))) return
         startedByUs = true
-        // Opening again sends Mirror, and Mirror on the computer means the main screen.
-        // A screen already picked stays that screen. Extend (no displayId) still starts on Mirror.
+        // A Mac that reshapes Extend in place (extendFill) starts in Extend; this viewer's own last
+        // Mirror or Extend choice wins. Mirror on the computer means the main screen, and a screen
+        // already picked stays that screen. An older Mac starts in Mirror as before.
+        val mode = ExtendShape.startMode(modes, core.store.prefsString("screen.mode", ""), extendFill)
         val id = displayId
-        if (id.isNotEmpty() && displays.any { it.id == id }) controlOn(route, share = true, displayId = id)
-        else controlOn(route, share = true, mode = pickMode())
+        if (mode == "mirror" && id.isNotEmpty() && displays.any { it.id == id }) controlOn(route, share = true, displayId = id)
+        else controlOn(route, share = true, mode = mode)
     }
-
-    // Always Mirror to start with (the computer's screen as it is); Extend is a tap away in the viewer.
-    private fun pickMode(): String = modes.firstOrNull() ?: "mirror" // legacy reopen for a fixed assignment
 
     // The computer started sharing by itself (its Share Screen): open the viewer, or, where
     // Android doesn't let us start it from the background, a notification to tap.
@@ -874,8 +873,9 @@ class Screen(core: Core) : Feature(core) {
         if (core.link.connected && sharing) control(share = false, close = true)
     }
 
-    // Mirror / Extend tapped in the viewer.
+    // Mirror / Extend tapped in the viewer. It is also the next start's mode (ExtendShape.startMode).
     fun pick(mode: String) {
+        if (mode == "mirror" || mode == "extend") core.store.setPrefsString("screen.mode", mode)
         cancelDesktopWait()
         stickyNote = false
         spaceNote = ""
