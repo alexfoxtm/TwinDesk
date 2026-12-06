@@ -89,8 +89,14 @@ Added displays are assigned like other screens.
 
 TwinDesk's own virtual display (slot 0, Extend's) takes the shape of the device that views it, so the
 picture fills the device with no bars while the Mac's real screens keep their resolution, arrangement
-and windows. One display for TwinDesk: with two devices, the one whose viewer sent its pane last shapes
-it.
+and windows. One display for TwinDesk: among the phones and tablets viewing slot 0, the one used last (its
+latest pane, or the one that came onto slot 0 last) shapes it, and the others show the same picture filled,
+with pan (`mac/mesh/stream.js` `shapeSlot0`, `mac/mesh/test/streams.test.js`). Each viewer's last pane is
+kept, also while it is shown a real display, so it applies as soon as that viewer is on slot 0 again. When
+the device that shaped it leaves, the slot 0 viewer used most recently shapes it. A viewer on a real display
+or an app display never shapes it, even when it rotates. With nobody on slot 0 it keeps its shape while the
+device that gave it stays connected, and takes the configured size once that device has gone (or the owner
+gives it an app display).
 
 - **Size** (`shared/slot-shape.js`, `shared/test/slot-shape.js`): from the pane the viewer reports in
   `screen.policy {width, height}` (device pixels). The pane's aspect ratio, 2x HiDPI (its pixels at half
@@ -116,10 +122,15 @@ it.
 - **Slot 0 is the phone's** (`mac/displays.js` `phoneOnSlot0`, `mac/test/slot-guard.js`): while a phone
   or tablet viewer shows slot 0, other users do not take it. Apps › Open on a virtual display opens on the
   shared screen instead (no new `apps-open` hold), and Move windows parks a window past the screens' edge
-  instead of on slot 0. Nothing already on slot 0 is moved off it. Only a phone's own pane reshapes it: a
-  computer's viewer never does, and Web Extend works only while sharing is off. In Multi-device a phone
-  that picked TwinDesk's display shapes it too (one that picked a real display does not), and a new
-  shape reaches slot 0 while anything holds it, not only in the shared Extend mode.
+  instead of on slot 0. A PC's Mac apps (Apps tab or ReZume) are placed on the display that PC's picture
+  comes from (its own Multi-device choice, else the shared display) and found there, but not on slot 0
+  while a phone shows it: there they stay where they open. Nothing already on slot 0 is moved off it. Only
+  a phone's own pane reshapes it: a computer's viewer never does, and Web Extend works only while sharing
+  is off. In Multi-device an unselected device on slot 0 gets `extendFill` in its own `screen.state` and
+  shapes it under the same rule, a viewer's own Extend pick views slot 0 even when another device already
+  does (the owner's assignments from this Mac keep the one-virtual-display limit), and viewing slot 0 never
+  grants input or changes another device's assignment. A new shape reaches slot 0 while anything holds it,
+  not only in the shared Extend mode.
 - **Not done: corner placement.** The helper does not arrange displays, so slot 0 sits where macOS puts
   it (macOS remembers the arrangement per slot). The Mac's own mouse and keyboard still win over a
   phone's input (local-input preemption is unchanged).
@@ -138,8 +149,9 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   several displays, one tile per display first (main, virtual, or an unstarted virtual slot), then a
   divider; then one tile per desktop of the display this viewer shows, numbered, with a dot under the
   current one. A tap on a display switches the picture to it; a tap on a desktop switches the Mac to it
-  (the same requests the sheet made). At most 8 displays and 64 desktops; it scrolls sideways, and a
-  trailing … says the Mac has more desktops than listed. Per-app window tiles come last, only for a
+  (the same requests the sheet made). Every display the Mac lists (in Multi-device its whole picker list:
+  the real displays, the offered app-display slots and the slot 0 being viewed) and at most 64 desktops;
+  it scrolls sideways, and a trailing … says the Mac has more desktops than listed. Per-app window tiles come last, only for a
   viewer that shows single app windows; no viewer does yet, so the Dock lists displays and desktops only.
 - **Look**: rounded tiles on a translucent bar along the bottom, a dot under the current item.
 - **Overlay**: it never takes room from the picture, never letterboxes it and never changes the viewer

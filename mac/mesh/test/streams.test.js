@@ -950,6 +950,199 @@ test('a phone that picked TwinDesk\'s display shapes it, and other users do not 
   }
 });
 
+// Slot 0's shape for a pane, as displays.js applies it (shared/slot-shape.js), in points.
+function slot0Shape(width, height) {
+  const { slotShape } = require('../../../shared/slot-shape.js');
+  const s = slotShape({ width, height });
+  return { width: s.width, height: s.height };
+}
+const sameSize = (a, b) => !!a && !!b && a.width === b.width && a.height === b.height;
+
+// Global Extend with phones that follow it: each is on slot 0 once it watches.
+async function slot0Fixture(A) {
+  const fixture = receiveFixture(A, { realDisplays: true });
+  const { set, settings, nativeDisplays } = fixture;
+  settings.sharing.on = true;
+  settings.virtual.enabled = true;
+  const phone = async (name) => {
+    const p = await pairPhone(A, { name });
+    await helloPhone(p.client, p);
+    await waitFor(() => set.byId.has(p.id), `${name} has a stream`);
+    return { ...p, st: set.byId.get(p.id) };
+  };
+  return { ...fixture, phone, slot0: () => nativeDisplays.get(0)?.size };
+}
+
+test('slot 0 takes the pane of the viewer on it used last, and the remaining one\'s when that one leaves', async () => {
+  const A = await node('A');
+  try {
+    const { displays, displayCommands, helper, phone, slot0 } = await slot0Fixture(A);
+    const fold = await phone('Fold');
+    const duo = await phone('Duo');
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold shapes slot 0');
+    duo.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2700, height: 1800 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(2700, 1800)), 'the device used last shapes it');
+    await waitFor(() => fold.st.active?.displayId === displays.virtualId && duo.st.active?.displayId === displays.virtualId,
+      'both show slot 0');
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2184, height: 1968 }); // the Fold unfolds
+    await waitFor(() => sameSize(slot0(), slot0Shape(2184, 1968)), 'the Fold, used last now, shapes it');
+    duo.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2700, height: 1800 }); // the Duo again
+    await waitFor(() => sameSize(slot0(), slot0Shape(2700, 1800)), 'the Duo, used last now, shapes it');
+
+    // The Duo disconnects while its new shape is being applied: the Fold, still on slot 0, shapes it, not
+    // the configured size.
+    let release;
+    let held = false;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const request = helper.request.bind(helper);
+    helper.request = async (command, args = {}) => {
+      if (command === 'createDisplay' && !args.slot && args.width === slot0Shape(1800, 2700).width) {
+        held = true;
+        await gate;
+      }
+      return request(command, args);
+    };
+    duo.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1800, height: 2700 }); // the Duo rotates
+    await waitFor(() => held, 'the Duo\'s reshape is in flight');
+    duo.client.close();
+    await waitFor(() => !duo.st.peer.current, 'the Duo is gone');
+    release();
+    await waitFor(() => sameSize(slot0(), slot0Shape(2184, 1968)), 'the Fold\'s pane, not the configured size');
+    await displays.applying;
+    assert.deepStrictEqual(slot0(), slot0Shape(2184, 1968));
+    assert.strictEqual(displays.phoneOnSlot0(), true, 'the Fold still shows slot 0');
+    assert.ok(displayCommands.length > 0);
+  } finally {
+    close(A);
+  }
+});
+
+test('a phone the owner assigned a real display never reshapes slot 0 when it rotates', async () => {
+  const A = await node('A');
+  try {
+    const { set, displays, displayCommands, phone, slot0 } = await slot0Fixture(A);
+    const fold = await phone('Fold');
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold shapes slot 0');
+    const tab = await phone('Tab');
+    assert.strictEqual(set.setTarget(tab.id, { mode: 'mirror', displayId: 1 }).ok, true);
+    tab.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2560, height: 1600 });
+    await waitFor(() => tab.st.active?.displayId === 1, 'the tablet mirrors the main display');
+    await displays.applying;
+    assert.deepStrictEqual(slot0(), slot0Shape(1080, 2520), 'opening there does not reshape slot 0');
+    const before = displayCommands.filter(([c]) => c === 'createDisplay').length;
+    const rotated = new Promise((resolve) => tab.st.peer.once(`t:${T.SCREEN_POLICY}`, resolve));
+    tab.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1600, height: 2560 }); // it rotates
+    await rotated;
+    await displays.applying;
+    assert.strictEqual(displayCommands.filter(([c]) => c === 'createDisplay').length, before, 'slot 0 is not reshaped');
+    assert.deepStrictEqual(slot0(), slot0Shape(1080, 2520));
+  } finally {
+    close(A);
+  }
+});
+
+test('a phone that rotates on its own Mirror pick and then picks Extend gives slot 0 its new pane', async () => {
+  const A = await node('A');
+  try {
+    const { set, phone, slot0 } = await slot0Fixture(A);
+    const fold = await phone('Fold');
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2184, height: 1968 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(2184, 1968)), 'the Fold shapes slot 0');
+    assert.strictEqual(set.setTarget(fold.id, { mode: 'mirror', displayId: 1 }, { fromViewer: true }).ok, true);
+    const rotated = new Promise((resolve) => fold.st.peer.once(`t:${T.SCREEN_POLICY}`, resolve));
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1968, height: 2184 }); // rotated in Mirror
+    await rotated;
+    assert.deepStrictEqual(slot0(), slot0Shape(2184, 1968), 'a rotation in Mirror does not reshape slot 0');
+    assert.strictEqual(set.setTarget(fold.id, { mode: 'virtual' }, { fromViewer: true }).ok, true);
+    await waitFor(() => sameSize(slot0(), slot0Shape(1968, 2184)), 'Extend takes the pane measured in Mirror');
+  } finally {
+    close(A);
+  }
+});
+
+test('an unselected iPad following global Extend gets extendFill and live sizing', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtual.enabled = true;
+    const slot0 = () => nativeDisplays.get(0)?.size;
+    const { other, connect } = await ipadFixture(A);
+    const ipad = await connect();
+    assert.notStrictEqual(A.hub.selectedId, null);
+    const galaxy = set.byId.get(other.id);
+    const st = [...set.byId.values()].find((x) => x !== galaxy);
+    assert.strictEqual(A.hub.selectedId, other.id, 'the Galaxy is the selected device');
+    other.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Galaxy shapes slot 0');
+    ipad.send({ t: T.SCREEN_POLICY, accept: true, width: 2064, height: 2752, inputEpoch: true });
+    const state = await ipad.until((m) => m.t === T.SCREEN_STATE && m.mode === 'extend');
+    assert.strictEqual(st.scopedScreen, true, 'the iPad is a scoped viewer');
+    assert.strictEqual(state.extendFill, true, 'its scoped screen.state says slot 0 takes its pane');
+    assert.strictEqual(st.screenView(false).extendFill, true);
+    await waitFor(() => sameSize(slot0(), slot0Shape(2064, 2752)), 'the iPad, used last, shapes slot 0');
+    ipad.send({ t: T.SCREEN_POLICY, accept: true, width: 2752, height: 2064, inputEpoch: true }); // it rotates
+    await waitFor(() => sameSize(slot0(), slot0Shape(2752, 2064)), 'slot 0 follows the iPad');
+    await waitFor(() => st.active?.displayId === displays.virtualId && galaxy.active?.displayId === displays.virtualId,
+      'both show slot 0');
+    other.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2520, height: 1080 }); // the Galaxy rotates
+    await waitFor(() => sameSize(slot0(), slot0Shape(2520, 1080)), 'the Galaxy, used last now, shapes it');
+  } finally {
+    close(A);
+  }
+});
+
+test('with global Mirror, a second viewer can pick Extend after the first, without input or reassignment', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true; // global Mirror
+    const phone = async (name) => {
+      const p = await pairPhone(A, { name });
+      await helloPhone(p.client, p);
+      await waitFor(() => set.byId.has(p.id), `${name} has a stream`);
+      return { ...p, st: set.byId.get(p.id) };
+    };
+    const owner = await phone('Owner pick');
+    const first = await phone('First');
+    const second = await phone('Second');
+    assert.strictEqual(A.hub.select(owner.id), true);
+    assert.strictEqual(set.setTarget(owner.id, { mode: 'mirror', displayId: 1 }).ok, true, 'the owner assigns a real display');
+    const assigned = { choice: owner.st.choice, entry: set.table[owner.id] };
+    owner.client.send({ t: T.SCREEN_POLICY, accept: true });
+    await waitFor(() => owner.st.active?.displayId === 1, 'the owner-assigned device watches the main display');
+    for (const p of [first, second]) {
+      p.client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true, width: 1080, height: 2520 });
+      await waitFor(() => p.st.viewerUsesDisplayPicker && p.st.active, `${p.st.peer.id} watches`);
+    }
+    let request = 0;
+    const pick = async (p) => {
+      const offer = set.viewerOffer(p.st);
+      const modes = set.viewerModes(p.st, offer);
+      p.client.send({ t: T.SCREEN_PICK, request: ++request, mode: 'extend' });
+      const result = await p.client.until((m) => m.t === T.SCREEN_PICK_RESULT && m.request === request);
+      return { modes, ok: result.ok };
+    };
+    const a = await pick(first);
+    assert.deepStrictEqual(a, { modes: ['mirror', 'extend'], ok: true });
+    const b = await pick(second);
+    assert.deepStrictEqual(b.modes, ['mirror', 'extend'], 'the second viewer is offered Extend too');
+    assert.strictEqual(b.ok, true, 'and can pick it');
+    await waitFor(() => first.st.active?.displayId === displays.virtualId && second.st.active?.displayId === displays.virtualId,
+      'both view slot 0');
+    assert.deepStrictEqual([first.st.choice, second.st.choice], [{ mode: 'virtual' }, { mode: 'virtual' }]);
+    assert.strictEqual(first.st.inputGrant, null, 'viewing slot 0 grants no input');
+    assert.strictEqual(second.st.inputGrant, null, 'viewing slot 0 grants no input');
+    assert.strictEqual(set.inputOwner, null);
+    assert.deepStrictEqual({ choice: owner.st.choice, entry: set.table[owner.id] }, assigned, 'the owner\'s assignment stays');
+    assert.strictEqual(owner.st.active?.displayId, 1, 'and its picture');
+  } finally {
+    close(A);
+  }
+});
+
 async function attachIpad(A, slot) {
   const name = `iPad ${slot}`;
   const paired = await pairPhone(A, { name, os: P.OS.IOS });

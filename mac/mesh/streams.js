@@ -330,11 +330,12 @@ class StreamSet extends EventEmitter {
       st.getSettings().sharing.remote !== false && !this.displays.holds.has('apps-open');
   }
 
+  // Extend is TwinDesk's one display (slot 0), which several devices can view at once (decision 3), so another
+  // device's Extend does not take it away from this one.
   viewerModes(st, offer) {
     if (!offer.offerDisplays) return [];
     const modes = offer.named.length || offer.mirrorFallback != null ? ['mirror'] : [];
-    const otherExtends = [...this.byId.values()].some((other) => other !== st && this.table[other.peer.id]?.mode === 'virtual');
-    if (!otherExtends) modes.push('extend');
+    modes.push('extend');
     return modes;
   }
 
@@ -406,7 +407,12 @@ class StreamSet extends EventEmitter {
       const tableDisplays = [...displays, ...(this.displays.wantedExtras?.() || []).map(({ slot }) => ({ id: `extra:${slot}` }))];
       const want = choice.mode === 'virtual' ? { mode: 'virtual', size: { w: 1920, h: 1080 } }
         : choice.mode === 'mirror' ? { mode: 'mirror', displayId: extra ? `extra:${extra.extra}` : displayId } : { mode: choice.mode };
-      const r = S.setChoice(this.table, id, want, ids, tableDisplays);
+      // A viewer's own Extend views slot 0, the one display every 'virtual' choice names: another device already
+      // on it does not use up the one virtual display the table allows (decision 3). The owner's assignments
+      // from this Mac keep that limit.
+      const table = fromViewer && want.mode === 'virtual'
+        ? Object.fromEntries(Object.entries(this.table).filter(([key, c]) => key === id || c.mode !== 'virtual')) : this.table;
+      const r = S.setChoice(table, id, want, ids, tableDisplays);
       if (!r.ok) return r;
       if (fromViewer) this.table = { ...this.table, [id]: r.table[id] };
       else this.table = r.table;

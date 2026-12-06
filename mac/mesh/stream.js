@@ -16,10 +16,32 @@ const { loopback } = require('../audiohub.js');
 
 const RETRY_MS = 2000;
 
+// Slot 0 (TwinDesk's own display) takes the shape of one device's pane (decision 3): among the phone and tablet
+// viewers on slot 0, the one used last; the others show the same picture filled, with pan. A viewer on a real
+// display or an app display never shapes it. With none on slot 0 it keeps its shape while the device that gave
+// it is still connected (Mirror and back does not reshape it twice), and takes settings.virtual's size once
+// that device has gone.
+function shapeSlot0(displays) {
+  let last = null;
+  for (const st of paneViewers.get(displays) || []) {
+    if (st.pane && st._onSlot0() && (!last || st.pane.at > last.pane.at)) last = st;
+  }
+  if (last) {
+    shapedBy.set(displays, last);
+    displays.setOverride?.({ width: last.pane.width, height: last.pane.height });
+    return;
+  }
+  if (shapedBy.get(displays)?.pane) return;
+  shapedBy.delete(displays);
+  displays.setOverride?.(null);
+}
+
 // One display-media handler for the session, shared by every Stream (one per target device): the
 // request tells which capture window asked, so each Stream gives its own source.
 const byCapture = new Map(); // webContents id -> Stream
-const displayOverrideOwner = new WeakMap(); // Displays -> Stream that supplied the phone dimensions
+const paneViewers = new WeakMap(); // Displays -> Set of Streams whose phone or tablet viewer sent its pane
+const shapedBy = new WeakMap(); // Displays -> the Stream whose pane slot 0 has now
+let paneClock = 0; // orders the panes: a higher stamp is a device used more recently
 const screenAudioOwner = new WeakMap(); // AudioHub -> Stream holding its screen consumer
 let handlerSet = false;
 function setHandler() {
@@ -102,19 +124,22 @@ class Stream extends EventEmitter {
       this.viewerUsesDisplayPicker = picker;
       // A phone or tablet viewer: slot 0 is its own while it shows it (displays.js phoneOnSlot0).
       this.displays.phoneView?.(this, c && P.isPhoneOs(c.os) && on ? () => (this.active ? this.active.displayId : null) : null);
-      // A scoped viewer must not resize the shared virtual display. A phone that picked a real display
-      // does not either; one that picked TwinDesk's own display (slot 0) shapes it like its pane.
-      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && !this.choice?.extra && (!this.viewerPicked || this.choice?.mode === 'virtual') && on && msg.width > 0 && msg.height > 0) {
-        displayOverrideOwner.set(this.displays, this);
-        this.displays.setOverride({ width: msg.width | 0, height: msg.height | 0 });
+      // Its pane is kept whatever it is shown (a real display too), so it applies once this viewer is on slot 0;
+      // each new pane makes it the device used last (shapeSlot0).
+      if (c && P.isPhoneOs(c.os) && on && msg.width > 0 && msg.height > 0) {
+        this.pane = { width: msg.width | 0, height: msg.height | 0, at: ++paneClock };
+        if (!paneViewers.has(this.displays)) paneViewers.set(this.displays, new Set());
+        paneViewers.get(this.displays).add(this);
       }
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
       if (!onChanged) {
+        shapeSlot0(this.displays);
         if (epochChanged || pickerChanged) this.emit('change');
         return;
       }
       this.viewer = on;
+      shapeSlot0(this.displays);
       if (on) this.restart('viewer open');
       else {
         this.hostShareSocket = null;
@@ -131,7 +156,7 @@ class Stream extends EventEmitter {
       this.viewerUsesInputEpoch = false;
       this.viewerUsesDisplayPicker = false;
       this.waitingPolicy = false;
-      this._releaseDisplayOverride();
+      this._releasePane();
       if (!server.current) this._stopWindow('nothing connected');
       this.scopeReason = null;
       this.scopedShare = this.scopedStop = false;
@@ -222,15 +247,32 @@ class Stream extends EventEmitter {
     return this.scopeReason !== null || (this.hostSharing && this.server.current?.os === P.OS.IOS);
   }
 
-  _releaseDisplayOverride() {
-    if (displayOverrideOwner.get(this.displays) !== this) return;
-    displayOverrideOwner.delete(this.displays);
-    this.displays.setOverride(null);
+  // The device left: its pane no longer shapes slot 0; the slot 0 viewer used most recently does.
+  _releasePane() {
+    this.pane = null;
+    paneViewers.get(this.displays)?.delete(this);
+    shapeSlot0(this.displays);
+  }
+
+  // This viewer is shown TwinDesk's own display (slot 0): its own Extend choice, or the shared display while
+  // that is slot 0 (global Extend, the apps-open hold). Before slot 0 is made, a viewer that follows the shared
+  // display counts too, so global Extend makes it in that viewer's shape at once.
+  _onSlot0() {
+    if (this.viewer !== true || !this._phone()) return false;
+    if (this.choice) return this.choice.mode === 'virtual' && !this.choice.extra && !this.choice.headlessMirror;
+    if (this.scopedShare && !this.getSettings().sharing.on) return false;
+    const list = this.displays.list();
+    const virtual = list.find((d) => d.virtual);
+    return virtual ? this.displays.target()?.id === virtual.id : true;
   }
 
   targetChanged(unselected, fromViewer) {
     this.viewerPicked = fromViewer;
-    if (this.choice?.extra && !fromViewer) this._releaseDisplayOverride();
+    // A device given slot 0 (its own Extend, or the owner's choice) is the one used last. One the owner gave an
+    // app display no longer keeps slot 0 in its shape.
+    if (this.pane && this.choice?.mode === 'virtual') this.pane.at = ++paneClock;
+    if (this.choice?.extra && !fromViewer && shapedBy.get(this.displays) === this) shapedBy.delete(this.displays);
+    shapeSlot0(this.displays);
     if ((!this.choice || (fromViewer && !this.choice.extra)) && this.scopeReason === 'extra' && !unselected) {
       this.scopeReason = null;
       this.scopedShare = this.scopedStop = false;
@@ -267,6 +309,7 @@ class Stream extends EventEmitter {
       mode: this.choice?.headlessMirror ? 'mirror' : this._target()?.virtual ? 'extend' : 'mirror',
       remote: sharing.remote !== false && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
       modes: [mode],
+      extendFill: true, // as the selected device's screen.state (mesh/main.js): slot 0 takes this pane, in place
       input,
     };
   }
@@ -414,6 +457,7 @@ class Stream extends EventEmitter {
   // Start a fresh WebRTC session (or stop, if sharing is off or no PC is connected).
   async restart(reason) {
     clearTimeout(this.retryTimer);
+    shapeSlot0(this.displays); // Extend or Mirror, sharing on or off: who is on slot 0 may have changed
     if (!this._sharing()) {
       if (!this.scopedScreen) return this.stop('off');
       return this._stopWindow('off');
@@ -561,6 +605,7 @@ class Stream extends EventEmitter {
 
   _displaysChanged() {
     this.noteViewIdentity();
+    shapeSlot0(this.displays); // slot 0 made or gone: who is on it may have changed
     if (!this.active) {
       if (this.awaitingDisplay && this._target()) this.restart('display available');
       return;
