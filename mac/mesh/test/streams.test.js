@@ -1184,6 +1184,56 @@ test('a viewer stopped from its toolbar hands slot 0 to the remaining viewer, an
   }
 });
 
+// Bluetooth can't carry the picture (restart: 'waiting for Wi-Fi'): a viewer whose session moved there shows nothing,
+// so the remaining slot 0 viewer's pane applies, as when it stops, until it is back on Wi-Fi.
+test('a viewer moved to Bluetooth hands slot 0 to the remaining viewer until it is back on Wi-Fi', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays, displayCommands } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtual.enabled = true; // global Extend: both follow it onto slot 0
+    const slot0 = () => nativeDisplays.get(0)?.size;
+    const fold = await pairPhone(A, { name: 'Fold' });
+    await helloPhone(fold.client, fold);
+    const tab = await pairPhone(A, { name: 'Tab' });
+    const welcome = await helloPhone(tab.client, tab);
+    await waitFor(() => set.byId.has(fold.id) && set.byId.has(tab.id), 'both have a stream');
+    const foldSt = set.byId.get(fold.id);
+    const tabSt = set.byId.get(tab.id);
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold shapes slot 0');
+    tab.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2752, height: 2064 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(2752, 2064)) && tabSt.active?.displayId === displays.virtualId &&
+      foldSt.active?.displayId === displays.virtualId, 'the tablet, used last, shapes it, and both show it');
+
+    // The tablet's session moves to its Bluetooth pipe (the server knows the pipe by its local port).
+    const has = A.server.blePorts.has.bind(A.server.blePorts);
+    A.server.blePorts.has = () => true;
+    const pipe = await rawConnect(A.port);
+    A.server.blePorts.has = has;
+    pipe.send({ t: T.HELLO, id: tab.id, resume: welcome.resume });
+    await pipe.until((m) => m.t === T.WELCOME && m.resumed);
+    await waitFor(() => !tabSt.active && tabSt.view.status === 'waiting for Wi-Fi', 'the tablet waits for Wi-Fi');
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold, still on slot 0, shapes it');
+    await displays.applying;
+    const made = displayCommands.filter(([c]) => c === 'createDisplay').length;
+    const rotated = new Promise((resolve) => tabSt.peer.once(`t:${T.SCREEN_POLICY}`, resolve));
+    pipe.send({ t: T.SCREEN_POLICY, accept: true, width: 2064, height: 2752 }); // the tablet rotates on Bluetooth
+    await rotated;
+    await displays.applying;
+    assert.strictEqual(displayCommands.filter(([c]) => c === 'createDisplay').length, made, 'its rotation reshapes nothing');
+    assert.deepStrictEqual(slot0(), slot0Shape(1080, 2520));
+    assert.strictEqual(foldSt.active?.displayId, displays.virtualId, 'the Fold keeps slot 0');
+
+    pipe.close(); // the pipe goes: the session is back on its Wi-Fi socket
+    await waitFor(() => tabSt.peer.current?.transport !== 'ble', 'the tablet is back on Wi-Fi');
+    await waitFor(() => sameSize(slot0(), slot0Shape(2064, 2752)), 'the tablet shapes it again once its picture runs');
+    await waitFor(() => tabSt.active?.displayId === displays.virtualId, 'the tablet shows slot 0 again');
+  } finally {
+    close(A);
+  }
+});
+
 test('a phone shown a real display gives no shape to a slot 0 another hold makes', async () => {
   const A = await node('A');
   try {

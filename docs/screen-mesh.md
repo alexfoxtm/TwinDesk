@@ -92,13 +92,14 @@ picture fills the device with no bars while the Mac's real screens keep their re
 and windows. One display for TwinDesk: among the phones and tablets viewing slot 0, the one used last (its
 latest pane, or the one that came onto slot 0 last) shapes it, and the others show the same picture filled,
 with pan (`mac/mesh/stream.js` `shapeSlot0`, `mac/mesh/test/streams.test.js`). A viewer is on slot 0 while its
-viewer is open, its share runs (not stopped from its toolbar, not Off for it) and the display it gets is slot
-0, however it got there: its own Extend, As set above while the shared display is slot 0, or the Mac's menu's
-Mirror TwinDesk (virtual). Coming onto slot 0 any of these ways, or starting its share again there, makes it
-the device used last. Each viewer's last pane is kept, also while it is shown a real display, so it applies as
-soon as that viewer is on slot 0 again. When the device that shaped it leaves, stops its share or moves to
-another display, the slot 0 viewer used most recently shapes it. A viewer on a real display or an app display,
-or a stopped one, never shapes it, even when it rotates. Before slot 0 is made, only a viewer going there (its
+viewer is open, its share runs (not stopped from its toolbar, not Off for it, not waiting for Wi-Fi on
+Bluetooth) and the display it gets is slot 0, however it got there: its own Extend, As set above while the
+shared display is slot 0, or the Mac's menu's Mirror TwinDesk (virtual). Coming onto slot 0 any of these ways,
+starting its share again there, or getting back onto Wi-Fi, makes it the device used last. Each viewer's last
+pane is kept, also while it is shown a real display, so it applies as soon as that viewer is on slot 0 again.
+When the device that shaped it leaves, stops its share, moves to Bluetooth or moves to another display, the
+slot 0 viewer used most recently shapes it. A viewer on a real display or an app display, or a stopped one,
+never shapes it, even when it rotates. Before slot 0 is made, only a viewer going there (its
 own Extend, or the shared display under global Extend) gives the shape it is made in; a slot 0 made by another
 hold (TwinDesk Web's picker, an app) starts at the configured size. With nobody on slot 0 it keeps its shape while the
 device that gave it stays connected, and takes the configured size once that device has gone (or the owner

@@ -18,8 +18,9 @@ const RETRY_MS = 2000;
 
 // Slot 0 (TwinDesk's own display) takes the shape of one device's pane (decision 3): among the phone and tablet
 // viewers whose share runs on slot 0 (Stream._onSlot0), the one used last; the others show the same picture
-// filled, with pan. A viewer on a real display or an app display, or one stopped from its toolbar, never shapes
-// it. Coming onto slot 0, however (its own pick, As set above, the Mac's menu, its share started again), counts
+// filled, with pan. A viewer on a real display or an app display, one stopped from its toolbar, or one on Bluetooth
+// (its picture waits for Wi-Fi) never shapes it. Coming onto slot 0, however (its own pick, As set above, the
+// Mac's menu, its share started again, back on Wi-Fi), counts
 // as that viewer's latest use; several at once keep their order. With none on slot 0 it keeps its shape while
 // the device that gave it is still connected (Mirror and back does not reshape it twice), and takes
 // settings.virtual's size once that device has gone.
@@ -173,6 +174,7 @@ class Stream extends EventEmitter {
     server.on('transport', () => {
       const c = server.current;
       if (!c) return;
+      shapeSlot0(this.displays); // onto Bluetooth it shows no picture, back on Wi-Fi it does
       const retiredHostShare = this.hostShareSocket && this.hostShareSocket !== c.conn;
       if (retiredHostShare) this.hostShareSocket = null;
       if (this.pendingDisplayPick?.ws !== c.conn) this.cancelDisplayPick();
@@ -265,12 +267,19 @@ class Stream extends EventEmitter {
   // there: its own Extend, As set above while the shared display is slot 0 (global Extend, the apps-open hold),
   // or the Mac's menu's Mirror of TwinDesk's display. Before slot 0 is made, only a viewer going there counts.
   _onSlot0() {
-    if (this.viewer !== true || !this._phone() || !this._sharing()) return false;
+    if (this.viewer !== true || !this._phone() || !this._sharing() || !this._linkCarriesPicture()) return false;
     if (this.choice?.mode === 'none' || this.choice?.headlessMirror) return false;
     const virtual = this.displays.list().find((d) => d.virtual);
     if (!virtual) return this._goingToSlot0();
     const target = this._target();
     return !!target && target.id === virtual.id && !target.extra;
+  }
+
+  // The session's link can carry the picture: Bluetooth can't, its share waits for Wi-Fi (restart). A viewer on
+  // Bluetooth gets no picture, so it does not shape slot 0 until it is back on Wi-Fi ('transport').
+  _linkCarriesPicture() {
+    const c = this.server.current;
+    return !!c && c.transport !== 'ble';
   }
 
   // Slot 0 is not made yet. This viewer goes there when it picked Extend (or the owner gave it the virtual
