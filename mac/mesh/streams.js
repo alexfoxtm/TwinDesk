@@ -314,6 +314,12 @@ class StreamSet extends EventEmitter {
     return this.active.audio;
   }
 
+  // The display the selected device's picture comes from (its own choice, else the shared display): a PC's
+  // Mac apps are placed there and cropped from there (apps.js _captureTarget).
+  captureTarget() {
+    return this.active._target();
+  }
+
   viewerOffer(st) {
     return st?.viewerUsesDisplayPicker === true ? this.displays.viewerOffer(this.viewerCanPick(st))
       : Spaces.catalogOffer(this.displays.list(), { mesh: true });

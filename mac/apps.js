@@ -138,10 +138,30 @@ class Apps extends EventEmitter {
     return true;
   }
 
+  // The display the PC's picture comes from: in Multi-device that device's own choice (mesh/streams.js
+  // captureTarget), else the shared display. App windows are found there (_poll) and placed there, so the
+  // two never differ.
+  _captureTarget() {
+    return this.stream && typeof this.stream.captureTarget === 'function' ? this.stream.captureTarget() : this.displays.target();
+  }
+
+  // Where app windows go: the capture target, but never TwinDesk's display while a phone or tablet shows it
+  // (null: they stay where they open). Nothing moves onto the phone's picture by itself (displays.js phoneOnSlot0).
+  _placeTarget() {
+    const t = this._captureTarget();
+    if (!t || !t.virtual || !this.displays.phoneOnSlot0 || !this.displays.phoneOnSlot0()) {
+      this.placeNoted = false;
+      return t;
+    }
+    if (!this.placeNoted) console.log('[apps] the virtual display is on a phone or tablet: app windows stay where they open');
+    this.placeNoted = true;
+    return null;
+  }
+
   // A ReZume app's windows (not those closed there) onto the shared display, each one's place here
   // remembered first.
   async _rzOnto(a) {
-    const t = this.displays.target();
+    const t = this._placeTarget();
     if (!t) return;
     const b = t.bounds;
     const r = await this.helper.request('appWindows', { pids: [a.pid] }).catch(() => null);
@@ -164,7 +184,7 @@ class Apps extends EventEmitter {
   }
 
   _moveOnto(pid) {
-    const t = this.displays.target();
+    const t = this._placeTarget();
     if (t) this.helper.request('appMove', { pid, bounds: t.bounds }).catch(() => {});
   }
 
@@ -218,7 +238,7 @@ class Apps extends EventEmitter {
 
   async _poll() {
     if (!this.launched.size || !this.server.current) return this._idle(true);
-    const t = this.displays.target();
+    const t = this._captureTarget();
     if (!t) return;
     let r;
     try {

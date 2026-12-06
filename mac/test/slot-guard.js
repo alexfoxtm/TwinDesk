@@ -1,8 +1,8 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // Run with: node --test mac/test/slot-guard.js
 // While a phone or tablet shows slot 0 (Extend's TwinDesk display), other users do not take it:
-// Apps › Open on a virtual display opens on the shared screen, and Move windows parks past the screens'
-// edge. Nothing already there is moved off it.
+// Apps › Open on a virtual display opens on the shared screen, a PC app or ReZume places no window on it,
+// and Move windows parks past the screens' edge. Nothing already there is moved off it.
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -119,5 +119,69 @@ test('Move windows parks past the edge while a phone shows slot 0', async () => 
     assert.equal(await movewin.moveOut(as, 7, 70), true);
     const vb = displays.virtualBounds();
     assert.deepEqual(placed.at(-1), { wid: 7, x: vb.x + 40, y: vb.y + 60 }, 'on slot 0 when no phone shows it');
+  } finally { cleanup(displays); }
+});
+
+// A PC's Mac app (Apps tab, or ReZume) in global Extend: its windows are moved onto the PC's picture a
+// few times after launch. While a phone shows slot 0 none of those moves lands there; without a phone
+// they land on the shared display as before.
+async function launchAndAdopt(t, displays, settings, stream = { view: {} }) {
+  const calls = [];
+  const helper = { request: async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === 'appLaunch') return { pid: args.appId === 'com.example.Two' ? 72 : 71 };
+    if (cmd === 'appWindows') return { windows: [{ wid: 9, pid: 72, x: 20, y: 20, w: 400, h: 300, title: 'Doc' }] };
+    return {};
+  } };
+  const server = new EventEmitter();
+  server.current = { os: 'windows' };
+  server.sendToClient = () => true;
+  const apps = new Apps({ server, helper, displays, stream, getSettings: () => settings });
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  try {
+    await apps._launch('com.example.One');
+    await apps.adopt('com.example.Two');
+    for (let i = 0; i < 30; i++) { t.mock.timers.tick(100); await new Promise((r) => setImmediate(r)); }
+  } finally {
+    apps._stopPolling();
+    t.mock.timers.reset();
+  }
+  return {
+    moves: calls.filter((c) => c.cmd === 'appMove').map((c) => c.args.bounds),
+    places: calls.filter((c) => c.cmd === 'appPlace').map((c) => ({ x: c.args.x, y: c.args.y })),
+  };
+}
+
+test('a PC app and ReZume place nothing on slot 0 while a phone shows it', async (t) => {
+  const { displays, settings } = await withSlot0();
+  try {
+    const slot0 = displays.virtualBounds();
+    assert.equal(displays.target().virtual, true, 'global Extend: the shared display is slot 0');
+    displays.phoneView('phone', () => 5);
+    const guarded = await launchAndAdopt(t, displays, settings);
+    assert.deepEqual(guarded.moves, [], 'no appMove while the phone shows slot 0');
+    assert.deepEqual(guarded.places, [], 'no ReZume appPlace while the phone shows slot 0');
+
+    displays.phoneView('phone', null);
+    const today = await launchAndAdopt(t, displays, settings);
+    assert.equal(today.moves.length, 3, 'three moves after the launch, as before');
+    for (const b of today.moves) assert.deepEqual(b, slot0, 'onto slot 0 when no phone shows it');
+    assert.ok(today.places.length > 0, 'ReZume places its window');
+    for (const p of today.places) assert.ok(p.x >= slot0.x && p.x < slot0.x + slot0.width, 'ReZume onto slot 0 as before');
+  } finally { cleanup(displays); }
+});
+
+test('a PC app goes to the display that PC is shown, where its windows are cropped from', async (t) => {
+  const { displays, settings } = await withSlot0();
+  try {
+    // Multi-device: this PC has its own choice, the main display, while the shared display is slot 0.
+    const main = displays.list().find((d) => d.id === 1);
+    const placed = await launchAndAdopt(t, displays, settings, { view: {}, captureTarget: () => main });
+    assert.equal(placed.moves.length, 3);
+    for (const b of placed.moves) assert.deepEqual(b, main.bounds, 'onto the display the PC captures');
+    // A phone on slot 0 does not stop moves onto another display.
+    displays.phoneView('phone', () => 5);
+    const still = await launchAndAdopt(t, displays, settings, { view: {}, captureTarget: () => main });
+    assert.equal(still.moves.length, 3);
   } finally { cleanup(displays); }
 });
