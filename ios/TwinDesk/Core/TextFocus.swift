@@ -162,7 +162,11 @@ struct NativeKeyboard {
 
     mutating func shown() { if open != nil { open?.shown = true } }
 
-    mutating func close() { open = nil }
+    /// A dismissal also ends the tap that could otherwise reopen the keyboard when its reply arrives.
+    mutating func close() {
+        probe.reset()
+        open = nil
+    }
 
     /// The scope changed (or ended): an open keyboard, and the tap waited on, for another one end.
     mutating func retire(unless scope: TextFocusScope?) {
@@ -174,11 +178,6 @@ struct NativeKeyboard {
     mutating func dropPending() {
         probe.reset()
         if let o = open, o.auto, !o.shown { open = nil }
-    }
-
-    mutating func reset() {
-        probe.reset()
-        open = nil
     }
 }
 

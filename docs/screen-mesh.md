@@ -184,6 +184,7 @@ gives it an app display).
   for the latest tap, on the same link, computer, input grant and showing capture, within 2.5 s, opens the
   iPhone's own keyboard (KeyProxy) at once, once; one not yet on screen when a newer press comes is dropped,
   and a lost picture drops the tap waited on, also when the same picture plays again.
+  Hiding the keyboard cancels any earlier tap’s pending reply. A fresh tap in an editor can open it again.
   An iPad never numbers a tap, so its viewer and the iPad view-only policy are unchanged. The Mac asks only
   after input it accepted and injected (Direct: the current authenticated peer with Receive input on;
   Multi-device: the stream's input grant and owner), so a view-only viewer never gets the hint, and a grant

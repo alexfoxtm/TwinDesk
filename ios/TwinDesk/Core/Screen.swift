@@ -275,7 +275,7 @@ final class Screen: Feature {
         offerCapture = nil
         decodedCapture = nil
         netemOffer = nil
-        keyboard.reset() // Stop, a new capture, the stream gone: the keyboard closes and a late answer opens nothing
+        keyboard.close() // Stop, a new capture, the stream gone: the keyboard closes and a late answer opens nothing
         applyKeyboard()
     }
 
@@ -349,7 +349,8 @@ final class Screen: Feature {
     func applyKeyboard() {
         keyboard.retire(unless: typingScope)
         let open = keyboardOpen
-        if !open { keyboard.close() }
+        // Keep a pending first tap when a frame update arrives before the keyboard opens.
+        if !open, keyboard.open != nil { keyboard.close() }
         guard let v = keyProxy else { return }
         // Closing leaves the trait as it is (a reload as ordinary would flash before the keyboard hides); the
         // next open sets it before KeyProxy takes the keyboard.

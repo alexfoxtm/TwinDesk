@@ -169,7 +169,7 @@ struct TextFocusTest {
         check(k.open == nil, "a new grant closes the keyboard opened by hand")
         k = NativeKeyboard()
         n = tap(&k, at: 10)
-        k.reset() // Stop in the toolbar
+        k.close() // Stop in the toolbar
         check(!k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true) && k.open == nil, "Stop drops the tap too")
 
         // The Keyboard button: only with a picture; secure while a tap's field is unknown or a password field.
@@ -180,7 +180,11 @@ struct TextFocusTest {
         n = tap(&k, at: 20)
         check(k.openByHand(scope: scope) && k.secure, "secure while the tap's field is unknown")
         k.close()
-        check(k.answer(n, secure: true, scope: scope, now: 20.3, allowed: true), "a password field answer opens it")
+        check(!k.answer(n, secure: true, scope: scope, now: 20.3, allowed: true) && k.open == nil,
+              "hiding the keyboard cancels a field reply already in flight")
+        n = tap(&k, at: 21)
+        check(k.answer(n, secure: true, scope: scope, now: 21.3, allowed: true) && k.secure,
+              "a fresh password field tap after dismissal opens the secure keyboard")
         k.close()
         check(k.openByHand(scope: scope) && k.secure, "reopened by hand on that field: secure")
         k.close()
@@ -193,7 +197,6 @@ struct TextFocusTest {
         k.close()
         n = tap(&k, at: 40)
         k.close()
-        k.reset()
         check(k.openByHand(scope: scope) && k.secure, "an unanswered tap's field stays secure when reopened by hand")
         check(!k.answer(n, secure: false, scope: scope, now: 43, allowed: true) && k.secure, "a late ordinary answer leaves it secure")
         n = tap(&k, at: 50)
