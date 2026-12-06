@@ -132,6 +132,61 @@ enum VirtualDisplayReshape {
   static func fits(_ pixels: ReshapePixels, envelope: Int) -> Bool {
     pixels.width > 0 && pixels.height > 0 && pixels.width <= envelope && pixels.height <= envelope
   }
+
+  /// How long the asked mode may take to show after the switch: as long as the wait for it to be listed
+  /// (VirtualDisplay.selectMode: 10 looks, 0.2 s apart). The readback answers as soon as it shows.
+  static let modeWait = 2.0
+  /// How often the readback looks.
+  static let settleStep = 0.1
+
+  /// Switches the live display to `asked` through `config` (begin, configure, complete) and reports how that
+  /// went. A failed call is configFailed with its code, whatever mode macOS then shows; a configure error
+  /// cancels the configuration first. After the switch the mode macOS shows is read until it is the asked one
+  /// or modeWait has passed. `still` false: a later create or reshape took the display (superseded).
+  /// `after(seconds, next)` runs next later (the main queue in the helper, a clock the test turns).
+  static func switchMode(_ config: ModeConfiguration, to asked: ReshapeMode, still: @escaping () -> Bool,
+                         after: @escaping (Double, @escaping () -> Void) -> Void,
+                         log: @escaping (String) -> Void, then: @escaping (ModeSwitch) -> Void) {
+    let begin = config.begin()
+    guard begin == 0 else {
+      log("mode switch failed: begin \(begin)")
+      return then(.configFailed(begin))
+    }
+    let configure = config.configure()
+    guard configure == 0 else {
+      config.cancel()
+      log("mode switch failed: configure \(configure)")
+      return then(.configFailed(configure))
+    }
+    let complete = config.complete()
+    guard complete == 0 else {
+      log("mode switch failed: complete \(complete)")
+      return then(.configFailed(complete))
+    }
+    let looks = Int((modeWait / settleStep).rounded())
+    func settle(_ look: Int) {
+      guard still() else { return then(.superseded) }
+      let current = config.current()
+      if current == asked || look >= looks { return then(.switched(current)) }
+      after(settleStep) { settle(look + 1) }
+    }
+    settle(0)
+  }
+}
+
+/// The calls one mode switch makes on the live display (VirtualDisplayReshape.switchMode): CoreGraphics in
+/// VirtualDisplay.swift, a stand-in in test/virtual-display-reshape.swift. Codes are CGError values, 0 = success.
+protocol ModeConfiguration: AnyObject {
+  /// CGBeginDisplayConfiguration.
+  func begin() -> Int32
+  /// CGConfigureDisplayWithDisplayMode with the asked mode.
+  func configure() -> Int32
+  /// CGCompleteDisplayConfiguration, for this session.
+  func complete() -> Int32
+  /// CGCancelDisplayConfiguration: the configuration begun is dropped.
+  func cancel()
+  /// The mode macOS shows now (CGDisplayCopyDisplayMode).
+  func current() -> ReshapeMode?
 }
 
 /// The helper's adapter: closures over VirtualDisplay's private calls.

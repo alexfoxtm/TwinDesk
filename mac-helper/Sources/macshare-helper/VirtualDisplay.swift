@@ -188,26 +188,19 @@ final class VirtualDisplay {
   }
 
   // Wait until the mode list has the asked mode (points and pixels, both sides), switch to it, and
-  // report the mode macOS then shows. A later create or reshape supersedes the wait.
+  // report the mode macOS then shows (VirtualDisplayReshape.switchMode: a failed configuration call is
+  // configFailed, and the asked mode may take up to modeWait to show). A later create or reshape supersedes
+  // the wait.
   private func selectMode(id: CGDirectDisplayID, asked: ReshapeMode, attempt: Int, ticket: Int,
                           then: @escaping (ModeSwitch) -> Void) {
     guard ticket == modeTicket else { return then(.superseded) }
     let opts = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
     let modes = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode]) ?? []
     if let mode = modes.first(where: { Self.reshapeMode($0) == asked }) {
-      var cfg: CGDisplayConfigRef?
-      let begin = CGBeginDisplayConfiguration(&cfg)
-      guard begin == .success, let cfg = cfg else {
-        log("mode switch failed: \(begin.rawValue)")
-        return then(.configFailed(begin.rawValue))
-      }
-      CGConfigureDisplayWithDisplayMode(cfg, id, mode, nil)
-      let err = CGCompleteDisplayConfiguration(cfg, .forSession)
-      guard err == .success else {
-        log("mode switch failed: \(err.rawValue)")
-        return then(.configFailed(err.rawValue))
-      }
-      return settle(id: id, asked: asked, attempt: 0, ticket: ticket, then: then)
+      return VirtualDisplayReshape.switchMode(CGModeConfiguration(id: id, mode: mode), to: asked,
+        still: { [weak self] in self?.modeTicket == ticket },
+        after: { seconds, next in DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: next) },
+        log: log, then: then)
     }
     if attempt >= 10 {
       log("mode \(asked.width)x\(asked.height) pt / \(asked.pixelWidth)x\(asked.pixelHeight) px not found; keeping default")
@@ -218,18 +211,7 @@ final class VirtualDisplay {
     }
   }
 
-  // The mode macOS shows after the switch: a few short looks, in case the window server lags the call.
-  private func settle(id: CGDirectDisplayID, asked: ReshapeMode, attempt: Int, ticket: Int,
-                      then: @escaping (ModeSwitch) -> Void) {
-    guard ticket == modeTicket else { return then(.superseded) }
-    let current = CGDisplayCopyDisplayMode(id).map(Self.reshapeMode)
-    if current == asked || attempt >= 4 { return then(.switched(current)) }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-      self.settle(id: id, asked: asked, attempt: attempt + 1, ticket: ticket, then: then)
-    }
-  }
-
-  private static func reshapeMode(_ m: CGDisplayMode) -> ReshapeMode {
+  fileprivate static func reshapeMode(_ m: CGDisplayMode) -> ReshapeMode {
     ReshapeMode(width: m.width, height: m.height, pixelWidth: m.pixelWidth, pixelHeight: m.pixelHeight)
   }
 
@@ -242,6 +224,42 @@ final class VirtualDisplay {
       display = nil // releasing the object removes the display
     }
   }
+}
+
+// VirtualDisplayReshape.switchMode's calls on a real display: one display configuration that sets one mode.
+final class CGModeConfiguration: ModeConfiguration {
+  private let id: CGDirectDisplayID
+  private let mode: CGDisplayMode
+  private var config: CGDisplayConfigRef?
+
+  init(id: CGDirectDisplayID, mode: CGDisplayMode) {
+    self.id = id
+    self.mode = mode
+  }
+
+  func begin() -> Int32 {
+    let err = CGBeginDisplayConfiguration(&config)
+    return err == .success && config == nil ? CGError.failure.rawValue : err.rawValue
+  }
+
+  func configure() -> Int32 {
+    guard let config else { return CGError.failure.rawValue }
+    return CGConfigureDisplayWithDisplayMode(config, id, mode, nil).rawValue
+  }
+
+  func complete() -> Int32 {
+    guard let config else { return CGError.failure.rawValue }
+    self.config = nil
+    return CGCompleteDisplayConfiguration(config, .forSession).rawValue
+  }
+
+  func cancel() {
+    guard let config else { return }
+    self.config = nil
+    _ = CGCancelDisplayConfiguration(config)
+  }
+
+  func current() -> ReshapeMode? { CGDisplayCopyDisplayMode(id).map(VirtualDisplay.reshapeMode) }
 }
 
 // Every slot's display. Slot 0 is what a request without "slot" means (older callers).

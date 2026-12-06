@@ -115,10 +115,12 @@ gives it an app display).
   4320 px, 1.5x the first size, at most 8192 px) that holds every phone and tablet shape in both
   orientations. A new shape for a live slot 0 is `createDisplay {reshape: true}`: the helper applies the
   new modes to the same display, which keeps its id and the windows on it. The reply says
-  `reshaped: true` only when macOS then shows the asked mode (width, height and pixel scale). When macOS
-  refuses the new modes, the asked mode never appears (2 s), the display configuration fails, macOS
-  shows another mode, or the new size does not fit, the helper makes the display again as before and
-  logs why. Every slot 0 reply carries `modeApplied`; the Mac keeps the size as done only when it is
+  `reshaped: true` only when macOS then shows the asked mode (width, height and pixel scale). macOS may
+  show it a while after the switch: the helper reads it back for up to 2 s, as long as it waits for the mode
+  to be listed, and answers as soon as it shows. When macOS refuses the new modes, the asked mode never
+  appears (2 s), a display configuration call fails (begin, configure or complete; a configure error cancels
+  the configuration, whatever mode macOS then shows), macOS shows another mode, or the new size does not
+  fit, the helper makes the display again as before and logs why. Every slot 0 reply carries `modeApplied`; the Mac keeps the size as done only when it is
   true, so the next apply asks for it again.
 - **Capability**: the Mac sends `extendFill: true` in `screen.state`. A viewer that sees it may send its
   new pane while sharing (rotation, fold, Split View). An older Mac does not send it, and the viewer

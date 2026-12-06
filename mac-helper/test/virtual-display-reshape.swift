@@ -2,7 +2,9 @@
 // Slot 0's in-place reshape: a stand-in display keeps its id and its windows when the new size is
 // applied in place and macOS then shows the asked mode. It falls back to making the display again
 // (windows to the main display) when macOS refuses the apply, the mode never appears, the display
-// configuration fails or macOS shows another mode. No CGVirtualDisplay, no window server.
+// configuration fails or macOS shows another mode. The mode switch itself (begin, configure, complete, then
+// the readback of the mode macOS shows) runs through VirtualDisplayReshape.switchMode with stand-in calls and a
+// clock the test turns. No CGVirtualDisplay, no window server.
 // Run: swiftc -o /tmp/virtual-display-reshape Sources/macshare-helper/VirtualDisplayReshape.swift test/virtual-display-reshape.swift && /tmp/virtual-display-reshape
 import Foundation
 
@@ -40,11 +42,20 @@ final class StandInDisplay: VirtualDisplayReshapeTarget {
   var held: ((ModeSwitch) -> Void)?
   var switches = 0
 
+  /// Set: the switch runs VirtualDisplayReshape.switchMode over these stand-in calls and this clock.
+  var configuration: StandInConfiguration?
+  var clock: TestClock?
+  var log: (String) -> Void = { _ in }
+
   func switchMode(to asked: ReshapeMode, done: @escaping (ModeSwitch) -> Void) {
     switches += 1
     let finish = { [self] (result: ModeSwitch) in
       if case .switched(let mode?) = result { size = mode.pixels }
       done(result)
+    }
+    if let configuration, let clock {
+      return VirtualDisplayReshape.switchMode(configuration, to: asked, still: { [self] in live },
+                                              after: clock.after, log: log, then: finish)
     }
     if holdSwitch { held = finish; return }
     finish(modeResult?(asked) ?? .switched(asked))
@@ -60,6 +71,51 @@ final class StandInDisplay: VirtualDisplayReshapeTarget {
     size = next
     envelope = VirtualDisplayReshape.envelope(for: next)
     live = true
+  }
+}
+
+/// Time for VirtualDisplayReshape.switchMode's `after`: nothing runs until the test turns it.
+final class TestClock {
+  private(set) var now = 0.0
+  private var queue: [(at: Double, run: () -> Void)] = []
+
+  func after(_ seconds: Double, _ run: @escaping () -> Void) { queue.append((now + seconds, run)) }
+
+  /// Runs everything due, in time order, until nothing is left.
+  func run() {
+    while let i = queue.indices.min(by: { queue[$0].at < queue[$1].at }) {
+      let next = queue.remove(at: i)
+      now = next.at
+      next.run()
+    }
+  }
+}
+
+/// CoreGraphics' part of one mode switch: each call's code (0 = success) and the mode macOS shows over time.
+final class StandInConfiguration: ModeConfiguration {
+  var beginCode: Int32 = 0
+  var configureCode: Int32 = 0
+  var completeCode: Int32 = 0
+  var calls: [String] = []
+  let clock: TestClock
+  let before: ReshapeMode // what macOS shows until showsAt
+  let shown: ReshapeMode // what it shows from showsAt on
+  let showsAt: Double? // nil: never
+
+  init(clock: TestClock, before: ReshapeMode, shown: ReshapeMode, showsAt: Double?) {
+    self.clock = clock
+    self.before = before
+    self.shown = shown
+    self.showsAt = showsAt
+  }
+
+  func begin() -> Int32 { calls.append("begin"); return beginCode }
+  func configure() -> Int32 { calls.append("configure"); return configureCode }
+  func complete() -> Int32 { calls.append("complete"); return completeCode }
+  func cancel() { calls.append("cancel") }
+  func current() -> ReshapeMode? {
+    if let showsAt, clock.now >= showsAt - 1e-9 { return shown }
+    return before
   }
 }
 
@@ -181,6 +237,65 @@ struct VirtualDisplayReshapeTest {
     check(reshape(gone, 2064, 2752) == [.recreated] && gone.applies == 0, "no live display: made")
     check(VirtualDisplayReshape.step(envelope: 4320, next: ReshapePixels(width: 0, height: 10)) == .create,
           "a zero side never reconfigures")
+
+    // The mode switch's own calls (VirtualDisplayReshape.switchMode), the native adapter's seam. Rotating an iPad
+    // pane in place: begin, configure, complete, then the readback of the mode macOS shows.
+    let landscape = ReshapeMode(width: 1376, height: 1032, pixelWidth: 2752, pixelHeight: 2064)
+    func switched(_ setup: (StandInConfiguration) -> Void = { _ in }, showsAt: Double?,
+                  shown: ReshapeMode? = nil) -> (StandInDisplay, StandInConfiguration, TestClock, [ReshapeOutcome], Double) {
+      logged = []
+      let clock = TestClock()
+      let config = StandInConfiguration(clock: clock, before: landscape, shown: shown ?? rotated, showsAt: showsAt)
+      setup(config)
+      let d = StandInDisplay(id: 21, size: landscape.pixels, windows: ["Keynote"])
+      d.configuration = config
+      d.clock = clock
+      d.log = log
+      var outcomes: [ReshapeOutcome] = []
+      var at = -1.0
+      VirtualDisplayReshape.reshape(d, to: rotated, log: log) { outcomes.append($0); at = clock.now }
+      clock.run()
+      return (d, config, clock, outcomes, at)
+    }
+
+    // macOS rejects the configure call, completes an empty configuration, and still shows a mode with the asked
+    // geometry (a change of refresh rate only, say): not applied. Cancelled, logged, made again.
+    let (rejected, rejectedCalls, _, rejectedOutcome, _) = switched({ $0.configureCode = 1001 }, showsAt: 0)
+    check(rejectedOutcome == [.fellBack], "a configure error with the asked geometry shown: not reshaped")
+    check(rejected.makes == 1 && rejected.id != 21, "a configure error: made again")
+    check(rejectedCalls.calls == ["begin", "configure", "cancel"], "a configure error cancels the configuration, nothing completed")
+    check(logged.contains { $0.contains("configure 1001") } &&
+          logged.contains { $0.contains("not applied") && $0.contains("configuration failed (1001)") },
+          "a configure error is logged with its code")
+
+    // Begin or complete failing is configFailed too, as before.
+    let (_, beginCalls, _, beginOutcome, _) = switched({ $0.beginCode = 1000 }, showsAt: 0)
+    check(beginOutcome == [.fellBack] && beginCalls.calls == ["begin"], "a begin error: made again, nothing configured")
+    let (_, completeCalls, _, completeOutcome, _) = switched({ $0.completeCode = 1004 }, showsAt: 0)
+    check(completeOutcome == [.fellBack] && completeCalls.calls == ["begin", "configure", "complete"],
+          "a complete error: made again")
+
+    // macOS shows the new mode 1 s after the switch: applied in place, answered then, not after the whole wait.
+    let (slow, slowCalls, _, slowOutcome, slowAt) = switched(showsAt: 1.0)
+    check(slowOutcome == [.reshaped], "a mode that shows at 1 s is applied in place")
+    check(slow.makes == 0 && slow.id == 21 && slow.windows == ["Keynote"] && slow.mainDisplayWindows.isEmpty,
+          "a mode that shows late keeps the display and its windows")
+    check(abs(slowAt - 1.0) < 1e-6, "answered as soon as the mode shows (at \(slowAt) s)")
+    check(slowCalls.calls == ["begin", "configure", "complete"], "one configuration, completed")
+
+    // At once: answered at once.
+    let (_, _, _, nowOutcome, nowAt) = switched(showsAt: 0)
+    check(nowOutcome == [.reshaped] && nowAt == 0, "a mode shown at once: applied at once")
+
+    // Never shown: the readback waits as long as the mode wait (2 s), then falls back.
+    let (never, _, _, neverOutcome, neverAt) = switched(showsAt: nil)
+    check(neverOutcome == [.fellBack] && never.makes == 1, "a mode that never shows: made again")
+    check(abs(neverAt - VirtualDisplayReshape.modeWait) < 1e-6 && VirtualDisplayReshape.modeWait == 2.0,
+          "the readback gives up after 2 s (at \(neverAt) s)")
+
+    // Another mode shows (the 1x one): not applied, after the wait.
+    let (_, _, _, otherOutcome, _) = switched(showsAt: 0, shown: ReshapeMode(width: 2064, height: 2752, pixelWidth: 2064, pixelHeight: 2752))
+    check(otherOutcome == [.fellBack], "another mode shown: made again")
 
     if failures != 0 {
       FileHandle.standardError.write(Data("virtual-display-reshape: \(failures) failed\n".utf8))
