@@ -150,7 +150,8 @@ class Apps extends EventEmitter {
     const a = w && this.launched.get(w.id);
     if (!a || !a.rz) return false;
     a.skip.add(wid);
-    this._sendBack(a, wid);
+    const on = this.sentOn; // its size in points, from the display its rectangle was cropped from
+    this._sendBack(a, wid, on ? { w: w.w * on.bounds.width, h: w.h * on.bounds.height } : null);
     this.lastKey = '';
     return true;
   }
@@ -227,22 +228,30 @@ class Apps extends EventEmitter {
 
   // One ReZume window back where it was (else on the main display). A place on TwinDesk's display while a phone
   // or tablet shows it is not used: the main display then too, so nothing lands on the phone's picture by itself.
-  _sendBack(a, wid) {
+  // size: {w, h} in points when its place is not known.
+  _sendBack(a, wid, size = null) {
     const home = a.home.get(wid);
     a.home.delete(wid);
-    const h = home && !this._onPhoneSlot0(home) ? home : this._spareSpot();
+    const h = home && !this._onPhoneSlot0(home) ? home : this._spareSpot(home || size);
     if (h) this.helper.request('appPlace', { wid, x: h.x, y: h.y }).catch(() => {});
   }
 
-  // Where a ReZume window goes back when its own place is unknown or on the phone's picture: the main display, as
-  // before. A Mac without a monitor of its own has slot 0 as its main display, so while a phone shows slot 0 it goes
-  // to another real display instead, and with none it stays where it is (null).
-  _spareSpot() {
-    const areas = [require('electron').screen.getPrimaryDisplay().workArea,
-      ...this.displays.list().filter((d) => !d.virtual && !d.extra).map((d) => d.bounds)];
+  // Where a ReZume window goes back when its own place is unknown or on the phone's picture: the main display's
+  // work area, 60 pt in, as before. While a phone shows slot 0 the whole window ({w, h}, points) must stay off it:
+  // it is kept inside the available area (work area) of the main display, else of another real display (a Mac
+  // without a monitor of its own has slot 0 as its main display), and where it fits on none it stays where it is
+  // (null).
+  _spareSpot(size) {
+    const { screen } = require('electron');
+    const main = screen.getPrimaryDisplay().workArea;
+    if (!this.displays.phoneOnSlot0 || !this.displays.phoneOnSlot0()) return main ? { x: main.x + 60, y: main.y + 60 } : null;
+    const available = new Map((screen.getAllDisplays ? screen.getAllDisplays() : []).map((d) => [d.id, d.workArea]));
+    const areas = [main, ...this.displays.list().filter((d) => !d.virtual && !d.extra).map((d) => available.get(d.id) || d.bounds)];
+    const w = (size && size.w) || 1, h = (size && size.h) || 1;
     for (const r of areas) {
-      const spot = r && { x: r.x + 60, y: r.y + 60 };
-      if (spot && !this._onPhoneSlot0(spot)) return spot;
+      if (!r || w > r.width || h > r.height) continue; // it does not fit there
+      const spot = { x: Math.max(r.x, Math.min(r.x + 60, r.x + r.width - w)), y: Math.max(r.y, Math.min(r.y + 60, r.y + r.height - h)), w, h };
+      if (!this._onPhoneSlot0(spot)) return { x: spot.x, y: spot.y };
     }
     return null;
   }

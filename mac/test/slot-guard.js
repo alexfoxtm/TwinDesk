@@ -221,12 +221,13 @@ test('a phone that opens slot 0 during ReZume\'s window lookup gets nothing plac
   } finally { cleanup(displays); }
 });
 
-// apps.js reads the main display's work area when it brings a window back (electron at that moment).
+// apps.js reads the main display's work area when it brings a window back (electron at that moment), and the
+// others' (available: [{id, workArea}]) when it keeps a window off slot 0.
 const workArea = { x: 0, y: 25, width: 1512, height: 957 };
-function withElectron(fn) {
+function withElectron(fn, available = []) {
   const load = Module._load;
   Module._load = function (request) {
-    if (request === 'electron') return { screen: { getPrimaryDisplay: () => ({ workArea }) } };
+    if (request === 'electron') return { screen: { getPrimaryDisplay: () => ({ workArea }), getAllDisplays: () => available } };
     return load.apply(this, arguments);
   };
   try { return fn(); } finally { Module._load = load; }
@@ -361,5 +362,55 @@ test('with slot 0 as the only display, a ReZume return while a phone shows it pl
     a.skip.clear();
     withElectron(() => apps._unfollow(9));
     assert.deepEqual(places, [{ wid: 9, x: workArea.x + 60, y: workArea.y + 60 }]);
+  } finally { cleanup(displays); }
+});
+
+// A ReZume window kept off slot 0 goes back wholly inside the spare display's available area (its work area): a
+// 950 pt window on a 1000 pt monitor right next to slot 0 is not placed 60 pt in, which would put 10 pt on the
+// phone's picture. One that fits on no real display stays where it is.
+test('a ReZume return keeps the whole window inside the spare display\'s available area, off slot 0', async () => {
+  const monitor = display(2, -1000, 1000, 800); // right next to slot 0, the main display at x 0
+  const { displays, settings } = await withMainSlot0(monitor);
+  try {
+    const available = [{ id: 2, workArea: { x: -1000, y: 0, width: 1000, height: 740 } }]; // its Dock below
+    const places = [];
+    let size = { w: 950, h: 160 };
+    const helper = { request: async (cmd, args) => {
+      if (cmd === 'appWindows') return { windows: [{ wid: 9, pid: 72, x: 40, y: 80, ...size }] }; // on slot 0
+      if (cmd === 'appPlace') places.push(args);
+      return {};
+    } };
+    const server = Object.assign(new EventEmitter(), { current: { os: 'windows' }, sendToClient: () => true });
+    const target = displays.list().find((d) => d.id === 2); // the PC is shown the monitor
+    const apps = new Apps({ server, helper, displays, stream: { view: {}, captureTarget: () => target }, getSettings: () => settings });
+    const slot0 = displays.virtualBounds();
+    const returned = async (action) => {
+      displays.phoneView('phone', null);
+      server.current = { os: 'windows' };
+      places.length = 0;
+      const a = { pid: 72, rz: true, skip: new Set(), home: new Map() };
+      apps.launched.set('com.example.Two', a);
+      await apps._rzOnto(a);
+      assert.deepEqual(places, [{ wid: 9, x: -960, y: 60 }], 'onto the PC\'s display');
+      apps.windows = [{ wid: 9, id: 'com.example.Two' }];
+      displays.phoneView('phone', () => 5); // a phone opens slot 0
+      places.length = 0;
+      withElectron(() => {
+        if (action === 'close copy') server.emit(`t:${require('../../shared/protocol.js').T.APP_CLOSE}`, { wid: 9 });
+        else if (action === 'stop ReZume') apps.unadopt();
+        else { server.current = null; server.emit('closed'); }
+      }, available);
+      return places.slice();
+    };
+    for (const action of ['close copy', 'stop ReZume', 'PC gone']) {
+      const [p, ...more] = await returned(action);
+      assert.deepEqual(more, []);
+      assert.deepEqual(p, { wid: 9, x: -950, y: 60 }, `${action}: inside the monitor`);
+      assert.ok(p.x + size.w <= slot0.x, `${action}: no part on slot 0`);
+    }
+    size = { w: 300, h: 700 }; // taller than the work area leaves 60 pt in: kept above the Dock
+    assert.deepEqual(await returned('close copy'), [{ wid: 9, x: -940, y: 40 }]);
+    size = { w: 1100, h: 160 }; // wider than the monitor: it fits nowhere off slot 0, so it stays where it is
+    assert.deepEqual(await returned('stop ReZume'), []);
   } finally { cleanup(displays); }
 });

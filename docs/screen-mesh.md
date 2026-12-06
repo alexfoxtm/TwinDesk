@@ -145,9 +145,9 @@ gives it an app display).
   capture restarts, ahead of the new picture's offer, and windows looked up meanwhile are not sent; the next
   look opens them on the new display, so a window already open never shows a crop of the new picture. Where a window goes is read as it is placed, so a phone that opens slot 0 during ReZume's
   window lookup gets nothing. A ReZume window whose place here was on slot 0 goes back to the main display
-  instead while a phone shows slot 0 (its copy closed, ReZume stopped, the PC gone). When the main display is
-  slot 0 itself (a Mac without a monitor of its own as main), it goes to another real display, or stays
-  where it is if there is none. Nothing already on
+  instead while a phone shows slot 0 (its copy closed, ReZume stopped, the PC gone). While a phone shows slot 0 the
+  whole window is kept inside a real display's work area (the main display's, else another's: a Mac
+  without a monitor of its own has slot 0 as its main display), and one that fits on none stays where it is. Nothing already on
   slot 0 is moved off it. Only
   a phone's own pane reshapes it: a computer's viewer never does, and Web Extend works only while sharing
   is off. In Multi-device an unselected device on slot 0 gets `extendFill` in its own `screen.state` and
