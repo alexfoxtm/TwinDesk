@@ -1099,6 +1099,12 @@ class LaneMesh {
     if (d) d.hold(on);
   }
 
+  // Not driven by `id` any more: resets native lane driven state and discards held moves without draining.
+  home(id) {
+    const d = this._driven(id);
+    if (d) d.home();
+  }
+
   // Pinged more often while driving or driven, on the partner's lane only.
   active(on) {
     const p = this.o.partner();

@@ -986,6 +986,8 @@ class Kvm extends EventEmitter {
     this._setMode('driven', '');
     this._send(from, { t: P.T.KVM_ACCEPT, route: m.route });
     this.lanes.take(from, m.route); // the lane's totals start again (a move that came ahead goes now)
+    this._drivenLaneHomedEpoch = null;
+    this._drivenLaneHomedId = null;
     if (first) this.input.releaseAll();
     this.drivenMouse = m.mouse !== false;
     if (m.mouse !== false) {
@@ -1125,10 +1127,25 @@ class Kvm extends EventEmitter {
     return true;
   }
 
-  _discardDeferredPortalInput(p) {
+  _homeDrivenLane(id) {
+    if (!id || !this.lanes || !this.lanes.home) return;
+    const epoch = this.drivenEpoch || 0;
+    if (this._drivenLaneHomedEpoch === epoch && this._drivenLaneHomedId === id) return;
+    this._drivenLaneHomedEpoch = epoch;
+    this._drivenLaneHomedId = id;
+    this.lanes.home(id);
+  }
+
+  _discardDeferredPortalInput(p, teardown = false) {
     if (!p) return;
     p.deferredInput = null;
-    this._setPortalLaneHold(p, false);
+    const wasHeld = !!p.laneHeld;
+    p.laneHeld = false;
+    if (teardown || (wasHeld && (this.mode !== 'driven' || this.partner !== p.from))) {
+      this._homeDrivenLane(p.from);
+      return;
+    }
+    if (wasHeld && this.lanes && this.lanes.hold) this.lanes.hold(p.from, false);
   }
 
   _flushDeferredPortalInput(p) {
@@ -1169,7 +1186,7 @@ class Kvm extends EventEmitter {
       this.helper.send('portalReturnCancel', { token: p.token, denied: false });
     }
     if (flushDeferred) this._flushDeferredPortalInput(p);
-    else this._discardDeferredPortalInput(p);
+    else this._discardDeferredPortalInput(p, true);
   }
 
   _armPortalCheckTimer(pending, delayMs) {
@@ -1402,7 +1419,7 @@ class Kvm extends EventEmitter {
           else this._discardDeferredPortalInput(p);
           return;
         }
-        this._discardDeferredPortalInput(p);
+        this._discardDeferredPortalInput(p, true);
         if (this.helper && this.helper.running !== false) {
           this.helper.send('portalReturnFinish', { token: p.token, portal: hit.portal });
         }
@@ -1606,9 +1623,11 @@ class Kvm extends EventEmitter {
   // Rows 8b / 9b: stop being driven.
   _drivenHome(message) {
     if (this.mode !== 'driven') return;
+    const partner = this.partner;
     this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
     this.pendingPortalFallback = null;
     this._cancelPortalCheck(true, false);
+    if (partner) this._homeDrivenLane(partner);
     this.drivenEpoch = (this.drivenEpoch || 0) + 1;
     this.drivenPortalChord = false;
     if (this.injectMoves && this.injectMoves.drop) this.injectMoves.drop();

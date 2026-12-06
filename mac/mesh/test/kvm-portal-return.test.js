@@ -1922,4 +1922,176 @@ test('build120 finder-release race: left-up during prepare has one owner across 
   }
 });
 
+test('build120 native lane teardown vs flush: accept/release home native lane without draining hold, continuing fences flush via hold(false)', async () => {
+  const { LaneMesh } = require('../../../shared/inputlane.js');
+
+  // 1. LaneMesh.home(id) sends native lane op "driven" with route 0 (discards held_d in Rust without emitting Out::Move).
+  {
+    const natCmds = [];
+    const fakeLane = Object.assign(new EventEmitter(), {
+      started: true,
+      native: true,
+      nativeSend(op, args) { natCmds.push({ op, ...args }); },
+      active() {},
+    });
+    const mesh = new LaneMesh({
+      lane: () => fakeLane,
+      il: () => fakeLane,
+      partner: () => 'P1',
+      route: () => 1,
+      move() {},
+      deliver() {},
+    });
+    mesh.attach('P1');
+    mesh.take('P1', 1);
+    mesh.hold('P1', true);
+    mesh.home('P1');
+    assert.deepStrictEqual(natCmds, [
+      { op: 'driven', route: 1, speed: 1 },
+      { op: 'hold', on: true },
+      { op: 'driven', route: 0, speed: 1 },
+    ]);
+  }
+
+  // 2. Kvm sequencing: accept/release call lanes.home before portalReturnFinish/releaseAll (never lanes.hold(false));
+  //    timeout/lock/replace flush k.mu first then call lanes.hold(false) (never lanes.home).
+  const { A, B, a, b } = await setupPair();
+  try {
+    const rule = { id: 'pLane', source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
+    assert.ok(a.kvm.setPortals([rule], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'back';
+    a.settings.kvm.resistancePx = 0;
+    b.settings.kvm.resistancePx = 0;
+    a.kvm.config();
+    a.helper.physKey('MetaLeft', true);
+    a.helper.physKey('KeyK', true);
+
+    const timeline = [];
+    const origWrite = b.helper._write.bind(b.helper);
+    b.helper._write = (obj) => {
+      timeline.push(obj.cmd === 'inject' && obj.ev ? `inject:${obj.ev.t}` : obj.cmd);
+      return origWrite(obj);
+    };
+    const origHold = b.kvm.lanes.hold.bind(b.kvm.lanes);
+    const origHome = b.kvm.lanes.home.bind(b.kvm.lanes);
+    b.kvm.lanes.hold = (id, on) => { timeline.push(`lane.hold:${on}`); return origHold(id, on); };
+    b.kvm.lanes.home = (id) => { timeline.push('lane.home'); return origHome(id); };
+
+    const enterDrag = async () => {
+      a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+      await waitFor(() => b.kvm.mode === 'driven', 'B driven');
+      b.helper.pointer = { x: 99, y: 50 };
+      b.helper.heldButtons.add(0);
+      b.helper.finderDragPaths = ['/tmp/lane-teardown.pdf'];
+      b.helper.twinDeskDragActive = false;
+    };
+
+    // 2a. Accepted handback: lane.hold:true -> lane.home -> portalReturnFinish (once, zero lane.hold:false).
+    await enterDrag();
+    let resolveAccept = null;
+    b.helper.commitHook = (_args, doCommit) => {
+      const out = doCommit();
+      return new Promise((res) => { resolveAccept = () => res(out); });
+    };
+    timeline.length = 0;
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!resolveAccept, 'accept commit in flight');
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    const beforeAccept = timeline.length;
+    resolveAccept();
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'accepted return completed');
+    const acceptAfter = timeline.slice(beforeAccept);
+    assert.ok(timeline.slice(0, beforeAccept).includes('lane.hold:true'));
+    assert.strictEqual(acceptAfter.filter((x) => x === 'lane.home').length, 1, 'accepted handback homes driven lane once');
+    assert.ok(acceptAfter.indexOf('lane.home') < acceptAfter.indexOf('portalReturnFinish'), 'lane.home precedes portalReturnFinish');
+    assert.ok(!acceptAfter.includes('lane.hold:false'), 'accepted handback never drains held moves via lane.hold:false');
+
+    // 2b. Connected kvm.release: portalReturnCancel -> lane.home -> releaseAll (once, zero lane.hold:false).
+    await enterDrag();
+    let resolveRel = null;
+    b.helper.commitHook = (_args, doCommit) => {
+      const out = doCommit();
+      return new Promise((res) => { resolveRel = () => res(out); });
+    };
+    timeline.length = 0;
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!resolveRel, 'release commit in flight');
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    const beforeRel = timeline.length;
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'release returned home');
+    const relAfter = timeline.slice(beforeRel);
+    assert.strictEqual(relAfter.filter((x) => x === 'lane.home').length, 1, 'connected release homes driven lane once');
+    assert.ok(relAfter.indexOf('lane.home') < relAfter.indexOf('releaseAll'), 'lane.home precedes releaseAll');
+    assert.ok(!relAfter.includes('lane.hold:false'), 'connected release never drains held moves via lane.hold:false');
+    resolveRel();
+
+    // 2c. Continuing fences (lock, replace, timeout): inject k.mu BEFORE lane.hold:false, zero lane.home.
+    await enterDrag();
+    let resolveLock = null;
+    b.helper.commitHook = (_args, doCommit) => {
+      const out = doCommit();
+      return new Promise((res) => { resolveLock = () => res(out); });
+    };
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!resolveLock, 'lock commit in flight');
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    const beforeLock = timeline.length;
+    b.kvm.setLocked(true);
+    const lockAfter = timeline.slice(beforeLock);
+    assert.ok(lockAfter.includes('inject:k.mu') && lockAfter.includes('lane.hold:false'));
+    assert.ok(lockAfter.indexOf('inject:k.mu') < lockAfter.indexOf('lane.hold:false'), 'lock injects k.mu before releasing lane hold');
+    assert.ok(!lockAfter.includes('lane.home'), 'lock keeps driven lane active');
+    resolveLock();
+    b.kvm.setLocked(false);
+
+    b.helper.heldButtons.add(0);
+    let resolveRep = null;
+    b.helper.commitHook = (_args, doCommit) => {
+      const out = doCommit();
+      return new Promise((res) => { resolveRep = () => res(out); });
+    };
+    const oldRoute = b.kvm.peerRoute;
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => !!resolveRep, 'replace commit in flight');
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    const beforeRep = timeline.length;
+    b.kvm._onTake({ route: oldRoute + 1, mouse: true, side: 'left' }, A.id);
+    const repAfter = timeline.slice(beforeRep);
+    assert.ok(repAfter.indexOf('inject:k.mu') < repAfter.indexOf('lane.hold:false'), 'replace injects k.mu before releasing lane hold');
+    assert.ok(!repAfter.includes('lane.home'), 'replace keeps driven lane active');
+    resolveRep();
+    b.helper.commitHook = null;
+    b.kvm._drivenHome('');
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'synced home after synthetic replace');
+
+    await enterDrag();
+    b.kvm.portalCommitTimeoutMs = 45;
+    b.helper.commitHook = (_args, doCommit) => sleep(100).then(() => doCommit());
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => b.kvm.pendingPortalCheck && b.kvm.pendingPortalCheck.phase === 'committing', 'timeout commit in flight');
+    b.kvm._onK({ t: T.K_UP, b: 0 }, A.id);
+    b.kvm._onK({ t: T.K_MOVE, dx: 0, dy: 20 }, A.id);
+    const beforeTo = timeline.length;
+    await sleep(130);
+    const toAfter = timeline.slice(beforeTo);
+    assert.ok(toAfter.indexOf('inject:k.mu') < toAfter.indexOf('lane.hold:false'), 'timeout injects k.mu before releasing lane hold');
+    assert.ok(!toAfter.includes('lane.home'), 'timeout keeps driven lane active');
+
+    b.kvm.portalCommitTimeoutMs = undefined;
+    b.helper.commitHook = null;
+    b.kvm._drivenHome('');
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'cleaned up');
+  } finally {
+    close(A, B);
+  }
+});
+
 runTests(tests);
