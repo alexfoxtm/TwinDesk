@@ -1,5 +1,6 @@
 // TwinDesk — GPL-3.0, see LICENSE.
-// The iPhone keyboard after a tap in a Mac text field: which taps are numbered, which answers open it.
+// The viewer's keyboard for a Mac's screen (NativeKeyboard) and an iPhone's tap in a Mac text field
+// (TextFocusProbe): which taps are numbered, which answers open it, when it is secure, where it may type.
 // Run: swiftc -o /tmp/text-focus ios/TwinDesk/Core/TextFocus.swift ios/test/text-focus.swift && /tmp/text-focus
 import Foundation
 
@@ -17,62 +18,60 @@ struct TextFocusTest {
             (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
         }
         let link = UUID()
-        let scope = TextFocusScope(link: link, computer: "mac-1", session: 4, inputEpoch: 9)
+        let scope = TextFocusScope(link: link, computer: "mac-1", session: 4, inputEpoch: 9, capture: 3)
         let down = page(#"{"t":"in.md","x":0.5,"y":0.25,"b":0,"session":4,"inputEpoch":9}"#)
-        let up = page(#"{"t":"in.mu","x":0.5,"y":0.25,"b":0,"session":4,"inputEpoch":9}"#)
+        let up = page(#"{"t":"in.mu","x":0.5,"y":0.25,"b":0,"tap":true,"session":4,"inputEpoch":9}"#)
+        let downPw = page(#"{"t":"in.md","x":0.5,"y":0.45,"b":0}"#)
+        let upPw = page(#"{"t":"in.mu","x":0.5,"y":0.45,"b":0,"tap":true}"#)
+        let keyDown = page(#"{"t":"in.kd","code":"KeyB"}"#)
+        let keyUp = page(#"{"t":"in.ku","code":"KeyB"}"#)
+
+        // ---- TextFocusProbe: which releases are numbered ----
         func tapped(_ p: inout TextFocusProbe, at t: Double = 10, allowed: Bool = true, scope s: TextFocusScope? = nil) -> Int? {
             _ = p.outgoing(down, scope: s ?? scope, now: t, allowed: allowed)
             return p.outgoing(up, scope: s ?? scope, now: t + 0.08, allowed: allowed)
         }
-
-        // A tap in a field: numbered; the Mac's answer for it opens the keyboard once.
         var p = TextFocusProbe()
-        let token = tapped(&p)
-        check(token == 1, "a tap is numbered")
-        check(p.accept(1, scope: scope, now: 10.4, allowed: true), "its answer opens the keyboard")
+        check(tapped(&p) == 1, "a marked tap is numbered")
+        check(p.accept(1, scope: scope, now: 10.4, allowed: true), "its answer counts")
         check(!p.accept(1, scope: scope, now: 10.5, allowed: true), "only once")
         check(tapped(&p, at: 20) == 2, "the next tap gets the next number")
 
-        // Not a tap: nothing is numbered.
         p = TextFocusProbe()
         _ = p.outgoing(down, scope: scope, now: 10, allowed: true)
-        check(p.outgoing(page(#"{"t":"in.mu","x":0.6,"y":0.25,"b":0}"#), scope: scope, now: 10.2, allowed: true) == nil, "a drag")
+        check(p.outgoing(page(#"{"t":"in.mu","x":0.5,"y":0.25,"b":0}"#), scope: scope, now: 10.05, allowed: true) == nil,
+              "a release the page did not mark (Android's page, an older page) is not numbered")
+        // The release viewer.js sends when a drag is cancelled, as captured from the shipping page: press,
+        // a move 6 % away, a move back, release. No mark, and a move came between: never a tap.
+        p = TextFocusProbe()
+        for m in [page(#"{"t":"in.mm","x":0.5,"y":0.5}"#), page(#"{"t":"in.md","x":0.5,"y":0.5,"b":0}"#),
+                  page(#"{"t":"in.mm","x":0.56328125,"y":0.5}"#), page(#"{"t":"in.mm","x":0.500703125,"y":0.5}"#)] {
+            _ = p.outgoing(m, scope: scope, now: 10, allowed: true)
+        }
+        check(p.outgoing(page(#"{"t":"in.mu","x":0.500703125,"y":0.5,"b":0}"#), scope: scope, now: 10.1, allowed: true) == nil,
+              "a cancelled drag's release")
+        _ = p.outgoing(page(#"{"t":"in.md","x":0.5,"y":0.5,"b":0}"#), scope: scope, now: 11, allowed: true)
+        _ = p.outgoing(page(#"{"t":"in.mm","x":0.5,"y":0.5}"#), scope: scope, now: 11.05, allowed: true)
+        check(p.outgoing(page(#"{"t":"in.mu","x":0.5,"y":0.5,"b":0,"tap":true}"#), scope: scope, now: 11.1, allowed: true) == nil,
+              "even a marked release after a move")
         _ = p.outgoing(down, scope: scope, now: 10, allowed: true)
         check(p.outgoing(up, scope: scope, now: 10.9, allowed: true) == nil, "a long press")
         _ = p.outgoing(page(#"{"t":"in.md","x":0.5,"y":0.25,"b":2}"#), scope: scope, now: 10, allowed: true)
-        check(p.outgoing(page(#"{"t":"in.mu","x":0.5,"y":0.25,"b":2}"#), scope: scope, now: 10.05, allowed: true) == nil, "a secondary click")
-        check(p.outgoing(up, scope: scope, now: 11, allowed: true) == nil, "a release with no press (a cancelled touch)")
+        check(p.outgoing(page(#"{"t":"in.mu","x":0.5,"y":0.25,"b":2,"tap":true}"#), scope: scope, now: 10.05, allowed: true) == nil, "a secondary click")
+        check(p.outgoing(up, scope: scope, now: 11, allowed: true) == nil, "a release with no press")
         _ = p.outgoing(down, scope: scope, now: 10, allowed: true)
-        check(p.outgoing(page(#"{"t":"in.mm","x":0.505,"y":0.25}"#), scope: scope, now: 10.03, allowed: true) == nil, "a move")
-        check(p.outgoing(page(#"{"t":"in.mu","x":0.505,"y":0.25,"b":0}"#), scope: scope, now: 10.06, allowed: true) == 1,
-              "a touchpad tap that slid a hair is still a tap")
-        let edge = TextFocusScope(link: link, computer: "mac-1", session: nil, inputEpoch: nil)
-        _ = p.outgoing(page(#"{"t":"in.md","x":1,"y":0,"b":0}"#), scope: edge, now: 30, allowed: true)
-        check(p.outgoing(page(#"{"t":"in.mu","x":1,"y":0,"b":0}"#), scope: edge, now: 30.05, allowed: true) == 2,
-              "a tap at the picture's edge, on a Mac without input epochs")
-
-        // Not allowed (an iPad, a hardware keyboard, input off, view only, not in front): never numbered,
-        // and an answer that comes after it stopped being allowed opens nothing.
-        p = TextFocusProbe()
+        check(p.outgoing(page(#"{"t":"in.mu","x":0.6,"y":0.25,"b":0,"tap":true}"#), scope: scope, now: 10.05, allowed: true) == nil, "far from its press")
         check(tapped(&p, allowed: false) == nil, "not allowed: not numbered")
-        check(!p.accept(1, scope: scope, now: 10.3, allowed: true), "an answer for a number never sent")
-        check(tapped(&p) == 1, "allowed again")
-        check(!p.accept(1, scope: scope, now: 10.3, allowed: false), "allowed no more when it answers")
-        check(!p.accept(1, scope: scope, now: 10.35, allowed: true), "and that tap is forgotten")
-
-        // Stale: an answer for another link, computer, grant or display, too late, or for an older tap.
-        let others = [TextFocusScope(link: UUID(), computer: "mac-1", session: 4, inputEpoch: 9),
-                      TextFocusScope(link: link, computer: "mac-2", session: 4, inputEpoch: 9),
-                      TextFocusScope(link: link, computer: "mac-1", session: 5, inputEpoch: 9),
-                      TextFocusScope(link: link, computer: "mac-1", session: 4, inputEpoch: 10), nil]
+        let others = [TextFocusScope(link: UUID(), computer: "mac-1", session: 4, inputEpoch: 9, capture: 3),
+                      TextFocusScope(link: link, computer: "mac-2", session: 4, inputEpoch: 9, capture: 3),
+                      TextFocusScope(link: link, computer: "mac-1", session: 5, inputEpoch: 9, capture: 3),
+                      TextFocusScope(link: link, computer: "mac-1", session: 4, inputEpoch: 10, capture: 3),
+                      TextFocusScope(link: link, computer: "mac-1", session: 4, inputEpoch: 9, capture: 4), nil]
         for (i, other) in others.enumerated() {
             p = TextFocusProbe()
             let n = tapped(&p) ?? -1
-            check(!p.accept(n, scope: other, now: 10.3, allowed: true), "another scope \(i)")
+            check(!p.accept(n, scope: other, now: 10.3, allowed: true), "an answer in another scope \(i)")
         }
-        p = TextFocusProbe()
-        _ = p.outgoing(down, scope: scope, now: 10, allowed: true)
-        check(p.outgoing(up, scope: others[3], now: 10.05, allowed: true) == nil, "the grant changed during the press")
         p = TextFocusProbe()
         let late = tapped(&p) ?? -1
         check(!p.accept(late, scope: scope, now: 13, allowed: true), "too late")
@@ -81,22 +80,112 @@ struct TextFocusTest {
         let second = tapped(&p, at: 10.2) ?? -1
         check(!p.accept(first, scope: scope, now: 10.4, allowed: true), "an older tap's answer")
         check(p.accept(second, scope: scope, now: 10.45, allowed: true), "the latest tap's answer")
-        for (name, json) in [("a press", #"{"t":"in.md","x":0.1,"y":0.1,"b":0}"#), ("a scroll", #"{"t":"in.wh","dx":0,"dy":4}"#),
-                             ("touches", #"{"t":"in.tc","p":[]}"#), ("a key", #"{"t":"in.kd","code":"KeyA"}"#)] {
-            p = TextFocusProbe()
-            let n = tapped(&p) ?? -1
-            _ = p.outgoing(page(json), scope: scope, now: 10.15, allowed: true)
-            check(!p.accept(n, scope: scope, now: 10.3, allowed: true), "\(name) after the tap drops it")
+
+        // ---- NativeKeyboard ----
+        func tap(_ k: inout NativeKeyboard, _ d: [String: Any] = down, _ u: [String: Any] = up, at t: Double, allowed: Bool = true) -> Int {
+            _ = k.outgoing(d, scope: scope, now: t, allowed: allowed)
+            return k.outgoing(u, scope: scope, now: t + 0.05, allowed: allowed) ?? -1
         }
-        p = TextFocusProbe()
-        let kept = tapped(&p) ?? -1
-        _ = p.outgoing(page(#"{"t":"in.mm","x":0.7,"y":0.7}"#), scope: scope, now: 10.15, allowed: true)
-        _ = p.outgoing(page(#"{"t":"in.ku","code":"KeyA"}"#), scope: scope, now: 10.16, allowed: true)
-        check(p.accept(kept, scope: scope, now: 10.3, allowed: true), "a cursor move or a key's release keeps it")
-        p = TextFocusProbe()
-        let dropped = tapped(&p) ?? -1
-        p.reset() // Stop, another display or desktop, a new grant, leaving the viewer, the app going away
-        check(!p.waiting && !p.accept(dropped, scope: scope, now: 10.3, allowed: true), "reset drops it")
+
+        // A tap in an ordinary field: the answer opens it at once, ordinary, for this scope only.
+        var k = NativeKeyboard()
+        var n = tap(&k, at: 10)
+        check(k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true), "the answer opens the keyboard")
+        check(k.typing(in: scope, now: 10.3) && !k.secure, "ordinary, typing in its scope")
+        k.shown()
+        for other in others { check(!k.typing(in: other, now: 10.4), "it types in no other scope") }
+
+        // (2) Ordinary keyboard open, tap a password field, type before the Mac answers: secure at the press,
+        // keys keep the check, and the answer keeps it secure.
+        _ = k.outgoing(downPw, scope: scope, now: 20, allowed: true)
+        check(k.secure, "secure from the press on, before the Mac answers")
+        n = k.outgoing(upPw, scope: scope, now: 20.05, allowed: true) ?? -1
+        check(n > 0, "the password tap is numbered")
+        _ = k.outgoing(keyDown, scope: scope, now: 20.1, allowed: true)
+        _ = k.outgoing(keyUp, scope: scope, now: 20.12, allowed: true)
+        check(k.secure && k.typing(in: scope, now: 20.12), "keys typed meanwhile go through the secure keyboard")
+        check(k.answer(n, secure: true, scope: scope, now: 20.4, allowed: true), "the answer after those keys still counts")
+        check(k.secure, "and the keyboard stays secure")
+        // Back to the ordinary field: secure until the Mac confirms it, then ordinary.
+        n = tap(&k, at: 30)
+        _ = k.outgoing(keyDown, scope: scope, now: 30.1, allowed: true)
+        check(k.secure, "still secure while the new field is unknown")
+        check(k.answer(n, secure: false, scope: scope, now: 30.3, allowed: true) && !k.secure, "ordinary once confirmed")
+        // No answer (a plain area, an older Mac, too late): it stays secure.
+        n = tap(&k, at: 40)
+        check(!k.answer(n, secure: false, scope: scope, now: 43, allowed: true) && k.secure, "a late answer leaves it secure")
+        n = tap(&k, at: 50)
+        n = tap(&k, at: 50.2) // another tap before the first's answer
+        check(k.secure, "secure while the latest tap's field is unknown")
+        check(!k.answer(n - 1, secure: false, scope: scope, now: 50.4, allowed: true) && k.secure,
+              "an older tap's ordinary answer does not make it ordinary")
+        check(k.answer(n, secure: false, scope: scope, now: 50.45, allowed: true) && !k.secure, "the latest tap's does")
+        _ = k.outgoing(down, scope: scope, now: 60, allowed: true)
+        check(!k.answer(n, secure: false, scope: scope, now: 60.1, allowed: true) && k.secure,
+              "an answer replayed after a newer press")
+
+        // (4) An answer accepted but not yet on screen: a newer press drops it, and so does its deadline.
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        check(k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true), "accepted")
+        _ = k.outgoing(down, scope: scope, now: 10.35, allowed: true)
+        check(k.open == nil && !k.typing(in: scope, now: 10.35), "a newer press before it was shown drops it")
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        _ = k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true)
+        check(!k.typing(in: scope, now: 12.6), "not shown before its deadline: not open")
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        _ = k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true)
+        k.shown()
+        _ = k.outgoing(down, scope: scope, now: 10.35, allowed: true)
+        check(k.typing(in: scope, now: 10.35) && k.secure, "once shown, a press keeps it open (secure until checked)")
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        k.dropPending() // the app went to the background
+        check(!k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true) && k.open == nil, "background drops the tap")
+
+        // (1) Stop, a lost picture, input off or a new grant: the scope ends, nothing types.
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        _ = k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true)
+        k.shown()
+        check(!k.typing(in: nil, now: 10.4), "no picture showing (Stop, lost frames, input off): no typing")
+        k.retire(unless: nil)
+        check(k.open == nil && !k.typing(in: scope, now: 10.5), "and it closes, also if the same picture returns")
+        k = NativeKeyboard()
+        _ = k.openByHand(scope: scope, now: 10)
+        k.shown()
+        k.retire(unless: others[3])
+        check(k.open == nil, "a new grant closes the keyboard opened by hand")
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        k.reset() // Stop in the toolbar
+        check(!k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true) && k.open == nil, "Stop drops the tap too")
+
+        // The Keyboard button: only with a picture; secure while a tap's field is unknown or a password field.
+        k = NativeKeyboard()
+        check(!k.openByHand(scope: nil, now: 10) && k.open == nil, "no picture: the button opens nothing")
+        check(k.openByHand(scope: scope, now: 10) && !k.secure && k.typing(in: scope, now: 99), "ordinary by default, no deadline")
+        k.close()
+        n = tap(&k, at: 20)
+        check(k.openByHand(scope: scope, now: 20.1) && k.secure, "secure while the tap's field is unknown")
+        k.close()
+        check(k.answer(n, secure: true, scope: scope, now: 20.3, allowed: true), "a password field answer opens it")
+        k.close()
+        check(k.openByHand(scope: scope, now: 25) && k.secure, "reopened by hand on that field: secure")
+        k.close()
+        n = tap(&k, at: 30)
+        _ = k.answer(n, secure: false, scope: scope, now: 30.3, allowed: true)
+        k.close()
+        check(k.openByHand(scope: scope, now: 35) && !k.secure, "on an ordinary field: ordinary")
+
+        // An iPad (or a hardware keyboard): never asks, and a press never makes its keyboard secure.
+        k = NativeKeyboard()
+        _ = k.openByHand(scope: scope, now: 10)
+        k.shown()
+        check(tap(&k, at: 11, allowed: false) == -1 && !k.secure && k.typing(in: scope, now: 11.1),
+              "not allowed: no number, the keyboard stays as it is")
 
         if failures > 0 { exit(1) }
         print("text-focus: ok")

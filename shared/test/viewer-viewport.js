@@ -251,4 +251,31 @@ function cancellationAndBounds() {
   const pos = Number(/^translate\(([^p]+)/.exec(offscreen.video.style.transform)[1]);
   assert.ok((-1500 + pos + 2000) >= 32 && (-1500 + pos + 2000) <= 968, 'tap brings the touchpad cursor into view');
 }
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior and cancellation passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+// opts.tapMark (the iOS app): a deliberate tap's release carries `tap`; a drag's, a cancelled touch's and
+// every release without the option (Android's page) do not (ios/TwinDesk/Core/TextFocus.swift).
+function tapMarks() {
+  const ups = (f) => f.sent.filter((m) => m.t === 'in.mu');
+  const f = fixture(true, 'direct', true);
+  f.recv({ t: 'opts', viewGestures: true, touch: 'direct', tap: true, tapMark: true });
+  f.pointer('pointerdown', 1, 500, 400); f.pointer('pointerup', 1, 500, 400);
+  assert.strictEqual(f.sent.at(-2).t, 'in.md');
+  assert.ok(!('tap' in f.sent.at(-2)), 'the press is not marked');
+  assert.strictEqual(ups(f).at(-1).tap, true, 'a direct tap is marked');
+  f.sent.length = 0;
+  f.pointer('pointerdown', 1, 500, 400); f.pointer('pointermove', 1, 590, 400);
+  f.pointer('pointermove', 1, 501, 400); f.pointer('pointercancel', 1, 501, 400);
+  assert.deepStrictEqual(f.sent.filter((m) => m.t === 'in.md' || m.t === 'in.mu').map((m) => m.t), ['in.md', 'in.mu']);
+  assert.ok(!('tap' in ups(f).at(-1)), 'a cancelled drag that came back is not a tap');
+  f.sent.length = 0;
+  f.pointer('pointerdown', 1, 500, 400); f.pointer('pointermove', 1, 600, 400); f.pointer('pointerup', 1, 600, 400);
+  assert.ok(ups(f).length === 1 && !('tap' in ups(f)[0]), 'a drag is not a tap');
+  const pad = fixture(true, 'pad', true);
+  pad.recv({ t: 'opts', viewGestures: true, touch: 'pad', tap: true, tapMark: true });
+  pad.pointer('pointerdown', 1, 500, 400); pad.pointer('pointerup', 1, 500, 400);
+  assert.strictEqual(ups(pad).at(-1).tap, true, 'a touchpad tap is marked');
+  const plain = fixture(true, 'direct', true);
+  plain.pointer('pointerdown', 1, 500, 400); plain.pointer('pointerup', 1, 500, 400);
+  const up = ups(plain).at(-1);
+  assert.deepStrictEqual(Object.keys(up).sort(), ['b', 't', 'x', 'y'], 'without opts.tapMark a tap is as before');
+}
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation and tap marks passed'); }).catch(e => { console.error(e); process.exitCode = 1; });

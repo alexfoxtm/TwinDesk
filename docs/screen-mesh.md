@@ -177,16 +177,24 @@ gives it an app display).
 - **The keyboard after a tap in a Mac text field** (`mac/input.js` `textFocus`, mac-helper `TextFocus.swift`,
   `ios/TwinDesk/Core/TextFocus.swift`): after injecting a tap the Mac waits 150 ms, asks its helper whether
   a text field is focused (by its accessibility role only, never its text) and sends that viewer
-  `screen.textFocus {secure}`. Android asks after every primary release and opens its keyboard. An iPhone
-  numbers a tap (`focus` on its in.mu) only while it may control this Mac's screen in front of the person
-  with no hardware keyboard, and the Mac echoes the number; the iPhone opens its own keyboard (KeyProxy,
-  no suggestions, secure for a password field) only for its latest tap, on the same link, computer and
-  input grant, within 2.5 s, once. A later press, scroll or key, a new grant, another display or desktop,
-  Stop, leaving the viewer or the app going to the background drops it. An iPad never numbers a tap, so
-  its viewer and the iPad view-only policy are unchanged. The Mac asks only after input it accepted and
-  injected (Direct: the current authenticated peer with Receive input on; Multi-device: the stream's
-  input grant and owner), so a view-only viewer never gets the hint, and a grant gone before the answer
-  drops it. The bar's Keyboard button still opens and closes the keyboard by hand.
+  `screen.textFocus {secure}`. Android asks after every primary release and opens its keyboard. On iOS the
+  viewer page marks a deliberate tap's release (`tap`, only when the app's opts ask with `tapMark`; never a
+  drag's or a cancelled touch's), and an iPhone numbers it (`focus` on that in.mu) only while it may control
+  this Mac's screen in front of the person with no hardware keyboard; the Mac echoes the number. The answer
+  for the latest tap, on the same link, computer, input grant and showing capture, within 2.5 s, opens the
+  iPhone's own keyboard (KeyProxy) at once, once; one not yet on screen when a newer press comes is dropped.
+  An iPad never numbers a tap, so its viewer and the iPad view-only policy are unchanged. The Mac asks only
+  after input it accepted and injected (Direct: the current authenticated peer with Receive input on;
+  Multi-device: the stream's input grant and owner), so a view-only viewer never gets the hint, and a grant
+  gone before the answer drops it.
+- **The viewer's keyboard** (iOS, `NativeKeyboard` in `TextFocus.swift`, `Screen.applyKeyboard`): the Keyboard
+  button is there only while this viewer's picture shows and it may control the Mac. The keyboard types only
+  into the picture it was opened for: Stop, sharing off, a lost picture, Receive input off, a new grant or
+  link closes it, and a key press after that is not sent (a key still held is released). On an iPhone, any
+  press while it is open may move the Mac's focus, so it turns secure (no suggestions, nothing learned, no
+  third-party keyboard) at once, also for keys typed before the Mac answers, and turns back only when the Mac
+  confirms the latest tap's field is not a password field. A tap the Mac never answers (plain text, an older
+  Mac) leaves it secure. The page's own input (pointer, the page's hardware keys) is unchanged.
 
 ## Dock (Android and iOS viewers of a Mac)
 
