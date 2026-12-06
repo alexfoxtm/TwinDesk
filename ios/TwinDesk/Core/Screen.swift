@@ -406,6 +406,9 @@ final class Screen: Feature {
         case "stream.input":
             inputOn = (m["on"] as? Bool) ?? true
             inputPolicy = m
+            // Input off: the Mac released every key (Direct mac/ipc.js setStreamInput, Multi-device the grant
+            // gone), so a held key's late release must not land after input is back on the same link and grant.
+            if !inputOn { heldKeys.removeAll() }
             keyboard.dropPending()
             applyKeyboard() // input off or another grant: the keyboard closes
             host?.post(m)

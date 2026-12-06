@@ -192,7 +192,7 @@ gives it an app display).
   button is there only while this viewer's picture shows and it may control the Mac. The keyboard types only
   into the picture it was opened for: Stop, sharing off, a lost picture, Receive input off, a new grant or
   link closes it, and a key press after that is not sent (a key still held is released, only to the link
-  and grant its press went to; the Mac releases a replaced grant's keys itself). On an iPhone, any press may
+  and grant its press went to and not once Receive input went off; the Mac releases those keys itself). On an iPhone, any press may
   move the Mac's focus, so the keyboard turns secure (no suggestions, nothing learned, no third-party
   keyboard) at once, or when next opened by hand, also for keys typed before the Mac answers, and turns back
   only when the Mac confirms the latest tap's field is not a password field. A tap the Mac never answers
