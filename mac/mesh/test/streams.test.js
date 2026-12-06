@@ -1143,6 +1143,77 @@ test('with global Mirror, a second viewer can pick Extend after the first, witho
   }
 });
 
+// A PC's Mac apps (its Apps tab) go with the Apps route, which stays with that PC (services.js): they open on the
+// display the PC is shown and are cropped from there, whichever device the owner selects meanwhile.
+test('a PC\'s Mac apps open on the PC\'s own display whichever device is selected', async () => {
+  const A = await node('A');
+  let apps = null;
+  try {
+    const { set, settings, displays, nativeDisplays, makeDisplay, helper } = receiveFixture(A, { realDisplays: true });
+    nativeDisplays.set(-1, makeDisplay(2, 2560, 1440, -2560, 0)); // a second monitor, left of the main display
+    settings.sharing.on = true;
+    settings.virtual.enabled = true; // global Extend: a device that follows it is shown slot 0
+    settings.apps = { onVirtual: false };
+    const create = helper.request.bind(helper);
+    helper.request = async (command, args = {}) => { // slot 0 right of the main display, not on top of it
+      const r = await create(command, args);
+      if (command === 'createDisplay' && !args.slot) Object.assign(nativeDisplays.get(0).bounds, { x: 1512, y: 0 });
+      return r;
+    };
+    await displays.applyVirtual();
+    const slot0 = displays.list().find((d) => d.virtual);
+    const monitor = displays.list().find((d) => d.id === 2);
+    assert.ok(slot0 && monitor);
+
+    const paired = await pairPhone(A, { name: 'PC', os: P.OS.WIN });
+    paired.client.close();
+    const pcLink = await hello(A.port, { ...paired, name: 'PC', os: P.OS.WIN });
+    assert.strictEqual(pcLink.reply.t, T.WELCOME);
+    const phone = await pairPhone(A, { name: 'Tab' });
+    await helloPhone(phone.client, phone);
+    await waitFor(() => set.byId.has(paired.id) && set.byId.has(phone.id), 'both have a stream');
+    assert.strictEqual(set.setTarget(phone.id, { mode: 'mirror', displayId: 2 }).ok, true, 'the tablet mirrors the monitor');
+    assert.strictEqual(A.hub.select(paired.id), true);
+    assert.strictEqual(set.byId.get(paired.id)._target().id, slot0.id, 'the PC is shown slot 0');
+
+    const moves = [];
+    const sent = [];
+    const server = Object.assign(new EventEmitter(), {
+      current: { deviceId: paired.id, os: P.OS.WIN }, // the Apps route's device (mesh/peer.js current)
+      sendToClient: (m) => { sent.push(m); return true; },
+    });
+    const appHelper = { request: async (cmd, args) => {
+      if (cmd === 'appLaunch') return { pid: 71 };
+      if (cmd === 'appMove') moves.push(args.bounds);
+      if (cmd === 'appWindows') return { windows: [
+        { wid: 1, pid: 71, title: 'On slot 0', x: slot0.bounds.x + 40, y: 60, w: 400, h: 300 },
+        { wid: 2, pid: 71, title: 'On the monitor', x: monitor.bounds.x + 40, y: 60, w: 400, h: 300 },
+      ] };
+      return {};
+    } };
+    const { Apps } = require('../../apps.js');
+    apps = new Apps({ server, helper: appHelper, displays, stream: set, getSettings: () => settings });
+    await apps._launch('com.example.App');
+    // The owner selects the tablet before the moves that follow the launch.
+    assert.strictEqual(A.hub.select(phone.id), true);
+    assert.strictEqual(set.active._target().id, 2, 'the selected device is shown the monitor');
+    await waitFor(() => moves.length === 3, 'the three moves after the launch', 5000);
+    for (const b of moves) assert.deepStrictEqual(b, slot0.bounds, 'onto the display the PC is shown, not the selected device\'s');
+    await waitFor(() => sent.some((m) => m.t === T.APP_WINDOWS), 'the PC gets its app windows');
+    const windows = sent.filter((m) => m.t === T.APP_WINDOWS).at(-1);
+    assert.deepStrictEqual(windows.windows.map((w) => w.wid), [1], 'only the window on the PC\'s display');
+    assert.strictEqual(windows.windows[0].x, 40 / slot0.bounds.width, 'cropped from the PC\'s display');
+    assert.strictEqual(windows.pw, slot0.pixelWidth, 'at the PC\'s picture size');
+    // The app already open stays on the PC's display: ReZume sending it again moves it nowhere else.
+    await apps.adopt('com.example.App');
+    assert.strictEqual(moves.length, 4);
+    assert.deepStrictEqual(moves[3], slot0.bounds);
+  } finally {
+    if (apps) apps._stopPolling();
+    close(A);
+  }
+});
+
 async function attachIpad(A, slot) {
   const name = `iPad ${slot}`;
   const paired = await pairPhone(A, { name, os: P.OS.IOS });

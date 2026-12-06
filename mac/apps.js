@@ -138,11 +138,24 @@ class Apps extends EventEmitter {
     return true;
   }
 
-  // The display the PC's picture comes from: in Multi-device that device's own choice (mesh/streams.js
+  // The computer these apps are open for: the Apps route's own device (mesh/services.js keeps that route on the
+  // computer that opened them), not the selected one.
+  _servedId() {
+    const c = this.server.current;
+    return c ? c.deviceId : null;
+  }
+
+  // The display that computer's picture comes from: in Multi-device its own choice (mesh/streams.js
   // captureTarget), else the shared display. App windows are found there (_poll) and placed there, so the
-  // two never differ.
+  // two never differ, and selecting another device changes neither.
   _captureTarget() {
-    return this.stream && typeof this.stream.captureTarget === 'function' ? this.stream.captureTarget() : this.displays.target();
+    return this.stream && typeof this.stream.captureTarget === 'function' ? this.stream.captureTarget(this._servedId()) : this.displays.target();
+  }
+
+  // That computer's stream picture (its pixel size), so the PC opens each app window at 1:1.
+  _streamView() {
+    const s = this.stream;
+    return (s && typeof s.viewOf === 'function' ? s.viewOf(this._servedId()) : s && s.view) || {};
   }
 
   // Where app windows go: the capture target, but never TwinDesk's display while a phone or tablet shows it
@@ -266,8 +279,9 @@ class Apps extends EventEmitter {
     this.lastKey = key;
     this.windows = wins;
     // pw/ph: pixel size of the stream picture, so the PC opens each app window at 1:1 (no scaling).
-    const pw = this.stream.view.width || t.pixelWidth;
-    const ph = this.stream.view.height || t.pixelHeight;
+    const view = this._streamView();
+    const pw = view.width || t.pixelWidth;
+    const ph = view.height || t.pixelHeight;
     this.server.sendToClient({ t: P.T.APP_WINDOWS, windows: wins, pw, ph });
     this.emit('change');
   }

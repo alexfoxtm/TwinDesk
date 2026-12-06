@@ -314,10 +314,18 @@ class StreamSet extends EventEmitter {
     return this.active.audio;
   }
 
-  // The display the selected device's picture comes from (its own choice, else the shared display): a PC's
-  // Mac apps are placed there and cropped from there (apps.js _captureTarget).
-  captureTarget() {
-    return this.active._target();
+  // The display a device's picture comes from (its own choice, else the shared display): the Mac apps opened for a
+  // computer are placed there and cropped from there (apps.js _captureTarget). The Apps route stays with the computer
+  // that opened them (services.js), so this is that computer's display whichever device is selected.
+  captureTarget(id) {
+    const st = id != null ? this.byId.get(id) : null;
+    return st ? st._target() : this.displays.target();
+  }
+
+  // That device's picture (its stream's view: pixel size), else the selected device's, as before.
+  viewOf(id) {
+    const st = id != null ? this.byId.get(id) : null;
+    return (st || this.active).view;
   }
 
   viewerOffer(st) {
