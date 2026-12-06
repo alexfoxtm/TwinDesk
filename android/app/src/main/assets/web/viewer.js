@@ -70,6 +70,10 @@
   let touchMode = 'pad'; // 'pad' | 'direct' (opts.touch)
   let speed = 1; // the touchpad's pointer speed (opts.speed)
   let tapClick = true; // a quick tap left-clicks (opts.tap)
+  // opts.tapMark (the iOS app): a deliberate tap's release says so (`tap`), never a drag's or a cancelled
+  // touch's, so the app asks the Mac about the field under it (ios/TwinDesk/Core/TextFocus.swift).
+  let markTaps = false;
+  const tapUp = (x, y) => ({ t: 'in.mu', x, y, b: B.LEFT, ...(markTaps ? { tap: true } : {}) });
   let penOn = true; // a stylus is a pen (opts.pen); off: a mouse
   let penFast = false; // Fast writing (opts.penFast): a stroke's samples in one in.mm (pts); off: each its own, paced
   let realTouch = false; // the computer injects real touch (screen.state touch): Direct sends in.tc
@@ -531,6 +535,7 @@
         updateTouch(realTouch, nextTouch);
         if (Number(msg.speed) > 0) speed = Number(msg.speed);
         tapClick = msg.tap === true;
+        markTaps = msg.tapMark === true;
         if (msg.pen === false && penOn) penLeave(); // switched off while it is near
         penOn = msg.pen !== false;
         penFast = msg.penFast === true;
@@ -792,7 +797,7 @@
     if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
     else if (!one.right && !one.moved) {
       send({ t: 'in.md', x: one.p.x, y: one.p.y, b: B.LEFT });
-      send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
+      send(tapUp(one.p.x, one.p.y));
     }
     one = null;
   }
@@ -902,7 +907,7 @@
     else if (tapClick && !one.moved && !one.right && performance.now() - one.t0 < 300) {
       placePadPointer();
       send({ t: 'in.md', x: cur.x, y: cur.y, b: B.LEFT });
-      send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.LEFT });
+      send(tapUp(cur.x, cur.y));
     }
     one = null;
   }

@@ -799,6 +799,82 @@ test('selected and unselected iPad control their streamed display and hand off w
   }
 });
 
+// After a tap, the Mac checks whether a text field is focused and tells that viewer (input.js textFocus):
+// any Android viewer, and an iPhone only for the tap it numbered (`focus`). Only accepted, injected input
+// asks; the answer goes to the tapping viewer alone and is dropped once its grant is gone.
+test('an iPhone tap it numbered gets the text-field hint; iPad, view-only and stale taps do not', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, injected, left, helper } = receiveFixture(A);
+    const asks = [];
+    const request = helper.request;
+    helper.request = (command, args) => (command === 'textFocus'
+      ? new Promise((resolve) => asks.push(resolve)) : request.call(helper, command, args));
+    const { other, ipad, connect } = await ipadFixture(A);
+    const client = await connect();
+    const st = set.byId.get(ipad.id);
+    const galaxy = set.byId.get(other.id);
+    settings.sharing.on = true;
+    set.setTarget(ipad.id, { mode: 'mirror', displayId: left.id });
+    accept(other.client);
+    accept(client);
+    await waitFor(() => st.view.status === 'live' && galaxy.view.status === 'live', 'both viewers live');
+    const grant = await client.until((m) => m.t === T.STREAM_INPUT && m.on && m.session === st.session);
+    const scoped = () => ({ session: grant.session, inputEpoch: grant.inputEpoch });
+    const tap = (c, fields = {}, up = {}) => {
+      c.send({ t: T.IN_DOWN, x: 0.5, y: 0.25, ...fields });
+      c.send({ t: T.IN_UP, x: 0.5, y: 0.25, ...fields, ...up });
+    };
+    const hints = (c) => c.inbox.filter((m) => m.t === 'screen.textFocus');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+
+    tap(client, scoped(), { focus: 5 });
+    await waitFor(() => asks.length === 1, 'the Mac checks the field after the numbered iPhone tap');
+    asks.shift()({ editable: true, secure: false });
+    assert.deepStrictEqual(await client.until((m) => m.t === 'screen.textFocus'),
+      { t: 'screen.textFocus', secure: false, focus: 5 });
+    assert.deepStrictEqual(hints(other.client), [], 'the other viewer hears nothing of it');
+
+    let mark = injected.length;
+    tap(client, scoped());
+    await waitFor(() => injected.length === mark + 2, 'an unnumbered (iPad) tap still controls the Mac');
+    await settle();
+    assert.strictEqual(asks.length, 0, 'an unnumbered iOS tap asks nothing');
+
+    tap(client, scoped(), { focus: 6 });
+    await waitFor(() => asks.length === 1, 'the next numbered tap is checked');
+    mark = client.inbox.length;
+    set.lockInput(true);
+    await waitFor(() => client.inbox.slice(mark).some((m) => m.t === T.STREAM_INPUT && !m.on), 'the grant is revoked');
+    asks.shift()({ editable: true, secure: false });
+    await settle();
+    assert.deepStrictEqual(hints(client).map((m) => m.focus), [5], 'an answer after the grant went is dropped');
+    set.lockInput(false);
+    await waitFor(() => client.inbox.slice(mark).some((m) => m.t === T.STREAM_INPUT && m.on), 'input back');
+
+    client.close();
+    await waitFor(() => !st.peer.current, 'the iPhone link is gone');
+    const viewOnly = await connect();
+    accept(viewOnly, false); // an unselected iOS viewer without input epochs only watches
+    await viewOnly.until((m) => m.t === T.STREAM_INPUT && !m.on);
+    mark = injected.length;
+    tap(viewOnly, {}, { focus: 9 });
+    await settle();
+    assert.strictEqual(injected.length, mark, 'a view-only viewer controls nothing');
+    assert.strictEqual(asks.length, 0, 'and its number asks nothing');
+    assert.deepStrictEqual(hints(viewOnly), []);
+
+    tap(other.client);
+    await waitFor(() => asks.length === 1, 'an Android release is checked without a number, as before');
+    asks.shift()({ editable: true, secure: true });
+    assert.deepStrictEqual(await other.client.until((m) => m.t === 'screen.textFocus'),
+      { t: 'screen.textFocus', secure: true });
+    assert.deepStrictEqual(hints(viewOnly), []);
+  } finally {
+    close(A);
+  }
+});
+
 test('legacy iPad input is limited to the selected viewer', async () => {
   const A = await node('A');
   try {

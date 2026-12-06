@@ -6,7 +6,11 @@
 // trackpad and the keyboard go back as in.*. On the USB cable the computer adds its relay (TURN).
 //
 // And the computer's sound here (audio m2w) without the screen: audio.html in a hidden page.
+//
+// The viewer's keyboard (KeyProxy) types only into the picture it was opened for, and on an iPhone a tap
+// in a Mac text field opens it (NativeKeyboard, TextFocus.swift).
 import Foundation
+import GameController
 import UIKit
 
 final class Screen: Feature {
@@ -35,6 +39,9 @@ final class Screen: Feature {
     private var decodedCapture: Int?
     private(set) var displayNote = ""
     private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
+    private var keyboard = NativeKeyboard()
+    private var heldKeys = HeldKeys() // native key presses sent and not yet released, and whom they went to
+    weak var keyProxy: KeyProxy? // KeyProxyView's view while the viewer is up
     // The computer started sharing by itself while we're in front: the page opens the viewer.
     var autoOpen = false
 
@@ -82,7 +89,8 @@ final class Screen: Feature {
     func opts() -> JSON {
         msg("opts", ["sound": sound, "pacing": smooth ? "smooth" : "fast", "name": core.host?.name ?? tr("the computer"),
                      "viewGestures": core.host?.os == "mac", "viewScale": savedScale,
-                     "touch": touchpad ? "pad" : "direct", "speed": core.remote.speed, "tap": core.remote.tapClick, "pen": pen, "penFast": penFast])
+                     "touch": touchpad ? "pad" : "direct", "speed": core.remote.speed, "tap": core.remote.tapClick, "pen": pen, "penFast": penFast,
+                     "tapMark": true]) // viewer.js marks a deliberate tap's release (`tap`); sendViewerInput removes it
     }
 
     func repost() { host?.post(opts()) }
@@ -95,6 +103,7 @@ final class Screen: Feature {
         self.foldAware = foldAware
         viewerComputer = core.link.host?.id
         viewing = true
+        h.view.keepsFocusAway = { [weak self] in self?.keepsKeyboard == true }
         h.onEvent = { [weak self, weak h] ev, data in
             if ev == "playing", let d = data { self?.size = (d.int("w"), d.int("h")); self?.core.changed() }
             if ev == "videoState", let h, let data { self?.viewerFrame(h, data) }
@@ -131,6 +140,7 @@ final class Screen: Feature {
     func detach(_ h: WebHost) {
         guard host === h else { return }
         host = nil
+        heldKeys.removeAll()
         retireViewerOffer()
         displayNote = ""
         let computer = viewerComputer
@@ -210,6 +220,7 @@ final class Screen: Feature {
     }
 
     func pick(_ mode: String) {
+        focusMayChange()
         if mode == "mirror" || mode == "extend" { core.store.setString("screen.mode", mode) } // the next start's mode
         if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
         if sharing, displayPicker { sendDisplayPick(["mode": mode]) }
@@ -218,6 +229,7 @@ final class Screen: Feature {
 
     func pickDisplay(_ display: Display) {
         guard display.selectable, display.id != viewedDisplay else { return }
+        focusMayChange()
         if displayPicker {
             if let slot = display.slot { sendDisplayPick(["displaySlot": slot]) }
             else { sendDisplayPick(["displayId": display.id]) }
@@ -249,6 +261,7 @@ final class Screen: Feature {
     func pickDesktop(_ display: Display, index: Int) {
         guard canSwitchDesktop(display), display.spaces.indices.contains(index), index != display.current,
               let rev = desktopCatalog?["rev"] as? Int else { return }
+        focusMayChange()
         sendViewer(msg("screen.space", ["displayId": display.id, "spaceId": display.spaces[index],
                                          "index": index, "count": display.count, "rev": rev]))
     }
@@ -262,13 +275,101 @@ final class Screen: Feature {
         offerCapture = nil
         decodedCapture = nil
         netemOffer = nil
+        keyboard.close() // Stop, a new capture, the stream gone: the keyboard closes and a late answer opens nothing
+        applyKeyboard()
+    }
+
+    // ---- the viewer's keyboard (KeyProxy), and an iPhone's tap in a Mac text field (TextFocus.swift) ----
+
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    // Where the keyboard may type: this viewer's picture is showing (its capture's frames decode) while it may
+    // control this Mac, on the same link, computer and input grant.
+    private var typingScope: TextFocusScope? {
+        guard sharing, inputOn, viewing, host != nil, let computer = viewerComputer, computer == core.link.host?.id,
+              let link = core.link.sessionID, let capture = offerCapture, capture.link == link,
+              decodedCapture == capture.session else { return nil }
+        return TextFocusScope(link: link, computer: computer, session: inputPolicy?["session"] as? Int,
+                              inputEpoch: inputPolicy?["inputEpoch"] as? Int, capture: capture.session)
+    }
+
+    // Only an iPhone without a hardware keyboard asks for the field under its tap, in front of the person
+    // (not an iPad, whose keyboard opens by hand only, as before, nor an iPhone app on a Mac).
+    private var autoKeyboard: Bool {
+        !Device.isPad && !ProcessInfo.processInfo.isiOSAppOnMac && GCKeyboard.coalesced == nil &&
+            core.host?.os == "mac" && typingScope != nil && UIApplication.shared.applicationState == .active
+    }
+
+    var keyboardAvailable: Bool { typingScope != nil }
+    var keyboardOpen: Bool { keyboard.typing(in: typingScope, now: now) }
+
+    // An iPhone's open keyboard stays up through a tap in the picture: WebKit would make the page first
+    // responder at the touch, hiding the keyboard before the page's press reaches here; that press turns it
+    // secure until the Mac answers for the new field instead. An iPad (its keyboard opens and closes by hand,
+    // as before) and a hardware keyboard (no on-screen keyboard to keep; the page takes its keys, as before) are
+    // left out. The Keyboard button, Stop, a lost picture, input off or another grant still close it.
+    private var keepsKeyboard: Bool { keyProxy?.isFirstResponder == true && keyboardOpen && autoKeyboard }
+
+    /// The bar's Keyboard button.
+    func toggleKeyboard() {
+        if keyboardOpen { keyboard.close() } else { _ = keyboard.openByHand(scope: typingScope) }
+        applyKeyboard()
+        core.changed()
+    }
+
+    func closeKeyboard() {
+        keyboard.close()
+        applyKeyboard()
+        core.changed()
+    }
+
+    /// The app is going away (locked, another app): the tap waited on and an answer not yet shown no longer count.
+    func dropTextFocus() {
+        keyboard.dropPending()
+        applyKeyboard()
+        core.changed()
+    }
+
+    /// KeyProxy lost the keyboard by itself.
+    func keyboardResigned() {
+        guard keyboard.open != nil else { return }
+        keyboard.close()
+        core.changed()
+    }
+
+    // Another display, desktop or mode: the Mac's focus may move (an open keyboard is secure until it says).
+    private func focusMayChange() {
+        keyboard.dropPending()
+        keyboard.focusMayChange(allowed: autoKeyboard)
+        applyKeyboard()
+    }
+
+    /// Puts KeyProxy in this state now, before the next key or press: open only for the current scope, secure
+    /// as NativeKeyboard says.
+    func applyKeyboard() {
+        keyboard.retire(unless: typingScope)
+        let open = keyboardOpen
+        // Keep a pending first tap when a frame update arrives before the keyboard opens.
+        if !open, keyboard.open != nil { keyboard.close() }
+        guard let v = keyProxy else { return }
+        // Closing leaves the trait as it is (a reload as ordinary would flash before the keyboard hides); the
+        // next open sets it before KeyProxy takes the keyboard.
+        if open, v.isSecureTextEntry != keyboard.secure {
+            v.isSecureTextEntry = keyboard.secure
+            if v.isFirstResponder { v.reloadInputViews() }
+        }
+        if open {
+            if v.isFirstResponder || v.becomeFirstResponder() { keyboard.shown() }
+        } else if v.isFirstResponder {
+            v.resignFirstResponder()
+        }
     }
 
     private func viewerFrame(_ sender: WebHost, _ m: JSON) {
         guard host === sender, viewing, let capture = offerCapture, capture.link == core.link.sessionID,
               m.int("generation") == viewerGeneration, m.int("session") == capture.session else { return }
         let decoded = m.bool("playing") ? capture.session : nil
-        if decodedCapture != decoded { decodedCapture = decoded; core.changed() }
+        if decodedCapture != decoded { decodedCapture = decoded; applyKeyboard(); core.changed() }
     }
 
     // The viewer's Close: the computer stops sharing too.
@@ -278,6 +379,7 @@ final class Screen: Feature {
         state = nil
         inputOn = true
         inputPolicy = nil
+        heldKeys.removeAll()
         retireViewerOffer()
         lastInfo = nil
         wantStart = false
@@ -310,10 +412,16 @@ final class Screen: Feature {
                 if was?.bool("on") == true, !autoOpened { flushViewport() }
             }
             if wantStart { startIfNeeded() }
+            applyKeyboard()
             core.changed()
         case "stream.input":
             inputOn = (m["on"] as? Bool) ?? true
             inputPolicy = m
+            // Input off: the Mac released every key (Direct mac/ipc.js setStreamInput, Multi-device the grant
+            // gone), so a held key's late release must not land after input is back on the same link and grant.
+            if !inputOn { heldKeys.removeAll() }
+            keyboard.dropPending()
+            applyKeyboard() // input off or another grant: the keyboard closes
             host?.post(m)
             if m.bool("refreshViewer"), viewing, viewerComputer == core.link.host?.id {
                 retireViewerOffer()
@@ -350,6 +458,14 @@ final class Screen: Feature {
             refreshDesktops()
             core.changed()
         case "screen.desktops": break
+        case "screen.textFocus":
+            // Only the answer for our latest tap counts (never one without a number): it opens the keyboard now,
+            // or settles whether the open keyboard is secure.
+            guard let token = m["focus"] as? Int else { return true }
+            if keyboard.answer(token, secure: m.bool("secure"), scope: typingScope, now: now, allowed: autoKeyboard) {
+                applyKeyboard()
+                core.changed()
+            }
         case "rtc.ice": host?.post(m)
         default: return false
         }
@@ -386,11 +502,28 @@ final class Screen: Feature {
         }
     }
 
+    // Whom a native key goes to: this link and the Mac's input grant (none without epochs).
+    private var keyOwner: HeldKeys.Owner? {
+        guard let link = core.link.sessionID else { return nil }
+        let epoch = inputPolicy?["inputEpoch"] as? Int
+        return HeldKeys.Owner(link: link, session: epoch == nil ? nil : inputPolicy?["session"] as? Int, inputEpoch: epoch)
+    }
+
+    // A key press goes to the Mac only while the keyboard is open for the picture showing now (Stop, a lost
+    // picture, input off or another grant closes it); a release goes for a press that went, to the same grant
+    // only, so no key stays held and none is released for another owner.
     func key(_ code: String, _ down: Bool) {
         guard let host else { return }
+        let owner = keyOwner
+        if down {
+            guard keyboardOpen, let owner else { return closeKeyboard() }
+            heldKeys.press(code, to: owner)
+        } else if !heldKeys.release(code, to: owner) {
+            return
+        }
         var m = msg(down ? "in.kd" : "in.ku", ["code": code])
-        if let policy = inputPolicy, let epoch = policy["inputEpoch"] as? Int {
-            m["session"] = policy["session"]
+        if let owner, let epoch = owner.inputEpoch {
+            m["session"] = owner.session
             m["inputEpoch"] = epoch
         }
         sendViewerInput(m, from: host)
@@ -403,7 +536,13 @@ final class Screen: Feature {
             guard let epoch = policy["inputEpoch"] as? Int, let session = policy["session"] as? Int,
                   m["inputEpoch"] as? Int == epoch, m["session"] as? Int == session else { return }
         }
-        core.link.send(m, session: linkSession)
+        var out = m
+        out.removeValue(forKey: "focus") // only this numbers a tap
+        out.removeValue(forKey: "tap") // the page's mark of a deliberate tap stays on this side
+        let before = keyboard.open
+        if let n = keyboard.outgoing(m, scope: typingScope, now: now, allowed: autoKeyboard) { out["focus"] = n }
+        if keyboard.open != before { applyKeyboard(); core.changed() } // secure before the next key; an answer not yet shown dropped
+        core.link.send(out, session: linkSession)
     }
 }
 
@@ -517,6 +656,7 @@ enum Keys {
 final class KeyProxy: UIView, UIKeyInput {
     var onText: (String) -> Void = { _ in }
     var onKey: (String, Bool) -> Void = { _, _ in }
+    var onResign: () -> Void = {}
     override var canBecomeFirstResponder: Bool { true }
     var hasText: Bool { true }
     var autocorrectionType: UITextAutocorrectionType = .no
@@ -525,6 +665,13 @@ final class KeyProxy: UIView, UIKeyInput {
     var smartQuotesType: UITextSmartQuotesType = .no
     var smartDashesType: UITextSmartDashesType = .no
     var keyboardType: UIKeyboardType = .asciiCapable
+    var isSecureTextEntry = false // a Mac password field, or one not yet known (NativeKeyboard)
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onResign() }
+        return resigned
+    }
 
     func insertText(_ text: String) { onText(text) }
     func deleteBackward() { onKey("Backspace", true); onKey("Backspace", false) }

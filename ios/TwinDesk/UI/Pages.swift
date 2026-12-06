@@ -102,7 +102,6 @@ struct ViewerScreen: View {
     @Environment(\.displayScale) private var displayScale
     @State private var host: WebHost?
     @State private var bar = true
-    @State private var keyboard = false
     @State private var seenOn = false
     @State private var hide: DispatchWorkItem?
     // The Dock (DockModel): hidden by default, opened by its handle or the bar's Displays & desktops.
@@ -135,9 +134,9 @@ struct ViewerScreen: View {
                         .foldFrame(picture)
                         .allowsHitTesting(false)
                 }
-                if folded, keyboard, controls.minY > picture.minY {
+                if folded, core.screen.keyboardOpen, controls.minY > picture.minY {
                     // On Duo the software keyboard can occupy the entire lower display.
-                    Button { keyboard = false } label: {
+                    Button { core.screen.closeKeyboard() } label: {
                         Image(systemName: "keyboard.chevron.compact.down")
                             .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
                     }
@@ -147,7 +146,7 @@ struct ViewerScreen: View {
                     .foldFrame(picture)
                 }
                 ZStack(alignment: .top) {
-                    KeyProxyView(on: $keyboard, screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
+                    KeyProxyView(screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
                     Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6).padding(.top, 6)
                         .padding(.horizontal, 30).padding(.bottom, 14).contentShape(Rectangle())
                         .onTapGesture { bar.toggle(); autoHide(folded) }
@@ -171,7 +170,7 @@ struct ViewerScreen: View {
                 }
             }
             .onChange(of: dock.shown) { open in
-                if open { keyboard = false; core.screen.refreshDesktops() }
+                if open { core.screen.closeKeyboard(); core.screen.refreshDesktops() }
             }
             .onAppear {
                 let h = host ?? WebHost("viewer.html", core: core)
@@ -202,8 +201,11 @@ struct ViewerScreen: View {
             host = nil
             if !autoRotate { Orientation.free() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            core.screen.dropTextFocus() // locked, or another app: a late answer opens nothing
+        }
         .onChange(of: core.tick) { _ in
-            if !core.screen.inputOn { keyboard = false }
+            // The keyboard (Screen.applyKeyboard) closes by itself with Stop, a lost picture or input off.
             if core.screen.sharing { seenOn = true }
             else if seenOn && core.screen.autoOpened && core.screen.state != nil { close() }
             if !core.connected { close() }
@@ -242,14 +244,17 @@ struct ViewerScreen: View {
                 }
                 if s.sharing && !s.displays.isEmpty {
                     barButton(tr("Displays & desktops"), icon: "display", selected: dock.shown, folded: folded) {
-                        keyboard = false
+                        s.closeKeyboard()
                         dock = dock.toggle(ProcessInfo.processInfo.systemUptime)
                     }
                 }
                 barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
                     s.setOpt("screen.touchpad", !s.touchpad)
                 }
-                if s.inputOn { barButton(tr("Keyboard"), icon: "keyboard", selected: keyboard, folded: folded) { keyboard.toggle() } }
+                // While this viewer's picture shows and it may control the Mac (Screen.keyboardAvailable).
+                if s.inputOn && s.keyboardAvailable {
+                    barButton(tr("Keyboard"), icon: "keyboard", selected: s.keyboardOpen, folded: folded) { s.toggleKeyboard() }
+                }
                 barButton(tr("Auto-rotate"), icon: autoRotate ? "arrow.triangle.2.circlepath" : "lock.rotation", selected: autoRotate, folded: folded) {
                     autoRotate.toggle()
                     if autoRotate { Orientation.free() } else { Orientation.lockAsNow() }
@@ -337,9 +342,9 @@ struct ViewerScreen: View {
     }
 }
 
-// The on-screen keyboard for the viewer (KeyProxy takes what's typed).
+// The on-screen keyboard for the viewer (KeyProxy takes what's typed). Whether it is open, and secure, is
+// Screen's (NativeKeyboard): Screen.applyKeyboard puts KeyProxy in that state as soon as it changes.
 struct KeyProxyView: UIViewRepresentable {
-    @Binding var on: Bool
     let screen: Screen
 
     func makeUIView(context: Context) -> KeyProxy {
@@ -347,14 +352,14 @@ struct KeyProxyView: UIViewRepresentable {
         let s = screen
         v.onText = { [weak s] t in s?.typeText(t) }
         v.onKey = { [weak s] c, down in s?.key(c, down) }
+        v.onResign = { [weak s] in s?.keyboardResigned() }
+        s.keyProxy = v
         return v
     }
 
     func updateUIView(_ v: KeyProxy, context: Context) {
-        DispatchQueue.main.async {
-            if on && !v.isFirstResponder { v.becomeFirstResponder() }
-            else if !on && v.isFirstResponder { v.resignFirstResponder() }
-        }
+        let s = screen
+        DispatchQueue.main.async { [weak s] in s?.applyKeyboard() }
     }
 }
 
