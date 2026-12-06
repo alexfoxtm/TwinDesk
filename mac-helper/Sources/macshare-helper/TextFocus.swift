@@ -1,5 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 import ApplicationServices
+import Foundation
 
 // Only control metadata crosses the bridge: roles, subroles, frames and element identity. Never request
 // AXValue or selected text.
@@ -10,7 +11,9 @@ import ApplicationServices
 // focused is a miss. `text` is left out whenever Accessibility could not tell (a failed read, a missing role
 // or parent, or AXUnknown that is not a confirmed secure field); the phone then keeps its keyboard and its
 // secure state. A field whose subrole could not be read counts as secure. The frame fallback is only a
-// container or label of the focused field's own window.
+// container or label of the focused field's own window. A field confirmed secure before keeps that
+// classification when its subrole later reads absent on the same element (ordinary fields also have
+// no subrole, so only a prior confirmation counts).
 func textFocus(at tap: CGPoint? = nil) -> [String: Bool] {
   guard AXIsProcessTrusted() else { return ["editable": false, "secure": false] }
   let system = AXUIElementCreateSystemWide()
@@ -80,11 +83,13 @@ func tapField(focus: TapElement?, path: TapPath?, area: @autoclosure () -> CGRec
 
 /// The numbered release a tap check is for (mac/input.js `probe`): only a release the injector really posted
 /// is answered, so a click it dropped (Mission Control's overview, a window grab, a stale display or grant)
-/// never counts as a miss.
+/// never counts as a miss. Every release also snapshots a secure focus while the evidence is fresh, so a
+/// later transient subrole failure on the same element keeps it secure.
 struct TapRelease {
   private(set) var posted: Int?
 
   mutating func injected(_ ev: [String: Any], posted ok: Bool) {
+    if ev["t"] as? String == "in.mu" { snapshotSecureFocus() }
     guard ev["t"] as? String == "in.mu", let n = (ev["probe"] as? NSNumber)?.intValue else { return }
     posted = ok ? n : nil
   }
@@ -103,11 +108,12 @@ private let tapControlRoles: Set<String> = [
   kAXMenuItemRole, kAXMenuBarItemRole, kAXMenuRole, kAXSplitterRole, kAXSliderRole, kAXIncrementorRole,
   kAXDisclosureTriangleRole, kAXColorWellRole, kAXScrollBarRole, kAXValueIndicatorRole,
 ]
-// The frame stands in only for these. A menu, a splitter and anything else interactive is a control above,
-// so a separate floating window's group is not a field just because it covers the editor.
+// The frame stands in only for these. A toolbar is one: its buttons are the controls. A menu, a
+// splitter and anything else interactive is a control above, so a separate floating window's group is
+// not a field just because it covers the editor.
 private let tapContainerRoles: Set<String> = [
   kAXGroupRole, kAXStaticTextRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXLayoutAreaRole, "AXWebArea",
-  kAXWindowRole, kAXApplicationRole,
+  kAXToolbarRole, kAXWindowRole, kAXApplicationRole,
 ]
 
 /// An attribute read: its value (nil when the element has none), or a failure.
@@ -125,11 +131,49 @@ private func axRead(_ e: AXUIElement, _ name: String) -> AXRead<CFTypeRef> {
   }
 }
 
+/// Elements confirmed as secure text fields: a readable text role whose subrole read succeeded with
+/// AXSecureTextFieldSubrole. A later read of the same element whose subrole is absent (noValue,
+/// attributeUnsupported, or a success with no value) keeps that classification instead of turning
+/// ordinary: ordinary fields also have no subrole, so only a prior confirmation counts. Compared with
+/// CFEqual, which names the same element across reads. Seeded both by a tap's answer-time check and by
+/// its release, so a transient failure at answer time still finds it.
+private enum SecureFieldMemory {
+  private static var confirmed: [AXUIElement] = []
+  private static let limit = 32
+  private static let lock = NSLock()
+
+  static func confirm(_ e: AXUIElement) {
+    lock.lock(); defer { lock.unlock() }
+    guard !confirmed.contains(where: { CFEqual($0, e) }) else { return }
+    if confirmed.count >= limit { confirmed.removeFirst() }
+    confirmed.append(e)
+  }
+
+  static func isConfirmed(_ e: AXUIElement) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return confirmed.contains(where: { CFEqual($0, e) })
+  }
+}
+
+/// The focused element's secure classification, if it reads as a secure field right now. Only a
+/// successful subrole read confirms; anything else records nothing.
+private func snapshotSecureFocus() {
+  guard AXIsProcessTrusted() else { return }
+  let system = AXUIElementCreateSystemWide()
+  AXUIElementSetMessagingTimeout(system, 0.2)
+  var value: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+        let focused = axElement(value) else { return }
+  _ = AXField(focused).element
+}
+
 private struct AXField {
+  let ref: AXUIElement
   let role: AXRead<String>
   let subrole: AXRead<String>
 
   init(_ e: AXUIElement) {
+    ref = e
     AXUIElementSetMessagingTimeout(e, 0.2)
     func string(_ name: String) -> AXRead<String> {
       if case .value(let v) = axRead(e, name) { return .value(v as? String) }
@@ -151,13 +195,22 @@ private struct AXField {
 
   /// For a tap: nil when the role is missing or unreadable, or the element is AXUnknown and its subrole does
   /// not confirm a secure field. A readable text role whose subrole failed stays a field and counts as secure.
+  /// A readable text role whose subrole is absent stays ordinary, unless the same element was confirmed
+  /// secure before: then it stays a field and counts as secure.
   var element: TapElement? {
     guard case .value(let raw) = role, let role = raw, !role.isEmpty else { return nil }
     var secure: Bool?
     var subroleRead = false
     if case .value(let s) = subrole {
       subroleRead = true
-      secure = s == kAXSecureTextFieldSubrole
+      if let s, s == kAXSecureTextFieldSubrole {
+        secure = true
+        SecureFieldMemory.confirm(ref)
+      } else if s == nil, tapTextRoles.contains(role), SecureFieldMemory.isConfirmed(ref) {
+        secure = nil // secure until known, as for a failed read
+      } else {
+        secure = false
+      }
     }
     if role == kAXUnknownRole && !(subroleRead && secure == true) { return nil }
     return TapElement(text: secure == true || tapTextRoles.contains(role), secure: secure,

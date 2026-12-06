@@ -175,8 +175,10 @@ final class Injector {
       }
       lastDown = (now, p, b, count)
       clickCount[b] = count
+      // Only a posted press counts as held: a release answers the tap only when its press really went.
+      guard mouse(mouseType(b, down: true), at: p, button: b, clickState: count) else { return false }
       heldButtons.insert(b)
-      return mouse(mouseType(b, down: true), at: p, button: b, clickState: count)
+      return true
     }
     guard heldButtons.remove(b) != nil else { return false }
     return mouse(mouseType(b, down: false), at: p, button: b, clickState: clickCount[b] ?? 1)
