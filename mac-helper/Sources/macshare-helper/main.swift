@@ -247,7 +247,8 @@ func handle(_ line: String) {
     Capture.shared.portalOnly = (msg["portalOnly"] as? Bool) ?? true
     Capture.shared.remoteChordCheck = on && ((msg["remoteChordCheck"] as? Bool) == true)
     let sides = (msg["sides"] as? [String]) ?? [(msg["side"] as? String) ?? "right"]
-    Capture.shared.armReturn(on: on, sides: sides, resistance: num("resistancePx", 120))
+    Capture.shared.armReturn(on: on, sides: sides, resistance: num("resistancePx", 120),
+                             epoch: (msg["epoch"] as? NSNumber)?.intValue)
 #else
     if (msg["on"] as? Bool) == true, let value = msg["portal"] as? [String: Any] {
       guard let display = value["display"] as? String, let displayID = UInt32(display), CGDisplayIsActive(displayID) != 0,
@@ -275,12 +276,14 @@ func handle(_ line: String) {
           let index = (msg["portal"] as? NSNumber)?.intValue else {
       return reply(id, ["stale": true])
     }
-    reply(id, Capture.shared.commitPortalReturn(token: token, portal: index))
+    let deadline = (msg["deadlineMs"] as? NSNumber)?.doubleValue
+    reply(id, Capture.shared.commitPortalReturn(token: token, portal: index, deadlineMs: deadline))
   case "portalReturnCancel":
     if let token = (msg["token"] as? NSNumber)?.intValue {
       Capture.shared.cancelPortalReturn(token: token,
                                         denied: (msg["denied"] as? Bool) == true,
-                                        timeout: (msg["timeout"] as? Bool) == true)
+                                        timeout: (msg["timeout"] as? Bool) == true,
+                                        epoch: (msg["epoch"] as? NSNumber)?.intValue)
     }
     reply(id)
 #endif

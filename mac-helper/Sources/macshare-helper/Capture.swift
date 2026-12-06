@@ -148,6 +148,7 @@ final class Capture {
   var remoteChordCheck = false
   private var portalCheck = PortalReturnCheckState()
   private var lastReturnPoint: CGPoint?
+  private var returnArmEpoch: Int = 0
 #endif
   var portals: [Portal] = [] { didSet { portalPush.removeAll(); lastPortalPoint = nil } }
   private var portalPush: [String: (push: Double, at: Double, since: Double)] = [:]
@@ -237,16 +238,14 @@ final class Capture {
     return true
   }
 
-  /// Resyncs `physicalKeys` from macOS's HID state at tap startup and tap recovery, excluding any
-  /// keys or modifiers currently held by our own injector so injected input never enters physical state.
+  /// Resyncs `physicalKeys` from macOS's hardware HID state (`.hidSystemState`) at tap startup and
+  /// tap recovery. `Injector` posts from a `.privateState` source, so injected holds stay out of
+  /// `.hidSystemState` without masking simultaneous physical holds on the same key code.
   func syncPhysicalKeys(
     isKeyDown: (UInt16) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) },
-    flags: CGEventFlags = CGEventSource.flagsState(.hidSystemState),
-    excludedKeys: Set<UInt16> = injector.injectedVirtualKeys,
-    excludedFlags: CGEventFlags = injector.flags
+    flags: CGEventFlags = CGEventSource.flagsState(.hidSystemState)
   ) {
-    physicalKeys.sync(isKeyDown: isKeyDown, flags: flags,
-                      excludedKeys: excludedKeys, excludedFlags: excludedFlags)
+    physicalKeys.sync(isKeyDown: isKeyDown, flags: flags)
   }
 
   private func startSessionTap() {
@@ -441,29 +440,21 @@ final class Capture {
     CGWarpMouseCursorPosition(p)
     CGAssociateMouseAndMouseCursorPosition(1) // also ends the ~0.25 s local-event suppression after a warp
 #if MULTI
-    lastReturnPoint = p
-    if portalCheck.pending != nil {
-      let rules = portalReturnRules()
-      if let retired = portalCheck.prune(point: p, update: { cand in
-        guard cand.index >= 0, cand.index < rules.count,
-              let stop = rules[cand.index].stop,
-              portalReturnContains(p, stop: stop) else { return nil }
-        return (offset: Screens.offset(p, side: rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
-      }) {
-        emit(["event": "portalReturnRetire", "token": retired])
-      }
-    }
+    updateReturnPosition(p)
 #endif
   }
 
 #if MULTI
-  func armReturn(on: Bool, sides: [String], resistance: Double) {
+  func armReturn(on: Bool, sides: [String], resistance: Double, epoch: Int? = nil) {
     watchLocal(on)
     portalCheck.reset()
     lastReturnPoint = nil
     if !on {
       portalReturns = []
       remoteChordCheck = false
+      returnArmEpoch = 0
+    } else {
+      returnArmEpoch = epoch ?? 0
     }
     returnSides = on ? sides : []
     returnResistance = resistance
@@ -486,12 +477,15 @@ final class Capture {
     returnSides = []
     portalReturns = []
     remoteChordCheck = false
+    returnArmEpoch = 0
     if resetCheck { portalCheck.reset() }
     lastReturnPoint = nil
     lastCross = now()
   }
 
-  private func finishPortalReturn(at p: CGPoint, index: Int, side: String, offset: Double, local: Double) {
+  private func finishPortalReturn(at p: CGPoint, index: Int, side: String, offset: Double, local: Double,
+                                  fallbackToken: Int? = nil, armEpoch: Int? = nil) {
+    let stampedEpoch = armEpoch ?? (returnArmEpoch > 0 ? returnArmEpoch : nil)
     disarmReturnWatch()
     var out = buildPortalReturnOutcome(
       at: p, side: side,
@@ -504,16 +498,19 @@ final class Capture {
     out["offset"] = offset
     out["portal"] = index
     out["portalOffset"] = local
+    if let token = fallbackToken { out["fallbackToken"] = token }
+    if let epoch = stampedEpoch { out["armEpoch"] = epoch }
     emit(out)
   }
 
-  func commitPortalReturn(token: Int, portal index: Int) -> [String: Any] {
+  func commitPortalReturn(token: Int, portal index: Int, deadlineMs: Double? = nil) -> [String: Any] {
     performPortalReturnCommit(
       token: token, portal: index,
       armed: !returnSides.isEmpty || !portalReturns.isEmpty,
       currentPoint: lastReturnPoint,
       rules: portalReturnRules(),
       state: &portalCheck,
+      deadlineMs: deadlineMs,
       screenOffset: { Screens.offset($0, side: $1) },
       disarm: { self.disarmReturnWatch(resetCheck: false) },
       leaveFlash: { Flash.shared.leave(at: $0, side: $1) },
@@ -522,7 +519,9 @@ final class Capture {
     )
   }
 
-  func cancelPortalReturn(token: Int, denied: Bool, timeout: Bool) {
+  func cancelPortalReturn(token: Int, denied: Bool, timeout: Bool, epoch: Int? = nil) {
+    if let epoch = epoch, returnArmEpoch > 0, epoch != returnArmEpoch { return }
+    let stampedEpoch = epoch ?? (returnArmEpoch > 0 ? returnArmEpoch : nil)
     guard let fallback = performPortalReturnCancel(
       token: token, denied: denied, timeout: timeout, now: now(),
       armed: !returnSides.isEmpty || !portalReturns.isEmpty,
@@ -534,7 +533,24 @@ final class Capture {
     ) else { return }
     finishPortalReturn(at: fallback.point, index: fallback.candidate.index,
                        side: fallback.candidate.side, offset: fallback.candidate.offset,
-                       local: fallback.candidate.local)
+                       local: fallback.candidate.local,
+                       fallbackToken: token, armEpoch: stampedEpoch)
+  }
+
+  /// Updates the return position and retires departed portal hits for non-crossing pointer events
+  /// (such as local mouse drags when Sync touchpads is enabled, or pointer warps).
+  func updateReturnPosition(_ p: CGPoint) {
+    guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
+    lastReturnPoint = p
+    guard !portalReturns.isEmpty else { return }
+    updatePortalReturnPosition(
+      point: p,
+      rules: portalReturnRules(),
+      state: &portalCheck,
+      screenOffset: { Screens.offset($0, side: $1) },
+      resetPortalPush: { i in self.retBy["portal\(i)"] = nil },
+      onRetire: { token in emit(["event": "portalReturnRetire", "token": token]) }
+    )
   }
 
   /// Return-edge check while driven; called for local moves and for injected relative moves.
@@ -575,13 +591,15 @@ final class Capture {
       case .localPortal(let index, let side, let offset, let local):
         finishPortalReturn(at: p, index: index, side: side, offset: offset, local: local)
       case .askDriver(let req):
-        emit([
+        var msg: [String: Any] = [
           "event": "portalReturnCheck",
           "token": req.token,
           "candidates": req.candidates.map { [
             "portal": $0.index, "side": $0.side, "offset": $0.offset, "portalOffset": $0.local,
           ] },
-        ])
+        ]
+        if returnArmEpoch > 0 { msg["armEpoch"] = returnArmEpoch }
+        emit(msg)
       case .ordinaryEdgeCrossed, .none:
         break
       }
@@ -601,9 +619,11 @@ final class Capture {
       if hit == nil, let off = off { hit = (side: side, offset: off) }
     }
     guard let found = hit else { return false }
+    let stampedEpoch = returnArmEpoch > 0 ? returnArmEpoch : nil
     disarmReturnWatch(resetCheck: resetCheck)
     Flash.shared.leave(at: p, side: found.side)
     var out: [String: Any] = ["event": "return", "side": found.side, "offset": found.offset]
+    if let epoch = stampedEpoch { out["armEpoch"] = epoch }
     if let d = returnDrag(at: p) { out["drag"] = d }
     let moving = WindowGrab.shared.take(keepUp: false)
     if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid } // a grabbed window goes along
@@ -674,6 +694,7 @@ final class Capture {
     returnSides = []
     portalReturns = []
     remoteChordCheck = false
+    returnArmEpoch = 0
     portalCheck.reset()
     lastReturnPoint = nil
 #else
@@ -1037,6 +1058,7 @@ final class Capture {
     returnSides = []
     portalReturns = []
     remoteChordCheck = false
+    returnArmEpoch = 0
     portalCheck.reset()
     lastReturnPoint = nil
     edgeBy.removeAll()
@@ -1161,6 +1183,9 @@ final class Capture {
     }
 
     if noteLocal(type, dx, dy) { return false } // ours again: the event goes on here as it is
+#if MULTI
+    if type != .mouseMoved { updateReturnPosition(e.location) }
+#endif
     let allowed = !capturing && edgeEnabled ? crossingAllowed(e.flags) : true
     if type == .leftMouseDown && edgeEnabled && dragFiles { dragPbCount = NSPasteboard(name: .drag).changeCount }
     // A file drag pushed through the crossing edge carries the files over.

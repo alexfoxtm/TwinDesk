@@ -2,6 +2,29 @@
 // Physical keyboard state, helper IPC reply formatting, and remote-chord gating
 // for Multi-device keyed return portals.
 import CoreGraphics
+import Foundation
+
+/// Creates an isolated private Quartz event source for remote input injection so posted events
+/// keep their own state table rather than mutating `.hidSystemState` (which `Capture` reads
+/// when seeding or recovering physical keyboard state).
+func makeInjectorEventSource() -> CGEventSource? {
+  let source = CGEventSource(stateID: .privateState)
+  // Don't suppress the local mouse/keyboard for 0.25 s after each injected event.
+  source?.localEventsSuppressionInterval = 0
+  let permitLocal: CGEventFilterMask = [
+    .permitLocalMouseEvents,
+    .permitLocalKeyboardEvents,
+    .permitSystemDefinedEvents,
+  ]
+  source?.setLocalEventsFilterDuringSuppressionState(permitLocal, state: .eventSuppressionStateSuppressionInterval)
+  source?.setLocalEventsFilterDuringSuppressionState(permitLocal, state: .eventSuppressionStateRemoteMouseDrag)
+  return source
+}
+
+/// A queued `portalReturnCommit` must not disarm or run drag handoff after the requester's deadline.
+func portalCommitIsFresh(deadlineMs: Double, nowMs: Double) -> Bool {
+  deadlineMs.isFinite && nowMs.isFinite && deadlineMs > nowMs && deadlineMs - nowMs <= 10_000
+}
 
 /// Builds the JSON-line reply envelope written by macshare-helper (`reply()`).
 /// Kept here so tests exercise the exact production envelope writer that stamps `id` and `ok`.
@@ -38,10 +61,10 @@ func portalChordHeldReplyFields(
 }
 
 /// Tracks physical keys and modifiers currently held on this Mac's own keyboard.
-/// Seeded and recovered from authoritative HID state (excluding TwinDesk's own injector)
-/// and updated from non-injected HID tap events so it stays accurate across startup,
-/// tap timeouts, capture entry/exit, autorepeats, keyboard-sharing-off, layout changes,
-/// and other sessions' injected keys.
+/// Seeded and recovered from authoritative hardware HID state (`.hidSystemState`, isolated from
+/// `Injector`'s `.privateState` event source) and updated from non-injected HID tap events so it
+/// stays accurate across startup, tap timeouts, same-code injected overlap, capture entry/exit,
+/// autorepeats, keyboard-sharing-off, layout changes, and other sessions' injected keys.
 struct PhysicalKeyState {
   private(set) var downKeys = Set<UInt16>()
 
@@ -71,18 +94,16 @@ struct PhysicalKeyState {
     return flags
   }
 
-  /// Replaces the cached state from an authoritative OS HID snapshot at tap startup or tap recovery,
-  /// excluding keys and modifier flags currently held by our own injector so injected input never leaks in.
+  /// Replaces the cached state from an authoritative hardware HID snapshot (`.hidSystemState`) at
+  /// tap startup or tap recovery. Because `Injector` uses a `.privateState` source, injected keys
+  /// do not enter `.hidSystemState`, so simultaneous physical holds on the same key code are preserved.
   mutating func sync(
     trackedKeys: [UInt16] = PhysicalKeyState.trackedVirtualKeys,
     isKeyDown: (UInt16) -> Bool,
-    flags: CGEventFlags,
-    excludedKeys: Set<UInt16> = [],
-    excludedFlags: CGEventFlags = []
+    flags: CGEventFlags
   ) {
     var next = Set<UInt16>()
     for vk in trackedKeys {
-      if excludedKeys.contains(vk) { continue }
       if isKeyDown(vk) { next.insert(vk) }
     }
     let families: [(flag: CGEventFlags, vks: Set<UInt16>, left: UInt16, leftDev: UInt64, right: UInt16, rightDev: UInt64)] = [
@@ -92,12 +113,12 @@ struct PhysicalKeyState {
       (.maskShift, Self.shiftVKs, 0x38, 0x02, 0x3C, 0x04),
     ]
     for fam in families {
-      guard flags.contains(fam.flag), !excludedFlags.contains(fam.flag) else { continue }
+      guard flags.contains(fam.flag) else { continue }
       if !next.isDisjoint(with: fam.vks) { continue }
       let raw = flags.rawValue
-      if raw & fam.leftDev != 0, !excludedKeys.contains(fam.left) { next.insert(fam.left) }
-      if raw & fam.rightDev != 0, !excludedKeys.contains(fam.right) { next.insert(fam.right) }
-      if next.isDisjoint(with: fam.vks), !excludedKeys.contains(fam.left) { next.insert(fam.left) }
+      if raw & fam.leftDev != 0 { next.insert(fam.left) }
+      if raw & fam.rightDev != 0 { next.insert(fam.right) }
+      if next.isDisjoint(with: fam.vks) { next.insert(fam.left) }
     }
     downKeys = next
   }
@@ -184,6 +205,11 @@ enum PortalReturnStepResult: Equatable {
   case askDriver(PortalReturnPending)
 }
 
+enum PortalReturnCommitResult: Equatable {
+  case committed(point: CGPoint, candidate: PortalReturnCandidate)
+  case stale(remaining: [Int])
+}
+
 struct PortalReturnCheckState {
   private var nextToken = 0
   private(set) var pending: PortalReturnPending?
@@ -252,22 +278,38 @@ struct PortalReturnCheckState {
     return p
   }
 
+  /// Attempts to commit `index` on the active pending token. If `index` was pruned or its hit is no
+  /// longer valid while other overlapping candidates on the same token still contain the pointer,
+  /// preserves the pending request with those surviving candidates so KVM can continue asking them.
   mutating func commit(
     token: Int,
     portal index: Int,
     stillValid: (PortalReturnCandidate) -> (point: CGPoint, offset: Double, local: Double)?
-  ) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
-    guard let p = pending, p.token == token else { return nil }
-    pending = nil
-    guard let hit = p.candidates.first(where: { $0.index == index }),
-          let fresh = stillValid(hit) else {
-      return nil
+  ) -> PortalReturnCommitResult {
+    guard let p = pending, p.token == token else { return .stale(remaining: []) }
+    if let hit = p.candidates.first(where: { $0.index == index }),
+       let fresh = stillValid(hit) {
+      pending = nil
+      deniedUntil.removeAll()
+      let updated = PortalReturnCandidate(
+        index: hit.index, side: hit.side, offset: fresh.offset, local: fresh.local,
+        modifiers: hit.modifiers, key: hit.key)
+      return .committed(point: fresh.point, candidate: updated)
     }
-    deniedUntil.removeAll()
-    let updated = PortalReturnCandidate(
-      index: hit.index, side: hit.side, offset: fresh.offset, local: fresh.local,
-      modifiers: hit.modifiers, key: hit.key)
-    return (fresh.point, updated)
+    var latestPoint = p.point
+    let remaining: [PortalReturnCandidate] = p.candidates.compactMap { cand in
+      guard cand.index != index, let fresh = stillValid(cand) else { return nil }
+      latestPoint = fresh.point
+      return PortalReturnCandidate(
+        index: cand.index, side: cand.side, offset: fresh.offset, local: fresh.local,
+        modifiers: cand.modifiers, key: cand.key)
+    }
+    if remaining.isEmpty {
+      pending = nil
+      return .stale(remaining: [])
+    }
+    pending = PortalReturnPending(token: p.token, point: latestPoint, candidates: remaining, at: p.at)
+    return .stale(remaining: remaining.map { $0.index })
   }
 
   /// Clears a pending ask on cancel, denial, or timeout. On timeout, falls back to checking the
@@ -299,6 +341,33 @@ struct PortalReturnCheckState {
       for c in p.candidates { deniedUntil[c.index] = now + denyCooldown }
     }
     return nil
+  }
+}
+
+/// Updates pending portal return state when pointer position changes without triggering a new
+/// crossing (for example a local mouse drag with Sync touchpads on, or a pointer warp).
+/// Clears denial cooldown and accumulated push for portals the pointer left, and prunes/retires
+/// any pending ask whose candidates no longer contain `point`.
+func updatePortalReturnPosition(
+  point p: CGPoint,
+  rules: [PortalReturnRule],
+  state: inout PortalReturnCheckState,
+  screenOffset: (_ point: CGPoint, _ side: String) -> Double,
+  resetPortalPush: (_ index: Int) -> Void,
+  onRetire: (_ token: Int) -> Void = { _ in }
+) {
+  for (i, rule) in rules.enumerated() {
+    if let stop = rule.stop, portalReturnContains(p, stop: stop) { continue }
+    state.clearDenied(index: i)
+    resetPortalPush(i)
+  }
+  if let retired = state.prune(point: p, update: { cand in
+    guard cand.index >= 0, cand.index < rules.count,
+          let stop = rules[cand.index].stop,
+          portalReturnContains(p, stop: stop) else { return nil }
+    return (offset: screenOffset(p, rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
+  }) {
+    onRetire(retired)
   }
 }
 
@@ -403,8 +472,10 @@ func buildPortalReturnOutcome(
   return out
 }
 
-/// Rechecks that the committed portal hit is still active at `currentPoint`, disarms return watching,
-/// and runs the exact same flash / drag / window-grab handoff as a local return.
+/// Rechecks that the committed portal hit is still active at `currentPoint` (and within `deadlineMs`
+/// when supplied), disarms return watching, and runs the exact same flash / drag / window-grab
+/// handoff as a local return. When another overlapping candidate on the same token survived,
+/// keeps that token alive and returns `["stale": true, "remaining": [...]]`.
 func performPortalReturnCommit(
   token: Int,
   portal index: Int,
@@ -412,30 +483,43 @@ func performPortalReturnCommit(
   currentPoint: CGPoint?,
   rules: [PortalReturnRule],
   state: inout PortalReturnCheckState,
+  deadlineMs: Double? = nil,
+  nowMs: Double = Date().timeIntervalSince1970 * 1000,
   screenOffset: (_ point: CGPoint, _ side: String) -> Double,
   disarm: () -> Void,
   leaveFlash: (CGPoint, String) -> Void,
   returnDrag: (CGPoint) -> [String: Any]?,
   takeWindowGrab: () -> (moving: Int, pid: Int)
 ) -> [String: Any] {
-  guard armed, let p = currentPoint,
-        let committed = state.commit(token: token, portal: index, stillValid: { cand in
-          guard cand.index >= 0, cand.index < rules.count,
-                let stop = rules[cand.index].stop,
-                portalReturnContains(p, stop: stop) else { return nil }
-          return (point: p, offset: screenOffset(p, rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
-        }) else {
+  if let deadline = deadlineMs, !portalCommitIsFresh(deadlineMs: deadline, nowMs: nowMs) {
+    if state.pending?.token == token { _ = state.retire() }
     return ["stale": true]
   }
-  disarm()
-  var out = buildPortalReturnOutcome(at: committed.point, side: committed.candidate.side,
-                                     leaveFlash: leaveFlash, returnDrag: returnDrag,
-                                     takeWindowGrab: takeWindowGrab)
-  out["stale"] = false
-  out["side"] = committed.candidate.side
-  out["offset"] = committed.candidate.offset
-  out["portalOffset"] = committed.candidate.local
-  return out
+  guard armed, let p = currentPoint else {
+    if state.pending?.token == token { _ = state.retire() }
+    return ["stale": true]
+  }
+  let result = state.commit(token: token, portal: index, stillValid: { cand in
+    guard cand.index >= 0, cand.index < rules.count,
+          let stop = rules[cand.index].stop,
+          portalReturnContains(p, stop: stop) else { return nil }
+    return (point: p, offset: screenOffset(p, rules[cand.index].side), local: portalLocalOffset(p, stop: stop))
+  })
+  switch result {
+  case .stale(let remaining):
+    if remaining.isEmpty { return ["stale": true] }
+    return ["stale": true, "remaining": remaining]
+  case .committed(let point, let candidate):
+    disarm()
+    var out = buildPortalReturnOutcome(at: point, side: candidate.side,
+                                       leaveFlash: leaveFlash, returnDrag: returnDrag,
+                                       takeWindowGrab: takeWindowGrab)
+    out["stale"] = false
+    out["side"] = candidate.side
+    out["offset"] = candidate.offset
+    out["portalOffset"] = candidate.local
+    return out
+  }
 }
 
 /// Cancels a pending ask on cancel, denial, or timeout. A timeout falls back to `physical` only if

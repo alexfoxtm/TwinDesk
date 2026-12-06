@@ -35,9 +35,7 @@ final class Injector {
   lazy var pen = PenInput(source: source, post: { [unowned self] e in self.post(e) })
 
   init() {
-    source = CGEventSource(stateID: .hidSystemState)
-    // Don't suppress the local mouse/keyboard for 0.25 s after each injected event.
-    source?.localEventsSuppressionInterval = 0
+    source = makeInjectorEventSource()
   }
 
   var flags: CGEventFlags {
@@ -47,15 +45,6 @@ final class Injector {
     }
     if capsLock { f.insert(.maskAlphaShift) }
     return f
-  }
-
-  /// Virtual keys currently held by this injector (excluded when syncing physical key state from HID).
-  var injectedVirtualKeys: Set<UInt16> {
-    var vks = heldKeys
-    for code in heldMods {
-      if let vk = KeyCodes.toMac[code] { vks.insert(vk) }
-    }
-    return vks
   }
 
   /// Caps Lock (#131): set != nil turns it that way, the real one (its light too) and the one our

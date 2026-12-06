@@ -71,10 +71,13 @@ class ChordHelper extends Helper {
     this.releaseAllSawButton0 = []; // whether button 0 was still held when releaseAll ran
     this.pendingCheck = null;
     this.deniedIndices = new Set();
+    this.armed = false;
+    this.armEpoch = 0;
     this.nextToken = 1;
     this.placeHook = null;
     this.chordHook = null;
     this.commitHook = null;
+    this.fallbackHook = null;
   }
 
   get running() {
@@ -133,14 +136,32 @@ class ChordHelper extends Helper {
     return token;
   }
 
+  // Simulate sliding along the edge across overlapping return portals while a check is pending.
+  slideReturnPortal(survivingIndices, { offset = 0.8, portalOffset = 0.8 } = {}) {
+    if (!this.pendingCheck) return null;
+    const keep = new Set(Array.isArray(survivingIndices) ? survivingIndices : [survivingIndices]);
+    const kept = this.pendingCheck.candidates
+      .filter((c) => keep.has(c.portal))
+      .map((c) => ({ ...c, offset, portalOffset }));
+    if (!kept.length) {
+      const token = this.pendingCheck.token;
+      this.pendingCheck = null;
+      this.emit('event', 'portalReturnRetire', { token });
+      return token;
+    }
+    this.pendingCheck = { ...this.pendingCheck, candidates: kept };
+    return null;
+  }
+
   // Trigger a push on armed return portal index(es), matching production portalChordAccess & evaluatePortalReturn.
   // `fromLocalMouse: false` models an injected driver move (whose legacyFlags come from injectedMods).
   pushReturnPortal(indices, { side = 'bottom', offset = 0.5, portalOffset = 0.5, fromLocalMouse = false, ordinaryEdgeEligible = false } = {}) {
     const arm = this.last('armReturn');
-    assert.ok(arm && arm.on && Array.isArray(arm.portals), 'armReturn must be active with portals');
+    assert.ok(this.armed && arm && arm.on && Array.isArray(arm.portals), 'armReturn must be active with portals');
     const list = Array.isArray(indices) ? indices : [indices];
     const remoteEnabled = arm.remoteChordCheck === true;
     const legacyMods = fromLocalMouse ? this.physicalDown : this.injectedMods;
+    const stampedEpoch = this.armEpoch > 0 ? this.armEpoch : undefined;
     const candidates = [];
     for (const idx of list) {
       const p = arm.portals[idx];
@@ -149,7 +170,9 @@ class ChordHelper extends Helper {
       if (!remoteEnabled) {
         if (this._satisfies(p.modifiers, p.key, legacyMods, this.physicalDown)) {
           this.pendingCheck = null;
-          const ev = { side: p.side || side, offset, portal: idx, portalOffset };
+          this.armed = false;
+          this.armEpoch = 0;
+          const ev = { side: p.side || side, offset, portal: idx, portalOffset, ...(stampedEpoch ? { armEpoch: stampedEpoch } : {}) };
           const d = this._runReturnDrag({ side: ev.side, offset });
           if (d) ev.drag = d;
           this.emit('event', 'return', ev);
@@ -159,7 +182,9 @@ class ChordHelper extends Helper {
       }
       if (!hasChord || this._satisfies(p.modifiers, p.key)) {
         this.pendingCheck = null;
-        const ev = { side: p.side || side, offset, portal: idx, portalOffset };
+        this.armed = false;
+        this.armEpoch = 0;
+        const ev = { side: p.side || side, offset, portal: idx, portalOffset, ...(stampedEpoch ? { armEpoch: stampedEpoch } : {}) };
         const d = this._runReturnDrag({ side: ev.side, offset });
         if (d) ev.drag = d;
         this.emit('event', 'return', ev);
@@ -171,7 +196,9 @@ class ChordHelper extends Helper {
     }
     if (arm.portalOnly === false && ordinaryEdgeEligible) {
       this.pendingCheck = null;
-      const ev = { side, offset };
+      this.armed = false;
+      this.armEpoch = 0;
+      const ev = { side, offset, ...(stampedEpoch ? { armEpoch: stampedEpoch } : {}) };
       const d = this._runReturnDrag({ side, offset });
       if (d) ev.drag = d;
       this.emit('event', 'return', ev);
@@ -180,7 +207,7 @@ class ChordHelper extends Helper {
     if (!candidates.length) return { kind: 'denied' };
     const token = this.nextToken++;
     this.pendingCheck = { token, candidates };
-    this.emit('event', 'portalReturnCheck', { token, candidates });
+    this.emit('event', 'portalReturnCheck', { token, candidates, ...(stampedEpoch ? { armEpoch: stampedEpoch } : {}) });
     return { kind: 'asked', token };
   }
 
@@ -224,23 +251,34 @@ class ChordHelper extends Helper {
     } else if (name === 'armReturn') {
       this.pendingCheck = null;
       this.deniedIndices.clear();
+      this.armed = !!(args && args.on);
+      this.armEpoch = this.armed && Number.isInteger(args.epoch) ? args.epoch : 0;
     } else if (name === 'portalReturnCancel') {
+      if (args && Number.isInteger(args.epoch) && this.armEpoch > 0 && args.epoch !== this.armEpoch) return;
       if (this.pendingCheck && args && args.token === this.pendingCheck.token) {
         const pending = this.pendingCheck;
         this.pendingCheck = null;
         if (args.timeout) {
           const arm = this.last('armReturn');
-          const hit = arm && arm.on && Array.isArray(arm.portals)
+          const hit = this.armed && arm && arm.on && Array.isArray(arm.portals)
             ? pending.candidates.find((c) => {
               const p = arm.portals[c.portal];
               return p && this._satisfies(p.modifiers, p.key);
             })
             : null;
           if (hit) {
-            const ev = { side: hit.side, offset: hit.offset, portal: hit.portal, portalOffset: hit.portalOffset };
+            const stampedEpoch = Number.isInteger(args.epoch) ? args.epoch : (this.armEpoch > 0 ? this.armEpoch : undefined);
+            this.armed = false;
+            this.armEpoch = 0;
+            const ev = {
+              side: hit.side, offset: hit.offset, portal: hit.portal, portalOffset: hit.portalOffset,
+              fallbackToken: args.token,
+              ...(stampedEpoch ? { armEpoch: stampedEpoch } : {}),
+            };
             const d = this._runReturnDrag({ side: hit.side, offset: hit.offset });
             if (d) ev.drag = d;
-            this.emit('event', 'return', ev);
+            if (this.fallbackHook) this.fallbackHook(ev, () => this.emit('event', 'return', ev));
+            else this.emit('event', 'return', ev);
           } else {
             for (const c of pending.candidates) this.deniedIndices.add(c.portal);
           }
@@ -278,12 +316,27 @@ class ChordHelper extends Helper {
     }
     if (name === 'portalReturnCommit') {
       const doCommit = () => {
-        if (!this.pendingCheck || !args || args.token !== this.pendingCheck.token) {
+        if (args && Number.isFinite(args.deadlineMs) && Date.now() >= args.deadlineMs) {
+          if (this.pendingCheck && args.token === this.pendingCheck.token) this.pendingCheck = null;
+          return { stale: true };
+        }
+        if (!this.armed || !this.pendingCheck || !args || args.token !== this.pendingCheck.token) {
+          if (this.pendingCheck && args && args.token === this.pendingCheck.token) this.pendingCheck = null;
           return { stale: true };
         }
         const hit = this.pendingCheck.candidates.find((c) => c.portal === args.portal);
+        if (!hit) {
+          const remaining = this.pendingCheck.candidates.filter((c) => c.portal !== args.portal);
+          if (!remaining.length) {
+            this.pendingCheck = null;
+            return { stale: true };
+          }
+          this.pendingCheck = { ...this.pendingCheck, candidates: remaining };
+          return { stale: true, remaining: remaining.map((c) => c.portal) };
+        }
         this.pendingCheck = null;
-        if (!hit) return { stale: true };
+        this.armed = false;
+        this.armEpoch = 0;
         this.deniedIndices.clear();
         const out = { stale: false, side: hit.side, offset: hit.offset, portalOffset: hit.portalOffset };
         const d = this._runReturnDrag({ side: hit.side, offset: hit.offset });
@@ -534,10 +587,251 @@ test('fix2 finding 4: failed commit, non-explicit commit reply, lock+unlock duri
     assert.strictEqual(k.pendingPortalCheck, null, `${scenario}: pending operation cleared`);
     if (scenario === 'reject') {
       assert.ok(sentCancels.some((c) => c.token === 10), 'rejected commit sends defensive portalReturnCancel');
+      assert.strictEqual(armedCount, 1, 'rejected commit re-arms native return watch when still driven');
     }
     if (scenario === 'lockUnlock') {
       assert.ok(armedCount >= 2, 'lock and unlock re-armed return watch');
     }
+  }
+});
+
+test('build120 finding 1: late commit reply and expired commit re-arm native return watch without stranding cursor', async () => {
+  // 1a. A 320 ms helper commit delay stays within the commit window and completes cleanly.
+  {
+    const helper = new Helper();
+    Object.defineProperty(helper, 'running', { value: true });
+    const sent = [];
+    const returns = [];
+    const cmds = [];
+    helper._write = (m) => {
+      cmds.push(m.cmd);
+      if (m.cmd === 'portalReturnCommit') {
+        const line = JSON.stringify({ id: m.id, ok: true, stale: false, side: 'right', offset: 0.5, portalOffset: 0.5 });
+        setTimeout(() => helper._onLine(line), 320);
+      }
+      return true;
+    };
+    const k = Object.assign(Object.create(Kvm.prototype), {
+      helper, helperChordCheck: true, mode: 'driven', partner: 'A', peerRoute: 1,
+      drivenEpoch: 4, returnArmEpoch: 5, locked: false, drivenMouse: true, drivenPortalChord: true,
+      portalExits: [{ id: 'pK', key: 'KeyK', modifiers: ['Command'], target: { side: 'right' } }],
+      layoutSync: { edgeConfig: () => ({ sides: ['right'] }) },
+      getSettings: () => ({ kvm: { resistancePx: 0 } }),
+      hub: { bus: { connectedIds: () => ['A'] }, sessions: { get: () => ({ connected: true, transport: 'ip' }) } },
+      config() {}, emit() {}, _send: (_, m) => sent.push(m), _onReturn: (m) => returns.push(m),
+    });
+    k._onPortalReturnCheck({ token: 1, candidates: [{ portal: 0, side: 'right', offset: 0.5, portalOffset: 0.5 }] });
+    k._onPortalChord({ route: 1, req: sent[0].req, held: true }, 'A');
+    await sleep(380);
+    assert.deepStrictEqual(cmds, ['portalReturnCommit']);
+    assert.strictEqual(returns.length, 1, '320 ms delayed native commit succeeds within commit window');
+  }
+
+  // 1b. Delaying the commit reply PAST portalCommitTimeoutMs expires the request, ignores the late success,
+  // re-arms the helper watch, and lets a subsequent outward push cross home.
+  const { A, B, a, b } = await setupPair();
+  try {
+    const rule = { id: 'p1', source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
+    assert.ok(a.kvm.setPortals([rule], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'back';
+    a.kvm.config();
+    a.helper.physKey('MetaLeft', true);
+    a.helper.physKey('KeyK', true);
+
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven');
+    b.kvm.portalCommitTimeoutMs = 45;
+    let delayedOnce = false;
+    b.helper.commitHook = (_args, doCommit) => {
+      if (delayedOnce) return doCommit();
+      delayedOnce = true;
+      // Native helper commits and disarms immediately, while its reply line is delayed past commit timeout.
+      const out = doCommit();
+      assert.strictEqual(out.stale, false, 'native helper committed and disarmed');
+      assert.strictEqual(b.helper.armed, false, 'native watch disarmed by commit');
+      return sleep(110).then(() => out);
+    };
+    const armsBefore = b.helper.all('armReturn').length;
+    const ask1 = b.helper.pushReturnPortal(0);
+    assert.strictEqual(ask1.kind, 'asked');
+    await sleep(160);
+    assert.strictEqual(b.kvm.mode, 'driven', 'late commit success after timeout does not return');
+    assert.ok(b.helper.all('armReturn').length > armsBefore, 'timed-out commit re-armed native return watch');
+    assert.strictEqual(b.helper.armed, true, 'native return watch is armed again');
+
+    // A fresh outward push now asks and crosses home cleanly.
+    const ask2 = b.helper.pushReturnPortal(0);
+    assert.strictEqual(ask2.kind, 'asked');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'subsequent push crosses home after commit recovery');
+
+    // 1c. Locking while a commit is in flight prevents rejection from spuriously re-arming while locked.
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven for lock-during-timeout');
+    b.kvm.portalCommitTimeoutMs = 50;
+    b.helper.commitHook = () => new Promise(() => {}); // never replies; times out at 50 ms
+    b.helper.pushReturnPortal(0);
+    await waitFor(() => b.kvm.pendingPortalCheck && b.kvm.pendingPortalCheck.phase === 'committing', 'commit in flight');
+    b.kvm.setLocked(true);
+    assert.strictEqual(b.helper.armed, false, 'locked disarmed helper');
+    await sleep(90);
+    assert.strictEqual(b.kvm.locked, true);
+    assert.strictEqual(b.helper.armed, false, 'commit timeout after lock must not re-arm while locked');
+    b.helper.commitHook = null;
+    b.kvm.setLocked(false);
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'cleaned up');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('build120 finding 2: delayed timeout fallback after lock and unlock is discarded while timely fallback still works', async () => {
+  // 2a. Unit check over real Helper._onLine (both with fallbackToken only and with fallbackToken + armEpoch).
+  for (const includeEpoch of [false, true]) {
+    const helper = new Helper();
+    const sent = [];
+    const returns = [];
+    const cmds = [];
+    helper._write = (m) => { cmds.push(m); return true; };
+    const k = Object.assign(Object.create(Kvm.prototype), {
+      helper, helperChordCheck: true, mode: 'driven', partner: 'A', peerRoute: 1,
+      drivenEpoch: 4, returnArmEpoch: 5, locked: false, drivenMouse: true, drivenPortalChord: true,
+      portalCheckTimeoutMs: 30,
+      portalExits: [{ id: 'pK', key: 'KeyK', modifiers: ['Command'], target: { side: 'right' } }],
+      layoutSync: { edgeConfig: () => ({ sides: ['right'] }) },
+      getSettings: () => ({ kvm: { resistancePx: 0 } }),
+      hub: { bus: { connectedIds: () => ['A'] }, sessions: { get: () => ({ connected: true, transport: 'ip' }) } },
+      config() {}, emit() {}, _send: (_, m) => sent.push(m), _onReturn: (m) => returns.push(m),
+    });
+    helper.on('event', (name, ev) => k._onHelper(name, ev));
+    k._onPortalReturnCheck({ token: 1, candidates: [{ portal: 0, side: 'right', offset: 0.5, portalOffset: 0.5 }] });
+    await sleep(60);
+    assert.ok(cmds.some((x) => x.cmd === 'portalReturnCancel' && x.timeout === true && x.epoch === 5));
+    k.setLocked(true, false);
+    k.setLocked(false, false);
+    const fb = { event: 'return', side: 'right', offset: 0.5, portal: 0, portalOffset: 0.5, fallbackToken: 1 };
+    if (includeEpoch) fb.armEpoch = 5;
+    helper._onLine(JSON.stringify(fb));
+    assert.strictEqual(returns.length, 0, `delayed fallback after lock/unlock discarded (includeEpoch=${includeEpoch})`);
+  }
+
+  // 2b. End-to-end loopback mesh check: delayed fallback across lock/unlock stays driven; fresh push returns.
+  const { A, B, a, b } = await setupPair();
+  try {
+    const rule = { id: 'p1', source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
+    assert.ok(a.kvm.setPortals([rule], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'back';
+    a.kvm.config();
+    b.kvm.portalCheckTimeoutMs = 40;
+    a.helper.chordHook = () => new Promise(() => {}); // driver does not answer
+
+    let deliverStaleFallback = null;
+    b.helper.fallbackHook = (_ev, deliver) => { deliverStaleFallback = deliver; };
+
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.5 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven');
+    const ask = b.helper.pushReturnPortal(0);
+    assert.strictEqual(ask.kind, 'asked');
+    b.helper.physKey('MetaLeft', true);
+    b.helper.physKey('KeyK', true);
+    await waitFor(() => !!deliverStaleFallback, 'helper produced timeout fallback event');
+    b.kvm.setLocked(true);
+    b.kvm.setLocked(false);
+    deliverStaleFallback();
+    await sleep(40);
+    assert.strictEqual(b.kvm.mode, 'driven', 'delayed timeout fallback after lock/unlock must not return');
+    assert.strictEqual(a.kvm.mode, 'driving');
+
+    // Re-armed receiver with local chord held crosses cleanly on a fresh push.
+    b.helper.fallbackHook = null;
+    assert.strictEqual(b.helper.pushReturnPortal(0).kind, 'local');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'fresh push after unlock returns cleanly');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('build120 finding 4: sliding off first of two overlapping portals preserves pending token and crosses through second', async () => {
+  const { A, B, a, b } = await setupPair();
+  try {
+    const rule1 = { id: 'pK', source: { display: '1', side: 'right', from: 0, to: 0.5 }, target: { display: '9', side: 'left', from: 0, to: 0.6 }, modifiers: ['Command'], key: 'KeyK' };
+    const rule2 = { id: 'pJ', source: { display: '1', side: 'right', from: 0.5, to: 1 }, target: { display: '9', side: 'left', from: 0.4, to: 1 }, modifiers: ['Command'], key: 'KeyK' };
+    assert.ok(a.kvm.setPortals([rule1, rule2], B.id));
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'back';
+    a.settings.kvm.keyboard = false; // also verify boolean-only privacy with keyboard sharing off
+    a.kvm.config();
+
+    const wireChecks = [];
+    const wireReplies = [];
+    const wireKeys = [];
+    A.hub.bus.on(T.KVM_PORTAL_CHECK, (m) => wireChecks.push(m));
+    B.hub.bus.on(T.KVM_PORTAL_CHORD, (m) => wireReplies.push(m));
+    B.hub.bus.on(T.K_KEY_DOWN, (m) => wireKeys.push(m));
+    B.hub.bus.on(T.K_KEY_UP, (m) => wireKeys.push(m));
+
+    let releaseFirstAsk = null;
+    a.helper.chordHook = (args, answer) => {
+      if (args.chords[0].id === 'pK' && !releaseFirstAsk) {
+        return new Promise((res) => { releaseFirstAsk = () => res(answer()); });
+      }
+      return answer();
+    };
+    a.helper.physKey('MetaLeft', true);
+    a.helper.physKey('KeyK', true);
+
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.25 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven');
+    const ask = b.helper.pushReturnPortal([0, 1], { side: 'left', offset: 0.5, portalOffset: 0.5 });
+    assert.strictEqual(ask.kind, 'asked');
+    await waitFor(() => !!releaseFirstAsk, 'driver received ask for first overlapping portal pK');
+
+    // Slide off portal 0 into portal 1 before the affirmative answer for portal 0 returns.
+    assert.strictEqual(b.helper.slideReturnPortal([1], { offset: 0.8, portalOffset: 0.8 }), null, 'pending ask survives with portal 1');
+    releaseFirstAsk();
+
+    // KVM commits portal 0 -> gets {stale: true, remaining: [1]} -> asks portal 1 -> commits portal 1 -> returns home!
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'sliding off portal 0 crossed through portal 1 without a second push');
+    assert.deepStrictEqual(wireChecks.map((m) => m.id), ['pK', 'pJ'], 'asked pK then automatically advanced to surviving pJ');
+    assert.deepStrictEqual(wireReplies.map((m) => m.held), [true, true]);
+    assert.ok(wireReplies.every((m) => Object.keys(m).sort().join(',') === 'held,req,route,t'), 'strictly boolean replies preserved');
+    assert.strictEqual(wireKeys.length, 0, 'zero keystrokes forwarded with keyboard sharing off');
+    // pJ target is 0.4..1.0 -> portalOffset 0.8 maps 2/3 along pJ source 0.5..1.0 -> 0.5 + (0.4/0.6)*0.5 = 0.8333...
+    assert.ok(Math.abs(a.helper.last('placePortal').offset - (0.5 + (0.4 / 0.6) * 0.5)) < 1e-6, 'landed on pJ source stretch at slid offset');
+
+    // Edge case: if portal 0 was denied, portal 1 answered yes, and pointer slid back into portal 0 only
+    // (no unasked candidate survives), KVM cancels the surviving helper token instead of leaving it busy.
+    a.helper.chordHook = null;
+    a.helper.physKey('KeyK', false);
+    const ruleDiff1 = { id: 'pZ', source: { display: '1', side: 'right', from: 0, to: 0.5 }, target: { display: '9', side: 'left', from: 0, to: 0.6 }, modifiers: ['Command'], key: 'KeyZ' };
+    const ruleDiff2 = { id: 'pY', source: { display: '1', side: 'right', from: 0.5, to: 1 }, target: { display: '9', side: 'left', from: 0.4, to: 1 }, modifiers: ['Command'], key: 'KeyY' };
+    assert.ok(a.kvm.setPortals([ruleDiff1, ruleDiff2], B.id));
+    a.kvm.config();
+    a.helper.physKey('KeyY', true);
+    let releaseSecondAsk = null;
+    a.helper.chordHook = (args, answer) => {
+      if (args.chords[0].id === 'pY' && !releaseSecondAsk) {
+        return new Promise((res) => { releaseSecondAsk = () => res(answer()); });
+      }
+      return answer();
+    };
+    a.helper.emit('event', 'portal', { id: a.helper.last('kvmConfig').portals[0].id, offset: 0.25 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven for slide-back edge case');
+    const askBack = b.helper.pushReturnPortal([0, 1], { side: 'left', offset: 0.5, portalOffset: 0.5 });
+    assert.strictEqual(askBack.kind, 'asked');
+    await waitFor(() => !!releaseSecondAsk, 'pZ denied, pY in flight');
+    b.helper.slideReturnPortal([0], { offset: 0.2, portalOffset: 0.2 });
+    releaseSecondAsk();
+    await waitFor(() => b.helper.all('portalReturnCancel').some((x) => x.token === askBack.token && x.denied === true), 'unasked-empty stale commit cancelled helper token');
+    assert.strictEqual(b.helper.pendingCheck, null, 'helper pending token cleared');
+    assert.strictEqual(b.kvm.mode, 'driven');
+    a.helper.chordHook = null;
+    a.kvm.goHome('');
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'cleaned up');
+  } finally {
+    close(A, B);
   }
 });
 

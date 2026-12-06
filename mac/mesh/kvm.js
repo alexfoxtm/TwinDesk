@@ -102,7 +102,8 @@ class Kvm extends EventEmitter {
     this.drivenEpoch = 0; // monotonic counter per driven session so late answers/commits cannot cross sessions
     this.returnArmEpoch = 0; // monotonic counter per arm/lock cycle so commits cannot cross lock, unlock, or re-arm
     this.drivingPortalExits = []; // return portals we sent to the current partner on this.route
-    this.pendingPortalCheck = null; // { req, token, from, route, epoch, armEpoch, candidates, index, phase, cancelled, timer }
+    this.pendingPortalCheck = null; // { req, token, from, route, epoch, armEpoch, candidates, index, phase, cancelled, deadlineAt, timer }
+    this.pendingPortalFallback = null; // { token, from, route, epoch, armEpoch } armed when a chord ask times out
     this.portalCheckSeq = 0;
 
     // Message types -> handler(m, fromId). The bus delivers them; onPartnerMessage() replays a phone bridge's.
@@ -179,6 +180,7 @@ class Kvm extends EventEmitter {
       this.helperPortalVersion = 0;
       this.helperChordCheck = false;
       this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
+      this.pendingPortalFallback = null;
       this._cancelPortalCheck(false);
       if (this.mode === 'driving') this.goHome('The helper stopped');
       else if (this.mode === 'driven') this._drivenHome('The helper stopped');
@@ -405,6 +407,7 @@ class Kvm extends EventEmitter {
     else if (tell && this.mode === 'driven' && this.partner) this._send(this.partner, { t: P.T.KVM_LOCK, on });
     if (this.mode === 'driven') {
       this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
+      this.pendingPortalFallback = null;
       this._cancelPortalCheck();
       if (this.drivenMouse) {
         if (on) this.helper.send('armReturn', { on: false });
@@ -654,6 +657,7 @@ class Kvm extends EventEmitter {
     this.message = message || '';
     if (mode !== 'driven') {
       this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
+      this.pendingPortalFallback = null;
       this._cancelPortalCheck();
       this.drivenPortalChord = false;
     }
@@ -909,7 +913,7 @@ class Kvm extends EventEmitter {
         if (this.mode === 'driven' && !this.locked && !this.cfg.syncPads) this._sendHome(undefined, '');
         break;
       case 'return':
-        if (this.mode === 'driven' && !this.locked) this._onReturn(ev);
+        if (this._canAcceptReturnEvent(ev)) this._onReturn(ev);
         break;
       case 'portalReturnCheck':
         if (this.mode === 'driven' && !this.locked) this._onPortalReturnCheck(ev);
@@ -962,6 +966,7 @@ class Kvm extends EventEmitter {
       });
     }
     this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
+    this.pendingPortalFallback = null;
     this._cancelPortalCheck();
     this.drivenEpoch = (this.drivenEpoch || 0) + 1;
     this.drivenPortalChord = m.portalChordV1 === true;
@@ -1007,6 +1012,7 @@ class Kvm extends EventEmitter {
 
   _armReturn() {
     this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
+    this.pendingPortalFallback = null;
     this._cancelPortalCheck();
     const canAsk = !!(this.helperChordCheck && this.drivenPortalChord);
     const hasKeyed = (list) => list.some((x) => (x.modifiers && x.modifiers.length > 0) || !!x.key);
@@ -1021,6 +1027,7 @@ class Kvm extends EventEmitter {
         const portals = pr.returns.map((x) => ({ ...x.target, modifiers: x.modifiers, key: x.key || '' }));
         const sides = [...new Set([pr.target.side, ...portals.map((x) => x.side)])];
         this.helper.send('armReturn', { on: true, side: pr.target.side, sides, zones: `${from.toFixed(6)}-${to.toFixed(6)}`, portal: pr.target, portals, resistancePx: this.cfg.resistancePx,
+          epoch: this.returnArmEpoch,
           ...(canAsk && hasKeyed(portals) ? { remoteChordCheck: true } : {}) });
         return;
       }
@@ -1031,11 +1038,30 @@ class Kvm extends EventEmitter {
     this.returnSide = sides[0] || null;
     const exits = (this.portalExits || []).map((x) => ({ ...x.target, modifiers: x.modifiers, key: x.key || '' }));
     this.helper.send('armReturn', { on: true, side: sides[0] || null, sides, zones, resistancePx: this.cfg.resistancePx,
+      epoch: this.returnArmEpoch,
       ...(exits.length ? { portals: exits, portalOnly: false } : {}),
       ...(canAsk && hasKeyed(exits) ? { remoteChordCheck: true } : {}) });
   }
 
+  _canAcceptReturnEvent(ev) {
+    if (this.mode !== 'driven' || this.locked) return false;
+    const armEpoch = this.returnArmEpoch || 0;
+    if (ev && Number.isInteger(ev.armEpoch) && ev.armEpoch !== armEpoch) return false;
+    if (ev && Number.isInteger(ev.fallbackToken)) {
+      const fb = this.pendingPortalFallback;
+      if (!fb || fb.token !== ev.fallbackToken ||
+          fb.from !== this.partner || fb.route !== this.peerRoute ||
+          fb.epoch !== (this.drivenEpoch || 0) ||
+          fb.armEpoch !== armEpoch) return false;
+      this.pendingPortalFallback = null;
+    } else {
+      this.pendingPortalFallback = null;
+    }
+    return true;
+  }
+
   _cancelPortalCheck(sendHelper = true) {
+    this.pendingPortalFallback = null;
     const p = this.pendingPortalCheck;
     if (!p) return;
     this.pendingPortalCheck = null;
@@ -1046,12 +1072,69 @@ class Kvm extends EventEmitter {
     }
   }
 
+  _armPortalCheckTimer(pending, delayMs) {
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => {
+      if (this.pendingPortalCheck !== pending || pending.cancelled || pending.phase !== 'asking') return;
+      this.pendingPortalCheck = null;
+      pending.cancelled = true;
+      this.pendingPortalFallback = {
+        token: pending.token,
+        from: pending.from,
+        route: pending.route,
+        epoch: pending.epoch,
+        armEpoch: pending.armEpoch,
+      };
+      this.helper.send('portalReturnCancel', { token: pending.token, timeout: true, epoch: pending.armEpoch });
+    }, Math.max(0, delayMs));
+  }
+
+  _recoverFailedPortalCommit(p, expectedArmEpoch) {
+    if (!this.helper || this.helper.running === false || (this.returnArmEpoch || 0) !== expectedArmEpoch) return;
+    this.helper.send('portalReturnCancel', { token: p.token, denied: false });
+    if (this.mode === 'driven' && !this.locked && this.drivenMouse &&
+        this.partner === p.from && this.peerRoute === p.route &&
+        (this.drivenEpoch || 0) === p.epoch) {
+      this._armReturn();
+    }
+  }
+
+  _advancePortalCheckAfterStaleCommit(p, idx, remaining, expectedArmEpoch) {
+    if (!Array.isArray(remaining) || !remaining.length) return false;
+    if (this.mode !== 'driven' || this.locked || this.partner !== p.from ||
+        this.peerRoute !== p.route || (this.drivenEpoch || 0) !== p.epoch ||
+        (this.returnArmEpoch || 0) !== expectedArmEpoch) return false;
+    const allowed = new Set(remaining.filter((n) => Number.isInteger(n)));
+    let nextIdx = -1;
+    for (let i = idx + 1; i < p.candidates.length; i++) {
+      if (allowed.has(p.candidates[i].portal)) { nextIdx = i; break; }
+    }
+    if (nextIdx < 0) return false;
+    const remainingMs = Number.isFinite(p.deadlineAt) ? p.deadlineAt - Date.now() : P.KVM_PORTAL_CHECK_MS;
+    if (remainingMs <= 0) {
+      this.pendingPortalCheck = null;
+      p.cancelled = true;
+      this.pendingPortalFallback = {
+        token: p.token, from: p.from, route: p.route, epoch: p.epoch, armEpoch: expectedArmEpoch,
+      };
+      this.helper.send('portalReturnCancel', { token: p.token, timeout: true, epoch: expectedArmEpoch });
+      return true;
+    }
+    p.phase = 'asking';
+    p.index = nextIdx;
+    this._armPortalCheckTimer(p, remainingMs);
+    this._sendPortalCheckStep(p);
+    return true;
+  }
+
   // Driven: the helper reached a keyed return portal that is not held on this Mac's own keyboard.
   // Ask the current driver one chord at a time in priority order (strictly yes/no per ask);
   // timeout falls back to the receiver's own keyboard if the hit is still active.
   _onPortalReturnCheck(ev) {
     const token = ev && Number.isInteger(ev.token) ? ev.token : null;
-    if (this.mode !== 'driven' || this.locked || !this.partner || !this.drivenPortalChord || token === null) {
+    const armEpoch = this.returnArmEpoch || 0;
+    if (this.mode !== 'driven' || this.locked || !this.partner || !this.drivenPortalChord || token === null ||
+        (ev && Number.isInteger(ev.armEpoch) && ev.armEpoch !== armEpoch)) {
       if (token !== null) this.helper.send('portalReturnCancel', { token, denied: false });
       return;
     }
@@ -1081,21 +1164,16 @@ class Kvm extends EventEmitter {
     const from = this.partner;
     const route = this.peerRoute;
     const epoch = this.drivenEpoch || 0;
-    const armEpoch = this.returnArmEpoch || 0;
     const timeoutMs = Number.isFinite(this.portalCheckTimeoutMs)
       ? this.portalCheckTimeoutMs
       : (this._transportOf(from) === 'ble' ? P.KVM_PORTAL_CHECK_BLE_MS : P.KVM_PORTAL_CHECK_MS);
     const pending = {
       req: 0, token, from, route, epoch, armEpoch,
-      candidates, index: 0, phase: 'asking', cancelled: false, timer: null,
+      candidates, index: 0, phase: 'asking', cancelled: false,
+      deadlineAt: Date.now() + timeoutMs, timer: null,
     };
-    pending.timer = setTimeout(() => {
-      if (this.pendingPortalCheck !== pending || pending.cancelled || pending.phase !== 'asking') return;
-      this.pendingPortalCheck = null;
-      pending.cancelled = true;
-      this.helper.send('portalReturnCancel', { token: pending.token, timeout: true });
-    }, timeoutMs);
     this.pendingPortalCheck = pending;
+    this._armPortalCheckTimer(pending, timeoutMs);
     this._sendPortalCheckStep(pending);
   }
 
@@ -1179,12 +1257,30 @@ class Kvm extends EventEmitter {
     clearTimeout(p.timer);
     p.phase = 'committing';
     const expectedArmEpoch = p.armEpoch !== undefined ? p.armEpoch : armEpoch;
+    const commitTimeoutMs = Number.isFinite(this.portalCommitTimeoutMs) ? this.portalCommitTimeoutMs : 750;
+    const deadlineMs = Date.now() + Math.max(10, commitTimeoutMs - Math.min(50, Math.floor(commitTimeoutMs / 4)));
     Promise.resolve()
-      .then(() => this.helper.request('portalReturnCommit', { token: p.token, portal: hit.portal }, 250))
+      .then(() => this.helper.request('portalReturnCommit', { token: p.token, portal: hit.portal, deadlineMs }, commitTimeoutMs))
       .then((r) => {
         if (this.pendingPortalCheck !== p || p.cancelled || p.phase !== 'committing') return;
+        if (!r || (r.stale !== false && r.stale !== true)) {
+          this.pendingPortalCheck = null;
+          p.cancelled = true;
+          this._recoverFailedPortalCommit(p, expectedArmEpoch);
+          return;
+        }
+        if (r.stale === true) {
+          if (this._advancePortalCheckAfterStaleCommit(p, idx, r.remaining, expectedArmEpoch)) return;
+          this.pendingPortalCheck = null;
+          p.cancelled = true;
+          if (Array.isArray(r.remaining) && r.remaining.length > 0 &&
+              this.helper && this.helper.running !== false &&
+              (this.returnArmEpoch || 0) === expectedArmEpoch) {
+            this.helper.send('portalReturnCancel', { token: p.token, denied: true });
+          }
+          return;
+        }
         this.pendingPortalCheck = null;
-        if (!r || r.stale !== false) return;
         if (this.mode !== 'driven' || this.locked || this.partner !== p.from ||
             this.peerRoute !== p.route || (this.drivenEpoch || 0) !== p.epoch ||
             (this.returnArmEpoch || 0) !== expectedArmEpoch) return;
@@ -1202,9 +1298,7 @@ class Kvm extends EventEmitter {
           this.pendingPortalCheck = null;
           p.cancelled = true;
         }
-        if (this.helper && this.helper.running !== false && (this.returnArmEpoch || 0) === expectedArmEpoch) {
-          this.helper.send('portalReturnCancel', { token: p.token, denied: false });
-        }
+        this._recoverFailedPortalCommit(p, expectedArmEpoch);
       });
   }
 
@@ -1388,6 +1482,7 @@ class Kvm extends EventEmitter {
   _drivenHome(message) {
     if (this.mode !== 'driven') return;
     this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
+    this.pendingPortalFallback = null;
     this._cancelPortalCheck();
     this.drivenEpoch = (this.drivenEpoch || 0) + 1;
     this.drivenPortalChord = false;

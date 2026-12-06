@@ -65,6 +65,83 @@ private func runNodeBoundaryCheck(repoRoot: String, swiftReplyLine: String, expe
   precondition(proc.terminationStatus == 0, "Swift -> Helper -> Kvm boundary check failed: \(stderr)")
 }
 
+private func runNodeOverlapBoundaryCheck(repoRoot: String, staleLine: String, commitLine: String) {
+  let script = """
+  'use strict';
+  const assert = require('node:assert/strict');
+  const os = require('node:os');
+  const path = require('node:path');
+  const Module = require('node:module');
+  const origLoad = Module._load;
+  Module._load = function (name, ...args) {
+    if (name === 'electron') return { app: { getPath: () => os.tmpdir() } };
+    return origLoad.call(this, name, ...args);
+  };
+  const root = process.argv[1];
+  const staleLine = process.argv[2];
+  const commitLine = process.argv[3];
+  const { Helper } = require(path.join(root, 'mac/helper.js'));
+  const { Kvm } = require(path.join(root, 'mac/mesh/kvm.js'));
+  (async () => {
+    const helper = new Helper();
+    Object.defineProperty(helper, 'running', { value: true });
+    let commitCount = 0;
+    helper._write = (obj) => {
+      if (obj.cmd === 'portalReturnCommit') {
+        commitCount += 1;
+        const raw = JSON.parse(commitCount === 1 ? staleLine : commitLine);
+        raw.id = obj.id;
+        queueMicrotask(() => helper._onLine(JSON.stringify(raw)));
+      }
+      return true;
+    };
+    const sent = [];
+    const returns = [];
+    const receiver = Object.assign(Object.create(Kvm.prototype), {
+      helper, helperChordCheck: true, mode: 'driven', partner: 'A', peerRoute: 1,
+      drivenEpoch: 4, returnArmEpoch: 5, locked: false, drivenMouse: true, drivenPortalChord: true,
+      portalExits: [
+        { id: 'pK', key: 'KeyK', modifiers: ['Command'], target: { side: 'right' } },
+        { id: 'pJ', key: 'KeyK', modifiers: ['Command'], target: { side: 'right' } },
+      ],
+      layoutSync: { edgeConfig: () => ({ sides: ['right'] }) },
+      getSettings: () => ({ kvm: { resistancePx: 0 } }),
+      hub: { bus: { connectedIds: () => ['A'] }, sessions: { get: () => ({ connected: true, transport: 'ip' }) } },
+      config() {}, emit() {},
+      _send: (_, m) => sent.push(m),
+      _onReturn: (m) => returns.push(m),
+    });
+    receiver._onPortalReturnCheck({
+      token: 1,
+      candidates: [
+        { portal: 0, side: 'right', offset: 0.5, portalOffset: 0.5 },
+        { portal: 1, side: 'right', offset: 0.5, portalOffset: 0.5 },
+      ],
+    });
+    assert.deepStrictEqual(sent.map((m) => m.id), ['pK']);
+    receiver._onPortalChord({ route: 1, req: sent[0].req, held: true }, 'A');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(sent.map((m) => m.id), ['pK', 'pJ'], 'stale overlap commit advances to surviving second portal');
+    receiver._onPortalChord({ route: 1, req: sent[1].req, held: true }, 'A');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(returns.length, 1, 'second portal commit completes return');
+    assert.strictEqual(returns[0].portal, 1);
+    assert.ok(Math.abs(returns[0].portalOffset - 0.8) < 1e-6);
+  })().catch((e) => { console.error(e); process.exit(1); });
+  """
+  let proc = Process()
+  proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+  proc.arguments = ["node", "-e", script, repoRoot, staleLine, commitLine]
+  let errPipe = Pipe()
+  proc.standardError = errPipe
+  try! proc.run()
+  proc.waitUntilExit()
+  let stderr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+  precondition(proc.terminationStatus == 0, "Swift -> Helper -> Kvm overlap boundary check failed: \(stderr)")
+}
+
 @main
 struct PortalReturnChordTest {
   static func main() {
@@ -228,21 +305,40 @@ struct PortalReturnChordTest {
       "old peer without local K stays denied without sending a remote ask"
     )
 
-    // ---- Fix round 2, Finding 5: startup pre-held keys, tap-timeout missed key-up, and injected-event isolation ----
-    // 5a: Command held before the tap starts, then K pressed: sync seeds Command so Command-K matches.
+    // ---- Fix round 2 + build 120, Finding 5: private injector source, startup/recovery sync, same-code physical overlap ----
+    // 5a: Injector uses an isolated .privateState Quartz source so injected events never write to .hidSystemState.
+    // Constructs the source and an in-memory CGEvent only; never posts OS input.
+    guard let injectorSource = makeInjectorEventSource() else {
+      preconditionFailure("makeInjectorEventSource() must create a CGEventSource")
+    }
+    precondition(injectorSource.sourceStateID != .hidSystemState &&
+                 injectorSource.sourceStateID != .combinedSessionState,
+                 "injector source must have its own private state table, not .hidSystemState")
+    precondition(injectorSource.localEventsSuppressionInterval == 0,
+                 "injector source disables local event suppression interval")
+    if let sampleEv = CGEvent(keyboardEventSource: injectorSource, virtualKey: cmdLeft, keyDown: true) {
+      let evStateId = sampleEv.getIntegerValueField(.eventSourceStateID)
+      precondition(evStateId == Int64(injectorSource.sourceStateID.rawValue) &&
+                   evStateId != Int64(CGEventSourceStateID.hidSystemState.rawValue),
+                   "events created with injector source carry its private state table ID")
+    } else {
+      preconditionFailure("expected in-memory CGEvent from private source")
+    }
+
+    // 5b: Command held before the tap starts, then K pressed: sync seeds Command so Command-K matches.
     var startupState = PhysicalKeyState()
     startupState.sync(isKeyDown: { $0 == cmdLeft }, flags: [.maskCommand])
     startupState.recordKey(keyK, down: true)
     precondition(startupState.satisfies(modifiers: ["Command"], key: keyK),
                  "pre-held Command synced at tap startup satisfies Command-K once K is pressed")
-    // Flags-only authoritative state (without per-VK side bit) also seeds Command when not excluded.
+    // Flags-only authoritative state (without per-VK side bit) also seeds Command.
     var flagsOnlyStartup = PhysicalKeyState()
     flagsOnlyStartup.sync(isKeyDown: { _ in false }, flags: [.maskCommand])
     flagsOnlyStartup.recordKey(keyK, down: true)
     precondition(flagsOnlyStartup.satisfies(modifiers: ["Command"], key: keyK),
                  "authoritative modifier flags at startup seed Command")
 
-    // 5b: Tap timeout spans physical K-up: recovery sync drops K so later Command alone does NOT match.
+    // 5c: Tap timeout spans physical K-up: recovery sync drops K so later Command alone does NOT match.
     var recoveredState = PhysicalKeyState()
     recoveredState.recordKey(keyK, down: true)
     recoveredState.recordFlags(keyCode: cmdLeft, flags: [.maskCommand])
@@ -252,28 +348,34 @@ struct PortalReturnChordTest {
     precondition(!recoveredState.satisfies(modifiers: ["Command"], key: keyK),
                  "missed K-up during tap timeout is cleared on tap recovery")
 
-    // 5c: Injected-event isolation at startup/recovery: Phone Remote KeyK & web MetaLeft in OS HID state stay excluded.
-    var isolatedState = PhysicalKeyState()
-    isolatedState.sync(
-      isKeyDown: { $0 == keyK || $0 == cmdLeft },
-      flags: [.maskCommand],
-      excludedKeys: [keyK, cmdLeft],
-      excludedFlags: [.maskCommand]
-    )
-    precondition(!isolatedState.satisfies(modifiers: ["Command"], key: keyK),
-                 "injected KeyK and Command in OS HID state must not enter physical key state")
-    precondition(!isolatedState.satisfies(modifiers: ["Command"], key: nil),
-                 "injected Command modifier in OS HID state must not enter physical key state")
-    // Physical Right Command held while web viewer holds Left Command: only physical Right Command enters.
-    var mixedSideState = PhysicalKeyState()
-    mixedSideState.sync(
-      isKeyDown: { $0 == cmdLeft || $0 == cmdRight },
-      flags: [.maskCommand],
-      excludedKeys: [cmdLeft],
-      excludedFlags: [.maskCommand]
-    )
-    precondition(mixedSideState.downKeys == [cmdRight],
-                 "physical Right Command stays visible while injected Left Command is excluded")
+    // 5d: Build 120 Finding 5 — same-code overlap during tap recovery:
+    // Because Injector posts from a .privateState source, .hidSystemState reflects only hardware keys.
+    // When both driver (injected) and receiver (physical) hold Left Command and receiver holds K,
+    // tap recovery reads .hidSystemState directly without subtracting injected keys and keeps Command-K held.
+    var overlapCmdState = PhysicalKeyState()
+    overlapCmdState.recordFlags(keyCode: cmdLeft, flags: CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x08))
+    overlapCmdState.recordKey(keyK, down: true)
+    overlapCmdState.sync(isKeyDown: { $0 == cmdLeft || $0 == keyK }, flags: [.maskCommand])
+    precondition(overlapCmdState.satisfies(modifiers: ["Command"], key: keyK),
+                 "tap recovery preserves physical Left Command + K when injector also holds Left Command")
+    // Same-code overlap for K itself: physical Command-K stays held when injector also holds K.
+    var overlapKState = PhysicalKeyState()
+    overlapKState.recordFlags(keyCode: cmdLeft, flags: CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x08))
+    overlapKState.recordKey(keyK, down: true)
+    overlapKState.sync(isKeyDown: { $0 == cmdLeft || $0 == keyK }, flags: [.maskCommand])
+    precondition(overlapKState.satisfies(modifiers: ["Command"], key: keyK),
+                 "tap recovery preserves physical Command-K when injector also holds K")
+    // When physical Left Command is released during tap timeout while injector still holds Left Command
+    // in its private state, .hidSystemState reports Left Command up and recovery drops it.
+    overlapCmdState.sync(isKeyDown: { $0 == keyK }, flags: [])
+    precondition(!overlapCmdState.satisfies(modifiers: ["Command"], key: keyK),
+                 "releasing physical Left Command during tap timeout clears it even if injector holds it")
+    // Injected-only keys (Phone Remote K, web MetaLeft, driver Command) stay out of .hidSystemState.
+    var injectedOnlyState = PhysicalKeyState()
+    injectedOnlyState.sync(isKeyDown: { _ in false }, flags: [])
+    precondition(!injectedOnlyState.satisfies(modifiers: ["Command"], key: keyK) &&
+                 !injectedOnlyState.satisfies(modifiers: ["Command"], key: nil),
+                 "injected-only keys in private source never enter physical key state")
 
     // ---- Fix round 2, Finding 2: ordinary edge on same range with resistance 0 is never lost or held up ----
     let display = CGRect(x: 0, y: 0, width: 100, height: 100)
@@ -384,12 +486,49 @@ struct PortalReturnChordTest {
     precondition((f3bCommit["stale"] as? Bool) == true && !dragCalledOnStale && f3bState.pending == nil,
                  "commit rechecks current point and rejects as stale when pointer left portal")
 
-    // 3c: Overlapping targets — sliding from shared zone (y=50) to second-only zone (y=80) prunes portal 0 and keeps portal 1.
+    // 3c: Build 120 Finding 3 — non-crossing local drag inward (Sync touchpads on) retires pending hit via updatePortalReturnPosition.
+    var f3DragState = PortalReturnCheckState()
+    var f3DragRetired: [Int] = []
+    var f3DragResetPushes: [Int] = []
+    let f3DragAsk = evaluatePortalReturn(
+      point: edgePt, rules: f3Rules, portalOnly: true, remoteChordCheck: true,
+      physical: receiverEmpty, legacyFlags: [], legacyDown: [], now: 11.5, state: &f3DragState,
+      screenOffset: screenOff,
+      pushPortal: { _, side, onEdge in onEdge ? screenOff(edgePt, side) : nil },
+      resetPortalPush: { _ in },
+      checkOrdinaryEdges: { false }
+    )
+    guard case .askDriver(let f3DragReq) = f3DragAsk else { preconditionFailure("expected f3DragAsk") }
+    updatePortalReturnPosition(
+      point: insidePt, rules: f3Rules, state: &f3DragState,
+      screenOffset: screenOff,
+      resetPortalPush: { f3DragResetPushes.append($0) },
+      onRetire: { f3DragRetired.append($0) }
+    )
+    precondition(f3DragState.pending == nil && f3DragRetired == [f3DragReq.token] && f3DragResetPushes == [0],
+                 "local drag inward retires pending ask and resets portal push")
+    let f3DragCommit = performPortalReturnCommit(
+      token: f3DragReq.token, portal: 0, armed: true, currentPoint: insidePt, rules: f3Rules,
+      state: &f3DragState, screenOffset: screenOff, disarm: { preconditionFailure("must not disarm after local drag retreat") },
+      leaveFlash: { _, _ in }, returnDrag: { _ in nil }, takeWindowGrab: { (0, 0) }
+    )
+    precondition((f3DragCommit["stale"] as? Bool) == true && f3DragCommit["remaining"] == nil,
+                 "commit after local drag retreat returns stale with no remaining candidates")
+    let f3DragTimeout = performPortalReturnCancel(
+      token: f3DragReq.token, denied: false, timeout: true, now: 11.75, armed: true,
+      currentPoint: insidePt, rules: f3Rules, physical: receiverLocal, state: &f3DragState,
+      screenOffset: screenOff
+    )
+    precondition(f3DragTimeout == nil, "timeout fallback after local drag retreat must not cross")
+
+    // 3d: Build 120 Finding 4 — overlapping targets with the same chord: sliding off portal 0 into portal 1,
+    // then receiving an affirmative commit for the retired portal 0, preserves portal 1 on the pending token
+    // and returns stale with remaining=[1] so KVM asks and commits portal 1 without a second push.
     let topHalfStop = PortalReturnStop(display: display, side: "right", range: 0.0...0.6)
     let botHalfStop = PortalReturnStop(display: display, side: "right", range: 0.4...1.0)
     let overlapRules = [
-      PortalReturnRule(side: "right", modifiers: ["Command"], key: keyZ, stop: topHalfStop),
-      PortalReturnRule(side: "right", modifiers: ["Command"], key: keyY, stop: botHalfStop),
+      PortalReturnRule(side: "right", modifiers: ["Command"], key: keyK, stop: topHalfStop),
+      PortalReturnRule(side: "right", modifiers: ["Command"], key: keyK, stop: botHalfStop),
     ]
     var ovState = PortalReturnCheckState()
     let ovAsk = evaluatePortalReturn(
@@ -412,6 +551,19 @@ struct PortalReturnChordTest {
       checkOrdinaryEdges: { false }
     )
     precondition(ovState.pending?.candidates.map { $0.index } == [1], "sliding along edge pruned portal 0 and kept portal 1")
+    // Commit retired portal 0 first (the real message order when driver answers yes for portal 0):
+    let ovStale0 = performPortalReturnCommit(
+      token: ovReq.token, portal: 0, armed: true, currentPoint: slidePt, rules: overlapRules,
+      state: &ovState, screenOffset: screenOff,
+      disarm: { preconditionFailure("must not disarm when committing pruned portal 0") },
+      leaveFlash: { _, _ in },
+      returnDrag: { _ in preconditionFailure("must not run drag on stale portal 0") },
+      takeWindowGrab: { (0, 0) }
+    )
+    precondition((ovStale0["stale"] as? Bool) == true && (ovStale0["remaining"] as? [Int]) == [1],
+                 "committing pruned portal 0 reports stale with surviving remaining=[1]")
+    precondition(ovState.pending?.token == ovReq.token && ovState.pending?.candidates.map { $0.index } == [1],
+                 "committing pruned portal 0 preserves surviving portal 1 on the active pending token")
     let ovCommit = performPortalReturnCommit(
       token: ovReq.token, portal: 1, armed: true, currentPoint: slidePt, rules: overlapRules,
       state: &ovState, screenOffset: screenOff, disarm: {},
@@ -419,6 +571,33 @@ struct PortalReturnChordTest {
     )
     precondition((ovCommit["stale"] as? Bool) == false && abs(((ovCommit["portalOffset"] as? Double) ?? 0) - 0.8) < 1e-6,
                  "committing surviving overlapping candidate succeeds with updated point/offset")
+    if FileManager.default.fileExists(atPath: repoRoot + "/mac/helper.js") {
+      let staleLine = String(data: try! JSONSerialization.data(withJSONObject: helperReplyObject(id: 1, fields: ovStale0)), encoding: .utf8)!
+      let commitLine = String(data: try! JSONSerialization.data(withJSONObject: helperReplyObject(id: 2, fields: ovCommit)), encoding: .utf8)!
+      runNodeOverlapBoundaryCheck(repoRoot: repoRoot, staleLine: staleLine, commitLine: commitLine)
+    }
+
+    // Build 120 Finding 1: expired commit deadlineMs rejects as stale without disarming or running drag handling.
+    var dlState = PortalReturnCheckState()
+    let dlAsk = evaluatePortalReturn(
+      point: edgePt, rules: f3Rules, portalOnly: true, remoteChordCheck: true,
+      physical: receiverEmpty, legacyFlags: [], legacyDown: [], now: 12.5, state: &dlState,
+      screenOffset: screenOff,
+      pushPortal: { _, side, onEdge in onEdge ? screenOff(edgePt, side) : nil },
+      resetPortalPush: { _ in },
+      checkOrdinaryEdges: { false }
+    )
+    guard case .askDriver(let dlReq) = dlAsk else { preconditionFailure("expected dlAsk") }
+    let dlExpired = performPortalReturnCommit(
+      token: dlReq.token, portal: 0, armed: true, currentPoint: edgePt, rules: f3Rules,
+      state: &dlState, deadlineMs: 1000.0, nowMs: 1050.0, screenOffset: screenOff,
+      disarm: { preconditionFailure("expired commit must not disarm watch") },
+      leaveFlash: { _, _ in preconditionFailure("expired commit must not flash") },
+      returnDrag: { _ in preconditionFailure("expired commit must not swallow drag") },
+      takeWindowGrab: { preconditionFailure("expired commit must not take window grab") }
+    )
+    precondition((dlExpired["stale"] as? Bool) == true && dlState.pending == nil,
+                 "expired commit deadline rejects cleanly as stale and retires pending token")
 
     // 3d: Retreat after denial clears denial cooldown so re-approaching asks immediately, while staying at edge respects cooldown.
     var denyState = PortalReturnCheckState()
