@@ -841,7 +841,9 @@ test('an iPhone tap it numbered gets the text-field hint; iPad, view-only and st
     // outside any field is answered as one.
     tap(client, scoped(), { focus: 7, focusMiss: true });
     await waitFor(() => asks.length === 1, 'the Mac checks where that tap landed');
-    assert.deepStrictEqual(askedWith.at(-1), { x: 0.5, y: 0.25, bounds: injected.at(-1).bounds });
+    const release = injected.at(-1);
+    assert.ok(release.ev.t === T.IN_UP && Number.isSafeInteger(release.ev.probe), 'the injected release is numbered');
+    assert.deepStrictEqual(askedWith.at(-1), { x: 0.5, y: 0.25, bounds: release.bounds, probe: release.ev.probe });
     asks.shift()({ editable: true, secure: false, text: false });
     assert.deepStrictEqual(await client.until((m) => m.t === 'screen.textFocus' && m.focus === 7),
       { t: 'screen.textFocus', editable: false, secure: false, focus: 7 });

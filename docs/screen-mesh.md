@@ -186,15 +186,22 @@ gives it an app display).
   and a lost picture drops the tap waited on, also when the same picture plays again.
   Hiding the keyboard cancels any earlier tap’s pending reply. A fresh tap in an editor can open it again.
   A tap outside the field closes it, as on Android: the iPhone's numbered release also says `focusMiss`, the
-  Mac then tells the helper where the tap landed on that display, and the helper hit-tests it (roles, frames
-  and element identity only): in the focused field, or in a field taking focus, is a field; blank space or a
-  button while the app keeps its last field focused, or a focused element that is not a field, is a miss,
-  answered `screen.textFocus {focus, editable: false, secure}` (`secure` is the focused field's). A miss for
-  the latest tap, under the same rules, closes a keyboard a Mac answer opened, once; one opened with the
-  Keyboard button stays. When Accessibility can't tell (no permission, an unreadable focus or field frame, a
-  failed hit test outside the field) nothing is sent and the keyboard stays, as do drags, scrolls and an
-  older tap's late miss. Android and older iPhones never send `focusMiss`, so a hint to them still always
-  means a field; a newer iPhone and an older Mac keep the earlier behaviour (no miss, the keyboard stays).
+  Mac numbers that release for its helper (`probe`) and tells the helper where the tap landed on that
+  display, and the helper hit-tests it (roles, subroles, frames and element identity only), only when its
+  injector really posted that release (not one dropped during Mission Control's overview, a window grab or
+  for a stale display or grant). In the focused field, or in a field taking focus, is a field; so is static
+  text or a container inside the focused field's frame (an app that hit-tests only to a container, a
+  placeholder, an editor typing through a hidden input). A button, link or other control (also one laid over
+  the field), blank space while the app keeps its last field focused, or a focused element that is not a
+  field, is a miss, answered `screen.textFocus {focus, editable: false, secure}` (`secure` is the focused
+  field's; a field whose subrole can't be read counts as secure). A miss for the latest tap, under the same
+  rules, closes a keyboard a Mac answer opened, once; one opened with the Keyboard button stays. Whenever
+  Accessibility can't tell (no permission, a failed hit test, any unreadable role, parent, focus or field
+  frame on the way, a walk deeper than 32 levels) nothing is sent and the keyboard stays, as do drags,
+  scrolls, an older tap's late miss, and an answer that comes once the next touch began (the page tells the
+  app at the touch, `viewer.touch`, as a touch tap's press and release are sent only at the lift). Android and
+  older iPhones never send `focusMiss`, so a hint to them still always means a field; a newer iPhone and an
+  older Mac keep the earlier behaviour (no miss, the keyboard stays).
   An iPad never numbers a tap, so its viewer and the iPad view-only policy are unchanged. The Mac asks only
   after input it accepted and injected (Direct: the current authenticated peer with Receive input on;
   Multi-device: the stream's input grant and owner), so a view-only viewer never gets the hint, and a grant

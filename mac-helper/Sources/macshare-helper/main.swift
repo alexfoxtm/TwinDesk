@@ -319,7 +319,12 @@ func handle(_ line: String) {
       "location": WifiCtl.shared.locationState(watchChanges: true),
     ])
   case "textFocus":
-    // With an iPhone tap's point and its display (as `input` got them), also whether that tap was in a field.
+    // With an iPhone tap's point and its display (as `input` got them), also whether that tap was in a field;
+    // only for the release (`probe`) the injector really posted, else no `text` (the phone keeps its keyboard).
+    if msg["probe"] != nil && !injector.tapRelease.answers(msg) {
+      reply(id, ["editable": false, "secure": false])
+      return
+    }
     var tap: CGPoint?
     if let b = msg["bounds"] as? [String: Any], msg["x"] is NSNumber, msg["y"] is NSNumber,
        let x = (b["x"] as? NSNumber)?.doubleValue, let y = (b["y"] as? NSNumber)?.doubleValue,

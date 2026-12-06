@@ -24,7 +24,8 @@ const probesFocus = (os, token) => os === P.OS.ANDROID || (os === P.OS.IOS && to
 // An iPhone that numbered its tap and says `focusMiss` also hears a miss: `editable: false` when the tap did
 // not land in a text field (blank space or a button, also while the app keeps its last field focused). The
 // helper is told where the tap landed on `target`'s display. Android and an older iPhone never ask, so a hint
-// to them still always means a field (Android's keyboard and an older iPhone's open on any hint).
+// to them still always means a field (Android's keyboard and an older iPhone's open on any hint). That release
+// carries a number (`probe`, Input.missAt) to the helper, which answers only for a release it really posted.
 const missPoint = (msg, os, token, target) => (os === P.OS.IOS && token > 0 && msg?.focusMiss === true && target?.bounds
   ? { x: num(msg.x), y: num(msg.y), bounds: target.bounds } : null);
 
@@ -39,6 +40,7 @@ class Input {
     this.dirty = false; // something may be held in the helper
     this.from = null; // the device whose input came last (Multi-device)
     this.focusRequest = 0;
+    this.releaseProbe = Date.now() % 0x40000000; // not reused by a restarted Mac app with the same helper
 
     if (bus) {
       for (const t of IN_TYPES) bus.on(t, (msg, from) => takes(from) && this._onInput(msg, from));
@@ -68,16 +70,24 @@ class Input {
     }
     const swap = typeof this.swapKeys === 'function' ? !!this.swapKeys(from) : !!this.swapKeys;
     const target = this.displays.target();
-    if (!this.inject(msg, target, { swapKeys: swap })) return;
-    const samePeer = () => ctx?.authed && ctx.ws && this.server.current?.ws === ctx.ws && this.server.current?.deviceId === ctx.deviceId;
     const focus = focusToken(msg);
-    if (msg.t === P.T.IN_UP && (num(msg.b) | 0) <= 0 && probesFocus(ctx?.os, focus) && samePeer()) {
-      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m), focus,
-        missPoint(msg, ctx?.os, focus, target));
+    const asks = msg.t === P.T.IN_UP && (num(msg.b) | 0) <= 0 && probesFocus(ctx?.os, focus);
+    const at = asks ? this.missAt(msg, ctx?.os, focus, target) : null;
+    if (!this.inject(msg, target, { swapKeys: swap, probe: at?.probe })) return;
+    const samePeer = () => ctx?.authed && ctx.ws && this.server.current?.ws === ctx.ws && this.server.current?.deviceId === ctx.deviceId;
+    if (asks && samePeer()) {
+      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m), focus, at);
     }
   }
 
-  inject(msg, target, { swapKeys, meshScreen, scrollAt } = {}) {
+  // missPoint with the number of the release it is for (`probe`): give it to inject() and then to textFocus().
+  missAt(msg, os, token, target) {
+    const at = missPoint(msg, os, token, target);
+    if (at) at.probe = ++this.releaseProbe;
+    return at;
+  }
+
+  inject(msg, target, { swapKeys, meshScreen, scrollAt, probe } = {}) {
     if (swapKeys === undefined) swapKeys = typeof this.swapKeys === 'function' ? !!this.swapKeys() : !!this.swapKeys;
     else swapKeys = !!swapKeys;
     if (!target) return false;
@@ -95,6 +105,7 @@ class Input {
       case P.T.IN_DOWN:
       case P.T.IN_UP:
         ev = { t: msg.t, x: num(msg.x), y: num(msg.y), b: Math.max(0, Math.min(4, num(msg.b) | 0)) };
+        if (probe && msg.t === P.T.IN_UP) ev.probe = probe;
         break;
       case P.T.IN_WHEEL:
         ev = { t: msg.t, dx: num(msg.dx), dy: num(msg.dy), ...scrollAt };
@@ -143,4 +154,4 @@ class Input {
   }
 }
 
-module.exports = { Input, IN_TYPES, focusToken, probesFocus, missPoint };
+module.exports = { Input, IN_TYPES, focusToken, probesFocus };

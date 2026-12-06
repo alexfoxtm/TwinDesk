@@ -6,15 +6,15 @@ const { Input } = require('../../mac/input');
 const pause = () => new Promise(resolve => setTimeout(resolve, 180));
 const BOUNDS = { x: -1512, y: 0, width: 1512, height: 982 };
 function fixture(os = 'android') {
-  const server = new EventEmitter(), sent = [], requests = [], asked = [];
+  const server = new EventEmitter(), sent = [], requests = [], asked = [], inputs = [];
   const ctx = { deviceId: 'phone', os, authed: true, ws: {} };
   let resolve, enabled = true;
   Object.defineProperty(server, 'current', { get: () => server.connected ? { ...ctx } : null });
   server.connected = true;
   server.sendToClient = message => sent.push(message);
-  const helper = { send() {}, request(name, args) { requests.push(name); asked.push(args); return new Promise(r => { resolve = r; }); } };
+  const helper = { send(name, args) { if (name === 'input') inputs.push(args.ev); }, request(name, args) { requests.push(name); asked.push(args); return new Promise(r => { resolve = r; }); } };
   new Input(server, helper, { target: () => ({ bounds: BOUNDS }) }, { enabled: () => enabled });
-  return { server, ctx, sent, requests, asked, click: (extra = {}) => server.emit('t:in.mu', { t: 'in.mu', b: 0, ...extra }, ctx),
+  return { server, ctx, sent, requests, asked, inputs, click: (extra = {}) => server.emit('t:in.mu', { t: 'in.mu', b: 0, ...extra }, ctx),
     reply: result => resolve(result), disable: () => { enabled = false; } };
 }
 async function main() {
@@ -59,13 +59,17 @@ async function iosRefused() {
   const f = fixture('ios'); f.click({ focus: 7 }); await pause(); f.reply({ editable: false }); await Promise.resolve();
   assert.deepEqual(f.sent, [], 'a non-editable tap must not open the iPhone keyboard');
 }
-// An iPhone that also asks to hear a miss (`focusMiss`): the helper is told where the tap landed, and a tap
+// An iPhone that also asks to hear a miss (`focusMiss`): the helper is told where the tap landed and which
+// release it was (`probe`, on the injected in.mu too, so it answers only for a release it posted), and a tap
 // outside any field (blank space while a field keeps focus) is answered `editable: false`. Nothing when the
-// helper can't tell or the tap went stale; Android and an iPhone that doesn't ask never hear a miss.
+// helper can't tell (also for a release it dropped) or the tap went stale; Android and an iPhone that doesn't
+// ask never hear a miss.
 async function iphoneMiss() {
   const f = fixture('ios');
   f.click({ focus: 8, focusMiss: true, x: 0.25, y: 0.75 }); await pause();
-  assert.deepEqual(f.asked, [{ x: 0.25, y: 0.75, bounds: BOUNDS }]);
+  const probe = f.inputs.at(-1).probe;
+  assert.ok(Number.isSafeInteger(probe) && probe > 0, 'the injected release is numbered');
+  assert.deepEqual(f.asked, [{ x: 0.25, y: 0.75, bounds: BOUNDS, probe }]);
   f.reply({ editable: true, secure: true, text: false }); await Promise.resolve();
   assert.deepEqual(f.sent, [{ t: 'screen.textFocus', editable: false, secure: true, focus: 8 }]);
   const hit = fixture('ios'); hit.click({ focus: 9, focusMiss: true }); await pause();
@@ -79,9 +83,12 @@ async function iphoneMiss() {
   const stale = fixture('ios'); stale.click({ focus: 9, focusMiss: true }); await pause(); stale.disable();
   stale.reply({ editable: false, secure: false, text: false }); await Promise.resolve();
   assert.deepEqual(stale.sent, [], 'input off before the answer: no miss');
+  const next = fixture('ios'); next.click({ focus: 9, focusMiss: true }); next.click({ focus: 10, focusMiss: true }); await pause();
+  assert.ok(next.inputs[1].probe > next.inputs[0].probe && next.asked.at(-1).probe === next.inputs[1].probe, 'each release its own number');
   for (const [os, extra] of [['ios', { focus: 7 }], ['ios', { focus: 7, focusMiss: 1 }], ['android', { focusMiss: true }]]) {
     const g = fixture(os); g.click(extra); await pause();
     assert.deepEqual(g.asked, [{}], `no point asked for ${os} ${JSON.stringify(extra)}`);
+    assert.ok(!('probe' in g.inputs.at(-1)), 'and the release is injected as before');
     g.reply({ editable: false, secure: false, text: false }); await Promise.resolve();
     assert.deepEqual(g.sent, [], 'and never a miss');
   }

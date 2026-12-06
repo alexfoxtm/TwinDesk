@@ -109,6 +109,7 @@ final class Screen: Feature {
             if ev == "videoState", let h, let data { self?.viewerFrame(h, data) }
             if ev == "netemSample", let h, let data { self?.netemSample(h, data) }
             if ev.hasPrefix("viewer.scale."), let h { self?.viewScaleChanged(h, String(ev.dropFirst("viewer.scale.".count))) }
+            if ev == "viewer.touch", let h { self?.viewerTouch(h) }
         }
         viewScale = savedScale
         h.post(opts())
@@ -328,6 +329,12 @@ final class Screen: Feature {
         keyboard.dropPending()
         applyKeyboard()
         core.changed()
+    }
+
+    /// A touch on the picture began: the Mac's answer for an earlier tap no longer counts (TextFocus.swift).
+    private func viewerTouch(_ h: WebHost) {
+        guard host === h, viewing else { return }
+        keyboard.touchBegan()
     }
 
     /// KeyProxy lost the keyboard by itself.

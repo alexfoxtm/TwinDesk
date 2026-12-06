@@ -17,7 +17,7 @@ const S = require('../../shared/screen-mesh.js');
 const Spaces = require('../../shared/mac-spaces.js');
 const Picks = require('../../shared/screen-pick.js');
 const P = require('../../shared/protocol.js');
-const { IN_TYPES, focusToken, probesFocus, missPoint } = require('../input.js');
+const { IN_TYPES, focusToken, probesFocus } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 const { channel, MAX: MAX_CH } = require('../../shared/screen-ch.js');
 const { outboundOf } = require('../../shared/hub-route.js');
@@ -269,16 +269,17 @@ class StreamSet extends EventEmitter {
     }
     const scrollAt = Number.isFinite(m.x) && Number.isFinite(m.y) ? { x: m.x, y: m.y }
       : owner.point || { x: 0.5, y: 0.5 };
-    this.input.inject(m, grant.target, { swapKeys: this.swapKeys?.(c), meshScreen: grant.inputEpoch, scrollAt });
     // A text field focused by this tap opens the viewer's keyboard (input.js textFocus): any Android viewer,
-    // or an iPhone that numbered this tap (and, when it asked, hears a miss). Only after the release above was
-    // accepted and injected, so a view-only viewer never gets here; the hint is dropped if the grant or owner
-    // changed before it.
+    // or an iPhone that numbered this tap (and, when it asked, hears a miss, only for a release the helper
+    // posted). Only after the release below was accepted and injected, so a view-only viewer never gets
+    // there; the hint is dropped if the grant or owner changed before it.
     const focus = focusToken(m);
-    if (t === P.T.IN_UP && b === 0 && probesFocus(c.os, focus)) {
+    const asks = t === P.T.IN_UP && b === 0 && probesFocus(c.os, focus);
+    const at = asks ? this.input.missAt(m, c.os, focus, grant.target) : null;
+    this.input.inject(m, grant.target, { swapKeys: this.swapKeys?.(c), meshScreen: grant.inputEpoch, scrollAt, probe: at?.probe });
+    if (asks) {
       this.input.textFocus(() => this.inputOwner === owner && st.inputGrant === grant && st.peer.current?.conn === ws &&
-        this.input.enabled() && !!st.inputTarget(), (m) => st.peer.sendToClient(m), focus,
-        missPoint(m, c.os, focus, grant.target));
+        this.input.enabled() && !!st.inputTarget(), (m) => st.peer.sendToClient(m), focus, at);
     }
   }
 

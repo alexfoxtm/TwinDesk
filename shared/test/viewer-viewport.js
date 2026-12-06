@@ -5,14 +5,15 @@ const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
 function fixture(local = true, touch = 'direct', webKit = false) {
-  const events = new Map(), docEvents = new Map(), videoEvents = new Map(), sent = [], timers = new Map(), frames = [], videoFrames = [], videoStates = [], peers = [];
+  const events = new Map(), docEvents = new Map(), videoEvents = new Map(), sent = [], timers = new Map(), frames = [], videoFrames = [], videoStates = [], peers = [], tdEvents = [];
   let now = 10000, timerId = 0;
   const video = { videoWidth: 1920, videoHeight: 1080, readyState: 2, paused: false, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
   const ctx = { setTransform() {}, clearRect() {} };
   const nodes = { video, audio: {}, overlay: { classList: { toggle() {} } }, kbd: { value: '', addEventListener() {}, blur() {}, focus() {} } };
   const window = { innerWidth: 1000, innerHeight: 800, devicePixelRatio: 1,
     addEventListener(k, fn) { events.set(k, fn); },
-    TD: { send: (m) => sent.push(JSON.parse(m)), ready() {}, playing() {}, videoState: (generation, session, playing, w, h) => videoStates.push({ generation, session, playing, w, h }), haptic() {} } };
+    TD: { send: (m) => sent.push(JSON.parse(m)), ready() {}, playing() {}, videoState: (generation, session, playing, w, h) => videoStates.push({ generation, session, playing, w, h }), haptic() {},
+      event: (name) => tdEvents.push(name) } };
   if (webKit) window.webkit = { messageHandlers: { td: {} } };
   const document = { hidden: false, getElementById: (id) => nodes[id], addEventListener(k, fn) { docEvents.set(k, fn); },
     documentElement: { addEventListener() {} }, body: { appendChild() {}, classList: { toggle() {} } },
@@ -41,7 +42,7 @@ function fixture(local = true, touch = 'direct', webKit = false) {
     now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
   };
-  return { window, video, peers, videoStates, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
+  return { window, video, peers, videoStates, tdEvents, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
     frame() { for (const fn of frames.splice(0)) fn(); },
     advance, hold() { advance(600); } };
 }
@@ -277,5 +278,16 @@ function tapMarks() {
   plain.pointer('pointerdown', 1, 500, 400); plain.pointer('pointerup', 1, 500, 400);
   const up = ups(plain).at(-1);
   assert.deepStrictEqual(Object.keys(up).sort(), ['b', 't', 'x', 'y'], 'without opts.tapMark a tap is as before');
+  assert.ok(!plain.tdEvents.includes('viewer.touch'), 'and the app hears of no touch');
+  // A new touch tells the iOS app at once (`viewer.touch`), before the press and release sent at the lift.
+  for (const [f, mode] of [[fixture(true, 'direct', true), 'direct'], [fixture(true, 'pad', true), 'pad']]) {
+    f.recv({ t: 'opts', viewGestures: true, touch: mode, tap: true, tapMark: true });
+    f.sent.length = 0; f.tdEvents.length = 0;
+    f.pointer('pointerdown', 1, 500, 400);
+    assert.deepStrictEqual(f.tdEvents, ['viewer.touch'], `${mode}: told at the touch`);
+    assert.ok(!f.sent.some((m) => m.t === 'in.md'), `${mode}: before any press`);
+    f.pointer('pointerup', 1, 500, 400);
+    assert.strictEqual(ups(f).at(-1).tap, true, `${mode}: then the marked tap at the lift`);
+  }
 }
 pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation and tap marks passed'); }).catch(e => { console.error(e); process.exitCode = 1; });

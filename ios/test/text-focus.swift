@@ -242,6 +242,21 @@ struct TextFocusTest {
         n = tap(&k, at: 10)
         check(k.answer(n, editable: false, secure: false, scope: scope, now: 10.3, allowed: true) && k.open == nil,
               "a miss never opens it")
+        // The next touch began (viewer.touch; a touch tap's press comes only at the lift): an earlier tap's miss
+        // that arrives before that lift keeps the keyboard, and the next tap's own answer still counts.
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        _ = k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true)
+        k.shown()
+        n = tap(&k, at: 20) // blank space
+        k.touchBegan() // finger down on the next field
+        check(!k.answer(n, editable: false, secure: false, scope: scope, now: 20.3, allowed: true) && k.typing(in: scope, now: 20.3),
+              "a miss during the next touch keeps it")
+        n = tap(&k, at: 20.4)
+        check(k.answer(n, secure: false, scope: scope, now: 20.6, allowed: true) && k.typing(in: scope, now: 20.6),
+              "the next field's answer counts")
+        k.touchBegan()
+        check(k.typing(in: scope, now: 21) && !k.secure, "a touch alone changes nothing else")
 
         // An iPad (or a hardware keyboard): never asks, and a press never makes its keyboard secure.
         k = NativeKeyboard()

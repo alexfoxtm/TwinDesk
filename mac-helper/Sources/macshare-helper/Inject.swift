@@ -18,6 +18,7 @@ final class Injector {
   /// Mission Control is ours. Remote pointers and keys are dropped. Restore clears the flag
   /// and does not press anything that holdRemoteForOverview already released.
   private(set) var remoteOverview = false
+  private(set) var tapRelease = TapRelease() // the numbered release last posted (TextFocus.swift)
   private var lastDown: (at: TimeInterval, point: CGPoint, button: Int, count: Int64)?
   var clickCount: [Int: Int64] = [:]           // button -> click state of its current press
   // Input source shortcuts from the other computer are done here (InputSources.next): macOS's
@@ -141,7 +142,8 @@ final class Injector {
         mouse(.mouseMoved, at: p, button: 0)
       }
     case "in.md", "in.mu":
-      button((ev["b"] as? NSNumber)?.intValue ?? 0, down: t == "in.md", at: point(ev, bounds))
+      let posted = button((ev["b"] as? NSNumber)?.intValue ?? 0, down: t == "in.md", at: point(ev, bounds))
+      tapRelease.injected(ev, posted: posted)
     case "in.wh":
       let at = ev["x"] != nil && ev["y"] != nil ? point(ev, bounds) : nil
       scroll(dx: (ev["dx"] as? NSNumber)?.doubleValue ?? 0, dy: (ev["dy"] as? NSNumber)?.doubleValue ?? 0, lines: false, at: at)
@@ -153,11 +155,12 @@ final class Injector {
     }
   }
 
-  /// Button down/up at `p`, with the click count macOS expects for double/triple clicks.
-  func button(_ b: Int, down: Bool, at p: CGPoint) {
+  /// Button down/up at `p`, with the click count macOS expects for double/triple clicks. True when posted.
+  @discardableResult
+  func button(_ b: Int, down: Bool, at p: CGPoint) -> Bool {
     // Move windows (Grab.swift): the move key and an injected click grab a window, the same as here.
-    if b == 0 && down && WindowGrab.shared.tryGrab(at: p, flags: flags.rawValue) { return }
-    if b == 0 && !down && WindowGrab.shared.upPending { _ = WindowGrab.shared.up(); return }
+    if b == 0 && down && WindowGrab.shared.tryGrab(at: p, flags: flags.rawValue) { return false }
+    if b == 0 && !down && WindowGrab.shared.upPending { _ = WindowGrab.shared.up(); return false }
     if down {
       let now = ProcessInfo.processInfo.systemUptime
       var count: Int64 = 1
@@ -170,9 +173,10 @@ final class Injector {
       heldButtons.insert(b)
       mouse(mouseType(b, down: true), at: p, button: b, clickState: count)
     } else {
-      guard heldButtons.remove(b) != nil else { return }
+      guard heldButtons.remove(b) != nil else { return false }
       mouse(mouseType(b, down: false), at: p, button: b, clickState: clickCount[b] ?? 1)
     }
+    return true
   }
 
   /// Scroll in DOM sign (positive dy = see content further down); pixels, or lines (wheel notches).

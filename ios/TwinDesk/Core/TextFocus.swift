@@ -17,8 +17,9 @@
 // the tap landed outside any text field, also on blank space while the app keeps its last field focused
 // (mac-helper TextFocus.swift hit-tests the tap). That answer, under the same rules, closes a keyboard the
 // Mac's answer opened, once; one opened by hand stays. No answer (an older Mac, Accessibility could not
-// tell, a drag, a scroll) and an older or out-of-scope one change nothing. Android and older iPhones never ask,
-// so a Mac still sends them a hint only for a field.
+// tell, a drag, a scroll) and an older or out-of-scope one change nothing, nor does one that comes once the next
+// touch began (viewer.js says `viewer.touch` at the touch; its press comes only at the lift). Android and older
+// iPhones never ask, so a Mac still sends them a hint only for a field.
 //
 // Secure: any press may move the Mac's focus, so the keyboard turns secure (no suggestions, nothing learned,
 // no third-party keyboard), now or when next opened by hand, and turns back only when the Mac confirms the
@@ -81,6 +82,10 @@ struct TextFocusProbe {
             return nil // keys: typing after a tap keeps its check
         }
     }
+
+    /// A new touch on the picture began (the page says so at once; its press and release come at the lift for a
+    /// touch tap and the touchpad): the tap waited on no longer counts.
+    mutating func touchBegan() { pending = nil }
 
     /// The Mac's answer for tap `token`: true when it counts (once).
     mutating func accept(_ token: Int, scope: TextFocusScope?, now: Double, allowed: Bool) -> Bool {
@@ -172,6 +177,9 @@ struct NativeKeyboard {
         open = Open(scope: scope, secure: fieldSecure, auto: false, shown: false, deadline: .infinity)
         return true
     }
+
+    /// A new touch on the picture: an older tap's answer, a miss above all, no longer counts.
+    mutating func touchBegan() { probe.touchBegan() }
 
     mutating func shown() { if open != nil { open?.shown = true } }
 

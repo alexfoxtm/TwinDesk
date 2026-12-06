@@ -722,6 +722,9 @@
   function fingerDown(e) {
     cancelDetail();
     if (penNear || performance.now() - Math.max(penAway, penAt) < PALM_MS) return; // the hand holding the pen
+    // The iOS app (tapMark): a new touch drops the Mac's answer for an earlier tap now, as a touch tap's press
+    // and release are sent only at the lift (ios/TwinDesk/Core/TextFocus.swift).
+    if (markTaps && typeof TD.event === 'function') TD.event('viewer.touch');
     if (real()) return tcDown(e);
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (viewGestures && (touches.size > 1 || gesture)) { beginGesture(); return; }
