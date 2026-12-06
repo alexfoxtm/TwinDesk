@@ -13,10 +13,15 @@ const P = require('../shared/protocol.js');
 const POLL_MS = 100; // ≤ 10 app.windows per second, only when something changed
 const IDLE_OFF_MS = 8000; // no app windows this long: the screen share we turned on goes off again
 
-// The same display, where it was, at the same size (entries of displays.js list(), made anew on each call).
+// The same screen: its id and, for an app display, the same allocation (entries of displays.js list(), made anew
+// on each call).
+function sameScreen(a, b) {
+  return !!a && !!b && a.id === b.id && a.extraInstance === b.extraInstance;
+}
+
+// The same screen, where it was, at the same size.
 function sameDisplay(a, b) {
-  return !!a && !!b && a.id === b.id && a.extraInstance === b.extraInstance &&
-    a.pixelWidth === b.pixelWidth && a.pixelHeight === b.pixelHeight &&
+  return sameScreen(a, b) && a.pixelWidth === b.pixelWidth && a.pixelHeight === b.pixelHeight &&
     a.bounds.x === b.bounds.x && a.bounds.y === b.bounds.y &&
     a.bounds.width === b.bounds.width && a.bounds.height === b.bounds.height;
 }
@@ -29,7 +34,10 @@ class Apps extends EventEmitter {
     this.launched = new Map(); // bundle id -> { pid, name, rz?, skip?, home? }
     this.lastKey = '';
     this.windows = [];
+    this.sentOn = null; // the display this.windows are cropped from, while the PC has them open
     this.timer = null;
+    // A capture that restarts for another display tells it here before the new picture is offered (stream 'change').
+    if (stream && typeof stream.on === 'function') stream.on('change', () => this._retarget());
     // Opening an app turns screen sharing on if it was off; it goes off again when the apps are
     // done. setSharing(on) is wired by main (ipc actions).
     this.setSharing = null;
@@ -44,6 +52,7 @@ class Apps extends EventEmitter {
     server.on('closed', () => {
       if (!server.current) {
         this.unadopt(); // ReZume's windows back where they were here
+        this.sentOn = null;
         this._stopPolling();
         this._holdVirtual(false);
         if (this.autoShare && this.setSharing) this.setSharing(false, 'apps');
@@ -144,6 +153,23 @@ class Apps extends EventEmitter {
     this._sendBack(a, wid);
     this.lastKey = '';
     return true;
+  }
+
+  // That computer's display is another one now (its own choice, As set above, a display made or gone): the app
+  // windows it has open are crops of the old picture. They are withdrawn at once (an empty list, as when no window
+  // is left), before the new picture can reach them: the capture restart sends this ahead of its offer. The next
+  // poll sends the windows on the new display. A display that only changes size keeps them; the next poll
+  // corrects their rectangles, as before.
+  _retarget() {
+    if (this.sentOn && !sameScreen(this.sentOn, this._captureTarget())) this._withdraw();
+  }
+
+  _withdraw() {
+    this.sentOn = null;
+    this.windows = [];
+    this.lastKey = '';
+    this.server.sendToClient({ t: P.T.APP_WINDOWS, windows: [] });
+    this.emit('change');
   }
 
   // The computer these apps are open for: the Apps route's own device (mesh/services.js keeps that route on the
@@ -286,6 +312,7 @@ class Apps extends EventEmitter {
   async _poll() {
     if (!this.launched.size || !this.server.current) return this._idle(true);
     const t = this._captureTarget();
+    this._retarget(); // a change no event told (its display gone too)
     if (!t) return;
     let r;
     try {
@@ -294,9 +321,9 @@ class Apps extends EventEmitter {
       return;
     }
     // That computer's display can change while the lookup runs (its own choice, As set above, a display made or
-    // gone): these windows were found for the old one, and the PC would crop them from the new picture. The next
-    // poll looks again.
-    if (!sameDisplay(t, this._captureTarget())) return;
+    // gone): these windows were found for the old one, and the PC would crop them from the new picture. Nothing is
+    // sent; the next poll looks again.
+    if (!sameDisplay(t, this._captureTarget())) return this._retarget();
     const idOf = new Map([...this.launched].map(([id, a]) => [a.pid, id]));
     const b = t.bounds;
     const skipped = (w) => { const a = this.launched.get(idOf.get(w.pid)); return !!(a && a.skip && a.skip.has(w.wid)); };
@@ -310,12 +337,14 @@ class Apps extends EventEmitter {
     // Apps that quit are forgotten.
     const alive = new Set(r.windows.map((w) => w.pid));
     for (const [id, a] of this.launched) if (!alive.has(a.pid) && !(await this._running(a.pid))) this.launched.delete(id);
+    if (!sameDisplay(t, this._captureTarget())) return this._retarget();
     // Compare at ~1/1000 of the picture so 1 px jitter while resizing doesn't resend.
     this._idle(!wins.length);
     const key = JSON.stringify(wins.map((w) => [w.wid, w.title, w.x.toFixed(3), w.y.toFixed(3), w.w.toFixed(3), w.h.toFixed(3)]));
     if (key === this.lastKey) return;
     this.lastKey = key;
     this.windows = wins;
+    this.sentOn = wins.length ? t : null;
     // pw/ph: pixel size of the stream picture, so the PC opens each app window at 1:1 (no scaling).
     const view = this._streamView();
     const pw = view.width || t.pixelWidth;
@@ -340,6 +369,7 @@ class Apps extends EventEmitter {
       this.lastKey = '';
       if (!this.launched.size) {
         this._stopPolling();
+        this.sentOn = null;
         this.server.sendToClient({ t: P.T.APP_WINDOWS, windows: [] });
       }
     }

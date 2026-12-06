@@ -1414,6 +1414,65 @@ test('a PC whose own display changes during a window lookup is sent nothing from
   }
 });
 
+// The PC has an app window open (a crop of its picture) when its own display changes, with a window lookup held
+// open: the open window is withdrawn as the capture restarts, before the new display's picture is offered, so the PC
+// never shows that crop of the new picture. The next poll opens it on the new display.
+test('a PC\'s open app windows are withdrawn when its display changes, before the new picture', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays, makeDisplay, started, setCaptureSources } = receiveFixture(A, { realDisplays: true });
+    nativeDisplays.set(-1, makeDisplay(2, 1200, 900, -1200, 0)); // a second monitor, left of the main display
+    settings.sharing.on = true;
+    settings.apps = { onVirtual: false };
+    const paired = await pairPhone(A, { name: 'PC', os: P.OS.WIN });
+    paired.client.close();
+    const pcLink = await hello(A.port, { ...paired, name: 'PC', os: P.OS.WIN });
+    const st = set.byId.get(paired.id);
+    pcLink.client.send({ t: T.SCREEN_POLICY, accept: true });
+    await waitFor(() => st.active?.displayId === 1 && st.view.status === 'live', 'the PC captures the main display');
+
+    const sent = [];
+    const server = Object.assign(new EventEmitter(), {
+      current: { deviceId: paired.id, os: P.OS.WIN },
+      sendToClient: (m) => { sent.push(m); return true; },
+    });
+    const win = { wid: 46, pid: 45, title: 'Doc', x: 151.2, y: 80, w: 150, h: 60 }; // 10% across the main display
+    let lookup = async () => ({ windows: [{ ...win }] });
+    const { Apps } = require('../../apps.js');
+    const apps = new Apps({ server, helper: { request: () => lookup() }, displays, stream: set, getSettings: () => settings });
+    apps.launched.set('com.example.App', { pid: 45 });
+    await apps._poll();
+    const listed = () => sent.filter((m) => m.t === T.APP_WINDOWS).map((m) => m.windows.map((w) => Math.round(w.x * 1000) / 1000));
+    assert.deepStrictEqual(listed(), [[0.1]], 'the PC opens the window, 10% across');
+
+    let release = null;
+    lookup = () => new Promise((resolve) => { release = resolve; });
+    const held = apps._poll(); // a lookup held open
+    await waitFor(() => release, 'the lookup is pending');
+    Object.assign(win, { x: -480, w: 240, h: 96 }); // the window moves to the monitor, 60% across
+    let releaseSource = null;
+    setCaptureSources(() => new Promise((resolve) => { releaseSource = resolve; }));
+    const before = started.length;
+    assert.strictEqual(set.setTarget(paired.id, { mode: 'mirror', displayId: 2 }).ok, true); // the PC's own display: the monitor
+    assert.deepStrictEqual(listed(), [[0.1], []], 'withdrawn as the capture restarts');
+    assert.strictEqual(started.length, before, 'before the new picture starts');
+
+    release({ windows: [{ ...win }] }); // the held lookup returns: found for the old display, not sent
+    await held;
+    assert.deepStrictEqual(listed(), [[0.1], []]);
+    await waitFor(() => releaseSource, 'the new capture looks up its source');
+    releaseSource([{ display_id: '2', id: 'screen:2:0' }]);
+    await waitFor(() => st.active?.displayId === 2 && st.view.status === 'live', 'the PC captures the monitor');
+    lookup = async () => ({ windows: [{ ...win }] });
+    await apps._poll();
+    assert.deepStrictEqual(listed(), [[0.1], [], [0.6]], 'opened again on the monitor, 60% across');
+    set.emit('change'); // another change, same display: nothing withdrawn
+    assert.strictEqual(listed().length, 3);
+  } finally {
+    close(A);
+  }
+});
+
 async function attachIpad(A, slot) {
   const name = `iPad ${slot}`;
   const paired = await pairPhone(A, { name, os: P.OS.IOS });

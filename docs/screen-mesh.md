@@ -141,8 +141,9 @@ gives it an app display).
   instead of on slot 0. A PC's Mac apps (Apps tab or ReZume) are placed on the display that PC's picture
   comes from (its own Multi-device choice, else the shared display) and found there, whichever device is
   selected (the Apps route stays with that PC), but not on slot 0 while a phone shows it: there they stay
-  where they open. Windows looked up while that PC's own display changed are not sent; the next look finds
-  them on the new one, so the PC never crops them from the wrong picture. Where a window goes is read as it is placed, so a phone that opens slot 0 during ReZume's
+  where they open. When that PC's own display changes, the app windows it has open are withdrawn as its
+  capture restarts, ahead of the new picture's offer, and windows looked up meanwhile are not sent; the next
+  look opens them on the new display, so a window already open never shows a crop of the new picture. Where a window goes is read as it is placed, so a phone that opens slot 0 during ReZume's
   window lookup gets nothing. A ReZume window whose place here was on slot 0 goes back to the main display
   instead while a phone shows slot 0 (its copy closed, ReZume stopped, the PC gone). When the main display is
   slot 0 itself (a Mac without a monitor of its own as main), it goes to another real display, or stays
