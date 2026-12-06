@@ -130,7 +130,7 @@ The fork retains its product and driver names, SSH alias, and release feed.
 December 4, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
 Upstream main was [`366c5ae12c1f9bdb97a5222501fb120a95c4c86d`](https://github.com/InukaAsith/TwinDesk/commit/366c5ae12c1f9bdb97a5222501fb120a95c4c86d). The [`v3.3.3` tag](https://github.com/InukaAsith/TwinDesk/tree/v3.3.3) points to `86baa29abbf42d157f7dde39a5f2643a1c3e7bae`.
 The 3.3.2 rows above were rechecked against this range. A portal release or disconnect cancels pending placement. Stop retires a paused iOS Bluetooth service and a pending Windows Start before either advertises.
-The keyed portal return check accepts the driving keyboard’s held key on injected moves, while retaining local keyboard support. Key-up and input teardown clear the existing injected key state.
+For keyed return portals, a capable Multi-device receiver asks the current driving Mac whether the portal’s physical key chord is held on the driver’s keyboard (retaining local keyboard support and falling back to it on older peers or timeout), without forwarding keystrokes when keyboard sharing is off.
 
 | Upstream commit and author | Fork disposition |
 | --- | --- |

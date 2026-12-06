@@ -144,6 +144,9 @@ final class Capture {
   var portalReturns: [PortalReturn] = []
   // false: come over an ordinary edge, so the edges lead back too, beside the portals
   var portalOnly = true
+  // true when the active driver can answer keyed return portal chord checks from its physical keyboard.
+  var remoteChordCheck = false
+  private var portalCheck = PortalReturnCheckState()
 #endif
   var portals: [Portal] = [] { didSet { portalPush.removeAll(); lastPortalPoint = nil } }
   private var portalPush: [String: (push: Double, at: Double, since: Double)] = [:]
@@ -170,6 +173,7 @@ final class Capture {
   private var remoteDown = Set<UInt16>()  // pressed while capturing (went to the other machine)
   private var swallowUps = Set<UInt16>()  // their releases, to swallow at home
   private var localDown = Set<UInt16>()   // pressed at home (their releases stay local)
+  private var physicalKeys = PhysicalKeyState() // this Mac's own physical keyboard state (non-injected)
 #if MULTI
   private var screenInputEpoch: Int?
   private var retiredScreenInputEpoch = 0
@@ -425,46 +429,122 @@ final class Capture {
 #if MULTI
   func armReturn(on: Bool, sides: [String], resistance: Double) {
     watchLocal(on)
-    if !on { portalReturns = [] }
+    portalCheck.reset()
+    if !on {
+      portalReturns = []
+      remoteChordCheck = false
+    }
     returnSides = on ? sides : []
     returnResistance = resistance
     retBy.removeAll()
   }
 
+  func firstHeldPortalChord(_ chords: [(id: String, modifiers: [String], key: UInt16?)]) -> String? {
+    physicalKeys.firstHeld(chords)
+  }
+
+  private func finishPortalReturn(at p: CGPoint, index: Int, side: String, offset: Double, local: Double) {
+    returnSides = []
+    portalReturns = []
+    remoteChordCheck = false
+    portalCheck.reset()
+    lastCross = now()
+    Flash.shared.leave(at: p, side: side)
+    var out: [String: Any] = ["event": "return", "side": side, "offset": offset,
+                              "portal": index, "portalOffset": local]
+    if let d = returnDrag(at: p) { out["drag"] = d }
+    let moving = WindowGrab.shared.take(keepUp: false)
+    if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid }
+    emit(out)
+  }
+
+  func commitPortalReturn(token: Int, portal index: Int) -> [String: Any] {
+    guard !returnSides.isEmpty || !portalReturns.isEmpty,
+          let committed = portalCheck.commit(token: token, portal: index) else {
+      return ["stale": true]
+    }
+    returnSides = []
+    portalReturns = []
+    remoteChordCheck = false
+    lastCross = now()
+    Flash.shared.leave(at: committed.point, side: committed.candidate.side)
+    var out: [String: Any] = ["stale": false]
+    let moving = WindowGrab.shared.take(keepUp: false)
+    if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid }
+    return out
+  }
+
+  func cancelPortalReturn(token: Int, denied: Bool, timeout: Bool) {
+    guard let fallback = portalCheck.cancel(token: token, denied: denied, timeout: timeout,
+                                            now: now(), physical: physicalKeys) else { return }
+    guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
+    finishPortalReturn(at: fallback.point, index: fallback.candidate.index,
+                       side: fallback.candidate.side, offset: fallback.candidate.offset,
+                       local: fallback.candidate.local)
+  }
+
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   /// Any armed side counts: the way back to the driver, or an edge that leads on to another device.
-  func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags, injectedDown: Set<UInt16> = []) {
+  func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { retBy.removeAll(); return }
     // Came in through a portal: the ways back are the portals' ranges only, each with its own keys.
     if !portalReturns.isEmpty {
+      let t = now()
+      let busy = portalCheck.isBusy(now: t)
       var hit: (index: Int, side: String, offset: Double, local: Double)? = nil
+      var remoteCandidates: [PortalReturnCandidate] = []
       for (i, portal) in portalReturns.enumerated() {
         let key = "portal\(i)"
-        guard let stop = Capture.stop(portal),
-              portalReturnAllowed(modifiers: portal.modifiers, key: portal.key, flags: flags,
-                                  down: localDown, injectedDown: injectedDown) else {
+        guard let stop = Capture.stop(portal) else {
           retBy[key] = nil
           continue
         }
-        let onEdge = portalReturnContains(p, stop: stop)
-        var st = retBy[key] ?? (push: 0.0, at: 0.0, since: 0.0)
-        let off = push(&st, p, dx, dy, portal.side, returnResistance, nil, edgeOverride: onEdge)
-        retBy[key] = st
-        if hit == nil, let off = off { hit = (i, portal.side, off, portalLocalOffset(p, stop: stop)) }
+        let access = portalChordAccess(modifiers: portal.modifiers, key: portal.key,
+                                       remoteChordCheck: remoteChordCheck,
+                                       physical: physicalKeys,
+                                       legacyFlags: flags, legacyDown: localDown)
+        switch access {
+        case .denied:
+          retBy[key] = nil
+          continue
+        case .allowed:
+          let onEdge = portalReturnContains(p, stop: stop)
+          var st = retBy[key] ?? (push: 0.0, at: 0.0, since: 0.0)
+          let off = push(&st, p, dx, dy, portal.side, returnResistance, nil, edgeOverride: onEdge)
+          retBy[key] = st
+          if hit == nil, let off = off { hit = (i, portal.side, off, portalLocalOffset(p, stop: stop)) }
+        case .askDriver:
+          if busy || portalCheck.isDenied(index: i, now: t) {
+            retBy[key] = nil
+            continue
+          }
+          let onEdge = portalReturnContains(p, stop: stop)
+          var st = retBy[key] ?? (push: 0.0, at: 0.0, since: 0.0)
+          let off = push(&st, p, dx, dy, portal.side, returnResistance, nil, edgeOverride: onEdge)
+          retBy[key] = st
+          if let off = off {
+            remoteCandidates.append(PortalReturnCandidate(
+              index: i, side: portal.side, offset: off, local: portalLocalOffset(p, stop: stop),
+              modifiers: portal.modifiers, key: portal.key))
+          }
+        }
       }
-      if hit == nil && !portalOnly { return checkEdges(p, dx: dx, dy: dy) }
-      guard let portal = hit else { return }
-      returnSides = []
-      portalReturns = []
-      lastCross = now()
-      Flash.shared.leave(at: p, side: portal.side)
-      var out: [String: Any] = ["event": "return", "side": portal.side, "offset": portal.offset,
-                                "portal": portal.index, "portalOffset": portal.local]
-      if let d = returnDrag(at: p) { out["drag"] = d }
-      let moving = WindowGrab.shared.take(keepUp: false)
-      if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid }
-      emit(out)
+      if let portal = hit {
+        finishPortalReturn(at: p, index: portal.index, side: portal.side, offset: portal.offset, local: portal.local)
+        return
+      }
+      if !remoteCandidates.isEmpty, let req = portalCheck.begin(point: p, candidates: remoteCandidates, now: t) {
+        emit([
+          "event": "portalReturnCheck",
+          "token": req.token,
+          "candidates": req.candidates.map { [
+            "portal": $0.index, "side": $0.side, "offset": $0.offset, "portalOffset": $0.local,
+          ] },
+        ])
+        return
+      }
+      if !portalOnly && !busy { return checkEdges(p, dx: dx, dy: dy) }
       return
     }
     checkEdges(p, dx: dx, dy: dy)
@@ -482,6 +562,8 @@ final class Capture {
     guard let found = hit else { return }
     returnSides = []
     portalReturns = []
+    remoteChordCheck = false
+    portalCheck.reset()
     lastCross = now()
     Flash.shared.leave(at: p, side: found.side)
     var out: [String: Any] = ["event": "return", "side": found.side, "offset": found.offset]
@@ -552,6 +634,9 @@ final class Capture {
     localWatch = false
 #if MULTI
     returnSides = []
+    portalReturns = []
+    remoteChordCheck = false
+    portalCheck.reset()
 #else
     returnSide = nil
 #endif
@@ -745,11 +830,12 @@ final class Capture {
 
   /// Returns true to swallow.
   private func onFlags(_ e: CGEvent) -> Bool {
+    let kc = UInt16(e.getIntegerValueField(.keyboardEventKeycode))
+    physicalKeys.recordFlags(keyCode: kc, flags: e.flags)
     if !capturing && edgeEnabled { _ = crossingAllowed(e.flags) }
     if capturing && capMouse && crossingWatch {
       ev(["t": "k.mod", "flags": crossingBits(e.flags)])
     }
-    let kc = UInt16(e.getIntegerValueField(.keyboardEventKeycode))
     let flags = e.flags.rawValue
     if let dev = hkKeys[kc] { // the hotkey
       let down = flags & dev != 0
@@ -909,6 +995,9 @@ final class Capture {
     }
 #if MULTI
     returnSides = []
+    portalReturns = []
+    remoteChordCheck = false
+    portalCheck.reset()
     edgeBy.removeAll()
 #else
     returnSide = nil
@@ -922,9 +1011,10 @@ final class Capture {
   }
 
   private func onKey(_ e: CGEvent, down: Bool) -> Bool {
+    let kc = UInt16(e.getIntegerValueField(.keyboardEventKeycode))
+    physicalKeys.recordKey(kc, down: down)
     hkStage = 0
     if down { flushHotkey() }
-    let kc = UInt16(e.getIntegerValueField(.keyboardEventKeycode))
     if stopForEmergencyKey(e, vk: kc, down: down) { return true }
     if down && swallowUps.contains(kc) { return true } // suppress autorepeat until the release
     if capturing && capKeyboard {

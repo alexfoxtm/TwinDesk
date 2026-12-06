@@ -51,6 +51,8 @@
 
     // Mouse & keyboard sharing
     KVM_TAKE_TIMEOUT_MS: 1000, // owner goes home if no kvm.accept by then
+    KVM_PORTAL_CHECK_MS: 250, // driven->owner keyed return portal chord ask; timeout falls back to local check
+    KVM_PORTAL_CHECK_BLE_MS: 600, // the same through Bluetooth
     KVM_SILENCE_MS: 2000, // while driving/driven: no message from the peer for this long = link lost
     KVM_SILENCE_BLE_MS: 6000, // the same through Bluetooth (a slower, burstier link)
     KVM_MOVE_BLE_MS: 16, // through Bluetooth: cursor moves summed and sent at most this often
@@ -139,6 +141,8 @@
       KVM_IDENTIFY: 'kvm.identify', // either {}: show each monitor's number on it for a moment (the Cursor tab's Identify)
       KVM_CAPS: 'kvm.caps', // either {on}: my Caps Lock as I hand my input over (take, or home); the other side turns its own that way (shared/capsync.js, #131)
       KVM_NEXT: 'kvm.next', // multi-device: {route, to, side, offset}: a device we drive reached an edge that leads to device `to` (docs/mesh.md)
+      KVM_PORTAL_CHECK: 'kvm.portal.check', // multi-device, driven->owner {route, req, ids}: is one of these return portals' chords held on the driver's keyboard?
+      KVM_PORTAL_CHORD: 'kvm.portal.chord', // multi-device, owner->driven {route, req, held, id?}: yes/no answer for kvm.portal.check
       K_MOVE: 'k.mm',
       K_CROSSING_MODIFIERS: 'k.mod', // physical modifier state for a compatible peer's return edge
       K_DOWN: 'k.md',

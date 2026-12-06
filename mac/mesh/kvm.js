@@ -93,10 +93,16 @@ class Kvm extends EventEmitter {
     this.jumpKeys = new (require('../../shared/jumpkeys.js').JumpKeys)(() => this.cfg.jumps, (id) => this.jumpTo(id)); // jump shortcuts while driving
     this.drivenMouse = false; // driven with the mouse too (not keyboard only): the edges are watched
     this.helperPortalVersion = 0; // the helper's portalCapabilities (0: an older helper, no portals)
+    this.helperChordCheck = false; // the helper can check physical portal chords and commit/cancel remote asks
     this.portalIds = new Map(); // the helper's portal id -> { peer, rule }
     this.portalReturn = null; // driven, come in through a portal: { target, id, returns } (the ways back are their ranges)
     this.portalExits = []; // driven, come over an edge: the driver's portals here, ways back beside the edges
     this.pendingPortal = null;
+    this.drivenPortalChord = false; // the current driver answers kvm.portal.check from its physical keyboard
+    this.drivenEpoch = 0; // monotonic counter per driven session so late answers/commits cannot cross sessions
+    this.drivingPortalExits = []; // return portals we sent to the current partner on this.route
+    this.pendingPortalCheck = null; // { req, token, from, route, epoch, candidates, timer }
+    this.portalCheckSeq = 0;
 
     // Message types -> handler(m, fromId). The bus delivers them; onPartnerMessage() replays a phone bridge's.
     const K = [P.T.K_MOVE, P.T.K_DOWN, P.T.K_UP, P.T.K_WHEEL, P.T.K_KEY_DOWN, P.T.K_KEY_UP];
@@ -136,6 +142,8 @@ class Kvm extends EventEmitter {
         if (this.mode === 'driven' && from === this.partner && m.route >= this.peerRoute) this._drivenHome('');
       },
       [P.T.KVM_NEXT]: (m, from) => this._onNext(m, from), // a device we drive hands the input on (a chain)
+      [P.T.KVM_PORTAL_CHECK]: (m, from) => this._onPortalCheck(m, from),
+      [P.T.KVM_PORTAL_CHORD]: (m, from) => this._onPortalChord(m, from),
       [P.T.K_GESTURE]: (m, from) => this._onWire(m, from),
       [P.T.KVM_LOCK]: (m, from) => {
         if (this.mode !== 'home' && from === this.partner) this.setLocked(m.on === true, false);
@@ -160,13 +168,16 @@ class Kvm extends EventEmitter {
     setInterval(() => this._tick(), 250);
     const checkPortals = () => this.helper.request('portalCapabilities', {}, 1000).then((r) => {
       this.helperPortalVersion = r && r.version === PORTAL_VERSION ? PORTAL_VERSION : 0;
+      this.helperChordCheck = !!(r && r.chordCheck === true);
       this.config();
       this.emit('change');
-    }, () => { this.helperPortalVersion = 0; });
+    }, () => { this.helperPortalVersion = 0; this.helperChordCheck = false; });
     helper.on('ready', () => { meshNative(helper); checkPortals(); setTimeout(() => this.config(), 150); }); // each device's own helper lane (#273)
     if (helper.running) { meshNative(helper); checkPortals(); }
     helper.on('exit', () => {
       this.helperPortalVersion = 0;
+      this.helperChordCheck = false;
+      this._cancelPortalCheck(false);
       if (this.mode === 'driving') this.goHome('The helper stopped');
       else if (this.mode === 'driven') this._drivenHome('The helper stopped');
     });
@@ -391,8 +402,10 @@ class Kvm extends EventEmitter {
     if (tell && this.mode === 'driving') this._drive({ t: P.T.KVM_LOCK, on });
     else if (tell && this.mode === 'driven' && this.partner) this._send(this.partner, { t: P.T.KVM_LOCK, on });
     if (this.mode === 'driven' && this.drivenMouse) {
-      if (on) this.helper.send('armReturn', { on: false });
-      else this._armReturn();
+      if (on) {
+        this._cancelPortalCheck();
+        this.helper.send('armReturn', { on: false });
+      } else this._armReturn();
     }
     this.config();
     this.emit('lock', on, this.mode); // main.js: the popup
@@ -635,9 +648,14 @@ class Kvm extends EventEmitter {
     if (mode === 'home') this.partner = null;
     if (prev !== mode) this.emit('where', mode, prev); // hud.js shows it
     this.message = message || '';
+    if (mode !== 'driven') {
+      this._cancelPortalCheck();
+      this.drivenPortalChord = false;
+    }
     if (mode !== 'driving') {
       clearTimeout(this.acceptTimer);
       this.moves.drop();
+      this.drivingPortalExits = [];
     }
     this.emit('change');
   }
@@ -697,7 +715,10 @@ class Kvm extends EventEmitter {
     this.input.releaseAll();
     const take = { t: P.T.KVM_TAKE, route: this.route, mouse: !!k.mouse && !this.keyboardOnly, keyboard: !!k.keyboard, ...fields.where, ...(via ? { via } : {}) };
     // Come over any other way: the portals there still lead back here (a take through one carries them in portal)
-    if (!take.portal && target) take.portalReturns = this._portalExits(target);
+    const exits = take.portal && Array.isArray(take.portal.returns) ? take.portal.returns : (target ? this._portalExits(target) : []);
+    if (!take.portal && target) take.portalReturns = exits;
+    this.drivingPortalExits = exits;
+    if (this.helperChordCheck && target && !via && !(this.local && this.local.drives(target))) take.portalChordV1 = true;
     // Only to a device that takes drags (its drag.policy; the helper picks one up if any device does).
     const takes = this.fileSend.peerDragOf(this.partner);
     const plan = fields.paths && fields.paths.length && takes ? this.fileSend.planDrag(fields.paths) : null;
@@ -885,6 +906,10 @@ class Kvm extends EventEmitter {
       case 'return':
         if (this.mode === 'driven' && !this.locked) this._onReturn(ev);
         break;
+      case 'portalReturnCheck':
+        if (this.mode === 'driven' && !this.locked) this._onPortalReturnCheck(ev);
+        else if (ev && Number.isInteger(ev.token)) this.helper.send('portalReturnCancel', { token: ev.token, denied: false });
+        break;
     }
   }
 
@@ -919,12 +944,16 @@ class Kvm extends EventEmitter {
     if (this.mode === 'driven' && !(m.route > this.peerRoute)) return;
     const first = this.mode !== 'driven';
     if (m.portal && m.mouse !== false && !m._portal) {
+      this._cancelPortalCheck();
       // Through a portal: placed on its range, else as an ordinary crossing (side, offset)
       return this._onPortalTake(m, from, (target) => {
         if (this.mode === 'driving' || (this.mode === 'driven' && from !== this.partner)) return refuse(P.REFUSE.BUSY);
         this._onTake({ ...m, _portal: target || 'none' }, from);
       });
     }
+    this._cancelPortalCheck();
+    this.drivenEpoch = (this.drivenEpoch || 0) + 1;
+    this.drivenPortalChord = m.portalChordV1 === true;
     this.portalReturn = m._portal && m._portal !== 'none'
       ? { target: m._portal, id: typeof m.portal.id === 'string' ? m.portal.id : '', returns: this._portalReturns(m.portal.returns, m._portal) } : null;
     // Come over an ordinary edge (or a shortcut): the driver's portals here are ways back too, beside the edges
@@ -966,6 +995,9 @@ class Kvm extends EventEmitter {
   }
 
   _armReturn() {
+    this._cancelPortalCheck();
+    const canAsk = !!(this.helperChordCheck && this.drivenPortalChord);
+    const hasKeyed = (list) => list.some((x) => (x.modifiers && x.modifiers.length > 0) || !!x.key);
     const pr = this.portalReturn;
     if (pr) {
       // the ways back are the portals' ranges only (the helper's portalReturns); side, zones and portal for an older helper
@@ -976,7 +1008,8 @@ class Kvm extends EventEmitter {
         this.returnSide = pr.target.side;
         const portals = pr.returns.map((x) => ({ ...x.target, modifiers: x.modifiers, key: x.key || '' }));
         const sides = [...new Set([pr.target.side, ...portals.map((x) => x.side)])];
-        this.helper.send('armReturn', { on: true, side: pr.target.side, sides, zones: `${from.toFixed(6)}-${to.toFixed(6)}`, portal: pr.target, portals, resistancePx: this.cfg.resistancePx });
+        this.helper.send('armReturn', { on: true, side: pr.target.side, sides, zones: `${from.toFixed(6)}-${to.toFixed(6)}`, portal: pr.target, portals, resistancePx: this.cfg.resistancePx,
+          ...(canAsk && hasKeyed(portals) ? { remoteChordCheck: true } : {}) });
         return;
       }
       this.portalReturn = null;
@@ -986,7 +1019,127 @@ class Kvm extends EventEmitter {
     this.returnSide = sides[0] || null;
     const exits = (this.portalExits || []).map((x) => ({ ...x.target, modifiers: x.modifiers, key: x.key || '' }));
     this.helper.send('armReturn', { on: true, side: sides[0] || null, sides, zones, resistancePx: this.cfg.resistancePx,
-      ...(exits.length ? { portals: exits, portalOnly: false } : {}) });
+      ...(exits.length ? { portals: exits, portalOnly: false } : {}),
+      ...(canAsk && hasKeyed(exits) ? { remoteChordCheck: true } : {}) });
+  }
+
+  _cancelPortalCheck(sendHelper = true) {
+    const p = this.pendingPortalCheck;
+    if (!p) return;
+    this.pendingPortalCheck = null;
+    clearTimeout(p.timer);
+    if (sendHelper && this.helper && this.helper.running !== false) {
+      this.helper.send('portalReturnCancel', { token: p.token, denied: false });
+    }
+  }
+
+  // Driven: the helper reached a keyed return portal that is not held on this Mac's own keyboard.
+  // Ask the current driver whether the portal's physical chord is held there; timeout falls back locally.
+  _onPortalReturnCheck(ev) {
+    const token = ev && Number.isInteger(ev.token) ? ev.token : null;
+    if (this.mode !== 'driven' || this.locked || !this.partner || !this.drivenPortalChord || token === null) {
+      if (token !== null) this.helper.send('portalReturnCancel', { token, denied: false });
+      return;
+    }
+    const list = this.portalReturn ? this.portalReturn.returns : this.portalExits;
+    const raw = Array.isArray(ev && ev.candidates) ? ev.candidates : [];
+    const candidates = [];
+    const ids = [];
+    for (const c of raw) {
+      if (!c || !Number.isInteger(c.portal) || !list || !list[c.portal]) continue;
+      const rule = list[c.portal];
+      const hasChord = (rule.modifiers && rule.modifiers.length > 0) || !!rule.key;
+      if (!rule.id || !hasChord || ids.includes(rule.id)) continue;
+      ids.push(rule.id);
+      candidates.push({
+        id: rule.id,
+        portal: c.portal,
+        side: c.side,
+        offset: c.offset,
+        portalOffset: c.portalOffset,
+      });
+    }
+    if (!candidates.length) {
+      this.helper.send('portalReturnCancel', { token, denied: false });
+      return;
+    }
+    this._cancelPortalCheck();
+    const req = (this.portalCheckSeq = (this.portalCheckSeq || 0) + 1);
+    const from = this.partner;
+    const route = this.peerRoute;
+    const epoch = this.drivenEpoch || 0;
+    const timeoutMs = Number.isFinite(this.portalCheckTimeoutMs)
+      ? this.portalCheckTimeoutMs
+      : (this._transportOf(from) === 'ble' ? P.KVM_PORTAL_CHECK_BLE_MS : P.KVM_PORTAL_CHECK_MS);
+    const pending = { req, token, from, route, epoch, candidates, timer: null };
+    pending.timer = setTimeout(() => {
+      if (this.pendingPortalCheck !== pending) return;
+      this.pendingPortalCheck = null;
+      this.helper.send('portalReturnCancel', { token: pending.token, timeout: true });
+    }, timeoutMs);
+    this.pendingPortalCheck = pending;
+    this._send(from, { t: P.T.KVM_PORTAL_CHECK, route, req, ids });
+  }
+
+  // Driving: answer a driven Mac's keyed return portal check from this Mac's physical keyboard state.
+  // Only configured return portals sent to the current partner on this.route are answered (yes/no only).
+  _onPortalCheck(m, from) {
+    if (this.mode !== 'driving' || from !== this.partner || m.route !== this.route || !this.helperChordCheck) return;
+    const req = m && Number.isInteger(m.req) && m.req > 0 ? m.req : null;
+    if (req === null) return;
+    const rawIds = Array.isArray(m.ids) ? m.ids.slice(0, 32) : (typeof m.id === 'string' ? [m.id] : []);
+    const exits = Array.isArray(this.drivingPortalExits) ? this.drivingPortalExits : [];
+    const seen = new Set();
+    const chords = [];
+    for (const id of rawIds) {
+      if (typeof id !== 'string' || !id || seen.has(id)) continue;
+      seen.add(id);
+      const ex = exits.find((x) => x.id === id);
+      if (!ex || (!(ex.modifiers && ex.modifiers.length) && !ex.key)) continue;
+      chords.push({ id: ex.id, modifiers: ex.modifiers || [], key: ex.key || '' });
+    }
+    const route = m.route;
+    const sendReply = (held, id = null) => {
+      if (this.mode !== 'driving' || this.partner !== from || this.route !== route) return;
+      this._send(from, held && id ? { t: P.T.KVM_PORTAL_CHORD, route, req, held: true, id }
+        : { t: P.T.KVM_PORTAL_CHORD, route, req, held: false });
+    };
+    if (!chords.length) return sendReply(false);
+    Promise.resolve()
+      .then(() => this.helper.request('portalChordHeld', { chords }, 200))
+      .then((r) => {
+        const matched = r && r.held === true && typeof r.id === 'string' && chords.some((c) => c.id === r.id) ? r.id : null;
+        sendReply(!!matched, matched);
+      }, () => sendReply(false));
+  }
+
+  // Driven: apply the current driver's yes/no answer for the active keyed return portal ask.
+  _onPortalChord(m, from) {
+    const p = this.pendingPortalCheck;
+    if (!p || this.mode !== 'driven' || this.locked ||
+        from !== this.partner || from !== p.from ||
+        m.route !== this.peerRoute || m.route !== p.route ||
+        m.req !== p.req || (this.drivenEpoch || 0) !== p.epoch) return;
+    this.pendingPortalCheck = null;
+    clearTimeout(p.timer);
+    const hit = m.held === true && typeof m.id === 'string'
+      ? p.candidates.find((c) => c.id === m.id)
+      : null;
+    if (!hit) {
+      this.helper.send('portalReturnCancel', { token: p.token, denied: true });
+      return;
+    }
+    const finish = (r = {}) => {
+      if (r && r.stale === true) return;
+      if (this.mode !== 'driven' || this.locked || this.partner !== p.from ||
+          this.peerRoute !== p.route || (this.drivenEpoch || 0) !== p.epoch) return;
+      const ev = { side: hit.side, offset: hit.offset, portal: hit.portal, portalOffset: hit.portalOffset };
+      if (r && r.moving) { ev.moving = r.moving; ev.movingPid = r.movingPid; }
+      this._onReturn(ev);
+    };
+    Promise.resolve()
+      .then(() => this.helper.request('portalReturnCommit', { token: p.token, portal: hit.portal }, 250))
+      .then((r) => finish(r), () => finish());
   }
 
   // The helper saw the pointer leave this Mac (driven) through msg.side. Back to the driver: kvm.home as
@@ -1168,6 +1321,9 @@ class Kvm extends EventEmitter {
   // Rows 8b / 9b: stop being driven.
   _drivenHome(message) {
     if (this.mode !== 'driven') return;
+    this._cancelPortalCheck();
+    this.drivenEpoch = (this.drivenEpoch || 0) + 1;
+    this.drivenPortalChord = false;
     this.drop.cancelDrag();
     this.drop.dragIn.cancel(); // before releaseAll: the held button must not drop the files
     this.helper.send('releaseAll');
@@ -1211,6 +1367,7 @@ class Kvm extends EventEmitter {
 
   // App quitting: give everything back.
   shutdown() {
+    this._cancelPortalCheck();
     if (this.mode === 'driving') this.goHome('');
     else if (this.mode === 'driven') this._sendHome(undefined, '');
   }

@@ -12,7 +12,6 @@ let injectedMark: Int64 = 0x4D53
 final class Injector {
   let source: CGEventSource?
   private var heldKeys = Set<UInt16>()         // non-modifier keys we pressed
-  private(set) var relativeHeldKeys = Set<UInt16>() // keys from the active KVM driver
   private var heldMods = Set<String>()         // modifier DOM codes we pressed
   private var capsLock = false
   var heldButtons = Set<Int>()                 // P.BUTTON values
@@ -185,7 +184,7 @@ final class Injector {
     post(e)
   }
 
-  func key(_ code: String, down: Bool, relative: Bool = false) {
+  func key(_ code: String, down: Bool) {
     if let kt = KeyCodes.system[code] { return systemKey(kt, down: down) }
     if code == "Space", let space = KeyCodes.vk(code) {
       // Keep repeats and key-up on the path chosen for the first key-down.
@@ -233,9 +232,6 @@ final class Injector {
         post(e)
       }
       return
-    }
-    if relative {
-      if down { relativeHeldKeys.insert(vk) } else { relativeHeldKeys.remove(vk) }
     }
     let repeating = down && heldKeys.contains(vk)
     if down { heldKeys.insert(vk) } else { guard heldKeys.remove(vk) != nil else { return } }
@@ -289,7 +285,6 @@ final class Injector {
       post(e)
     }
     heldKeys.removeAll()
-    relativeHeldKeys.removeAll()
     tapDown.removeAll()
     modsOnly = false
     swallowSpace = false

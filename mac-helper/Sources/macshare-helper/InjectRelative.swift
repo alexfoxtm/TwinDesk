@@ -20,7 +20,7 @@ extension Injector {
     case "k.wh":
       scroll(dx: num("dx"), dy: num("dy"), lines: (ev["mode"] as? String) == "line")
     case "k.kd", "k.ku":
-      if let code = ev["code"] as? String { key(code, down: t == "k.kd", relative: true) }
+      if let code = ev["code"] as? String { key(code, down: t == "k.kd") }
     default:
       log("inject: unknown \(t)")
     }
@@ -52,8 +52,7 @@ extension Injector {
     if WindowGrab.shared.grabbing { WindowGrab.shared.move(to: to) } // a grabbed window follows (Grab.swift)
 #if MULTI
     // Multi-device sends no modifier state with moves: the keys the driver holds are the ones injected here.
-    Capture.shared.checkReturn(to, dx: dx, dy: dy,
-                               flags: Capture.shared.remoteCrossingFlags.union(flags), injectedDown: relativeHeldKeys)
+    Capture.shared.checkReturn(to, dx: dx, dy: dy, flags: Capture.shared.remoteCrossingFlags.union(flags))
 #else
     Capture.shared.checkReturn(to, dx: dx, dy: dy, flags: Capture.shared.remoteCrossingFlags)
 #endif
