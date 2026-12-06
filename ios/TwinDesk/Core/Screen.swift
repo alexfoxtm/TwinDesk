@@ -103,6 +103,7 @@ final class Screen: Feature {
         self.foldAware = foldAware
         viewerComputer = core.link.host?.id
         viewing = true
+        h.view.keepsFocusAway = { [weak self] in self?.keepsKeyboard == true }
         h.onEvent = { [weak self, weak h] ev, data in
             if ev == "playing", let d = data { self?.size = (d.int("w"), d.int("h")); self?.core.changed() }
             if ev == "videoState", let h, let data { self?.viewerFrame(h, data) }
@@ -302,6 +303,13 @@ final class Screen: Feature {
     var keyboardAvailable: Bool { typingScope != nil }
     var keyboardOpen: Bool { keyboard.typing(in: typingScope, now: now) }
 
+    // An iPhone's open keyboard stays up through a tap in the picture: WebKit would make the page first
+    // responder at the touch, hiding the keyboard before the page's press reaches here; that press turns it
+    // secure until the Mac answers for the new field instead. An iPad (its keyboard opens and closes by hand,
+    // as before) and a hardware keyboard (no on-screen keyboard to keep; the page takes its keys, as before) are
+    // left out. The Keyboard button, Stop, a lost picture, input off or another grant still close it.
+    private var keepsKeyboard: Bool { keyProxy?.isFirstResponder == true && keyboardOpen && autoKeyboard }
+
     /// The bar's Keyboard button.
     func toggleKeyboard() {
         if keyboardOpen { keyboard.close() } else { _ = keyboard.openByHand(scope: typingScope) }
@@ -343,7 +351,9 @@ final class Screen: Feature {
         let open = keyboardOpen
         if !open { keyboard.close() }
         guard let v = keyProxy else { return }
-        if v.isSecureTextEntry != keyboard.secure {
+        // Closing leaves the trait as it is (a reload as ordinary would flash before the keyboard hides); the
+        // next open sets it before KeyProxy takes the keyboard.
+        if open, v.isSecureTextEntry != keyboard.secure {
             v.isSecureTextEntry = keyboard.secure
             if v.isFirstResponder { v.reloadInputViews() }
         }

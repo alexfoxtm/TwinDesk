@@ -11,9 +11,17 @@ import UIKit
 import SwiftUI
 import CoreMotion
 
+// A page's WKWebView. WebKit makes it first responder when the page is touched (WKContentView asks its web
+// view), which takes the keys from whoever had them. While `keepsFocusAway` says so it refuses: the touch
+// still reaches the page, and the viewer's own keyboard stays up (Screen.swift keepsKeyboard).
+final class PageWebView: WKWebView {
+    var keepsFocusAway: () -> Bool = { false }
+    override func becomeFirstResponder() -> Bool { keepsFocusAway() ? false : super.becomeFirstResponder() }
+}
+
 final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     let page: String
-    let view: WKWebView
+    let view: PageWebView
     private weak var core: Core?
     private var ready = false
     private var queue: [JSON] = []
@@ -66,7 +74,7 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         #endif
         uc.addUserScript(WKUserScript(source: I18n.shared.webScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController = uc
-        view = WKWebView(frame: CGRect(x: 0, y: 0, width: 10, height: 10), configuration: cfg)
+        view = PageWebView(frame: CGRect(x: 0, y: 0, width: 10, height: 10), configuration: cfg)
         super.init()
         uc.add(WeakHandler(self), name: "td")
         view.isOpaque = false

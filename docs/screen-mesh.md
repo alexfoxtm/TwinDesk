@@ -196,8 +196,10 @@ gives it an app display).
   move the Mac's focus, so the keyboard turns secure (no suggestions, nothing learned, no third-party
   keyboard) at once, or when next opened by hand, also for keys typed before the Mac answers, and turns back
   only when the Mac confirms the latest tap's field is not a password field. A tap the Mac never answers
-  (plain text, an older Mac) leaves it secure, also after hiding it, Stop or the answer's time passing. The
-  page's own input (pointer, the page's hardware keys) is unchanged.
+  (plain text, an older Mac) leaves it secure, also after hiding it, Stop or the answer's time passing. A tap
+  in the picture keeps an iPhone's open keyboard up: the page's web view may not take it from KeyProxy at the
+  touch (`PageWebView` in `Web.swift`), so it turns secure without hiding and typing goes on. The page's own
+  input (pointer, the page's hardware keys) is unchanged.
 
 ## Dock (Android and iOS viewers of a Mac)
 
