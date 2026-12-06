@@ -12,6 +12,8 @@ Local command for a shared test, matching the header in the file: `node shared/t
 
 Run the Android fold fixtures from `android/` with `./gradlew :app:testFullDebugUnitTest --tests '*FoldLayoutTest'`.
 
+The helper's Swift tests in `mac-helper/test/` are compiled with the sources their header names, from `mac-helper/`: `swiftc -o /tmp/<name> Sources/macshare-helper/<Source>.swift test/<name>.swift && /tmp/<name>`. Other Mac unit tests run with `node --test mac/test/<file>.js`.
+
 ### Foldable simulator checks
 
 Install an iOS simulator build made with Xcode 27.1 or later on iPhone Duo and a debug APK on a foldable Android AVD. Open the app through T3 Device. Change pose with the bound `agent-device fold closed`, `fold half-open`, and `fold open` commands. Take a new snapshot after each pose since the old coordinates refer to the previous window.
@@ -42,6 +44,8 @@ Use test profiles or a test peer for the pairing, Remote, and media checks. The 
 | macOS permission prompts | Accessibility is asked by Electron main | The helper is not asked for Accessibility. Input Monitoring still asks the helper | `mac/test/permission-reset-entrypoints.js` | unit | existing |
 | Mesh auto-join | An already paired hub can introduce two guests with no second code | With auto-join on, M and P (each paired only to W) get a direct link and M stores P. With it off, there is no M–P link and no intro message. A forged grant is ignored | [multi-device.md](multi-device.md) · `windows/mesh/test/autojoin.test.js` | integration (loopback, test certs) | existing |
 | Android fold layout | Keep the viewer and launcher state while changing panes | A viewer and its editor keep their identity. Navigation and a Deck editor draft survive tabletop, book and flat. Back on the flat inner window returns to More. A keyboard-sized window keeps the bottom bar clear of the hinge. Remote keeps the same page when a keyboard resize or a simulated IME inset moves it into the upper pane. It stays below when an undersized upper pane would offer less room. A peer picture's measured size matches the frame | [FoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/FoldLayoutTest.kt) · [LauncherFoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/LauncherFoldLayoutTest.kt) | Robolectric (local) | existing |
+| Extend reshape in place | Slot 0 takes a new shape on the same display | A rotation (twice quickly) and a fold keep the display id and its windows. A refused apply falls back to making the display again (windows to the main display) and is logged. A size past the envelope, or a display already gone, is made without trying in place. The Mac asks for in place only while slot 0 is up on the current helper, and takes the new id when the helper made it again | [screen-mesh.md](screen-mesh.md) · `mac-helper/test/virtual-display-reshape.swift` · `mac/test/displays-reshape.js` | unit (stand-in display; helper and Electron stubbed) | existing |
+| Extend fold on Android | A Mac that sends `extendFill` gets each fold while sharing | Half-open, flat and rotated sizes reach the Mac while it extends; the same size twice is sent once. Without `extendFill` (an older Mac) the fold is held, as before | `android/.../IdleWiringTest.kt` | Robolectric (local) | existing |
 
 `mac/test/fork-links.js`, `mac/test/fork-identity.js`, `mac/test/fork-isolation.js`, and `mac/test/fork-ssh-isolation.test.js` are outside `test.yml`. They exist; the hosted gate does not run them.
 

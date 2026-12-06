@@ -160,7 +160,7 @@ class ViewerActivity : ComponentActivity() {
         if (viewport == next && !changedPane) return
         viewport = next
         if (attached) {
-            core.screen.measureViewerSize(h, next.first, next.second, keepCapture = split || changedPane)
+            core.screen.measureViewerSize(h, next.first, next.second, paneChange = split || changedPane)
             h.view.removeCallbacks(resize)
             h.view.postDelayed(resize, 250)
         } else {

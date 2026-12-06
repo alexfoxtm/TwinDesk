@@ -261,15 +261,23 @@ class Displays extends EventEmitter {
         if (this.virtualId !== null && key === this.virtualKey && screen.getAllDisplays().some((d) => d.id === this.virtualId && this._usable(d))) return;
         if (headless) this.fallbackTries++;
         const process = this.helper.proc;
+        // Already up on this helper: the new shape goes to the same display in place, so its id and
+        // the windows on it stay (a rotation, a fold, another device). The helper makes it again,
+        // and logs why, when macOS refuses that.
+        const reshape = this.virtualId !== null && this.virtualProcess === process &&
+          screen.getAllDisplays().some((d) => d.id === this.virtualId && this._usable(d));
+        const before = this.virtualId;
         const r = await this.helper.request('createDisplay', {
           width: size.width, height: size.height, hiDPI: !!size.hiDPI, hz: v.hz || 60, name: 'TwinDesk',
+          ...(reshape ? { reshape: true } : {}),
         });
         if (this.helper.proc !== process) return;
         this.dead.delete(r.displayId);
         this.virtualId = r.displayId;
         this.virtualKey = key;
         this.virtualProcess = process;
-        console.log(`[displays] virtual display ${r.displayId}: ${size.width}x${size.height} pt, ${r.pixelWidth}x${r.pixelHeight} px`);
+        const how = !reshape ? '' : r.reshaped === true && r.displayId === before ? ', reshaped in place' : ', made again';
+        console.log(`[displays] virtual display ${r.displayId}: ${size.width}x${size.height} pt, ${r.pixelWidth}x${r.pixelHeight} px${how}`);
         await this._waitForDisplay(r.displayId);
         if (headless && screen.getAllDisplays().some((d) => d.id === r.displayId && this._usable(d))) {
           clearTimeout(this.fallbackStableTimer);

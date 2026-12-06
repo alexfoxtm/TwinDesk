@@ -392,7 +392,11 @@ func handle(_ line: String) {
     let hz = (msg["hz"] as? NSNumber)?.doubleValue ?? 60
     let name = (msg["name"] as? String) ?? "TwinDesk"
     let instance = msg["instance"] as? Int
-    virtualDisplays.at(slot).create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance) { result in
+    // reshape: slot 0's new shape goes to the live display in place (its id and windows stay); the
+    // reply then has reshaped: true. Absent, or refused by macOS, the display is made again.
+    let reshape = (msg["reshape"] as? Bool) == true
+    virtualDisplays.at(slot).create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance,
+                                    reshape: reshape) { result in
       switch result {
       case .success(let info): reply(id, info)
       case .failure(let err): replyError(id, err.message)

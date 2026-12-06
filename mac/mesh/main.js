@@ -427,7 +427,7 @@ function sendScreenState() {
   if (!settings.sharing.on) sharingBy = '';
   // by: who asked for it. Only that device's Monitor 2 opens by itself; the others' would watch too, and
   // the picture went to whichever answered (a Monitor 2 on every computer of the mesh opened).
-  const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], by: sharingBy };
+  const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], extendFill: true, by: sharingBy };
   const ids = hub.bus.connectedIds();
   // Displays & desktops (#264), per device: the read covers every display (it never opens Mission Control
   // nor changes a desktop, mac-helper Spaces.swift); each device's spaces and desktops are for the display

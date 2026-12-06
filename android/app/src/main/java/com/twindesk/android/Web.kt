@@ -273,7 +273,7 @@ class Screen(core: Core) : Feature(core) {
     private val viewerRetry = ViewerRetry(SystemClock::elapsedRealtime)
     private var viewerSize: Pair<Int, Int>? = null
     private var advertisedViewerSize: Pair<Int, Int>? = null
-    private var keepCaptureSize = false
+    private var paneChange = false
     private var sharingRoute: Any? = null
     private val pendingTick = Runnable { onPendingClock() }
     @Volatile var viewing = false; private set
@@ -366,7 +366,7 @@ class Screen(core: Core) : Feature(core) {
         waitWifi = null
         viewerSize = w to hpx
         advertisedViewerSize = null
-        keepCaptureSize = false
+        paneChange = false
         resetVideo()
         viewing = true
         core.link.netemMark(core.link.sessionMarker(), "viewer_open")
@@ -386,19 +386,23 @@ class Screen(core: Core) : Feature(core) {
     }
 
     // Record layout immediately so an Extend action need not wait for resize debounce.
-    fun measureViewerSize(h: WebHost, w: Int, hpx: Int, keepCapture: Boolean) {
+    fun measureViewerSize(h: WebHost, w: Int, hpx: Int, paneChange: Boolean) {
         if (host !== h || !viewing || w <= 0 || hpx <= 0) return
         val next = w to hpx
         viewerSize = next
-        keepCaptureSize = keepCapture
+        this.paneChange = paneChange
         if (core.link.ble) viewportAdmission?.peer?.let { peer ->
             if (core.link.host?.sameSavedPair(peer) == true) waitWifi = peer
         }
     }
 
+    // This Mac reshapes Extend's display in place (screen.state extendFill): a fold or a pane change
+    // reaches it while sharing. An older Mac would make the display again, so there a fold only
+    // resizes the local page while the Mac owns a live capture target.
+    val extendFill get() = state?.optBoolean("extendFill") == true
+
     fun publishViewerSize(h: WebHost) {
-        // A fold only resizes the local page while the Mac owns a live capture target.
-        if (host === h && (!sharing || !keepCaptureSize)) flushViewerSize()
+        if (host === h && !ExtendShape.holdsSize(sharing, paneChange, extendFill)) flushViewerSize()
     }
 
     private fun flushViewerSize() {
@@ -548,7 +552,7 @@ class Screen(core: Core) : Feature(core) {
         viewportAdmission = null
         viewerSize = null
         advertisedViewerSize = null
-        keepCaptureSize = false
+        paneChange = false
         previewSheet(false)
         host = null
         resetVideo(keepDoctor = true)

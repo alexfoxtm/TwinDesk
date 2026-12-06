@@ -103,7 +103,7 @@ class IdleWiringTest {
             assertEquals(listOf(true), first)
 
             for ((w, h) in listOf(640 to 220, 320 to 480, 640 to 480)) {
-                core.screen.measureViewerSize(viewer, w, h, keepCapture = true)
+                core.screen.measureViewerSize(viewer, w, h, paneChange = true)
                 core.screen.publishViewerSize(viewer)
             }
             main.idle()
@@ -147,7 +147,7 @@ class IdleWiringTest {
             take()
 
             // The Extend action runs before the publish callback for the new measurement.
-            core.screen.measureViewerSize(viewer, 800, 290, keepCapture = true)
+            core.screen.measureViewerSize(viewer, 800, 290, paneChange = true)
             core.screen.pick("extend")
             assertEquals(listOf(policy(800, 290), Triple("screen.ctl", 0, 0)), take())
             state(true)
@@ -155,19 +155,56 @@ class IdleWiringTest {
             assertTrue(take().isEmpty())
 
             // Return to flat keeps the target. A subsequent ordinary flat resize is live.
-            core.screen.measureViewerSize(viewer, 800, 600, keepCapture = true)
+            core.screen.measureViewerSize(viewer, 800, 600, paneChange = true)
             core.screen.publishViewerSize(viewer)
             assertTrue(take().isEmpty())
-            core.screen.measureViewerSize(viewer, 600, 800, keepCapture = false)
+            core.screen.measureViewerSize(viewer, 600, 800, paneChange = false)
             core.screen.publishViewerSize(viewer)
             assertEquals(listOf(policy(600, 800)), take())
 
             // A remote Stop flushes even with no viewer picker action or elapsed debounce.
-            core.screen.measureViewerSize(viewer, 600, 370, keepCapture = true)
+            core.screen.measureViewerSize(viewer, 600, 370, paneChange = true)
             state(false)
             assertEquals(listOf(policy(600, 370)), take())
             state(false)
             assertTrue(take().isEmpty())
+        } finally {
+            core.screen.detach(viewer)
+            viewer.destroy()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    // A Mac that reshapes Extend in place (screen.state extendFill) gets each fold and pane change
+    // while sharing, so its display follows the phone. The same fold to an older Mac is held above.
+    @Test fun foldWhileSharingReachesAMacThatReshapesInPlace() {
+        val core = core()
+        val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+        val viewer = WebHost(context, "viewer.html", core)
+        val sent = mutableListOf<JSONObject>()
+        val main = shadowOf(Looper.getMainLooper())
+        fun policy(width: Int, height: Int) = Triple("screen.policy", width, height)
+        fun take() = sent.filter { it.optString("t") in listOf("screen.policy", "screen.ctl") }
+            .map { Triple(it.optString("t"), it.optInt("width"), it.optInt("height")) }.also { sent.clear() }
+        try {
+            val socket = viewerSocket(core, owner, mutableListOf(), sent)
+            core.onMessage(msg("screen.state", "on" to true, "mode" to "extend", "extendFill" to true), core.link.currentTrustedRoute(), socket)
+            main.idle()
+            core.screen.attach(viewer, 800, 600)
+            take()
+
+            // Half-open, then flat again, then rotated: each reaches the Mac while it extends.
+            for ((w, h) in listOf(800 to 290, 800 to 600, 600 to 800)) {
+                core.screen.measureViewerSize(viewer, w, h, paneChange = true)
+                core.screen.publishViewerSize(viewer)
+                assertEquals(listOf(policy(w, h)), take())
+            }
+            // The same size twice is sent once.
+            core.screen.measureViewerSize(viewer, 600, 800, paneChange = true)
+            core.screen.publishViewerSize(viewer)
+            assertTrue(take().isEmpty())
+            assertTrue(core.screen.viewing && core.screen.sharing)
         } finally {
             core.screen.detach(viewer)
             viewer.destroy()
@@ -260,7 +297,7 @@ class IdleWiringTest {
                 sharing(core, original)
                 // A fresh explicit viewer attach grants acceptance for this exact pairing again.
                 core.screen.attach(viewer, 640, 480)
-                core.screen.measureViewerSize(viewer, 640, 220, keepCapture = true)
+                core.screen.measureViewerSize(viewer, 640, 220, paneChange = true)
                 dropViewerSocket(core, owner)
                 val replacement = mutableListOf<Boolean>()
                 val otherSocket = viewerSocket(core, other, replacement)

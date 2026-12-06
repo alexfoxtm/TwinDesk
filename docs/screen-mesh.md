@@ -85,6 +85,23 @@ grant before re-creating the display for that slot.
 Mac and Windows support up to four added virtual displays alongside the existing Extend display.
 Added displays are assigned like other screens.
 
+## Extend on a phone or tablet (Mac, slot 0)
+
+TwinDesk's own virtual display (slot 0, Extend's) takes the shape of the device that views it, so the
+picture fills the device with no bars while the Mac's real screens keep their resolution, arrangement
+and windows. One display for TwinDesk: with two devices, the one whose viewer sent its pane last shapes
+it.
+
+- **Reshape in place** (`mac-helper/.../VirtualDisplayReshape.swift`, `mac-helper/test/virtual-display-reshape.swift`,
+  `mac/test/displays-reshape.js`): slot 0 is made with a square maximum-pixel envelope (at least
+  4320 px, 1.5x the first size, at most 8192 px) that holds every phone and tablet shape in both
+  orientations. A new shape for a live slot 0 is `createDisplay {reshape: true}`: the helper applies the
+  new modes to the same display, which keeps its id and the windows on it. When macOS refuses that, or
+  the new size does not fit, the helper makes the display again as before and logs it.
+- **Capability**: the Mac sends `extendFill: true` in `screen.state`. A viewer that sees it may send its
+  new pane while sharing (rotation, fold, Split View). An older Mac does not send it, and the viewer
+  keeps holding its size during a fold, as before.
+
 ## Out of scope for the original design
 
 The phone as a monitor, editing the arrangement from the phone, and drag-to-reposition of an existing display's real position

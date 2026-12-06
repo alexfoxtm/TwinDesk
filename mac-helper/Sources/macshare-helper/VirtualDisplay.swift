@@ -10,7 +10,9 @@ struct HelperError: Error { let message: String }
 
 final class VirtualDisplay {
   private var display: CGVirtualDisplay?
-  private var generation = 0
+  private var generation = 0 // the display's identity: a create or a destroy
+  private var modeTicket = 0 // a create or an in-place reshape: a later one supersedes an earlier mode pick
+  private var envelope: Int? // slot 0: the live display's square maximum pixels (VirtualDisplayReshape)
   private(set) var instance: Int?
   private(set) var lastDisplayID: CGDirectDisplayID?
   let slot: Int
@@ -19,26 +21,106 @@ final class VirtualDisplay {
 
   var displayID: CGDirectDisplayID? { display?.displayID }
 
-  func create(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String, instance: Int? = nil,
+  // Scaled sizes around the asked one, like a real panel's (System Settings › Displays: Larger
+  // Text … More Space), the asked size selected. Larger ones are drawn at more pixels than the
+  // other device has and scaled down for it.
+  private static let factors: [Double] = [1.5, 1.25, 1.125, 1.0, 0.875, 0.75, 0.625, 0.5]
+  private static func even(_ v: Double) -> UInt { UInt(max(2, Int(v.rounded()) & ~1)) }
+
+  // reshape (slot 0 only): a live display whose envelope holds the new size gets it in place, so its
+  // id and its windows stay (VirtualDisplayReshape.swift). Without it, or when the apply is refused,
+  // the display is made again as before.
+  func create(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String, instance: Int? = nil, reshape: Bool = false,
               done: @escaping (Result<[String: Any], HelperError>) -> Void) {
+    let scale = hiDPI ? 2 : 1
+    guard reshape, slot == 0 else {
+      return make(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance, done: done)
+    }
+    let live = display.flatMap { d in CGDisplayIsActive(d.displayID) != 0 ? envelope : nil }
+    let target = ClosureReshapeTarget(envelope: live, apply: { [self] _ in
+      applyInPlace(width: width, height: height, hiDPI: hiDPI, hz: hz)
+    }, make: { [self] _ in
+      make(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance, done: done)
+    })
+    let next = ReshapePixels(width: width * scale, height: height * scale)
+    guard VirtualDisplayReshape.reshape(target, to: next, log: log) == .reshaped, let id = displayID else { return }
+    let ticket = modeTicket
+    log("reshaped display \(id) in place to \(width)x\(height) pt, \(next.width)x\(next.height) px")
+    selectMode(id: id, width: width, pixels: next.width, attempt: 0, ticket: ticket) { [weak self] in
+      guard let self = self, ticket == self.modeTicket, self.displayID == id else {
+        done(.failure(HelperError(message: "replaced")))
+        return
+      }
+      var info = self.info(id: id, pixels: next)
+      info["reshaped"] = true
+      done(.success(info))
+    }
+  }
+
+  // The same CGVirtualDisplay, new modes. False when there is none or macOS refuses the settings.
+  private func applyInPlace(width: Int, height: Int, hiDPI: Bool, hz: Double) -> Bool {
+    guard let vd = display, let envelope else { return false }
+    let s = settings(width: width, height: height, hiDPI: hiDPI, hz: hz, envelope: envelope)
+    guard vd.apply(s) else { return false }
+    modeTicket += 1
+    return true
+  }
+
+  private func settings(width: Int, height: Int, hiDPI: Bool, hz: Double, envelope: Int?) -> CGVirtualDisplaySettings {
+    let scale = hiDPI ? 2 : 1
+    let pw = width * scale, ph = height * scale
+    let s = CGVirtualDisplaySettings()
+    s.hiDPI = hiDPI ? 1 : 0
+    // hiDPI: each pixel size is also offered at half (its points); the asked size first. Slot 0 leaves
+    // out a scaled size past its envelope, which macOS would refuse.
+    var modes = [CGVirtualDisplayMode(width: UInt(pw), height: UInt(ph), refreshRate: hz)]
+    var seen = Set([pw * 100000 + ph])
+    for f in Self.factors where f != 1.0 {
+      let w = Self.even(Double(pw) * f), h = Self.even(Double(ph) * f)
+      if w < 640 || h < 360 || !seen.insert(Int(w) * 100000 + Int(h)).inserted { continue }
+      if let envelope, !VirtualDisplayReshape.fits(ReshapePixels(width: Int(w), height: Int(h)), envelope: envelope) { continue }
+      modes.append(CGVirtualDisplayMode(width: w, height: h, refreshRate: hz))
+    }
+    if hiDPI && seen.insert(width * 100000 + height).inserted {
+      modes.append(CGVirtualDisplayMode(width: UInt(width), height: UInt(height), refreshRate: hz))
+    }
+    s.modes = modes
+    return s
+  }
+
+  private func info(id: CGDirectDisplayID, pixels: ReshapePixels) -> [String: Any] {
+    let b = CGDisplayBounds(id)
+    let mode = CGDisplayCopyDisplayMode(id)
+    var info: [String: Any] = [
+      "displayId": Int(id),
+      "bounds": ["x": b.origin.x, "y": b.origin.y, "width": b.size.width, "height": b.size.height],
+      "pixelWidth": mode?.pixelWidth ?? pixels.width,
+      "pixelHeight": mode?.pixelHeight ?? pixels.height,
+    ]
+    info["instance"] = instance
+    return info
+  }
+
+  private func make(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String, instance: Int?,
+                    done: @escaping (Result<[String: Any], HelperError>) -> Void) {
     destroy()
     self.instance = instance
     lastDisplayID = nil
     generation += 1
-    let gen = generation
+    modeTicket += 1
+    let gen = generation, ticket = modeTicket
     let scale = hiDPI ? 2 : 1
     let pw = width * scale, ph = height * scale
 
     let d = CGVirtualDisplayDescriptor()
     d.setDispatchQueue(DispatchQueue.main)
     d.name = name
-    // Scaled sizes around the asked one, like a real panel's (System Settings › Displays: Larger
-    // Text … More Space), the asked size selected. Larger ones are drawn at more pixels than the
-    // other device has and scaled down for it.
-    let factors: [Double] = [1.5, 1.25, 1.125, 1.0, 0.875, 0.75, 0.625, 0.5]
-    let even = { (v: Double) -> UInt in UInt(max(2, Int(v.rounded()) & ~1)) }
-    d.maxPixelsWide = UInt32(even(Double(pw) * factors[0]))
-    d.maxPixelsHigh = UInt32(even(Double(ph) * factors[0]))
+    // Slot 0 gets a square envelope that holds every phone and tablet shape in both orientations,
+    // so a rotation or a fold is applied in place. The added slots keep 1.5x the asked size.
+    let square = slot == 0 ? VirtualDisplayReshape.envelope(for: ReshapePixels(width: pw, height: ph)) : nil
+    envelope = square
+    d.maxPixelsWide = UInt32(square ?? Int(Self.even(Double(pw) * Self.factors[0])))
+    d.maxPixelsHigh = UInt32(square ?? Int(Self.even(Double(ph) * Self.factors[0])))
     // ~ a 27" panel; only affects the reported DPI.
     d.sizeInMillimeters = CGSize(width: 600, height: 600.0 * Double(height) / Double(width))
     d.productID = 0x4d53
@@ -48,6 +130,7 @@ final class VirtualDisplay {
       DispatchQueue.main.async {
         guard let self = self, gen == self.generation, self.display != nil else { return }
         self.display = nil
+        self.envelope = nil
         log("virtual display \(self.slot) terminated")
         if self.slot == 0 {
           emit(["event": "displayTerminated"])
@@ -62,41 +145,22 @@ final class VirtualDisplay {
 
     let vd = CGVirtualDisplay(descriptor: d)
     lastDisplayID = vd.displayID == 0 ? nil : vd.displayID
-    let s = CGVirtualDisplaySettings()
-    s.hiDPI = hiDPI ? 1 : 0
-    // hiDPI: each pixel size is also offered at half (its points); the asked size first.
-    var modes = [CGVirtualDisplayMode(width: UInt(pw), height: UInt(ph), refreshRate: hz)]
-    var seen = Set([pw * 100000 + ph])
-    for f in factors where f != 1.0 {
-      let w = even(Double(pw) * f), h = even(Double(ph) * f)
-      if w < 640 || h < 360 || !seen.insert(Int(w) * 100000 + Int(h)).inserted { continue }
-      modes.append(CGVirtualDisplayMode(width: w, height: h, refreshRate: hz))
-    }
-    if hiDPI && seen.insert(width * 100000 + height).inserted {
-      modes.append(CGVirtualDisplayMode(width: UInt(width), height: UInt(height), refreshRate: hz))
-    }
-    s.modes = modes
+    let s = settings(width: width, height: height, hiDPI: hiDPI, hz: hz, envelope: square)
+    let modes = s.modes
     guard vd.apply(s) else {
+      envelope = nil
       done(.failure(HelperError(message: "applySettings failed")))
       return
     }
     display = vd
     let id = vd.displayID
     log("created display \(id) \(width)x\(height) pt, \(pw)x\(ph) px")
-    selectMode(id: id, width: width, pixels: pw, attempt: 0, gen: gen) { [weak self] in
-      guard let self = self, gen == self.generation, self.displayID == id else {
+    selectMode(id: id, width: width, pixels: pw, attempt: 0, ticket: ticket) { [weak self] in
+      guard let self = self, gen == self.generation, ticket == self.modeTicket, self.displayID == id else {
         done(.failure(HelperError(message: "replaced")))
         return
       }
-      let b = CGDisplayBounds(id)
-      let mode = CGDisplayCopyDisplayMode(id)
-      var info: [String: Any] = [
-        "displayId": Int(id),
-        "bounds": ["x": b.origin.x, "y": b.origin.y, "width": b.size.width, "height": b.size.height],
-        "pixelWidth": mode?.pixelWidth ?? pw,
-        "pixelHeight": mode?.pixelHeight ?? ph,
-      ]
-      info["instance"] = instance
+      var info = self.info(id: id, pixels: ReshapePixels(width: pw, height: ph))
       if self.slot > 0 {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         if let available = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode], !available.isEmpty {
@@ -110,9 +174,9 @@ final class VirtualDisplay {
   }
 
   // Wait until the mode list contains (width points, pixels wide) and switch to it.
-  private func selectMode(id: CGDirectDisplayID, width: Int, pixels: Int, attempt: Int, gen: Int,
+  private func selectMode(id: CGDirectDisplayID, width: Int, pixels: Int, attempt: Int, ticket: Int,
                           then: @escaping () -> Void) {
-    guard gen == generation else { return then() }
+    guard ticket == modeTicket else { return then() }
     let opts = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
     let modes = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode]) ?? []
     if let mode = modes.first(where: { $0.width == width && $0.pixelWidth == pixels }) {
@@ -129,7 +193,7 @@ final class VirtualDisplay {
       return then()
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-      self.selectMode(id: id, width: width, pixels: pixels, attempt: attempt + 1, gen: gen, then: then)
+      self.selectMode(id: id, width: width, pixels: pixels, attempt: attempt + 1, ticket: ticket, then: then)
     }
   }
 
@@ -137,6 +201,8 @@ final class VirtualDisplay {
     if display != nil {
       log("destroying display \(display!.displayID)")
       generation += 1
+      modeTicket += 1
+      envelope = nil
       display = nil // releasing the object removes the display
     }
   }
