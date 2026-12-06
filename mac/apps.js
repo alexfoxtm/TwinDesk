@@ -13,6 +13,14 @@ const P = require('../shared/protocol.js');
 const POLL_MS = 100; // ≤ 10 app.windows per second, only when something changed
 const IDLE_OFF_MS = 8000; // no app windows this long: the screen share we turned on goes off again
 
+// The same display, where it was, at the same size (entries of displays.js list(), made anew on each call).
+function sameDisplay(a, b) {
+  return !!a && !!b && a.id === b.id && a.extraInstance === b.extraInstance &&
+    a.pixelWidth === b.pixelWidth && a.pixelHeight === b.pixelHeight &&
+    a.bounds.x === b.bounds.x && a.bounds.y === b.bounds.y &&
+    a.bounds.width === b.bounds.width && a.bounds.height === b.bounds.height;
+}
+
 class Apps extends EventEmitter {
   // allows(): "Let {name} open this Mac's apps" for the device it serves, its own pair (shared/consent.js)
   constructor({ server, helper, displays, stream, getSettings, allows = null }) {
@@ -273,6 +281,10 @@ class Apps extends EventEmitter {
     } catch {
       return;
     }
+    // That computer's display can change while the lookup runs (its own choice, As set above, a display made or
+    // gone): these windows were found for the old one, and the PC would crop them from the new picture. The next
+    // poll looks again.
+    if (!sameDisplay(t, this._captureTarget())) return;
     const idOf = new Map([...this.launched].map(([id, a]) => [a.pid, id]));
     const b = t.bounds;
     const skipped = (w) => { const a = this.launched.get(idOf.get(w.pid)); return !!(a && a.skip && a.skip.has(w.wid)); };

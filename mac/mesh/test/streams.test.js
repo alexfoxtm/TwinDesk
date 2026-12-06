@@ -1317,6 +1317,53 @@ test('a PC\'s Mac apps open on the PC\'s own display whichever device is selecte
   }
 });
 
+// The PC's own display changes while Apps looks its windows up: the windows found on the old display are not sent
+// as a crop of the new picture.
+test('a PC whose own display changes during a window lookup is sent nothing from the old display', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays, makeDisplay } = receiveFixture(A, { realDisplays: true });
+    nativeDisplays.set(-1, makeDisplay(2, 1200, 900, -1200, 0)); // a second monitor, left of the main display
+    settings.sharing.on = true;
+    settings.apps = { onVirtual: false };
+    const paired = await pairPhone(A, { name: 'PC', os: P.OS.WIN });
+    paired.client.close();
+    const pcLink = await hello(A.port, { ...paired, name: 'PC', os: P.OS.WIN });
+    const st = set.byId.get(paired.id);
+    assert.strictEqual(set.setTarget(paired.id, { mode: 'mirror', displayId: 2 }).ok, true, 'the PC is shown the monitor');
+    pcLink.client.send({ t: T.SCREEN_POLICY, accept: true });
+    await waitFor(() => st.active?.displayId === 2 && st.view.status === 'live', 'the PC captures the monitor');
+
+    const sent = [];
+    const server = Object.assign(new EventEmitter(), {
+      current: { deviceId: paired.id, os: P.OS.WIN },
+      sendToClient: (m) => { sent.push(m); return true; },
+    });
+    let release = null;
+    const onMonitor = { windows: [{ wid: 46, pid: 45, title: 'On the monitor', x: -1100, y: 20, w: 300, h: 120 }] };
+    const helper = { request: (cmd) => cmd === 'appWindows' && !release
+      ? new Promise((resolve) => { release = resolve; }) : Promise.resolve(onMonitor) };
+    const { Apps } = require('../../apps.js');
+    const apps = new Apps({ server, helper, displays, stream: set, getSettings: () => settings });
+    apps.launched.set('com.example.App', { pid: 45 });
+    const poll = apps._poll(); // the lookup starts on the monitor
+    await waitFor(() => release, 'the lookup is pending');
+    assert.strictEqual(set.setTarget(paired.id, { mode: 'default' }).ok, true); // the Mac's menu: As set above
+    await waitFor(() => st.active?.displayId === 1 && st.view.status === 'live', 'the PC captures the main display');
+    release(onMonitor);
+    await poll;
+    assert.deepStrictEqual(sent.filter((m) => m.t === T.APP_WINDOWS), [], 'no window from the monitor in the main display\'s picture');
+
+    await apps._poll(); // the next poll looks again, on the main display
+    const windows = sent.filter((m) => m.t === T.APP_WINDOWS);
+    assert.strictEqual(windows.length, 1);
+    assert.deepStrictEqual(windows[0].windows, [], 'the window is not on the PC\'s display');
+    assert.strictEqual(windows[0].pw, st._target().pixelWidth, 'at the picture size of the display the PC is shown');
+  } finally {
+    close(A);
+  }
+});
+
 async function attachIpad(A, slot) {
   const name = `iPad ${slot}`;
   const paired = await pairPhone(A, { name, os: P.OS.IOS });
