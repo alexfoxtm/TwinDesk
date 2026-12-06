@@ -597,7 +597,7 @@ test('a non-selected iPad can receive its own screen again after reconnect', asy
 function wireMeshScreenControl(hub, { set, settings, actions }) {
   const main = readFileSync(require.resolve('../main.js'), 'utf8');
   const control = main.slice(main.indexOf('function displayPick(m)'), main.indexOf('function handleSendLink'));
-  const route = main.slice(main.indexOf('  hub.bus.on(P.T.SCREEN_CTL'), main.indexOf('  hub.bus.on(P.T.SCREEN_PREVIEW_WANT'));
+  const route = main.slice(main.indexOf('  hub.bus.on(P.T.SCREEN_CTL'), main.indexOf('  // Two-way switches shared with the other computer'));
   runInNewContext(`let sharingBy; ${control}
 ${route}`, {
     P, hub, svc: { stream: set }, settings, actions, displayMode: () => 'mirror',

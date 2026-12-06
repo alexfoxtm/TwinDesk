@@ -247,6 +247,38 @@ class IdleWiringTest {
         assertEquals("extend", startMode(extendFill = false, saved = "extend"))
     }
 
+    // The Dock shows no desktop pictures: opening the viewer and refreshing the desktops asks for none,
+    // and an older Mac's screen.preview is not taken.
+    @Test fun theViewerNeitherAsksForNorTakesDesktopPictures() {
+        val core = core()
+        val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+        val viewer = WebHost(context, "viewer.html", core)
+        val sent = mutableListOf<JSONObject>()
+        try {
+            val socket = viewerSocket(core, owner, mutableListOf(), sent)
+            val desktops = JSONObject().put("rev", 3).put("viewing", "1").put("viewGen", 1).put("capture", 1)
+                .put("displays", org.json.JSONArray().put(JSONObject().put("id", "1").put("name", "Built-in")
+                    .put("primary", true).put("current", 0).put("count", 2).put("spaces", org.json.JSONArray(listOf("11", "12")))))
+            core.onMessage(msg("screen.state", "on" to true, "mode" to "extend", "extendFill" to true, "spaces" to true,
+                "desktops" to desktops), core.link.currentTrustedRoute(), socket)
+            shadowOf(Looper.getMainLooper()).idle()
+            core.screen.attach(viewer, 800, 600)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("the catalog reaches the Dock", core.screen.desktopCatalog?.displays?.size == 1)
+            core.screen.refreshDesktops()
+            core.screen.selectDesktop("1", "12")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(sent.none { it.optString("t").startsWith("screen.preview") })
+            assertFalse("screen.preview is not handled", core.screen.onMessage("screen.preview",
+                msg("screen.preview", "epoch" to 1, "displayId" to "1", "spaceId" to "11", "jpeg" to "")))
+        } finally {
+            core.screen.detach(viewer)
+            viewer.destroy()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun flatResizeBeforeUnfoldPublicationAdvertisesTheSettledSizeOnce() {
         val core = core()
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }

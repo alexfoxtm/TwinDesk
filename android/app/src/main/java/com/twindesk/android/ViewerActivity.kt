@@ -176,7 +176,6 @@ class ViewerActivity : ComponentActivity() {
         login = false
         lockPage?.close()
         host?.view?.removeCallbacks(resize)
-        Core.get(this).screen.previewSheet(false)
         host?.let { Core.get(this).screen.detach(it) }
         attached = false
         viewport = null

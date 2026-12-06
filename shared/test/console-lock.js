@@ -5,7 +5,6 @@
 
 const assert = require('assert');
 const { readLocked, lockedConsole } = require('../../mac/console-lock.js');
-const Preview = require('../display-preview.js');
 
 function user(uid, locked) {
   return {
@@ -25,9 +24,6 @@ assert.strictEqual(lockedConsole([], 501), null);
 assert.strictEqual(lockedConsole([user(501, undefined)], 501), false);
 assert.strictEqual(lockedConsole([{ ...user(501, false), kCGSessionLoginDoneKey: false }], 501), null);
 assert.strictEqual(lockedConsole([user(501, 'false')], 501), null);
-assert.strictEqual(Preview.screenUnlocked(false), true);
-assert.strictEqual(Preview.screenUnlocked(true), false);
-assert.strictEqual(Preview.screenUnlocked(null), false);
 
 async function main() {
   assert.strictEqual(await readLocked(async () => null, 501), null);

@@ -402,24 +402,6 @@ func handle(_ line: String) {
       case .failure(let err): replyError(id, err.message)
       }
     }
-  case "displayShot":
-    // One display. macOS 14 ScreenCaptureKit, or an honest refusal. It does not switch desktops,
-    // prompt for Screen Recording, or capture any display other than displayId.
-    // The token is taken before the hop, so a cancel that arrives while the screenshot
-    // is in flight makes that reply stale instead of a JPEG.
-    let shotId = (msg["displayId"] as? NSNumber)?.uint32Value ?? 0
-    guard shotId != 0 else { return replyError(id, "display") }
-    let shotToken = ShotEpoch.begin()
-    Task {
-      let shot = await DisplayShot.take(displayId: shotId, token: shotToken)
-      if let why = shot["unavailable"] as? String { reply(id, ["unavailable": why]) }
-      else { reply(id, shot) }
-    }
-  case "displayShotCancel":
-    // Drops a screenshot that has already left this thread. The capture call itself
-    // cannot be aborted; the reply comes back unavailable, with no JPEG.
-    ShotEpoch.cancel()
-    reply(id)
   case "spacesLook": // read which desktops each display owns; does not move one.
     // A hidden read may resume remote input. An unknown read does not. This
     // command never opens Mission Control or presses a thumbnail.

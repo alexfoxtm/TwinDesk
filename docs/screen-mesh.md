@@ -149,6 +149,9 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
   it, and that outside tap, never reach the Mac. On Android, Mirror, Extend and previous / next desktop
   move into View options while the Dock is in use; on iOS they stay in the bar.
+- **No pictures**: tiles are numbers and a display glyph. The desktop stills the sheet showed are gone
+  on both sides: no `screen.preview.want` or `screen.preview`, no helper `displayShot`
+  (`shared/test/no-desktop-pictures.js`).
 
 ## Out of scope for the original design
 

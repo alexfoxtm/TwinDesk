@@ -32,7 +32,7 @@ function setup() {
   });
   sendState = vm.runInNewContext(send + '\nsendScreenState;', {
     require: require('node:module').createRequire(require.resolve('../main.js')),
-    screenStateKey: '', previewShots: null, appsHeld: () => false,
+    screenStateKey: '', appsHeld: () => false,
     displayMode: () => 'mirror', P: { T: { SCREEN_STATE: 'screen.state' } },
     Pick: { stateFields: () => ({}) }, settings: { sharing: { on: true } },
     peer: server,
@@ -200,7 +200,7 @@ async function checkMesh() {
   });
   sendState = vm.runInNewContext(send + '\nsendScreenState;', {
     require: require('node:module').createRequire(main),
-    screenStateKey: '', screenStateSockets: new Map(), previewShots: null, sharingBy: '',
+    screenStateKey: '', screenStateSockets: new Map(), sharingBy: '',
     displayMode: () => 'mirror', P: require('../../shared/protocol.js'),
     settings: { sharing: { on: true } }, hub,
     svc: { stream, spaceLook, displays, input },
