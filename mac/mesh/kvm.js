@@ -102,7 +102,7 @@ class Kvm extends EventEmitter {
     this.drivenEpoch = 0; // monotonic counter per driven session so late answers/commits cannot cross sessions
     this.returnArmEpoch = 0; // monotonic counter per arm/lock cycle so commits cannot cross lock, unlock, or re-arm
     this.drivingPortalExits = []; // return portals we sent to the current partner on this.route
-    this.pendingPortalCheck = null; // { req, token, from, route, epoch, armEpoch, candidates, index, phase, cancelled, deadlineAt, timer }
+    this.pendingPortalCheck = null; // { req, token, from, route, epoch, armEpoch, candidates, index, phase, cancelled, deadlineAt, timer, deferredLeft }
     this.pendingPortalFallback = null; // { token, from, route, epoch, armEpoch } armed when a chord ask times out
     this.portalCheckSeq = 0;
 
@@ -181,7 +181,7 @@ class Kvm extends EventEmitter {
       this.helperChordCheck = false;
       this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
       this.pendingPortalFallback = null;
-      this._cancelPortalCheck(false);
+      this._cancelPortalCheck(false, false);
       if (this.mode === 'driving') this.goHome('The helper stopped');
       else if (this.mode === 'driven') this._drivenHome('The helper stopped');
     });
@@ -658,7 +658,7 @@ class Kvm extends EventEmitter {
     if (mode !== 'driven') {
       this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
       this.pendingPortalFallback = null;
-      this._cancelPortalCheck();
+      this._cancelPortalCheck(true, false);
       this.drivenPortalChord = false;
     }
     if (mode !== 'driving') {
@@ -800,7 +800,7 @@ class Kvm extends EventEmitter {
   // Remote's moves (smooth: the helper eases them out) go as they are.
   _injectEv(ev) {
     if (ev.t === P.T.K_MOVE && !ev.smooth) return this.injectMoves.add(ev.dx, ev.dy);
-    this.injectMoves.flush();
+    if (this.injectMoves) this.injectMoves.flush();
     this.helper.send('inject', { ev });
   }
 
@@ -921,7 +921,7 @@ class Kvm extends EventEmitter {
         break;
       case 'portalReturnRetire':
         if (ev && Number.isInteger(ev.token) && this.pendingPortalCheck && this.pendingPortalCheck.token === ev.token) {
-          this._cancelPortalCheck(false);
+          this._cancelPortalCheck(false, true);
         }
         break;
     }
@@ -1060,7 +1060,40 @@ class Kvm extends EventEmitter {
     return true;
   }
 
-  _cancelPortalCheck(sendHelper = true) {
+  // While portalReturnCommit is in flight, give a driver left-button release one owner so it
+  // cannot drop a Finder drag on the receiver ahead of portalReturnFinish, while still honoring
+  // the real release once if commit fails, times out, or is cancelled on the same driven session.
+  _deferPortalLeftButton(ev, from) {
+    if (!ev || ev.b !== 0) return false;
+    if (ev.t !== P.T.K_UP && ev.t !== P.T.K_DOWN) return false;
+    const p = this.pendingPortalCheck;
+    if (!p || p.cancelled) return false;
+    const hasDeferred = Array.isArray(p.deferredLeft) && p.deferredLeft.length > 0;
+    if (p.phase !== 'committing' && !hasDeferred) return false;
+    if (ev.t === P.T.K_DOWN && !hasDeferred) return false;
+    if (this.mode !== 'driven' || this.locked || from !== p.from ||
+        this.peerRoute !== p.route || (this.drivenEpoch || 0) !== p.epoch) return false;
+    if (p.armEpoch !== undefined && (this.returnArmEpoch || 0) !== p.armEpoch) return false;
+    if (!p.deferredLeft) p.deferredLeft = [];
+    if (p.deferredLeft.length >= 64) p.deferredLeft.splice(1, 2);
+    p.deferredLeft.push(ev);
+    return true;
+  }
+
+  _flushDeferredPortalLeft(p) {
+    const list = p && p.deferredLeft;
+    if (!list || !list.length) return;
+    p.deferredLeft = null;
+    if (this.mode !== 'driven' || !this.helper || this.helper.running === false ||
+        this.partner !== p.from || this.peerRoute !== p.route ||
+        (this.drivenEpoch || 0) !== p.epoch) return;
+    for (const ev of list) {
+      if (ev.t === P.T.K_UP && ev.b === 0 && this.drop) this.drop.release();
+      this._injectEv(ev);
+    }
+  }
+
+  _cancelPortalCheck(sendHelper = true, flushDeferred = true) {
     this.pendingPortalFallback = null;
     const p = this.pendingPortalCheck;
     if (!p) return;
@@ -1070,6 +1103,8 @@ class Kvm extends EventEmitter {
     if (sendHelper && this.helper && this.helper.running !== false) {
       this.helper.send('portalReturnCancel', { token: p.token, denied: false });
     }
+    if (flushDeferred) this._flushDeferredPortalLeft(p);
+    else p.deferredLeft = null;
   }
 
   _armPortalCheckTimer(pending, delayMs) {
@@ -1086,12 +1121,17 @@ class Kvm extends EventEmitter {
         armEpoch: pending.armEpoch,
       };
       this.helper.send('portalReturnCancel', { token: pending.token, timeout: true, epoch: pending.armEpoch });
+      this._flushDeferredPortalLeft(pending);
     }, Math.max(0, delayMs));
   }
 
   _recoverFailedPortalCommit(p, expectedArmEpoch) {
-    if (!this.helper || this.helper.running === false || (this.returnArmEpoch || 0) !== expectedArmEpoch) return;
+    if (!this.helper || this.helper.running === false || (this.returnArmEpoch || 0) !== expectedArmEpoch) {
+      if (p) p.deferredLeft = null;
+      return;
+    }
     this.helper.send('portalReturnCancel', { token: p.token, denied: false });
+    this._flushDeferredPortalLeft(p);
     if (this.mode === 'driven' && !this.locked && this.drivenMouse &&
         this.partner === p.from && this.peerRoute === p.route &&
         (this.drivenEpoch || 0) === p.epoch) {
@@ -1118,6 +1158,7 @@ class Kvm extends EventEmitter {
         token: p.token, from: p.from, route: p.route, epoch: p.epoch, armEpoch: expectedArmEpoch,
       };
       this.helper.send('portalReturnCancel', { token: p.token, timeout: true, epoch: expectedArmEpoch });
+      this._flushDeferredPortalLeft(p);
       return true;
     }
     p.phase = 'asking';
@@ -1185,6 +1226,7 @@ class Kvm extends EventEmitter {
       pending.cancelled = true;
       clearTimeout(pending.timer);
       this.helper.send('portalReturnCancel', { token: pending.token, denied: true });
+      this._flushDeferredPortalLeft(pending);
       return;
     }
     const req = (this.portalCheckSeq = (this.portalCheckSeq || 0) + 1);
@@ -1240,6 +1282,7 @@ class Kvm extends EventEmitter {
       p.cancelled = true;
       clearTimeout(p.timer);
       this.helper.send('portalReturnCancel', { token: p.token, denied: true });
+      this._flushDeferredPortalLeft(p);
       return;
     }
     if (m.held !== true) {
@@ -1252,6 +1295,7 @@ class Kvm extends EventEmitter {
       p.cancelled = true;
       clearTimeout(p.timer);
       this.helper.send('portalReturnCancel', { token: p.token, denied: true });
+      this._flushDeferredPortalLeft(p);
       return;
     }
     clearTimeout(p.timer);
@@ -1278,6 +1322,8 @@ class Kvm extends EventEmitter {
               (this.returnArmEpoch || 0) === expectedArmEpoch) {
             this.helper.send('portalReturnCancel', { token: p.token, denied: true });
           }
+          if ((this.returnArmEpoch || 0) === expectedArmEpoch) this._flushDeferredPortalLeft(p);
+          else p.deferredLeft = null;
           return;
         }
         this.pendingPortalCheck = null;
@@ -1287,8 +1333,11 @@ class Kvm extends EventEmitter {
           if (this.helper && this.helper.running !== false) {
             this.helper.send('portalReturnCancel', { token: p.token, denied: false });
           }
+          if ((this.returnArmEpoch || 0) === expectedArmEpoch) this._flushDeferredPortalLeft(p);
+          else p.deferredLeft = null;
           return;
         }
+        p.deferredLeft = null;
         if (this.helper && this.helper.running !== false) {
           this.helper.send('portalReturnFinish', { token: p.token, portal: hit.portal });
         }
@@ -1373,6 +1422,7 @@ class Kvm extends EventEmitter {
       case P.T.K_DOWN:
       case P.T.K_UP:
         ev = { t: m.t, b: Math.max(0, Math.min(4, num(m.b) | 0)) };
+        if (this._deferPortalLeftButton(ev, from)) return;
         if (m.t === P.T.K_UP && ev.b === 0) this.drop.release(); // a drag from the PC ends here
         break;
       case P.T.K_WHEEL: {
@@ -1490,7 +1540,7 @@ class Kvm extends EventEmitter {
     if (this.mode !== 'driven') return;
     this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
     this.pendingPortalFallback = null;
-    this._cancelPortalCheck();
+    this._cancelPortalCheck(true, false);
     this.drivenEpoch = (this.drivenEpoch || 0) + 1;
     this.drivenPortalChord = false;
     this.drop.cancelDrag();
@@ -1536,7 +1586,7 @@ class Kvm extends EventEmitter {
 
   // App quitting: give everything back.
   shutdown() {
-    this._cancelPortalCheck();
+    this._cancelPortalCheck(true, false);
     if (this.mode === 'driving') this.goHome('');
     else if (this.mode === 'driven') this._sendHome(undefined, '');
   }
