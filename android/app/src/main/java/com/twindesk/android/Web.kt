@@ -230,7 +230,7 @@ class WebHost internal constructor(ctx: Context, private val page: String, priva
 }
 
 // One real display the computer offered in screen.state (the virtual display is Extend, and is not listed).
-data class MacDisplay(val id: String, val name: String, val w: Int, val h: Int) {
+data class MacDisplay(val id: String, val name: String, val w: Int, val h: Int, val primary: Boolean = false) {
     fun label(): String = buildString {
         append(name.ifBlank { id }.take(40))
         if (w > 0 && h > 0) append(" · ").append(w).append('×').append(h)
@@ -346,7 +346,7 @@ class Screen(core: Core) : Feature(core) {
                 val o = a.optJSONObject(i) ?: continue
                 val id = o.optString("id")
                 if (id.isEmpty() || id.length > 16 || out.any { it.id == id }) continue
-                out.add(MacDisplay(id, o.optString("name").take(60), o.optInt("w"), o.optInt("h")))
+                out.add(MacDisplay(id, o.optString("name").take(60), o.optInt("w"), o.optInt("h"), o.optBoolean("primary")))
             }
             return out
         }
@@ -398,10 +398,11 @@ class Screen(core: Core) : Feature(core) {
         if (host === h && !ExtendShape.holdsSize(sharing, paneChange, extendFill)) flushViewerSize()
     }
 
-    private fun flushViewerSize() {
+    // The measured size to the Mac, once per size; again: also when that size was sent already.
+    private fun flushViewerSize(again: Boolean = false) {
         val size = viewerSize ?: return
         val admission = viewportAdmission ?: return
-        if (size == advertisedViewerSize || !viewing || core.link.ble) return
+        if ((!again && size == advertisedViewerSize) || !viewing || core.link.ble) return
         sendViewerSize(size.first, size.second, admission.route)
     }
 
@@ -516,13 +517,13 @@ class Screen(core: Core) : Feature(core) {
         if (!viewing || sharing || !remote ||
             (route != null && (core.lockView.locked || !core.link.embeddedMediaReady(route)))) return
         startedByUs = true
-        // A Mac that reshapes Extend in place (extendFill) starts in Extend; this viewer's own last
-        // Mirror or Extend choice wins. Mirror on the computer means the main screen, and a screen
-        // already picked stays that screen. An older Mac starts in Mirror as before.
-        val mode = ExtendShape.startMode(modes, core.store.prefsString("screen.mode", ""), extendFill)
-        val id = displayId
-        if (mode == "mirror" && id.isNotEmpty() && displays.any { it.id == id }) controlOn(route, share = true, displayId = id)
-        else controlOn(route, share = true, mode = mode)
+        // A Mac that reshapes Extend in place (extendFill) starts in Extend; a real display picked earlier
+        // (other than the main one) and this viewer's own last Mirror or Extend choice win. Mirror on the
+        // computer means the main screen. An older Mac starts as before (ExtendShape.start).
+        val shown = displayId.takeIf { it.isNotEmpty() }?.let { id -> displays.find { it.id == id } }
+        val start = ExtendShape.start(modes, core.store.prefsString("screen.mode", ""), extendFill, shown?.id.orEmpty(), shown?.primary == true)
+        if (start.displayId.isNotEmpty()) controlOn(route, share = true, displayId = start.displayId)
+        else controlOn(route, share = true, mode = start.mode)
     }
 
     // The computer started sharing by itself (its Share Screen): open the viewer, or, where
@@ -817,7 +818,9 @@ class Screen(core: Core) : Feature(core) {
         cancelDesktopWait()
         stickyNote = false
         spaceNote = ""
-        if (mode == "extend" && (!sharing || this.mode != "extend")) flushViewerSize()
+        // A Mac that reshapes in place gets the current pane again with Extend, so slot 0 takes the pane
+        // measured last even when it was sent while this viewer was shown a real display (a rotation in Mirror).
+        if (mode == "extend" && (!sharing || this.mode != "extend")) flushViewerSize(again = extendFill)
         if (displayPicker && sharing) sendDisplayPick("mode", mode) else control(share = true, mode = mode)
         core.changed()
     }

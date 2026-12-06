@@ -18,9 +18,11 @@ struct ScreenStartTest {
         check(ScreenStart.mode(offered: both, saved: "", extendFill: true) == "extend", "default is Extend")
         // The viewer's own saved choice wins.
         check(ScreenStart.mode(offered: both, saved: "mirror", extendFill: true) == "mirror", "a saved Mirror wins")
-        check(ScreenStart.mode(offered: both, saved: "extend", extendFill: false) == "extend", "a saved Extend wins")
-        // An older Mac: Mirror, as before.
+        check(ScreenStart.mode(offered: both, saved: "extend", extendFill: true) == "extend", "a saved Extend wins")
+        // An older Mac: Mirror, as before, even with an Extend saved with a newer Mac.
         check(ScreenStart.mode(offered: both, saved: "", extendFill: false) == "mirror", "an older Mac starts in Mirror")
+        check(ScreenStart.mode(offered: both, saved: "extend", extendFill: false) == "mirror", "an older Mac ignores a saved Extend")
+        check(ScreenStart.mode(offered: ["extend"], saved: "mirror", extendFill: false) == "extend", "an older Mac offering only Extend")
         // Extend not offered (no virtual display): Mirror.
         check(ScreenStart.mode(offered: ["mirror"], saved: "", extendFill: true) == "mirror", "no Extend offered")
         check(ScreenStart.mode(offered: ["mirror"], saved: "extend", extendFill: true) == "mirror", "a saved Extend not offered")

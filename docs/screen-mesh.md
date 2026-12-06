@@ -115,9 +115,12 @@ gives it an app display).
   keeps holding its size during a fold, as before.
 - **Start in Extend** (`ios/TwinDesk/Core/ScreenStart.swift`, `android/.../ExtendShape.kt`): a phone or
   tablet viewer that opens a Mac's screen asks for Extend when the Mac sends `extendFill` and offers
-  Extend. The viewer's own last Mirror or Extend tap (`screen.mode`, saved on the device) wins, and in
-  Multi-device an explicit display pick for that device wins on the Mac. An older Mac starts in Mirror, as
-  before. While extending, the iPad, the Duo and the Fold send each new pane (debounced) so slot 0 follows
+  Extend. A real display picked earlier, which the Mac names in `screen.state` (any display but the main
+  one: Mirror alone names the main display), is sent back as build 118 did; otherwise the viewer's own last
+  Mirror or Extend tap (`screen.mode`, saved on the device) wins, and in Multi-device an explicit display
+  pick for that device wins on the Mac. An older Mac starts exactly as with build 118 (the display it
+  names, else Mirror), whatever the viewer saved with a newer Mac. Picking Extend sends the current pane
+  again, so a pane measured while shown a real display reaches slot 0. While extending, the iPad, the Duo and the Fold send each new pane (debounced) so slot 0 follows
   rotation, a fold and Split View; on an older Mac the iPad keeps sending its landscape screen size.
 - **Slot 0 is the phone's** (`mac/displays.js` `phoneOnSlot0`, `mac/test/slot-guard.js`): while a phone
   or tablet viewer shows slot 0, other users do not take it. Apps › Open on a virtual display opens on the

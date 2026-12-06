@@ -8,9 +8,10 @@ import Foundation
 
 enum ScreenStart {
     /// The mode the viewer asks for when it starts sharing. saved is this viewer's own last
-    /// Mirror or Extend choice ("" when it never made one).
+    /// Mirror or Extend choice ("" when it never made one). An older Mac (no extendFill) starts as
+    /// build 118 did, whatever was saved with a newer Mac.
     static func mode(offered: [String], saved: String, extendFill: Bool) -> String {
-        if offered.contains(saved) { return saved }
+        if extendFill && offered.contains(saved) { return saved }
         if extendFill && offered.contains("extend") { return "extend" }
         return offered.contains("mirror") ? "mirror" : (offered.first ?? "mirror")
     }

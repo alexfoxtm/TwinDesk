@@ -214,7 +214,8 @@ class IdleWiringTest {
     }
 
     // Opening the viewer on a Mac that reshapes in place starts Extend (slot 0 shaped like this pane);
-    // the viewer's own saved Mirror wins, and an older Mac starts in Mirror as before.
+    // the viewer's own saved Mirror wins, and an older Mac starts in Mirror as before, even with a saved
+    // Extend from a newer Mac.
     @Test fun openingTheViewerStartsInExtendOnAMacThatReshapesInPlace() {
         fun startMode(extendFill: Boolean, saved: String?): String {
             val core = core()
@@ -244,7 +245,77 @@ class IdleWiringTest {
         assertEquals("extend", startMode(extendFill = true, saved = null))
         assertEquals("mirror", startMode(extendFill = true, saved = "mirror"))
         assertEquals("mirror", startMode(extendFill = false, saved = null))
-        assertEquals("extend", startMode(extendFill = false, saved = "extend"))
+        assertEquals("mirror", startMode(extendFill = false, saved = "extend"))
+    }
+
+    // A real display picked earlier stays picked when the viewer opens again: the Mac names it in
+    // screen.state and the viewer sends it back, as build 118 did, instead of the new Extend default.
+    // The main display alone is Mirror's default, not a pick.
+    @Test fun reopeningAfterPickingTheSecondMonitorSendsThatMonitor() {
+        fun reopen(shown: String, saved: String?): JSONObject {
+            val core = core()
+            if (saved != null) core.store.setPrefsString("screen.mode", saved)
+            val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+            val viewer = WebHost(context, "viewer.html", core)
+            val sent = mutableListOf<JSONObject>()
+            try {
+                val socket = viewerSocket(core, owner, mutableListOf(), sent)
+                val displays = org.json.JSONArray()
+                    .put(JSONObject().put("id", "1").put("name", "Built-in").put("primary", true).put("w", 3024).put("h", 1964))
+                    .put(JSONObject().put("id", "2").put("name", "Monitor").put("primary", false).put("w", 2560).put("h", 1440))
+                core.onMessage(msg("screen.state", "on" to false, "modes" to org.json.JSONArray(listOf("mirror", "extend")),
+                    "extendFill" to true, "displays" to displays, "displayId" to shown), core.link.currentTrustedRoute(), socket)
+                shadowOf(Looper.getMainLooper()).idle()
+                core.screen.attach(viewer, 800, 600)
+                shadowOf(Looper.getMainLooper()).idle()
+                return sent.single { it.optString("t") == "screen.ctl" && it.optBoolean("share") }
+            } finally {
+                core.screen.detach(viewer)
+                viewer.destroy()
+                core.bg.shutdownNow()
+                core.timers.shutdownNow()
+            }
+        }
+        val picked = reopen(shown = "2", saved = null)
+        assertEquals("the second monitor, not Extend", "2", picked.optString("displayId"))
+        assertFalse(picked.has("mode"))
+        assertEquals("2", reopen(shown = "2", saved = "extend").optString("displayId"))
+        val main = reopen(shown = "1", saved = null)
+        assertEquals("extend", main.optString("mode"))
+        assertFalse(main.has("displayId"))
+        assertEquals("1", reopen(shown = "1", saved = "mirror").optString("displayId"))
+    }
+
+    // A rotation while this viewer is shown a real display (its own Mirror pick in Multi-device) reaches the
+    // Mac; picking Extend then sends that pane again, so slot 0 takes the current shape.
+    @Test fun rotatingInMirrorThenPickingExtendSendsTheCurrentPane() {
+        val core = core()
+        val owner = Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+        val viewer = WebHost(context, "viewer.html", core)
+        val sent = mutableListOf<JSONObject>()
+        val main = shadowOf(Looper.getMainLooper())
+        fun take() = sent.filter { it.optString("t") in listOf("screen.policy", "screen.pick", "screen.ctl") }
+            .map { Triple(it.optString("t"), it.optInt("width"), it.optString("mode")) }.also { sent.clear() }
+        try {
+            val socket = viewerSocket(core, owner, mutableListOf(), sent)
+            core.onMessage(msg("screen.state", "on" to true, "mode" to "mirror", "extendFill" to true, "displayPicker" to true,
+                "modes" to org.json.JSONArray(listOf("mirror", "extend"))), core.link.currentTrustedRoute(), socket)
+            main.idle()
+            core.screen.attach(viewer, 2184, 1968)
+            take()
+            core.screen.measureViewerSize(viewer, 1968, 2184, paneChange = true) // rotated in Mirror
+            core.screen.publishViewerSize(viewer)
+            assertEquals(listOf(Triple("screen.policy", 1968, "")), take())
+            core.screen.pick("extend")
+            main.idle()
+            val after = take()
+            assertEquals("the current pane again, then the pick", listOf(Triple("screen.policy", 1968, ""), Triple("screen.pick", 0, "extend")), after)
+        } finally {
+            core.screen.detach(viewer)
+            viewer.destroy()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
     }
 
     // The Dock shows no desktop pictures: opening the viewer and refreshing the desktops asks for none,

@@ -13,11 +13,27 @@ object ExtendShape {
         sharing && paneChange && !extendFill
 
     // The mode the viewer asks for when it starts sharing. saved is this viewer's own last Mirror or
-    // Extend choice ("" when it never made one). offered is in the viewer's order (Mirror first).
+    // Extend choice ("" when it never made one). offered is in the viewer's order (Mirror first). An older
+    // Mac (no extendFill) starts as build 118 did: the first mode offered, whatever was saved.
     fun startMode(offered: List<String>, saved: String, extendFill: Boolean): String = when {
+        !extendFill -> offered.firstOrNull() ?: "mirror"
         saved in offered -> saved
-        extendFill && "extend" in offered -> "extend"
+        "extend" in offered -> "extend"
         else -> offered.firstOrNull() ?: "mirror"
+    }
+
+    // What the viewer sends when it opens a Mac's screen: a real display to mirror (displayId) or a mode.
+    // advertised is the offered display the Mac says it shows now (screen.state displayId, one-to-one; ""
+    // when none), primary whether that is its main display. As build 118, an older Mac gets that display
+    // back. A display other than the main one is an explicit pick (in this viewer or on the Mac: Mirror
+    // alone names the main display), and it stays; Extend is the default only without such a pick and
+    // without a saved choice (decision 1).
+    data class Start(val mode: String = "", val displayId: String = "")
+
+    fun start(offered: List<String>, saved: String, extendFill: Boolean, advertised: String, primary: Boolean): Start {
+        if (advertised.isNotEmpty() && (!extendFill || !primary)) return Start(displayId = advertised)
+        val mode = startMode(offered, saved, extendFill)
+        return if (mode == "mirror" && advertised.isNotEmpty()) Start(displayId = advertised) else Start(mode = mode)
     }
 
     // How the picture sits in the viewer when the Mac's display is not this pane's shape (Mirror of the
