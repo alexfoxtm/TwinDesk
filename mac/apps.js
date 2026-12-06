@@ -174,26 +174,40 @@ class Apps extends EventEmitter {
   // A ReZume app's windows (not those closed there) onto the shared display, each one's place here
   // remembered first.
   async _rzOnto(a) {
-    const t = this._placeTarget();
-    if (!t) return;
-    const b = t.bounds;
+    if (!this._placeTarget()) return;
     const r = await this.helper.request('appWindows', { pids: [a.pid] }).catch(() => null);
     let i = 0;
     for (const w of (r && r.windows) || []) {
       if (a.skip.has(w.wid)) continue;
+      // Where it goes is read again as each window is placed, after the lookup: a phone or tablet may have
+      // opened slot 0 meanwhile, or that computer's display changed.
+      const t = this._placeTarget();
+      if (!t) return;
+      const b = t.bounds;
       if (w.x < b.x + b.width && w.x + w.w > b.x && w.y < b.y + b.height && w.y + w.h > b.y) continue; // there already
-      if (!a.home.has(w.wid)) a.home.set(w.wid, { x: w.x, y: w.y });
+      if (!a.home.has(w.wid)) a.home.set(w.wid, { x: w.x, y: w.y, w: w.w, h: w.h });
       this.helper.request('appPlace', { wid: w.wid, x: b.x + 40 + 30 * i, y: b.y + 60 + 30 * i }).catch(() => {});
       i++;
     }
   }
 
-  // One ReZume window back where it was (else on the main display).
+  // One ReZume window back where it was (else on the main display). A place on TwinDesk's display while a phone
+  // or tablet shows it is not used: the main display then too, so nothing lands on the phone's picture by itself.
   _sendBack(a, wid) {
     const wa = require('electron').screen.getPrimaryDisplay().workArea;
-    const h = a.home.get(wid) || { x: wa.x + 60, y: wa.y + 60 };
+    const home = a.home.get(wid);
+    const h = home && !this._onPhoneSlot0(home) ? home : { x: wa.x + 60, y: wa.y + 60 };
     a.home.delete(wid);
     this.helper.request('appPlace', { wid, x: h.x, y: h.y }).catch(() => {});
+  }
+
+  // A window at r ({x, y, w?, h?}, points) would be on TwinDesk's display while a phone or tablet shows it.
+  _onPhoneSlot0(r) {
+    if (!this.displays.phoneOnSlot0 || !this.displays.phoneOnSlot0()) return false;
+    const v = this.displays.list().find((d) => d.virtual);
+    const b = v && v.bounds;
+    const w = r.w || 1, h = r.h || 1;
+    return !!b && r.x < b.x + b.width && r.x + w > b.x && r.y < b.y + b.height && r.y + h > b.y;
   }
 
   _moveOnto(pid) {

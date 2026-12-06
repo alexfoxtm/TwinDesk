@@ -185,3 +185,93 @@ test('a PC app goes to the display that PC is shown, where its windows are cropp
     assert.equal(still.moves.length, 3);
   } finally { cleanup(displays); }
 });
+
+// ReZume decides where a window goes as it places it, not before its window lookup: a phone or tablet that opens
+// slot 0 while the lookup is pending gets nothing placed on it.
+test('a phone that opens slot 0 during ReZume\'s window lookup gets nothing placed on it', async () => {
+  const { displays, settings } = await withSlot0();
+  try {
+    const slot0 = displays.virtualBounds();
+    let release = null;
+    const places = [];
+    const helper = { request: (cmd, args) => {
+      if (cmd === 'appWindows') return new Promise((resolve) => { release = resolve; });
+      if (cmd === 'appPlace') places.push({ x: args.x, y: args.y });
+      return Promise.resolve({});
+    } };
+    const server = Object.assign(new EventEmitter(), { current: { os: 'windows' }, sendToClient: () => true });
+    const apps = new Apps({ server, helper, displays, stream: { view: {} }, getSettings: () => settings });
+    const a = { pid: 72, rz: true, skip: new Set(), home: new Map() };
+    const windows = { windows: [{ wid: 9, pid: 72, x: 20, y: 20, w: 400, h: 300 }] };
+
+    const placing = apps._rzOnto(a); // slot 0 is free: the lookup starts
+    assert.ok(release, 'the lookup is pending');
+    displays.phoneView('phone', () => 5); // the phone opens slot 0 meanwhile
+    release(windows);
+    await placing;
+    assert.deepEqual(places, [], 'nothing placed on slot 0 once the phone shows it');
+    assert.equal(a.home.size, 0, 'nothing to bring back');
+
+    displays.phoneView('phone', null);
+    release = null;
+    const today = apps._rzOnto(a);
+    release(windows);
+    await today;
+    assert.deepEqual(places, [{ x: slot0.x + 40, y: slot0.y + 60 }], 'without a phone it goes onto slot 0 as before');
+  } finally { cleanup(displays); }
+});
+
+// apps.js reads the main display's work area when it brings a window back (electron at that moment).
+const workArea = { x: 0, y: 25, width: 1512, height: 957 };
+function withElectron(fn) {
+  const load = Module._load;
+  Module._load = function (request) {
+    if (request === 'electron') return { screen: { getPrimaryDisplay: () => ({ workArea }) } };
+    return load.apply(this, arguments);
+  };
+  try { return fn(); } finally { Module._load = load; }
+}
+
+// A window ReZume took from slot 0 (the PC is shown the main display) goes back to its place when its copy on the
+// PC is closed or ReZume stops, except onto slot 0 while a phone shows it: then onto the main display.
+test('bringing back an adopted window whose place was slot 0 puts nothing there while a phone shows it', async () => {
+  const { displays, settings } = await withSlot0();
+  try {
+    const slot0 = displays.virtualBounds();
+    const main = displays.list().find((d) => d.id === 1);
+    const places = [];
+    const onSlot0 = (wid) => ({ wid, pid: 72, x: slot0.x + 100 + wid, y: 80, w: 400, h: 300 });
+    const helper = { request: async (cmd, args) => {
+      if (cmd === 'appWindows') return { windows: [onSlot0(9), onSlot0(10)] };
+      if (cmd === 'appPlace') places.push(args);
+      return {};
+    } };
+    const server = Object.assign(new EventEmitter(), { current: { os: 'windows' }, sendToClient: () => true });
+    const apps = new Apps({ server, helper, displays, stream: { view: {}, captureTarget: () => main }, getSettings: () => settings });
+    const adopt = async () => {
+      const a = { pid: 72, rz: true, skip: new Set(), home: new Map() };
+      apps.launched.set('com.example.Two', a);
+      await apps._rzOnto(a);
+      apps.windows = [9, 10].map((wid) => ({ wid, id: 'com.example.Two' }));
+      return a;
+    };
+    const mainPlace = { x: workArea.x + 60, y: workArea.y + 60 };
+
+    await adopt();
+    assert.deepEqual(places.map((p) => [p.wid, p.x]), [[9, main.bounds.x + 40], [10, main.bounds.x + 70]], 'onto the PC\'s display');
+    displays.phoneView('phone', () => 5);
+    places.length = 0;
+    withElectron(() => apps._unfollow(9)); // its copy on the PC closed
+    assert.deepEqual(places, [{ wid: 9, ...mainPlace }], 'closing the copy: the main display, not slot 0');
+    withElectron(() => apps.unadopt()); // ReZume stopped (or the PC gone)
+    assert.deepEqual(places, [{ wid: 9, ...mainPlace }, { wid: 10, ...mainPlace }], 'stopping ReZume: the main display too');
+
+    displays.phoneView('phone', null);
+    places.length = 0;
+    await adopt();
+    places.length = 0;
+    withElectron(() => apps.unadopt());
+    assert.deepEqual(places.map((p) => [p.wid, p.x, p.y]), [[9, slot0.x + 109, 80], [10, slot0.x + 110, 80]],
+      'without a phone each goes back to its place on slot 0, as before');
+  } finally { cleanup(displays); }
+});
