@@ -1143,6 +1143,109 @@ test('with global Mirror, a second viewer can pick Extend after the first, witho
   }
 });
 
+// Only a viewer whose share runs on slot 0 shapes it (decision 3). Stop in a viewer's toolbar leaves its viewer
+// open but takes it off slot 0: the remaining slot 0 viewer's pane applies, as when the stopped one disconnects.
+test('a viewer stopped from its toolbar hands slot 0 to the remaining viewer, and its rotation changes nothing', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays, displayCommands } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtual.enabled = true; // global Extend: both follow it onto slot 0
+    const slot0 = () => nativeDisplays.get(0)?.size;
+    const { other, ipad: paired, connect } = await ipadFixture(A);
+    const ipad = await connect();
+    const fold = set.byId.get(other.id);
+    const st = set.byId.get(paired.id);
+    assert.strictEqual(A.hub.selectedId, other.id, 'the Fold is selected, the iPad a scoped viewer');
+    other.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold shapes slot 0');
+    ipad.send({ t: T.SCREEN_POLICY, accept: true, width: 2752, height: 2064, inputEpoch: true });
+    await waitFor(() => sameSize(slot0(), slot0Shape(2752, 2064)) && st.active?.displayId === displays.virtualId &&
+      fold.active?.displayId === displays.virtualId, 'the iPad, used last, shapes it, and both show it');
+    assert.strictEqual(st.scopedScreen, true);
+
+    ipad.send({ t: T.SCREEN_CTL, share: false }); // Stop in the iPad's toolbar; its viewer stays open
+    await waitFor(() => st.scopedStop && !st.active, 'the iPad stopped');
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold, still on slot 0, shapes it');
+    await displays.applying;
+    const made = displayCommands.filter(([c]) => c === 'createDisplay').length;
+    const rotated = new Promise((resolve) => st.peer.once(`t:${T.SCREEN_POLICY}`, resolve));
+    ipad.send({ t: T.SCREEN_POLICY, accept: true, width: 2064, height: 2752, inputEpoch: true }); // the stopped iPad rotates
+    await rotated;
+    await displays.applying;
+    assert.strictEqual(displayCommands.filter(([c]) => c === 'createDisplay').length, made, 'its rotation reshapes nothing');
+    assert.deepStrictEqual(slot0(), slot0Shape(1080, 2520));
+    assert.strictEqual(fold.active?.displayId, displays.virtualId, 'the Fold keeps slot 0');
+
+    ipad.send({ t: T.SCREEN_CTL, share: true }); // Start again: back on slot 0, the device used last
+    await waitFor(() => sameSize(slot0(), slot0Shape(2064, 2752)), 'the iPad shapes it again once its share runs');
+  } finally {
+    close(A);
+  }
+});
+
+test('a phone shown a real display gives no shape to a slot 0 another hold makes', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true; // global Mirror
+    const p = await pairPhone(A, { name: 'Fold' });
+    await helloPhone(p.client, p);
+    await waitFor(() => set.byId.has(p.id), 'the phone has a stream');
+    const st = set.byId.get(p.id);
+    p.client.send({ t: T.SCREEN_POLICY, accept: true, displayPicker: true, width: 1080, height: 2520 });
+    await waitFor(() => st.active?.displayId === 1, 'the phone mirrors the main display');
+    assert.strictEqual(displays.virtualId, null, 'no slot 0 yet');
+    await displays.hold({}, true, true); // TwinDesk Web's Extend picker holds slot 0 for its own viewer
+    await displays.applying;
+    assert.deepStrictEqual(nativeDisplays.get(0)?.size, { width: 1920, height: 1080 }, 'the configured size, not the phone\'s pane');
+    assert.strictEqual(st.active?.displayId, 1, 'the phone still mirrors the main display');
+  } finally {
+    close(A);
+  }
+});
+
+test('the Mac menu\'s Mirror of TwinDesk\'s display puts that phone on slot 0, as the device used last', async () => {
+  const A = await node('A');
+  try {
+    const { set, displays, phone, slot0 } = await slot0Fixture(A);
+    const fold = await phone('Fold');
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)) && fold.st.active?.displayId === displays.virtualId,
+      'the Fold shapes slot 0');
+    const tab = await phone('Tab');
+    // The Mac's per-device menu lists TwinDesk's display with the others: Mirror TwinDesk (virtual).
+    assert.strictEqual(set.setTarget(tab.id, { mode: 'mirror', displayId: String(displays.virtualId) }).ok, true);
+    tab.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2560, height: 1600 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(2560, 1600)), 'the tablet, on slot 0 and used last, shapes it');
+    await waitFor(() => tab.st.active?.displayId === displays.virtualId, 'the tablet shows slot 0');
+    tab.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1600, height: 2560 }); // it rotates
+    await waitFor(() => sameSize(slot0(), slot0Shape(1600, 2560)), 'slot 0 follows it');
+    assert.strictEqual(fold.st.active?.displayId, displays.virtualId, 'the Fold still shows slot 0');
+  } finally {
+    close(A);
+  }
+});
+
+test('a phone moved to As set above under global Extend comes onto slot 0 as the device used last', async () => {
+  const A = await node('A');
+  try {
+    const { set, displays, phone, slot0 } = await slot0Fixture(A);
+    const fold = await phone('Fold');
+    assert.strictEqual(set.setTarget(fold.id, { mode: 'mirror', displayId: 1 }).ok, true, 'the owner gives the Fold the main display');
+    fold.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 });
+    await waitFor(() => fold.st.active?.displayId === 1, 'the Fold mirrors the main display');
+    const tab = await phone('Tab');
+    tab.client.send({ t: T.SCREEN_POLICY, accept: true, width: 2560, height: 1600 });
+    await waitFor(() => sameSize(slot0(), slot0Shape(2560, 1600)), 'the tablet, on slot 0, shapes it');
+    assert.strictEqual(set.setTarget(fold.id, { mode: 'default' }).ok, true); // the Mac's menu: As set above
+    await waitFor(() => sameSize(slot0(), slot0Shape(1080, 2520)), 'the Fold, come onto slot 0, is the device used last');
+    await waitFor(() => fold.st.active?.displayId === displays.virtualId, 'the Fold shows slot 0');
+  } finally {
+    close(A);
+  }
+});
+
 // A PC's Mac apps (its Apps tab) go with the Apps route, which stays with that PC (services.js): they open on the
 // display the PC is shown and are cropped from there, whichever device the owner selects meanwhile.
 test('a PC\'s Mac apps open on the PC\'s own display whichever device is selected', async () => {

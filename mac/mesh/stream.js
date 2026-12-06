@@ -17,15 +17,20 @@ const { loopback } = require('../audiohub.js');
 const RETRY_MS = 2000;
 
 // Slot 0 (TwinDesk's own display) takes the shape of one device's pane (decision 3): among the phone and tablet
-// viewers on slot 0, the one used last; the others show the same picture filled, with pan. A viewer on a real
-// display or an app display never shapes it. With none on slot 0 it keeps its shape while the device that gave
-// it is still connected (Mirror and back does not reshape it twice), and takes settings.virtual's size once
-// that device has gone.
+// viewers whose share runs on slot 0 (Stream._onSlot0), the one used last; the others show the same picture
+// filled, with pan. A viewer on a real display or an app display, or one stopped from its toolbar, never shapes
+// it. Coming onto slot 0, however (its own pick, As set above, the Mac's menu, its share started again), counts
+// as that viewer's latest use; several at once keep their order. With none on slot 0 it keeps its shape while
+// the device that gave it is still connected (Mirror and back does not reshape it twice), and takes
+// settings.virtual's size once that device has gone.
 function shapeSlot0(displays) {
+  const viewers = [...(paneViewers.get(displays) || [])].filter((st) => st.pane);
+  const on = new Set(viewers.filter((st) => st._onSlot0()));
+  const entered = viewers.filter((st) => on.has(st) && !st.wasOnSlot0).sort((a, b) => a.pane.at - b.pane.at);
+  for (const st of viewers) st.wasOnSlot0 = on.has(st);
+  for (const st of entered) st.pane.at = ++paneClock;
   let last = null;
-  for (const st of paneViewers.get(displays) || []) {
-    if (st.pane && st._onSlot0() && (!last || st.pane.at > last.pane.at)) last = st;
-  }
+  for (const st of on) if (!last || st.pane.at > last.pane.at) last = st;
   if (last) {
     shapedBy.set(displays, last);
     displays.setOverride?.({ width: last.pane.width, height: last.pane.height });
@@ -250,20 +255,34 @@ class Stream extends EventEmitter {
   // The device left: its pane no longer shapes slot 0; the slot 0 viewer used most recently does.
   _releasePane() {
     this.pane = null;
+    this.wasOnSlot0 = false;
     paneViewers.get(this.displays)?.delete(this);
     shapeSlot0(this.displays);
   }
 
-  // This viewer is shown TwinDesk's own display (slot 0): its own Extend choice, or the shared display while
-  // that is slot 0 (global Extend, the apps-open hold). Before slot 0 is made, a viewer that follows the shared
-  // display counts too, so global Extend makes it in that viewer's shape at once.
+  // This phone or tablet is shown TwinDesk's own display (slot 0) by a share that runs: its viewer is open, its
+  // share is on (not stopped from its toolbar, not Off for it), and the display it gets is slot 0, however it got
+  // there: its own Extend, As set above while the shared display is slot 0 (global Extend, the apps-open hold),
+  // or the Mac's menu's Mirror of TwinDesk's display. Before slot 0 is made, only a viewer going there counts.
   _onSlot0() {
-    if (this.viewer !== true || !this._phone()) return false;
-    if (this.choice) return this.choice.mode === 'virtual' && !this.choice.extra && !this.choice.headlessMirror;
-    if (this.scopedShare && !this.getSettings().sharing.on) return false;
-    const list = this.displays.list();
-    const virtual = list.find((d) => d.virtual);
-    return virtual ? this.displays.target()?.id === virtual.id : true;
+    if (this.viewer !== true || !this._phone() || !this._sharing()) return false;
+    if (this.choice?.mode === 'none' || this.choice?.headlessMirror) return false;
+    const virtual = this.displays.list().find((d) => d.virtual);
+    if (!virtual) return this._goingToSlot0();
+    const target = this._target();
+    return !!target && target.id === virtual.id && !target.extra;
+  }
+
+  // Slot 0 is not made yet. This viewer goes there when it picked Extend (or the owner gave it the virtual
+  // display), or when it follows the shared display and global Extend makes slot 0 the shared one (no physical
+  // display picked instead), so slot 0 is made in its shape at once. Another hold (a Web picker, an app) makes
+  // slot 0 without moving this viewer there, so it gives no shape.
+  _goingToSlot0() {
+    if (this.choice) return this.choice.mode === 'virtual';
+    const s = this.getSettings();
+    if (!s.virtual.enabled || !s.sharing.on) return false;
+    const want = s.sharing.displayId;
+    return want == null || !this.displays.list().some((d) => d.id === want && !d.virtual && !d.extra);
   }
 
   targetChanged(unselected, fromViewer) {
@@ -660,6 +679,7 @@ class Stream extends EventEmitter {
     this.scopedStop = scopedStop;
     if (this.server.current) this.server.sendToClient({ t: P.T.STREAM_STOP });
     this._stopWindow(status);
+    shapeSlot0(this.displays); // stopped (its toolbar's Stop too): the slot 0 viewer used last shapes it now
   }
 }
 

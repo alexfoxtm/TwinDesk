@@ -91,10 +91,16 @@ TwinDesk's own virtual display (slot 0, Extend's) takes the shape of the device 
 picture fills the device with no bars while the Mac's real screens keep their resolution, arrangement
 and windows. One display for TwinDesk: among the phones and tablets viewing slot 0, the one used last (its
 latest pane, or the one that came onto slot 0 last) shapes it, and the others show the same picture filled,
-with pan (`mac/mesh/stream.js` `shapeSlot0`, `mac/mesh/test/streams.test.js`). Each viewer's last pane is
-kept, also while it is shown a real display, so it applies as soon as that viewer is on slot 0 again. When
-the device that shaped it leaves, the slot 0 viewer used most recently shapes it. A viewer on a real display
-or an app display never shapes it, even when it rotates. With nobody on slot 0 it keeps its shape while the
+with pan (`mac/mesh/stream.js` `shapeSlot0`, `mac/mesh/test/streams.test.js`). A viewer is on slot 0 while its
+viewer is open, its share runs (not stopped from its toolbar, not Off for it) and the display it gets is slot
+0, however it got there: its own Extend, As set above while the shared display is slot 0, or the Mac's menu's
+Mirror TwinDesk (virtual). Coming onto slot 0 any of these ways, or starting its share again there, makes it
+the device used last. Each viewer's last pane is kept, also while it is shown a real display, so it applies as
+soon as that viewer is on slot 0 again. When the device that shaped it leaves, stops its share or moves to
+another display, the slot 0 viewer used most recently shapes it. A viewer on a real display or an app display,
+or a stopped one, never shapes it, even when it rotates. Before slot 0 is made, only a viewer going there (its
+own Extend, or the shared display under global Extend) gives the shape it is made in; a slot 0 made by another
+hold (TwinDesk Web's picker, an app) starts at the configured size. With nobody on slot 0 it keeps its shape while the
 device that gave it stays connected, and takes the configured size once that device has gone (or the owner
 gives it an app display).
 
@@ -130,8 +136,12 @@ gives it an app display).
   or tablet viewer shows slot 0, other users do not take it. Apps › Open on a virtual display opens on the
   shared screen instead (no new `apps-open` hold), and Move windows parks a window past the screens' edge
   instead of on slot 0. A PC's Mac apps (Apps tab or ReZume) are placed on the display that PC's picture
-  comes from (its own Multi-device choice, else the shared display) and found there, but not on slot 0
-  while a phone shows it: there they stay where they open. Nothing already on slot 0 is moved off it. Only
+  comes from (its own Multi-device choice, else the shared display) and found there, whichever device is
+  selected (the Apps route stays with that PC), but not on slot 0 while a phone shows it: there they stay
+  where they open. Where a window goes is read as it is placed, so a phone that opens slot 0 during ReZume's
+  window lookup gets nothing. A ReZume window whose place here was on slot 0 goes back to the main display
+  instead while a phone shows slot 0 (its copy closed, ReZume stopped, the PC gone). Nothing already on
+  slot 0 is moved off it. Only
   a phone's own pane reshapes it: a computer's viewer never does, and Web Extend works only while sharing
   is off. In Multi-device an unselected device on slot 0 gets `extendFill` in its own `screen.state` and
   shapes it under the same rule, a viewer's own Extend pick views slot 0 even when another device already
