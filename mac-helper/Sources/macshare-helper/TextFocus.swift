@@ -15,6 +15,8 @@ import Foundation
 // classification when its subrole later reads absent on the same element (ordinary fields also have
 // no subrole, so only a prior confirmation counts). A read that started earlier does not retire a
 // confirmation a later read has already recorded, and it does not restore one a later read retired.
+// That retirement stays until every older read of the same element has been applied, so one deep
+// walk cannot drop it and let the older read put the field back.
 func textFocus(at tap: CGPoint? = nil) -> [String: Bool] {
   guard AXIsProcessTrusted() else { return ["editable": false, "secure": false] }
   let system = AXUIElementCreateSystemWide()
@@ -26,6 +28,7 @@ func textFocus(at tap: CGPoint? = nil) -> [String: Bool] {
   let read = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
   let focused = read == .success ? axElement(value) : nil
   let field = focused.map(AXField.init)
+  defer { if let field { SecureFieldMemory.endRead(field.ref, generation: field.generation) } }
   var r = ["editable": field?.legacyEditable == true, "secure": field?.legacySecure == true]
   guard let tap else { return r }
   // No focused element at all is known (nothing to type into); an unreadable one is not.
@@ -147,6 +150,8 @@ private func axRead(_ e: AXUIElement, _ name: String) -> AXRead<CFTypeRef> {
 /// queue. A read can block after its subrole is in hand and finish later. Each read takes a generation
 /// before that read returns. An earlier result does not retire a record a later read confirmed, and it
 /// does not confirm a record a later read retired. The newest observation wins when it is applied.
+/// A retirement is kept past the usual 32 while an older read of that same element is still open.
+/// Once those reads have been applied, the extra record can be dropped. Confirmed passwords stay at 32.
 private enum SecureFieldMemory {
   private struct Record {
     let element: AXUIElement
@@ -157,16 +162,27 @@ private enum SecureFieldMemory {
   /// Newest observation that retired an element. Not one of the 32 password slots: a retirement must
   /// not evict a confirmed field, and a stale secure read must not put a retired record back.
   private static var retired: [Record] = []
+  /// Attribute reads that have a generation and have not applied it yet.
+  private static var open: [Record] = []
   private static var clock: UInt64 = 0
   private static let limit = 32
   private static let lock = NSLock()
 
   /// Order of this attribute read. Taken before the read returns, so a snapshot that runs while an
   /// older answer is still blocked inside that read gets a later generation.
-  static func beginRead() -> UInt64 {
+  static func beginRead(_ e: AXUIElement) -> UInt64 {
     lock.lock(); defer { lock.unlock() }
     clock += 1
+    open.append(Record(element: e, generation: clock))
     return clock
+  }
+
+  /// The read's confirm or forget has run, or the read made neither change. An older read no longer
+  /// needs its element's retirement kept ahead of unrelated ones.
+  static func endRead(_ e: AXUIElement, generation: UInt64) {
+    lock.lock(); defer { lock.unlock() }
+    open.removeAll { $0.generation == generation && CFEqual($0.element, e) }
+    while retired.count > limit, dropOldestUnpinnedRetirement() {}
   }
 
   static func confirm(_ e: AXUIElement, generation: UInt64) {
@@ -189,7 +205,7 @@ private enum SecureFieldMemory {
     if let i = index(of: e, in: retired), retired[i].generation > generation { return }
     confirmed.removeAll(where: { CFEqual($0.element, e) })
     if let i = index(of: e, in: retired) { retired.remove(at: i) }
-    else if retired.count >= limit { retired.removeFirst() }
+    else if retired.count >= limit { _ = dropOldestUnpinnedRetirement() }
     retired.append(Record(element: e, generation: generation))
   }
 
@@ -200,6 +216,19 @@ private enum SecureFieldMemory {
 
   private static func index(of element: AXUIElement, in records: [Record]) -> Int? {
     records.firstIndex(where: { CFEqual($0.element, element) })
+  }
+
+  /// True when a read of `e` that started before `generation` has not been applied yet.
+  private static func olderReadOpen(_ e: AXUIElement, than generation: UInt64) -> Bool {
+    open.contains { $0.generation < generation && CFEqual($0.element, e) }
+  }
+
+  /// Drops the oldest retirement that no open older read of that element still needs. A retirement
+  /// with an older read still open stays, and the caller may then pass 32 until that read is applied.
+  private static func dropOldestUnpinnedRetirement() -> Bool {
+    guard let i = retired.firstIndex(where: { !olderReadOpen($0.element, than: $0.generation) }) else { return false }
+    retired.remove(at: i)
+    return true
   }
 }
 
@@ -227,7 +256,7 @@ private struct AXField {
 
   init(_ e: AXUIElement) {
     ref = e
-    generation = SecureFieldMemory.beginRead()
+    generation = SecureFieldMemory.beginRead(e)
     AXUIElementSetMessagingTimeout(e, 0.2)
     func string(_ name: String) -> AXRead<String> {
       if case .value(let v) = axRead(e, name) { return .value(v as? String) }
@@ -252,6 +281,7 @@ private struct AXField {
   /// A readable text role whose subrole is absent stays ordinary, unless the same element was confirmed
   /// secure before: then it stays a field and counts as secure.
   var element: TapElement? {
+    defer { SecureFieldMemory.endRead(ref, generation: generation) }
     guard case .value(let raw) = role, let role = raw, !role.isEmpty else { return nil }
     var secure: Bool?
     var subroleRead = false
