@@ -393,7 +393,8 @@ func handle(_ line: String) {
     let name = (msg["name"] as? String) ?? "TwinDesk"
     let instance = msg["instance"] as? Int
     // reshape: slot 0's new shape goes to the live display in place (its id and windows stay); the
-    // reply then has reshaped: true. Absent, or refused by macOS, the display is made again.
+    // reply then has reshaped: true, once macOS shows the asked mode. Absent, refused by macOS or the
+    // mode not applied, the display is made again. Slot 0's reply has modeApplied either way.
     let reshape = (msg["reshape"] as? Bool) == true
     virtualDisplays.at(slot).create(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance,
                                     reshape: reshape) { result in

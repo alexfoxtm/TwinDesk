@@ -1,7 +1,8 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // Slot 0's in-place reshape: a stand-in display keeps its id and its windows when the new size is
-// applied in place, and falls back to making the display again (windows to the main display) when
-// macOS refuses the apply. No CGVirtualDisplay, no window server.
+// applied in place and macOS then shows the asked mode. It falls back to making the display again
+// (windows to the main display) when macOS refuses the apply, the mode never appears, the display
+// configuration fails or macOS shows another mode. No CGVirtualDisplay, no window server.
 // Run: swiftc -o /tmp/virtual-display-reshape Sources/macshare-helper/VirtualDisplayReshape.swift test/virtual-display-reshape.swift && /tmp/virtual-display-reshape
 import Foundation
 
@@ -29,9 +30,24 @@ final class StandInDisplay: VirtualDisplayReshapeTarget {
 
   func applyInPlace(_ next: ReshapePixels) -> Bool {
     applies += 1
-    if refuseApply { return false }
-    size = next
-    return true
+    return !refuseApply
+  }
+
+  /// nil: macOS shows the asked mode. Otherwise what the switch reports.
+  var modeResult: ((ReshapeMode) -> ModeSwitch)?
+  /// Holds the switch open (the mode not listed yet) until the test finishes it.
+  var holdSwitch = false
+  var held: ((ModeSwitch) -> Void)?
+  var switches = 0
+
+  func switchMode(to asked: ReshapeMode, done: @escaping (ModeSwitch) -> Void) {
+    switches += 1
+    let finish = { [self] (result: ModeSwitch) in
+      if case .switched(let mode?) = result { size = mode.pixels }
+      done(result)
+    }
+    if holdSwitch { held = finish; return }
+    finish(modeResult?(asked) ?? .switched(asked))
   }
 
   // What macOS does when a display goes away: its windows land on the main display.
@@ -86,38 +102,83 @@ struct VirtualDisplayReshapeTest {
           "the envelope never passes the ceiling")
     check(VirtualDisplayReshape.envelope(for: ReshapePixels(width: 3001, height: 10)) % 2 == 0, "the envelope is even")
 
+    // Runs one reshape to `w`x`h` px at 2x; the outcomes it reported (one, unless the switch is held).
+    func reshape(_ d: StandInDisplay, _ w: Int, _ h: Int) -> [ReshapeOutcome] {
+      var outcomes: [ReshapeOutcome] = []
+      VirtualDisplayReshape.reshape(d, to: ReshapeMode(width: w / 2, height: h / 2, pixelWidth: w, pixelHeight: h),
+                                    log: log) { outcomes.append($0) }
+      return outcomes
+    }
+
     // Rotate twice quickly: the same display both times, its windows stay.
     let iPad = StandInDisplay(id: 7, size: ReshapePixels(width: 2752, height: 2064), windows: ["Mail", "Notes"])
-    check(VirtualDisplayReshape.reshape(iPad, to: ReshapePixels(width: 2064, height: 2752), log: log) == .reshaped, "rotate: in place")
-    check(VirtualDisplayReshape.reshape(iPad, to: ReshapePixels(width: 2752, height: 2064), log: log) == .reshaped, "rotate back: in place")
+    check(reshape(iPad, 2064, 2752) == [.reshaped], "rotate: in place")
+    check(reshape(iPad, 2752, 2064) == [.reshaped], "rotate back: in place")
     check(iPad.id == 7 && iPad.windows == ["Mail", "Notes"] && iPad.mainDisplayWindows.isEmpty,
           "the display id and its windows stay")
-    check(iPad.makes == 0 && iPad.applies == 2 && logged.isEmpty, "nothing made again, nothing logged")
+    check(iPad.makes == 0 && iPad.applies == 2 && iPad.switches == 2 && logged.isEmpty, "nothing made again, nothing logged")
+    check(iPad.size == ReshapePixels(width: 2752, height: 2064), "the mode macOS shows is the asked one")
 
     // Fold cover to inner: in place.
     let fold = StandInDisplay(id: 3, size: ReshapePixels(width: 1080, height: 2520), windows: ["Safari"])
-    check(VirtualDisplayReshape.reshape(fold, to: ReshapePixels(width: 2184, height: 1968), log: log) == .reshaped
-          && fold.id == 3 && fold.windows == ["Safari"], "fold open keeps the display and its window")
+    check(reshape(fold, 2184, 1968) == [.reshaped] && fold.id == 3 && fold.windows == ["Safari"],
+          "fold open keeps the display and its window")
 
     // macOS refuses the in-place apply: today's recreate, logged.
     let refused = StandInDisplay(id: 9, size: ReshapePixels(width: 2752, height: 2064), windows: ["Xcode"])
     refused.refuseApply = true
-    check(VirtualDisplayReshape.reshape(refused, to: ReshapePixels(width: 2064, height: 2752), log: log) == .fellBack, "a refusal falls back")
+    check(reshape(refused, 2064, 2752) == [.fellBack], "a refusal falls back")
     check(refused.id != 9 && refused.makes == 1 && refused.size == ReshapePixels(width: 2064, height: 2752),
           "the fallback makes the display again at the new size")
+    check(refused.switches == 0, "a refused list is not switched to")
     check(refused.mainDisplayWindows == ["Xcode"], "the fallback is today's path: windows go to the main display")
     check(logged.count == 1 && logged[0].contains("2064x2752"), "the fallback is logged")
 
+    // The settings list is taken but the asked mode does not take: never listed (the wait timed out),
+    // the display configuration failed, or macOS shows another mode. Each one is made again, logged,
+    // and reported as not in place, so the Mac does not keep a size the display does not have.
+    let rotated = ReshapeMode(width: 1032, height: 1376, pixelWidth: 2064, pixelHeight: 2752)
+    let notTaken: [(String, ModeSwitch, String)] = [
+      ("the mode never appears", .notListed, "timed out"),
+      ("the display configuration fails", .configFailed(1001), "configuration failed (1001)"),
+      ("macOS shows the 1x mode", .switched(ReshapeMode(width: 2064, height: 2752, pixelWidth: 2064, pixelHeight: 2752)), "2064x2752 pt"),
+      ("macOS shows the same width, another height", .switched(ReshapeMode(width: 1032, height: 774, pixelWidth: 2064, pixelHeight: 1548)), "1032x774 pt"),
+      ("macOS shows the old mode", .switched(ReshapeMode(width: 1376, height: 1032, pixelWidth: 2752, pixelHeight: 2064)), "1376x1032 pt"),
+      ("macOS reports no mode", .switched(nil), "no mode"),
+    ]
+    for (name, result, why) in notTaken {
+      logged = []
+      let d = StandInDisplay(id: 11, size: ReshapePixels(width: 2752, height: 2064), windows: ["Pages"])
+      d.modeResult = { _ in result }
+      check(reshape(d, 2064, 2752) == [.fellBack], "\(name): falls back, not reshaped")
+      check(d.applies == 1 && d.switches == 1 && d.makes == 1 && d.id != 11, "\(name): made again after the in-place try")
+      check(d.size == ReshapePixels(width: 2064, height: 2752), "\(name): made at the asked size")
+      check(logged.count == 1 && logged[0].contains("not applied") && logged[0].contains(why), "\(name): logged with why")
+    }
+    check(VirtualDisplayReshape.verdict(.switched(rotated), asked: rotated) == .applied, "the asked mode is applied")
+    check(VirtualDisplayReshape.verdict(.superseded, asked: rotated) == .superseded, "superseded is not a failure")
+
+    // The viewer drops (or a later shape comes) while the switch waits for the mode: the display
+    // went away or was taken over, so nothing is made here and one outcome is reported, later.
+    logged = []
+    let inFlight = StandInDisplay(id: 12, size: ReshapePixels(width: 2752, height: 2064), windows: ["Maps"])
+    inFlight.holdSwitch = true
+    var late: [ReshapeOutcome] = []
+    VirtualDisplayReshape.reshape(inFlight, to: rotated, log: log) { late.append($0) }
+    check(late.isEmpty && inFlight.held != nil, "no reply while the mode is not listed yet")
+    inFlight.live = false
+    inFlight.held?(.superseded)
+    check(late == [.superseded] && inFlight.makes == 0 && logged.isEmpty, "a display gone mid-switch: superseded, not made again")
+
     // A size past the envelope is made again without trying in place.
     let past = StandInDisplay(id: 4, size: ReshapePixels(width: 2752, height: 2064), windows: [])
-    check(VirtualDisplayReshape.reshape(past, to: ReshapePixels(width: 8000, height: 1000), log: log) == .recreated
-          && past.applies == 0 && past.makes == 1, "past the envelope: made again, no in-place try")
+    check(reshape(past, 8000, 1000) == [.recreated] && past.applies == 0 && past.makes == 1,
+          "past the envelope: made again, no in-place try")
 
     // A display macOS already removed (disconnect during a reshape) is made, not reconfigured.
     let gone = StandInDisplay(id: 5, size: ReshapePixels(width: 2752, height: 2064), windows: [])
     gone.live = false
-    check(VirtualDisplayReshape.reshape(gone, to: ReshapePixels(width: 2064, height: 2752), log: log) == .recreated
-          && gone.applies == 0, "no live display: made")
+    check(reshape(gone, 2064, 2752) == [.recreated] && gone.applies == 0, "no live display: made")
     check(VirtualDisplayReshape.step(envelope: 4320, next: ReshapePixels(width: 0, height: 10)) == .create,
           "a zero side never reconfigures")
 
@@ -125,6 +186,6 @@ struct VirtualDisplayReshapeTest {
       FileHandle.standardError.write(Data("virtual-display-reshape: \(failures) failed\n".utf8))
       exit(1)
     }
-    print("virtual-display-reshape: in place keeps the display and its windows; a refusal falls back.")
+    print("virtual-display-reshape: in place keeps the display and its windows; a refusal or a mode not taken falls back.")
   }
 }

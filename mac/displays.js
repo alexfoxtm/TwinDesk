@@ -279,9 +279,12 @@ class Displays extends EventEmitter {
         if (this.helper.proc !== process) return;
         this.dead.delete(r.displayId);
         this.virtualId = r.displayId;
-        this.virtualKey = key;
+        // Kept as done only when macOS shows the asked mode (the helper's modeApplied): otherwise the
+        // next apply asks for this size again instead of taking the display as it is.
+        this.virtualKey = r.modeApplied === false ? '' : key;
         this.virtualProcess = process;
-        const how = !reshape ? '' : r.reshaped === true && r.displayId === before ? ', reshaped in place' : ', made again';
+        const how = (!reshape ? '' : r.reshaped === true && r.displayId === before ? ', reshaped in place' : ', made again') +
+          (r.modeApplied === false ? ', mode not applied' : '');
         console.log(`[displays] virtual display ${r.displayId}: ${size.width}x${size.height} pt, ${r.pixelWidth}x${r.pixelHeight} px${how}`);
         await this._waitForDisplay(r.displayId);
         if (headless && screen.getAllDisplays().some((d) => d.id === r.displayId && this._usable(d))) {

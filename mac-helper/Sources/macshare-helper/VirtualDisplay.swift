@@ -28,8 +28,9 @@ final class VirtualDisplay {
   private static func even(_ v: Double) -> UInt { UInt(max(2, Int(v.rounded()) & ~1)) }
 
   // reshape (slot 0 only): a live display whose envelope holds the new size gets it in place, so its
-  // id and its windows stay (VirtualDisplayReshape.swift). Without it, or when the apply is refused,
-  // the display is made again as before.
+  // id and its windows stay (VirtualDisplayReshape.swift). The reply has reshaped: true only when
+  // macOS then shows the asked mode. Without a live display, when macOS refuses the apply, or when the
+  // mode does not take (never listed, configuration error, another mode shown), it is made again.
   func create(width: Int, height: Int, hiDPI: Bool, hz: Double, name: String, instance: Int? = nil, reshape: Bool = false,
               done: @escaping (Result<[String: Any], HelperError>) -> Void) {
     let scale = hiDPI ? 2 : 1
@@ -39,21 +40,31 @@ final class VirtualDisplay {
     let live = display.flatMap { d in CGDisplayIsActive(d.displayID) != 0 ? envelope : nil }
     let target = ClosureReshapeTarget(envelope: live, apply: { [self] _ in
       applyInPlace(width: width, height: height, hiDPI: hiDPI, hz: hz)
+    }, switchTo: { [self] asked, finished in
+      guard let id = displayID else { return finished(.superseded) }
+      let ticket = modeTicket
+      selectMode(id: id, asked: asked, attempt: 0, ticket: ticket) { [weak self] result in
+        guard let self = self, ticket == self.modeTicket, self.displayID == id else { return finished(.superseded) }
+        finished(result)
+      }
     }, make: { [self] _ in
       make(width: width, height: height, hiDPI: hiDPI, hz: hz, name: name, instance: instance, done: done)
     })
-    let next = ReshapePixels(width: width * scale, height: height * scale)
-    guard VirtualDisplayReshape.reshape(target, to: next, log: log) == .reshaped, let id = displayID else { return }
-    let ticket = modeTicket
-    log("reshaped display \(id) in place to \(width)x\(height) pt, \(next.width)x\(next.height) px")
-    selectMode(id: id, width: width, pixels: next.width, attempt: 0, ticket: ticket) { [weak self] in
-      guard let self = self, ticket == self.modeTicket, self.displayID == id else {
+    let asked = ReshapeMode(width: width, height: height, pixelWidth: width * scale, pixelHeight: height * scale)
+    VirtualDisplayReshape.reshape(target, to: asked, log: log) { [weak self] outcome in
+      switch outcome {
+      case .reshaped:
+        guard let self = self, let id = self.displayID else { return done(.failure(HelperError(message: "replaced"))) }
+        log("reshaped display \(id) in place to \(width)x\(height) pt, \(asked.pixelWidth)x\(asked.pixelHeight) px")
+        var info = self.info(id: id, pixels: asked.pixels)
+        info["reshaped"] = true
+        info["modeApplied"] = true
+        done(.success(info))
+      case .superseded:
         done(.failure(HelperError(message: "replaced")))
-        return
+      case .recreated, .fellBack:
+        break // the display made again replies
       }
-      var info = self.info(id: id, pixels: next)
-      info["reshaped"] = true
-      done(.success(info))
     }
   }
 
@@ -155,12 +166,15 @@ final class VirtualDisplay {
     display = vd
     let id = vd.displayID
     log("created display \(id) \(width)x\(height) pt, \(pw)x\(ph) px")
-    selectMode(id: id, width: width, pixels: pw, attempt: 0, ticket: ticket) { [weak self] in
+    let asked = ReshapeMode(width: width, height: height, pixelWidth: pw, pixelHeight: ph)
+    selectMode(id: id, asked: asked, attempt: 0, ticket: ticket) { [weak self] result in
       guard let self = self, gen == self.generation, ticket == self.modeTicket, self.displayID == id else {
         done(.failure(HelperError(message: "replaced")))
         return
       }
-      var info = self.info(id: id, pixels: ReshapePixels(width: pw, height: ph))
+      var info = self.info(id: id, pixels: asked.pixels)
+      // Slot 0: the Mac keeps this size as done only when macOS shows the asked mode, else asks again.
+      if self.slot == 0 { info["modeApplied"] = VirtualDisplayReshape.verdict(result, asked: asked) == .applied }
       if self.slot > 0 {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         if let available = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode], !available.isEmpty {
@@ -173,28 +187,50 @@ final class VirtualDisplay {
     }
   }
 
-  // Wait until the mode list contains (width points, pixels wide) and switch to it.
-  private func selectMode(id: CGDirectDisplayID, width: Int, pixels: Int, attempt: Int, ticket: Int,
-                          then: @escaping () -> Void) {
-    guard ticket == modeTicket else { return then() }
+  // Wait until the mode list has the asked mode (points and pixels, both sides), switch to it, and
+  // report the mode macOS then shows. A later create or reshape supersedes the wait.
+  private func selectMode(id: CGDirectDisplayID, asked: ReshapeMode, attempt: Int, ticket: Int,
+                          then: @escaping (ModeSwitch) -> Void) {
+    guard ticket == modeTicket else { return then(.superseded) }
     let opts = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
     let modes = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode]) ?? []
-    if let mode = modes.first(where: { $0.width == width && $0.pixelWidth == pixels }) {
+    if let mode = modes.first(where: { Self.reshapeMode($0) == asked }) {
       var cfg: CGDisplayConfigRef?
-      if CGBeginDisplayConfiguration(&cfg) == .success, let cfg = cfg {
-        CGConfigureDisplayWithDisplayMode(cfg, id, mode, nil)
-        let err = CGCompleteDisplayConfiguration(cfg, .forSession)
-        if err != .success { log("mode switch failed: \(err.rawValue)") }
+      let begin = CGBeginDisplayConfiguration(&cfg)
+      guard begin == .success, let cfg = cfg else {
+        log("mode switch failed: \(begin.rawValue)")
+        return then(.configFailed(begin.rawValue))
       }
-      return then()
+      CGConfigureDisplayWithDisplayMode(cfg, id, mode, nil)
+      let err = CGCompleteDisplayConfiguration(cfg, .forSession)
+      guard err == .success else {
+        log("mode switch failed: \(err.rawValue)")
+        return then(.configFailed(err.rawValue))
+      }
+      return settle(id: id, asked: asked, attempt: 0, ticket: ticket, then: then)
     }
     if attempt >= 10 {
-      log("mode \(width) pt / \(pixels) px not found; keeping default")
-      return then()
+      log("mode \(asked.width)x\(asked.height) pt / \(asked.pixelWidth)x\(asked.pixelHeight) px not found; keeping default")
+      return then(.notListed)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-      self.selectMode(id: id, width: width, pixels: pixels, attempt: attempt + 1, ticket: ticket, then: then)
+      self.selectMode(id: id, asked: asked, attempt: attempt + 1, ticket: ticket, then: then)
     }
+  }
+
+  // The mode macOS shows after the switch: a few short looks, in case the window server lags the call.
+  private func settle(id: CGDirectDisplayID, asked: ReshapeMode, attempt: Int, ticket: Int,
+                      then: @escaping (ModeSwitch) -> Void) {
+    guard ticket == modeTicket else { return then(.superseded) }
+    let current = CGDisplayCopyDisplayMode(id).map(Self.reshapeMode)
+    if current == asked || attempt >= 4 { return then(.switched(current)) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+      self.settle(id: id, asked: asked, attempt: attempt + 1, ticket: ticket, then: then)
+    }
+  }
+
+  private static func reshapeMode(_ m: CGDisplayMode) -> ReshapeMode {
+    ReshapeMode(width: m.width, height: m.height, pixelWidth: m.pixelWidth, pixelHeight: m.pixelHeight)
   }
 
   func destroy() {

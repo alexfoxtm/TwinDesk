@@ -2,6 +2,7 @@
 // Run with: node --test mac/test/displays-reshape.js
 // Slot 0 takes a new phone shape in place: the helper is asked to reshape the live display, the
 // display id stays, and nothing is destroyed. Only a display that is not up is made from scratch.
+// A size whose mode macOS did not show (the helper's modeApplied: false) is not kept as done.
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,6 +30,7 @@ function setup() {
   const calls = [];
   let nextId = 5;
   let refuse = false;
+  let applied = true; // the helper's modeApplied: macOS shows the asked mode
   const helper = new EventEmitter();
   helper.proc = {};
   helper.request = async (cmd, args = {}) => {
@@ -37,7 +39,8 @@ function setup() {
     if (cmd !== 'createDisplay') return {};
     const live = all.find((d) => d.id >= 5);
     let id;
-    if (args.reshape && live && !refuse) {
+    // As the helper: in place only when the mode takes, else made again (refused, or not applied).
+    if (args.reshape && live && !refuse && applied) {
       id = live.id; // the same display, its new mode
       live.size = { width: args.width, height: args.height };
     } else {
@@ -47,11 +50,11 @@ function setup() {
       screen.emit('display-added', {}, all.at(-1));
     }
     return { displayId: id, pixelWidth: args.width * 2, pixelHeight: args.height * 2,
-      ...(args.reshape && !refuse && live ? { reshaped: true } : {}) };
+      ...(args.reshape && !refuse && live && applied ? { reshaped: true } : {}), modeApplied: applied };
   };
   const settings = { sharing: { on: true, displayId: null }, virtual: { enabled: true, width: 1920, height: 1080, hiDPI: false } };
   const displays = new Displays(helper, () => settings);
-  return { displays, calls, settings, refuseNext: (on) => { refuse = on; } };
+  return { displays, calls, settings, refuseNext: (on) => { refuse = on; }, modeNotApplied: (on) => { applied = !on; } };
 }
 
 function cleanup(displays) {
@@ -117,5 +120,26 @@ test('a narrow cover screen keeps its shape (no one-side floor)', async () => {
     await displays.applying;
     const { width, height, hiDPI } = creates(calls)[0].args;
     assert.deepEqual({ width, height, hiDPI }, { width: 550, height: 800, hiDPI: true });
+  } finally { cleanup(displays); }
+});
+
+test('a size whose mode macOS did not show is asked again on the next apply', async () => {
+  const { displays, calls, modeNotApplied } = setup();
+  try {
+    modeNotApplied(true); // the asked mode never appeared: the helper kept the default
+    displays.setOverride({ width: 2752, height: 2064 });
+    await displays.applying;
+    assert.equal(creates(calls).length, 1);
+    assert.equal(displays.virtualId, 5, 'the display is still the target');
+    modeNotApplied(false);
+    displays.applyVirtual(); // sharing restarts with the same shape
+    await displays.applying;
+    assert.equal(creates(calls).length, 2, 'asked again: the display is not at the asked mode');
+    assert.equal(creates(calls)[1].args.reshape, true, 'in place, on the same display');
+    assert.deepEqual([creates(calls)[1].args.width, creates(calls)[1].args.height], [1376, 1032]);
+    assert.equal(displays.virtualId, 5, 'the display id stays');
+    displays.applyVirtual();
+    await displays.applying;
+    assert.equal(creates(calls).length, 2, 'once the mode is applied, the same size is kept as before');
   } finally { cleanup(displays); }
 });
