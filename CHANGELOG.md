@@ -9,6 +9,14 @@ switches on only when both sides have it ([how that's decided](docs/capabilities
 Numbers like (#143) are [issues and pull requests](https://github.com/InukaAsith/TwinDesk/issues).
 Everyone who sent code, reported a problem or tested is thanked under their version.
 
+## Fork 3.3.2, build 119
+
+- Full screen can open on a TwinDesk display shaped to the viewing device. Rotating or folding the device updates its display size. Mirror fills the viewer and offers Fit for the entire picture.
+- The bottom Dock lists displays and Mac desktops, marks the current selection, and hides after a selection or three seconds of inactivity.
+- Galaxy adds direct Fill, Fit, actual-size and previous/next desktop controls. The viewer remembers its display selection.
+
+[Build 119 release notes](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.2-119)
+
 ## 3.3.0 
 
 ### Fork build 106 (Mac)
