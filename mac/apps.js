@@ -202,11 +202,23 @@ class Apps extends EventEmitter {
   // One ReZume window back where it was (else on the main display). A place on TwinDesk's display while a phone
   // or tablet shows it is not used: the main display then too, so nothing lands on the phone's picture by itself.
   _sendBack(a, wid) {
-    const wa = require('electron').screen.getPrimaryDisplay().workArea;
     const home = a.home.get(wid);
-    const h = home && !this._onPhoneSlot0(home) ? home : { x: wa.x + 60, y: wa.y + 60 };
     a.home.delete(wid);
-    this.helper.request('appPlace', { wid, x: h.x, y: h.y }).catch(() => {});
+    const h = home && !this._onPhoneSlot0(home) ? home : this._spareSpot();
+    if (h) this.helper.request('appPlace', { wid, x: h.x, y: h.y }).catch(() => {});
+  }
+
+  // Where a ReZume window goes back when its own place is unknown or on the phone's picture: the main display, as
+  // before. A Mac without a monitor of its own has slot 0 as its main display, so while a phone shows slot 0 it goes
+  // to another real display instead, and with none it stays where it is (null).
+  _spareSpot() {
+    const areas = [require('electron').screen.getPrimaryDisplay().workArea,
+      ...this.displays.list().filter((d) => !d.virtual && !d.extra).map((d) => d.bounds)];
+    for (const r of areas) {
+      const spot = r && { x: r.x + 60, y: r.y + 60 };
+      if (spot && !this._onPhoneSlot0(spot)) return spot;
+    }
+    return null;
   }
 
   // A window at r ({x, y, w?, h?}, points) would be on TwinDesk's display while a phone or tablet shows it.
