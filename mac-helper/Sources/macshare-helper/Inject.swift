@@ -35,9 +35,7 @@ final class Injector {
   lazy var pen = PenInput(source: source, post: { [unowned self] e in self.post(e) })
 
   init() {
-    source = CGEventSource(stateID: .hidSystemState)
-    // Don't suppress the local mouse/keyboard for 0.25 s after each injected event.
-    source?.localEventsSuppressionInterval = 0
+    source = makeInjectorEventSource()
   }
 
   var flags: CGEventFlags {

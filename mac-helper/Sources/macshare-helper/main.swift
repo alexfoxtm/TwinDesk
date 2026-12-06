@@ -26,10 +26,7 @@ func log(_ s: String) {
 
 func reply(_ id: Any?, _ fields: [String: Any] = [:]) {
   guard let id = id else { return }
-  var o = fields
-  o["id"] = id
-  o["ok"] = true
-  emit(o)
+  emit(helperReplyObject(id: id, fields: fields))
 }
 
 func replyError(_ id: Any?, _ message: String) {
@@ -134,7 +131,11 @@ func handle(_ line: String) {
   }
   switch cmd {
   case "portalCapabilities":
+#if MULTI
+    reply(id, ["version": 3, "chordCheck": true])
+#else
     reply(id, ["version": 3])
+#endif
   case "kvmConfig":
     Capture.shared.emergencyShortcut = EmergencyShortcut((msg["emergencyKeys"] as? String) ?? EmergencyShortcut.fallback)
     Capture.shared.edgeZones = zones(msg["zones"])
@@ -241,10 +242,13 @@ func handle(_ line: String) {
     // Came in through a portal (kvm.take portal): the ways back are the driver's portals to this Mac (portals,
     // in order; a return names one by its index), or from an older app the one it came through (portal).
     let listed = (msg["portals"] as? [[String: Any]]) ?? (msg["portal"] as? [String: Any]).map { [$0] } ?? []
-    Capture.shared.portalReturns = (msg["on"] as? Bool) == true ? listed.compactMap(portalReturn) : []
+    let on = (msg["on"] as? Bool) == true
+    Capture.shared.portalReturns = on ? listed.compactMap(portalReturn) : []
     Capture.shared.portalOnly = (msg["portalOnly"] as? Bool) ?? true
+    Capture.shared.remoteChordCheck = on && ((msg["remoteChordCheck"] as? Bool) == true)
     let sides = (msg["sides"] as? [String]) ?? [(msg["side"] as? String) ?? "right"]
-    Capture.shared.armReturn(on: (msg["on"] as? Bool) ?? false, sides: sides, resistance: num("resistancePx", 120))
+    Capture.shared.armReturn(on: on, sides: sides, resistance: num("resistancePx", 120),
+                             epoch: (msg["epoch"] as? NSNumber)?.intValue)
 #else
     if (msg["on"] as? Bool) == true, let value = msg["portal"] as? [String: Any] {
       guard let display = value["display"] as? String, let displayID = UInt32(display), CGDisplayIsActive(displayID) != 0,
@@ -264,6 +268,30 @@ func handle(_ line: String) {
     reply(id)
   case "inject":
     if let ev = msg["ev"] as? [String: Any] { injector.injectRel(ev) }
+#if MULTI
+  case "portalChordHeld":
+    reply(id, Capture.shared.portalChordHeldReply(msg))
+  case "portalReturnCommit":
+    guard let token = (msg["token"] as? NSNumber)?.intValue,
+          let index = (msg["portal"] as? NSNumber)?.intValue else {
+      return reply(id, ["stale": true])
+    }
+    let deadline = (msg["deadlineMs"] as? NSNumber)?.doubleValue
+    reply(id, Capture.shared.commitPortalReturn(token: token, portal: index, deadlineMs: deadline))
+  case "portalReturnFinish":
+    if let token = (msg["token"] as? NSNumber)?.intValue {
+      _ = Capture.shared.finishCommittedPortalReturn(token: token)
+    }
+    reply(id)
+  case "portalReturnCancel":
+    if let token = (msg["token"] as? NSNumber)?.intValue {
+      Capture.shared.cancelPortalReturn(token: token,
+                                        denied: (msg["denied"] as? Bool) == true,
+                                        timeout: (msg["timeout"] as? Bool) == true,
+                                        epoch: (msg["epoch"] as? NSNumber)?.intValue)
+    }
+    reply(id)
+#endif
 #if TDFAST
   case "lane": // the input lane (Lane.swift, native/tdfast)
     NativeLane.shared.handle(msg, id: id)

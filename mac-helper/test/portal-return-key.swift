@@ -15,6 +15,8 @@ struct PortalReturnKeyTest {
                  "a portal with no extra key still comes back on its modifiers")
     precondition(!portalReturnAllowed(modifiers: ["Command"], key: nil, flags: [], down: []),
                  "the modifiers are still required")
+    precondition(portalReturnAllowed(modifiers: [], key: nil, flags: [], down: []),
+                 "a portal with no chord needs no held key")
     print("portal return key: ok")
   }
 }

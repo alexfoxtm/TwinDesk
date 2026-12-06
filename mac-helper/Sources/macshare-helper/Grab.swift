@@ -28,6 +28,7 @@ final class WindowGrab {
   private var keyName: String?
 
   var grabbing: Bool { win != nil }
+  var activeWindowID: Int { win != nil ? wid : 0 }
 
   // The key's partner under Ctrl/Cmd swapping: the other computer's Right Ctrl arrives here as Right
   // Command (or not), and a Mac's Right Command arrives on a PC as Right Ctrl (or the Windows key).
