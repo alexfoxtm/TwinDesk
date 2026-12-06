@@ -43,6 +43,7 @@ struct TapElement: Equatable {
   let secure: Bool?
   let control: Bool // a button, link, menu, splitter and the like
   var container = false // a group, label or other non-interactive wrapper
+  var toolbar = false // a toolbar: walked through for its buttons, never a field fallback on its own
   var window = false
   var root = false // the application, the only element that may end a walk
 }
@@ -108,12 +109,13 @@ private let tapControlRoles: Set<String> = [
   kAXMenuItemRole, kAXMenuBarItemRole, kAXMenuRole, kAXSplitterRole, kAXSliderRole, kAXIncrementorRole,
   kAXDisclosureTriangleRole, kAXColorWellRole, kAXScrollBarRole, kAXValueIndicatorRole,
 ]
-// The frame stands in only for these. A toolbar is one: its buttons are the controls. A menu, a
-// splitter and anything else interactive is a control above, so a separate floating window's group is
-// not a field just because it covers the editor.
+// The frame stands in only for these. A menu, a splitter and anything else interactive is a control
+// above, so a separate floating window's group is not a field just because it covers the editor. A
+// toolbar is walked through so its buttons still dismiss, but on its own it is never a field hit: a
+// bare toolbar (or its caption) sends nothing, as before.
 private let tapContainerRoles: Set<String> = [
   kAXGroupRole, kAXStaticTextRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXLayoutAreaRole, "AXWebArea",
-  kAXToolbarRole, kAXWindowRole, kAXApplicationRole,
+  kAXWindowRole, kAXApplicationRole,
 ]
 
 /// An attribute read: its value (nil when the element has none), or a failure.
@@ -134,9 +136,11 @@ private func axRead(_ e: AXUIElement, _ name: String) -> AXRead<CFTypeRef> {
 /// Elements confirmed as secure text fields: a readable text role whose subrole read succeeded with
 /// AXSecureTextFieldSubrole. A later read of the same element whose subrole is absent (noValue,
 /// attributeUnsupported, or a success with no value) keeps that classification instead of turning
-/// ordinary: ordinary fields also have no subrole, so only a prior confirmation counts. Compared with
+/// ordinary: ordinary fields also have no subrole, so only a prior confirmation counts. A later
+/// successful read of a real non-secure subrole retires the record instead. Compared with
 /// CFEqual, which names the same element across reads. Seeded both by a tap's answer-time check and by
-/// its release, so a transient failure at answer time still finds it.
+/// its release, so a transient failure at answer time still finds it. Bounded and newest-wins, so a
+/// reconfirmed field survives the next arrival.
 private enum SecureFieldMemory {
   private static var confirmed: [AXUIElement] = []
   private static let limit = 32
@@ -144,9 +148,16 @@ private enum SecureFieldMemory {
 
   static func confirm(_ e: AXUIElement) {
     lock.lock(); defer { lock.unlock() }
-    guard !confirmed.contains(where: { CFEqual($0, e) }) else { return }
-    if confirmed.count >= limit { confirmed.removeFirst() }
+    // A reconfirmation is fresh evidence: move the element to the newest slot instead of leaving
+    // its old position, or the bounded memory would evict a field just confirmed secure.
+    if let i = confirmed.firstIndex(where: { CFEqual($0, e) }) { confirmed.remove(at: i) }
+    else if confirmed.count >= limit { confirmed.removeFirst() }
     confirmed.append(e)
+  }
+
+  static func forget(_ e: AXUIElement) {
+    lock.lock(); defer { lock.unlock() }
+    confirmed.removeAll(where: { CFEqual($0, e) })
   }
 
   static func isConfirmed(_ e: AXUIElement) -> Bool {
@@ -156,7 +167,7 @@ private enum SecureFieldMemory {
 }
 
 /// The focused element's secure classification, if it reads as a secure field right now. Only a
-/// successful subrole read confirms; anything else records nothing.
+/// successful subrole read records anything: a secure value confirms, a real non-secure value retires.
 private func snapshotSecureFocus() {
   guard AXIsProcessTrusted() else { return }
   let system = AXUIElementCreateSystemWide()
@@ -209,12 +220,17 @@ private struct AXField {
       } else if s == nil, tapTextRoles.contains(role), SecureFieldMemory.isConfirmed(ref) {
         secure = nil // secure until known, as for a failed read
       } else {
+        // A successful read of a real non-secure subrole (a search field on the same element)
+        // retires the old password record; a later absent subrole must stay ordinary. An absent
+        // subrole (noValue, attributeUnsupported, success with no value) keeps the record.
+        if s != nil { SecureFieldMemory.forget(ref) }
         secure = false
       }
     }
     if role == kAXUnknownRole && !(subroleRead && secure == true) { return nil }
     return TapElement(text: secure == true || tapTextRoles.contains(role), secure: secure,
                       control: tapControlRoles.contains(role), container: tapContainerRoles.contains(role),
+                      toolbar: role == kAXToolbarRole,
                       window: role == kAXWindowRole, root: role == kAXApplicationRole)
   }
 }
@@ -234,6 +250,7 @@ private func axParent(_ e: AXUIElement) -> AXRead<AXUIElement> {
 private func axPath(from hit: AXUIElement, focused: AXUIElement?) -> TapPath? {
   let focusWindow = focused.flatMap(axWindow)
   var control = false
+  var throughToolbar = false // the walk crossed a toolbar without meeting a control or a field
   var window: AXUIElement?
   var next: AXUIElement? = hit
   for _ in 0..<tapDepth {
@@ -244,13 +261,14 @@ private func axPath(from hit: AXUIElement, focused: AXUIElement?) -> TapPath? {
     if element.text { return .field(focused: isFocus, secure: element.secure) }
     if isFocus { return .inFocus }
     if element.control { control = true }
+    else if element.toolbar { throughToolbar = true }
     else if !element.container { return nil }
     switch axParent(e) {
     case .failed: return nil
     case .value(nil):
       // A label or group with no parent is an incomplete walk, not the top. Only the application ends it.
       guard element.root else { return nil }
-      return axWalkEnd(control: control, window: window, focusWindow: focusWindow, focused: focused)
+      return axWalkEnd(control: control, throughToolbar: throughToolbar, window: window, focusWindow: focusWindow, focused: focused)
     case .value(let parent):
       next = parent
     }
@@ -271,8 +289,9 @@ private func axWindow(_ start: AXUIElement) -> AXUIElement? {
   return nil
 }
 
-private func axWalkEnd(control: Bool, window: AXUIElement?, focusWindow: AXUIElement?, focused: AXUIElement?) -> TapPath? {
+private func axWalkEnd(control: Bool, throughToolbar: Bool, window: AXUIElement?, focusWindow: AXUIElement?, focused: AXUIElement?) -> TapPath? {
   if control { return .control }
+  if throughToolbar { return nil } // a bare toolbar or its caption sends nothing, as before
   guard focused != nil else { return .plain }
   guard let focusWindow, let window else { return nil }
   return CFEqual(window, focusWindow) ? .plain : .outside
