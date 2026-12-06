@@ -41,13 +41,28 @@ struct DockModelTest {
         check(two[2] == .divider, "a divider after the displays")
         check(desks(two).allSatisfy { $0.displayId == "2" } && desks(two).count == 2, "the viewed display's desktops")
 
-        // 8 displays and 64 desktops (more are cut).
-        let eight = (1...9).map { display("\($0)", $0 == 3 ? 64 : 2, current: $0 == 3 ? 63 : 0) }
+        // 8 displays and 64 desktops.
+        let eight = (1...8).map { display("\($0)", $0 == 3 ? 64 : 2, current: $0 == 3 ? 63 : 0) }
         let many = DockModel.items(displays: eight, viewing: "3", sharing: true, canSwitchDesktop: yes)
-        check(tiles(many).count == 8, "at most 8 displays")
+        check(tiles(many).count == 8, "8 displays")
         check(desks(many).count == 64, "64 desktops")
         check(desks(many).first { $0.current }?.number == 64, "the 64th is current")
         check(many.count == 8 + 1 + 64, "displays, divider, desktops")
+        // Multi-device: five monitors and the four offered app-display slots make nine picker entries, and the
+        // Mac adds the viewed slot 0 after them. Every one gets a tile (the Dock scrolls), and the viewed
+        // tenth display still shows its desktops.
+        let pickerList = (1...5).map { display("\($0)", 2, primary: $0 == 1) }
+            + (1...4).map { (n: Int) in DeskDisplay(id: "slot:\(n)", name: "", slot: n, primary: false, selectable: true, current: -1, count: 0, spaces: []) }
+            + [display("90", 2, current: 1)]
+        let full = DockModel.items(displays: pickerList, viewing: "90", sharing: true, canSwitchDesktop: yes)
+        check(tiles(full).count == 10, "every picker display has a tile")
+        check(tiles(full).map(\.selectionId) == ["1", "2", "3", "4", "5", "slot:1", "slot:2", "slot:3", "slot:4", "90"], "in the Mac's order")
+        check(tiles(full).last?.current == true, "the viewed slot 0 is marked")
+        check(full.count > 10 && full[10] == .divider, "a divider after the ten displays")
+        check(desks(full).map(\.displayId) == ["90", "90"] && desks(full).map(\.current) == [false, true], "the viewed tenth display's desktops")
+        // A ninth display being viewed keeps its tile and desktops too.
+        let nine = DockModel.items(displays: (1...9).map { display("\($0)", 2) }, viewing: "9", sharing: true, canSwitchDesktop: yes)
+        check(tiles(nine).count == 9 && desks(nine).count == 2 && desks(nine).allSatisfy { $0.displayId == "9" }, "a viewed ninth display")
         // 1 and 16 desktops.
         check(DockModel.items(displays: [display("1", 1)], viewing: "1", sharing: true, canSwitchDesktop: yes).count == 1, "1 desktop")
         check(DockModel.items(displays: [display("1", 16)], viewing: "1", sharing: true, canSwitchDesktop: yes).count == 16, "16 desktops")

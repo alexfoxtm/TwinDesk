@@ -1,8 +1,9 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The Mac viewer's Dock (Pages.swift DockOverlay draws it): what it lists and when it shows. Pure, as
 // android/.../DockModel.kt; ios/test/dock-model.swift runs it.
-// Items: with several displays, one tile per display first, then a divider; then one tile per desktop
-// of the display this viewer shows, the current one marked. Per-app window tiles come last, after
+// Items: with several displays, one tile per display first (every display the Mac lists: its picker list is
+// already bounded, and the Dock scrolls), then a divider; then one tile per desktop of the display this
+// viewer shows, the current one marked. Per-app window tiles come last, after
 // another divider, only for a viewer that shows single app windows; none does yet, so the viewer passes
 // no windows and the Dock lists displays and desktops only.
 // Visibility: hidden by default; the handle shows it (a tap, or an upward swipe that starts on it); it
@@ -25,7 +26,6 @@ struct DeskDisplay: Identifiable, Equatable {
 }
 
 enum DockModel {
-    static let maxDisplays = 8
     static let maxDesktops = 64
     static let hideAfter: TimeInterval = 3
     /// An upward swipe that starts on the handle opens the Dock once it has moved this far (points).
@@ -73,9 +73,8 @@ enum DockModel {
         displays.first { $0.id == viewing } ?? (displays.count == 1 ? displays[0] : nil)
     }
 
-    static func items(displays all: [DeskDisplay], viewing: String, switchingTo: String = "", sharing: Bool,
+    static func items(displays: [DeskDisplay], viewing: String, switchingTo: String = "", sharing: Bool,
                       canSwitchDesktop: (DeskDisplay) -> Bool, windows: [AppWindow] = []) -> [Item] {
-        let displays = Array(all.prefix(maxDisplays))
         var out: [Item] = []
         let shown = viewed(displays, viewing: viewing)
         if displays.count > 1 {

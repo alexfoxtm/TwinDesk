@@ -51,6 +51,30 @@ class DockModelTest {
         assertEquals(8 + 1 + 64, items.size)
     }
 
+    // Multi-device: five monitors and the four offered app-display slots make nine picker entries, and
+    // the Mac adds the viewed slot 0 after them. Every one gets a tile (the Dock scrolls), and the viewed
+    // tenth display still shows its desktops.
+    @Test fun everyPickerDisplayAndTheViewedSlot0() {
+        val monitors = (1..5).map { row("$it", 2, primary = it == 1, selectable = true) }
+        val slots = (1..4).map { row("slot:$it", 0, slot = it, selectable = true) }
+        val rows = monitors + slots + row("90", 2, current = 1)
+        val items = DockModel.items(catalog("90", *rows.toTypedArray(), picker = true), "", true, any)
+        val tiles = items.filterIsInstance<DockModel.Item.Display>()
+        assertEquals(10, tiles.size)
+        assertEquals((1..10).toList(), tiles.map { it.number })
+        assertEquals(listOf("1", "2", "3", "4", "5", "slot:1", "slot:2", "slot:3", "slot:4", "90"), tiles.map { it.selectionId })
+        assertTrue("the viewed slot 0 is marked", tiles.last().current)
+        assertEquals(DockModel.Item.Divider, items[10])
+        val desks = items.filterIsInstance<DockModel.Item.Desktop>()
+        assertEquals(listOf("90", "90"), desks.map { it.displayId })
+        assertEquals(listOf(false, true), desks.map { it.current })
+        // A ninth display being viewed (no slots offered) keeps its tile and desktops too.
+        val nine = (1..9).map { row("$it", 2, selectable = true) }
+        val ninth = DockModel.items(catalog("9", *nine.toTypedArray(), picker = true), "", true, any)
+        assertEquals(9, ninth.filterIsInstance<DockModel.Item.Display>().size)
+        assertEquals(2, ninth.filterIsInstance<DockModel.Item.Desktop>().count { it.displayId == "9" })
+    }
+
     @Test fun oneAndSixteenDesktops() {
         assertEquals(1, DockModel.items(catalog("1", row("1", 1)), "", true, any).size)
         assertEquals(16, DockModel.items(catalog("1", row("1", 16, current = 15)), "", true, any).size)

@@ -1,8 +1,9 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The Mac viewer's Dock (Dock.kt draws it): what it lists and when it shows. Pure, as
 // ios/TwinDesk/Core/DockModel.swift; DockModelTest runs it.
-// Items: with several displays, one tile per display first, then a divider; then one tile per desktop
-// of the display this viewer shows, the current one marked. Per-app window tiles come last, after
+// Items: with several displays, one tile per display first (every display the Mac lists: its picker list is
+// already bounded, and the Dock scrolls), then a divider; then one tile per desktop of the display this
+// viewer shows, the current one marked. Per-app window tiles come last, after
 // another divider, only for a viewer that shows single app windows; none does yet, so the viewers pass
 // no windows and the Dock lists displays and desktops only.
 // Visibility: hidden by default; the handle shows it (a tap, or an upward swipe that starts on it); it
@@ -10,7 +11,6 @@
 package com.twindesk.android
 
 object DockModel {
-    const val MAX_DISPLAYS = 8
     const val MAX_DESKTOPS = 64
     const val HIDE_MS = 3000L
     // An upward swipe that starts on the handle opens the Dock once it has moved this far (dp).
@@ -51,7 +51,7 @@ object DockModel {
         canSelectDisplay: (String) -> Boolean,
         windows: List<AppWindow> = emptyList(),
     ): List<Item> {
-        val displays = catalog?.displays?.take(MAX_DISPLAYS).orEmpty()
+        val displays = catalog?.displays.orEmpty()
         val out = ArrayList<Item>()
         val shown = viewed(catalog)
         if (displays.size > 1) {
