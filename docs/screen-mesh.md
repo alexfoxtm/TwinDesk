@@ -92,13 +92,14 @@ picture fills the device with no bars while the Mac's real screens keep their re
 and windows. One display for TwinDesk: among the phones and tablets viewing slot 0, the one used last (its
 latest pane, or the one that came onto slot 0 last) shapes it, and the others show the same picture filled,
 with pan (`mac/mesh/stream.js` `shapeSlot0`, `mac/mesh/test/streams.test.js`). A viewer is on slot 0 while its
-viewer is open, its share runs (not stopped from its toolbar, not Off for it) and the display it gets is slot
-0, however it got there: its own Extend, As set above while the shared display is slot 0, or the Mac's menu's
-Mirror TwinDesk (virtual). Coming onto slot 0 any of these ways, or starting its share again there, makes it
-the device used last. Each viewer's last pane is kept, also while it is shown a real display, so it applies as
-soon as that viewer is on slot 0 again. When the device that shaped it leaves, stops its share or moves to
-another display, the slot 0 viewer used most recently shapes it. A viewer on a real display or an app display,
-or a stopped one, never shapes it, even when it rotates. Before slot 0 is made, only a viewer going there (its
+viewer is open, its share runs (not stopped from its toolbar, not Off for it, not waiting for Wi-Fi on
+Bluetooth) and the display it gets is slot 0, however it got there: its own Extend, As set above while the
+shared display is slot 0, or the Mac's menu's Mirror TwinDesk (virtual). Coming onto slot 0 any of these ways,
+starting its share again there, or getting back onto Wi-Fi, makes it the device used last. Each viewer's last
+pane is kept, also while it is shown a real display, so it applies as soon as that viewer is on slot 0 again.
+When the device that shaped it leaves, stops its share, moves to Bluetooth or moves to another display, the
+slot 0 viewer used most recently shapes it. A viewer on a real display or an app display, or a stopped one,
+never shapes it, even when it rotates. Before slot 0 is made, only a viewer going there (its
 own Extend, or the shared display under global Extend) gives the shape it is made in; a slot 0 made by another
 hold (TwinDesk Web's picker, an app) starts at the configured size. With nobody on slot 0 it keeps its shape while the
 device that gave it stays connected, and takes the configured size once that device has gone (or the owner
@@ -140,9 +141,13 @@ gives it an app display).
   instead of on slot 0. A PC's Mac apps (Apps tab or ReZume) are placed on the display that PC's picture
   comes from (its own Multi-device choice, else the shared display) and found there, whichever device is
   selected (the Apps route stays with that PC), but not on slot 0 while a phone shows it: there they stay
-  where they open. Where a window goes is read as it is placed, so a phone that opens slot 0 during ReZume's
+  where they open. When that PC's own display changes, the app windows it has open are withdrawn as its
+  capture restarts, ahead of the new picture's offer, and windows looked up meanwhile are not sent; the next
+  look opens them on the new display, so a window already open never shows a crop of the new picture. Where a window goes is read as it is placed, so a phone that opens slot 0 during ReZume's
   window lookup gets nothing. A ReZume window whose place here was on slot 0 goes back to the main display
-  instead while a phone shows slot 0 (its copy closed, ReZume stopped, the PC gone). Nothing already on
+  instead while a phone shows slot 0 (its copy closed, ReZume stopped, the PC gone). While a phone shows slot 0 the
+  whole window is kept inside a real display's work area (the main display's, else another's: a Mac
+  without a monitor of its own has slot 0 as its main display), and one that fits on none stays where it is. Nothing already on
   slot 0 is moved off it. Only
   a phone's own pane reshapes it: a computer's viewer never does, and Web Extend works only while sharing
   is off. In Multi-device an unselected device on slot 0 gets `extendFill` in its own `screen.state` and
@@ -156,9 +161,19 @@ gives it an app display).
 - **Mirror and a second device** (`ExtendShape.viewScale`, `ScreenStart.viewScale`): when the picture
   is not the pane's shape (Mirror of a real screen, or slot 0 shaped by the device used last), the
   viewer fills the pane with no bars and pans to show the rest. Fill, Fit and Actual size are one tap
-  away while sharing a Mac's screen: in the iOS bar, and on the second line of Android's toolbar
-  (`ViewerQuickTools.kt`: Fill, Fit, 100%), which wraps on a narrow cover screen. The choice is saved on the
-  device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
+  away while sharing a Mac's screen: in the iOS bar, and on Android's one-row toolbar (Fill, Fit, 100%)
+  when the pane has room for them, otherwise in View options (More when View options is not there). The
+  choice is saved on the device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
+- **Android's Mac viewer toolbar** (`MacViewerToolbar.kt`, `ViewerQuickTools.kt`, mounted by
+  `ViewerBarOverlay`): one row, never two, as wide as the pane allows less 10 dp each side (no 520 dp cap).
+  In order: the host's name (it keeps 126 dp before a quick tool goes on the row, and gives up width
+  before any button), Fill / Fit / 100%, previous / next desktop, Displays & desktops, View options,
+  Keyboard, More, Close. Each group of quick tools goes on the row whole while it fits, measured with the
+  phone's font size and language; what does not fit goes into a menu already on the bar, never another
+  button: the presets into View options (More without it), previous / next desktop into More (into the
+  Displays & desktops menu when the Dock is not in use). On the Galaxy Z Fold unfolded (752 dp) all of
+  them fit in English; on its cover (360 dp) the row holds the name and the five buttons. Buttons stay
+  48 dp. A desktop note under the bar is as wide as the bar.
 
 ## Dock (Android and iOS viewers of a Mac)
 
@@ -180,9 +195,8 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
   it, and that outside tap, never reach the Mac. On Android, previous / next desktop are on the
-  toolbar's second line, and Mirror and Extend move into View options while the Dock is in use: on the
-  Galaxy Z Fold cover (about 377 dp for a line) the second line already takes up to 346 dp, so they do
-  not fit beside it. On iOS they stay in the bar.
+  toolbar's row when they fit (in More otherwise), and Mirror and Extend move into View options while the
+  Dock is in use, so the Galaxy Z Fold cover (360 dp) keeps one row. On iOS they stay in the bar.
 - **No pictures**: tiles are numbers and a display glyph. The desktop stills the sheet showed are gone
   on both sides: no `screen.preview.want` or `screen.preview`, no helper `displayShot`
   (`shared/test/no-desktop-pictures.js`).

@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -240,6 +241,37 @@ internal fun ViewerFrame(
     )
 }
 
+// Where the viewer's bar sits: top centre, under the handle. Nothing here limits the Mac viewer's bar but
+// the pane, 10 dp in from each side: MacViewerToolbar.kt fits its one row to that width. A note under it
+// (a desktop the Mac could not switch to) is as wide as the bar.
+@Composable
+internal fun BoxScope.ViewerBarOverlay(
+    visible: Boolean,
+    macViewer: Boolean,
+    reduceMotion: Boolean,
+    note: String,
+    bar: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible,
+        enter = if (reduceMotion) EnterTransition.None else fadeIn(),
+        exit = if (reduceMotion) ExitTransition.None else fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (macViewer) 40.dp else 28.dp,
+            start = if (macViewer) 10.dp else 0.dp, end = if (macViewer) 10.dp else 0.dp)) {
+        val density = LocalDensity.current
+        var barWidth by remember { mutableStateOf(Dp.Unspecified) }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (macViewer) Box(Modifier.onSizeChanged { barWidth = with(density) { it.width.toDp() } }) { bar() } else bar()
+            if (note.isNotEmpty()) Text(
+                note,
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp).widthIn(max = if (macViewer) barWidth else Dp.Unspecified).fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun BoxScope.ViewerChrome(
     core: Core,
@@ -314,107 +346,95 @@ internal fun BoxScope.ViewerChrome(
         Modifier.align(Alignment.TopCenter).padding(top = 4.dp).width(72.dp).height(18.dp)
             .clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)).clickable { bar = !bar },
     )
-    AnimatedVisibility(bar && !dockOpen,
-        enter = if (reduceMotion) EnterTransition.None else fadeIn(),
-        exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (macViewer) 40.dp else 28.dp,
-            start = if (macViewer) 10.dp else 0.dp, end = if (macViewer) 10.dp else 0.dp)) {
-        Column(Modifier.widthIn(max = if (macViewer) 520.dp else Dp.Unspecified), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (macViewer) {
-                val transport = doctorTransport(core)
-                MacViewerToolbar(
-                    title = name,
-                    detail = listOfNotNull(transport, if (s.videoPlaying && s.sharing) s.lastDoctorSample?.summary()
-                        ?: s.decodedSize?.let { "${it.first} × ${it.second}" } else null).joinToString(" · "),
-                    menu = menu, onMenu = { menu = it; action++ },
-                    canDisplay = dockReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
-                    canScale = s.sharing, scale = s.viewScale,
-                    canResolution = s.remote && s.sharing && core.link.connected,
-                    resolution = core.sync.value("res"),
-                    onResolution = { value -> if (core.link.connected && core.host?.os == "mac" && s.remote && s.sharing) core.sync.setValue("res", value) },
-                    onScale = { s.setViewScale(host, it) },
-                    dockReady = dockReady,
-                    onDock = {
-                        if (folded && keyboard) toggleKeyboard()
-                        dock = dock.toggle(android.os.SystemClock.uptimeMillis())
-                        menu = ""
-                        action++
-                    },
-                    modes = modes,
-                    mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
-                    displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
-                    spaces = s.spaces && s.sharing && s.inputOn,
-                    onMode = { s.pick(it) }, onDisplay = { s.pickDisplay(it) }, onSpace = { s.space(it) },
-                    keyboard = keyboard,
-                    onKeyboard = { toggleKeyboard(); action++ },
-                    touchpad = core.store.flag("screen.touchpad", true),
-                    onTouchpad = { s.setOpt("screen.touchpad", it) },
-                    moreEntries = moreEntries().map { entry ->
-                        entry.copy(action = { entry.action(); action++ })
-                    },
-                    onStop = if (s.remote && s.sharing) ({ stop() }) else null,
-                    onClose = { close() },
+    ViewerBarOverlay(bar && !dockOpen, macViewer, reduceMotion, note = s.spaceNote) {
+        if (macViewer) {
+            val transport = doctorTransport(core)
+            MacViewerToolbar(
+                title = name,
+                detail = listOfNotNull(transport, if (s.videoPlaying && s.sharing) s.lastDoctorSample?.summary()
+                    ?: s.decodedSize?.let { "${it.first} × ${it.second}" } else null).joinToString(" · "),
+                menu = menu, onMenu = { menu = it; action++ },
+                canDisplay = dockReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
+                canScale = s.sharing, scale = s.viewScale,
+                canResolution = s.remote && s.sharing && core.link.connected,
+                resolution = core.sync.value("res"),
+                onResolution = { value -> if (core.link.connected && core.host?.os == "mac" && s.remote && s.sharing) core.sync.setValue("res", value) },
+                onScale = { s.setViewScale(host, it) },
+                dockReady = dockReady,
+                onDock = {
+                    if (folded && keyboard) toggleKeyboard()
+                    dock = dock.toggle(android.os.SystemClock.uptimeMillis())
+                    menu = ""
+                    action++
+                },
+                modes = modes,
+                mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
+                displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
+                spaces = s.spaces && s.sharing && s.inputOn,
+                onMode = { s.pick(it) }, onDisplay = { s.pickDisplay(it) }, onSpace = { s.space(it) },
+                keyboard = keyboard,
+                onKeyboard = { toggleKeyboard(); action++ },
+                touchpad = core.store.flag("screen.touchpad", true),
+                onTouchpad = { s.setOpt("screen.touchpad", it) },
+                moreEntries = moreEntries().map { entry ->
+                    entry.copy(action = { entry.action(); action++ })
+                },
+                onStop = if (s.remote && s.sharing) ({ stop() }) else null,
+                onClose = { close() },
+            )
+        } else Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 160.dp))
+                // Which way the picture comes: the USB cable, or Wi-Fi.
+                Text(
+                    doctorTransport(core), color = Color.White, fontSize = 11.sp,
+                    modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp))
+                        .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
-            } else Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
-                        .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp).widthIn(max = 160.dp))
-                    // Which way the picture comes: the USB cable, or Wi-Fi.
-                    Text(
-                        doctorTransport(core), color = Color.White, fontSize = 11.sp,
-                        modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp))
-                            .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                    if (s.remote) {
-                        for (mode in if (dockReady) emptyList() else modes) {
-                            val on = s.sharing && (s.mode == mode || (mode == "mirror" && s.mode == "custom" && s.displayId.isNotEmpty()))
-                            val label = if (mode == "mirror") tr("Mirror") else tr("Extend")
-                            if (on) FilledTonalButton(onClick = { bar = true }) { Text(label) }
-                            else TextButton(onClick = { s.pick(mode); bar = true }) { Text(label, color = Color.White) }
-                        }
-                        if (s.sharing) TextButton(onClick = { stop() }) { Text(tr("Stop"), color = Color.White) }
+                if (s.remote) {
+                    for (mode in if (dockReady) emptyList() else modes) {
+                        val on = s.sharing && (s.mode == mode || (mode == "mirror" && s.mode == "custom" && s.displayId.isNotEmpty()))
+                        val label = if (mode == "mirror") tr("Mirror") else tr("Extend")
+                        if (on) FilledTonalButton(onClick = { bar = true }) { Text(label) }
+                        else TextButton(onClick = { s.pick(mode); bar = true }) { Text(label, color = Color.White) }
                     }
-                    if (dockReady) TextButton(
-                        onClick = { dock = dock.open(android.os.SystemClock.uptimeMillis()); bar = true },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(tr("Displays & desktops"), color = Color.White) }
-                    for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }) {
-                        Text(entry.label, color = Color.White)
-                    }
-                    TextButton(onClick = { toggleKeyboard(); bar = true }) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
-                    TextButton(onClick = { rail.screenshot(); bar = true }) { Text(tr("Screenshot"), color = Color.White) }
-                    TextButton(onClick = { rail.toggleAuto(); autoRotate = rail.autoOn; bar = true }) {
-                        Text(if (autoRotate) tr("Auto-rotate on") else tr("Auto-rotate off"), color = Color.White)
-                    }
-                    TextButton(onClick = { s.end(); close() }) { Text(tr("Close"), color = Color.White) }
+                    if (s.sharing) TextButton(onClick = { stop() }) { Text(tr("Stop"), color = Color.White) }
                 }
-                if (s.viewing && s.videoPlaying && s.sharing) s.doctorSummary?.let {
-                    Text(it, color = Color(0xFFB9BDC6), fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 4.dp, start = 8.dp, end = 8.dp)
-                            .clip(RoundedCornerShape(6.dp)).background(Color(0xE6202124))
-                            .padding(horizontal = 8.dp, vertical = 4.dp))
+                if (dockReady) TextButton(
+                    onClick = { dock = dock.open(android.os.SystemClock.uptimeMillis()); bar = true },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(tr("Displays & desktops"), color = Color.White) }
+                for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }) {
+                    Text(entry.label, color = Color.White)
                 }
+                TextButton(onClick = { toggleKeyboard(); bar = true }) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
+                TextButton(onClick = { rail.screenshot(); bar = true }) { Text(tr("Screenshot"), color = Color.White) }
+                TextButton(onClick = { rail.toggleAuto(); autoRotate = rail.autoOn; bar = true }) {
+                    Text(if (autoRotate) tr("Auto-rotate on") else tr("Auto-rotate off"), color = Color.White)
+                }
+                TextButton(onClick = { s.end(); close() }) { Text(tr("Close"), color = Color.White) }
+            }
+            if (s.viewing && s.videoPlaying && s.sharing) s.doctorSummary?.let {
+                Text(it, color = Color(0xFFB9BDC6), fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp, start = 8.dp, end = 8.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(Color(0xE6202124))
+                        .padding(horizontal = 8.dp, vertical = 4.dp))
+            }
 
-                if (!dockReady && s.remote && s.displays.size > 1) {
-                    Row(
-                        Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        MacDisplayPick(s.displays, if (s.sharing && s.mode != "extend") s.displayId else "", onDark = true) { s.pickDisplay(it); bar = true }
-                    }
+            if (!dockReady && s.remote && s.displays.size > 1) {
+                Row(
+                    Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    MacDisplayPick(s.displays, if (s.sharing && s.mode != "extend") s.displayId else "", onDark = true) { s.pickDisplay(it); bar = true }
                 }
             }
-            if (s.spaceNote.isNotEmpty() && !dockOpen) Text(
-                s.spaceNote,
-                color = Color.White,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
-            )
         }
     }
     if (macViewer && dockReady) MacDock(
