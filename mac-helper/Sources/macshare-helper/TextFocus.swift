@@ -13,7 +13,8 @@ import Foundation
 // secure state. A field whose subrole could not be read counts as secure. The frame fallback is only a
 // container or label of the focused field's own window. A field confirmed secure before keeps that
 // classification when its subrole later reads absent on the same element (ordinary fields also have
-// no subrole, so only a prior confirmation counts).
+// no subrole, so only a prior confirmation counts). A read that started earlier does not retire a
+// confirmation a later read has already recorded, and it does not restore one a later read retired.
 func textFocus(at tap: CGPoint? = nil) -> [String: Bool] {
   guard AXIsProcessTrusted() else { return ["editable": false, "secure": false] }
   let system = AXUIElementCreateSystemWide()
@@ -141,33 +142,71 @@ private func axRead(_ e: AXUIElement, _ name: String) -> AXRead<CFTypeRef> {
 /// CFEqual, which names the same element across reads. Seeded both by a tap's answer-time check and by
 /// its release, so a transient failure at answer time still finds it. Bounded and newest-wins, so a
 /// reconfirmed field survives the next arrival.
+///
+/// The answer runs on the helper work queue and the release snapshot runs during input on the main
+/// queue. A read can block after its subrole is in hand and finish later. Each read takes a generation
+/// before that read returns. An earlier result does not retire a record a later read confirmed, and it
+/// does not confirm a record a later read retired. The newest observation wins when it is applied.
 private enum SecureFieldMemory {
-  private static var confirmed: [AXUIElement] = []
+  private struct Record {
+    let element: AXUIElement
+    let generation: UInt64
+  }
+
+  private static var confirmed: [Record] = []
+  /// Newest observation that retired an element. Not one of the 32 password slots: a retirement must
+  /// not evict a confirmed field, and a stale secure read must not put a retired record back.
+  private static var retired: [Record] = []
+  private static var clock: UInt64 = 0
   private static let limit = 32
   private static let lock = NSLock()
 
-  static func confirm(_ e: AXUIElement) {
+  /// Order of this attribute read. Taken before the read returns, so a snapshot that runs while an
+  /// older answer is still blocked inside that read gets a later generation.
+  static func beginRead() -> UInt64 {
     lock.lock(); defer { lock.unlock() }
-    // A reconfirmation is fresh evidence: move the element to the newest slot instead of leaving
-    // its old position, or the bounded memory would evict a field just confirmed secure.
-    if let i = confirmed.firstIndex(where: { CFEqual($0, e) }) { confirmed.remove(at: i) }
-    else if confirmed.count >= limit { confirmed.removeFirst() }
-    confirmed.append(e)
+    clock += 1
+    return clock
   }
 
-  static func forget(_ e: AXUIElement) {
+  static func confirm(_ e: AXUIElement, generation: UInt64) {
     lock.lock(); defer { lock.unlock() }
-    confirmed.removeAll(where: { CFEqual($0, e) })
+    if let i = index(of: e, in: retired), retired[i].generation > generation { return }
+    if let i = index(of: e, in: confirmed), confirmed[i].generation > generation { return }
+    // A reconfirmation is fresh evidence: move the element to the newest slot instead of leaving
+    // its old position, or the bounded memory would evict a field just confirmed secure.
+    retired.removeAll(where: { CFEqual($0.element, e) })
+    if let i = index(of: e, in: confirmed) { confirmed.remove(at: i) }
+    else if confirmed.count >= limit { confirmed.removeFirst() }
+    confirmed.append(Record(element: e, generation: generation))
+  }
+
+  static func forget(_ e: AXUIElement, generation: UInt64) {
+    lock.lock(); defer { lock.unlock() }
+    // A later confirmation is already the newest observation. Dropping the stale reply does not
+    // restore a record this call would remove, so the older result must not remove it.
+    if let i = index(of: e, in: confirmed), confirmed[i].generation > generation { return }
+    if let i = index(of: e, in: retired), retired[i].generation > generation { return }
+    confirmed.removeAll(where: { CFEqual($0.element, e) })
+    if let i = index(of: e, in: retired) { retired.remove(at: i) }
+    else if retired.count >= limit { retired.removeFirst() }
+    retired.append(Record(element: e, generation: generation))
   }
 
   static func isConfirmed(_ e: AXUIElement) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    return confirmed.contains(where: { CFEqual($0, e) })
+    return confirmed.contains(where: { CFEqual($0.element, e) })
+  }
+
+  private static func index(of element: AXUIElement, in records: [Record]) -> Int? {
+    records.firstIndex(where: { CFEqual($0.element, element) })
   }
 }
 
 /// The focused element's secure classification, if it reads as a secure field right now. Only a
 /// successful subrole read records anything: a secure value confirms, a real non-secure value retires.
+/// The generation is this attribute read, so a confirmation made here still stands when an older
+/// answer applies its search-field result afterwards.
 private func snapshotSecureFocus() {
   guard AXIsProcessTrusted() else { return }
   let system = AXUIElementCreateSystemWide()
@@ -182,9 +221,13 @@ private struct AXField {
   let ref: AXUIElement
   let role: AXRead<String>
   let subrole: AXRead<String>
+  /// Taken before the attribute reads return. The answer and the release snapshot share this classification
+  /// and can overlap: the read that started later is the one that updates the record.
+  let generation: UInt64
 
   init(_ e: AXUIElement) {
     ref = e
+    generation = SecureFieldMemory.beginRead()
     AXUIElementSetMessagingTimeout(e, 0.2)
     func string(_ name: String) -> AXRead<String> {
       if case .value(let v) = axRead(e, name) { return .value(v as? String) }
@@ -216,14 +259,15 @@ private struct AXField {
       subroleRead = true
       if let s, s == kAXSecureTextFieldSubrole {
         secure = true
-        SecureFieldMemory.confirm(ref)
+        SecureFieldMemory.confirm(ref, generation: generation)
       } else if s == nil, tapTextRoles.contains(role), SecureFieldMemory.isConfirmed(ref) {
         secure = nil // secure until known, as for a failed read
       } else {
         // A successful read of a real non-secure subrole (a search field on the same element)
-        // retires the old password record; a later absent subrole must stay ordinary. An absent
+        // retires the old password record when this read is the newest observation. An earlier
+        // search result does not retire a confirmation a later read already recorded. An absent
         // subrole (noValue, attributeUnsupported, success with no value) keeps the record.
-        if s != nil { SecureFieldMemory.forget(ref) }
+        if s != nil { SecureFieldMemory.forget(ref, generation: generation) }
         secure = false
       }
     }
