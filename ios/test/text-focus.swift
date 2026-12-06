@@ -202,6 +202,47 @@ struct TextFocusTest {
         n = tap(&k, at: 50)
         check(k.answer(n, secure: false, scope: scope, now: 50.3, allowed: true) && !k.secure, "a fresh ordinary answer makes it ordinary")
 
+        // A miss (the tap was not in a text field): it closes the keyboard the Mac opened, once; one opened by
+        // hand stays. A drag, a late, older or out-of-scope miss, or none, never closes it.
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        _ = k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true)
+        k.shown()
+        n = tap(&k, at: 20) // the next editor: a press keeps it up (secure until answered)
+        check(k.answer(n, secure: false, scope: scope, now: 20.3, allowed: true) && k.typing(in: scope, now: 20.3) && !k.secure,
+              "editor to editor: no dip")
+        _ = k.outgoing(down, scope: scope, now: 25, allowed: true)
+        _ = k.outgoing(page(#"{"t":"in.mm","x":0.7,"y":0.4}"#), scope: scope, now: 25.1, allowed: true)
+        check(k.outgoing(page(#"{"t":"in.mu","x":0.7,"y":0.4,"b":0,"tap":true}"#), scope: scope, now: 25.2, allowed: true) == nil &&
+              k.typing(in: scope, now: 25.3), "a drag asks nothing and keeps it")
+        n = tap(&k, at: 30)
+        check(!k.answer(n, editable: false, secure: false, scope: scope, now: 33, allowed: true) && k.typing(in: scope, now: 33),
+              "a miss too late keeps it")
+        let outside = tap(&k, at: 40)
+        let retap = tap(&k, at: 40.2) // back in the editor before the outside tap's answer
+        check(!k.answer(outside, editable: false, secure: false, scope: scope, now: 40.4, allowed: true) && k.typing(in: scope, now: 40.4),
+              "an older tap's miss keeps it")
+        check(k.answer(retap, secure: false, scope: scope, now: 40.5, allowed: true) && k.typing(in: scope, now: 40.5), "the retap's field keeps it")
+        n = tap(&k, at: 50)
+        check(!k.answer(n, editable: false, secure: false, scope: others[2], now: 50.3, allowed: true) && k.typing(in: scope, now: 50.3),
+              "a miss for another grant keeps it")
+        n = tap(&k, at: 60)
+        check(!k.answer(n, editable: false, secure: false, scope: scope, now: 60.3, allowed: false) && k.typing(in: scope, now: 60.3),
+              "a miss when no longer allowed keeps it")
+        n = tap(&k, at: 70) // blank space while the Mac keeps a password field focused
+        check(k.answer(n, editable: false, secure: true, scope: scope, now: 70.3, allowed: true) && k.open == nil,
+              "a miss closes the keyboard the Mac opened")
+        check(!k.answer(n, editable: false, secure: false, scope: scope, now: 70.4, allowed: true), "once")
+        check(k.openByHand(scope: scope) && k.secure, "reopened by hand: secure, as the field still focused there")
+        k.shown()
+        n = tap(&k, at: 80)
+        check(k.answer(n, editable: false, secure: false, scope: scope, now: 80.3, allowed: true) && k.typing(in: scope, now: 80.3) && !k.secure,
+              "opened by hand: a miss keeps it, settled ordinary")
+        k = NativeKeyboard()
+        n = tap(&k, at: 10)
+        check(k.answer(n, editable: false, secure: false, scope: scope, now: 10.3, allowed: true) && k.open == nil,
+              "a miss never opens it")
+
         // An iPad (or a hardware keyboard): never asks, and a press never makes its keyboard secure.
         k = NativeKeyboard()
         _ = k.openByHand(scope: scope)

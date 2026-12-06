@@ -319,7 +319,14 @@ func handle(_ line: String) {
       "location": WifiCtl.shared.locationState(watchChanges: true),
     ])
   case "textFocus":
-    helperWorkQueue.async { reply(id, textFocus()) }
+    // With an iPhone tap's point and its display (as `input` got them), also whether that tap was in a field.
+    var tap: CGPoint?
+    if let b = msg["bounds"] as? [String: Any], msg["x"] is NSNumber, msg["y"] is NSNumber,
+       let x = (b["x"] as? NSNumber)?.doubleValue, let y = (b["y"] as? NSNumber)?.doubleValue,
+       let w = (b["width"] as? NSNumber)?.doubleValue, let h = (b["height"] as? NSNumber)?.doubleValue, w > 0, h > 0 {
+      tap = Injector.point(msg, in: CGRect(x: x, y: y, width: w, height: h))
+    }
+    helperWorkQueue.async { reply(id, textFocus(at: tap)) }
   case "otpTarget":
     let front = NSWorkspace.shared.frontmostApplication
     let frontPid = front?.processIdentifier ?? 0

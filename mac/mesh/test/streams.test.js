@@ -807,9 +807,10 @@ test('an iPhone tap it numbered gets the text-field hint; iPad, view-only and st
   try {
     const { set, settings, injected, left, helper } = receiveFixture(A);
     const asks = [];
+    const askedWith = [];
     const request = helper.request;
     helper.request = (command, args) => (command === 'textFocus'
-      ? new Promise((resolve) => asks.push(resolve)) : request.call(helper, command, args));
+      ? (askedWith.push(args), new Promise((resolve) => asks.push(resolve))) : request.call(helper, command, args));
     const { other, ipad, connect } = await ipadFixture(A);
     const client = await connect();
     const st = set.byId.get(ipad.id);
@@ -834,6 +835,16 @@ test('an iPhone tap it numbered gets the text-field hint; iPad, view-only and st
     assert.deepStrictEqual(await client.until((m) => m.t === 'screen.textFocus'),
       { t: 'screen.textFocus', secure: false, focus: 5 });
     assert.deepStrictEqual(hints(other.client), [], 'the other viewer hears nothing of it');
+    assert.deepStrictEqual(askedWith.at(-1), {}, 'a tap that does not ask to hear a miss: no point');
+
+    // An iPhone that asks to hear a miss: the helper gets the tap's point on the grant's display, and a tap
+    // outside any field is answered as one.
+    tap(client, scoped(), { focus: 7, focusMiss: true });
+    await waitFor(() => asks.length === 1, 'the Mac checks where that tap landed');
+    assert.deepStrictEqual(askedWith.at(-1), { x: 0.5, y: 0.25, bounds: injected.at(-1).bounds });
+    asks.shift()({ editable: true, secure: false, text: false });
+    assert.deepStrictEqual(await client.until((m) => m.t === 'screen.textFocus' && m.focus === 7),
+      { t: 'screen.textFocus', editable: false, secure: false, focus: 7 });
 
     let mark = injected.length;
     tap(client, scoped());
@@ -848,7 +859,7 @@ test('an iPhone tap it numbered gets the text-field hint; iPad, view-only and st
     await waitFor(() => client.inbox.slice(mark).some((m) => m.t === T.STREAM_INPUT && !m.on), 'the grant is revoked');
     asks.shift()({ editable: true, secure: false });
     await settle();
-    assert.deepStrictEqual(hints(client).map((m) => m.focus), [5], 'an answer after the grant went is dropped');
+    assert.deepStrictEqual(hints(client).map((m) => m.focus), [5, 7], 'an answer after the grant went is dropped');
     set.lockInput(false);
     await waitFor(() => client.inbox.slice(mark).some((m) => m.t === T.STREAM_INPUT && m.on), 'input back');
 

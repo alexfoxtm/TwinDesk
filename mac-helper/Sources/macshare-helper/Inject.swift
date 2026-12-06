@@ -110,7 +110,10 @@ final class Injector {
     post(e)
   }
 
-  private func point(_ ev: [String: Any], _ bounds: CGRect) -> CGPoint {
+  private func point(_ ev: [String: Any], _ bounds: CGRect) -> CGPoint { Self.point(ev, in: bounds) }
+
+  /// Where an event's picture point (0...1) lands on the display at `bounds` (also a tap's, for textFocus).
+  static func point(_ ev: [String: Any], in bounds: CGRect) -> CGPoint {
     let x = min(max((ev["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
     let y = min(max((ev["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
     return CGPoint(x: bounds.minX + min(x * bounds.width, bounds.width - 1),

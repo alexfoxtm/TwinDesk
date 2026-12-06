@@ -185,6 +185,16 @@ gives it an app display).
   iPhone's own keyboard (KeyProxy) at once, once; one not yet on screen when a newer press comes is dropped,
   and a lost picture drops the tap waited on, also when the same picture plays again.
   Hiding the keyboard cancels any earlier tap’s pending reply. A fresh tap in an editor can open it again.
+  A tap outside the field closes it, as on Android: the iPhone's numbered release also says `focusMiss`, the
+  Mac then tells the helper where the tap landed on that display, and the helper hit-tests it (roles, frames
+  and element identity only): in the focused field, or in a field taking focus, is a field; blank space or a
+  button while the app keeps its last field focused, or a focused element that is not a field, is a miss,
+  answered `screen.textFocus {focus, editable: false, secure}` (`secure` is the focused field's). A miss for
+  the latest tap, under the same rules, closes a keyboard a Mac answer opened, once; one opened with the
+  Keyboard button stays. When Accessibility can't tell (no permission, an unreadable focus or field frame, a
+  failed hit test outside the field) nothing is sent and the keyboard stays, as do drags, scrolls and an
+  older tap's late miss. Android and older iPhones never send `focusMiss`, so a hint to them still always
+  means a field; a newer iPhone and an older Mac keep the earlier behaviour (no miss, the keyboard stays).
   An iPad never numbers a tap, so its viewer and the iPad view-only policy are unchanged. The Mac asks only
   after input it accepted and injected (Direct: the current authenticated peer with Receive input on;
   Multi-device: the stream's input grant and owner), so a view-only viewer never gets the hint, and a grant

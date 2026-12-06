@@ -13,6 +13,13 @@
 // answers screen.textFocus {focus, secure}. Only the latest tap's answer, on the same scope, within 2.5 s,
 // opens the keyboard, once, and right away: an answer not yet on screen when a newer press comes is dropped.
 //
+// A miss: the numbered release also says `focusMiss`, and a Mac that knows it answers `editable: false` when
+// the tap landed outside any text field, also on blank space while the app keeps its last field focused
+// (mac-helper TextFocus.swift hit-tests the tap). That answer, under the same rules, closes a keyboard the
+// Mac's answer opened, once; one opened by hand stays. No answer (an older Mac, Accessibility could not
+// tell, a drag, a scroll) and an older or out-of-scope one change nothing. Android and older iPhones never ask,
+// so a Mac still sends them a hint only for a field.
+//
 // Secure: any press may move the Mac's focus, so the keyboard turns secure (no suggestions, nothing learned,
 // no third-party keyboard), now or when next opened by hand, and turns back only when the Mac confirms the
 // latest tap's field is not a password field. Keys typed meanwhile keep that check, and hiding the keyboard,
@@ -143,11 +150,17 @@ struct NativeKeyboard {
         if open != nil { open?.secure = true }
     }
 
-    /// The Mac's answer for tap `token`: true when the keyboard opened or its secure state was settled.
-    mutating func answer(_ token: Int, secure: Bool, scope: TextFocusScope?, now: Double, allowed: Bool) -> Bool {
+    /// The Mac's answer for tap `token`: true when the keyboard opened, closed or its secure state was settled.
+    /// `editable` false: a miss (the tap was not in a text field); `secure` is then the focused field's.
+    mutating func answer(_ token: Int, editable: Bool = true, secure: Bool, scope: TextFocusScope?, now: Double,
+                         allowed: Bool) -> Bool {
         let deadline = probe.deadline
         guard probe.accept(token, scope: scope, now: now, allowed: allowed), let scope, let deadline else { return false }
         fieldSecure = secure
+        if !editable {
+            if let o = open, o.scope == scope { if o.auto { open = nil } else { open?.secure = secure } }
+            return true
+        }
         if open?.scope == scope { open?.secure = secure }
         else { open = Open(scope: scope, secure: secure, auto: true, shown: false, deadline: deadline) }
         return true

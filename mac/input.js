@@ -21,6 +21,12 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 // this Mac accepted and injected.
 const focusToken = (msg) => (Number.isSafeInteger(msg?.focus) && msg.focus > 0 ? msg.focus : 0);
 const probesFocus = (os, token) => os === P.OS.ANDROID || (os === P.OS.IOS && token > 0);
+// An iPhone that numbered its tap and says `focusMiss` also hears a miss: `editable: false` when the tap did
+// not land in a text field (blank space or a button, also while the app keeps its last field focused). The
+// helper is told where the tap landed on `target`'s display. Android and an older iPhone never ask, so a hint
+// to them still always means a field (Android's keyboard and an older iPhone's open on any hint).
+const missPoint = (msg, os, token, target) => (os === P.OS.IOS && token > 0 && msg?.focusMiss === true && target?.bounds
+  ? { x: num(msg.x), y: num(msg.y), bounds: target.bounds } : null);
 
 class Input {
   constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true, webScreen = false } = {}) {
@@ -61,11 +67,13 @@ class Input {
       this.from = from;
     }
     const swap = typeof this.swapKeys === 'function' ? !!this.swapKeys(from) : !!this.swapKeys;
-    if (!this.inject(msg, this.displays.target(), { swapKeys: swap })) return;
+    const target = this.displays.target();
+    if (!this.inject(msg, target, { swapKeys: swap })) return;
     const samePeer = () => ctx?.authed && ctx.ws && this.server.current?.ws === ctx.ws && this.server.current?.deviceId === ctx.deviceId;
     const focus = focusToken(msg);
     if (msg.t === P.T.IN_UP && (num(msg.b) | 0) <= 0 && probesFocus(ctx?.os, focus) && samePeer()) {
-      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m), focus);
+      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m), focus,
+        missPoint(msg, ctx?.os, focus, target));
     }
   }
 
@@ -107,15 +115,21 @@ class Input {
 
   // After a tap's release: is a text field focused on the Mac now? Only its role is read (TextFocus.swift),
   // never its text. `token`: the iPhone's tap number, echoed so that phone opens its keyboard for that tap only.
-  textFocus(still, reply, token = 0) {
+  // `at` (missPoint): that iPhone also hears a miss; nothing is sent when the helper can't tell.
+  textFocus(still, reply, token = 0, at = null) {
     const request = ++this.focusRequest;
     setTimeout(async () => {
       const current = () => request === this.focusRequest && still();
       if (!current()) return;
       try {
-        const focus = await this.helper.request('textFocus', {}, 1000);
-        if (current() && focus.editable === true) {
-          reply({ t: 'screen.textFocus', secure: focus.secure === true, ...(token ? { focus: token } : {}) });
+        const focus = await this.helper.request('textFocus', at || {}, 1000);
+        if (!current()) return;
+        const secure = focus.secure === true;
+        if (at) {
+          if (focus.text === true) reply({ t: 'screen.textFocus', secure, focus: token });
+          else if (focus.text === false) reply({ t: 'screen.textFocus', editable: false, secure, focus: token });
+        } else if (focus.editable === true) {
+          reply({ t: 'screen.textFocus', secure, ...(token ? { focus: token } : {}) });
         }
       } catch (_) { /* The viewer's Keyboard button remains available. */ }
     }, 150);
@@ -129,4 +143,4 @@ class Input {
   }
 }
 
-module.exports = { Input, IN_TYPES, focusToken, probesFocus };
+module.exports = { Input, IN_TYPES, focusToken, probesFocus, missPoint };

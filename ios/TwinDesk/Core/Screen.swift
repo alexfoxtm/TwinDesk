@@ -460,9 +460,12 @@ final class Screen: Feature {
         case "screen.desktops": break
         case "screen.textFocus":
             // Only the answer for our latest tap counts (never one without a number): it opens the keyboard now,
-            // or settles whether the open keyboard is secure.
+            // or settles whether the open keyboard is secure; a miss (`editable: false`, only when the tap asked)
+            // closes a keyboard the Mac opened. No `editable` (an older Mac): a field.
             guard let token = m["focus"] as? Int else { return true }
-            if keyboard.answer(token, secure: m.bool("secure"), scope: typingScope, now: now, allowed: autoKeyboard) {
+            let editable = (m["editable"] as? NSNumber)?.boolValue != false
+            if keyboard.answer(token, editable: editable, secure: m.bool("secure"), scope: typingScope, now: now,
+                               allowed: autoKeyboard) {
                 applyKeyboard()
                 core.changed()
             }
@@ -538,9 +541,13 @@ final class Screen: Feature {
         }
         var out = m
         out.removeValue(forKey: "focus") // only this numbers a tap
+        out.removeValue(forKey: "focusMiss")
         out.removeValue(forKey: "tap") // the page's mark of a deliberate tap stays on this side
         let before = keyboard.open
-        if let n = keyboard.outgoing(m, scope: typingScope, now: now, allowed: autoKeyboard) { out["focus"] = n }
+        if let n = keyboard.outgoing(m, scope: typingScope, now: now, allowed: autoKeyboard) {
+            out["focus"] = n
+            out["focusMiss"] = true // tell a miss too: a tap outside any field closes the keyboard the Mac opened
+        }
         if keyboard.open != before { applyKeyboard(); core.changed() } // secure before the next key; an answer not yet shown dropped
         core.link.send(out, session: linkSession)
     }
