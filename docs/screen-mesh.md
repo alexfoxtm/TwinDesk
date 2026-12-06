@@ -188,17 +188,23 @@ gives it an app display).
   A tap outside the field closes it, as on Android: the iPhone's numbered release also says `focusMiss`, the
   Mac numbers that release for its helper (`probe`) and tells the helper where the tap landed on that
   display, and the helper hit-tests it (roles, subroles, frames and element identity only), only when its
-  injector really posted that release (not one dropped during Mission Control's overview, a window grab or
-  for a stale display or grant). In the focused field, or in a field taking focus, is a field; so is static
-  text or a container inside the focused field's frame (an app that hit-tests only to a container, a
-  placeholder, an editor typing through a hidden input). A button, link or other control (also one laid over
-  the field), blank space while the app keeps its last field focused, or a focused element that is not a
-  field, is a miss, answered `screen.textFocus {focus, editable: false, secure}` (`secure` is the focused
-  field's; a field whose subrole can't be read counts as secure). A miss for the latest tap, under the same
-  rules, closes a keyboard a Mac answer opened, once; one opened with the Keyboard button stays. Whenever
-  Accessibility can't tell (no permission, a failed hit test, any unreadable role, parent, focus or field
-  frame on the way, a walk deeper than 32 levels) nothing is sent and the keyboard stays, as do drags,
-  scrolls, an older tap's late miss, and an answer that comes once the next touch began (the page tells the
+  injector really allocated and posted that release (not one dropped during Mission Control's overview, a
+  window grab, a nil mouse event, or for a stale display or grant). In the focused field, or in a field
+  taking focus, is a field; so is a container or label of that same window inside the focused field's frame
+  (an app that hit-tests only to a container, a placeholder, an editor typing through a hidden input). A
+  search field's own clear button stays in that field. A button, link, menu, splitter or other control
+  (also one laid over the field), a group in another window, blank space while the app keeps its last field
+  focused, or a focused element that is not a field, is a miss, answered
+  `screen.textFocus {focus, editable: false, secure}` (`secure` is the focused field's; a field whose
+  subrole can't be read counts as secure). A miss for the latest tap, under the same rules, closes a
+  keyboard a Mac answer opened, once; one opened with the Keyboard button stays. Whenever Accessibility
+  can't tell (no permission, a failed hit test, a missing or unreadable role, parent, focus or field frame,
+  AXUnknown that is not a confirmed secure field, a walk that cannot name the editor's window, or one
+  deeper than 32 levels) nothing is sent, the keyboard stays, and secure is left as it was. Direct and
+  Mesh also send nothing when the live display mapping (id, origin or size, including an origin move that
+  keeps the id and pixel size) no longer matches the release, before the helper lookup and again before the
+  reply; the peer, grant and capture checks stay. Drags,
+  scrolls, an older tap's late miss, and an answer that comes once the next touch began also change nothing (the page tells the
   app at the touch, `viewer.touch`, as a touch tap's press and release are sent only at the lift). Android and
   older iPhones never send `focusMiss`, so a hint to them still always means a field; a newer iPhone and an
   older Mac keep the earlier behaviour (no miss, the keyboard stays).

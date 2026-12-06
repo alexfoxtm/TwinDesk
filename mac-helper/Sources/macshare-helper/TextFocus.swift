@@ -7,8 +7,10 @@ import ApplicationServices
 // Without a tap point: is a text field focused (`editable`, `secure`), as before (Android, and an iPhone that
 // does not ask to hear a miss). With one (an iPhone's tap that asked, mac/input.js): `text` also says whether
 // the tap landed in a text field, so a click on blank space or a button while the app keeps its last field
-// focused is a miss. `text` is left out whenever Accessibility could not tell (a failed read anywhere on the
-// way); the phone then keeps its keyboard. A field whose subrole could not be read counts as secure.
+// focused is a miss. `text` is left out whenever Accessibility could not tell (a failed read, a missing role
+// or parent, or AXUnknown that is not a confirmed secure field); the phone then keeps its keyboard and its
+// secure state. A field whose subrole could not be read counts as secure. The frame fallback is only a
+// container or label of the focused field's own window.
 func textFocus(at tap: CGPoint? = nil) -> [String: Bool] {
   guard AXIsProcessTrusted() else { return ["editable": false, "secure": false] }
   let system = AXUIElementCreateSystemWide()
@@ -36,7 +38,10 @@ func textFocus(at tap: CGPoint? = nil) -> [String: Bool] {
 struct TapElement: Equatable {
   let text: Bool
   let secure: Bool?
-  let control: Bool // a button, link, menu item and the like
+  let control: Bool // a button, link, menu, splitter and the like
+  var container = false // a group, label or other non-interactive wrapper
+  var window = false
+  var root = false // the application, the only element that may end a walk
 }
 
 /// What lies under a tap: the hit element and its ancestors, nearest first, up to the focused element or the
@@ -45,13 +50,15 @@ enum TapPath: Equatable {
   case field(focused: Bool, secure: Bool?) // a text field: the focused one, or one taking focus
   case inFocus // inside the focused element, which is not a text field
   case control // a control (not inside a field), even over the focused field's frame
-  case plain // containers, static text and the like, up to the window
+  case plain // a container or label of the focused field's own window
+  case outside // a finished walk in some other window
 }
 
-/// Whether a tap landed in a text field (mac-helper/test/text-focus.swift). `focus`: the focused element, nil
-/// when it could not be read. `area`: the focused field's frame (for one too small to tap, such as a code
-/// editor's hidden input, its nearest ancestor big enough), nil when unknown. nil when it can't tell: a
-/// failure is never a miss. `secure` on a miss is the focused field's, as keys typed by hand still go there.
+/// Whether a tap landed in a text field (mac-helper/test/text-focus.swift, text-focus-walk.swift). `focus`:
+/// the focused element, nil when it could not be read. `area`: the focused field's frame (for one too small
+/// to tap, such as a code editor's hidden input, its nearest ancestor big enough), nil when unknown. nil when
+/// it can't tell: a failure is never a miss, and it does not clear secure. `secure` on a miss is the focused
+/// field's, as keys typed by hand still go there.
 func tapField(focus: TapElement?, path: TapPath?, area: @autoclosure () -> CGRect?, at p: CGPoint)
   -> (text: Bool, secure: Bool)? {
   guard let focus, let path else { return nil }
@@ -60,12 +67,12 @@ func tapField(focus: TapElement?, path: TapPath?, area: @autoclosure () -> CGRec
   switch path {
   case .field(let focused, let secure):
     return (true, focused ? focusSecure : ((secure ?? true) || kept))
-  case .inFocus, .control:
+  case .inFocus, .control, .outside:
     return (false, kept)
   case .plain:
     guard focus.text else { return (false, false) }
     // Some apps hit-test only to a container, and an editor may type through a hidden input: the field's
-    // frame (or its editor's) decides; unreadable, it can't tell.
+    // frame (or its editor's) decides, and only for a container of that same window. Unreadable, it can't tell.
     guard let area = area() else { return nil }
     return area.contains(p) ? (true, focusSecure) : (false, kept)
   }
@@ -93,8 +100,14 @@ private let tapMinSide: CGFloat = 4 // a focused element thinner than this is an
 private let tapTextRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 private let tapControlRoles: Set<String> = [
   kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole, "AXLink",
-  kAXMenuItemRole, kAXMenuBarItemRole, kAXSliderRole, kAXIncrementorRole, kAXDisclosureTriangleRole,
-  kAXColorWellRole, kAXScrollBarRole, kAXValueIndicatorRole,
+  kAXMenuItemRole, kAXMenuBarItemRole, kAXMenuRole, kAXSplitterRole, kAXSliderRole, kAXIncrementorRole,
+  kAXDisclosureTriangleRole, kAXColorWellRole, kAXScrollBarRole, kAXValueIndicatorRole,
+]
+// The frame stands in only for these. A menu, a splitter and anything else interactive is a control above,
+// so a separate floating window's group is not a field just because it covers the editor.
+private let tapContainerRoles: Set<String> = [
+  kAXGroupRole, kAXStaticTextRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXLayoutAreaRole, "AXWebArea",
+  kAXWindowRole, kAXApplicationRole,
 ]
 
 /// An attribute read: its value (nil when the element has none), or a failure.
@@ -136,13 +149,20 @@ private struct AXField {
     return legacySecure
   }
 
-  /// For a tap: nil when the role could not be read.
+  /// For a tap: nil when the role is missing or unreadable, or the element is AXUnknown and its subrole does
+  /// not confirm a secure field. A readable text role whose subrole failed stays a field and counts as secure.
   var element: TapElement? {
-    guard case .value(let r) = role else { return nil }
+    guard case .value(let raw) = role, let role = raw, !role.isEmpty else { return nil }
     var secure: Bool?
-    if case .value(let s) = subrole { secure = s == kAXSecureTextFieldSubrole }
-    return TapElement(text: secure == true || tapTextRoles.contains(r ?? ""), secure: secure,
-                      control: tapControlRoles.contains(r ?? ""))
+    var subroleRead = false
+    if case .value(let s) = subrole {
+      subroleRead = true
+      secure = s == kAXSecureTextFieldSubrole
+    }
+    if role == kAXUnknownRole && !(subroleRead && secure == true) { return nil }
+    return TapElement(text: secure == true || tapTextRoles.contains(role), secure: secure,
+                      control: tapControlRoles.contains(role), container: tapContainerRoles.contains(role),
+                      window: role == kAXWindowRole, root: role == kAXApplicationRole)
   }
 }
 
@@ -159,19 +179,50 @@ private func axParent(_ e: AXUIElement) -> AXRead<AXUIElement> {
 }
 
 private func axPath(from hit: AXUIElement, focused: AXUIElement?) -> TapPath? {
+  let focusWindow = focused.flatMap(axWindow)
   var control = false
+  var window: AXUIElement?
   var next: AXUIElement? = hit
   for _ in 0..<tapDepth {
-    guard let e = next else { return control ? .control : .plain } // the top: nothing above
+    guard let e = next else { return nil }
     let isFocus = focused.map { CFEqual(e, $0) } ?? false
     guard let element = AXField(e).element else { return nil }
+    if element.window { window = e }
     if element.text { return .field(focused: isFocus, secure: element.secure) }
     if isFocus { return .inFocus }
     if element.control { control = true }
-    guard case .value(let parent) = axParent(e) else { return nil }
+    else if !element.container { return nil }
+    switch axParent(e) {
+    case .failed: return nil
+    case .value(nil):
+      // A label or group with no parent is an incomplete walk, not the top. Only the application ends it.
+      guard element.root else { return nil }
+      return axWalkEnd(control: control, window: window, focusWindow: focusWindow, focused: focused)
+    case .value(let parent):
+      next = parent
+    }
+  }
+  return nil
+}
+
+/// The window that owns `start`, or nil when the walk cannot name one. A failed or missing ancestor is not
+/// guessed: the frame fallback must not treat another window as this editor.
+private func axWindow(_ start: AXUIElement) -> AXUIElement? {
+  var next: AXUIElement? = start
+  for _ in 0..<tapDepth {
+    guard let e = next, let element = AXField(e).element else { return nil }
+    if element.window { return e }
+    guard case .value(let parent) = axParent(e), let parent else { return nil }
     next = parent
   }
   return nil
+}
+
+private func axWalkEnd(control: Bool, window: AXUIElement?, focusWindow: AXUIElement?, focused: AXUIElement?) -> TapPath? {
+  if control { return .control }
+  guard focused != nil else { return .plain }
+  guard let focusWindow, let window else { return nil }
+  return CFEqual(window, focusWindow) ? .plain : .outside
 }
 
 private func axFrame(_ e: AXUIElement) -> CGRect? {

@@ -848,6 +848,31 @@ test('an iPhone tap it numbered gets the text-field hint; iPad, view-only and st
     assert.deepStrictEqual(await client.until((m) => m.t === 'screen.textFocus' && m.focus === 7),
       { t: 'screen.textFocus', editable: false, secure: false, focus: 7 });
 
+    const origin = left.bounds.x;
+    // A hub change refreshes the grant from the live origin. Hold that refresh so this checks the
+    // release's own mapping, then put the grant back before the taps below.
+    const refreshGrant = set.syncScopedScreens.bind(set);
+    set.syncScopedScreens = () => {};
+    const injectedBefore = injected.length;
+    tap(client, scoped(), { focus: 11, focusMiss: true });
+    await waitFor(() => {
+      if (!(injected.length > injectedBefore && injected.at(-1)?.ev?.t === T.IN_UP)) return false;
+      left.bounds = { ...left.bounds, x: origin + 40 };
+      return true;
+    }, 'the release is injected, then the origin moves before the lookup');
+    await settle();
+    assert.strictEqual(asks.length, 0, 'same id and pixel size, moved origin: no helper lookup');
+    assert.deepStrictEqual(hints(client).map((m) => m.focus), [5, 7], 'that move sends no miss');
+    left.bounds = { ...left.bounds, x: origin };
+    tap(client, scoped(), { focus: 12, focusMiss: true });
+    await waitFor(() => asks.length === 1, 'the lookup starts on the release mapping');
+    left.bounds = { ...left.bounds, x: origin + 40 };
+    asks.shift()({ editable: true, secure: false, text: false });
+    await settle();
+    assert.deepStrictEqual(hints(client).map((m) => m.focus), [5, 7], 'an in-flight origin move drops the miss');
+    left.bounds = { ...left.bounds, x: origin };
+    set.syncScopedScreens = refreshGrant;
+
     let mark = injected.length;
     tap(client, scoped());
     await waitFor(() => injected.length === mark + 2, 'an unnumbered (iPad) tap still controls the Mac');

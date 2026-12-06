@@ -23,11 +23,29 @@ const focusToken = (msg) => (Number.isSafeInteger(msg?.focus) && msg.focus > 0 ?
 const probesFocus = (os, token) => os === P.OS.ANDROID || (os === P.OS.IOS && token > 0);
 // An iPhone that numbered its tap and says `focusMiss` also hears a miss: `editable: false` when the tap did
 // not land in a text field (blank space or a button, also while the app keeps its last field focused). The
-// helper is told where the tap landed on `target`'s display. Android and an older iPhone never ask, so a hint
-// to them still always means a field (Android's keyboard and an older iPhone's open on any hint). That release
-// carries a number (`probe`, Input.missAt) to the helper, which answers only for a release it really posted.
-const missPoint = (msg, os, token, target) => (os === P.OS.IOS && token > 0 && msg?.focusMiss === true && target?.bounds
-  ? { x: num(msg.x), y: num(msg.y), bounds: target.bounds } : null);
+// helper is told where the tap landed on `target`'s display, copied from the mapping at the release. Android
+// and an older iPhone never ask, so a hint to them still always means a field (Android's keyboard and an
+// older iPhone's open on any hint). That release carries a number (`probe`, Input.missAt) to the helper,
+// which answers only for a release it really posted.
+const boundsOf = (bounds) => {
+  const x = num(bounds?.x), y = num(bounds?.y), width = num(bounds?.width), height = num(bounds?.height);
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+};
+const missPoint = (msg, os, token, target) => {
+  const bounds = boundsOf(target?.bounds);
+  return os === P.OS.IOS && token > 0 && msg?.focusMiss === true && bounds
+    ? { x: num(msg.x), y: num(msg.y), bounds } : null;
+};
+// The display the release was injected on. Compared with the live list before the helper lookup and again
+// before the reply (Direct and Mesh). An origin move counts even when the id and pixel size are unchanged.
+const displayMapping = (target) => {
+  const bounds = boundsOf(target?.bounds);
+  if (!bounds || target?.id == null) return null;
+  return {
+    id: target.id, extra: target.extra ?? null, extraInstance: target.extraInstance ?? null,
+    pixelWidth: target.pixelWidth ?? null, pixelHeight: target.pixelHeight ?? null, ...bounds,
+  };
+};
 
 class Input {
   constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true, webScreen = false } = {}) {
@@ -80,11 +98,27 @@ class Input {
     }
   }
 
-  // missPoint with the number of the release it is for (`probe`): give it to inject() and then to textFocus().
+  // missPoint with the number of the release it is for (`probe`) and the display mapping it was injected on.
   missAt(msg, os, token, target) {
     const at = missPoint(msg, os, token, target);
-    if (at) at.probe = ++this.releaseProbe;
+    if (!at) return null;
+    at.probe = ++this.releaseProbe;
+    at.mapping = displayMapping(target);
     return at;
+  }
+
+  // True when this release's display is still the live one. No snapshot (Android, an older iPhone, a test
+  // display with no id) keeps the peer and grant checks alone.
+  _mappingHeld(mapping) {
+    if (!mapping) return true;
+    const list = this.displays && this.displays.list;
+    if (typeof list !== 'function') return true;
+    const live = list.call(this.displays).find((d) => d && d.id === mapping.id && (d.extra ?? null) === mapping.extra);
+    const bounds = boundsOf(live && live.bounds);
+    return !!bounds && bounds.x === mapping.x && bounds.y === mapping.y &&
+      bounds.width === mapping.width && bounds.height === mapping.height &&
+      (live.pixelWidth ?? null) === mapping.pixelWidth && (live.pixelHeight ?? null) === mapping.pixelHeight &&
+      (live.extraInstance ?? null) === mapping.extraInstance;
   }
 
   inject(msg, target, { swapKeys, meshScreen, scrollAt, probe } = {}) {
@@ -126,14 +160,18 @@ class Input {
 
   // After a tap's release: is a text field focused on the Mac now? Only its role is read (TextFocus.swift),
   // never its text. `token`: the iPhone's tap number, echoed so that phone opens its keyboard for that tap only.
-  // `at` (missPoint): that iPhone also hears a miss; nothing is sent when the helper can't tell.
+  // `at` (missPoint): that iPhone also hears a miss; nothing is sent when the helper can't tell, or when the
+  // live display no longer matches the mapping this release was injected on (removed or moved, before the
+  // lookup and again before the reply). The same peer, grant and capture checks stay in `still`.
   textFocus(still, reply, token = 0, at = null) {
     const request = ++this.focusRequest;
+    const mapping = at ? at.mapping ?? null : null;
+    const query = at ? { x: at.x, y: at.y, bounds: at.bounds, probe: at.probe } : null;
     setTimeout(async () => {
-      const current = () => request === this.focusRequest && still();
+      const current = () => request === this.focusRequest && still() && this._mappingHeld(mapping);
       if (!current()) return;
       try {
-        const focus = await this.helper.request('textFocus', at || {}, 1000);
+        const focus = await this.helper.request('textFocus', query || {}, 1000);
         if (!current()) return;
         const secure = focus.secure === true;
         if (at) {

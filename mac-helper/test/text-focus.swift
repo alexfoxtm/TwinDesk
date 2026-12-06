@@ -39,6 +39,10 @@ struct TapFieldTest {
     precondition(same(tapField(focus: field, path: .control, area: frame, at: blank), (false, false)), "a button")
     precondition(same(tapField(focus: field, path: .control, area: frame, at: inField), (false, false)),
                  "a button over the focused editor")
+    precondition(same(tapField(focus: field, path: .outside, area: frame, at: inField), (false, false)),
+                 "another window over the editor is not the field")
+    precondition(same(tapField(focus: password, path: .outside, area: frame, at: inField), (false, true)),
+                 "another window over a password field stays secure")
     precondition(same(tapField(focus: password, path: .plain, area: frame, at: blank), (false, true)),
                  "blank space while a password field keeps focus: secure")
     precondition(same(tapField(focus: list, path: .inFocus, area: nil, at: blank), (false, false)), "inside a focused list")

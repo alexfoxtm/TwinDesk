@@ -93,4 +93,52 @@ async function iphoneMiss() {
     assert.deepEqual(g.sent, [], 'and never a miss');
   }
 }
-(async () => { await main(); await failure(); await iphone(); await iosRefused(); await iphoneMiss(); console.log('keyboard-focus: ok'); })().catch(error => { console.error(error); process.exitCode = 1; });
+// The release's display mapping (id, origin and size) is checked before the helper lookup and again before
+// the reply. Moving the display without changing its id or pixel size, or removing it, sends nothing.
+async function displayMapping() {
+  const bounds = { x: 0, y: 0, width: 800, height: 600 };
+  const row = (id, x) => ({ id, bounds: { ...bounds, x }, pixelWidth: 800, pixelHeight: 600 });
+  let inventory = [row(2, 0)];
+  const displays = {
+    target: () => inventory.find((d) => d.id === 2) || inventory[0] || null,
+    list: () => inventory.map((d) => ({ ...d, bounds: { ...d.bounds } })),
+  };
+  const server = new EventEmitter(), sent = [];
+  const ctx = { deviceId: 'phone', os: 'ios', authed: true, ws: {} };
+  Object.defineProperty(server, 'current', { get: () => ({ ...ctx }) });
+  server.sendToClient = (message) => sent.push(message);
+  let releaseReply;
+  const helper = {
+    send() {},
+    request() { return new Promise((resolve) => { releaseReply = () => resolve({ editable: true, secure: false, text: false }); }); },
+  };
+  new Input(server, helper, displays, { enabled: () => true });
+  const up = (focus) => server.emit('t:in.mu', { t: 'in.mu', b: 0, x: 0.2, y: 0.3, focus, focusMiss: true }, ctx);
+  const quiet = async (ms = 180) => { await new Promise((resolve) => setTimeout(resolve, ms)); };
+  up(1);
+  inventory = [row(2, 800)];
+  await quiet();
+  assert.strictEqual(releaseReply, undefined, 'an origin move before the lookup asks nothing');
+  assert.deepEqual(sent, []);
+  inventory = [row(2, 0)];
+  up(2);
+  inventory = [row(1, 0)];
+  await quiet();
+  assert.strictEqual(releaseReply, undefined, 'a removed display asks nothing');
+  inventory = [row(2, 0)];
+  up(3);
+  await quiet();
+  assert.strictEqual(typeof releaseReply, 'function', 'the lookup starts while the mapping holds');
+  inventory = [row(2, 800)];
+  releaseReply();
+  await Promise.resolve();
+  assert.deepEqual(sent, [], 'an origin move during the reply sends nothing');
+  inventory = [row(2, 0)];
+  releaseReply = undefined;
+  up(4);
+  await quiet();
+  releaseReply();
+  await Promise.resolve();
+  assert.deepEqual(sent, [{ t: 'screen.textFocus', editable: false, secure: false, focus: 4 }], 'the same mapping still answers');
+}
+(async () => { await main(); await failure(); await iphone(); await iosRefused(); await iphoneMiss(); await displayMapping(); console.log('keyboard-focus: ok'); })().catch(error => { console.error(error); process.exitCode = 1; });

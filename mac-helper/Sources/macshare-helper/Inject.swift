@@ -101,14 +101,18 @@ final class Injector {
     }
   }
 
-  func mouse(_ type: CGEventType, at p: CGPoint, button b: Int, clickState: Int64? = nil) {
-    let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: cgButton(b))
+  /// True only when the event was allocated and posted. `CGEvent` is nullable; a nil event is not a click,
+  /// and `TapRelease` must not answer one (mac/input.js, both Direct and Mesh).
+  @discardableResult
+  func mouse(_ type: CGEventType, at p: CGPoint, button b: Int, clickState: Int64? = nil) -> Bool {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: cgButton(b)) else { return false }
     // P.BUTTON: 0 left, 1 right, 2 middle, 3 back, 4 forward -> CG button numbers 0, 1, 2, 3, 4.
-    e?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(b))
-    if let c = clickState { e?.setIntegerValueField(.mouseEventClickState, value: c) }
-    e?.flags = flags
-    if let e = e { pen.decorate(e, at: p) }
+    e.setIntegerValueField(.mouseEventButtonNumber, value: Int64(b))
+    if let c = clickState { e.setIntegerValueField(.mouseEventClickState, value: c) }
+    e.flags = flags
+    pen.decorate(e, at: p)
     post(e)
+    return true
   }
 
   private func point(_ ev: [String: Any], _ bounds: CGRect) -> CGPoint { Self.point(ev, in: bounds) }
@@ -155,7 +159,8 @@ final class Injector {
     }
   }
 
-  /// Button down/up at `p`, with the click count macOS expects for double/triple clicks. True when posted.
+  /// Button down/up at `p`, with the click count macOS expects for double/triple clicks. True only when that
+  /// mouse event was allocated and posted. A nil release is not a posted tap.
   @discardableResult
   func button(_ b: Int, down: Bool, at p: CGPoint) -> Bool {
     // Move windows (Grab.swift): the move key and an injected click grab a window, the same as here.
@@ -171,12 +176,10 @@ final class Injector {
       lastDown = (now, p, b, count)
       clickCount[b] = count
       heldButtons.insert(b)
-      mouse(mouseType(b, down: true), at: p, button: b, clickState: count)
-    } else {
-      guard heldButtons.remove(b) != nil else { return false }
-      mouse(mouseType(b, down: false), at: p, button: b, clickState: clickCount[b] ?? 1)
+      return mouse(mouseType(b, down: true), at: p, button: b, clickState: count)
     }
-    return true
+    guard heldButtons.remove(b) != nil else { return false }
+    return mouse(mouseType(b, down: false), at: p, button: b, clickState: clickCount[b] ?? 1)
   }
 
   /// Scroll in DOM sign (positive dy = see content further down); pixels, or lines (wheel notches).
