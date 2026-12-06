@@ -40,7 +40,7 @@ final class Screen: Feature {
     private(set) var displayNote = ""
     private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
     private var keyboard = NativeKeyboard()
-    private var heldKeys = Set<String>() // native key presses sent and not yet released
+    private var heldKeys = HeldKeys() // native key presses sent and not yet released, and whom they went to
     weak var keyProxy: KeyProxy? // KeyProxyView's view while the viewer is up
     // The computer started sharing by itself while we're in front: the page opens the viewer.
     var autoOpen = false
@@ -304,7 +304,7 @@ final class Screen: Feature {
 
     /// The bar's Keyboard button.
     func toggleKeyboard() {
-        if keyboardOpen { keyboard.close() } else { _ = keyboard.openByHand(scope: typingScope, now: now) }
+        if keyboardOpen { keyboard.close() } else { _ = keyboard.openByHand(scope: typingScope) }
         applyKeyboard()
         core.changed()
     }
@@ -488,19 +488,28 @@ final class Screen: Feature {
         }
     }
 
+    // Whom a native key goes to: this link and the Mac's input grant (none without epochs).
+    private var keyOwner: HeldKeys.Owner? {
+        guard let link = core.link.sessionID else { return nil }
+        let epoch = inputPolicy?["inputEpoch"] as? Int
+        return HeldKeys.Owner(link: link, session: epoch == nil ? nil : inputPolicy?["session"] as? Int, inputEpoch: epoch)
+    }
+
     // A key press goes to the Mac only while the keyboard is open for the picture showing now (Stop, a lost
-    // picture, input off or another grant closes it); a release goes for a press that went, so no key stays held.
+    // picture, input off or another grant closes it); a release goes for a press that went, to the same grant
+    // only, so no key stays held and none is released for another owner.
     func key(_ code: String, _ down: Bool) {
         guard let host else { return }
+        let owner = keyOwner
         if down {
-            guard keyboardOpen else { return closeKeyboard() }
-            heldKeys.insert(code)
-        } else if heldKeys.remove(code) == nil {
+            guard keyboardOpen, let owner else { return closeKeyboard() }
+            heldKeys.press(code, to: owner)
+        } else if !heldKeys.release(code, to: owner) {
             return
         }
         var m = msg(down ? "in.kd" : "in.ku", ["code": code])
-        if let policy = inputPolicy, let epoch = policy["inputEpoch"] as? Int {
-            m["session"] = policy["session"]
+        if let owner, let epoch = owner.inputEpoch {
+            m["session"] = owner.session
             m["inputEpoch"] = epoch
         }
         sendViewerInput(m, from: host)

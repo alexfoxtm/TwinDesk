@@ -182,7 +182,8 @@ gives it an app display).
   drag's or a cancelled touch's), and an iPhone numbers it (`focus` on that in.mu) only while it may control
   this Mac's screen in front of the person with no hardware keyboard; the Mac echoes the number. The answer
   for the latest tap, on the same link, computer, input grant and showing capture, within 2.5 s, opens the
-  iPhone's own keyboard (KeyProxy) at once, once; one not yet on screen when a newer press comes is dropped.
+  iPhone's own keyboard (KeyProxy) at once, once; one not yet on screen when a newer press comes is dropped,
+  and a lost picture drops the tap waited on, also when the same picture plays again.
   An iPad never numbers a tap, so its viewer and the iPad view-only policy are unchanged. The Mac asks only
   after input it accepted and injected (Direct: the current authenticated peer with Receive input on;
   Multi-device: the stream's input grant and owner), so a view-only viewer never gets the hint, and a grant
@@ -190,11 +191,13 @@ gives it an app display).
 - **The viewer's keyboard** (iOS, `NativeKeyboard` in `TextFocus.swift`, `Screen.applyKeyboard`): the Keyboard
   button is there only while this viewer's picture shows and it may control the Mac. The keyboard types only
   into the picture it was opened for: Stop, sharing off, a lost picture, Receive input off, a new grant or
-  link closes it, and a key press after that is not sent (a key still held is released). On an iPhone, any
-  press while it is open may move the Mac's focus, so it turns secure (no suggestions, nothing learned, no
-  third-party keyboard) at once, also for keys typed before the Mac answers, and turns back only when the Mac
-  confirms the latest tap's field is not a password field. A tap the Mac never answers (plain text, an older
-  Mac) leaves it secure. The page's own input (pointer, the page's hardware keys) is unchanged.
+  link closes it, and a key press after that is not sent (a key still held is released, only to the link
+  and grant its press went to; the Mac releases a replaced grant's keys itself). On an iPhone, any press may
+  move the Mac's focus, so the keyboard turns secure (no suggestions, nothing learned, no third-party
+  keyboard) at once, or when next opened by hand, also for keys typed before the Mac answers, and turns back
+  only when the Mac confirms the latest tap's field is not a password field. A tap the Mac never answers
+  (plain text, an older Mac) leaves it secure, also after hiding it, Stop or the answer's time passing. The
+  page's own input (pointer, the page's hardware keys) is unchanged.
 
 ## Dock (Android and iOS viewers of a Mac)
 

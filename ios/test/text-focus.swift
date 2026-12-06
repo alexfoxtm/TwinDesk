@@ -153,8 +153,17 @@ struct TextFocusTest {
         check(!k.typing(in: nil, now: 10.4), "no picture showing (Stop, lost frames, input off): no typing")
         k.retire(unless: nil)
         check(k.open == nil && !k.typing(in: scope, now: 10.5), "and it closes, also if the same picture returns")
+        // The picture lost and back (the same capture) before a tap's answer: the answer opens nothing, a new tap does.
         k = NativeKeyboard()
-        _ = k.openByHand(scope: scope, now: 10)
+        n = tap(&k, at: 10)
+        k.retire(unless: nil)
+        k.retire(unless: scope)
+        check(!k.answer(n, secure: false, scope: scope, now: 10.3, allowed: true) && k.open == nil,
+              "a tap from before a lost picture is not answered after it plays again")
+        n = tap(&k, at: 11)
+        check(k.answer(n, secure: false, scope: scope, now: 11.3, allowed: true) && !k.secure, "a new tap opens it, ordinary")
+        k = NativeKeyboard()
+        _ = k.openByHand(scope: scope)
         k.shown()
         k.retire(unless: others[3])
         check(k.open == nil, "a new grant closes the keyboard opened by hand")
@@ -165,27 +174,51 @@ struct TextFocusTest {
 
         // The Keyboard button: only with a picture; secure while a tap's field is unknown or a password field.
         k = NativeKeyboard()
-        check(!k.openByHand(scope: nil, now: 10) && k.open == nil, "no picture: the button opens nothing")
-        check(k.openByHand(scope: scope, now: 10) && !k.secure && k.typing(in: scope, now: 99), "ordinary by default, no deadline")
+        check(!k.openByHand(scope: nil) && k.open == nil, "no picture: the button opens nothing")
+        check(k.openByHand(scope: scope) && !k.secure && k.typing(in: scope, now: 99), "ordinary by default, no deadline")
         k.close()
         n = tap(&k, at: 20)
-        check(k.openByHand(scope: scope, now: 20.1) && k.secure, "secure while the tap's field is unknown")
+        check(k.openByHand(scope: scope) && k.secure, "secure while the tap's field is unknown")
         k.close()
         check(k.answer(n, secure: true, scope: scope, now: 20.3, allowed: true), "a password field answer opens it")
         k.close()
-        check(k.openByHand(scope: scope, now: 25) && k.secure, "reopened by hand on that field: secure")
+        check(k.openByHand(scope: scope) && k.secure, "reopened by hand on that field: secure")
         k.close()
         n = tap(&k, at: 30)
         _ = k.answer(n, secure: false, scope: scope, now: 30.3, allowed: true)
         k.close()
-        check(k.openByHand(scope: scope, now: 35) && !k.secure, "on an ordinary field: ordinary")
+        check(k.openByHand(scope: scope) && !k.secure, "on an ordinary field: ordinary")
+        // A tap never answered (a password field on an older Mac, a lost answer): hidden, its deadline passed,
+        // Stop, reopened by hand: still secure, also against a late answer, until the latest tap's says ordinary.
+        k.close()
+        n = tap(&k, at: 40)
+        k.close()
+        k.reset()
+        check(k.openByHand(scope: scope) && k.secure, "an unanswered tap's field stays secure when reopened by hand")
+        check(!k.answer(n, secure: false, scope: scope, now: 43, allowed: true) && k.secure, "a late ordinary answer leaves it secure")
+        n = tap(&k, at: 50)
+        check(k.answer(n, secure: false, scope: scope, now: 50.3, allowed: true) && !k.secure, "a fresh ordinary answer makes it ordinary")
 
         // An iPad (or a hardware keyboard): never asks, and a press never makes its keyboard secure.
         k = NativeKeyboard()
-        _ = k.openByHand(scope: scope, now: 10)
+        _ = k.openByHand(scope: scope)
         k.shown()
         check(tap(&k, at: 11, allowed: false) == -1 && !k.secure && k.typing(in: scope, now: 11.1),
               "not allowed: no number, the keyboard stays as it is")
+
+        // A held key's release goes only to the link and grant its press went to (also after Stop).
+        var held = HeldKeys()
+        let grant9 = HeldKeys.Owner(link: link, session: 7, inputEpoch: 9)
+        held.press("KeyB", to: grant9)
+        check(!held.release("KeyB", to: HeldKeys.Owner(link: link, session: 7, inputEpoch: 10)), "not to a new grant")
+        check(!held.release("KeyB", to: grant9), "and it is gone")
+        held.press("KeyB", to: grant9)
+        check(!held.release("KeyB", to: HeldKeys.Owner(link: UUID(), session: 7, inputEpoch: 9)), "not on a new link")
+        held.press("KeyB", to: grant9)
+        check(held.release("KeyB", to: grant9) && !held.release("KeyB", to: grant9), "to its own grant, once")
+        let direct = HeldKeys.Owner(link: link, session: nil, inputEpoch: nil)
+        held.press("ShiftLeft", to: direct)
+        check(held.release("ShiftLeft", to: direct) && !held.release("KeyX", to: direct), "Direct, and only a key pressed")
 
         if failures > 0 { exit(1) }
         print("text-focus: ok")

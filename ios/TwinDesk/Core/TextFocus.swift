@@ -4,7 +4,8 @@
 //
 // Scope: the keyboard types only into the picture it was opened for, on the same link, computer, input
 // grant and capture (the one whose frames are showing). Stop, a lost picture, a new grant or link closes
-// it, and a key press outside its scope is not sent.
+// it and drops the tap waited on (also when the same picture plays again), and a key press outside its scope
+// is not sent. A key still held is released only to the link and grant its press went to (HeldKeys).
 //
 // A tap in a field: the viewer page marks a deliberate tap's release (`tap`, viewer.js), never a drag's or
 // a cancelled touch's; the iPhone numbers that release (`focus`). After injecting it the Mac checks whether
@@ -12,9 +13,10 @@
 // answers screen.textFocus {focus, secure}. Only the latest tap's answer, on the same scope, within 2.5 s,
 // opens the keyboard, once, and right away: an answer not yet on screen when a newer press comes is dropped.
 //
-// Secure: while the keyboard is open, any press may move the Mac's focus, so the keyboard turns secure (no
-// suggestions, nothing learned, no third-party keyboard) and turns back only when the Mac confirms the
-// latest tap's field is not a password field. Keys typed meanwhile keep that check. Screen.swift decides
+// Secure: any press may move the Mac's focus, so the keyboard turns secure (no suggestions, nothing learned,
+// no third-party keyboard), now or when next opened by hand, and turns back only when the Mac confirms the
+// latest tap's field is not a password field. Keys typed meanwhile keep that check, and hiding the keyboard,
+// Stop or the answer's deadline passing keep it secure. Screen.swift decides
 // who may ask (`allowed`: an iPhone without a hardware keyboard, in front); an iPad never asks, so its
 // keyboard opens and types only by hand, as before, and never turns secure by itself.
 import Foundation
@@ -36,8 +38,6 @@ struct TextFocusProbe {
     private var pending: (token: Int, scope: TextFocusScope, at: Double)?
     private var last = 0
 
-    /// A numbered tap still within its answer time.
-    func waiting(_ now: Double) -> Bool { pending.map { now - $0.at <= Self.answerSeconds } ?? false }
     var deadline: Double? { pending.map { $0.at + Self.answerSeconds } }
 
     /// A message on its way to the Mac. Returns the number to send as its `focus` when it is the release of
@@ -83,6 +83,12 @@ struct TextFocusProbe {
         return true
     }
 
+    /// The scope changed (or ended): a press or tap in another one no longer counts, also when it comes back.
+    mutating func retire(unless scope: TextFocusScope?) {
+        if let d = down, d.scope != scope { down = nil }
+        if let p = pending, p.scope != scope { pending = nil }
+    }
+
     mutating func reset() {
         down = nil
         pending = nil
@@ -110,7 +116,9 @@ struct NativeKeyboard {
 
     private(set) var open: Open?
     private var probe = TextFocusProbe()
-    private var known: (scope: TextFocusScope, secure: Bool)? // the latest tap's checked field
+    // The Mac's field may be a password field: since a press (or another display or desktop) until the latest
+    // tap's answer says it is not, or that answer said it is. Closing, Stop and a missed answer keep it.
+    private var fieldSecure = false
 
     var secure: Bool { open?.secure ?? false }
 
@@ -131,7 +139,7 @@ struct NativeKeyboard {
     mutating func focusMayChange(allowed: Bool) {
         if let o = open, o.auto, !o.shown { open = nil }
         guard allowed else { return }
-        known = nil
+        fieldSecure = true
         if open != nil { open?.secure = true }
     }
 
@@ -139,17 +147,16 @@ struct NativeKeyboard {
     mutating func answer(_ token: Int, secure: Bool, scope: TextFocusScope?, now: Double, allowed: Bool) -> Bool {
         let deadline = probe.deadline
         guard probe.accept(token, scope: scope, now: now, allowed: allowed), let scope, let deadline else { return false }
-        known = (scope, secure)
+        fieldSecure = secure
         if open?.scope == scope { open?.secure = secure }
         else { open = Open(scope: scope, secure: secure, auto: true, shown: false, deadline: deadline) }
         return true
     }
 
-    /// The Keyboard button: open for this scope, secure while a tap's field is unknown or a password field.
-    mutating func openByHand(scope: TextFocusScope?, now: Double) -> Bool {
+    /// The Keyboard button: open for this scope, secure while the Mac's field is unknown or a password field.
+    mutating func openByHand(scope: TextFocusScope?) -> Bool {
         guard let scope else { return false }
-        let secure = probe.waiting(now) || (known?.scope == scope && known?.secure == true)
-        open = Open(scope: scope, secure: secure, auto: false, shown: false, deadline: .infinity)
+        open = Open(scope: scope, secure: fieldSecure, auto: false, shown: false, deadline: .infinity)
         return true
     }
 
@@ -157,9 +164,10 @@ struct NativeKeyboard {
 
     mutating func close() { open = nil }
 
-    /// The scope changed (or ended): an open keyboard for another one closes.
+    /// The scope changed (or ended): an open keyboard, and the tap waited on, for another one end.
     mutating func retire(unless scope: TextFocusScope?) {
         if let o = open, o.scope != scope { open = nil }
+        probe.retire(unless: scope)
     }
 
     /// The tap waited on, and an answer's keyboard not yet shown, no longer count (the app went away).
@@ -171,6 +179,29 @@ struct NativeKeyboard {
     mutating func reset() {
         probe.reset()
         open = nil
-        known = nil
     }
+}
+
+/// Native key presses sent and not yet released, each with the input owner it went to. A release goes only
+/// to that owner while it is still the current one (also after Stop); after a new grant or link it is
+/// dropped, never sent to the new owner, which may hold the same key (the Mac releases the keys of a replaced
+/// grant or a closed peer itself: mac/mesh/streams.js _syncScreenInput, mac/input.js releaseAll).
+struct HeldKeys {
+    struct Owner: Equatable {
+        let link: UUID // the link session
+        let session: Int? // the Mac's input grant (stream.input session and inputEpoch); nil without epochs
+        let inputEpoch: Int?
+    }
+
+    private var owners: [String: Owner] = [:]
+
+    mutating func press(_ code: String, to owner: Owner) { owners[code] = owner }
+
+    /// True when `code`'s release goes to `current`: its press went there.
+    mutating func release(_ code: String, to current: Owner?) -> Bool {
+        guard let owner = owners.removeValue(forKey: code) else { return false }
+        return owner == current
+    }
+
+    mutating func removeAll() { owners.removeAll() }
 }
