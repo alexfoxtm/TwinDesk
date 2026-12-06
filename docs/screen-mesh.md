@@ -113,6 +113,16 @@ it.
   Multi-device an explicit display pick for that device wins on the Mac. An older Mac starts in Mirror, as
   before. While extending, the iPad, the Duo and the Fold send each new pane (debounced) so slot 0 follows
   rotation, a fold and Split View; on an older Mac the iPad keeps sending its landscape screen size.
+- **Slot 0 is the phone's** (`mac/displays.js` `phoneOnSlot0`, `mac/test/slot-guard.js`): while a phone
+  or tablet viewer shows slot 0, other users do not take it. Apps › Open on a virtual display opens on the
+  shared screen instead (no new `apps-open` hold), and Move windows parks a window past the screens' edge
+  instead of on slot 0. Nothing already on slot 0 is moved off it. Only a phone's own pane reshapes it: a
+  computer's viewer never does, and Web Extend works only while sharing is off. In Multi-device a phone
+  that picked TwinDesk's display shapes it too (one that picked a real display does not), and a new
+  shape reaches slot 0 while anything holds it, not only in the shared Extend mode.
+- **Not done: corner placement.** The helper does not arrange displays, so slot 0 sits where macOS puts
+  it (macOS remembers the arrangement per slot). The Mac's own mouse and keyboard still win over a
+  phone's input (local-input preemption is unchanged).
 - **Mirror and a second device** (`ExtendShape.viewScale`, `ScreenStart.viewScale`): when the picture
   is not the pane's shape (Mirror of a real screen, or slot 0 shaped by the device used last), the
   viewer fills the pane with no bars and pans to show the rest. Fit and Actual size are one tap away:

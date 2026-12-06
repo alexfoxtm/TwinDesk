@@ -100,8 +100,11 @@ class Stream extends EventEmitter {
       this.viewerSocket = on ? c?.conn : null;
       this.viewerUsesInputEpoch = usesInputEpoch;
       this.viewerUsesDisplayPicker = picker;
-      // A scoped viewer must not resize the shared virtual display.
-      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && !this.choice?.extra && !this.viewerPicked && on && msg.width > 0 && msg.height > 0) {
+      // A phone or tablet viewer: slot 0 is its own while it shows it (displays.js phoneOnSlot0).
+      this.displays.phoneView?.(this, c && P.isPhoneOs(c.os) && on ? () => (this.active ? this.active.displayId : null) : null);
+      // A scoped viewer must not resize the shared virtual display. A phone that picked a real display
+      // does not either; one that picked TwinDesk's own display (slot 0) shapes it like its pane.
+      if (c && P.isPhoneOs(c.os) && !this.scopedScreen && !this.choice?.extra && (!this.viewerPicked || this.choice?.mode === 'virtual') && on && msg.width > 0 && msg.height > 0) {
         displayOverrideOwner.set(this.displays, this);
         this.displays.setOverride({ width: msg.width | 0, height: msg.height | 0 });
       }
@@ -122,6 +125,7 @@ class Stream extends EventEmitter {
     server.on(`t:${P.T.SCREEN_CTL}`, (msg, ctx) => this._scopedControl(msg, ctx));
     server.on('closed', () => {
       clearTimeout(this.policyTimer);
+      this.displays.phoneView?.(this, null);
       this.viewer = null;
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;

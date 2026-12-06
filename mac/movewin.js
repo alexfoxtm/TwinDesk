@@ -28,7 +28,8 @@ async function moveOut(as, wid, pid) {
   const made = Promise.resolve(as._holdDisplay && as._holdDisplay()).catch(() => {});
   await Promise.all([new Promise((r) => setTimeout(r, 60)), Promise.race([made, new Promise((r) => setTimeout(r, 4000))])]);
   if (!as.moved.has(wid)) return true;
-  const vb = (as.displays && as.displays.virtualBounds()) || as._edge();
+  // Not onto a virtual display a phone or tablet is showing (displays.js parkBounds).
+  const vb = (as.displays && (as.displays.parkBounds ? as.displays.parkBounds() : as.displays.virtualBounds())) || as._edge();
   as.helper.request('appPlace', { wid, x: vb.x + 40, y: vb.y + 60 }).catch(() => {});
   return true;
 }

@@ -40,6 +40,8 @@ class Displays extends EventEmitter {
     this.extraSupport = null;
     this.pickerHolds = new Set();
     this.holds = new Set(); // reasons it is needed without screen sharing ('apps': app windows streamed from it)
+    // Phone and tablet viewers of this Mac's screen: owner -> () => the display id it shows now (or null).
+    this.phoneViewers = new Map();
     this.virtualError = null;
     this.applying = null;
     this.changeTimer = null;
@@ -232,7 +234,9 @@ class Displays extends EventEmitter {
     if (JSON.stringify(next) === JSON.stringify(this.override || null)) return;
     this.override = next;
     const v = this.getSettings().virtual;
-    if (v.enabled && this.getSettings().sharing.on) this.applyVirtual();
+    // Also while slot 0 is up for another reason (a phone that picked it in Multi-device holds it with
+    // the shared mode on Mirror), so the phone's new shape reaches it now.
+    if ((v.enabled && this.getSettings().sharing.on) || this.virtualId !== null) this.applyVirtual();
   }
 
   // Create, re-create or remove the virtual display to match settings.virtual. Serialized.
@@ -529,6 +533,27 @@ class Displays extends EventEmitter {
     if (on) this.holds.add(reason);
     else this.holds.delete(reason);
     return this.applyVirtual();
+  }
+
+  // A phone or tablet viewer opened (shows: () => the display id it captures now) or closed (null).
+  phoneView(owner, shows) {
+    if (typeof shows === 'function') this.phoneViewers.set(owner, shows);
+    else this.phoneViewers.delete(owner);
+  }
+
+  // Slot 0 is on a phone or tablet right now. Then other users do not take it: Apps › Open on a
+  // virtual display opens on the shared screen instead ('apps-open' is not held), and Move windows parks
+  // past the screens' edge. Nothing is moved off it, and only a phone's own pane reshapes it.
+  phoneOnSlot0() {
+    if (this.virtualId === null) return false;
+    for (const shows of this.phoneViewers.values()) if (shows() === this.virtualId) return true;
+    return false;
+  }
+
+  // Where Move windows parks a window: the virtual display, unless a phone or tablet shows it (null:
+  // past the screens' edge, appsend.js _edge).
+  parkBounds() {
+    return this.phoneOnSlot0() ? null : this.virtualBounds();
   }
 
   // The virtual display's bounds (points), or null.

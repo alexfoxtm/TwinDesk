@@ -69,6 +69,8 @@ class Stream extends EventEmitter {
       const on = !!msg.accept;
       // A phone's viewer says how big it is: Extend becomes a screen of that shape.
       const c = this.server.current;
+      // A phone or tablet viewer: slot 0 is its own while it shows it (displays.js phoneOnSlot0).
+      this.displays.phoneView?.(this, c && P.isPhoneOs(c.os) && on ? () => (this.active ? this.active.displayId : null) : null);
       if (c && P.isPhoneOs(c.os) && on && msg.width > 0 && msg.height > 0) {
         this.phoneSize = { width: msg.width | 0, height: msg.height | 0 };
         this.displays.setOverride(this.phoneSize);
@@ -81,6 +83,7 @@ class Stream extends EventEmitter {
       else this._stopWindow(this.getSettings().sharing.on ? 'no viewer' : 'off');
     });
     server.on('closed', () => {
+      this.displays.phoneView?.(this, null);
       if (!server.current || !P.isPhoneOs(server.current.os)) {
         this.phoneSize = null;
         this.displays.setOverride(null);

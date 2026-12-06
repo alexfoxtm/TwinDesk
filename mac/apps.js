@@ -176,9 +176,17 @@ class Apps extends EventEmitter {
   // Apps › Open on a virtual display (apps.onVirtual, off by default): in Mirror mode the
   // virtual display is held, and shared, while this Mac's apps are open there (displays.js
   // 'apps-open'). Off, apps open on the shared display as they always did. Extend mode is unchanged.
+  // While a phone or tablet shows the virtual display, apps open on the shared screen instead: nothing
+  // moves onto the phone's picture by itself (displays.js phoneOnSlot0).
   _holdVirtual(on) {
     const s = this.getSettings();
     if (on && (!s.apps.onVirtual || s.virtual.enabled)) return;
+    if (on && !this.holdingVirtual && this.displays.phoneOnSlot0 && this.displays.phoneOnSlot0()) {
+      if (!this.phoneNoted) console.log('[apps] the virtual display is on a phone or tablet: apps open on the shared screen');
+      this.phoneNoted = true;
+      return;
+    }
+    this.phoneNoted = false;
     if (!!this.holdingVirtual === on || !this.displays.hold) return;
     this.holdingVirtual = on;
     this.displays.hold('apps-open', on).catch(() => {});

@@ -923,6 +923,33 @@ test('iPad stream input retires on policy, Stop, remap and socket replacement', 
   }
 });
 
+test('a phone that picked TwinDesk\'s display shapes it, and other users do not take it', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, nativeDisplays } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.apps = { onVirtual: true };
+    const phone = await pairPhone(A, { name: 'Fold' });
+    await helloPhone(phone.client, phone);
+    await waitFor(() => set.byId.has(phone.id), 'the phone has a stream');
+    const st = set.byId.get(phone.id);
+    // Multi-device: the phone picked TwinDesk's display; the shared mode stays Mirror (a picker hold).
+    await displays.hold(st, true, true);
+    assert.strictEqual(set.setTarget(phone.id, { mode: 'virtual' }, { fromViewer: true }).ok, true);
+    assert.strictEqual(st.viewerPicked, true);
+    phone.client.send({ t: T.SCREEN_POLICY, accept: true, width: 1080, height: 2520 }); // Fold cover
+    await waitFor(() => nativeDisplays.get(0)?.size.width === 540, 'slot 0 takes the phone\'s shape');
+    assert.deepStrictEqual(nativeDisplays.get(0).size, { width: 540, height: 1260 });
+    await waitFor(() => st.active?.displayId === displays.virtualId, 'the phone shows slot 0');
+    assert.strictEqual(displays.phoneOnSlot0(), true);
+    assert.strictEqual(displays.parkBounds(), null, 'Move windows parks past the edge');
+    phone.client.send({ t: T.SCREEN_POLICY, accept: false });
+    await waitFor(() => !displays.phoneOnSlot0(), 'the phone viewer closed');
+  } finally {
+    close(A);
+  }
+});
+
 async function attachIpad(A, slot) {
   const name = `iPad ${slot}`;
   const paired = await pairPhone(A, { name, os: P.OS.IOS });
