@@ -231,6 +231,8 @@ class IdleWiringTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 val ctl = sent.filter { it.optString("t") == "screen.ctl" && it.optBoolean("share") }
                 assertEquals(1, ctl.size)
+                // Mirror fills the pane unless this viewer saved Fit or Actual size.
+                assertEquals("fill", core.screen.viewScale)
                 return ctl.single().optString("mode")
             } finally {
                 core.screen.detach(viewer)

@@ -1135,5 +1135,8 @@
   "now": "jetzt",
   "{h} h": "{h} Std.",
   "{h} h {m} min": "{h} Std. {m} Min.",
-  "{n} min": "{n} Min."
+  "{n} min": "{n} Min.",
+  "Fill": "Ausfüllen",
+  "Fit": "Einpassen",
+  "Actual size": "Originalgröße"
 }

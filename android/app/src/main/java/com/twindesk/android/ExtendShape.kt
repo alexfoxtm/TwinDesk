@@ -19,4 +19,10 @@ object ExtendShape {
         extendFill && "extend" in offered -> "extend"
         else -> offered.firstOrNull() ?: "mirror"
     }
+
+    // How the picture sits in the viewer when the Mac's display is not this pane's shape (Mirror of the
+    // real screen, or slot 0 shaped by another device): Fill (no bars, pan to see the rest) unless this
+    // viewer's own saved Fit or Actual. viewer.js keeps Fit for an app that sends no viewScale.
+    val scalePresets = setOf("fill", "fit", "actual")
+    fun viewScale(saved: String): String = saved.takeIf { it in scalePresets } ?: "fill"
 }

@@ -215,6 +215,14 @@ struct ViewerScreen: View {
                     }
                     if s.sharing { barButton(tr("Stop"), folded: folded) { s.control(share: false) } }
                 }
+                // How the picture sits when the display is not this pane's shape: Fill (pan to see the
+                // rest) by default, Fit one tap away. In Extend on a Mac that shapes it, both are the same.
+                if s.sharing && core.host?.os == "mac" {
+                    ForEach(ScreenStart.scalePresets, id: \.self) { preset in
+                        barButton(preset == "fill" ? tr("Fill") : preset == "fit" ? tr("Fit") : tr("Actual size"),
+                                  selected: s.viewScale == preset, folded: folded) { s.setViewScale(preset) }
+                    }
+                }
                 if s.sharing && !s.displays.isEmpty {
                     barButton(tr("Displays & desktops"), icon: "display", folded: folded) {
                         keyboard = false

@@ -1135,5 +1135,8 @@
   "now": "ahora",
   "{h} h": "{h} h",
   "{h} h {m} min": "{h} h {m} min",
-  "{n} min": "{n} min"
+  "{n} min": "{n} min",
+  "Fill": "Rellenar",
+  "Fit": "Ajustar",
+  "Actual size": "Tamaño real"
 }

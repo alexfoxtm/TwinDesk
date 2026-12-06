@@ -1135,5 +1135,8 @@
   "now": "şimdi",
   "{h} h": "{h} sa",
   "{h} h {m} min": "{h} sa {m} dk",
-  "{n} min": "{n} dk"
+  "{n} min": "{n} dk",
+  "Fill": "Doldur",
+  "Fit": "Sığdır",
+  "Actual size": "Gerçek boyut"
 }

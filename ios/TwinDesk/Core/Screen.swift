@@ -29,6 +29,8 @@ final class Screen: Feature {
     private var inputPolicy: JSON?
     private(set) var viewing = false
     private(set) var size: (Int, Int)?
+    // The viewer's scale (fill, fit, actual, or custom after a pinch) while it shows a Mac's screen.
+    private(set) var viewScale = "fill"
     private(set) var autoOpened = false
     private var host: WebHost?
     private var viewerComputer: String?
@@ -80,6 +82,7 @@ final class Screen: Feature {
     var sound: Bool { core.store.flag("screen.sound", false) }
     var smooth: Bool { core.store.flag("screen.smooth", false) }
     var pen: Bool { core.store.flag("screen.pen", true) }
+    private var savedScale: String { ScreenStart.viewScale(saved: core.store.string("screen.viewScale", "")) }
     var penFast: Bool { core.store.flag("screen.penFast", false) } // Fast writing: the Pencil's samples batched (viewer.js)
 
     func setOpt(_ key: String, _ on: Bool) {
@@ -90,7 +93,7 @@ final class Screen: Feature {
 
     func opts() -> JSON {
         msg("opts", ["sound": sound, "pacing": smooth ? "smooth" : "fast", "name": core.host?.name ?? tr("the computer"),
-                     "viewGestures": core.host?.os == "mac",
+                     "viewGestures": core.host?.os == "mac", "viewScale": savedScale,
                      "touch": touchpad ? "pad" : "direct", "speed": core.remote.speed, "tap": core.remote.tapClick, "pen": pen, "penFast": penFast])
     }
 
@@ -108,7 +111,9 @@ final class Screen: Feature {
             if ev == "playing", let d = data { self?.size = (d.int("w"), d.int("h")); self?.core.changed() }
             if ev == "videoState", let h, let data { self?.viewerFrame(h, data) }
             if ev == "netemSample", let h, let data { self?.netemSample(h, data) }
+            if ev.hasPrefix("viewer.scale."), let h { self?.viewScaleChanged(h, String(ev.dropFirst("viewer.scale.".count))) }
         }
+        viewScale = savedScale
         h.post(opts())
         if let policy = inputPolicy { h.post(policy) }
         if let i = lastInfo { h.post(i) }
@@ -116,6 +121,22 @@ final class Screen: Feature {
         sendViewerPolicy()
         if state == nil { wantStart = true } else { startIfNeeded() }
         Awake.hold("viewer", true)
+        core.changed()
+    }
+
+    /// Fill, Fit or Actual tapped in the viewer's bar: saved, and the next Mirror starts with it.
+    func setViewScale(_ mode: String) {
+        guard let h = host, viewing, core.host?.os == "mac", ScreenStart.scalePresets.contains(mode) else { return }
+        core.store.setString("screen.viewScale", mode)
+        viewScale = mode
+        h.post(msg("viewer.scale", ["mode": mode]))
+        core.changed()
+    }
+
+    // The page's own change (a pinch is "custom"; a preset only when it is the saved one).
+    private func viewScaleChanged(_ h: WebHost, _ mode: String) {
+        guard host === h, viewing, core.host?.os == "mac", mode == "custom" || mode == savedScale, mode != viewScale else { return }
+        viewScale = mode
         core.changed()
     }
 

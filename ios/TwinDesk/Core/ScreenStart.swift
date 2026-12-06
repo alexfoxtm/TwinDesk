@@ -23,4 +23,10 @@ enum ScreenStart {
 
     /// Whether the computer gets the measured pane rather than the screen's landscape size.
     static func measuresPane(foldAware: Bool, extendFill: Bool) -> Bool { foldAware || extendFill }
+
+    /// How the picture sits when the Mac's display is not this pane's shape (Mirror of the real screen,
+    /// or slot 0 shaped by another device): Fill (no bars, pan to see the rest) unless the viewer's own
+    /// saved Fit or Actual. viewer.js keeps Fit for an app that sends no viewScale.
+    static let scalePresets = ["fill", "fit", "actual"]
+    static func viewScale(saved: String) -> String { scalePresets.contains(saved) ? saved : "fill" }
 }

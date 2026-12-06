@@ -30,6 +30,13 @@ class ExtendShapeTest {
         assertEquals("extend", ExtendShape.startMode(both, "custom", extendFill = true))
     }
 
+    @Test fun mirrorFillsByDefaultAndASavedScaleWins() {
+        assertEquals("fill", ExtendShape.viewScale(""))
+        assertEquals("fit", ExtendShape.viewScale("fit"))
+        assertEquals("actual", ExtendShape.viewScale("actual"))
+        assertEquals("fill", ExtendShape.viewScale("custom"))
+    }
+
     @Test fun aPaneChangeWaitsOnlyForAnOlderMacWhileSharing() {
         assertTrue(ExtendShape.holdsSize(sharing = true, paneChange = true, extendFill = false))
         assertFalse(ExtendShape.holdsSize(sharing = true, paneChange = true, extendFill = true))

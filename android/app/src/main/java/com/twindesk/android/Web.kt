@@ -279,9 +279,9 @@ class Screen(core: Core) : Feature(core) {
     @Volatile var viewing = false; private set
     @Volatile var size: Pair<Int, Int>? = null; private set
     @Volatile var decodedSize: Pair<Int, Int>? = null; private set
-    var viewScale = "fit"; private set
-    private val scalePresets = setOf("fit", "fill", "actual")
-    private val savedScale get() = core.store.prefsString("screen.viewScale", "fit").takeIf { it in scalePresets } ?: "fit"
+    var viewScale = "fill"; private set
+    private val scalePresets = ExtendShape.scalePresets
+    private val savedScale get() = ExtendShape.viewScale(core.store.prefsString("screen.viewScale", ""))
     private var host: WebHost? = null
     private var lastInfo: JSONObject? = null
     private var videoGeneration = 0

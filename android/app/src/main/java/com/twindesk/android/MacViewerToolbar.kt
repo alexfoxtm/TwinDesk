@@ -108,8 +108,8 @@ internal fun MacViewerToolbar(
                         ViewerTool(tr("View options"), Ico.viewScale, menu == "view") { onMenu("view") }
                         FoldDropdownMenu(expanded = menu == "view", onDismissRequest = { onMenu("") }) {
                             ViewerMenuLabel(tr("Scale"))
-                            ViewerChoice(tr("Fit"), scale == "fit", onMenu) { onScale("fit") }
                             ViewerChoice(tr("Fill"), scale == "fill", onMenu) { onScale("fill") }
+                            ViewerChoice(tr("Fit"), scale == "fit", onMenu) { onScale("fit") }
                             ViewerChoice(tr("Actual size") + " · 100%", scale == "actual", onMenu) { onScale("actual") }
                             if (canResolution) {
                                 HorizontalDivider()

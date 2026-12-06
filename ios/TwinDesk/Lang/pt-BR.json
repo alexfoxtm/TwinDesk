@@ -1135,5 +1135,8 @@
   "now": "agora",
   "{h} h": "{h} h",
   "{h} h {m} min": "{h} h {m} min",
-  "{n} min": "{n} min"
+  "{n} min": "{n} min",
+  "Fill": "Preencher",
+  "Fit": "Ajustar",
+  "Actual size": "Tamanho real"
 }

@@ -38,10 +38,16 @@ struct ScreenStartTest {
         check(ScreenStart.measuresPane(foldAware: true, extendFill: false), "Duo sends its pane as before")
         check(!ScreenStart.measuresPane(foldAware: false, extendFill: false), "iPad on an older Mac sends the screen size")
 
+        // Mirror's scale: Fill by default; the viewer's own saved choice wins.
+        check(ScreenStart.viewScale(saved: "") == "fill", "Fill by default")
+        check(ScreenStart.viewScale(saved: "fit") == "fit", "a saved Fit wins")
+        check(ScreenStart.viewScale(saved: "actual") == "actual", "a saved Actual wins")
+        check(ScreenStart.viewScale(saved: "custom") == "fill", "a pinch is not a saved choice")
+
         if failures != 0 {
             FileHandle.standardError.write(Data("screen-start: \(failures) failed\n".utf8))
             exit(1)
         }
-        print("screen-start: Extend by default on a Mac that reshapes in place; saved choice wins.")
+        print("screen-start: Extend by default on a Mac that reshapes in place, Fill in Mirror; saved choices win.")
     }
 }

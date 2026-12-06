@@ -113,6 +113,11 @@ it.
   Multi-device an explicit display pick for that device wins on the Mac. An older Mac starts in Mirror, as
   before. While extending, the iPad, the Duo and the Fold send each new pane (debounced) so slot 0 follows
   rotation, a fold and Split View; on an older Mac the iPad keeps sending its landscape screen size.
+- **Mirror and a second device** (`ExtendShape.viewScale`, `ScreenStart.viewScale`): when the picture
+  is not the pane's shape (Mirror of a real screen, or slot 0 shaped by the device used last), the
+  viewer fills the pane with no bars and pans to show the rest. Fit and Actual size are one tap away:
+  in the iOS bar while sharing a Mac's screen, and in Android's View options. The choice is saved on the
+  device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
 
 ## Out of scope for the original design
 
