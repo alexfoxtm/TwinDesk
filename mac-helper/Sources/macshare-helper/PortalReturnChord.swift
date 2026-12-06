@@ -198,6 +198,13 @@ struct PortalReturnPending: Equatable {
   let at: Double
 }
 
+struct PortalReturnPrepared: Equatable {
+  let token: Int
+  let point: CGPoint
+  let candidate: PortalReturnCandidate
+  let at: Double
+}
+
 enum PortalReturnStepResult: Equatable {
   case none
   case localPortal(index: Int, side: String, offset: Double, local: Double)
@@ -213,13 +220,19 @@ enum PortalReturnCommitResult: Equatable {
 struct PortalReturnCheckState {
   private var nextToken = 0
   private(set) var pending: PortalReturnPending?
+  private(set) var prepared: PortalReturnPrepared?
   private var deniedUntil: [Int: Double] = [:]
   let denyCooldown: Double = 0.08
   let maxPendingAge: Double = 1.0
 
   mutating func reset() {
     pending = nil
+    prepared = nil
     deniedUntil.removeAll()
+  }
+
+  mutating func clearPrepared() {
+    prepared = nil
   }
 
   /// Retires any active pending ask and returns its token if one was cleared.
@@ -239,13 +252,25 @@ struct PortalReturnCheckState {
     return now < until
   }
 
-  mutating func isBusy(now: Double) -> Bool {
-    guard let p = pending else { return false }
-    if now - p.at > maxPendingAge {
-      pending = nil
+  mutating func hasPrepared(now: Double) -> Bool {
+    guard let prep = prepared else { return false }
+    if now - prep.at > maxPendingAge {
+      prepared = nil
       return false
     }
     return true
+  }
+
+  mutating func isBusy(now: Double) -> Bool {
+    let hasPrep = hasPrepared(now: now)
+    if let p = pending {
+      if now - p.at > maxPendingAge {
+        pending = nil
+      } else {
+        return true
+      }
+    }
+    return hasPrep
   }
 
   /// Updates an active pending ask after pointer motion, pruning candidates whose hit the pointer left.
@@ -278,12 +303,15 @@ struct PortalReturnCheckState {
     return p
   }
 
-  /// Attempts to commit `index` on the active pending token. If `index` was pruned or its hit is no
-  /// longer valid while other overlapping candidates on the same token still contain the pointer,
-  /// preserves the pending request with those surviving candidates so KVM can continue asking them.
+  /// Attempts to commit `index` on the active pending token. On success, moves the token to
+  /// `prepared` so irreversible side effects wait for Node's `portalReturnFinish`. If `index` was
+  /// pruned or its hit is no longer valid while other overlapping candidates on the same token
+  /// still contain the pointer, preserves the pending request with those surviving candidates so
+  /// KVM can continue asking them.
   mutating func commit(
     token: Int,
     portal index: Int,
+    now: Double? = nil,
     stillValid: (PortalReturnCandidate) -> (point: CGPoint, offset: Double, local: Double)?
   ) -> PortalReturnCommitResult {
     guard let p = pending, p.token == token else { return .stale(remaining: []) }
@@ -294,6 +322,7 @@ struct PortalReturnCheckState {
       let updated = PortalReturnCandidate(
         index: hit.index, side: hit.side, offset: fresh.offset, local: fresh.local,
         modifiers: hit.modifiers, key: hit.key)
+      prepared = PortalReturnPrepared(token: token, point: fresh.point, candidate: updated, at: now ?? p.at)
       return .committed(point: fresh.point, candidate: updated)
     }
     var latestPoint = p.point
@@ -312,8 +341,17 @@ struct PortalReturnCheckState {
     return .stale(remaining: remaining.map { $0.index })
   }
 
-  /// Clears a pending ask on cancel, denial, or timeout. On timeout, falls back to checking the
-  /// receiver's own physical keyboard only for candidates whose hit is still valid.
+  /// Consumes a previously prepared commit matching `token` so `portalReturnFinish` executes
+  /// irreversible watch/drag/window-grab side effects at most once.
+  mutating func finish(token: Int) -> PortalReturnPrepared? {
+    guard let prep = prepared, prep.token == token else { return nil }
+    prepared = nil
+    return prep
+  }
+
+  /// Clears a prepared commit or pending ask on cancel, denial, or timeout. On timeout of an
+  /// active pending ask, falls back to checking the receiver's own physical keyboard only for
+  /// candidates whose hit is still valid.
   mutating func cancel(
     token: Int,
     denied: Bool,
@@ -322,6 +360,10 @@ struct PortalReturnCheckState {
     physical: PhysicalKeyState,
     stillValid: (PortalReturnCandidate) -> (point: CGPoint, offset: Double, local: Double)?
   ) -> (point: CGPoint, candidate: PortalReturnCandidate)? {
+    if let prep = prepared, prep.token == token {
+      prepared = nil
+      return nil
+    }
     guard let p = pending, p.token == token else { return nil }
     pending = nil
     if timeout {
@@ -402,6 +444,7 @@ func evaluatePortalReturn(
     onRetire(retired)
   }
 
+  if state.hasPrepared(now: t) { return .none }
   let busy = state.isBusy(now: t)
   var hit: (index: Int, side: String, offset: Double, local: Double)? = nil
   var remoteCandidates: [PortalReturnCandidate] = []
@@ -472,10 +515,12 @@ func buildPortalReturnOutcome(
   return out
 }
 
-/// Rechecks that the committed portal hit is still active at `currentPoint` (and within `deadlineMs`
-/// when supplied), disarms return watching, and runs the exact same flash / drag / window-grab
-/// handoff as a local return. When another overlapping candidate on the same token survived,
-/// keeps that token alive and returns `["stale": true, "remaining": [...]]`.
+/// Validates that the committed portal hit is still active at `currentPoint` (and within
+/// `deadlineMs` when supplied) and moves the token to `prepared` without disarming or mutating
+/// Finder drag / window-grab state. Irreversible side effects run in `performPortalReturnFinish`
+/// only after Node accepts this reply, so a delayed or expired commit reply never releases an
+/// active drag while the cursor stays on the receiving Mac. When another overlapping candidate on
+/// the same token survived, keeps that token alive and returns `["stale": true, "remaining": [...]]`.
 func performPortalReturnCommit(
   token: Int,
   portal index: Int,
@@ -483,13 +528,11 @@ func performPortalReturnCommit(
   currentPoint: CGPoint?,
   rules: [PortalReturnRule],
   state: inout PortalReturnCheckState,
+  now: Double? = nil,
   deadlineMs: Double? = nil,
   nowMs: Double = Date().timeIntervalSince1970 * 1000,
   screenOffset: (_ point: CGPoint, _ side: String) -> Double,
-  disarm: () -> Void,
-  leaveFlash: (CGPoint, String) -> Void,
-  returnDrag: (CGPoint) -> [String: Any]?,
-  takeWindowGrab: () -> (moving: Int, pid: Int)
+  peekWindowGrab: () -> (moving: Int, pid: Int) = { (0, 0) }
 ) -> [String: Any] {
   if let deadline = deadlineMs, !portalCommitIsFresh(deadlineMs: deadline, nowMs: nowMs) {
     if state.pending?.token == token { _ = state.retire() }
@@ -499,7 +542,7 @@ func performPortalReturnCommit(
     if state.pending?.token == token { _ = state.retire() }
     return ["stale": true]
   }
-  let result = state.commit(token: token, portal: index, stillValid: { cand in
+  let result = state.commit(token: token, portal: index, now: now, stillValid: { cand in
     guard cand.index >= 0, cand.index < rules.count,
           let stop = rules[cand.index].stop,
           portalReturnContains(p, stop: stop) else { return nil }
@@ -509,17 +552,45 @@ func performPortalReturnCommit(
   case .stale(let remaining):
     if remaining.isEmpty { return ["stale": true] }
     return ["stale": true, "remaining": remaining]
-  case .committed(let point, let candidate):
-    disarm()
-    var out = buildPortalReturnOutcome(at: point, side: candidate.side,
-                                       leaveFlash: leaveFlash, returnDrag: returnDrag,
-                                       takeWindowGrab: takeWindowGrab)
-    out["stale"] = false
-    out["side"] = candidate.side
-    out["offset"] = candidate.offset
-    out["portalOffset"] = candidate.local
+  case .committed(_, let candidate):
+    var out: [String: Any] = [
+      "stale": false,
+      "side": candidate.side,
+      "offset": candidate.offset,
+      "portalOffset": candidate.local,
+    ]
+    let grab = peekWindowGrab()
+    if grab.moving != 0 {
+      out["moving"] = grab.moving
+      out["movingPid"] = grab.pid
+    }
     return out
   }
+}
+
+/// Finalizes a prepared `portalReturnCommit` after Node accepts it and begins handing control home:
+/// disarms return watching and runs the exact same flash / drag / window-grab handoff as a local
+/// return. Returns `nil` without side effects if the token was cancelled, reset, or already finished.
+@discardableResult
+func performPortalReturnFinish(
+  token: Int,
+  currentPoint: CGPoint?,
+  state: inout PortalReturnCheckState,
+  disarm: () -> Void,
+  leaveFlash: (CGPoint, String) -> Void,
+  returnDrag: (CGPoint) -> [String: Any]?,
+  takeWindowGrab: () -> (moving: Int, pid: Int)
+) -> [String: Any]? {
+  guard let prep = state.finish(token: token) else { return nil }
+  let point = currentPoint ?? prep.point
+  disarm()
+  return buildPortalReturnOutcome(
+    at: point,
+    side: prep.candidate.side,
+    leaveFlash: leaveFlash,
+    returnDrag: returnDrag,
+    takeWindowGrab: takeWindowGrab
+  )
 }
 
 /// Cancels a pending ask on cancel, denial, or timeout. A timeout falls back to `physical` only if

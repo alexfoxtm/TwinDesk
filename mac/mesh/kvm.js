@@ -1283,7 +1283,15 @@ class Kvm extends EventEmitter {
         this.pendingPortalCheck = null;
         if (this.mode !== 'driven' || this.locked || this.partner !== p.from ||
             this.peerRoute !== p.route || (this.drivenEpoch || 0) !== p.epoch ||
-            (this.returnArmEpoch || 0) !== expectedArmEpoch) return;
+            (this.returnArmEpoch || 0) !== expectedArmEpoch) {
+          if (this.helper && this.helper.running !== false) {
+            this.helper.send('portalReturnCancel', { token: p.token, denied: false });
+          }
+          return;
+        }
+        if (this.helper && this.helper.running !== false) {
+          this.helper.send('portalReturnFinish', { token: p.token, portal: hit.portal });
+        }
         const ev = {
           side: typeof r.side === 'string' ? r.side : hit.side,
           offset: Number.isFinite(r.offset) ? r.offset : hit.offset,
@@ -1294,10 +1302,9 @@ class Kvm extends EventEmitter {
         if (r.moving) { ev.moving = r.moving; ev.movingPid = r.movingPid; }
         this._onReturn(ev);
       }, () => {
-        if (this.pendingPortalCheck === p) {
-          this.pendingPortalCheck = null;
-          p.cancelled = true;
-        }
+        if (this.pendingPortalCheck !== p || p.cancelled || p.phase !== 'committing') return;
+        this.pendingPortalCheck = null;
+        p.cancelled = true;
         this._recoverFailedPortalCommit(p, expectedArmEpoch);
       });
   }

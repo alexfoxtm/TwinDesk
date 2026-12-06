@@ -278,6 +278,11 @@ func handle(_ line: String) {
     }
     let deadline = (msg["deadlineMs"] as? NSNumber)?.doubleValue
     reply(id, Capture.shared.commitPortalReturn(token: token, portal: index, deadlineMs: deadline))
+  case "portalReturnFinish":
+    if let token = (msg["token"] as? NSNumber)?.intValue {
+      _ = Capture.shared.finishCommittedPortalReturn(token: token)
+    }
+    reply(id)
   case "portalReturnCancel":
     if let token = (msg["token"] as? NSNumber)?.intValue {
       Capture.shared.cancelPortalReturn(token: token,

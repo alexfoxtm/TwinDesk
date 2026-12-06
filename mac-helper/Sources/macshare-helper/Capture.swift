@@ -393,6 +393,7 @@ final class Capture {
     edgeBy.removeAll()
     retBy.removeAll()
     lastReturnPoint = nil
+    portalCheck.clearPrepared()
     if let retired = portalCheck.retire() { emit(["event": "portalReturnRetire", "token": retired]) }
 #else
     edge.push = 0
@@ -510,8 +511,19 @@ final class Capture {
       currentPoint: lastReturnPoint,
       rules: portalReturnRules(),
       state: &portalCheck,
+      now: now(),
       deadlineMs: deadlineMs,
       screenOffset: { Screens.offset($0, side: $1) },
+      peekWindowGrab: { (WindowGrab.shared.activeWindowID, WindowGrab.shared.pid) }
+    )
+  }
+
+  @discardableResult
+  func finishCommittedPortalReturn(token: Int) -> [String: Any]? {
+    performPortalReturnFinish(
+      token: token,
+      currentPoint: lastReturnPoint,
+      state: &portalCheck,
       disarm: { self.disarmReturnWatch(resetCheck: false) },
       leaveFlash: { Flash.shared.leave(at: $0, side: $1) },
       returnDrag: { self.returnDrag(at: $0) },

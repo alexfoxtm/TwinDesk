@@ -86,12 +86,15 @@ private func runNodeOverlapBoundaryCheck(repoRoot: String, staleLine: String, co
     const helper = new Helper();
     Object.defineProperty(helper, 'running', { value: true });
     let commitCount = 0;
+    const finished = [];
     helper._write = (obj) => {
       if (obj.cmd === 'portalReturnCommit') {
         commitCount += 1;
         const raw = JSON.parse(commitCount === 1 ? staleLine : commitLine);
         raw.id = obj.id;
         queueMicrotask(() => helper._onLine(JSON.stringify(raw)));
+      } else if (obj.cmd === 'portalReturnFinish') {
+        finished.push({ token: obj.token, portal: obj.portal });
       }
       return true;
     };
@@ -127,6 +130,7 @@ private func runNodeOverlapBoundaryCheck(repoRoot: String, staleLine: String, co
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
     assert.strictEqual(returns.length, 1, 'second portal commit completes return');
+    assert.deepStrictEqual(finished, [{ token: 1, portal: 1 }], 'portalReturnFinish sent once for committed second portal');
     assert.strictEqual(returns[0].portal, 1);
     assert.ok(Math.abs(returns[0].portalOffset - 0.8) < 1e-6);
   })().catch((e) => { console.error(e); process.exit(1); });
@@ -475,15 +479,13 @@ struct PortalReturnChordTest {
       checkOrdinaryEdges: { false }
     )
     guard case .askDriver(let f3bReq) = f3bAsk else { preconditionFailure("expected askDriver") }
-    var dragCalledOnStale = false
+    var peekCalledOnStale = false
     let f3bCommit = performPortalReturnCommit(
       token: f3bReq.token, portal: 0, armed: true, currentPoint: insidePt, rules: f3Rules,
-      state: &f3bState, screenOffset: screenOff, disarm: { preconditionFailure("must not disarm on stale commit") },
-      leaveFlash: { _, _ in },
-      returnDrag: { _ in dragCalledOnStale = true; return nil },
-      takeWindowGrab: { (0, 0) }
+      state: &f3bState, now: 11.01, screenOffset: screenOff,
+      peekWindowGrab: { peekCalledOnStale = true; return (0, 0) }
     )
-    precondition((f3bCommit["stale"] as? Bool) == true && !dragCalledOnStale && f3bState.pending == nil,
+    precondition((f3bCommit["stale"] as? Bool) == true && !peekCalledOnStale && f3bState.pending == nil && f3bState.prepared == nil,
                  "commit rechecks current point and rejects as stale when pointer left portal")
 
     // 3c: Build 120 Finding 3 — non-crossing local drag inward (Sync touchpads on) retires pending hit via updatePortalReturnPosition.
@@ -509,10 +511,9 @@ struct PortalReturnChordTest {
                  "local drag inward retires pending ask and resets portal push")
     let f3DragCommit = performPortalReturnCommit(
       token: f3DragReq.token, portal: 0, armed: true, currentPoint: insidePt, rules: f3Rules,
-      state: &f3DragState, screenOffset: screenOff, disarm: { preconditionFailure("must not disarm after local drag retreat") },
-      leaveFlash: { _, _ in }, returnDrag: { _ in nil }, takeWindowGrab: { (0, 0) }
+      state: &f3DragState, now: 11.55, screenOffset: screenOff
     )
-    precondition((f3DragCommit["stale"] as? Bool) == true && f3DragCommit["remaining"] == nil,
+    precondition((f3DragCommit["stale"] as? Bool) == true && f3DragCommit["remaining"] == nil && f3DragState.prepared == nil,
                  "commit after local drag retreat returns stale with no remaining candidates")
     let f3DragTimeout = performPortalReturnCancel(
       token: f3DragReq.token, denied: false, timeout: true, now: 11.75, armed: true,
@@ -554,23 +555,25 @@ struct PortalReturnChordTest {
     // Commit retired portal 0 first (the real message order when driver answers yes for portal 0):
     let ovStale0 = performPortalReturnCommit(
       token: ovReq.token, portal: 0, armed: true, currentPoint: slidePt, rules: overlapRules,
-      state: &ovState, screenOffset: screenOff,
-      disarm: { preconditionFailure("must not disarm when committing pruned portal 0") },
-      leaveFlash: { _, _ in },
-      returnDrag: { _ in preconditionFailure("must not run drag on stale portal 0") },
-      takeWindowGrab: { (0, 0) }
+      state: &ovState, now: 12.03, screenOffset: screenOff
     )
     precondition((ovStale0["stale"] as? Bool) == true && (ovStale0["remaining"] as? [Int]) == [1],
                  "committing pruned portal 0 reports stale with surviving remaining=[1]")
-    precondition(ovState.pending?.token == ovReq.token && ovState.pending?.candidates.map { $0.index } == [1],
+    precondition(ovState.pending?.token == ovReq.token && ovState.pending?.candidates.map { $0.index } == [1] && ovState.prepared == nil,
                  "committing pruned portal 0 preserves surviving portal 1 on the active pending token")
     let ovCommit = performPortalReturnCommit(
       token: ovReq.token, portal: 1, armed: true, currentPoint: slidePt, rules: overlapRules,
-      state: &ovState, screenOffset: screenOff, disarm: {},
-      leaveFlash: { _, _ in }, returnDrag: { _ in nil }, takeWindowGrab: { (0, 0) }
+      state: &ovState, now: 12.04, screenOffset: screenOff
     )
-    precondition((ovCommit["stale"] as? Bool) == false && abs(((ovCommit["portalOffset"] as? Double) ?? 0) - 0.8) < 1e-6,
-                 "committing surviving overlapping candidate succeeds with updated point/offset")
+    precondition((ovCommit["stale"] as? Bool) == false && abs(((ovCommit["portalOffset"] as? Double) ?? 0) - 0.8) < 1e-6 && ovState.prepared?.token == ovReq.token,
+                 "committing surviving overlapping candidate prepares commit with updated point/offset")
+    var ovDisarmed = false
+    let ovFinish = performPortalReturnFinish(
+      token: ovReq.token, currentPoint: slidePt, state: &ovState,
+      disarm: { ovDisarmed = true }, leaveFlash: { _, _ in }, returnDrag: { _ in nil }, takeWindowGrab: { (0, 0) }
+    )
+    precondition(ovFinish != nil && ovDisarmed && ovState.prepared == nil,
+                 "finishing prepared overlapping candidate disarms and clears prepared state")
     if FileManager.default.fileExists(atPath: repoRoot + "/mac/helper.js") {
       let staleLine = String(data: try! JSONSerialization.data(withJSONObject: helperReplyObject(id: 1, fields: ovStale0)), encoding: .utf8)!
       let commitLine = String(data: try! JSONSerialization.data(withJSONObject: helperReplyObject(id: 2, fields: ovCommit)), encoding: .utf8)!
@@ -590,13 +593,10 @@ struct PortalReturnChordTest {
     guard case .askDriver(let dlReq) = dlAsk else { preconditionFailure("expected dlAsk") }
     let dlExpired = performPortalReturnCommit(
       token: dlReq.token, portal: 0, armed: true, currentPoint: edgePt, rules: f3Rules,
-      state: &dlState, deadlineMs: 1000.0, nowMs: 1050.0, screenOffset: screenOff,
-      disarm: { preconditionFailure("expired commit must not disarm watch") },
-      leaveFlash: { _, _ in preconditionFailure("expired commit must not flash") },
-      returnDrag: { _ in preconditionFailure("expired commit must not swallow drag") },
-      takeWindowGrab: { preconditionFailure("expired commit must not take window grab") }
+      state: &dlState, now: 12.55, deadlineMs: 1000.0, nowMs: 1050.0, screenOffset: screenOff,
+      peekWindowGrab: { preconditionFailure("expired commit must not inspect window grab") }
     )
-    precondition((dlExpired["stale"] as? Bool) == true && dlState.pending == nil,
+    precondition((dlExpired["stale"] as? Bool) == true && dlState.pending == nil && dlState.prepared == nil,
                  "expired commit deadline rejects cleanly as stale and retires pending token")
 
     // 3d: Retreat after denial clears denial cooldown so re-approaching asks immediately, while staying at edge respects cooldown.
@@ -648,8 +648,55 @@ struct PortalReturnChordTest {
       preconditionFailure("expected fresh askDriver after retreat")
     }
 
-    // ---- Fix round 2, Finding 7: successful remote commit runs returnDrag (Finder drag catcher & TwinDesk drag) ----
-    // 7a: Finder drag active on receiver -> commit invokes returnDrag at committed point and includes paths.
+    // ---- Two-phase commit: prepare without side effects; finish disarms and runs returnDrag/WindowGrab ----
+    // 7a: Delayed/cancelled commit leaves Finder drag and WindowGrab untouched (no premature disarm/catcher).
+    var f7CancelState = PortalReturnCheckState()
+    let f7CancelAsk = evaluatePortalReturn(
+      point: edgePt, rules: f3Rules, portalOnly: false, remoteChordCheck: true,
+      physical: receiverEmpty, legacyFlags: [], legacyDown: [], now: 13.5, state: &f7CancelState,
+      screenOffset: screenOff,
+      pushPortal: { _, side, onEdge in onEdge ? screenOff(edgePt, side) : nil },
+      resetPortalPush: { _ in },
+      checkOrdinaryEdges: { false }
+    )
+    guard case .askDriver(let f7CancelReq) = f7CancelAsk else { preconditionFailure("expected f7CancelAsk") }
+    var grabTakenOnPrepare = false
+    let f7PreparedReply = performPortalReturnCommit(
+      token: f7CancelReq.token, portal: 0, armed: true, currentPoint: edgePt, rules: f3Rules,
+      state: &f7CancelState, now: 13.51, screenOffset: screenOff,
+      peekWindowGrab: { (42, 777) }
+    )
+    precondition((f7PreparedReply["stale"] as? Bool) == false && (f7PreparedReply["moving"] as? Int) == 42 && (f7PreparedReply["movingPid"] as? Int) == 777,
+                 "commit prepares reply with read-only window grab metadata")
+    precondition(f7CancelState.pending == nil && f7CancelState.prepared?.token == f7CancelReq.token && !grabTakenOnPrepare,
+                 "commit moves token to prepared without disarming or taking drag/window grab")
+    let whilePrepared = evaluatePortalReturn(
+      point: edgePt, rules: f3Rules, portalOnly: false, remoteChordCheck: true,
+      physical: receiverLocal, legacyFlags: [], legacyDown: [], now: 13.52, state: &f7CancelState,
+      screenOffset: screenOff,
+      pushPortal: { _, side, onEdge in onEdge ? screenOff(edgePt, side) : nil },
+      resetPortalPush: { _ in },
+      checkOrdinaryEdges: { preconditionFailure("prepared commit pauses competing ordinary edge until finished or cancelled") }
+    )
+    precondition(whilePrepared == .none, "prepared commit prevents duplicate asks or competing crossings")
+    let cancelPreparedFallback = performPortalReturnCancel(
+      token: f7CancelReq.token, denied: false, timeout: true, now: 13.8, armed: true,
+      currentPoint: edgePt, rules: f3Rules, physical: receiverLocal, state: &f7CancelState,
+      screenOffset: screenOff
+    )
+    precondition(cancelPreparedFallback == nil && f7CancelState.prepared == nil,
+                 "cancelling a prepared commit clears it cleanly with no fallback and no drag side effects")
+    let lateFinishAfterCancel = performPortalReturnFinish(
+      token: f7CancelReq.token, currentPoint: edgePt, state: &f7CancelState,
+      disarm: { preconditionFailure("cancelled token must not disarm on finish") },
+      leaveFlash: { _, _ in preconditionFailure("cancelled token must not flash on finish") },
+      returnDrag: { _ in preconditionFailure("cancelled token must not run returnDrag on finish") },
+      takeWindowGrab: { preconditionFailure("cancelled token must not take window grab on finish") }
+    )
+    precondition(lateFinishAfterCancel == nil, "finish after cancel is a strict no-op")
+
+    // 7b: Finder drag active on receiver -> commit prepares, then finish disarms, runs returnDrag at committed point,
+    // takes window grab, and ignores any duplicate finish call.
     var f7FinderState = PortalReturnCheckState()
     let f7Ask = evaluatePortalReturn(
       point: edgePt, rules: f3Rules, portalOnly: true, remoteChordCheck: true,
@@ -660,21 +707,38 @@ struct PortalReturnChordTest {
       checkOrdinaryEdges: { false }
     )
     guard case .askDriver(let f7Req) = f7Ask else { preconditionFailure("expected f7Ask") }
-    var finderDragAt: CGPoint? = nil
-    var f7Disarmed = false
     let f7FinderCommit = performPortalReturnCommit(
       token: f7Req.token, portal: 0, armed: true, currentPoint: edgePt, rules: f3Rules,
-      state: &f7FinderState, screenOffset: screenOff, disarm: { f7Disarmed = true },
+      state: &f7FinderState, now: 14.01, screenOffset: screenOff,
+      peekWindowGrab: { (99, 1234) }
+    )
+    precondition((f7FinderCommit["stale"] as? Bool) == false && f7FinderState.prepared?.token == f7Req.token,
+                 "remote commit prepared token without running Finder drag catcher")
+    var finderDragAt: CGPoint? = nil
+    var f7Disarmed = false
+    var f7FinishCalls = 0
+    let f7FinderOutcome = performPortalReturnFinish(
+      token: f7Req.token, currentPoint: edgePt, state: &f7FinderState,
+      disarm: { f7Disarmed = true },
       leaveFlash: { _, _ in },
-      returnDrag: { pt in finderDragAt = pt; return ["paths": ["/tmp/sample.txt"]] },
+      returnDrag: { pt in f7FinishCalls += 1; finderDragAt = pt; return ["paths": ["/tmp/sample.txt"]] },
+      takeWindowGrab: { grabTakenOnPrepare = true; return (99, 1234) }
+    )
+    precondition(f7FinderOutcome != nil && f7Disarmed && grabTakenOnPrepare && f7FinderState.prepared == nil,
+                 "finish disarmed watch, ran drag handoff, and took window grab")
+    precondition(finderDragAt == edgePt, "finish invoked returnDrag catcher at committed point")
+    precondition(((f7FinderOutcome?["drag"] as? [String: Any])?["paths"] as? [String]) == ["/tmp/sample.txt"],
+                 "finish preserved Finder drag payload")
+    let duplicateFinish = performPortalReturnFinish(
+      token: f7Req.token, currentPoint: edgePt, state: &f7FinderState,
+      disarm: { preconditionFailure("duplicate finish must not disarm twice") },
+      leaveFlash: { _, _ in },
+      returnDrag: { _ in preconditionFailure("duplicate finish must not run returnDrag twice") },
       takeWindowGrab: { (0, 0) }
     )
-    precondition((f7FinderCommit["stale"] as? Bool) == false && f7Disarmed, "remote commit succeeded and disarmed")
-    precondition(finderDragAt == edgePt, "remote commit invoked returnDrag catcher at committed point")
-    precondition(((f7FinderCommit["drag"] as? [String: Any])?["paths"] as? [String]) == ["/tmp/sample.txt"],
-                 "remote commit preserved Finder drag payload")
+    precondition(duplicateFinish == nil && f7FinishCalls == 1, "finish is idempotent")
 
-    // 7b: Incoming TwinDesk drag active -> commit invokes returnDrag and preserves {back: true}.
+    // 7c: Incoming TwinDesk drag active -> commit prepares, then finish invokes returnDrag and preserves {back: true}.
     var f7TwinState = PortalReturnCheckState()
     let f7TwinAsk = evaluatePortalReturn(
       point: edgePt, rules: f3Rules, portalOnly: true, remoteChordCheck: true,
@@ -687,14 +751,19 @@ struct PortalReturnChordTest {
     guard case .askDriver(let f7TwinReq) = f7TwinAsk else { preconditionFailure("expected f7TwinAsk") }
     let f7TwinCommit = performPortalReturnCommit(
       token: f7TwinReq.token, portal: 0, armed: true, currentPoint: edgePt, rules: f3Rules,
-      state: &f7TwinState, screenOffset: screenOff, disarm: {},
+      state: &f7TwinState, now: 15.01, screenOffset: screenOff
+    )
+    precondition((f7TwinCommit["stale"] as? Bool) == false && f7TwinState.prepared?.token == f7TwinReq.token,
+                 "TwinDesk drag commit prepared cleanly")
+    let f7TwinOutcome = performPortalReturnFinish(
+      token: f7TwinReq.token, currentPoint: edgePt, state: &f7TwinState,
+      disarm: {},
       leaveFlash: { _, _ in },
       returnDrag: { _ in ["back": true] },
       takeWindowGrab: { (0, 0) }
     )
-    precondition((f7TwinCommit["stale"] as? Bool) == false &&
-                 ((f7TwinCommit["drag"] as? [String: Any])?["back"] as? Bool) == true,
-                 "remote commit preserved TwinDesk drag back payload")
+    precondition(((f7TwinOutcome?["drag"] as? [String: Any])?["back"] as? Bool) == true,
+                 "finish preserved TwinDesk drag back payload")
 
     // ---- Timeout local fallback when pointer stays on edge still works ----
     var fbState = PortalReturnCheckState()
