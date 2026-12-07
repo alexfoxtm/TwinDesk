@@ -2023,6 +2023,17 @@ app.on('will-quit', () => {
   svc?.iosSign?.close();
   globalShortcut.unregisterAll();
 });
+// A quit that doesn't finish (a window that cancels its close, something before-quit waits on): the
+// restart's relauncher waited for hours with the old copy's ports closed (#429). It exits.
+const FORCE_QUIT_MS = 15000;
+let forceQuit = null;
+// Its own listener, first: the clock starts at the first Quit. The Focus release below holds a quit
+// for at most FOCUS_QUIT_TIMEOUT_MS (6 s), well inside this.
+app.on('before-quit', () => {
+  if (forceQuit) return;
+  forceQuit = setTimeout(() => { console.log(`[app] still running ${FORCE_QUIT_MS / 1000} s after quitting: exiting`); app.exit(0); }, FORCE_QUIT_MS);
+  forceQuit.unref();
+});
 let focusReleasePending = false;
 let focusReleased = false;
 let focusReleaseTimer;
