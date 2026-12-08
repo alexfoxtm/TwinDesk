@@ -4,18 +4,30 @@
 // has no helper of its own), and to our own helper when it hasn't.
 'use strict';
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 
+const linkModule = require.resolve('../fullkvm/svc-link.js');
+const pipe = '\\\\.\\pipe\\TwinDesk.kvm';
+delete process.env.TWINDESK_KVM_KEY;
+const { SvcLink: DefaultSvcLink } = require(linkModule);
+assert.strictEqual(new DefaultSvcLink(pipe).keyFile,
+  path.join(process.env.ProgramData || 'C:\\ProgramData', 'TwinDesk', 'kvm.key'));
+delete require.cache[linkModule];
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fkcaps-'));
 const SOCK = process.platform === 'win32' ? '\\\\.\\pipe\\' + path.basename(dir) : path.join(dir, 'kvm.sock'); // a named pipe on Windows
 process.env.TWINDESK_KVM_SOCK = SOCK;
 // Windows: the service proves itself with an HMAC of our nonce under its key (Service.cs, svc-link.js)
-const KEY = require('crypto').randomBytes(32);
-if (process.platform === 'win32') { process.env.TWINDESK_KVM_KEY = path.join(dir, 'kvm.key'); fs.writeFileSync(process.env.TWINDESK_KVM_KEY, KEY.toString('hex')); }
+const KEY = crypto.randomBytes(32);
+const keyFile = path.join(dir, 'test-kvm.key');
+process.env.TWINDESK_KVM_KEY = keyFile;
+if (process.platform === 'win32') fs.writeFileSync(keyFile, KEY.toString('hex'));
+const { SvcLink } = require(linkModule);
 const { CapsSync } = require('../capsync.js');
 
 const own = [];
@@ -38,7 +50,11 @@ const server = net.createServer((sock) => {
     while ((i = buf.indexOf('\n')) >= 0) {
       const m = JSON.parse(buf.slice(0, i));
       buf = buf.slice(i + 1);
-      if (m.cmd === 'hello') { sock.write(JSON.stringify({ event: 'hello', proof: require('crypto').createHmac('sha256', KEY).update(m.nonce).digest('hex') }) + '\n'); continue; }
+      if (m.cmd === 'hello') {
+        const proof = crypto.createHmac('sha256', KEY).update(m.nonce).digest('hex');
+        sock.write(JSON.stringify({ event: 'hello', proof }) + '\n');
+        continue;
+      }
       heard.push(m);
       if (m.cmd !== 'caps') continue;
       if (typeof m.set === 'boolean') state.on = m.set;
@@ -51,6 +67,8 @@ const server = net.createServer((sock) => {
 const waitFor = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(f()); };
 
 (async () => {
+  assert.strictEqual(new SvcLink(pipe).keyFile, keyFile);
+
   // Before the service: our own helper answers.
   const before = new Helper();
   const caps0 = new CapsSync({ helper: before, platform: 'win' });
@@ -76,4 +94,8 @@ const waitFor = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new P
   server.close();
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('fullkvm-caps: ok');
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((e) => {
+  console.error(e);
+  fs.rmSync(dir, { recursive: true, force: true });
+  process.exit(1);
+});
