@@ -21,6 +21,9 @@ const { canHost } = require('./intro.js');
 const { ingressOf, outboundOf } = require('./hub-route.js');
 
 const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO, T.ACK];
+// What runs when opened (Windows, the Mac, Linux). A click on one from another device shows it in its
+// folder instead: the name can say report.pdf and be report.pdf.exe, or a shortcut to anything.
+const RUNS = /\.(exe|com|scr|pif|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|mjs|wsf|wsh|hta|msi|msp|msix|appx|appinstaller|lnk|url|reg|cpl|jar|application|appref-ms|scf|inf|msc|chm|dll|gadget|settingcontent-ms|library-ms|search-ms|iso|img|vhd|vhdx|app|command|tool|terminal|workflow|scpt|applescript|pkg|mpkg|dmg|sh|bash|zsh|csh|ksh|fish|desktop|run|appimage|py|pyw|pl|rb|php|deb|rpm|flatpakref|snap)$/i;
 
 function dropHost(o) {
   const P = require('./protocol.js');
@@ -215,9 +218,11 @@ function dropHost(o) {
       case 'open': case 'reveal': {
         const p = room.filePath(id);
         if (!p) return { ok: false };
-        if (a.do === 'open' && o.open) o.open(p);
-        if (a.do === 'reveal' && o.reveal) o.reveal(p);
-        return { ok: true };
+        // A program or a script from another device is not run by a click. It is shown in its folder.
+        const show = a.do === 'reveal' || RUNS.test(p);
+        if (!show && o.open) o.open(p);
+        if (show && o.reveal) o.reveal(p);
+        return { ok: true, shown: show && a.do === 'open' };
       }
       case 'save': {
         const p = room.filePath(id);
