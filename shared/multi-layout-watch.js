@@ -3,6 +3,7 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 const L = require('./layout.js');
 
 const DEBOUNCE_MS = 400;
@@ -39,7 +40,14 @@ function watchMultiLayout({ filePath, readLayout, layoutSync, onApplied }) {
     if (watcher || !filePath) return;
     noteWrite();
     try {
-      watcher = fs.watch(filePath, () => {
+      // Missing at start: do not arm, and do not retry. The stores replace an existing
+      // multi.json by renaming a temp file over it. A watch on that file follows the
+      // old inode and then stays silent, so watch the directory and keep this name.
+      fs.statSync(filePath);
+      const dir = path.dirname(filePath);
+      const base = path.basename(filePath);
+      watcher = fs.watch(dir, (_eventType, filename) => {
+        if (filename != null && path.basename(String(filename)) !== base) return;
         clearTimeout(timer);
         timer = setTimeout(tick, DEBOUNCE_MS);
       });
