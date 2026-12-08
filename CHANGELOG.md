@@ -9,6 +9,10 @@ switches on only when both sides have it ([how that's decided](docs/capabilities
 Numbers like (#143) are [issues and pull requests](https://github.com/InukaAsith/TwinDesk/issues).
 Everyone who sent code, reported a problem or tested is thanked under their version.
 
+## Unreleased
+
+- Photos: the viewer stays beside the grid, so it covers the whole window.
+
 ## Fork 3.3.2, build 120
 
 - The Galaxy Mac viewer uses one toolbar row, expanding across the unfolded screen. Its menus keep scale and desktop actions accessible on the cover.

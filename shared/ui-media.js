@@ -151,6 +151,10 @@ UI.tab({
     const folderRow = UI.row(tr('Folder'), '', [backupChoose], { literalHint: true });
     const backupCard = UI.card('', [backupRow, folderRow]);
     backupCard.hidden = true;
+    // The viewer stays a direct child of the page body, beside the grid (#413). The page entry
+    // animation (rise, fill both) is on each child of .page-body, and Chromium then holds a
+    // position: fixed descendant inside that child. Inside the grid, the viewer covered only the
+    // scrolled grid and the photo sat below it.
     body.append(top.el, alertCard, backupCard, wrap, viewer);
 
     let items = []; // {id, video, at, w, h, size, name, dur, album}
