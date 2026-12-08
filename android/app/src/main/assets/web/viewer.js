@@ -33,6 +33,9 @@
   const t = (text, vars = {}) => (typeof TD.tr === 'function' ? TD.tr(text, JSON.stringify(vars))
     : text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)));
   const TD = window.TD;
+  const lang = typeof TD.lang === 'function' ? TD.lang() : 'en';
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
   let scopedInput = null; // stream.input from the iOS host bridge
   const send = (m) => {
     if (scopedInput && m.t.startsWith('in.')) {

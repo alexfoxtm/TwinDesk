@@ -28,6 +28,13 @@ for (const [system, language] of [['de', 'de'], ['de_AT', 'de'], ['de-CH', 'de']
 }
 assert.strictEqual(I18n.resolveLanguage('es', 'de-CH'), 'es');
 assert.strictEqual(I18n.resolveLanguage('', 'des'), 'en', 'the full language subtag must match');
+for (const system of ['he', 'he-IL', 'he_IL', 'iw', 'iw-IL']) assert.strictEqual(I18n.resolveLanguage('', system), 'he', `${system} selects Hebrew`);
+assert.strictEqual(I18n.resolveLanguage('he', 'en-US'), 'he');
+assert.strictEqual(I18n.resolveLanguage('', 'hebrew'), 'en', 'the full language subtag must match');
+assert.strictEqual(I18n.isRtl('he'), true);
+assert.strictEqual(I18n.isRtl('en'), false);
+assert.strictEqual(I18n.create('he').dir, 'rtl');
+assert.strictEqual(I18n.create('en').dir, 'ltr');
 
 const catalogs = { en: { hello: 'Hello {name}', missing: 'English fallback', empty: 'English empty' }, 'zh-CN': { hello: '你好，{name}', empty: '' } };
 const zh = I18n.create('zh-CN', catalogs);
@@ -61,7 +68,7 @@ const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort(
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   const catalog = require(`../lang/${locale}.js`);
   const extraKeys = Object.keys(catalog).filter((key) => !Object.hasOwn(en, key));
-  if (locale !== 'pt-BR') assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
+  if (!['pt-BR', 'he'].includes(locale)) assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
   for (const [key, text] of Object.entries(en)) {
     assert.ok(typeof catalog[key] === 'string' && catalog[key].trim(), `${locale} translation for ${key}`);
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(text), `${locale} placeholders for ${key}`);

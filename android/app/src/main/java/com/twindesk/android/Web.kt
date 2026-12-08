@@ -78,6 +78,8 @@ class WebHost internal constructor(ctx: Context, private val page: String, priva
 
     private inner class Bridge {
         // The pages' text in the app's language (I18n.kt); vars: a JSON object for its {name} parts.
+        @JavascriptInterface fun lang(): String = I18n.lang
+
         @JavascriptInterface fun tr(text: String, vars: String): String {
             val o = runCatching { JSONObject(vars) }.getOrNull() ?: JSONObject()
             return com.twindesk.android.tr(text, *o.keys().asSequence().map { it to o.opt(it) }.toList().toTypedArray())
