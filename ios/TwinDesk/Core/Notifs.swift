@@ -75,7 +75,7 @@ final class PhoneInfo: Feature {
         let d = UIDevice.current
         let level = d.batteryLevel
         var m = msg(Proto.T.phoneInfo, [
-            "model": core.store.model, "maker": "Apple", "release": d.systemVersion, "sdk": 0,
+            "model": core.store.modelName, "maker": "Apple", "release": d.systemVersion, "sdk": 0,
             "colors": ["#0a84ff", "#5e5ce6"], "app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
             "platform": d.userInterfaceIdiom == .pad ? "ipados" : "ios",
             "caps": Modules.isOn(.camera, core.store) && core.link.supportsCapture ? Capture.capabilities : [String](), // cam.capture is answered (Capture.swift)
