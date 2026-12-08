@@ -3041,6 +3041,7 @@
   "Going there": "去程",
   "Coming back": "返程",
   "Both ways": "双向",
+  "Choose a different display for the destination.": "请选择另一个显示器作为目标。",
   "Choose a Mac display and the device that should receive it.": "选择要共享的 Mac 屏幕和接收设备。",
   "Share with connected devices": "与已连接的设备共享",
   "Let connected devices start and switch sharing": "允许已连接的设备启动共享和切换屏幕",

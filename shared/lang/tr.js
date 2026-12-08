@@ -3041,6 +3041,7 @@
   "Going there": "Giderken",
   "Coming back": "Dönerken",
   "Both ways": "Her iki yönde",
+  "Choose a different display for the destination.": "Hedef için farklı bir ekran seçin.",
   "Choose a Mac display and the device that should receive it.": "Bir Mac ekranı ve onu alacak cihazı seçin.",
   "Share with connected devices": "Bağlı cihazlarla paylaş",
   "Let connected devices start and switch sharing": "Bağlı cihazlar paylaşımı başlatabilsin ve değiştirebilsin",

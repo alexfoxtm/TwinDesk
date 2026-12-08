@@ -3041,6 +3041,7 @@
   "Going there": "Going there",
   "Coming back": "Coming back",
   "Both ways": "Both ways",
+  "Choose a different display for the destination.": "Choose a different display for the destination.",
   "Choose a Mac display and the device that should receive it.": "Choose a Mac display and the device that should receive it.",
   "Share with connected devices": "Share with connected devices",
   "Let connected devices start and switch sharing": "Let connected devices start and switch sharing",
