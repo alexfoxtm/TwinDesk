@@ -2,7 +2,7 @@
 // Spawns windows-helper and talks JSON lines with it (same shape as mac/helper.js).
 //   request(cmd, args, ms) -> Promise<reply>   (has an id, waits ms (3 s) for {"id","ok"})
 //   send(cmd, args)                        (fire-and-forget)
-// Events: 'event' (name, msg) for {"event":...} lines; 'ready' after each start; 'exit' (code).
+// Events: 'event' (name, msg) for {"event":...} lines; 'ready' (msg) after each start; 'exit' (code).
 // 'desktop-ready' and 'desktop-exit' describe this process even when Full KVM owns input.
 // The helper is restarted after it exits, unless stop() was called.
 const { spawn } = require('child_process');
@@ -103,7 +103,7 @@ class Helper extends EventEmitter {
       if (msg.event === 'ready') {
         this.error = '';
         this.emit('desktop-ready');
-        this.emit('ready');
+        this.emit('ready', msg);
       } else if (msg.event) {
         this.emit('event', msg.event, msg);
       } else if (this.pending.has(msg.id)) {
