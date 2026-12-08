@@ -30,10 +30,13 @@ assert.deepStrictEqual(M.action({ k: 'cmd', command: 'rm -rf /' }), { k: 'none' 
 assert.deepStrictEqual(M.action({ k: 'evil' }), { k: 'none' });
 assert.deepStrictEqual(M.action({ k: 'volume', what: 'set', level: 140 }), { k: 'volume', what: 'set', level: 100, step: 6 });
 assert.deepStrictEqual(M.action({ k: 'nav', what: 'page' }), { k: 'nav', what: 'page', to: '' }, 'a Go to page tile before its page is picked (#394)');
+assert.deepStrictEqual(M.action({ k: 'nav', what: 'space' }), { k: 'nav', what: 'space', to: '' }, 'a Go to space tile before its space is picked (#394)');
 const missingPage = M.normalize({ spaces: [{ id: 's', pages: [{ id: 'p', tiles: [
   { id: 'targetless', x: 0, y: 0, action: { k: 'nav', what: 'page', to: 'deleted' } },
+  { id: 'lostspace', x: 1, y: 0, action: { k: 'nav', what: 'space', to: 'deleted' } },
 ] }] }] });
 assert.deepStrictEqual(M.find(M.forDevice(missingPage), 'targetless').action, { k: 'nav', what: 'page', to: '' });
+assert.deepStrictEqual(M.find(M.forDevice(missingPage), 'lostspace').action, { k: 'nav', what: 'space', to: '' });
 const macro = M.action({ k: 'macro', steps: [{ action: { k: 'keys', combo: 'Mod+KeyC' }, wait: 99999 }, { action: { k: 'macro', steps: [] } }, { action: { k: 'nav', what: 'next' } }, { action: { k: 'slider', what: 'volume' } }] });
 assert.strictEqual(macro.steps.length, 1, 'no device steps, sliders or macros in a macro');
 assert.strictEqual(macro.steps[0].wait, 10000, 'waits clamped');
