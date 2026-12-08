@@ -1144,5 +1144,7 @@
   "More desktops are on this Mac than this list shows": "Há mais áreas de trabalho neste Mac do que esta lista mostra",
   "Virtual display": "Tela virtual",
   "Show Dock": "Mostrar Dock",
-  "Hide Dock": "Ocultar Dock"
+  "Hide Dock": "Ocultar Dock",
+  "Reverse touchpad scrolling": "Inverter rolagem do touchpad",
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Rolar no sentido contrário: dedos para baixo rolam para baixo, como a roda do mouse"
 }

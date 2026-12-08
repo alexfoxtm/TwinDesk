@@ -1652,5 +1652,7 @@
   "Theme, accent colour and language": "Тема, цвет акцента и язык",
   "What TwinDesk may use on this device": "Что TwinDesk может использовать на этом устройстве",
   "Show Dock": "Показать Dock",
-  "Hide Dock": "Скрыть Dock"
+  "Hide Dock": "Скрыть Dock",
+  "Reverse touchpad scrolling": "Обратная прокрутка тачпада",
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Прокрутка в другую сторону: пальцы вниз — прокрутка вниз, как колёсиком мыши"
 }

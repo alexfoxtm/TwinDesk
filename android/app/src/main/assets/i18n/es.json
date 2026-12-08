@@ -1652,5 +1652,7 @@
   "Theme, accent colour and language": "Tema, color de acento e idioma",
   "What TwinDesk may use on this device": "Lo que TwinDesk puede usar en este dispositivo",
   "Show Dock": "Mostrar Dock",
-  "Hide Dock": "Ocultar Dock"
+  "Hide Dock": "Ocultar Dock",
+  "Reverse touchpad scrolling": "Invertir desplazamiento del touchpad",
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Desplazarse al revés: al bajar los dedos se baja, como con la rueda del ratón"
 }

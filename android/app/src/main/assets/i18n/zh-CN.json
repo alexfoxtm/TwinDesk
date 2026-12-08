@@ -1652,5 +1652,7 @@
   "Theme, accent colour and language": "主题、强调色和语言",
   "What TwinDesk may use on this device": "TwinDesk 可在此设备上使用的内容",
   "Show Dock": "显示程序坞",
-  "Hide Dock": "隐藏程序坞"
+  "Hide Dock": "隐藏程序坞",
+  "Reverse touchpad scrolling": "触控板反向滚动",
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "反方向滚动：手指向下即向下滚动，与鼠标滚轮相同"
 }
