@@ -3041,6 +3041,7 @@
   "Going there": "Al ir",
   "Coming back": "Al volver",
   "Both ways": "En ambos sentidos",
+  "Choose a different display for the destination.": "Elige otra pantalla como destino.",
   "Choose a Mac display and the device that should receive it.": "Elige una pantalla del Mac y el dispositivo que la recibirá.",
   "Share with connected devices": "Compartir con los dispositivos conectados",
   "Let connected devices start and switch sharing": "Permitir que los dispositivos conectados inicien y cambien la transmisión",

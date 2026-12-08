@@ -3041,6 +3041,7 @@
   "Going there": "Туда",
   "Coming back": "Обратно",
   "Both ways": "В обе стороны",
+  "Choose a different display for the destination.": "Выберите другой дисплей для назначения.",
   "Choose a Mac display and the device that should receive it.": "Выберите экран Mac и устройство, на котором он будет показан.",
   "Share with connected devices": "Показывать на подключённых устройствах",
   "Let connected devices start and switch sharing": "Разрешить устройствам запускать показ и переключать экран",
