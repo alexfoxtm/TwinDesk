@@ -161,8 +161,32 @@ namespace MacShare
             GattLocalCharacteristicParameters ip = new GattLocalCharacteristicParameters();
             ip.CharacteristicProperties = GattCharacteristicProperties.Read;
             ip.ReadProtectionLevel = GattProtectionLevel.Plain;
-            ip.StaticValue = Encoding.UTF8.GetBytes(info).AsBuffer();
-            await p.Service.CreateCharacteristicAsync(BleIds.Info, ip);
+            // Answered here, not as a static value: each read is a device that reached this service, in the
+            // log (an iPhone that never linked: did it get this far?).
+            byte[] infoBytes = Encoding.UTF8.GetBytes(info);
+            GattLocalCharacteristic ic = (await p.Service.CreateCharacteristicAsync(BleIds.Info, ip)).Characteristic;
+            ic.ReadRequested += (s, e) =>
+            {
+                Windows.Foundation.Deferral rd = e.GetDeferral();
+                string who = e.Session.DeviceId.Id;
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        GattReadRequest req = await e.GetRequestAsync();
+                        if (req != null)
+                        {
+                            int off = (int)Math.Min(req.Offset, (uint)infoBytes.Length);
+                            byte[] part = new byte[infoBytes.Length - off];
+                            Buffer.BlockCopy(infoBytes, off, part, 0, part.Length);
+                            req.RespondWithValue(part.AsBuffer());
+                            if (off == 0) Net.Log("info read by " + who);
+                        }
+                    }
+                    catch (Exception x) { Net.Log("info read: " + x.GetBaseException().Message); }
+                    finally { rd.Complete(); }
+                });
+            };
 
             GattLocalCharacteristicParameters cp = new GattLocalCharacteristicParameters();
             cp.CharacteristicProperties = GattCharacteristicProperties.Write | GattCharacteristicProperties.Notify;

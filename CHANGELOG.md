@@ -12,6 +12,12 @@ Everyone who sent code, reported a problem or tested is thanked under their vers
 ## Unreleased
 
 - Photos: the viewer stays beside the grid, so it covers the whole window.
+- **Windows: an iPhone's Bluetooth link stays up beside Wi-Fi**: Bluetooth no longer goes quiet on
+  the same Wi-Fi while an iPhone or iPad is in the session or linked, since iOS ends its Wi-Fi
+  socket in the background and Bluetooth is what keeps the session. The computer's invites to a
+  linked iPhone failed every time (sent with the wrong Bluetooth subscription), so it was never
+  woken to come back. The log now says when this computer advertises, which phone links or goes,
+  and which device read its Bluetooth service.
 
 ## Fork 3.3.2, build 120
 
