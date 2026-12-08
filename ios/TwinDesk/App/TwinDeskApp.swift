@@ -34,6 +34,7 @@ struct TwinDeskApp: App {
         WindowGroup {
             RootView()
                 .id(i18n.lang)
+                .environment(\.layoutDirection, i18n.isRtl ? .rightToLeft : .leftToRight)
                 .environmentObject(core)
                 .modifier(ReadDuoHinge())
                 .onOpenURL { core.openURL($0) }
