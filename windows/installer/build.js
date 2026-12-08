@@ -225,6 +225,7 @@ async function packStore(arch) {
   await builder.build({
     targets: builder.Platform.WINDOWS.createTarget('appx', builder.Arch[arch]),
     projectDir: WIN,
+    publish: 'never', // the workflow uploads to the release itself; on a tag push electron-builder would otherwise try to publish and need GH_TOKEN
     config: {
       appId: 'org.macshare.windows',
       productName: 'TwinDesk',
@@ -255,6 +256,7 @@ async function pack(arch) {
   await builder.build({
     targets: builder.Platform.WINDOWS.createTarget('nsis', builder.Arch[arch]),
     projectDir: WIN,
+    publish: 'never', // the workflow uploads to the release itself; on a tag push electron-builder would otherwise try to publish and need GH_TOKEN
     config: {
       appId: 'org.macshare.windows',
       productName: 'TwinDesk',
@@ -298,6 +300,7 @@ async function packPortable(arch) {
   await builder.build({
     targets: builder.Platform.WINDOWS.createTarget('portable', builder.Arch[arch]),
     projectDir: WIN,
+    publish: 'never', // the workflow uploads to the release itself; on a tag push electron-builder would otherwise try to publish and need GH_TOKEN
     config: {
       appId: 'org.macshare.windows',
       productName: 'TwinDesk',
