@@ -387,3 +387,67 @@ test('Drop hosts withdraw extended routes, reject retired sockets and ignore rec
   assert.equal(a.host.room.view().members.find(item => item.id === 'Q')?.online, true);
   assert.equal(x.host.room.view().items.length, 0);
 });
+
+test('Drop rejects a relay speaking for a direct link and shows the known name', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drop-neighbor-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const peers = [
+    { id: 'A', name: 'Dev A', os: 'mac', online: true },
+    { id: 'B', name: 'Dev B', os: 'mac', online: true },
+    { id: 'Q', name: 'Phone Q', os: 'android', online: true },
+  ];
+  const room = new DropRoom({
+    selfId: 'C', name: 'C', os: 'mac', dir, settings: () => ({ drop: { on: true } }), save() {},
+    neighbors: () => ['B', 'Q'],
+    members: () => peers,
+    identity: id => peers.find(p => p.id === id && id !== 'A') || null,
+    // Permissive on purpose: the room, not the caller, refuses a neighbor's items from someone else.
+    relayedIdentity: (author, from) => from === 'B'
+      ? { id: author, name: author === 'A' ? 'stale label' : 'claimed', os: 'mac' }
+      : null,
+    isLeaf: id => id === 'Q',
+    send: () => true,
+  });
+  t.after(() => { if (room.saveT) clearTimeout(room.saveT); });
+  const at = Date.now();
+  room.heard(T.MSG, { item: { id: 'relayed-000001', from: 'A', name: 'Your laptop', os: 'mac', at, to: '*', text: 'from A, through B' } }, 'B');
+  assert.equal(room.byId.get('relayed-000001').name, 'stale label');
+  assert.equal(room.view().items.find(x => x.id === 'relayed-000001').name, 'Dev A');
+  room.heard(T.MSG, { item: { id: 'spoofed-000001', from: 'Q', name: 'Your laptop', os: 'android', at: at + 1, to: '*', text: 'not really Q' } }, 'B');
+  assert.equal(room.view().items.some(x => x.text === 'not really Q'), false);
+  room.heard(T.MSG, { item: { id: 'q-keeps-000001', from: 'Q', name: 'liar', os: 'android', at: at + 2, to: '*', text: 'Q keeps this' } }, 'Q');
+  room.heard(T.DEL, { id: 'q-keeps-000001', from: 'Q', at: at + 3, to: '*' }, 'B');
+  assert.equal(room.view().items.some(x => x.text === 'Q keeps this'), true);
+  const data = Buffer.from('x');
+  room.heard(T.MSG, { item: { id: 'rtlo-file-0001', from: 'B', at: at + 4, to: '*', file: { name: 'Report\u202efdp.exe', size: 1, mime: 'application/pdf', data: data.toString('base64') } } }, 'B');
+  assert.equal(room.view().items.find(x => x.id === 'rtlo-file-0001').file.name, 'Reportfdp.exe');
+});
+
+test('Drop shows a program from another device in its folder instead of opening it', async t => {
+  const { EventEmitter } = require('node:events');
+  const { dropHost } = require('../drop-host.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drop-open-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = new EventEmitter();
+  const socket = { readyState: 1 };
+  const did = [];
+  link.current = { deviceId: 'X', name: 'X', os: 'win', transport: 'ip' };
+  link.outbound = () => socket;
+  link.sendNow = () => true;
+  const host = dropHost({
+    dir, link, peerEvents: true, selfId: 'H', name: () => 'H', os: 'win',
+    settings: () => ({ drop: { on: true } }), push() {}, save() {},
+    open: (p) => did.push(['open', path.basename(p)]),
+    reveal: (p) => did.push(['reveal', path.basename(p)]),
+  });
+  t.after(() => host.flush());
+  link.emit('welcome');
+  const file = (id, name) => ({ item: { id, from: 'X', at: Date.now(), to: '*', file: { name, size: 1, mime: 'application/octet-stream', data: Buffer.from('x').toString('base64') } } });
+  link.emit(T.MSG, file('host-exe-00001', 'setup.exe'), socket);
+  link.emit(T.MSG, file('host-pdf-00001', 'notes.pdf'), socket);
+  assert.equal((await host.act({ do: 'open', id: 'host-exe-00001' })).shown, true);
+  const pdf = await host.act({ do: 'open', id: 'host-pdf-00001' });
+  assert.equal(pdf.ok, true);
+  assert.equal(pdf.shown, false);
+  assert.deepEqual(did.map(d => d[0]), ['reveal', 'open']);
+});
