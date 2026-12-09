@@ -6,37 +6,103 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const { execFileSync } = require('child_process');
+const { app, dialog, safeStorage } = require('electron');
 const P = require('../shared/protocol.js');
 const store = require('./store');
 
-function ensureCert() {
-  const dir = store.filePath('identity');
-  const key = store.filePath('identity/key.pem');
-  const cert = store.filePath('identity/cert.pem');
-  if (!fs.existsSync(key) || !fs.existsSync(cert)) {
-    fs.mkdirSync(dir, { recursive: true });
-    execFileSync(
-      '/usr/bin/openssl',
-      ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
-        '-days', '3650', '-subj', '/CN=MacShare'],
-      { stdio: 'ignore' },
-    );
-    fs.chmodSync(key, 0o600);
+function readOptional(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    return null;
   }
-  return { keyPem: fs.readFileSync(key, 'utf8'), certPem: fs.readFileSync(cert, 'utf8') };
+}
+
+function makeCert(keyPem) {
+  return execFileSync('/usr/bin/openssl', [
+    'req', '-x509', '-new', '-key', '/dev/stdin', '-days', '3650', '-subj', '/CN=MacShare',
+  ], { input: keyPem, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+}
+
+function checkedIdentity(keyPem, certPem) {
+  const cert = new crypto.X509Certificate(certPem);
+  if (!cert.checkPrivateKey(crypto.createPrivateKey(keyPem))) {
+    throw new Error('Mac identity certificate does not match its private key');
+  }
+  return { keyPem, certPem, fp: P.normFingerprint(cert.fingerprint256) };
+}
+
+function loadTlsIdentity() {
+  const encryptionAvailable = safeStorage.isEncryptionAvailable();
+  const identityFile = 'identity/tls.json';
+  const legacyKeyPath = store.filePath('identity/key.pem');
+  const saved = readOptional(store.filePath(identityFile));
+  if (saved !== null) {
+    const { encryptedKey, certPem } = JSON.parse(saved);
+    let keyPem;
+    try {
+      if (!encryptionAvailable) throw new Error('Mac identity encryption is unavailable');
+      keyPem = safeStorage.decryptString(Buffer.from(encryptedKey, 'base64'));
+    } catch (err) {
+      const legacyKey = readOptional(legacyKeyPath);
+      if (legacyKey === null) throw err;
+      // Use the saved certificate so the fallback retains the exact paired fingerprint.
+      return checkedIdentity(legacyKey, certPem);
+    }
+    const identity = checkedIdentity(keyPem, certPem);
+    // A launch interrupted after the write can finish migration without reimporting the key.
+    fs.rmSync(legacyKeyPath, { force: true });
+    return identity;
+  }
+
+  const legacyKey = readOptional(legacyKeyPath);
+  const legacyCert = legacyKey === null ? null : readOptional(store.filePath('identity/cert.pem'));
+  if (!encryptionAvailable) {
+    if (legacyCert === null) throw new Error('Mac identity encryption is unavailable');
+    return checkedIdentity(legacyKey, legacyCert);
+  }
+
+  const keyPem = legacyKey ?? crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  }).privateKey;
+  const certPem = legacyCert ?? makeCert(keyPem);
+  const identity = checkedIdentity(keyPem, certPem);
+  let encryptedKey;
+  try {
+    encryptedKey = safeStorage.encryptString(keyPem).toString('base64');
+  } catch (err) {
+    if (legacyCert === null) throw err;
+    return identity;
+  }
+  // Publish the encrypted key and its certificate together before removing the old key.
+  store.write(identityFile, { encryptedKey, certPem });
+  fs.rmSync(legacyKeyPath, { force: true });
+  return identity;
 }
 
 // Returns {macId, macName, keyPem, certPem, fp}. Persists a new macId in settings if needed.
 function load(settings) {
+  const identity = loadTlsIdentity();
   if (!settings.macId) {
     settings.macId = crypto.randomUUID();
     store.saveSettings(settings);
   }
   // MACSHARE_DEV_NAME: dev only, tells two copies on one Mac apart.
   const macName = process.env.MACSHARE_DEV_NAME || os.hostname().replace(/\.local$/i, '');
-  const { keyPem, certPem } = ensureCert();
-  const fp = P.normFingerprint(new crypto.X509Certificate(certPem).fingerprint256);
-  return { macId: settings.macId, macName, keyPem, certPem, fp };
+  return { macId: settings.macId, macName, ...identity };
 }
 
-module.exports = { load };
+function loadForStartup(settings) {
+  try {
+    return load(settings);
+  } catch {
+    dialog.showErrorBox('TwinDesk could not load its device identity',
+      'Check that your login Keychain is unlocked and allows TwinDesk access, then reopen TwinDesk.');
+    app.quit();
+    return null;
+  }
+}
+
+module.exports = { load, loadForStartup };
