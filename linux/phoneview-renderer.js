@@ -163,12 +163,10 @@
         if (kind === 'app' && minimized && !rail?.recording()) {
           releaseHeldFrame();
           heldFrame = frame;
-          if (!status.hidden) setStatus('');
-          return;
+        } else {
+          releaseHeldFrame();
+          try { paintFrame(frame); } finally { frame.close(); }
         }
-        releaseHeldFrame();
-        paintFrame(frame);
-        frame.close();
         if (!status.hidden) setStatus('');
       },
       error: (e) => {
@@ -397,6 +395,7 @@
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     down = true;
+    api.send({ t: 'touch', action: ACTION.HOVER_EXIT, pointer: -1, ...at(e) });
     api.send({ t: 'touch', action: ACTION.DOWN, pointer: FINGER, ...at(e) });
   });
   canvas.addEventListener('pointermove', (e) => {

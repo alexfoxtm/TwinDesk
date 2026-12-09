@@ -492,6 +492,7 @@
     canvas.setPointerCapture(e.pointerId);
     down = true;
     lastDragOut = 0;
+    api.send({ t: 'touch', action: ACTION.HOVER_EXIT, pointer: -1, ...at(e) });
     api.send({ t: 'touch', action: ACTION.DOWN, pointer: FINGER, ...at(e) });
   });
 

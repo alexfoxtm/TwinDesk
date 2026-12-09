@@ -4,8 +4,8 @@
 // resizing the window resizes the app). One scrcpy session per window (scrcpy.js); the window
 // decodes the H.264 itself (phoneview-renderer.js) and sends touches, keys and scrolls back.
 // Port of mac/phoneview.js: Windows title bar (its own buttons drawn over ours), no Ctrl/Cmd swap.
-// The window's controls sit in the title bar, as on the Mac (the default), or a side panel
-// (settings.phone.controls 'side'), and the window is sized for the picture plus those bars.
+// The window is sized for the picture plus its controls: title bar (the default), side panel,
+// or a bottom navigation bar for the phone screen and app windows.
 // A phone app's windows have a taskbar identity of their own (its icon, Pin to taskbar starts it),
 // and pin() puts it in Start › TwinDesk Apps: both start "TwinDesk.exe --phone-app=<package>".
 //
@@ -31,8 +31,8 @@ const { launcher } = require('./storepkg'); // the Store's MSIX starts its alias
 
 const T = P.T;
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
-// The window's own bars around the picture (phoneview.css): the title bar and the side panel.
-const TITLE_H = 32, PANEL_W = 44;
+// The size of each control bar (phoneview.css).
+const TITLE_H = 32, PANEL_W = 44, BOTTOM_H = 36;
 const HIDDEN = ['sound', 'netsound', 'mic']; // windows that only play the phone's sound: no picture, no bars
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
@@ -278,7 +278,7 @@ class PhoneViews extends EventEmitter {
     const titleName = (this.server.current && this.server.current.name) || '';
     const titleKey = titleName ? '{name} Camera' : 'Phone Camera';
     const name = this._i18n().t(titleKey, { name: titleName });
-    const c = this._chrome();
+    const c = this._chrome(this._controls(), 'camera');
     const v = this._open({ kind: 'camera', title: name, titleKey, titleName, width: 854 + c.w, height: 480 + c.h, opts: this._cameraOpts(facing, opts.size), hidden: !opts.show });
     if (!v) return;
     v.facing = facing;
@@ -343,7 +343,10 @@ class PhoneViews extends EventEmitter {
 
   openApp(pkg, name) {
     const open = [...this.views.values()].find((v) => v.kind === 'app' && v.app === pkg);
-    if (open) return open.win.show(), open.win.focus();
+    if (open) {
+      if (open.win.isMinimized()) open.win.restore();
+      return open.win.show(), open.win.focus();
+    }
     const c = this._chrome();
     const w = 412; // the app's own area; the window adds its bars
     const h = 860 - c.h;
@@ -430,7 +433,7 @@ class PhoneViews extends EventEmitter {
       // click never comes: without this its AudioContext stays suspended and silent).
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
     });
-    const v = { id, kind, app, title, win, sink, native, net, relay, usb, nativeIos: native && kind === 'screen' && this.server.current?.os === P.OS.IOS, session: null, keys: new KeyState(), size: null, ready: false, queue: [], chrome: this._chrome(), screenOff: false, torch: false, eaten: new Set() };
+    const v = { id, kind, app, title, win, sink, native, net, relay, usb, nativeIos: native && kind === 'screen' && this.server.current?.os === P.OS.IOS, session: null, keys: new KeyState(), size: null, ready: false, queue: [], chrome: this._chrome(this._controls(), kind), screenOff: false, torch: false, eaten: new Set() };
     this.views.set(id, v);
     this._send(v, 'phoneview:opts', this._opts(v));
     win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), controls: this._controls(), language: this._i18n().locale } });
@@ -481,12 +484,11 @@ class PhoneViews extends EventEmitter {
     return v;
   }
 
-  // Where the window's controls sit: 'top' (Back, Home, Recents and Notifications in the title bar,
-  // as on the Mac: the default; Rotate and Phone screen off are on the Phone page) or 'side' (Phone
-  // page › Side panel: all of them in a panel down the right).
+  // Phone › Window controls puts navigation in the title bar, side panel, or bottom bar.
   _controls() {
     const ph = this.getSettings().phone;
-    return ph && ph.controls === 'side' ? 'side' : 'top';
+    const c = ph && ph.controls;
+    return c === 'side' || c === 'bottom' ? c : 'top';
   }
 
   // The Phone page's Rotate and Phone screen off, for the phone screen window (as on the Mac).
@@ -499,8 +501,9 @@ class PhoneViews extends EventEmitter {
   }
 
   // The size of a window's bars around the picture.
-  _chrome(controls = this._controls()) {
-    return { w: controls === 'side' ? PANEL_W : 0, h: TITLE_H };
+  _chrome(controls = this._controls(), kind) {
+    const bottom = controls === 'bottom' && kind !== 'camera';
+    return { w: controls === 'side' ? PANEL_W : 0, h: TITLE_H + (bottom ? BOTTOM_H : 0) };
   }
 
   // The window's switches as they are now (its controls light up).
@@ -546,9 +549,9 @@ class PhoneViews extends EventEmitter {
   // the picture keeps its size.
   applyControls() {
     const controls = this._controls();
-    const c = this._chrome(controls);
     for (const v of this.views.values()) {
       if (HIDDEN.includes(v.kind) || !v.win || v.win.isDestroyed()) continue;
+      const c = this._chrome(controls, v.kind);
       this._send(v, 'phoneview:opts', { controls, ...this._opts(v) });
       const b = v.win.getBounds();
       v.win.setBounds({ x: b.x, y: b.y, width: b.width + c.w - v.chrome.w, height: b.height + c.h - v.chrome.h });

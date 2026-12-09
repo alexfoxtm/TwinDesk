@@ -168,3 +168,9 @@ Upstream main was [`ab4473a5e51ee0c843a9b685e0854ff28e488329`](https://github.co
 | [ab4473a5e51ee0c843a9b685e0854ff28e488329](https://github.com/InukaAsith/TwinDesk/commit/ab4473a5e51ee0c843a9b685e0854ff28e488329), [@InukaAsith](https://github.com/InukaAsith), [#437](https://github.com/InukaAsith/TwinDesk/issues/437) | Ported. Windows Phone › App size opens an Android app window at Default, 85%, 75% or 66% density, Direct and Multi-device. |
 
 The 3.3.2 marketing version and build 121 in `ios/ForkBuild.xcconfig` are unchanged. The [upstream 3.3.3 version change](https://github.com/InukaAsith/TwinDesk/commit/f7481c94) was not applied. Product names, driver names, the Android application id `io.github.alexfoxtm.twindesk.android`, signing and the release feed are unchanged.
+
+December 10, 2026. Fork base `a97317b23a0baffb46ad390b936efa7d91ccc121`.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [df9a5b42ef36bfccdbeaa95ae64b8547325f32e6](https://github.com/InukaAsith/TwinDesk/commit/df9a5b42ef36bfccdbeaa95ae64b8547325f32e6), [Kalpesh Virupaksh Kurbetti](https://github.com/itskalpesh), [#468](https://github.com/InukaAsith/TwinDesk/pull/468) | Ported pointer input for Android SystemUI and picture-in-picture, throttled drag moves, Windows bottom controls, and app-window restore on Windows and Linux. Kept the fork's closed-frame drop. Skipped the phone Home fallback and Home-before-drawer sequence because either would leave the current app. Android TV keeps its intentional Home mapping. |
