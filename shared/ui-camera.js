@@ -203,7 +203,14 @@
       const scanBtn = UI.button(tr('Scan document'), () => api.scanDocument && api.scanDocument());
       const scanRow = UI.row(tr('Scan a document with the phone'), tr('The phone’s camera scans pages into a PDF. It arrives with received files'), [scanBtn]);
       const photoCard = UI.card('', [photoRow, scanRow]);
-      body.append(photoCard, picCard, vCard, ourCard, note);
+      const cameraCards = [photoCard, picCard, vCard, ourCard, note];
+      const pads = UI.padCard ? UI.padCard() : null;
+      const tabs = pads && UI.tabbed ? UI.tabbed('camera', [
+        { id: 'camera', title: tr('Camera'), cards: cameraCards, toggle: { get: (s) => !!(s.camera && s.camera.on), set: (v) => cam({ do: 'on', on: v }) } },
+        { id: 'controller', title: tr('Controller'), cards: pads.cards, toggle: { get: (s) => !!(s.pads && s.pads.on), set: (v) => api.setPads({ on: v }), disabled: (s) => !s.pads } },
+      ]) : null;
+      if (tabs) body.append(tabs);
+      else body.append(...cameraCards); // Keep Camera usable in windows without the controller or tab helper.
 
       let listed = false;
       return (s) => {
