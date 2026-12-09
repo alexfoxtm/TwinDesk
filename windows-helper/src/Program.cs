@@ -658,6 +658,7 @@ namespace MacShare
                 if (c["im"] != null) reply["im"] = c["im"];
             }
             if (cmd == "selectInput" && c.ContainsKey("found")) reply["found"] = c["found"];
+            if (cmd == "portalCapabilities" && error == null && c.ContainsKey("version")) reply["version"] = c["version"]; // the app enables portals only on version 3 (windows/kvm.js)
             Emit(reply);
         }
     }
