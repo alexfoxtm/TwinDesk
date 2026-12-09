@@ -268,15 +268,23 @@ class Updates(private val core: Core) {
             return x.pre.compareTo(y.pre)
         }
 
-        // TwinDesk-2.0.0-full.apk for the full build; the other .apk (TwinDesk-2.0.0.apk) for the standard one.
-        private fun pickApk(assets: org.json.JSONArray?, full: Boolean): Apk? {
+        // The phone APK names build-android.yml publishes, case as written there:
+        // TwinDesk-<versionName>.apk (standard) and TwinDesk-<versionName>-full.apk (full).
+        // TwinDesk-TV-<versionName>.apk is the separate TV app and matches neither, nor does any other .apk.
+        // A pre-release suffix may not start with "full", so TwinDesk-3.3.4-fullest.apk is neither build.
+        private const val APK_VERSION = """\d+(?:\.\d+)*(?:-(?!full)[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"""
+        private val STANDARD_APK = Regex("""TwinDesk-$APK_VERSION\.apk""")
+        private val FULL_APK = Regex("""TwinDesk-$APK_VERSION-full\.apk""")
+
+        internal fun pickApk(assets: org.json.JSONArray?, full: Boolean): Apk? {
             if (assets == null) return null
+            val want = if (full) FULL_APK else STANDARD_APK
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
                 val name = a.optString("name")
                 val url = a.optString("browser_download_url")
-                if (!name.endsWith(".apk", true) || url.isEmpty()) continue
-                if (name.contains("full", true) == full) return Apk(name, url, a.optLong("size"), a.optString("digest"))
+                if (url.isEmpty() || !want.matches(name)) continue
+                return Apk(name, url, a.optLong("size"), a.optString("digest"))
             }
             return null
         }
