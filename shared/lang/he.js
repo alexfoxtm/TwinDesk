@@ -3745,6 +3745,8 @@
   "Stored TwinDesk app": "Stored TwinDesk app",
   "Filled": "Filled",
   "Use code": "Use code",
+  "One-time code shortcut": "קיצור מקשים לקוד חד־פעמי",
+  "Shortcut unavailable. Choose different keys.": "הקיצור אינו זמין. יש לבחור מקשים אחרים.",
   "Connection Doctor": "Connection Doctor",
   "In WhatsApp, Instagram, Telegram and Messenger. {shortcut} adds a new line.": "In WhatsApp, Instagram, Telegram and Messenger. {shortcut} adds a new line.",
   "Attachment": "Attachment",

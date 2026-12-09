@@ -15,6 +15,7 @@ const { richOf, popupOn } = require('../shared/notifpop.js');
 const { modeOf } = require('../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../shared/otp.js');
 const { OtpOfferTracker } = require('../shared/otp-offer.js');
+const { createOtpShortcut, validOtpShortcut } = require('./otp-shortcut.js');
 
 const T = P.T;
 const str = (v, n = 500) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -45,6 +46,8 @@ class Notifs extends EventEmitter {
       dismissOffer: (offer) => this._dismissOtpOffer(offer),
       onChange: () => this.emit('change'),
     });
+    this.otpShortcut = createOtpShortcut(this.otp);
+    this.otpShortcut.sync(validOtpShortcut(this.cfg?.otpShortcut));
     this.nativePermission = new (require('./notification-permission').NotificationPermission)();
     this.nativePermission.on('change', () => this.emit('change'));
     this.nativeFailure = false;
@@ -89,6 +92,7 @@ class Notifs extends EventEmitter {
   }
 
   applySettings() {
+    this.otpShortcut.sync(validOtpShortcut(this.cfg.otpShortcut));
     if (!this.cfg.receive) this.otp.clearSource('notif');
     else this.otp.revalidate();
     this.sendPolicy();
@@ -371,6 +375,7 @@ class Notifs extends EventEmitter {
       apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
       history: replyHistory(this),
       otp: this.otp.view,
+      otpShortcutRegistered: !!this.otpShortcut.held,
       historyIcons: Object.fromEntries([...new Set((this.history || []).map((h) => h.app))]
         .filter((a) => this.historyIcons && this.historyIcons.has(a)).map((a) => [a, this.historyIcons.get(a)])),
     };

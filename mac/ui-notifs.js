@@ -139,8 +139,19 @@ UI.tab({
     const batCard = UI.card(I18n.t('Phone battery alerts'), [
       UI.row(I18n.t('Phone battery alerts'), I18n.t('When the phone’s battery falls to 15% or reaches 100% while charging'), [batSw]),
     ], { cls: 'keep-on' });
-    if (page && body.parentNode && typeof body.parentNode.insertBefore === 'function') page.insertBefore(batCard, body);
-    else body.append(batCard);
+
+    const otpKey = UI.keyRecorder((v) => api.setNotifs({ otpShortcut: v }));
+    const otpClear = UI.button(I18n.t('Clear'), () => api.setNotifs({ otpShortcut: '' }), 'small');
+    const otpRow = UI.row(I18n.t('One-time code shortcut'), '', [otpKey.el, otpClear]);
+    otpRow.label.id = 'otp-shortcut-label';
+    otpKey.el.id = 'otp-shortcut-key';
+    otpKey.el.setAttribute('aria-labelledby', 'otp-shortcut-label otp-shortcut-key');
+    const otpCard = UI.card('', [otpRow], { cls: 'keep-on' });
+    // Messages can provide codes even when notification sharing is off.
+    if (page && body.parentNode && typeof body.parentNode.insertBefore === 'function') {
+      page.insertBefore(batCard, body);
+      page.insertBefore(otpCard, body);
+    } else body.append(batCard, otpCard);
 
     body.append(
       UI.pair(UI.dir('m2w', [sendRow, fdaRow, hideRow]), UI.dir('w2m', [recvRow, nativeRow])),
@@ -155,6 +166,9 @@ UI.tab({
     return (s) => {
       const n = s.notifs;
       batSw.set(!!(n && n.batteryAlerts));
+      otpKey.set(n?.otpShortcut);
+      otpClear.disabled = !n?.otpShortcut;
+      otpRow.setHint(n?.otpShortcut && !n.otpShortcutRegistered ? I18n.t('Shortcut unavailable. Choose different keys.') : '');
       if (showing && n) showing.update(s);
       if (across) across.render(s.matrix, s.notifs);
       hist.update(s);
