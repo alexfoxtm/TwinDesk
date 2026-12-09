@@ -91,6 +91,7 @@ const P = require('../shared/protocol.js');
 const Pick = require('../shared/screen-pick.js');
 const CL = require('../shared/cursorlock.js');
 const trayMenu = require('../shared/traymenu.js');
+const { menuBarTitle } = require('./menu-bar-title.js');
 const I18n = require('../shared/i18n.js');
 let i18n = I18n.create('en');
 const t = (...args) => i18n.t(...args);
@@ -684,14 +685,29 @@ function applyShelfWatch() {
 // while nothing is connected. Set again only when what it shows changes: a menu replaced while it's open closes (or its click
 // goes nowhere), and the state is pushed every second (the ping time isn't in it for that reason).
 let trayKey = '';
+let trayPct = '';
+let lastTrayTitle = '';
 function showFileShelf() {
   if (!svc || modulesAtStart.includes('files')) return;
   fileShelf ||= new (require('./file-shelf').FileShelf)({ drop: svc.drop, t });
   fileShelf.show();
 }
 
+function updateTrayTitle() {
+  if (!tray) return;
+  const title = menuBarTitle({
+    call: settings.hub.calls ? phoneHub?.call : null,
+    track: svc?.nowPlaying?.view.now,
+    transfer: trayPct,
+  });
+  if (title === lastTrayTitle) return;
+  tray.setTitle(title, { fontType: 'monospacedDigit' });
+  lastTrayTitle = title;
+}
+
 function updateTray() {
   if (!tray) return;
+  updateTrayTitle();
   const c = state.client;
   const phone = !!(c && P.isPhoneOs(c.os));
   const name = c ? c.name : t('Other Computer');
@@ -1521,11 +1537,9 @@ app.whenReady().then(() => {
     if (svc.rz && svc.rz.received(b)) return; // a document taken here: it opens
     if (b.kind === 'send') hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: peer.current ? peer.current.name : { key: 'the other computer' } } });
   });
-  // Files on their way, live: the percentage beside the menu bar icon, ↓ coming in, ↑ going out
-  // (macOS notifications have no progress bar, and TwinDesk has no Dock icon to put one on).
-  let trayPct = '';
+  // Live transfer progress for the menu bar title: ↓ coming in, ↑ going out.
   // Every 500 ms while a transfer is moving (the tray title, the popup, the notification) and
-  // until that title is cleared. An open window and a live stream do not read it; file rows
+  // until the progress text is cleared. An open window and a live stream do not read it; file rows
   // reach the window through drop/fileSend 'change'. A session with no transfer does not start it.
   let pctTimer = null;
   const pctTick = () => {
@@ -1555,9 +1569,8 @@ app.whenReady().then(() => {
     if (sb) liveShow('send', t('Sending {file}', { file: sb.items > 1 ? t('{count} items', { count: sb.items }) : sb.name }), t('To {name}', { name: peerLabel() }));
     const title = (gotOf ? ` ↓${pct(got, gotOf)}%` : '') + (sentOf ? ` ↑${pct(sent, sentOf)}%` : '');
     if (!wakePace.pctShouldRun({ drop: dv, send: sv, trayTitle: title })) { clearInterval(pctTimer); pctTimer = null; }
-    if (title === trayPct || !tray) return;
     trayPct = title;
-    tray.setTitle(title, { fontType: 'monospacedDigit' });
+    updateTrayTitle();
   };
   const pctArm = () => {
     if (pctTimer) return;
