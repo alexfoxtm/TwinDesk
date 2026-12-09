@@ -163,12 +163,10 @@
         if (kind === 'app' && minimized && !recorder?.recording()) {
           releaseHeldFrame();
           heldFrame = frame;
-          if (!status.hidden) setStatus('');
-          return;
+        } else {
+          releaseHeldFrame();
+          try { paintFrame(frame); } finally { frame.close(); }
         }
-        releaseHeldFrame();
-        paintFrame(frame);
-        frame.close();
         if (!status.hidden) setStatus('');
       },
       error: (e) => {
@@ -400,6 +398,7 @@
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     down = true;
+    api.send({ t: 'touch', action: ACTION.HOVER_EXIT, pointer: -1, ...at(e) });
     api.send({ t: 'touch', action: ACTION.DOWN, pointer: FINGER, ...at(e) });
   });
 
@@ -616,7 +615,7 @@
     playerI18n.translate(c.el);
     c.el.innerHTML = `<svg viewBox="0 0 20 20">${ICONS[c.k]}</svg>`;
     c.el.onclick = () => {
-      if (c.k === 'shot') { paintHeldFrame(); return shot(); }
+      if (c.k === 'shot') return shot();
       if (c.k === 'rec') { paintHeldFrame(); return recorder && recorder.controls.find((x) => x.k === 'rec').el.click(); } // shared/mirror-rail.js
       if (c.k === 'pin') return api.send({ t: 'pin' });
       if (c.k === 'enterSends' || c.k === 'arrowSwipe' || c.k === 'autoRotate') api.send({ t: 'toggle', what: c.k });
@@ -635,7 +634,7 @@
   if (sideBtn) sideBtn.onclick = () => { api.send({ t: 'sidePanel' }); canvas.focus(); };
   window.addEventListener('keydown', (e) => { if (e.key === 'F11') { e.preventDefault(); e.stopPropagation(); api.send({ t: 'full' }); } }, true);
   function layout(mode) {
-    mode = mode === 'side' ? 'side' : 'top';
+    mode = mode === 'side' || mode === 'bottom' ? mode : 'top';
     document.body.dataset.controls = mode;
     const panel = document.getElementById('panel');
     const tools = document.querySelector('#bar .tools');
@@ -645,6 +644,9 @@
       const gap = document.createElement('div');
       gap.className = 'gap';
       panel.append(...els(CONTROLS.filter((c) => !c.nav)), gap, ...nav);
+    } else if (mode === 'bottom') {
+      panel.append(...nav);
+      tools.append(...els(TOP.map((k) => CONTROLS.find((c) => c.k === k)).filter(Boolean)));
     } else tools.append(...nav, ...els(TOP.map((k) => CONTROLS.find((c) => c.k === k)).filter(Boolean)));
   }
   layout(q.get('controls'));
@@ -667,6 +669,7 @@
 
   // The picture as it is now, as a PNG (phoneview.js puts it on the clipboard).
   function shot() {
+    paintHeldFrame();
     if (!canvas.width || !canvas.height) return;
     canvas.toBlob((blob) => { if (blob) blob.arrayBuffer().then((b) => api.send({ t: 'shot', png: new Uint8Array(b), save: true })); }, 'image/png');
   }

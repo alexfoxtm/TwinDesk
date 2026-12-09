@@ -62,7 +62,11 @@ class InputService : AccessibilityService() {
             val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; title = "TwinDesk pointer" }
+                PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+                title = "TwinDesk pointer"
+            }
             runCatching { wm.addView(nv, p) }.onFailure { return }
             arrow = nv
             arrowLp = p
@@ -70,7 +74,7 @@ class InputService : AccessibilityService() {
         val p = arrowLp ?: return
         p.x = x + 1
         p.y = y + 1
-        runCatching { wm.updateViewLayout(v, p) }
+        runCatching { wm.updateViewLayout(v, p) }.onFailure { hidePointer() }
     }
 
     fun hidePointer() {

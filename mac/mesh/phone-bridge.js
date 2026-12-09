@@ -31,7 +31,7 @@ const { Session, ACTION } = require('../scrcpy');
 const { KeyState, ANDROID } = require('../android-keys');
 const chat = require('../../shared/phonechat.js');
 const { uhidKey } = require('../../shared/uhidkbd.js');
-const { PhoneInput } = require('../../shared/phoneinput.js');
+const { PhoneInput, bridgeHover, bridgeMouseEnd, bridgeButton } = require('../../shared/phoneinput.js');
 const { PhonePan } = require('../../shared/phonepan.js');
 const Modes = require('../../shared/phonemodes.js');
 const { NativeScreen } = require('../../shared/nativescreen.js');
@@ -261,6 +261,7 @@ class PhoneBridge extends EventEmitter {
   _stopAll(message) {
     if (this.kvm) this._kvmEnd(false); // before the control session goes: its button up and hover exit
     this._epoch++;
+    if (this.input) this.input.stop();
     this._dropControl();
     if (this.views) this.views.closeAll();
     this.serial = null;
@@ -1013,8 +1014,7 @@ class PhoneBridge extends EventEmitter {
     const k = this.kvm;
     const d = this._display();
     if (!k || !d || !this.ctl) return;
-    if (k.buttons) this.ctl.mouse(ACTION.MOVE, k.x, k.y, d.w, d.h, 0, k.buttons);
-    else if ((this.getSettings().phone || {}).hover !== false) this.ctl.mouse(ACTION.HOVER_MOVE, k.x, k.y, d.w, d.h, 0, 0); // Phone › Hover (#330)
+    bridgeHover(this.ctl, k, d, (this.getSettings().phone || {}).hover !== false);
     this._pointer(true, k.owner);
   }
 
@@ -1058,9 +1058,7 @@ class PhoneBridge extends EventEmitter {
     const owner = k.owner || null;
     this.input.stop();
     const d = this._display();
-    if (k.buttons && d && this.ctl) this.ctl.mouse(ACTION.UP, k.x, k.y, d.w, d.h, k.buttons, 0);
-    // The pointer leaves: without a hover exit Android keeps a mouse hovering where it was.
-    if (d && this.ctl) this.ctl.mouse(ACTION.HOVER_EXIT, k.x, k.y, d.w, d.h, 0, 0);
+    if (d && this.ctl) bridgeMouseEnd(this.ctl, k, d);
     for (const code of [...this.keys.held]) this._key({ t: T.K_KEY_UP, code });
     this.kvm = null;
     clearTimeout(this.pointerTimer);
@@ -1168,7 +1166,7 @@ class PhoneBridge extends EventEmitter {
     const bit = BUTTON[b] || 1;
     if (down) k.buttons |= bit;
     else k.buttons &= ~bit;
-    this.ctl.mouse(down ? ACTION.DOWN : ACTION.UP, k.x, k.y, d.w, d.h, bit, k.buttons);
+    bridgeButton(this.ctl, k, d, bit, down);
   }
 
   _wheel(m) {

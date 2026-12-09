@@ -15,6 +15,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -186,6 +187,20 @@ class InputService : AccessibilityService() {
         dispatchGesture(g, null, null)
     }
 
+    fun quickSettings() {
+        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+    }
+
+    private fun adjustVolume(code: Int) {
+        val am = getSystemService(AudioManager::class.java) ?: return
+        val dir = when (code) {
+            KeyEvent.KEYCODE_VOLUME_UP -> AudioManager.ADJUST_RAISE
+            KeyEvent.KEYCODE_VOLUME_DOWN -> AudioManager.ADJUST_LOWER
+            else -> AudioManager.ADJUST_TOGGLE_MUTE
+        }
+        runCatching { am.adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
+    }
+
     // ---- keys ----
 
     fun key(down: Boolean, code: Int, meta: Int) {
@@ -195,7 +210,11 @@ class InputService : AccessibilityService() {
             KeyEvent.KEYCODE_HOME -> { performGlobalAction(GLOBAL_ACTION_HOME); return }
             KeyEvent.KEYCODE_APP_SWITCH -> { performGlobalAction(GLOBAL_ACTION_RECENTS); return }
             KeyEvent.KEYCODE_NOTIFICATION -> { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); return }
+            // The phone's Launcher key opens the drawer directly when available. Going Home
+            // would leave the current app, so older phones ignore the key.
             KeyEvent.KEYCODE_ALL_APPS -> { GameKeys.allAppsAction(Build.VERSION.SDK_INT)?.let { performGlobalAction(it) }; return }
+            KeyEvent.KEYCODE_POWER -> { if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); return }
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> { adjustVolume(code); return }
         }
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
         if (node == null) { gameKey(code, meta); return }
@@ -403,6 +422,7 @@ class Input(core: Core) : Feature(core) {
                     "s" -> s.scroll(x, y, m.optDouble("h", 0.0), m.optDouble("v", 0.0))
                     "z" -> s.pinch(x, y, m.optDouble("from", 0.0).toFloat(), m.optDouble("to", 0.0).toFloat(), m.optInt("vert") == 1)
                     "k" -> s.key(m.optInt("d") == 1, m.optInt("k"), m.optInt("m"))
+                    "qs" -> s.quickSettings()
                 }
             }
             Proto.T.PHONE_INPUT_ASK -> if (!on) Notify.input(core.ctx, core.host?.name ?: tr("Your computer"), supported) else changed()

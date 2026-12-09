@@ -270,6 +270,9 @@ class Pointer(core: Core) : Feature(core) {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = pointerCutoutMode()
+            // Upstream #468: no inset fitting, so the arrow reaches the status bar, the notification
+            // shade and Quick Settings instead of being pushed below the system bars.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
             title = "TwinDesk pointer"
         }
         val m = host.getSystemService(Context.WINDOW_SERVICE) as WindowManager
