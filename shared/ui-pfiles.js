@@ -2,7 +2,7 @@
 // Phone Files page (Mac, PC and Linux): the phone's storage, folder by folder, through TwinDesk on
 // the phone with All files access (Hub.kt, FsBrowse.kt there), so no ADB: Mount is the drive in the
 // file manager, through ADB. Open a folder, Save files and folders here (into Downloads, as Send
-// does), Upload into the folder that's open (or drop files on it), New folder, Rename, Delete.
+// does), Upload into the folder that's open (or drop files on it), New folder, Rename, Move, Delete.
 // On USB, Wi-Fi or Wi-Fi Direct; over Bluetooth it says so, with Connect with Wi-Fi Direct.
 // Shared folders (shared/foldershare.js), both ways: the folder the phone shares opens here in the
 // file manager, and a folder here shows in the phone's Files app.
@@ -36,13 +36,14 @@ UI.tab({
     const chosen = new Set(); // names in cwd
     let anchor = null; // last plain-selected name in cwd for Shift-click range
     let confirmDelete = false;
-    let renaming = ''; // the name being renamed
+    let editing = null; // { a, name } for the inline rename or move field
     let refs = 0;
 
     function clearSelection() {
       chosen.clear();
       anchor = null;
       confirmDelete = false;
+      editing = null;
     }
 
     const crumbs = el('div', { class: 'hub-crumbs', attrs: { 'data-literal': '' } });
@@ -57,10 +58,12 @@ UI.tab({
     const gear = UI.gearButton(() => showSettings(true));
     const bar = el('div', { class: 'hub-media-bar' }, [...fileControls, gear]);
 
-    // What's chosen: Save, Rename (one), Delete (asks once more).
+    // What's chosen: Save, Rename and Move (one), Delete (asks once more).
     const selText = el('span', { class: 'hint' });
     const saveBtn = UI.button(tr('Save'), () => save([...chosen]), 'small primary');
-    const renameBtn = UI.button(tr('Rename'), () => { renaming = [...chosen][0]; paint(); }, 'small');
+    const editChosen = (a) => { editing = { a, name: [...chosen][0] }; paint(); };
+    const renameBtn = UI.button(tr('Rename'), () => editChosen('rename'), 'small');
+    const moveBtn = UI.button(tr('Move to…'), () => editChosen('move'), 'small');
     const deleteBtn = UI.button(tr('Delete'), () => {
       if (!confirmDelete) { confirmDelete = true; return paint(); }
       act({ a: 'delete', path: cwd, paths: [...chosen].map(join) });
@@ -71,7 +74,7 @@ UI.tab({
     const clearBtn = UI.button(tr('Done'), () => { clearSelection(); paint(); }, 'small');
     const folderBtn = UI.saveFolderButton();
     const folderRow = UI.saveFolderRow();
-    const selBar = el('div', { class: 'hub-media-bar hub-fs-sel' }, [selText, el('span', { class: 'hub-grow' }), folderBtn, saveBtn, renameBtn, deleteBtn, allBtn, clearBtn]);
+    const selBar = el('div', { class: 'hub-media-bar hub-fs-sel' }, [selText, el('span', { class: 'hub-grow' }), folderBtn, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn]);
 
     // A new folder, named here.
     const newName = el('input', { class: 'hub-input hub-grow', type: 'text', attrs: { 'aria-label': tr('Folder name'), maxlength: '255' } });
@@ -147,7 +150,6 @@ UI.tab({
       cwd = path;
       asking = path;
       clearSelection();
-      renaming = '';
       newRow.hidden = true;
       UI.hubAsk({ t: 'fs.list', path, hidden });
       paint();
@@ -222,19 +224,35 @@ UI.tab({
       const when = it.at ? UI.clock(it.at) : '';
       const hint = it.dir ? [it.n != null ? tr(it.n === 1 ? '{count} item' : '{count} items', { count: it.n }) : tr('Folder'), when] : [UI.bytes(it.size || 0), when];
       let r;
-      if (renaming === it.name) {
-        const input = el('input', { class: 'hub-input hub-grow', type: 'text', value: it.name, attrs: { 'aria-label': tr('New name'), maxlength: '255' } });
+      const edit = editing;
+      if (edit?.name === it.name) {
+        const moving = edit.a === 'move';
+        const input = el('input', { class: 'hub-input hub-grow', type: 'text', value: moving ? '' : it.name, attrs: moving
+          ? { 'aria-label': tr('Move to'), placeholder: tr('Storage'), maxlength: '1000' }
+          : { 'aria-label': tr('New name'), maxlength: '255' } });
         const done = (ok) => {
-          const name = input.value.trim();
-          renaming = '';
-          if (ok && name && name !== it.name && !/[/\\]/.test(name)) { act({ a: 'rename', path: join(it.name), name }); clearSelection(); }
+          if (editing !== edit) return;
+          if (ok && moving) {
+            const to = input.value;
+            if (to.length > 1000 || to.includes('..') || /[\\\u0000-\u001f]/.test(to)
+                || (to && !to.split('/').some((part) => part.trim() && part !== '.'))) return input.focus();
+            act({ a: 'move', path: join(it.name), to });
+            clearSelection();
+          } else if (ok) {
+            const name = input.value.trim();
+            if (name && name !== it.name && !/[/\\]/.test(name)) { act({ a: 'rename', path: join(it.name), name }); clearSelection(); }
+          }
+          editing = null;
           paint();
+          if (!ok && moving) moveBtn.focus();
         };
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
-        r = UI.row('', '', [UI.button(tr('Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
+        r = UI.row('', '', [UI.button(tr(moving ? 'Move to' : 'Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
         r.querySelector('.text').replaceChildren(input);
         setTimeout(() => {
+          if (!list.contains(input)) return;
           input.focus();
+          if (moving) return;
           const end = it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length;
           input.setSelectionRange(0, end);
         });
@@ -250,7 +268,7 @@ UI.tab({
           toggleChoice(it.name);
         };
       }
-      if (renaming !== it.name) { r.label.textContent = it.name; delete r.label.dataset.peer; } // a name as it is, braces too
+      if (edit?.name !== it.name) { r.label.textContent = it.name; delete r.label.dataset.peer; } // a name as it is, braces too
       r.classList.add('hub-fs-row');
       r.classList.toggle('chosen', chosen.has(it.name));
       r.prepend(check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`));
@@ -267,6 +285,10 @@ UI.tab({
           return i ? [el('span', { class: 'hub-crumb-sep', text: '›' }), b] : [b];
         }));
       upBtn.disabled = !cwd;
+      renameBtn.hidden = chosen.size !== 1;
+      // iPhone and iPad only handle mkdir, rename and delete on this request.
+      moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
+      if (editing?.a === 'move' && (moveBtn.hidden || !chosen.has(editing.name))) editing = null;
       list.replaceChildren(...items.map(row));
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
       selBar.hidden = !chosen.size;
@@ -274,7 +296,6 @@ UI.tab({
       saveBtn.setAttribute('data-literal', '');
       deleteBtn.setAttribute('data-literal', '');
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
-      renameBtn.hidden = chosen.size !== 1;
       deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
       deleteBtn.classList.toggle('danger', confirmDelete);
     }
@@ -333,7 +354,6 @@ UI.tab({
       cwd = '';
       items = [];
       clearSelection();
-      renaming = '';
       newRow.hidden = true;
       loaded = false;
       paint();

@@ -179,6 +179,7 @@ function mountPfiles({ offline = false } = {}) {
     fill: (s) => String(s || '').replace('{me}', 'Mac'),
     receivedName: () => 'Downloads',
     phoneName: (s) => (s && s.hub && s.hub.name) || 'your phone',
+    deviceKind: () => 'android',
     clock: () => '10:00',
     bytes: (n) => `${n} B`,
     hubOn: (type, fn) => received.set(type, fn),
@@ -210,7 +211,7 @@ function mountPfiles({ offline = false } = {}) {
   const browser = body.querySelector('.hub-fs-browser');
   const [selBar, , listCard] = browser.children;
   const list = listCard.card.children[0];
-  const [selText, , , saveBtn, renameBtn, deleteBtn, , clearBtn] = selBar.children;
+  const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, , clearBtn] = selBar.children;
 
   // Simulate browser click dispatch (including native checkbox toggle + bubbling to row.onclick).
   function clickNode(target, mods = {}) {
@@ -256,11 +257,55 @@ function mountPfiles({ offline = false } = {}) {
   };
 
   return {
-    asked, calls, list, selBar, selText, saveBtn, renameBtn, deleteBtn, clearBtn,
+    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn,
     state, render: () => render(state), body, document, browser,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
   };
 }
+
+test('Move to acts on one chosen item and accepts the storage top as a destination', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  assert.equal(f.moveBtn.hidden, true);
+
+  f.clickNode(f.rowByName('a.txt').label);
+  assert.equal(f.moveBtn.textContent, 'Move to…');
+  assert.equal(f.moveBtn.hidden, false);
+  f.clickNode(f.checkOf(f.rowByName('b.txt')));
+  assert.equal(f.moveBtn.hidden, true);
+  f.clickNode(f.checkOf(f.rowByName('b.txt')));
+
+  const startMove = () => {
+    f.clickNode(f.moveBtn);
+    const input = f.list.children.flatMap((row) => row.querySelector('.text')?.children || [])
+      .find((node) => node.getAttribute('aria-label') === 'Move to');
+    assert.ok(input);
+    return input;
+  };
+  const key = (input, key) => input._listeners.keydown.forEach((fn) => fn({ key }));
+  const beforeMove = f.asked.length;
+  const input = startMove();
+  for (const invalid of ['..', 'Docs\\Sub', '\tDocs', '   ']) {
+    input.value = invalid;
+    key(input, 'Enter');
+    assert.equal(f.asked.length, beforeMove);
+  }
+  key(input, 'Escape');
+  assert.equal(f.asked.length, beforeMove);
+  assert.deepEqual(f.chosenNames(), ['a.txt']);
+
+  const destination = startMove();
+  destination.value = 'Docs';
+  key(destination, 'Enter');
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs' });
+  assert.deepEqual(f.chosenNames(), []);
+
+  f.clickNode(f.rowByName('b.txt').label);
+  key(startMove(), 'Enter');
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs2', a: 'move', path: 'Inbox/b.txt', to: '' });
+});
 
 test('Shift-click selects inclusive sorted ranges across files/directories and preserves navigation, toggles, Save and two-step Delete', () => {
   const f = mountPfiles();
