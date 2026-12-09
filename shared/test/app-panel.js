@@ -24,6 +24,11 @@ function fixture() {
     setDisplayPower(on) { writes.push(on); },
     adb: {
       async shell(_serial, command) {
+        if (command === 'input keyevent KEYCODE_WAKEUP') {
+          writes.push(ANDROID.WAKEUP);
+          awake = true;
+          return { code: 0, out: '' };
+        }
         const out = command === 'dumpsys power' ? `mWakefulness=${awake ? 'Awake' : 'Dozing'}`
           : command === 'dumpsys window policy' ? `KeyguardServiceDelegate\n  showing=${locked}`
           : command === 'dumpsys trust' ? `User "Owner" (id=0, flags=0x4c13) (current): deviceLocked=${locked ? 1 : 0}`
@@ -60,6 +65,31 @@ test('wake once, blank after an app frame, and keep the panel off until the last
   assert.deepEqual(f.writes, [ANDROID.WAKEUP, false, true, ANDROID.WAKEUP, false]);
   f.panel.remove(second);
   assert.deepEqual(f.writes, [ANDROID.WAKEUP, false, true, ANDROID.WAKEUP, false, true]);
+});
+
+test('a transient lock probe failure keeps the same window waiting through wake and unlock', async () => {
+  const f = fixture();
+  const lease = f.panel.begin({});
+  const read = lease.control.adb.shell;
+  let failedProbe = false;
+  let wakeSerial;
+  let waiting = 0;
+  lease.control.adb.shell = async (serial, command) => {
+    if (command === 'dumpsys window policy' && !failedProbe) {
+      failedProbe = true;
+      return { code: -1, out: '' };
+    }
+    if (command === 'input keyevent KEYCODE_WAKEUP') wakeSerial = serial;
+    return read(serial, command);
+  };
+  const ready = await f.panel.waitUnlocked(lease, () => true, () => {
+    waiting++;
+    f.unlock();
+  });
+  assert.equal(ready, true);
+  assert.deepEqual(f.writes, [ANDROID.WAKEUP]);
+  assert.equal(wakeSerial, lease.control.serial);
+  assert.equal(waiting, 1);
 });
 
 test('a replaced socket cannot wake, blank, or send display commands to a replacement controller', async () => {

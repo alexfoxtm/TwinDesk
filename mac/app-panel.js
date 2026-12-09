@@ -67,35 +67,46 @@ class AppPanel {
     return locked ? locked === '1' : null;
   }
 
+  async keyguardShowing(lease, live) {
+    if (!live() || !this.owns(lease)) return null;
+    const { adb, serial } = lease.control;
+    const policy = await adb.shell(serial, 'dumpsys window policy', { timeout: ADB_READ_MS });
+    if (!live() || !this.owns(lease)) return null;
+    const showing = policy.code === 0 && /KeyguardServiceDelegate\s+showing=(true|false)\b/.exec(policy.out)?.[1];
+    return showing ? showing === 'true' : null;
+  }
+
   async waitUnlocked(lease, live, waitingForUnlock) {
     const { adb, serial } = lease.control;
     const deadline = Date.now() + UNLOCK_MS;
     let warned = false;
     while (live() && this.owns(lease) && Date.now() < deadline) {
-      const [power, policy] = await Promise.all([
+      const [power, keyguard] = await Promise.all([
         adb.shell(serial, 'dumpsys power', { timeout: ADB_READ_MS }),
-        adb.shell(serial, 'dumpsys window policy', { timeout: ADB_READ_MS }),
+        this.keyguardShowing(lease, live),
       ]);
       if (!live() || !this.owns(lease)) return false;
       const awake = power.code === 0 && /\bmWakefulness=Awake\b/.test(power.out);
       const sleeping = power.code === 0 && /\bmWakefulness=(?:Asleep|Dozing|Dreaming)\b/.test(power.out);
-      const keyguard = policy.code === 0 && /KeyguardServiceDelegate\s+showing=(true|false)\b/.exec(policy.out)?.[1];
-      if ((!awake && !sleeping) || !keyguard) return false;
-      // A display-off scrcpy controller otherwise blanks again when it handles WAKEUP.
-      if (lease.off && (sleeping || keyguard === 'true')) this.restore();
-      if (awake && keyguard === 'false') {
-        const locked = await this.deviceLocked(lease, live);
-        if (locked === null) return false;
-        if (!locked) {
-          lease.wakeSent = false;
-          return true;
-        }
+      const locked = awake && keyguard === false ? await this.deviceLocked(lease, live) : null;
+      if (!live() || !this.owns(lease)) return false;
+      if (locked === false) {
+        lease.wakeSent = false;
+        return true;
       }
-      if (sleeping && !lease.wakeSent) {
+      // An incomplete probe can recover on the next poll. Preserve an intentionally dark
+      // panel until Android reports sleep or a lock.
+      const blocked = sleeping || keyguard === true || locked === true;
+      if (lease.off && blocked) this.restore();
+      if (!lease.off && !lease.wakeSent) {
         lease.wakeSent = true;
-        this.wake(lease);
+        // Wake through Android's physical input path. A scrcpy controller that turned
+        // off the panel can blank it again when it handles a wake key.
+        const wake = await adb.shell(serial, 'input keyevent KEYCODE_WAKEUP', { timeout: ADB_READ_MS });
+        if (!live() || !this.owns(lease)) return false;
+        if (wake.code !== 0) lease.wakeSent = false;
       }
-      if (awake && !warned) {
+      if (blocked && !warned) {
         warned = true;
         waitingForUnlock();
       }

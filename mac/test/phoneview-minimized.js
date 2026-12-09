@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const { createRequire } = require('node:module');
+const { AppPanel } = require('../app-panel.js');
 const { TYPE } = require('../scrcpy.js');
 
 const code = fs.readFileSync(path.join(__dirname, '../phoneview-renderer.js'), 'utf8');
@@ -360,8 +361,10 @@ function appStartup(dark, adb = null, lockedDisplay = false) {
   let delay, lease = lockedDisplay ? { id: 'locked-phone' } : {};
   let unlock = () => Promise.resolve(true);
   class Session extends EventEmitter {
-    constructor(_adb, _serial, opts) {
+    constructor(adb, serial, opts) {
       super();
+      this.adb = adb;
+      this.serial = serial;
       this.opts = opts;
       this.scid = 'fixture-capture';
     }
@@ -434,6 +437,73 @@ test('a dark app starts on its own display while the physical Galaxy stays locke
   assert.equal(f.view.session.opts.powerOn, false);
   assert.equal(f.view.session.closed, undefined);
   assert.equal(statuses.length, 1);
+});
+
+function appWithVisibleKeyguard() {
+  const f = appStartup(true, null, true);
+  const { bridge } = f.views;
+  const replies = {
+    'dumpsys power': 'mWakefulness=Awake',
+    'dumpsys window policy': 'KeyguardServiceDelegate\n  showing=true',
+    'dumpsys trust': 'User "Owner" (current): deviceLocked=0',
+    'input keyevent KEYCODE_WAKEUP': '',
+    'dumpsys activity activities io.example.app': 'Display #12 (activities):\n  topResumedActivity: ActivityRecord{123 u0 io.example.app/.Main t6}',
+  };
+  bridge.adb = {
+    async shell(serial, command) {
+      assert.equal(serial, bridge.serial);
+      assert.ok(Object.hasOwn(replies, command), command);
+      return { code: 0, out: replies[command] };
+    },
+  };
+  bridge.control = { serial: bridge.serial, adb: bridge.adb };
+  const server = { current: { deviceId: 'locked-phone', os: 'android', authed: true, conn: { readyState: 1 } } };
+  const panel = f.views.appPanel = new AppPanel(bridge, server);
+  const waitUnlocked = panel.waitUnlocked.bind(panel);
+  panel.waitUnlocked = (lease, live, waiting) => {
+    // End the fixture's wait after the first unlock prompt instead of waiting 60 seconds.
+    let expired = false;
+    return waitUnlocked(lease, () => !expired && live(), () => { waiting(); expired = true; });
+  };
+  const statuses = [];
+  f.views._send = (view, channel, message) => {
+    if (channel !== 'phoneview:status') return;
+    statuses.push(message);
+    if (message.freshAppFrame) f.views._input(view, { t: 'appFrame', capture: message.appFrame });
+  };
+  return { ...f, statuses };
+}
+
+test('a visible keyguard starts the dark app on its own display even without a credential lock', async () => {
+  const f = appWithVisibleKeyguard();
+  await f.start();
+  assert.deepEqual(f.launches, [f.view.session]);
+  assert.equal(f.statuses.length, 1);
+  assert.equal(f.statuses[0].freshAppFrame, true);
+});
+
+test('reopening a dark app with a visible keyguard resumes its independent display without an unlock prompt', async () => {
+  const f = appWithVisibleKeyguard();
+  await f.start();
+  const { view, views, statuses } = f;
+  const session = view.session;
+  session.videoStarted = true;
+  view.win.show = () => {};
+  view.win.focus = () => {};
+  statuses.length = 0;
+
+  const resume = views._resumeDarkApp.bind(views);
+  let resumed;
+  views._resumeDarkApp = (openView) => { resumed = resume(openView); };
+  views.openApp(view.app);
+  assert.ok(resumed, 'openApp resumes the existing window');
+  await resumed;
+
+  assert.deepEqual(statuses.filter((message) => message.error).map((message) => message.error), []);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].freshAppFrame, true);
+  assert.equal(view.session, session);
+  assert.deepEqual(f.launches, [session]);
 });
 
 test('a locked app receipt waits for a fresh decoded keyframe', () => {

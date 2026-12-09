@@ -597,7 +597,11 @@
       if (e.inputType === 'insertText') typed(e.data); // committed without a composition
       else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') tapKey('Enter'); // Enter that ended a composition
     });
-    const imeFocus = () => { if (document.activeElement !== ime) ime.focus({ preventScroll: true }); };
+    const imeFocus = () => {
+      const active = document.activeElement;
+      // Keep focus on the selector while its popup owns keyboard and pointer input.
+      if (active !== ime && !active?.closest('#toolbar-position')) ime.focus({ preventScroll: true });
+    };
     window.addEventListener('focus', imeFocus);
     document.addEventListener('pointerup', () => setTimeout(imeFocus, 0));
     imeFocus();

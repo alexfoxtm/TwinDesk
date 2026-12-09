@@ -730,7 +730,8 @@ class PhoneViews extends EventEmitter {
     v.lockedAppDisplay = dark && !v.relay && !v.usb && !!opts.newDisplay &&
       !!panel?.id && panel.id === this.phone?.infoId && this.phone?.info?.sdk >= 33 &&
       /^[A-Za-z][\w]*(?:\.[\w]+)+$/.test(v.app);
-    const lockedStart = v.lockedAppDisplay && await this.appPanel.deviceLocked(panel, live) === true;
+    const lockedStart = v.lockedAppDisplay && (await this.appPanel.deviceLocked(panel, live) === true ||
+      await this.appPanel.keyguardShowing(panel, live) === true);
     v.blockLockedVideo = !!lockedStart;
     const waitForUnlock = async () => {
       const errorKey = 'Wake and unlock the phone to open this app.';
@@ -852,7 +853,8 @@ class PhoneViews extends EventEmitter {
     v.appFrame = null;
     v.resuming = true;
     try {
-      if (v.lockedAppDisplay && await this.appPanel.deviceLocked(panel, live) === true &&
+      if (v.lockedAppDisplay && (await this.appPanel.deviceLocked(panel, live) === true ||
+          await this.appPanel.keyguardShowing(panel, live) === true) &&
           await this._showLockedApp(v, s, panel, live)) return;
       if (!live() || (v.lockedAppDisplay && v.win.isMinimized())) return;
       if (!await this.appPanel.waitUnlocked(panel, live, () => this._showUnlock(v))) {

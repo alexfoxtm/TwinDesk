@@ -35,10 +35,17 @@ button.active { background: rgba(10, 132, 255, 0.4); }
 body.app #b-power, body.camera #b-power, body.camera #b-enter-send, body.camera #b-swipe { display: none; }
 body.drop #stage { outline: 3px solid #0a84ff; outline-offset: -3px; }
 body.sound #bar { display: none; }
+#bar:has(#toolbar-position) #via {
+  flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 #toolbar-position {
-  -webkit-app-region: no-drag; color: var(--text); background: var(--bar);
+  appearance: base-select; -webkit-app-region: no-drag; color: var(--text); background: var(--bar);
   border: 1px solid var(--muted); border-radius: 5px; font: inherit; font-size: 11px;
-  padding: 3px; max-width: 112px; margin-left: 6px; flex-shrink: 0;
+  padding: 3px 5px; margin-left: 6px; flex-shrink: 0;
+}
+#toolbar-position::picker(select) {
+  appearance: base-select; -webkit-app-region: no-drag; color: var(--text); background: var(--bar);
+  border: 1px solid var(--muted); border-radius: 5px; margin-top: 3px;
 }
 #toolbar-dock { display: none; }
 body[data-toolbar="above"] #toolbar-dock,
