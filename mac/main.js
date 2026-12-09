@@ -710,7 +710,8 @@ function updateTrayTitle() {
 
 function updateTray() {
   if (!tray) return;
-  updateTrayTitle();
+  // The menu translation check runs this function alone, without the title helper above it.
+  if (typeof updateTrayTitle === 'function') updateTrayTitle();
   const c = state.client;
   const phone = !!(c && P.isPhoneOs(c.os));
   const name = c ? c.name : t('Other Computer');
