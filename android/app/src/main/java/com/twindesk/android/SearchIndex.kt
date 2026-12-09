@@ -209,6 +209,7 @@ object SearchIndex {
         Entry("Turn off wireless debugging when disconnected", { tr("Turn off wireless debugging when disconnected") }, "Permissions", "General", ""),
         Entry("Mouse and keyboard", { tr("Mouse and keyboard") }, "Permissions", "General", ""),
         Entry("This device", { tr("This device") }, "", "General", ""),
+        Entry("Charging limit alert", { tr("Charging limit alert") }, "", "General", ""),
         Entry("Network and Bluetooth", { tr("Network and Bluetooth") }, "", "General", ""),
         Entry("Turn off Bluetooth on Wi-Fi connections", { tr("Turn off Bluetooth on Wi-Fi connections") }, "Network and Bluetooth", "General", ""),
         Entry("Wi-Fi Direct", { tr("Wi-Fi Direct") }, "Network and Bluetooth", "General", ""),
