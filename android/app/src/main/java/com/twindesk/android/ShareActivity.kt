@@ -15,6 +15,13 @@ import androidx.core.content.IntentCompat
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val incoming = intent
+        // Treat the selection as a text-only share so it follows the same clipboard path.
+        val intent = if (incoming.action == Intent.ACTION_PROCESS_TEXT) {
+            val selected = incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+            if (selected.isNullOrEmpty()) return finish()
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, selected.toString())
+        } else incoming
         val core = Core.get(this)
         val copy = intent.component?.className?.endsWith("CopyToComputer") == true
         val open = intent.component?.className?.endsWith("OpenOnComputer") == true
