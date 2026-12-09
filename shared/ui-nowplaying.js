@@ -3,6 +3,7 @@
 // what plays there (its art, title, artist and app), Previous, Play/Pause, Next and where it is,
 // only while something plays (and a few minutes after a pause). Audio › Media controls on the Phone page
 // turns it off. UI.nowPlaying() → {el, update(state)}; state.phoneMedia from shared/nowplaying.js.
+// Play one at a time (audio.playOne, off unless on) sits under that switch, shown while it is on.
 // UI.phoneAudioCard() → {el, update(state)}: the Audio tab's phone rows, that switch and Play phone
 // sound here (Bluetooth) (state.btAudio from shared/btaudio.js; null where it can't be: the Mac).
 'use strict';
@@ -13,13 +14,14 @@ UI.mediaControlsRow = () => {
   const t = (...args) => typeof I18n === 'undefined' ? args[0] : I18n.t(...args);
   const sw = UI.switch((v) => UI.api.setAudio({ phoneMedia: v }), { label: t('Media controls on the Phone page') });
   const row = UI.row(t('Media controls on the Phone page'), '', [sw]);
+  const one = UI.playOneRow();
   // The card's tint from the artwork: this window's own (localStorage), on unless turned off.
   const tintSw = UI.switch((v) => {
     try { localStorage.setItem('td.np.tint', v ? 'on' : 'off'); } catch (_) { /* this time only */ }
     window.dispatchEvent(new Event('td-np-tint'));
   }, { label: t('Colour from the artwork') });
   const tintRow = UI.row(t('Colour from the artwork'), t('The media card takes a soft tint of what plays'), [tintSw]);
-  const wrap = UI.el('div', { class: 'np-rows' }, [row, tintRow]);
+  const wrap = UI.el('div', { class: 'np-rows' }, [row, one.el, tintRow]);
   return {
     el: wrap,
     update(s) {
@@ -27,10 +29,27 @@ UI.mediaControlsRow = () => {
       sw.set(on);
       tintSw.set(UI.npTint());
       tintRow.hidden = !on;
+      one.update(s);
       const m = s.phoneMedia;
       row.setHint(on && m && m.why === 'listener'
         ? t('Needs the full TwinDesk app on the phone, with its notification access on')
         : t('What plays on a connected phone, with Play, Pause, Next and Previous, on the Phone page while it plays'));
+    },
+  };
+};
+
+// Audio › Play one at a time: Play from the Phone page pauses the phone's other players (shared/nowplaying.js
+// sends solo). Hidden while that page's media controls are off. UI.playOneRow() → {el, update(state)}.
+UI.playOneRow = () => {
+  const t = (...args) => typeof I18n === 'undefined' ? args[0] : I18n.t(...args);
+  const sw = UI.switch((v) => UI.api.setAudio({ playOne: v }), { label: t('Play one at a time') });
+  const row = UI.row(t('Play one at a time'), t('Pressing Play on the Phone page pauses whatever else is playing on the phone.'), [sw]);
+  return {
+    el: row,
+    update(s) {
+      const a = s.audio || {};
+      row.hidden = a.phoneMedia === false;
+      sw.set(a.playOne === true);
     },
   };
 };
@@ -44,10 +63,11 @@ UI.phoneAudioCard = () => {
   const pickRow = UI.row(t('The phone'), t('Paired with this computer over Bluetooth'), [pick]);
   const media = UI.switch((v) => api.setAudio({ phoneMedia: v }), { label: t('Media controls on the Phone page') });
   const mediaRow = UI.row(t('Media controls on the Phone page'), '', [media]);
+  const one = UI.playOneRow();
   // Play phone sound here (Audio's switch): Auto, Full (ADB) or Limited (Native, shared/phonemodes.js).
   const soundVia = UI.segmented([{ value: 'auto', label: t('Auto') }, { value: 'adb', label: t('Full (ADB)') }, { value: 'native', label: t('Limited') }], (v) => api.setPhone({ soundVia: v }));
   const viaRow = UI.row(t('Phone sound goes through'), '', [soundVia.el]);
-  const card = UI.card('{name}', [viaRow, btRow, pickRow, mediaRow]);
+  const card = UI.card('{name}', [viaRow, btRow, pickRow, mediaRow, one.el]);
   return {
     el: card,
     update(s) {
@@ -77,6 +97,7 @@ UI.phoneAudioCard = () => {
         pick.set(b.state === 'choose' ? '' : b.device);
       }
       media.set(a.phoneMedia !== false);
+      one.update(s);
       const m = s.phoneMedia;
       mediaRow.setHint(m && m.why === 'listener' && a.phoneMedia !== false
         ? t('Needs the full TwinDesk app on {name}, with its notification access on')
