@@ -21,17 +21,46 @@ function isTailnet(a) {
 }
 
 // This device's Tailscale addresses (IPv4 first); read again after a few seconds at most.
+// An IPv4 address in 100.64.0.0/10 counts as a host route (/32), or when the platform
+// reports no prefix. Carrier NAT borrows that range with a shorter prefix. Counting that
+// as membership makes every other reconnect dial an address this network cannot route,
+// and the handshake sits there until it times out. An IPv6 address in fd7a:115c:a1e0::/48
+// counts at /48 (macOS reports that prefix on utun), at /128, or with no prefix.
 let cached = null, cachedAt = 0;
 function mine() {
   if (cached && Date.now() - cachedAt < 5000) return cached;
   cachedAt = Date.now();
   return (cached = read());
 }
+function prefixBits(n) {
+  const cidr = typeof n.cidr === 'string' ? n.cidr : '';
+  const slash = cidr.lastIndexOf('/');
+  if (slash !== -1) {
+    const bits = Number(cidr.slice(slash + 1));
+    if (Number.isInteger(bits) && bits >= 0 && bits <= 128) return bits;
+  }
+  const mask = typeof n.netmask === 'string' ? n.netmask : '';
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(mask)) {
+    return mask.split('.').reduce((sum, oct) => {
+      const n = Number(oct);
+      return sum + (n <= 255 ? (n.toString(2).match(/1/g) || []).length : 0);
+    }, 0);
+  }
+  return null;
+}
+function hostRoute(n) {
+  const bits = prefixBits(n);
+  if (bits === null) return true; // no prefix to judge: keep the address
+  return String(n.address).includes(':') ? bits === 48 || bits === 128 : bits === 32;
+}
 function read() {
   const out = [];
   try {
     for (const list of Object.values(os.networkInterfaces())) {
-      for (const n of list || []) if (!n.internal && isTailnet(n.address) && !out.includes(n.address)) out.push(n.address);
+      for (const n of list || []) {
+        if (!n || n.internal || !isTailnet(n.address) || out.includes(n.address) || !hostRoute(n)) continue;
+        out.push(n.address);
+      }
     }
   } catch {}
   return out.sort((a, b) => Number(a.includes(':')) - Number(b.includes(':'))).slice(0, MAX);
