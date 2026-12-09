@@ -9,7 +9,8 @@
 const { clipboard } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
-const { ClipImages, trimPictures, itemView } = require('../shared/clipimage.js');
+const { ClipImages, trimPictures } = require('../shared/clipimage.js');
+const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory } = require('./clipboard-history.js');
 const { ClipQueue } = require('../shared/clipqueue.js');
 const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
@@ -147,7 +148,7 @@ class Clipboard extends EventEmitter {
     ++this.queueEpoch;
     if (!this._queueEnabled()) this.queue.clear();
     this._watch(true);
-    if (c.historySize < this.history.length) this.history.length = c.historySize;
+    this.history = trimHistory(this.history, c.historySize);
     this.sendPolicy();
     this.emit('change');
   }
@@ -181,14 +182,10 @@ class Clipboard extends EventEmitter {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSent = null; else this.lastReceived = null;
-    const n = this.cfg.historySize;
-    if (!n) return;
     if (typeof item === 'string') {
-      this.history = this.history.filter((h) => h.text !== item || h.dir !== dir);
       item = { text: item, size: Buffer.byteLength(item, 'utf8') };
     }
-    this.history.unshift({ dir, at, ...item });
-    if (this.history.length > n) this.history.length = n;
+    this.history = rememberHistory(this.history, this.cfg.historySize, { dir, at, ...item });
     trimPictures(this.history);
   }
 
@@ -376,6 +373,17 @@ class Clipboard extends EventEmitter {
     this.emit('change');
   }
 
+  pinHistory(request) {
+    const history = pinHistoryItem(this.history, request);
+    if (history === this.history) return;
+    this.history = trimHistory(history, this.cfg.historySize);
+    this.emit('change');
+  }
+
+  restoreHistory(merged) {
+    this.history = restoreHistory(this.history, merged, this.cfg.historySize);
+  }
+
   // ---- Clipboard › Queue copies while away (shared/clipqueue.js) ----
 
   _queueEnabled() {
@@ -494,7 +502,8 @@ class Clipboard extends EventEmitter {
       imageSupport: true, // the one-to-one clipboard (Multi-device's has no pictures yet)
       lastSkip: this.lastSkip,
       queued: this.queue.size,
-      history: this.history.map((h) => itemView(h, PREVIEW)),
+      history: this.history.map((h) => historyItemView(h, PREVIEW)),
+      pinLimitReached: pinLimitReached(this.history),
     };
   }
 }

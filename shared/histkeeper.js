@@ -44,9 +44,10 @@ class HistoryKeeper {
     if (typeof o._remember === 'function') {
       const orig = o._remember.bind(o);
       o._remember = (...args) => { // (dir, item), or (dir, text, from) in Multi-device
+        const previous = o.history && o.history[0];
         const r = orig(...args);
         const h = o.history && o.history[0];
-        const x = this.cfg.save && p.pick(h);
+        const x = this.cfg.save && h !== previous && p.pick(h);
         if (x) p.keep.add([x]);
         return r;
       };
@@ -93,8 +94,12 @@ class HistoryKeeper {
       p.open = true;
       this.error = '';
       const cur = p.obj.history || [];
-      const all = merge(cur, kept, p.cap() || 1);
-      if (what === 'clip') { p.obj.history.length = 0; p.obj.history.push(...all); } else p.obj.history = all;
+      if (what === 'clip' && typeof p.obj.restoreHistory === 'function') {
+        p.obj.restoreHistory(merge(cur, kept, Infinity));
+      } else {
+        const all = merge(cur, kept, p.cap() || 1);
+        if (what === 'clip') { p.obj.history.length = 0; p.obj.history.push(...all); } else p.obj.history = all;
+      }
     } catch (e) {
       this.error = 'The saved history couldn’t be opened: ' + (e && e.message ? e.message : 'the key wasn’t given');
     }
