@@ -646,6 +646,7 @@ namespace MacShare
             }
             if (cmd == "caps" && c.ContainsKey("on")) reply["on"] = c["on"];
             if (cmd == "caps" && c.ContainsKey("num")) reply["num"] = c["num"];
+            if (cmd == "portalCapabilities" && c.ContainsKey("version")) reply["version"] = c["version"];
             if (cmd == "lane" && c.ContainsKey("port")) reply["port"] = c["port"];
             if (cmd == "lane" && c.ContainsKey("port") && c.ContainsKey("lane")) reply["lane"] = c["lane"]; // a device lane (#273): an older helper never says it
             if (cmd == "usbWatch" && c.ContainsKey("present")) reply["present"] = c["present"];
