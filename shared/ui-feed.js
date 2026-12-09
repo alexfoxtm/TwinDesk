@@ -7,7 +7,7 @@
 //   Below, what came and went, as Drop's bubbles: grouped by device in Multi-device.
 //
 //   const f = UI.feedPage(body, { kind: 'clip' | 'notifs', feature, flat(s) → {out, in}, setFlat(dir, on),
-//     shareLabel, receiveLabel, grid: {el, render(s)} | null, settings: [cards], devices?: [cards] })
+//     shareLabel, receiveLabel, grid: {el, render(s)} | null, settings: [cards], devices?: [cards], pinClip? })
 //   f.render(s)
 // The pickers' choice is kept on this computer (localStorage); each device's own switch is consent
 // (setConsent), the same the grid shows.
@@ -248,6 +248,13 @@
       const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
       if (a) acts.append(act('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i)));
       if (!h.image || h.image.copy) acts.append(act('copy', t('Copy'), () => api.copyHistory(i)));
+      if (o.pinClip) {
+        const pin = UI.button(t(h.pinned ? 'Unpin' : 'Pin'), () => o.pinClip({ id: h.historyId, pinned: !h.pinned }), 'small');
+        pin.dataset.clipPin = h.historyId;
+        pin.disabled = !h.pinned && s.clipboard.pinLimitReached;
+        if (pin.disabled) pin.title = t('Unpin a clip to pin another');
+        acts.append(pin);
+      }
       kids.push(acts);
       return el('div', { class: `hub-bubble ${out ? 'out' : 'in'}` }, kids);
     }
@@ -295,7 +302,7 @@
     let feedKey = '';
     function paint(s) {
       const items = o.kind === 'clip' ? ((s.clipboard && s.clipboard.history) || []) : ((s.notifs && s.notifs.history) || []);
-      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on]), mesh(s)]);
+      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned]), mesh(s)]);
       if (key === feedKey) return;
       feedKey = key;
       const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -316,13 +323,16 @@
         return;
       }
       // Oldest at the top, as a conversation; a day line between days.
-      const list = items.map((x, i) => [x, i]).slice(0, 100).reverse();
+      const visible = o.pinClip ? items : items.slice(0, 100);
+      const list = visible.map((x, i) => [x, i]).reverse();
       for (const [x, i] of list) {
         const d = new Date(x.at).toDateString();
         if (d !== day) { day = d; nodes.push(el('div', { class: 'hub-day', text: clock(x.at) })); }
         nodes.push(clipBubble(x, i, s));
       }
+      const focusedPin = o.pinClip && document.activeElement?.dataset.clipPin;
       bubbles.replaceChildren(...nodes);
+      if (focusedPin) bubbles.querySelector(`[data-clip-pin="${focusedPin}"]`)?.focus({ preventScroll: true });
       if (atEnd || paint.first) scroll.scrollTop = scroll.scrollHeight;
       paint.first = false;
     }

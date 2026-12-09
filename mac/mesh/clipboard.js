@@ -13,7 +13,8 @@ const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
-const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
+const { MeshClipImages, trimPictures } = require('../../shared/clipimage.js');
+const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory } = require('../clipboard-history.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 
@@ -221,7 +222,7 @@ class Clip extends EventEmitter {
     this.away.configure();
     this.images.applySendConsent();
     const c = this.cfg;
-    if (c.historySize < this.history.length) this.history.length = c.historySize;
+    this.history = trimHistory(this.history, c.historySize);
     this._applyWatch();
     this.sendPolicy();
     this._changed();
@@ -294,14 +295,10 @@ class Clip extends EventEmitter {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSync.sent = null; else this.lastSync.received = null;
-    const n = this.cfg.historySize;
-    if (!n) return;
     if (typeof item === 'string') {
-      this.history = this.history.filter((h) => h.text !== item || h.dir !== dir);
       item = { text: item, size: Buffer.byteLength(item, 'utf8') };
     }
-    this.history.unshift({ dir, at, ...item, from: from || '' });
-    if (this.history.length > n) this.history.length = n;
+    this.history = rememberHistory(this.history, this.cfg.historySize, { dir, at, ...item, from: from || '' });
     trimPictures(this.history);
   }
 
@@ -505,6 +502,17 @@ class Clip extends EventEmitter {
     this._changed();
   }
 
+  pinHistory(request) {
+    const history = pinHistoryItem(this.history, request);
+    if (history === this.history) return;
+    this.history = trimHistory(history, this.cfg.historySize);
+    this._changed();
+  }
+
+  restoreHistory(merged) {
+    this.history = restoreHistory(this.history, merged, this.cfg.historySize);
+  }
+
   _changed() {
     this.emit('change');
   }
@@ -518,7 +526,8 @@ class Clip extends EventEmitter {
       imageSupport: true,
       lastSkip: this.lastSkip,
       queued: this.away.size,
-      history: this.history.map((h) => ({ ...itemView(h, PREVIEW), from: h.from || '' })),
+      history: this.history.map((h) => ({ ...historyItemView(h, PREVIEW), from: h.from || '' })),
+      pinLimitReached: pinLimitReached(this.history),
     };
   }
 }

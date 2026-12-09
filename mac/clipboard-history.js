@@ -1,0 +1,55 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+'use strict';
+
+const { itemView } = require('../shared/clipimage.js');
+
+const MAX_PINNED = 20;
+
+// Recent is newest first. Pinned items have their own quota.
+function trimHistory(history, size) {
+  let pinned = 0;
+  let recent = 0;
+  return history.filter((item) => item.pinned ? pinned++ < MAX_PINNED : recent++ < size);
+}
+
+function rememberHistory(history, size, item) {
+  const pinned = !item.image && history.find((h) => h.pinned && h.text === item.text);
+  if (pinned) {
+    return trimHistory([{ ...pinned, ...item }, ...history.filter((h) => h.text !== item.text)], size);
+  }
+  if (!size) return history;
+  if (!item.image) history = history.filter((h) => h.text !== item.text || h.dir !== item.dir);
+  return trimHistory([item, ...history], size);
+}
+
+function pinLimitReached(history) {
+  return history.filter((h) => h.pinned).length >= MAX_PINNED;
+}
+
+// A row keeps its local ID across pin changes and re-copies, even if its index moves.
+const historyId = Symbol('clipboard history id');
+let nextHistoryId = 0;
+
+function historyItemView(item, preview) {
+  item[historyId] ??= ++nextHistoryId;
+  return { ...itemView(item, preview), historyId: item[historyId], pinned: !!item.pinned };
+}
+
+function pinHistoryItem(history, request) {
+  if (!request || !Number.isSafeInteger(request.id) || typeof request.pinned !== 'boolean') return history;
+  const { id, pinned } = request;
+  const item = history.find((h) => h[historyId] === id);
+  if (!item || !!item.pinned === pinned || (pinned && pinLimitReached(history))) return history;
+  return history.flatMap((h) => {
+    if (h === item) return [{ ...h, pinned }];
+    if (pinned && !item.image && h.text === item.text) return [];
+    return [h];
+  });
+}
+
+function restoreHistory(current, merged, size) {
+  const pinnedText = new Set(current.filter((h) => h.pinned && !h.image).map((h) => h.text));
+  return trimHistory(merged.filter((h) => h.pinned || !pinnedText.has(h.text)), size);
+}
+
+module.exports = { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory };

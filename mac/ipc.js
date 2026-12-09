@@ -756,6 +756,9 @@ function setupIpc(ctx) {
     copyHistory(index) {
       ctx.clipboard.copyHistory(Number(index));
     },
+    pinHistory(request) {
+      ctx.clipboard.pinHistory(request);
+    },
     // Recent's Open / Email / Call (shared/clipact.js): from the app's own copy of the item.
     openClip(index) {
       const h = (ctx.clipboard.history || [])[Number(index)];
@@ -999,6 +1002,7 @@ function setupIpc(ctx) {
   for (const [name, fn] of Object.entries(actions)) {
     ipcMain.on(name, (event, arg) => {
       if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
+      if (name === 'pinHistory' && !fromControl(event)) return;
       if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
       fn(arg);
     });

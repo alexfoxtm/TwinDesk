@@ -60,6 +60,7 @@ UI.tab({
     const grid = window.MeshMatrix ? MeshMatrix.create({ feature: 'clipboard', toggle: (id, f, dir, on) => api.setConsent(id, f, dir, on) }) : null;
     const feed = UI.feedPage(body, {
       kind: 'clip', feature: 'clipboard',
+      pinClip: api.pinHistory,
       flat: (s) => ({ out: !!(s.clipboard && s.clipboard.send), in: !!(s.clipboard && s.clipboard.receive) }),
       setFlat: (dir, on) => set(dir === 'out' ? { send: on } : { receive: on }),
       shareLabel: I18n.t('Share this device’s clipboard'), receiveLabel: I18n.t('Receive the other devices’ clipboard'),
