@@ -22,6 +22,8 @@ function setupIpc(ctx) {
   };
 
   handle('getState', () => ctx.buildState());
+  const { registerSessionCheck, meshSession } = require('../../shared/connection-doctor-session.js');
+  registerSessionCheck(ipcMain, ctx.getControlWindow, () => meshSession(hub), pathToFileURL(path.join(__dirname, 'app.html')).href);
   // A local UI preference: never synchronized to another device.
   handle('setLanguage', (language) => {
     if (!require('../../shared/i18n.js').savedLanguage(language)) return;

@@ -27,6 +27,8 @@ const ACTIONS = [
 const api = {
   videoHandoff: (request) => ipcRenderer.invoke('videoHandoff', request).catch(() => ({ ok: false })),
   getState: () => ipcRenderer.invoke('getState'),
+  sessionCheck: (request) => ipcRenderer.invoke('sessionCheck', request),
+  cancelSessionCheck: (token) => ipcRenderer.send('cancelSessionCheck', token),
   selectPeer: (id) => ipcRenderer.invoke('selectPeer', id).catch(() => false),
   notifReply: (arg) => ipcRenderer.invoke('notifReply', arg).then((ok) => ok === true, () => false),
   copyNotif: (arg) => ipcRenderer.invoke('copyNotif', arg).then((ok) => ok === true, () => false),

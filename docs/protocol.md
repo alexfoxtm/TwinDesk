@@ -20,6 +20,15 @@ Bluetooth LE. Discovery uses UDP **47801**. Control messages are JSON (`shared/p
 guest sends **hello**, and the host answers with **welcome**. New capabilities are added as fields in
 those two messages, so an app that doesn't know a field ignores it.
 
+### Connection Doctor
+
+On desktop, **Check** times an existing `ping` and `pong` on the selected paired socket with a 5 s
+limit. The probe uses an opaque string in the echoed `ts` field so it does not change the regular
+heartbeat RTT. After a successful Check, **Measure** uses the same echo in chunks with one chunk
+in flight. It reports the combined send and echo rate with an 8 s deadline and an 8 MiB budget.
+Bluetooth and the user-run relay allow Check only. Changing the selected peer or socket invalidates
+the exchange. The check and sample start only from their respective buttons.
+
 ### Quiet links (#143)
 
 Each side pings every **PING_MS** (1 s) and closes the socket after **TIMEOUT_MS** (8 s) of silence.

@@ -72,6 +72,7 @@ const { Pairing } = require('./pairing');
 const { Mesh } = require('../../shared/mesh.js');
 const LayoutSync = require('./layout-sync'); // the mesh's shared layout (docs/mesh.md)
 const { startServices } = require('./services');
+const { meshSession } = require('../../shared/connection-doctor-session.js');
 const { setupIpc, TABS } = require('./ipc');
 const { installProximityLock } = require('../proximity-lock');
 const { isAuthenticatedPhone } = require('../../shared/proximity-lock.js');
@@ -250,6 +251,7 @@ function publishState() {
     state.layout = layoutSync ? layoutSync.state() : null; // the shared layout: { rev, by, cells (this Mac's view), grid, targets }
     const c = peer && peer.current;
     state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
+    state.doctorRoute = meshSession(hub)?.route;
     const { helper, displays, stream, clipboard: clip, kvm } = svc || {};
     state.helper.running = !!(helper && helper.running);
     if (displays) {

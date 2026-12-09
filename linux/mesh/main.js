@@ -85,6 +85,7 @@ const { PhoneBridge } = require('./phone-bridge');
 const { PhoneViews } = require('../phoneview');
 const { PhoneSet } = require('./phones');
 const { Adb } = require('../adb');
+const { meshSession } = require('../../shared/connection-doctor-session.js');
 const setupIpc = require('./ipc');
 const system = require('../system');
 const { LiveProgress } = require('../liveprogress');
@@ -1669,6 +1670,7 @@ function buildState() {
   const miss = missing();
   const snap = link.snapshot();
   return {
+    doctorRoute: meshSession(hub)?.route,
     device,
     ...snap,
     // The device in session (link.snapshot's `session`): `session` below is this desktop's (X11 or

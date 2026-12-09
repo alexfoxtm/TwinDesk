@@ -1016,6 +1016,8 @@ function setupIpc(ctx) {
     return null;
   });
   const controlURL = pathToFileURL(`${__dirname}/control.html`).href;
+  const { registerSessionCheck, meshSession } = require('../../shared/connection-doctor-session.js');
+  registerSessionCheck(ipcMain, ctx.getControlWindow, () => meshSession(ctx.hub), controlURL);
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
   ipcMain.handle('videoHandoff', (event, request) => {

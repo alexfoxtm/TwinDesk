@@ -881,6 +881,8 @@ function setupIpc(ctx) {
 
   ipcMain.handle('getState', () => ctx.state);
   const controlURL = pathToFileURL(`${__dirname}/control.html`).href;
+  const { registerSessionCheck, directSession } = require('../shared/connection-doctor-session.js');
+  registerSessionCheck(ipcMain, ctx.getControlWindow, () => directSession(ctx.server), controlURL);
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
   ipcMain.handle('videoHandoff', (event, request) => {

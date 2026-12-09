@@ -3,8 +3,8 @@
 // changes settings. The only traffic it causes is the session check below, and only when the person clicks it.
 'use strict';
 
-// The session check. probe({ id, kind, timeoutMs, maxBytes?, signal? }) belongs to the platform (options.probe, or
-// window.api.sessionCheck when a preload offers it) and answers for that one session id:
+// The session check. probe({ id, kind, timeoutMs, maxBytes?, signal? }) belongs to the platform
+// and answers for that one session id:
 //   kind 'rtt':    { id, rttMs, route }    route is one of DOCTOR_ROUTES' keys
 //   kind 'sample': { id, bytes, ms }       a throughput sample of at most maxBytes
 // Every call is raced against its own time limit, and an answer for another session, a late answer, or an answer
@@ -17,12 +17,30 @@ const DOCTOR_ROUTES = {
   embedded: 'TwinDesk Network', tailscale: 'Tailscale', relay: 'Your own relay',
 };
 
+let doctorRequestToken = 0;
+
+function desktopDoctorProbe(api) {
+  if (typeof api?.sessionCheck !== 'function') return null;
+  return async ({ signal, ...request }) => {
+    const token = ++doctorRequestToken;
+    // AbortSignal cannot cross Electron's context bridge. Cancel by token on the same control window.
+    const cancel = () => api.cancelSessionCheck(token);
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      return await api.sessionCheck({ ...request, token });
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+  };
+}
+
 UI.connectionDoctor = (platform, options = {}) => {
   const { el } = UI;
   const t = window.I18n.t;
   const mac = platform === 'mac', linux = platform === 'linux';
   const probe = typeof options.probe === 'function' ? options.probe
-    : typeof window.api?.sessionCheck === 'function' ? (request) => window.api.sessionCheck(request) : null;
+    : desktopDoctorProbe(window.macshare) ||
+      (typeof window.api?.sessionCheck === 'function' ? (request) => window.api.sessionCheck(request) : null);
   const row = (label, page) => UI.row(label, '', page ? [UI.button(t('Open'), () => UI.go(page), 'small')] : []);
   const linkRow = row(t('Transport'));
   // Peer-supplied reasons are shown here, so the row is literal: braces in them stay text.
@@ -66,20 +84,25 @@ UI.connectionDoctor = (platform, options = {}) => {
   // One check at a time, for one session. Selecting another session (or losing this one) drops the results and
   // any answer still on its way: seq moves on, and a late answer no longer matches it.
   let check = { id: null, rtt: null, sample: null };
-  let seq = 0, busy = null;
+  let seq = 0, busy = null, activeAbort = null;
   function follow(s) {
     const { id } = selected(s);
-    if (id === check.id) return;
+    const changed = id !== check.id;
+    if (!changed && (busy !== 'sample' || !sampleRefusal(s))) return;
     seq++;
     busy = null;
-    check = { id, rtt: null, sample: null };
+    activeAbort?.abort();
+    activeAbort = null;
+    if (changed) check = { id, rtt: null, sample: null };
+    else check.sample = null;
   }
 
   function sampleRefusal(s) {
     // The current transport wins: a link can fall back to Bluetooth (windows/link.js) with the same peer selected,
     // and the last round trip's route is then stale. That route still refuses on its own when it was one of these.
     const peer = selected(s).peer;
-    const now = UI.onBle(s) || peer?.transport === 'ble' ? 'ble' : peer?.transport === 'relay' ? 'relay' : null;
+    const now = s.doctorRoute === 'ble' || UI.onBle(s) || peer?.transport === 'ble' ? 'ble'
+      : s.doctorRoute === 'relay' || peer?.transport === 'relay' ? 'relay' : null;
     const route = now || (['ble', 'relay'].includes(check.rtt?.route) ? check.rtt.route : null);
     // Excluded on purpose: a Bluetooth link carries input at a few hundred kB/s, and a sample would stall it;
     // a user-run relay can ride the phone's mobile data, and a sample would spend it. The round trip still runs there.
@@ -87,6 +110,7 @@ UI.connectionDoctor = (platform, options = {}) => {
   }
 
   function settle(kind, answer, id) {
+    if (answer?.id != null && answer.id !== id) return { status: 'problem' };
     if (answer?.timeout) return { status: 'timeout' };
     if (!answer || answer.error || answer.id !== id) return { status: 'problem' };
     if (kind === 'rtt') {
@@ -111,6 +135,7 @@ UI.connectionDoctor = (platform, options = {}) => {
     if (kind === 'sample') request.maxBytes = DOCTOR_SAMPLE_MAX_BYTES;
     const abort = typeof AbortController === 'function' ? new AbortController() : null;
     if (abort) request.signal = abort.signal;
+    activeAbort = abort;
     const mine = ++seq;
     busy = kind;
     check[kind] = { status: 'running' };
@@ -123,6 +148,7 @@ UI.connectionDoctor = (platform, options = {}) => {
       clearTimeout(timer);
       if (result?.timeout) abort?.abort();
       if (mine !== seq || check.id !== id) return;
+      activeAbort = null;
       busy = null;
       check[kind] = settle(kind, result, id);
       if (last && !rows.hidden) render(last);

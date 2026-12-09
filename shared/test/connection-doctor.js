@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../ui-connection-doctor.js'), 'utf8');
 
-function mount(platform, options) {
+function mount(platform, options, macshare) {
   const byLabel = new Map();
   const buttons = new Map();
   const timers = new Map();
@@ -35,7 +35,7 @@ function mount(platform, options) {
   };
   const context = {
     UI, AbortController,
-    window: { I18n: { t: (key, vars) => key.replace(/\{(\w+)\}/g, (m, k) => vars?.[k] ?? m) } },
+    window: { macshare, I18n: { t: (key, vars) => key.replace(/\{(\w+)\}/g, (m, k) => vars?.[k] ?? m) } },
     setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
     clearTimeout: id => { timers.delete(id); },
   };
@@ -294,7 +294,9 @@ function explainsPausedReconnect() {
   assert.equal(mac.visible('Reconnect'), false, 'a Mac hosting a session is not paused');
 }
 
-(async () => {
+module.exports = { mount };
+
+if (require.main === module) (async () => {
   showsObservedPlatformState();
   refusesUnobservedAndUnselectedFacts();
   explainsPausedReconnect();

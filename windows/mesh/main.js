@@ -34,6 +34,7 @@ const { Pairing: HostPairing } = require('./hostpair');
 const identity = require('../identity');
 const Screen = require('../screen');
 const Clip = require('./clip');
+const { meshSession } = require('../../shared/connection-doctor-session.js');
 const setupIpc = require('./ipc');
 const Helper = require('./helper'); // Multi-device's helper (several watched sides), else the one-to-one one
 const Kvm = require('./kvm');
@@ -1717,6 +1718,7 @@ function virtualDisplayId(slot) {
 function buildState() {
   const miss = missing();
   return {
+    doctorRoute: meshSession(hub)?.route,
     device,
     ...link.snapshot(),
     peer: peerView(),

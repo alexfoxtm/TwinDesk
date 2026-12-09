@@ -102,6 +102,7 @@ const { Peer } = require('./peer');
 const { Server } = require('./server');
 const { Pairing } = require('./pairing');
 const { startServices } = require('./services');
+const { directSession } = require('../shared/connection-doctor-session.js');
 const { setupIpc, TABS } = require('./ipc');
 const { installProximityLock } = require('./proximity-lock');
 const login = require('./login');
@@ -251,6 +252,7 @@ function pushState() {
       if (discovery) state.found = discovery.list();
       const c = peer && peer.current;
       state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
+      state.doctorRoute = directSession(peer)?.route;
       const kvm = svc && svc.kvm;
       if (kvm) state.input = kvm.view;
       if (kvm && lockKey) lockKey.sync(kvm.server.current ? settings.keys.lockKeys : '');
@@ -278,6 +280,7 @@ function pushState() {
     if (link) state.guest = link.view();
     const c = peer && peer.current;
     state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
+    state.doctorRoute = directSession(peer)?.route;
     if (svc && svc.net) {
       const hs = c && settings.net.hotspots[c.deviceId];
       state.net = { ...svc.net.view, ble: settings.net.ble !== false, blePc: settings.net.blePc === true, bleWifiOff: settings.net.bleWifiOff !== false, bleOff, radio: svc.ble.state, hotspotSsid: hs ? hs.ssid : '', hotspotSaved: !!(hs && hs.pass), lan: lanType(c && c.address), tailscale: settings.net.tailscale !== false, tailnet: require('../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true, fallback: settings.net.fallback === true, relay: { ...require('../shared/relay.js').clean(settings.net.relay), ...require('../shared/relay.js').view() } };

@@ -78,6 +78,7 @@ const { PhoneDrive } = require('./phonedrive');
 const { Phone } = require('./phone');
 const { PhoneBridge } = require('./phone-bridge');
 const { PhoneViews } = require('./phoneview');
+const { directSession } = require('../shared/connection-doctor-session.js');
 const setupIpc = require('./ipc');
 const { HistoryKeeper } = require('../shared/histkeeper.js');
 const system = require('./system');
@@ -1466,6 +1467,7 @@ function buildState() {
   const miss = missing();
   const snap = link.snapshot();
   return {
+    doctorRoute: directSession(link)?.route,
     device,
     modules: Mods.view(settings.modules, modulesAtStart), // General › Modules
     deck: deck ? deck.view() : null, // the Deck page: shown while a device has a Deck

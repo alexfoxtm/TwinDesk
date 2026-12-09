@@ -22,6 +22,8 @@ function setupIpc(ctx) {
   };
 
   handle('getState', () => ctx.buildState());
+  const { registerSessionCheck, directSession } = require('../shared/connection-doctor-session.js');
+  registerSessionCheck(ipcMain, ctx.getControlWindow, () => directSession(link), pathToFileURL(path.join(__dirname, 'app.html')).href);
   // Biometric unlock from this PC (shared/unlock-client.js): Unlock other computers, and Unlock.
   handle('unlocker', (op, arg) => {
     const u = ctx.unlocker && ctx.unlocker();

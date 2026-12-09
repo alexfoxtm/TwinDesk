@@ -37,6 +37,7 @@ const { Pairing: HostPairing } = require('./hostpair');
 const identity = require('./identity');
 const Screen = require('./screen');
 const Clip = require('./clip');
+const { directSession } = require('../shared/connection-doctor-session.js');
 const setupIpc = require('./ipc');
 const { HistoryKeeper } = require('../shared/histkeeper.js');
 const Helper = require('./helper');
@@ -1490,6 +1491,7 @@ function applyLocalApi() {
 function buildState() {
   const miss = missing();
   return {
+    doctorRoute: directSession(link)?.route,
     device,
     modules: Mods.view(settings.modules, modulesAtStart), // General › Modules
     deck: deck ? deck.view() : null, // the Deck page: shown while a device has a Deck
