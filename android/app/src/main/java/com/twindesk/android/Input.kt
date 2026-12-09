@@ -7,6 +7,8 @@
 //   when the button comes up: Accessibility can't hold a touch open across messages).
 //   Wheel: a short swipe. Keys: Back / Home / Recents / notifications as system actions; typing
 //   goes into the focused text field (characters, Backspace, Delete, arrows, Enter, Ctrl+A/C/X/V).
+//   With no text field focused, Space / Enter tap and the arrows swipe at the shown arrow, else
+//   the last touch, for touch games (GameKeys.kt).
 package com.twindesk.android
 
 import android.accessibilityservice.AccessibilityService
@@ -123,8 +125,11 @@ class InputService : AccessibilityService() {
 
     private val path = ArrayList<FloatArray>() // x, y
     private var downAt = 0L
+    // The last touch (x, y), where a game key acts while no arrow is shown; null until one arrives.
+    @Volatile private var lastAt: FloatArray? = null
 
     fun touch(a: String, x: Float, y: Float) {
+        if (x.isFinite() && y.isFinite()) lastAt = floatArrayOf(x, y)
         when (a) {
             "d" -> { path.clear(); path.add(floatArrayOf(x, y)); downAt = System.currentTimeMillis() }
             "m" -> if (path.isNotEmpty()) path.add(floatArrayOf(x, y))
@@ -192,8 +197,8 @@ class InputService : AccessibilityService() {
             KeyEvent.KEYCODE_NOTIFICATION -> { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); return }
             KeyEvent.KEYCODE_ALL_APPS -> { performGlobalAction(GLOBAL_ACTION_HOME); return }
         }
-        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
-        if (!node.isEditable) return
+        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+        if (node == null) { gameKey(code, meta); return }
         val ctrl = meta and KeyEvent.META_CTRL_ON != 0
         if (ctrl) {
             when (code) {
@@ -232,6 +237,20 @@ class InputService : AccessibilityService() {
                 val ch = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).get(code, meta and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON))
                 if (ch > 0 && ch and KeyCharacterMap.COMBINING_ACCENT == 0) insert(node, t, s, e, ch.toChar().toString())
             }
+        }
+    }
+
+    // No editable field: Space / Enter a tap, the arrows a swipe at the shown arrow, else the last
+    // touch (GameKeys).
+    private fun gameKey(code: Int, meta: Int) {
+        val shown = Core.get(this).pointer.shownPoint()
+        val touched = lastAt
+        val at = GameKeys.anchor(shown?.first?.toFloat(), shown?.second?.toFloat(), touched?.get(0), touched?.get(1))
+        val dm = resources.displayMetrics
+        when (val p = GameKeys.plan(code, meta, false, at?.first, at?.second, dm.density, dm.widthPixels, dm.heightPixels)) {
+            is KeyPlan.Tap -> gesture(Path().apply { moveTo(p.x, p.y) }, p.ms)
+            is KeyPlan.Swipe -> gesture(Path().apply { moveTo(p.fromX, p.fromY); lineTo(p.toX, p.toY) }, p.ms)
+            else -> {}
         }
     }
 
