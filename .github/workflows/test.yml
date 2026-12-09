@@ -39,6 +39,11 @@ jobs:
           done
           exit $fail
 
+      # A node source scan (node:fs, node:assert); it does not start Electron. The Go tailnet test
+      # (network/engine/integration_test.go) is darwin-only and stays outside this ubuntu job.
+      - name: Mac fork identity
+        run: node mac/test/fork-identity.js
+
       - name: Syntax check
         run: |
           git ls-files '*.js' ':!:**/node_modules/**' ':!:web/**' | xargs -n 1 -P 4 node --check
