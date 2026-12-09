@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Photos (shared/ui-media.js): Select mode local-calendar day selection over loaded items,
-// preserved flows, Remove disarming, and the 300-item selection cap.
+// preserved flows, Remove disarming, the 300-item selection cap, and thumbnail lifetime.
 // Run: node --test shared/test/ui-media.js
 'use strict';
 
@@ -21,6 +21,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const received = new Map();
   const asked = [];
   const deviceListeners = [];
+  const stateListeners = [];
   const docListeners = new Map();
   const winListeners = new Map();
 
@@ -154,6 +155,10 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       get() { return node._className; },
       set(v) { node._className = String(v || ''); node.classList.sync(node._className); },
     });
+    if (tag === 'img') Object.defineProperty(node, 'src', {
+      get() { return node.getAttribute('src'); },
+      set(v) { node.setAttribute('src', v); },
+    });
     for (const [k, v] of Object.entries(props)) {
       if (k === 'class') node.className = v;
       else if (k === 'text') node.textContent = v;
@@ -176,7 +181,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const UI = {
     el,
     state,
-    api: { hub() {}, photoBackup() {} },
+    api: { hub() {}, photoBackup() {}, onState: (fn) => stateListeners.push(fn) },
     tab(def) { tab = def; },
     hubTop: () => ({ el: el('div'), render() {} }),
     segmented(options, onChange) {
@@ -216,8 +221,8 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     bytes: (n) => `${n} B`,
     hubOn: (type, fn) => received.set(type, fn),
     hubAsk: (msg) => asked.push(JSON.parse(JSON.stringify(msg))),
-    hubReady: (s) => !!(s && s.hub && s.hub.media && s.hub.connected),
-    onBle: () => false,
+    hubReady: (s) => !!(s?.hub?.media && s.hub.connected && ['ok', 'partial'].includes(s.hub.perm.media.perm)),
+    onBle: (s) => s?.client?.transport === 'ble',
     onShown() {},
     onDeviceChange: (fn) => deviceListeners.push(fn),
   };
@@ -252,6 +257,10 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const page = el('div');
   const render = tab.build(body, page);
   render(state);
+  const pushState = () => {
+    if (!page.hidden) render(state);
+    for (const fn of stateListeners) fn(state);
+  };
 
   const wrap = body.children[3];
   const viewer = body.children[4];
@@ -285,7 +294,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const changeDevice = () => { page.hidden = true; for (const fn of deviceListeners) fn(); };
 
   return {
-    state, asked, wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win,
+    state, asked, wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
@@ -574,6 +583,64 @@ test('PhoneHub and Photos never fall back to permanent delete on failed/unsuppor
   assert.equal(f.viewer.hidden, false);
   assert.deepEqual(f.tileIds(), ['i1']);
   assert.equal(f.status.textContent, '1 couldn’t be moved to Trash');
+});
+
+test('Photos clears pictures whenever the same phone becomes unavailable and waits for fresh thumbnails', () => {
+  const disconnect = (s, unavailable) => { s.hub.connected = !unavailable; };
+  const gaps = [
+    { setUnavailable: disconnect },
+    { setUnavailable: (s, unavailable) => { s.hub.media = !unavailable; } },
+    { setUnavailable: (s, unavailable) => { s.hub.perm.media.perm = unavailable ? 'none' : 'ok'; } },
+    { setUnavailable: (s, unavailable) => { s.client = { transport: unavailable ? 'ble' : 'wifi' }; } },
+    { setUnavailable: disconnect, hidden: true },
+  ];
+  const photo = { id: 'i1', at: localTs(2026, 11, 27, 12), name: 'IMG_1.jpg' };
+  const latePhoto = { ...photo, id: 'i2' };
+  const albums = [{ id: '1', name: 'Camera', n: 2, cover: photo.id }];
+  const old = 'data:image/jpeg;base64,QUFB';
+  const late = 'data:image/jpeg;base64,QkJC';
+  const fresh = 'data:image/jpeg;base64,Q0ND';
+
+  for (const { setUnavailable, hidden = false } of gaps) {
+    const f = mountMedia();
+    const tileSrc = (id) => f.tileById(id).querySelector('img').src;
+    const cover = () => f.albumList.querySelector('[data-cover]')?.style.backgroundImage;
+    f.deliverList([photo]);
+    f.deliverAlbums(albums);
+    f.deliverThumb({ id: photo.id, data: old });
+    f.tileById(photo.id).onclick();
+    f.deliverView({ id: photo.id, data: old });
+    f.render(f.state);
+    f.deliverAlbums(albums);
+    assert.equal(tileSrc(photo.id), old);
+    assert.equal(cover(), `url("${old}")`);
+    assert.equal(f.bigImg.src, old);
+
+    f.page.hidden = hidden;
+    setUnavailable(f.state, true);
+    f.pushState();
+    assert.equal(f.wrap.hidden, true);
+    assert.equal(f.viewer.hidden, true);
+    assert.deepEqual(f.tileIds(), [], 'unavailable Photos clears the grid');
+    assert.equal(cover(), undefined);
+    assert.equal(f.bigImg.src, undefined);
+    f.deliverList([latePhoto]);
+    f.deliverThumb({ id: latePhoto.id, data: late });
+    assert.deepEqual(f.tileIds(), [], 'a list reply cannot refill the unavailable grid');
+
+    setUnavailable(f.state, false);
+    f.pushState();
+    f.page.hidden = false;
+    f.render(f.state);
+    f.deliverList([photo, latePhoto]);
+    f.deliverAlbums(albums);
+    assert.equal(tileSrc(photo.id), undefined, 'the same phone cannot reuse its old picture');
+    assert.equal(tileSrc(latePhoto.id), undefined, 'a thumbnail received during the gap is discarded');
+    assert.equal(cover(), undefined);
+    f.deliverThumb({ id: photo.id, data: fresh });
+    assert.equal(tileSrc(photo.id), fresh);
+    assert.equal(cover(), `url("${fresh}")`);
+  }
 });
 
 function parseTransform(tr) {
