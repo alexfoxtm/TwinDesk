@@ -53,6 +53,11 @@ You pair once. After that, devices connect by themselves whenever they can reach
 Every feature starts off and isn't loaded until you switch it on. Each two-way feature has a switch
 per direction, named after your devices. General › Modules hides pages you never use.
 
+On Android, open **General › General › Charging limit alert** and save a battery percentage.
+TwinDesk posts a notification on this phone when charging crosses that level. Clear the field
+and save to turn it off. For alerts in the background, allow notifications and keep TwinDesk running
+with **Run in the background** enabled.
+
 ## Android: wireless debugging, once
 
 Files, the clipboard, notifications, calls, texts and photos work right away. The phone's **screen**,

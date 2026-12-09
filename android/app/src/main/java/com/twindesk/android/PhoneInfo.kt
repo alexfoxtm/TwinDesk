@@ -48,9 +48,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun shouldNotifyChargeLimit(previous: Int?, current: Int?, charging: Boolean, limit: Int): Boolean =
+    charging && limit in 1..100 && previous != null && previous in 0 until limit &&
+        current != null && current in limit..100
+
 class PhoneInfo(core: Core) : Feature(core) {
     private var battery: Int? = null
     private var charging = false
+    private var lastChargeLevel: Int? = null
     private var wallpaper: String? = null // data URL, made once per wallpaper change
     private var lastSent = ""
 
@@ -61,6 +66,13 @@ class PhoneInfo(core: Core) : Feature(core) {
                 val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
                 val b = if (level >= 0 && scale > 0) level * 100 / scale else null
                 val ch = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1).let { it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL }
+                if (b != null && b in 0..100) {
+                    val limit = core.store.chargeLimit
+                    val pluggedIn = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                    val reached = shouldNotifyChargeLimit(lastChargeLevel, b, ch && pluggedIn, limit)
+                    lastChargeLevel = b
+                    if (reached && !core.store.flag("exited", false)) Notify.chargeLimit(core.ctx, limit)
+                }
                 if (b != battery || ch != charging) {
                     battery = b
                     charging = ch

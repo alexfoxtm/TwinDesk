@@ -22,6 +22,7 @@ object Notify {
     const val CH_SCREEN = "screen"
     const val CH_ASK = "ask"
     const val CH_TASK = "task"
+    private const val CH_CHARGE_LIMIT = "charge_limit"
     const val CH_REZUME = "rezume.now" // what's in use on the computer: shown with the others, no sound ("rezume", silent, hid it)
     const val CH_REZUME_SENT = "rezume.sent" // … sent on purpose (Send to), rings
 
@@ -44,6 +45,7 @@ object Notify {
     const val ID_PEER = 18 // Connect with Android (Peer.kt): a phone asks to connect, to pair, to see the screen
     const val ID_TETHER = 19 // Internet over USB (Tether.kt): Allow, then while it runs, Stop
     const val ID_MEDIA_TRASH = 21 // Move to Trash on the computer's Photos page (Android 11+): tap for Android's Trash confirmation (20 is PcMedia)
+    internal const val ID_CHARGE_LIMIT = 23
     private const val ID_TASK_BASE = 900
     const val ID_SOUND = 12 // the sound capture: asking for Start, then its service's own
     private const val ID_FILES_BASE = 1000
@@ -68,6 +70,7 @@ object Notify {
         n.createNotificationChannel(NotificationChannel(CH_TASK, tr("Task alerts"), NotificationManager.IMPORTANCE_DEFAULT).apply {
             lockscreenVisibility = Notification.VISIBILITY_SECRET
         })
+        n.createNotificationChannel(NotificationChannel(CH_CHARGE_LIMIT, tr("Charging limit alert"), NotificationManager.IMPORTANCE_DEFAULT))
         n.createNotificationChannel(NotificationChannel(CH_SCREEN, tr("Shared screens"), NotificationManager.IMPORTANCE_HIGH).apply {
             description = tr("Your computer is sharing its screen with this phone")
         })
@@ -534,6 +537,19 @@ object Notify {
     }.let { }
 
     fun cancelPeer(ctx: Context) = runCatching { nm(ctx).cancel(ID_PEER) }.let { }
+
+    internal fun chargeLimit(ctx: Context, percent: Int) {
+        if (!RuntimeGrant.notificationsEnabled(ctx)) return
+        runCatching {
+            nm(ctx).notify(ID_CHARGE_LIMIT, Notification.Builder(ctx, CH_CHARGE_LIMIT)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(tr("Charging limit reached"))
+                .setContentText(tr("Battery reached {percent}%.", "percent" to percent))
+                .setContentIntent(openApp(ctx))
+                .setAutoCancel(true)
+                .build())
+        }
+    }
 
     fun task(ctx: Context, label: String, ok: Boolean, key: Int) {
         val title = if (ok) tr("Task completed") else tr("Task failed")
