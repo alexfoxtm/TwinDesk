@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // What plays on the connected phone, for the Phone page's media controls (ui-nowplaying.js): asked of
 // the phone while Audio › Media controls on the Phone page is on (phone.media.want), its answer kept
-// (phone.media, NowPlaying.kt), and Play, Pause, Next, Previous and Seek sent back.
+// (phone.media, NowPlaying.kt), and Play, Pause, Next, Previous and Seek sent back (Play and Play/Pause
+// with solo while Play one at a time is on).
 // server: the phone link ('client', 'closed', 't:<type>', sendToClient); cfg() → settings.audio.
 // Events: 'change'.
 'use strict';
@@ -66,9 +67,15 @@ class NowPlaying extends EventEmitter {
     this.emit('change');
   }
 
+  // Audio › Play one at a time (settings.audio.playOne, off unless true): Play and every Play/Pause carry
+  // solo, and the phone pauses its other players first when the command will play (PlayOne.willPlay):
+  // a toggle while the shown session is STATE_PLAYING pauses it and nobody else. Every toggle, because
+  // here buffering and playing both arrive as playing:true, and a toggle while buffering plays.
+  // Pause, Next, Previous and Seek never carry it. A phone from before ignores the field (a and pos only).
   control(a, pos) {
     if (!['play', 'pause', 'toggle', 'next', 'prev', 'seek'].includes(a) || !isPhone(this.server.current)) return;
-    this.server.sendToClient({ t: T.PHONE_MEDIA_CTL, a, ...(a === 'seek' ? { pos: Math.max(0, Math.round(num(pos))) } : {}) });
+    const solo = (a === 'play' || a === 'toggle') && this.cfg().playOne === true;
+    this.server.sendToClient({ t: T.PHONE_MEDIA_CTL, a, ...(a === 'seek' ? { pos: Math.max(0, Math.round(num(pos))) } : {}), ...(solo ? { solo: true } : {}) });
   }
 
   // For the Phone page: while it plays, and a few minutes after a pause (so it can go on again).

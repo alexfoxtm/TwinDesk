@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // What plays on this phone, for the computer's Overview (its media controls, shared/nowplaying.js):
 // the app's media session — title, artist, its art, playing or paused, where it is — and Play,
-// Pause, Next, Previous and Seek from there. Android shows media sessions only to a notification
-// listener, so it's the full app's (the standard one says why: phone.media {none, why: 'listener'}).
+// Pause, Next, Previous and Seek from there (a Play with solo pauses the phone's other players first:
+// PlayOne.kt). Android shows media sessions only to a notification listener, so it's the full app's
+// (the standard one says why: phone.media {none, why: 'listener'}).
 // Sent only while the computer asks (phone.media.want, its Audio › Media controls on Overview),
 // on every change, the art only when it changes.
 package com.twindesk.android
@@ -38,7 +39,7 @@ class NowPlaying(core: Core) : Feature(core) {
     override fun onMessage(t: String, m: JSONObject): Boolean {
         when (t) {
             Proto.T.PHONE_MEDIA_WANT -> if (m.optBoolean("on")) start() else stop()
-            Proto.T.PHONE_MEDIA_CTL -> control(m.optString("a"), m.optLong("pos", -1))
+            Proto.T.PHONE_MEDIA_CTL -> control(m.optString("a"), m.optLong("pos", -1), m.optBoolean("solo", false))
             else -> return false
         }
         return true
@@ -138,9 +139,12 @@ class NowPlaying(core: Core) : Feature(core) {
         "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }.getOrNull()
 
-    private fun control(a: String, pos: Long) {
+    // solo (Play one at a time, on the computer): a command that will play pauses the phone's other
+    // playing sessions first (PlayOne.toPause). Absent or false: as before.
+    private fun control(a: String, pos: Long, solo: Boolean = false) {
         val c = controller ?: return
         val tc = c.transportControls
+        if (solo) pauseOthers(c, PlayOne.willPlay(a, c.playbackState?.state))
         when (a) {
             "play" -> tc.play()
             "pause" -> tc.pause()
@@ -148,6 +152,17 @@ class NowPlaying(core: Core) : Feature(core) {
             "next" -> tc.skipToNext()
             "prev" -> tc.skipToPrevious()
             "seek" -> if (pos >= 0) tc.seekTo(pos)
+        }
+    }
+
+    // Play one at a time: pause every other playing session (never the target, never this app's own).
+    private fun pauseOthers(target: MediaController, willPlay: Boolean) {
+        if (!willPlay) return
+        val all = runCatching { msm?.getActiveSessions(component) }.getOrNull().orEmpty()
+        val byToken = all.associateBy { it.sessionToken }
+        val sessions = all.map { PlayOne.Session(it.sessionToken, it.packageName, it.playbackState?.state) }
+        for (token in PlayOne.toPause(true, willPlay, target.sessionToken, core.ctx.packageName, sessions)) {
+            runCatching { byToken[token]?.transportControls?.pause() }
         }
     }
 }
