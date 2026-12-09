@@ -27,6 +27,12 @@ body:not(.pad):not(.air) .kbd-only, body:not(.pad) .pad-only, body:not(.gamepad)
 #pad { flex: 1; min-height: 120px; border-radius: 16px; background: var(--pad); border: 1px solid var(--line); display: grid; place-items: center; text-align: center; color: #55555a; font-size: 13px; line-height: 1.6; padding: 16px; }
 #clicks { flex: none; display: flex; gap: 10px; height: 64px; }
 #clicks button { flex: 1; font-size: 15px; }
+#pad-view:not(.has-scroll-strip) > #pad-wheel { display: none; }
+#pad-view.has-scroll-strip { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 64px; }
+#pad-view.has-scroll-strip > #keys, #pad-view.has-scroll-strip > #clicks { grid-column: 1 / -1; }
+#pad-view.has-scroll-strip > #pad { min-height: 0; padding: 0 16px; overflow: hidden; }
+#pad-wheel { color: var(--muted); overflow: hidden; }
+@media (max-height: 300px) { #pad-view.has-scroll-strip > #clicks { height: 48px; } }
 /* The soft keyboard types into this (off screen); what is typed goes to the computer as keys. */
 #kbd { position: fixed; left: -1000px; top: 0; width: 10px; height: 10px; opacity: 0; }
 
@@ -129,8 +135,9 @@ body.voice { touch-action: auto; }
 #air { grid-area: 1 / 1; border-radius: 22px; background: var(--pad); border: 1px solid var(--line); display: grid; place-items: center; text-align: center; color: #6c6c70; font-size: 13.5px; line-height: 1.6; padding: 16px; transition: background-color 0.15s, border-color 0.15s; }
 #air b { color: var(--text); font-size: 17px; font-weight: 600; }
 #air.live { background: #10243d; border-color: var(--accent); }
-#air-wheel { grid-area: 1 / 2; border-radius: 22px; background: repeating-linear-gradient(180deg, var(--pad) 0 14px, #1d1d20 14px 16px); border: 1px solid var(--line); display: grid; place-items: center; color: #6c6c70; font-size: 12px; writing-mode: vertical-rl; }
-#air-wheel.live { border-color: var(--accent); }
+#air-wheel { grid-area: 1 / 2; }
+.scroll-strip { border-radius: 22px; background: repeating-linear-gradient(180deg, var(--pad) 0 14px, #1d1d20 14px 16px); border: 1px solid var(--line); display: grid; place-items: center; color: #6c6c70; font-size: 12px; writing-mode: vertical-rl; }
+.scroll-strip.live { border-color: var(--accent); }
 #air-clicks { grid-area: 2 / 1 / 3 / 3; display: flex; gap: 10px; }
 #air-clicks button { flex: 1; font-size: 15px; }
 @media (orientation: landscape) { #air-view { grid-template: 1fr 64px / 1fr 80px; } }
