@@ -34,6 +34,37 @@ extension View {
             .clipped()
             .position(x: rect.midX, y: rect.midY)
     }
+
+    // The picture and the open Dock's dismissal target intentionally accept hits across their pane.
+    func foldHitPane(_ rect: CGRect) -> some View {
+        frame(width: rect.width, height: rect.height)
+            .contentShape(.interaction, Rectangle())
+            .clipped()
+            .position(x: rect.midX, y: rect.midY)
+    }
+
+    func foldControls(_ rect: CGRect, alignment: Alignment) -> some View {
+        FoldControlBounds { self }
+            // Shape only the controls before the outer frame fills the pane.
+            .contentShape(.interaction, Rectangle())
+            .clipped()
+            .frame(width: rect.width, height: rect.height, alignment: alignment)
+            .position(x: rect.midX, y: rect.midY)
+    }
+}
+
+// Allow the controls to hug their contents, including when one pane is shorter or narrower than them.
+private struct FoldControlBounds: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(proposal)
+        return CGSize(width: min(size.width, proposal.width ?? size.width),
+                      height: min(size.height, proposal.height ?? size.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                          proposal: ProposedViewSize(bounds.size))
+    }
 }
 
 #if os(iOS)

@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The app as the computers lay theirs out: a sidebar of features (each a coloured icon, a green dot
-// while it's in use), the connected computer at the top, on iPad. On every iPhone a tab bar as Android's (Liquid Glass on iOS 26): Overview, Connect, Screen, Files, and More
+// while it's in use), the connected computer at the top, on iPad. On iPhone the tabs adapt to a
+// sidebar when there is room on iPhone Duo: Overview, Connect, Screen, Files, and More
 // with the rest as the sidebar lists them.
 // Over everything: the computer's screen and the Remote (full screen), pairing, an invite.
 import SwiftUI
@@ -220,8 +221,7 @@ struct RootView: View {
 
     @ViewBuilder
     private var layout: some View {
-        // The sidebar only on an iPad (in Slide Over or a narrow split, the tab bar); every iPhone,
-        // a Max sideways too, keeps the tab bar.
+        // The iPad uses a dedicated split view. The phone's TabView adapts its own navigation.
         if UIDevice.current.userInterfaceIdiom == .pad && width == .regular {
             split
         } else {
@@ -246,7 +246,6 @@ struct RootView: View {
     @ViewBuilder
     private func phoneStack(tabs: [Page], search: Bool) -> some View {
         if #available(iOS 26.0, *) {
-            // Duo places native tabs along the window edge outside the content safe area.
             TabView(selection: Binding<PhoneTab>(get: { ui.tab == .search && !search ? .page(.overview) : ui.tab }, set: select)) {
                 ForEach(tabs) { p in
                     Tab(p.tabTitle, systemImage: tabIcon(p), value: PhoneTab.page(p)) { pageStack(p) }
@@ -257,6 +256,7 @@ struct RootView: View {
                 }
             }
             .modifier(TabBarGlass())
+            .modifier(DuoTabSidebar())
         } else {
             // Only the open tab is drawn; each keeps its pages (AppUI's paths).
             Group {
@@ -424,6 +424,22 @@ private struct TabBarGlass: ViewModifier {
     }
 }
 
+private struct DuoTabSidebar: ViewModifier {
+    @Environment(\.duoHinge) private var hinge
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.4.1)
+        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
+            // Keep the same tabs and stacks mounted as the system changes their placement.
+            let inner = hinge == .flat || hinge == .partial
+            content.tabViewStyle(.sidebarAdaptable).defaultTabBarPlacement(inner ? .sidebar : .tabBar)
+        } else { content }
+        #else
+        content
+        #endif
+    }
+}
+
 // iPad: TwinDesk's mark, name and state in the sidebar's bar (beside its button), no glass pill
 // around them on iOS 26.
 private struct BrandBar: ViewModifier {
@@ -442,6 +458,7 @@ private struct BrandBar: ViewModifier {
 struct Sidebar: View {
     @EnvironmentObject var core: Core
     @EnvironmentObject var ui: AppUI
+    @Environment(\.duoHinge) private var hinge
     var selection: Binding<Page?>?
     var hiding: [Page] = [] // iPhone's More: the pages that have tabs left out
 
@@ -452,14 +469,21 @@ struct Sidebar: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Backdrop())
-        // iPhone's More: a large title. iPad: TwinDesk's own header (the mark, the name, the state)
-        // in the bar, beside the sidebar's button.
+        // More is inline on the cover. The iPad shows TwinDesk's header beside the sidebar button.
         .navigationTitle(selection == nil ? tr("More") : "")
-        .navigationBarTitleDisplayMode(selection == nil ? .large : .inline)
+        .navigationBarTitleDisplayMode(selection == nil && hinge != .closed ? .large : .inline)
         .modifier(BrandBar(on: selection != nil)) // iPad: the mark and name in the bar, level with the sidebar button
         .refreshable { core.discovery.refresh() }
         // iPhone's More: Edit arranges the pages (which are tabs, and their order).
-        .toolbar { if selection == nil { ToolbarItem(placement: .navigationBarTrailing) { Button(tr("Edit")) { ui.arranging = true } } } }
+        .toolbar {
+            if selection == nil {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { ui.arranging = true } label: {
+                        Text(tr("Edit")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder

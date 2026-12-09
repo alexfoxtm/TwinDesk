@@ -126,7 +126,7 @@ struct ViewerScreen: View {
             let measurement = ViewportUpdate(size: viewport, foldAware: folded || hinge != .unknown)
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
-                if let h = host { WebPageView(host: h).foldFrame(picture) }
+                if let h = host { WebPageView(host: h).foldHitPane(picture) }
                 if let n = note {
                     Text(n).font(.subheadline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.black.opacity(0.7), in: Capsule()).padding(.top, 80).transition(.opacity)
@@ -142,31 +142,35 @@ struct ViewerScreen: View {
                     }
                     .accessibilityLabel(tr("Hide keyboard"))
                     .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .foldFrame(picture)
+                    .foldControls(picture, alignment: .bottomTrailing)
                 }
                 ZStack(alignment: .top) {
                     KeyProxyView(screen: core.screen).frame(width: 1, height: 1).opacity(0.01)
-                    Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6).padding(.top, 6)
-                        .padding(.horizontal, 30).padding(.bottom, 14).contentShape(Rectangle())
-                        .onTapGesture { bar.toggle(); autoHide(folded) }
-                    if bar { barView(folded: folded, measurement: measurement).padding(.top, 26).transition(.opacity) }
+                    VStack(spacing: 0) {
+                        Button { bar.toggle(); autoHide(folded) } label: {
+                            Capsule().fill(Color.white.opacity(0.35)).frame(width: 72, height: 6)
+                                .padding(.top, 6).frame(width: 132, height: 44, alignment: .top)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(tr("Controls"))
+                        .accessibilityAddTraits(bar ? .isSelected : [])
+                        if bar { barView(folded: folded, measurement: measurement).transition(.opacity) }
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .foldFrame(controls)
+                .foldControls(controls, alignment: .top)
                 let items = dockItems
                 if !items.isEmpty {
                     if dock.shown {
-                        // A tap outside the Dock hides it and does not reach the Mac (both panes on Duo).
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture { dock = dock.outside() }
-                            .accessibilityLabel(tr("Hide Dock"))
-                            .frame(width: whole.width, height: whole.height)
+                        // Outside taps dismiss the Dock in either pane, leaving the hinge clear.
+                        dockDismissRegion(panes?.picture ?? whole)
+                        if let panes, panes.controls != panes.picture {
+                            dockDismissRegion(panes.controls).accessibilityHidden(true)
+                        }
                     }
                     MacDock(dock: $dock, items: items, note: core.screen.displayNote,
                             onDisplay: pickDockDisplay, onDesktop: pickDockDesktop)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .foldFrame(controls)
+                        .foldControls(controls, alignment: .bottom)
                 }
             }
             .onChange(of: dock.shown) { open in
@@ -290,14 +294,30 @@ struct ViewerScreen: View {
     private func barButton(_ title: String, icon: String? = nil, selected: Bool = false, folded: Bool, _ run: @escaping () -> Void) -> some View {
         Button { run(); autoHide(folded) } label: {
             Group {
-                if let i = icon { Label(title, systemImage: i) } else { Text(title) }
+                if let icon {
+                    let label = Label(title, systemImage: icon)
+                    if hinge == .closed { label.labelStyle(.iconOnly) } else { label }
+                } else {
+                    Text(title)
+                }
             }
             .font(.subheadline)
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
             .background(selected ? TDColor.accent.opacity(0.6) : Color.clear, in: Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func dockDismissRegion(_ rect: CGRect) -> some View {
+        Button { dock = dock.outside() } label: { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tr("Hide Dock"))
+            .foldHitPane(rect)
     }
 
     private func autoHide(_ folded: Bool) {

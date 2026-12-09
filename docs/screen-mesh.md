@@ -240,7 +240,9 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   viewer that shows single app windows; no viewer does yet, so the Dock lists displays and desktops only.
 - **Look**: rounded tiles on a translucent bar along the bottom, a dot under the current item.
 - **Overlay**: it never takes room from the picture, never letterboxes it and never changes the viewer
-  size the Mac gets.
+  size the Mac gets. On iOS, touches on the picture outside the toolbar and Dock handle reach the
+  picture while the Dock is hidden. At an active Duo hinge, viewer hits stay in their pane and the
+  crease stays clear.
 - **Showing and hiding** (`DockModel.Visibility`): hidden by default. A small handle at the bottom shows
   it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on

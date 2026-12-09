@@ -42,7 +42,7 @@ struct MacDock: View {
 
     private var handle: some View {
         Capsule().fill(Color.white.opacity(0.6)).frame(width: 40, height: 5)
-            .padding(.top, 14).padding(.bottom, 9).padding(.horizontal, 16)
+            .padding(.bottom, 9).frame(width: 72, height: 44, alignment: .bottom)
             .contentShape(Rectangle())
             .onTapGesture { dock = dock.open(now()) }
             .gesture(DragGesture(minimumDistance: 4).onChanged { value in

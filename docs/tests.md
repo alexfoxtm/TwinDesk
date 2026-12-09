@@ -14,15 +14,23 @@ Run the Android fold fixtures from `android/` with `./gradlew :app:testFullDebug
 
 The helper's Swift tests in `mac-helper/test/` are compiled with the sources their header names, from `mac-helper/`: `swiftc -o /tmp/<name> Sources/macshare-helper/<Source>.swift test/<name>.swift && /tmp/<name>`. Other Mac unit tests run with `node --test mac/test/<file>.js`.
 
+Run the iOS fold geometry and viewer hit-test fixture on macOS from the repository root.
+
+```sh
+fold_test_dir=$(mktemp -d "$HOME/orca/tmp/twindesk-fold-tests.XXXXXX")
+xcrun swiftc -o "$fold_test_dir/fold-panes" ios/TwinDesk/UI/FoldPanes.swift ios/test/fold-panes.swift &&
+  "$fold_test_dir/fold-panes"
+```
+
 ### Foldable simulator checks
 
 Install an iOS simulator build made with Xcode 27.1 or later on iPhone Duo and a debug APK on a foldable Android AVD. Open the app through T3 Device. Change pose with the bound `agent-device fold closed`, `fold half-open`, and `fold open` commands. Take a new snapshot after each pose since the old coordinates refer to the previous window.
 
 | Pose | Expected |
 |---|---|
-| Closed | One column, with Pair and Search reachable. Android uses the bottom bar. The Duo's native tabs and side status area have their own space. |
+| Closed | One column, with Pair and Search reachable. Android uses the bottom bar. The Duo uses compact native tabs and keeps the side status area clear. With the viewer open and the Dock hidden, the picture center accepts input with the toolbar visible or collapsed. |
 | Half-open | Check book and tabletop orientations. Page content stays clear of the hinge. A dialog and menu fit where their controls are reachable. In the iOS peer photo preview, Save stays at the bottom of the pane during loading and after the picture appears. In the computer viewer, inspect the picture and controls on opposite sides. Show the keyboard and confirm that Android's bottom bar remains usable if it moves to the upper pane. Remote's voice or touchpad page moves to the upper pane when the lower one is shorter than its chrome. |
-| Unfolded | On Duo, Overview and Connection show their groups side by side when wide enough. On Android, the sidebar and selected page appear together. Enter a test address without submitting it, scroll, open and close the fold, and check the draft, scroll position, selection, and Back destination. |
+| Unfolded | On Duo, the inner display requests a sidebar, and Overview and Connection show their groups side by side when wide enough. With the viewer open and the Dock hidden, the picture center accepts input with the toolbar visible or collapsed. On Android, the sidebar and selected page appear together. Enter a test address without submitting it, scroll, open and close the fold, and check the draft, scroll position, selection, and Back destination. |
 
 Use test profiles or a test peer for the pairing, Remote, and media checks. The Android fixtures cover window geometry and editor identity without a live peer.
 
@@ -43,6 +51,7 @@ Use test profiles or a test peer for the pairing, Remote, and media checks. The 
 | Embedded session attach | Control and TURN follow a witnessed engine | `claimIngress` requires the current generation. No login UI is opened | `mac/embedded-tailnet.js` · `mac/test/embedded-tailnet.test.js` | unit (engine request stubbed) | existing |
 | macOS permission prompts | Accessibility is asked by Electron main | The helper is not asked for Accessibility. Input Monitoring still asks the helper | `mac/test/permission-reset-entrypoints.js` | unit | existing |
 | Mesh auto-join | An already paired hub can introduce two guests with no second code | With auto-join on, M and P (each paired only to W) get a direct link and M stores P. With it off, there is no M–P link and no intro message. A forged grant is ignored | [multi-device.md](multi-device.md) · `windows/mesh/test/autojoin.test.js` | integration (loopback, test certs) | existing |
+| iOS fold viewer | Keep picture and viewer controls interactive in their intended areas | The picture center receives hits on the cover and inner screen with the toolbar open or closed and the Dock handle present. In tabletop and narrow book layouts, picture and controls receive hits in their own panes and the crease has no target. | [fold-panes.swift](../ios/test/fold-panes.swift) | SwiftUI hit testing (macOS hosting fixture) | existing |
 | Android fold layout | Keep the viewer and launcher state while changing panes | A viewer and its editor keep their identity. Navigation and a Deck editor draft survive tabletop, book and flat. Back on the flat inner window returns to More. A keyboard-sized window keeps the bottom bar clear of the hinge. Remote keeps the same page when a keyboard resize or a simulated IME inset moves it into the upper pane. It stays below when an undersized upper pane would offer less room. A peer picture's measured size matches the frame | [FoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/FoldLayoutTest.kt) · [LauncherFoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/LauncherFoldLayoutTest.kt) | Robolectric (local) | existing |
 | Extend reshape in place | Slot 0 takes a new shape on the same display | A rotation (twice quickly) and a fold keep the display id and its windows. A refused apply, a mode that never appears, a failed display configuration and another mode shown (1x, another height, the old mode, none) each fall back to making the display again (windows to the main display), logged with why. Through the mode switch's own calls (begin, configure, complete, readback): a configure error cancels the configuration and falls back even when the asked geometry shows; a begin or complete error falls back; a mode that shows 1 s after the switch is applied in place, answered then; one that never shows falls back after 2 s; a display gone while the switch waits is not made again. A size past the envelope, or a display already gone, is made without trying in place. The Mac asks for in place only while slot 0 is up on the current helper, and takes the new id when the helper made it again. A size whose mode was not applied is asked again on the next apply | [screen-mesh.md](screen-mesh.md) · `mac-helper/test/virtual-display-reshape.swift` · `mac/test/displays-reshape.js` | unit (stand-in display; helper and Electron stubbed) | existing |
 | Extend fold on Android | A Mac that sends `extendFill` gets each fold while sharing | Half-open, flat and rotated sizes reach the Mac while it extends; the same size twice is sent once. Without `extendFill` (an older Mac) the fold is held, as before | `android/.../IdleWiringTest.kt` | Robolectric (local) | existing |
