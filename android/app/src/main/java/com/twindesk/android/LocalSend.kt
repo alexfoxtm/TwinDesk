@@ -113,7 +113,8 @@ class LocalSend(private val core: Core) : LsEvents {
                         ctx.applicationContext.getSystemService(WifiManager::class.java).createMulticastLock("twindesk-localsend").apply { setReferenceCounted(false) }
                     }.getOrNull()
                     val n = LocalSendCore(File(ctx.filesDir, "localsend"), { core.store.deviceName }, sink, this,
-                        LsOptions(deviceModel = Build.MODEL ?: "", deviceType = "mobile", log = { Log.d("TwinDesk", "localsend: $it") }))
+                        LsOptions(deviceModel = Build.MODEL ?: "", deviceType = "mobile", log = { Log.d("TwinDesk", "localsend: $it") }),
+                        configureTls = { it.preferHybridTlsGroups() })
                     node = n
                     syncMulticast() // before start(), so the opening bursts honor a dark screen
                     n.start()

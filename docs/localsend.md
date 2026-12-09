@@ -38,6 +38,9 @@ While it is off nothing is listened for, announced or accepted. On Android it ru
   connection to its address shows that certificate, and files are sent only over a connection whose
   certificate is the expected one (checked before a byte of the request is written). Our own
   connections present our certificate too, so a receiver that asks for one can check who is sending.
+- **Key exchange.** On Android 17 (API 37) and later, incoming and outgoing connections prefer
+  `X25519MLKEM768`, then `X25519` and `secp256r1`. If the platform rejects the preference, the
+  socket keeps its previous TLS settings.
 - **Who is asking.** The device behind an offer is the certificate its connection presented, never
   the name, fingerprint or address the request writes about itself. A sender that presents none (an
   older app, or anything that only says who it is) is still asked about, as *didn't prove which
