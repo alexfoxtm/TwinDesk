@@ -18,6 +18,37 @@
 'use strict';
 
 (() => {
+  // The page follows one finger sliding along either scroll strip.
+  function bindScrollStrip(strip, scroll) {
+    let pointerId = null;
+    let previousY = 0;
+    strip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (pointerId !== null) return;
+      pointerId = e.pointerId;
+      previousY = e.clientY;
+      try { strip.setPointerCapture(pointerId); } catch (_) { /* gone */ }
+      strip.classList.add('live');
+    });
+    strip.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pointerId) return;
+      scroll(0, (previousY - e.clientY) * 3);
+      previousY = e.clientY;
+    });
+    const end = (e) => {
+      if (e.pointerId !== pointerId) return;
+      pointerId = null;
+      strip.classList.remove('live');
+    };
+    strip.addEventListener('pointerup', end);
+    strip.addEventListener('pointercancel', end);
+  }
+
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { bindScrollStrip };
+    return;
+  }
+
   // Voice typing's keys and text say so: the computer takes them by its Keyboard switch, not Remote's.
   const send = (m) => TD.send(JSON.stringify(opts.mode === 'voice' && /^remote\.(kd|ku|text)$/.test(m.t) ? { ...m, voice: true } : m));
   // Moves and wheel steps straight to the socket (WebHost's TD.move): no object or JSON per frame.
@@ -204,6 +235,11 @@
 
   // ---- touchpad ----
   const pad = $('pad');
+  // iOS and TwinDesk Web also bundle this page. Enable the touchpad strip in Android's WebView.
+  if (location.protocol === 'file:' && location.pathname === '/android_asset/web/remote.html') {
+    $('pad-view').classList.add('has-scroll-strip');
+    bindScrollStrip($('pad-wheel'), scroll);
+  }
   const SLOP = 8, HOLD_MS = 550, TAP_MS = 300;
   const fingers = new Map(); // pointerId -> {x, y}
   let one = null; // one finger: {id, sx, sy, lx, ly, t0, moved, right, timer}
@@ -1012,16 +1048,7 @@
   $('a-right').addEventListener('pointerdown', (e) => { e.preventDefault(); $('a-right').classList.add('down'); });
   $('a-right').addEventListener('pointerup', () => { $('a-right').classList.remove('down'); tapKey('Mouse1'); tick(); });
   $('a-right').addEventListener('pointercancel', () => $('a-right').classList.remove('down'));
-  // The strip: slide to scroll (the page follows the finger, as on the touchpad).
-  (() => {
-    const w = $('air-wheel');
-    let id = null, ly = 0;
-    w.addEventListener('pointerdown', (e) => { e.preventDefault(); if (id != null) return; id = e.pointerId; ly = e.clientY; try { w.setPointerCapture(id); } catch (_) { /* gone */ } w.classList.add('live'); });
-    w.addEventListener('pointermove', (e) => { if (e.pointerId !== id) return; scroll(0, (ly - e.clientY) * 3); ly = e.clientY; });
-    const end = (e) => { if (e.pointerId === id) { id = null; w.classList.remove('live'); } };
-    w.addEventListener('pointerup', end);
-    w.addEventListener('pointercancel', end);
-  })();
+  bindScrollStrip($('air-wheel'), scroll);
 
   // ---- presentation remote ----
   // Start: F5 (PowerPoint, LibreOffice Impress); on a Mac ⌥⌘P (Keynote's Play).
