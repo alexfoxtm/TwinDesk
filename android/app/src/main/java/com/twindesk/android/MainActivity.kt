@@ -2557,6 +2557,30 @@ private fun GeneralPage(core: Core, v: Int) {
             }
         }
     }
+    if (tab == "general") MacCard(tr("Charging limit alert")) {
+        @Suppress("UNUSED_EXPRESSION") v
+        val saved = core.store.chargeLimit
+        var draft by rememberSaveable(saved) { mutableStateOf(if (saved == 0) "" else saved.toString()) }
+        val percent = if (draft.isEmpty()) 0 else draft.toIntOrNull()?.takeIf { it in 1..100 }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("Get a notification when charging reaches the limit."), color = pal.muted, fontSize = 12.5.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(draft, { draft = it }, singleLine = true, modifier = Modifier.weight(1f),
+                    label = { Text(tr("Battery percentage")) }, placeholder = { Text(tr("Off")) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = percent == null)
+                TextButton(enabled = percent != null && percent != saved, onClick = {
+                    if (percent != null) {
+                        core.store.chargeLimit = percent
+                        core.changed()
+                    }
+                }) { Text(tr("Save")) }
+            }
+            Text(tr("Enter 1–100, or leave blank to turn off."), color = pal.muted, fontSize = 12.5.sp)
+        }
+        if (saved != 0 && !RuntimeGrant.notificationsEnabled(ctx)) {
+            Setup(tr("Notifications"), "", false, notifyAction, onClick = askNotify)
+        }
+    }
     if (tab == "general") {
         NotifButtonsCard(core) // TwinDesk's notification: which buttons (QuickActions.kt)
     }
