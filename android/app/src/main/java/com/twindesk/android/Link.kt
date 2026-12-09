@@ -815,7 +815,7 @@ class Link(
         nw = ""
         seenFp = pinFp.orEmpty()
         lastCode = null
-        ws = socket("wss://$address:$port", pinFp, bridge, network, bindDiagnostic)
+        ws = socket("wss://$address:$port", pinFp, bridge, network, bindDiagnostic, pairing = m == "pair")
     }
 
     // Where each socket goes ("address", port), for the session's other HTTPS calls (Mirror.kt).
@@ -1207,7 +1207,7 @@ class Link(
 
     // Self-signed certificates: the fingerprint is the identity (pinned once paired).
     private fun socket(url: String, pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null,
-                       bindDiagnostic: Boolean = true): WebSocket {
+                       bindDiagnostic: Boolean = true, pairing: Boolean = false): WebSocket {
         val request = Request.Builder().url(url).build()
         val candidate = if (hostsKey != "hosts" || bridge != null || network != null || !bindDiagnostic) null else runCatching {
             val cm = context?.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
@@ -1215,14 +1215,15 @@ class Link(
         }.getOrNull()
         // Only record the Network passed to the actual socket factory. An ordinary fallback has no proof.
         val bound = network ?: candidate
-        val fallback = if (candidate == null) null else ({ socket(url, pinFp, bindDiagnostic = false) })
-        val w = client(pinFp, bridge, bound).newWebSocket(request, Listener(fallback))
+        val fallback = if (candidate == null) null else ({ socket(url, pinFp, bindDiagnostic = false, pairing = pairing) })
+        val w = client(pinFp, bridge, bound, pairing).newWebSocket(request, Listener(fallback))
         if (bound != null && bridge == null) dialNetwork[w] = bound
         if (bridge == null) Regex("^wss://([^:/]+):(\\d+)").find(url)?.let { endOf[w] = it.groupValues[1] to it.groupValues[2].toInt() }
         return w
     }
 
-    private fun client(pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null): OkHttpClient {
+    private fun client(pinFp: String?, bridge: EmbeddedBridge? = null, network: Network? = null,
+                       pairing: Boolean = false): OkHttpClient {
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
             override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) {
@@ -1233,6 +1234,10 @@ class Link(
             override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        // The phone-to-phone client keeps the platform's groups. A pairing QR can supply a pin before pairing.
+        val tlsSockets = ssl.socketFactory.let {
+            if (hostsKey == "hosts" && pinFp != null && !pairing) it.withHybridTlsGroups() else it
+        }
         return OkHttpClient.Builder()
             .socketFactory(bridge?.sockets ?: network?.socketFactory?.let(::NoDelaySocketFactory) ?: noDelaySockets)
             .apply {
@@ -1243,7 +1248,7 @@ class Link(
                     followSslRedirects(false)
                 }
             }
-            .sslSocketFactory(ssl.socketFactory, trust)
+            .sslSocketFactory(tlsSockets, trust)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)

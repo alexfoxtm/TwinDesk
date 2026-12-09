@@ -251,6 +251,7 @@ class CompanionApproval(core: Core) : Feature(core) {
         (ssl.socketFactory.createSocket() as SSLSocket).use {
             it.soTimeout = timeout
             it.connect(InetSocketAddress("127.0.0.1", port), timeout)
+            it.preferHybridTlsGroups()
             it.startHandshake()
         }
         SystemClock.elapsedRealtime() < until

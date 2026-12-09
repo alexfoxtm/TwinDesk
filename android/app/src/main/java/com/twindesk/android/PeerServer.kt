@@ -23,6 +23,7 @@ import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 class PeerServer(private val handler: Handler) {
@@ -51,7 +52,7 @@ class PeerServer(private val handler: Handler) {
         server = s
         thread(isDaemon = true, name = "td-peer-srv") {
             while (!s.isClosed) {
-                val c = runCatching { s.accept() }.getOrNull() ?: break
+                val c = runCatching { s.accept() as SSLSocket }.getOrNull() ?: break
                 thread(isDaemon = true, name = "td-peer-c") { runCatching { serve(c) }.onFailure { runCatching { c.close() } } }
             }
         }
@@ -65,9 +66,10 @@ class PeerServer(private val handler: Handler) {
         server = null
     }
 
-    private fun serve(sock: Socket) {
+    private fun serve(sock: SSLSocket) {
         sock.soTimeout = 30_000
         sock.tcpNoDelay = true
+        sock.preferHybridTlsGroups()
         val inp = BufferedInputStream(sock.getInputStream(), 64 * 1024)
         val out = BufferedOutputStream(sock.getOutputStream(), 64 * 1024)
         try {

@@ -435,6 +435,7 @@ private class HttpRes(val status: Int, val body: ByteArray, val fingerprint: Str
 class LocalSendCore(
     private val dir: File, private val alias: () -> String, private val sink: LsSink, private val events: LsEvents,
     private val opts: LsOptions = LsOptions(),
+    private val configureTls: (SSLSocket) -> Unit = {},
 ) {
     val identity = LsIdentity.load(dir)
     val fingerprint: String get() = identity.fingerprint
@@ -825,6 +826,7 @@ class LocalSendCore(
     private fun serve(sock: SSLSocket) {
         try {
             sock.soTimeout = 10_000
+            configureTls(sock)
             sock.startHandshake()
             sock.soTimeout = Ls.IO_MS
             // The certificate it showed on this connection, as its fingerprint, or "" when it showed none.
@@ -1138,6 +1140,7 @@ class LocalSendCore(
             try { raw.connect(InetSocketAddress(InetAddress.getByName(ip), port), Ls.CONNECT_MS) } catch (e: IOException) { throw LsException("unreachable", e.message ?: "unreachable") }
             val s = SSLContext.getInstance("TLS").apply { init(arrayOf(keys), arrayOf(trust), null) }.socketFactory.createSocket(raw, ip, port, true) as SSLSocket
             s.soTimeout = Ls.CONNECT_MS
+            configureTls(s)
             try { s.startHandshake() } catch (e: IOException) {
                 var c: Throwable? = e
                 while (c != null && c !is CertificateException) c = c.cause

@@ -35,6 +35,7 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 class PcShareProvider : DocumentsProvider() {
@@ -87,16 +88,16 @@ class PcShareProvider : DocumentsProvider() {
         requireCurrent(p)
         core.net.touch("folder") // Keep Wi-Fi Direct up while Files uses the share.
         val c = URL("https://${if (p.host.contains(':')) "[${p.host}]" else p.host}:${p.port}${path(p, op, id, extra)}").openConnection() as HttpsURLConnection
-        c.sslSocketFactory = pinned(p.fp).socketFactory
+        c.sslSocketFactory = pinned(p.fp)
         c.hostnameVerifier = HostnameVerifier { _, _ -> true } // the pin is the identity, not the name
         return c
     }
 
-    private val contexts = HashMap<String, SSLContext>()
+    private val pinnedSockets = HashMap<String, SSLSocketFactory>()
 
     // Only the computer's own certificate (the one paired with), whatever else is presented.
     @Synchronized
-    private fun pinned(fp: String): SSLContext = contexts.getOrPut(fp) {
+    private fun pinned(fp: String): SSLSocketFactory = pinnedSockets.getOrPut(fp) {
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = throw CertificateException("no clients")
             override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) {
@@ -104,7 +105,7 @@ class PcShareProvider : DocumentsProvider() {
             }
             override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
         }
-        SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }.socketFactory.withHybridTlsGroups()
     }
 
     private fun <T> withEmbeddedResponse(

@@ -30,6 +30,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 class Dav(private val root: File, private val secret: String, private val volume: String, private val ssl: SSLContext, private val allow: (InetAddress) -> Boolean) {
@@ -46,7 +47,7 @@ class Dav(private val root: File, private val secret: String, private val volume
         server = s
         thread(isDaemon = true, name = "td-dav") {
             while (!s.isClosed) {
-                val c = runCatching { s.accept() }.getOrNull() ?: break
+                val c = runCatching { s.accept() as SSLSocket }.getOrNull() ?: break
                 if (!allow(c.inetAddress)) { runCatching { c.close() }; continue } // only the computer in the session
                 clients.add(c)
                 if (server !== s) {
@@ -71,9 +72,10 @@ class Dav(private val root: File, private val secret: String, private val volume
 
     // ---- HTTP/1.1, kept alive ----
 
-    private fun serve(sock: Socket) = sock.use {
+    private fun serve(sock: SSLSocket) = sock.use {
         sock.soTimeout = 120_000
         sock.tcpNoDelay = true
+        sock.preferHybridTlsGroups()
         val inp = BufferedInputStream(sock.getInputStream(), 64 * 1024)
         val out = BufferedOutputStream(sock.getOutputStream(), 64 * 1024)
         while (true) {
