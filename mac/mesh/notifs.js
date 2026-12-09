@@ -16,6 +16,7 @@ const { actionsOf, noticeScope, withMeshPhoneActions, hidden, present } = requir
 const { modeOf } = require('../../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../../shared/otp.js');
 const { OtpOfferTracker } = require('../../shared/otp-offer.js');
+const { createOtpShortcut, validOtpShortcut } = require('../otp-shortcut.js');
 
 const T = P.T;
 const RELAYABLE_OS = new Set([P.OS.MAC, P.OS.WIN, P.OS.LINUX]);
@@ -79,6 +80,8 @@ class Notifs extends EventEmitter {
       dismissOffer: (offer) => this._dismissOtpOffer(offer),
       onChange: () => this.emit('change'),
     });
+    this.otpShortcut = createOtpShortcut(this.otp);
+    this.otpShortcut.sync(validOtpShortcut(this.cfg?.otpShortcut));
     this.nativePermission = new (require('../notification-permission').NotificationPermission)();
     this.nativePermission.on('change', () => this.emit('change'));
     this.nativeFailure = false;
@@ -162,6 +165,7 @@ class Notifs extends EventEmitter {
   }
 
   applySettings() {
+    this.otpShortcut.sync(validOtpShortcut(this.cfg.otpShortcut));
     this.otp.revalidate();
     this.sendPolicy();
     this._watch();
@@ -582,6 +586,7 @@ class Notifs extends EventEmitter {
       apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
       appsFrom: this.appsFrom(), // per device: its apps and which are hidden here (Who shares what › Notifications)
       otp: this.otp.view,
+      otpShortcutRegistered: !!this.otpShortcut.held,
       ...this.historyView(),
     };
   }

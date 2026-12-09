@@ -2628,6 +2628,8 @@
   "Battery is at {percent}%": "电量已到 {percent}%",
   "Filled": "已填入",
   "Use code": "使用验证码",
+  "One-time code shortcut": "一次性验证码快捷键",
+  "Shortcut unavailable. Choose different keys.": "快捷键不可用。请选择其他按键。",
   "Verification code": "验证码",
   "Show in Explorer": "在文件资源管理器中显示",
   "Activity": "活动",

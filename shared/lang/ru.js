@@ -2628,6 +2628,8 @@
   "Battery is at {percent}%": "Батарея на {percent}%",
   "Filled": "Вставлено",
   "Use code": "Вставить код",
+  "One-time code shortcut": "Сочетание клавиш для одноразовых кодов",
+  "Shortcut unavailable. Choose different keys.": "Сочетание недоступно. Выберите другие клавиши.",
   "Verification code": "Код подтверждения",
   "Show in Explorer": "Показать в Проводнике",
   "Activity": "Активность",

@@ -2628,6 +2628,8 @@
   "Battery is at {percent}%": "Batería al {percent} %",
   "Filled": "Relleno",
   "Use code": "Usar código",
+  "One-time code shortcut": "Atajo para códigos de un solo uso",
+  "Shortcut unavailable. Choose different keys.": "Atajo no disponible. Elige otras teclas.",
   "Verification code": "Código de verificación",
   "Show in Explorer": "Mostrar en el Explorador",
   "Activity": "Actividad",

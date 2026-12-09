@@ -2628,6 +2628,8 @@
   "Battery is at {percent}%": "Akkustand: {percent} %",
   "Filled": "Ausgefüllt",
   "Use code": "Code verwenden",
+  "One-time code shortcut": "Tastenkürzel für Einmalcodes",
+  "Shortcut unavailable. Choose different keys.": "Tastenkürzel nicht verfügbar. Andere Tasten wählen.",
   "Verification code": "Bestätigungscode",
   "Show in Explorer": "Im Explorer anzeigen",
   "Activity": "Aktivität",

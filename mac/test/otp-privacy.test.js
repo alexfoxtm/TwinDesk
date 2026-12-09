@@ -7,7 +7,9 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
 const Module = require('node:module');
+const { homedir } = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
@@ -49,6 +51,7 @@ test.after(() => { Module._load = load; });
 const { Notifs } = require('../notifs.js');
 const { Clipboard } = require('../clipboard.js');
 const { setupIpc } = require('../ipc.js');
+const store = require('../store.js');
 
 function resetClip() {
   Otp.invalidateQuietCopy();
@@ -155,6 +158,67 @@ test('main path: cross-source OTP detection, dedupe, verified Use code fill, and
   gm.stop();
   await gm.retiring;
   resetClip();
+});
+
+test('the opt-in global shortcut uses the newest live OTP through the tracker', async (t) => {
+  resetClip();
+  const dir = fs.mkdtempSync(path.join(homedir(), 'orca/tmp/twindesk-otp-'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); resetClip(); });
+  store.init(dir);
+  const settings = store.loadSettings();
+  const callbacks = new Map();
+  const attempts = [];
+  electron.globalShortcut = {
+    register(keys, callback) { attempts.push(keys); callbacks.set(keys, callback); return true; },
+    unregister(keys) { callbacks.delete(keys); },
+  };
+  t.after(() => { delete electron.globalShortcut; });
+  const fills = [];
+  const helper = Object.assign(new EventEmitter(), {
+    running: true,
+    send() {},
+    async request(cmd, args) {
+      if (cmd === 'otpTarget') return { valid: true, token: 'fixture-target' };
+      if (cmd === 'otpFill') { fills.push(args.code); return { filled: true }; }
+      return {};
+    },
+  });
+  const server = Object.assign(new EventEmitter(), { sendToClient() {} });
+  const notifs = new Notifs({ server, helper, getSettings: () => settings, saveSettings() {} });
+  const actions = setupIpc({ state: { connect: {} }, server, notifs, settings, pushState() {} });
+  const use = t.mock.method(notifs.otp, 'use');
+  const keys = 'Control+Alt+7';
+  actions.setNotifs({ otpShortcut: '' });
+  actions.setNotifs({ otpShortcut: 'Shift+7' });
+  assert.deepEqual(attempts, [], 'off and Shift-only settings never register');
+  actions.setNotifs({ otpShortcut: keys });
+  assert.deepEqual(attempts, [keys], 'setting an accelerator registers the handler');
+  assert.equal(store.loadSettings().notifs.otpShortcut, keys);
+  const press = callbacks.get(keys);
+  await press();
+  assert.equal(use.mock.callCount(), 0, 'no offer does not invoke Use code');
+
+  let now = Date.now();
+  notifs.otp.now = () => now;
+  const offer = (code) => notifs.otp.ingest({ source: 'notif', phoneId: 'fixture-phone', code }).offer;
+  offer('111111');
+  const newest = offer('222222');
+  await press();
+  assert.deepEqual(use.mock.calls.map(({ arguments: args }) => args), [[newest.id]]);
+  assert.deepEqual(fills, ['222222']);
+
+  const expired = offer('333333');
+  now = expired.expiresAt;
+  await press();
+  offer('444444');
+  notifs.clearOtp();
+  await press();
+  assert.equal(use.mock.callCount(), 1, 'expired and cleared offers do not invoke Use code');
+  assert.deepEqual(fills, ['222222']);
+  assert.deepEqual(clipWrites, []);
+
+  actions.setNotifs({ otpShortcut: '' });
+  assert.equal(callbacks.size, 0, 'clearing the shortcut unregisters it');
 });
 
 test('failure paths: target-change falls back to secure copy, Stop/revoke invalidates, and IPC enforces origin', async () => {

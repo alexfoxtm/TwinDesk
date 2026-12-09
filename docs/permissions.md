@@ -48,6 +48,8 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 
 Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
 
+On Mac, **Notifications › One-time code shortcut** is off until the person records a key combination with Control, Option, or Command. Clear turns it off. Pressing it uses the newest authorized code offer through the same checked local fill or expiring local copy as **Use code**. An absent, expired, or cleared offer has no effect. The setting stores only the key combination on that Mac.
+
 ## OS permissions the app asks for
 
 The app asks when the feature is turned on. The operating system still decides.

@@ -2628,6 +2628,8 @@
   "Battery is at {percent}%": "Pil %{percent}",
   "Filled": "Dolduruldu",
   "Use code": "Kodu kullan",
+  "One-time code shortcut": "Tek kullanımlık kod kısayolu",
+  "Shortcut unavailable. Choose different keys.": "Kısayol kullanılamıyor. Başka tuşlar seçin.",
   "Verification code": "Doğrulama kodu",
   "Show in Explorer": "Dosya Gezgini'nde göster",
   "Activity": "Etkinlik",

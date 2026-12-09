@@ -10,19 +10,20 @@ function page() {
   let tab;
   const rows = [];
   const calls = [];
-  const node = (kind, data = {}) => ({ kind, ...data, append() {}, replaceChildren() {}, set() {} });
+  const node = (kind, data = {}) => ({ kind, ...data, append() {}, replaceChildren() {}, set() {}, setAttribute() {} });
   const UI = {
     tab(v) { tab = v; }, el: () => node('div'), peer: () => ({}),
     api: { allowNativeNotifications() { calls.push('allow'); } },
     switch: () => node('switch'), select: () => node('select'), button: (text, click) => node('button', { textContent: text, click }),
-    row(label, hint, controls) { const row = node('row', { label, hint, controls, setHint(v) { this.hint = v; } }); rows.push(row); return row; },
+    keyRecorder: () => ({ el: node('button'), set() {} }),
+    row(label, hint, controls) { const row = node('row', { label: node('label', { textContent: label }), hint, controls, setHint(v) { this.hint = v; } }); rows.push(row); return row; },
     pair: () => node('pair'), dir: () => node('dir'), card: () => node('card'),
     historyCard: () => ({ el: node('history'), update() {} }),
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-notifs.js'), 'utf8'), { UI, window: {}, I18n: { t: (s) => s } });
   const render = tab.build({ append() {} });
   return { render: (nativeAccess, nativeFailure = false) => render({ notifs: { receive: true, nativeAccess, nativeFailure, apps: [], muted: [] } }),
-    row: rows.find((r) => r.label === 'macOS notifications'), calls };
+    row: rows.find((r) => r.label.textContent === 'macOS notifications'), calls };
 }
 
 async function statusAndRequest() {
