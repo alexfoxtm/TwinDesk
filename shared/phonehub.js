@@ -470,14 +470,17 @@ class PhoneHub extends EventEmitter {
       }
       case T.FS_DO: {
         const p = phonePath(m.path);
-        const a = ['mkdir', 'rename', 'delete'].includes(m.a) ? m.a : '';
+        const a = ['mkdir', 'rename', 'move', 'delete'].includes(m.a) ? m.a : '';
         if (p == null || !a) return;
         Object.assign(out, { a, path: p, ref: str(m.ref, 60) });
-        if (a !== 'delete' && !(out.name = fileName(m.name))) return;
-        if (a === 'delete') {
+        if (a === 'move') {
+          const to = phonePath(m.to);
+          if (to == null) return;
+          out.to = to;
+        } else if (a === 'delete') {
           out.paths = (Array.isArray(m.paths) ? m.paths : []).map(phonePath).filter((x) => x).slice(0, 500);
           if (!out.paths.length) return;
-        }
+        } else if (!(out.name = fileName(m.name))) return;
         break;
       }
       case T.FS_SAVE:
