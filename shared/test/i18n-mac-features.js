@@ -26,6 +26,7 @@ function load(file, language = I18n) {
     row(label, hint, controls = [], opts) { const n = node('row', { literal: opts && opts.literal, literalHint: opts && opts.literalHint }, controls); n.label = node('label', { text: label }); n.hint = node('hint', { text: hint }); rows.push(n); return n; },
     note(kind, text, opts) { const n = node('note', { kind, text, literal: opts && opts.literal }); n.set = (v) => { n.textContent = v; }; return n; },
     button(text, click) { return node('button', { text, onclick: click }); },
+    keyRecorder: () => ({ el: node('button'), set() {} }),
     switch() { return node('switch'); }, select() { return node('select'); }, segmented() { const n = node('segment'); n.el = n; return n; },
     card(title, children) { return node('card', { title }, children); }, pair: (...children) => node('pair', {}, children), dir: (id, children) => node('dir', {}, children),
     slider: () => node('slider'), phoneAudioCard: () => ({ el: node('div'), update() {} }),
