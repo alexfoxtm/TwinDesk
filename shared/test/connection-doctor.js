@@ -8,8 +8,11 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../ui-connection-doctor.js'), 'utf8');
 
-function mount(platform) {
+function mount(platform, options) {
   const byLabel = new Map();
+  const buttons = new Map();
+  const timers = new Map();
+  let nextTimer = 0;
   let show;
   let opened;
   const UI = {
@@ -20,17 +23,29 @@ function mount(platform) {
       return row;
     },
     button(textContent, onClick) {
-      show = { textContent, click: onClick, setAttribute() {} };
-      return show;
+      const button = { textContent, disabled: false, click: onClick, setAttribute() {} };
+      buttons.set(textContent, button);
+      if (textContent === 'Show') show = button;
+      return button;
     },
     card: (title, children) => ({ title, children }),
     onBle: s => s.net?.transport === 'ble',
     via: s => s.net.transport === 'ble' ? 'Bluetooth' : s.net.lan || 'Wi-Fi Direct',
     go: page => { opened = page; },
   };
-  vm.runInNewContext(script, { UI, window: { I18n: { t: (key, vars) => key.replace(/\{(\w+)\}/g, (m, k) => vars?.[k] ?? m) } } });
+  const context = {
+    UI, AbortController,
+    window: { I18n: { t: (key, vars) => key.replace(/\{(\w+)\}/g, (m, k) => vars?.[k] ?? m) } },
+    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
+    clearTimeout: id => { timers.delete(id); },
+  };
+  vm.runInNewContext(script, context);
   return {
-    card: UI.connectionDoctor(platform),
+    card: UI.connectionDoctor(platform, options),
+    timers,
+    expire: () => { for (const [id, { fn }] of [...timers]) { timers.delete(id); fn(); } },
+    buttons: () => buttons.values(),
+    press: label => { const b = buttons.get(label); const enabled = !b.disabled; if (enabled) b.click(); return enabled; },
     hint: label => byLabel.get(label).hint,
     visible: label => !byLabel.get(label).hidden,
     toggle: () => show.click(),
@@ -126,6 +141,163 @@ function refusesUnobservedAndUnselectedFacts() {
   assert.equal(mac.hint('Messages'), 'Off', 'the current application sharing policy wins over connection state');
 }
 
-showsObservedPlatformState();
-refusesUnobservedAndUnselectedFacts();
-console.log('connection doctor: observed desktop state and selected-peer scoping passed');
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+// A fake selected session: the probe answers only what the test hands back, and nothing leaves this process.
+function fakeSession() {
+  const calls = [];
+  const probe = request => new Promise((resolve, reject) => calls.push({ request, resolve, reject }));
+  return { calls, probe };
+}
+
+async function checksTheSelectedSessionOnDemand() {
+  const session = fakeSession();
+  const win = mount('windows', { probe: session.probe });
+  const pc = { id: 'pc-1', os: 'win' };
+  win.card.update({ link, session: pc, net: { lan: 'Wi-Fi' } });
+  win.toggle();
+  assert.equal(session.calls.length, 0, 'opening the Doctor sends nothing');
+  assert.equal(win.hint('Session check'), 'Not checked yet');
+  assert.equal(win.hint('Route'), 'Not checked yet');
+  assert.equal(win.press('Measure'), false, 'the speed sample waits for a round trip');
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), 'Check the round trip first');
+
+  // The round trip: bounded by its own timer, addressed to the selected session only.
+  assert.equal(win.press('Check'), true);
+  assert.equal(session.calls.length, 1);
+  assert.deepEqual({ ...session.calls[0].request, signal: undefined }, { id: 'pc-1', kind: 'rtt', timeoutMs: 5000, signal: undefined });
+  assert.deepEqual([...win.timers.values()].map(x => x.ms), [5000]);
+  assert.equal(win.hint('Session check'), 'Checking…');
+  assert.equal(win.press('Check'), false, 'one check at a time');
+  session.calls[0].resolve({ id: 'pc-1', rttMs: 12.4, route: 'tailscale' });
+  await flush();
+  assert.equal(win.timers.size, 0, 'the time limit is cleared once the answer arrives');
+  assert.equal(win.hint('Session check'), 'Round-trip time 12 ms');
+  assert.equal(win.hint('Route'), 'Tailscale', 'the route the round trip used');
+
+  // The throughput sample is a second, explicit action with its own byte cap and time limit.
+  assert.equal(session.calls.length, 1, 'a round trip never starts a sample by itself');
+  assert.equal(win.press('Measure'), true);
+  assert.deepEqual({ ...session.calls[1].request, signal: undefined },
+    { id: 'pc-1', kind: 'sample', timeoutMs: 8000, maxBytes: 8 * 1024 * 1024, signal: undefined });
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), 'Measuring…');
+  session.calls[1].resolve({ id: 'pc-1', bytes: 4 * 1024 * 1024, ms: 400 });
+  await flush();
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), '83.9 Mb/s');
+
+  // A sample larger than the cap is not a measurement.
+  win.press('Measure');
+  session.calls[2].resolve({ id: 'pc-1', bytes: 64 * 1024 * 1024, ms: 400 });
+  await flush();
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), 'Problem');
+
+  // No answer in time: reported as such, and the probe is told to stop.
+  win.press('Check');
+  const signal = session.calls[3].request.signal;
+  win.expire();
+  await flush();
+  assert.equal(win.hint('Session check'), 'No answer within 5 s');
+  assert.equal(signal.aborted, true, 'a late check is aborted');
+  session.calls[3].resolve({ id: 'pc-1', rttMs: 3, route: 'lan' });
+  await flush();
+  assert.equal(win.hint('Session check'), 'No answer within 5 s', 'a late answer changes nothing');
+
+  // An answer about another session is refused.
+  win.press('Check');
+  session.calls[4].resolve({ id: 'pc-2', rttMs: 3, route: 'lan' });
+  await flush();
+  assert.equal(win.hint('Session check'), 'Problem');
+  assert.equal(win.hint('Route'), 'Not checked yet');
+
+  // Selecting another session drops the pending check and its results.
+  win.press('Check');
+  win.card.update({ link, session: { id: 'pc-2', os: 'win' }, net: { lan: 'Wi-Fi' } });
+  session.calls[5].resolve({ id: 'pc-1', rttMs: 4, route: 'lan' });
+  await flush();
+  assert.equal(win.hint('Session check'), 'Not checked yet', 'pc-1’s answer is not shown for pc-2');
+  assert.equal(win.press('Check'), true, 'the dropped check no longer blocks a new one');
+  assert.equal(session.calls[6].request.id, 'pc-2');
+
+  // A relay or Bluetooth route gets the round trip only.
+  session.calls[6].resolve({ id: 'pc-2', rttMs: 40, route: 'relay' });
+  await flush();
+  assert.equal(win.hint('Route'), 'Your own relay');
+  assert.equal(win.press('Measure'), false);
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), 'Not offered through a relay');
+  const ble = mount('linux', { probe: fakeSession().probe });
+  ble.toggle();
+  ble.card.update({ link, peerSession: pc, net: { transport: 'ble' } });
+  assert.equal(ble.hint('Speed sample, at most 8 MiB'), 'Not offered over Bluetooth');
+  assert.equal(ble.press('Measure'), false);
+
+  // The current transport wins over the last round trip: a LAN check, then a Bluetooth fallback on the same peer.
+  const fallback = fakeSession();
+  const lan = mount('windows', { probe: fallback.probe });
+  lan.toggle();
+  lan.card.update({ link, session: pc, net: { lan: 'Wi-Fi' } });
+  lan.press('Check');
+  fallback.calls[0].resolve({ id: 'pc-1', rttMs: 5, route: 'lan' });
+  await flush();
+  assert.equal(lan.hint('Route'), 'Local network');
+  lan.card.update({ link, session: pc, net: { transport: 'ble' } });
+  assert.match(lan.hint('Transport'), /^Bluetooth/);
+  assert.equal(lan.hint('Speed sample, at most 8 MiB'), 'Not offered over Bluetooth');
+  assert.equal(lan.press('Measure'), false, 'Measure is not offered after a Bluetooth fallback');
+  const measure = [...lan.buttons()].find(b => b.textContent === 'Measure');
+  measure.click();
+  assert.equal(fallback.calls.length, 1, 'a stale enabled button still dispatches no sample over Bluetooth');
+  lan.card.update({ link, session: { ...pc, transport: 'relay' }, net: { lan: 'Wi-Fi' } });
+  assert.equal(lan.hint('Speed sample, at most 8 MiB'), 'Not offered through a relay');
+  measure.click();
+  assert.equal(fallback.calls.length, 1, 'no sample through a relay either');
+  lan.card.update({ link, session: pc, net: { lan: 'Wi-Fi' } });
+  assert.equal(lan.press('Measure'), true, 'back on the LAN the sample is offered again');
+  assert.equal(fallback.calls[1].request.kind, 'sample');
+
+  // Not connected: nothing to check.
+  win.card.update({ link: { state: 'reconnecting' } });
+  assert.equal(win.hint('Session check'), 'Not connected');
+  assert.equal(win.press('Check'), false);
+  assert.equal(win.visible('Route'), false);
+  assert.equal(session.calls.length, 7);
+
+  // A platform without a probe shows none of it.
+  const bare = mount('mac');
+  bare.toggle();
+  bare.card.update({ client: peer });
+  assert.equal(bare.visible('Session check'), false);
+  assert.equal(bare.visible('Route'), false);
+}
+
+function explainsPausedReconnect() {
+  const win = mount('windows');
+  win.toggle();
+  win.card.update({ link, session: peer });
+  assert.equal(win.visible('Reconnect'), false, 'nothing to explain while connected');
+  win.card.update({ link: { state: 'stopped', message: '' } });
+  assert.equal(win.hint('Reconnect'), 'Paused: you disconnected on this computer. Connect resumes it.');
+  win.card.update({ link: { state: 'stopped', message: 'Another device took over' } });
+  assert.equal(win.hint('Reconnect'), 'Paused: the other side ended the session (Another device took over). Connect resumes it.');
+  win.card.update({ link: { state: 'identity_changed', message: '' } });
+  assert.match(win.hint('Reconnect'), /^Paused: .+identity.+Pair again/);
+  win.card.update({ link: { state: 'reconnecting', busy: 'In use by {name}' } });
+  assert.equal(win.hint('Reconnect'), 'Slowed: In use by {name}. TwinDesk tries again every 10 seconds; Take over connects now.',
+    'a peer-supplied reason stays literal');
+  win.card.update({ link: { state: 'reconnecting' } });
+  assert.equal(win.hint('Reconnect'), 'Trying again automatically.');
+
+  const mac = mount('mac');
+  mac.toggle();
+  mac.card.update({ guest: { status: { state: 'stopped', message: 'Disconnected' } } });
+  assert.equal(mac.hint('Reconnect'), 'Paused: the other side ended the session (Disconnected). Connect resumes it.');
+  mac.card.update({ client: peer, guest: { status: { state: 'stopped', message: 'Disconnected' } } });
+  assert.equal(mac.visible('Reconnect'), false, 'a Mac hosting a session is not paused');
+}
+
+(async () => {
+  showsObservedPlatformState();
+  refusesUnobservedAndUnselectedFacts();
+  explainsPausedReconnect();
+  await checksTheSelectedSessionOnDemand();
+  console.log('connection doctor: observed desktop state, selected-peer scoping, paused reconnect and the bounded session check passed');
+})().catch((error) => { console.error(error); process.exitCode = 1; });
