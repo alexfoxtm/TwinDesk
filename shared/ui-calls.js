@@ -157,9 +157,10 @@ UI.tab({
       return r;
     };
     const showContacts = () => {
-      const q = search.value.trim().toLowerCase();
+      const q = search.value.trim();
       const d = digits(q).replace(/^\+/, '');
-      const list = !q ? contacts : contacts.filter((p) => p.name.toLowerCase().includes(q) || (d.length >= 2 && p.numbers.some((x) => has(x.n, d))));
+      const list = !q ? contacts : contacts.filter((p) => window.TdContactSearch.matchesContactName(p.name, q)
+        || (d.length >= 2 && p.numbers.some((x) => has(x.n, d))));
       contactList.replaceChildren(...list.slice(0, shownContacts).map((p) => contactRow(p, d.length >= 2 ? d : '')));
       if (!list.length) contactList.append(el('div', { class: 'hub-empty', text: !contactsLoaded ? '' : q ? tr('No contacts match') : contacts.length ? '' : tr('No contacts on the phone') }));
       moreContacts.hidden = list.length <= shownContacts;
