@@ -10,6 +10,7 @@
 // "LocalSend" names the protocol these apps speak; TwinDesk is not affiliated with it.
 package com.twindesk.android
 
+import android.app.DownloadManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
@@ -26,14 +27,54 @@ import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
 import java.io.File
 import java.io.OutputStream
+import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+
+private fun localSendSavedUri(saved: String): Uri? = runCatching {
+    val parsed = URI(saved)
+    if (parsed.scheme == "content" && !parsed.rawAuthority.isNullOrBlank()) Uri.parse(saved) else null
+}.getOrNull()
+
+internal fun localSendOpenIntent(
+    saved: List<String>,
+    files: Int,
+    mime: String?,
+    folder: (Uri) -> String,
+): Intent {
+    val single = saved.singleOrNull()?.takeIf { files == 1 }?.let(::localSendSavedUri)
+    if (single != null) return Notify.viewIntent(single, mime)
+
+    val downloads = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    var commonFolder: String? = null
+    for (entry in saved) {
+        val uri = localSendSavedUri(entry) ?: return downloads
+        val relative = folder(uri)
+        if (relative.isBlank() || relative.startsWith('/') ||
+            (relative.getOrNull(1) == ':' && relative.getOrNull(2) == '/') ||
+            ".." in relative || '\\' in relative || relative.any { it.isISOControl() }
+        ) return downloads
+
+        var parent = commonFolder ?: relative
+        while (parent.isNotEmpty() && parent != relative && !relative.startsWith("$parent/")) {
+            parent = parent.substringBeforeLast('/', "")
+        }
+        commonFolder = parent
+    }
+
+    val relative = commonFolder?.takeIf { it.isNotEmpty() } ?: return downloads
+    val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$relative")
+    return Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
 
 class LocalSend(private val core: Core) : LsEvents {
     private val ctx: Context get() = core.ctx
@@ -446,11 +487,20 @@ class LocalSend(private val core: Core) : LsEvents {
         core.changed()
     }
 
-    // One file that arrived: itself; more: the Downloads app.
     fun openIntent(t: LsTransfer): Intent? {
-        val uri = t.saved.singleOrNull()?.takeIf { t.files == 1 }?.let { runCatching { Uri.parse(it) }.getOrNull() }
-        return if (uri != null) Notify.viewIntent(uri, ctx.contentResolver.getType(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolver = ctx.contentResolver
+        val mime = t.saved.singleOrNull()?.takeIf { t.files == 1 }?.let(::localSendSavedUri)?.let(resolver::getType)
+        return localSendOpenIntent(t.saved, t.files, mime) { uri ->
+            // MediaStore may have changed the directory name when it saved the file.
+            runCatching {
+                val columns = arrayOf(MediaStore.Downloads.RELATIVE_PATH, MediaStore.Downloads.VOLUME_NAME)
+                resolver.query(uri, columns, null, null, null)?.use { row ->
+                    if (row.moveToFirst() && row.getString(1) == MediaStore.VOLUME_EXTERNAL_PRIMARY) {
+                        row.getString(0)?.removeSuffix("/")
+                    } else null
+                }
+            }.getOrNull().orEmpty()
+        }
     }
 
     companion object {
