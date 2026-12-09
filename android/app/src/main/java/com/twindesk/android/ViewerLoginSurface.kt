@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -127,6 +128,7 @@ internal fun ViewerWithLogin(
     login: Boolean,
     openLogin: () -> Unit,
     closeLogin: () -> Unit,
+    pictureOverlay: @Composable BoxScope.() -> Unit,
     close: () -> Unit,
 ) {
     val bar = remember { mutableStateOf(true) }
@@ -141,6 +143,7 @@ internal fun ViewerWithLogin(
     ViewerFrame(core, host, close, pictureOverlay = {
         if (login) ViewerLoginSurface(lockPage, fast, bar.value && !folded, keyboard)
         if (folded && dock.value.shown) DockPictureShield { dock.value = dock.value.outside() }
+        pictureOverlay()
     }, rail = rail) {
         val stop: () -> Unit = { closeLogin(); core.screen.control(share = false) }
         val end: () -> Unit = { closeLogin(); core.screen.end(); close() }

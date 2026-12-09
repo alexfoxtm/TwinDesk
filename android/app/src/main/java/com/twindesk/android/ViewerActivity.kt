@@ -10,6 +10,8 @@
 package com.twindesk.android
 
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -75,7 +77,9 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 class ViewerActivity : ComponentActivity() {
@@ -88,6 +92,20 @@ class ViewerActivity : ComponentActivity() {
     private var previousSplit = false
     private var lockPage: LockPage? = null
     private var login by mutableStateOf(false)
+    private var volumePercent by mutableStateOf<Int?>(null)
+    private val volume = ComputerVolume()
+    private var volumeSession: Any? = null
+    private var volumeReport: JSONObject? = null
+    private val hideVolumeBanner = Runnable {
+        volume.clearTarget()
+        volumePercent = null
+    }
+    private val sendVolume = Runnable {
+        val core = Core.get(this)
+        if (lifecycle.currentState == Lifecycle.State.RESUMED && readComputerVolume(core) != null) {
+            flushVolume(core)
+        }
+    }
     private val resize = Runnable {
         val h = host
         if (started && attached && h != null) Core.get(this).screen.publishViewerSize(h)
@@ -124,7 +142,7 @@ class ViewerActivity : ComponentActivity() {
             measureViewport(right - left, bottom - top)
         }
         setContent { Theme { fold.Content {
-            ViewerOrientationEffect(core)
+            ViewerConnectionEffect(core)
             Viewer(core, h, rail, started) { finish() }
         } } }
         rail.attach()
@@ -137,6 +155,70 @@ class ViewerActivity : ComponentActivity() {
         host?.view?.let { view -> measureViewport(view.width, view.height) }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> return super.dispatchKeyEvent(event)
+        }
+        if (lifecycle.currentState != Lifecycle.State.RESUMED) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP) {
+            return volume.keyUp(direction, event.downTime) || super.dispatchKeyEvent(event)
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+
+        val core = Core.get(this)
+        val level = readComputerVolume(core)
+        if (!volume.keyDown(direction, event.downTime, event.repeatCount > 0, level, SystemClock.uptimeMillis())) {
+            return super.dispatchKeyEvent(event)
+        }
+        if (level != null) {
+            volumePercent = volume.target?.let { (it * 100).roundToInt() }
+            window.decorView.removeCallbacks(hideVolumeBanner)
+            window.decorView.postDelayed(hideVolumeBanner, 1_600L)
+            flushVolume(core)
+        }
+        return true
+    }
+
+    private fun readComputerVolume(core: Core): Double? {
+        val connected = core.host != null
+        val session = if (connected) core.link.sessionMarker() else null
+        if (volumeSession !== session) {
+            volumeSession = session
+            volumeReport = null
+            window.decorView.removeCallbacks(hideVolumeBanner)
+            hideVolumeBanner.run()
+        }
+        val computer = core.dev.computer
+        val level = computer?.optDouble("volume", -1.0)
+        val can = computer?.optJSONObject("can")?.optBoolean("volume", level != null && level >= 0)
+        val reported = reportedComputerVolume(connected, level, can)
+        if (computer !== volumeReport || reported == null) {
+            volumeReport = computer
+            volume.report(reported)
+            if (volume.pendingSendAt == null) window.decorView.removeCallbacks(sendVolume)
+        }
+        return reported
+    }
+
+    private fun flushVolume(core: Core) {
+        val decor = window.decorView
+        val now = SystemClock.uptimeMillis()
+        decor.removeCallbacks(sendVolume)
+        if (volumeSession !== core.link.sessionMarker()) return
+        volume.takeSend(now)?.let { core.dev.ask("volume", "level" to it) }
+        volume.pendingSendAt?.let { decor.postDelayed(sendVolume, it - now) }
+    }
+
+    override fun onPause() {
+        window.decorView.removeCallbacks(sendVolume)
+        window.decorView.removeCallbacks(hideVolumeBanner)
+        hideVolumeBanner.run()
+        volume.clearKeys()
+        super.onPause()
+    }
+
     @Composable
     private fun Viewer(core: Core, host: WebHost, rail: MirrorRail, started: Boolean, close: () -> Unit) {
         val locked = checkNotNull(lockPage)
@@ -146,6 +228,17 @@ class ViewerActivity : ComponentActivity() {
         }, closeLogin = {
             login = false
             locked.close()
+        }, pictureOverlay = {
+            volumePercent?.let { percent ->
+                Text(
+                    "${tr("Volume")} $percent%",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                        .background(Color(0xE6202124), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }, close = close)
     }
 
@@ -192,9 +285,10 @@ class ViewerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ViewerOrientationEffect(core: Core) {
+    private fun ViewerConnectionEffect(core: Core) {
         val revision by core.version.collectAsState()
         LaunchedEffect(revision) {
+            readComputerVolume(core)
             // A singleTask viewer is reused after the connected computer changes. Reapply the
             // rail's choice with the host rule: a lock stays locked, a Mac may be portrait,
             // and any other computer stays landscape.
