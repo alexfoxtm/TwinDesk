@@ -137,6 +137,15 @@ class Pointer(core: Core) : Feature(core) {
     }
     val allowed get() = InputService.running != null || Settings.canDrawOverlays(core.ctx)
 
+    // Where the arrow is shown now (x in the high half, y in the low half), NO_POINT while no
+    // overlay is up. Written on the overlay thread, read by the game keys (InputService.gameKey).
+    @Volatile private var shownAt = NO_POINT
+    fun shownPoint(): Pair<Int, Int>? {
+        val v = shownAt
+        return if (v == NO_POINT) null else (v shr 32).toInt() to v.toInt()
+    }
+    private fun publish(x: Int, y: Int) { shownAt = (x.toLong() shl 32) or (y.toLong() and 0xffffffffL) }
+
     override fun onMessage(t: String, m: JSONObject): Boolean {
         if (t != Proto.T.PHONE_POINTER) return false
         // No socket time on a direct call. Zero would look like a delay since boot.
@@ -187,6 +196,7 @@ class Pointer(core: Core) : Feature(core) {
         val active = overlay ?: return
         noteMessage(x, y, receivedAt)
         active.frames.move(x, y) { scheduleFrame(active) }
+        publish(x, y)
     }
 
     private fun createOverlay(want: Context, service: InputService?): Overlay {
@@ -287,6 +297,7 @@ class Pointer(core: Core) : Feature(core) {
         lastAddFailLog = 0L
         overlay = next
         view = next.view
+        publish(x, y)
         if (preserveSession) {
             lastX = x
             lastY = y
@@ -398,6 +409,7 @@ class Pointer(core: Core) : Feature(core) {
         if (overlay === old) {
             overlay = null
             view = null
+            shownAt = NO_POINT
         }
         old.retired = true
         old.frames.retire { old.choreographer.removeFrameCallback(old.frameCb) }
@@ -411,6 +423,7 @@ class Pointer(core: Core) : Feature(core) {
         val old = overlay
         overlay = null
         view = null
+        shownAt = NO_POINT
         if (old != null) {
             old.retired = true
             old.frames.retire { old.choreographer.removeFrameCallback(old.frameCb) }
@@ -539,6 +552,7 @@ class Pointer(core: Core) : Feature(core) {
         private const val RECOVERY_WAIT_MS = 250L
         private const val RECOVERY_COOLDOWN_MS = 5000L
         private const val MAX_RECOVERIES_PER_CROSSING = 1
+        private const val NO_POINT = Long.MIN_VALUE
     }
 }
 
