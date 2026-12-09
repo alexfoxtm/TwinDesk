@@ -17,9 +17,11 @@
 // Direct group or a hotspot made for the files, the bytes keep it up (Netlink.touch), as chunks do.
 package com.twindesk.android
 
+import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -822,12 +824,23 @@ class Files(core: Core) : Feature(core) {
             b.target.onDone.invoke(b)
             if (b.target.where.isNotEmpty()) Notify.files(core.ctx, b.key, if (b.ok) tr("{what} from {from}", "what" to what, "from" to from) else tr("Some files didn’t arrive from {from}", "from" to from), tr("In {where}", "where" to b.target.where), null, null)
         } else {
-            val open = if (b.placed.size == 1) Notify.viewIntent(b.placed[0].first, b.placed[0].second)
-            else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val open = receivedFilesIntent(b.placed) { uri ->
+                if (b.target.toDownloads) placedDownloadFolder(uri) else ""
+            }
             Notify.files(core.ctx, b.key, if (b.ok) tr("{what} from {from}", "what" to what, "from" to from) else tr("Some files didn’t arrive from {from}", "from" to from), if (b.ok) tr("In Downloads › TwinDesk. Tap to open.") else tr("{what} is incomplete", "what" to what), null, open)
         }
         core.changed()
     }
+
+    private fun placedDownloadFolder(uri: Uri): String = runCatching {
+        // MediaStore can rewrite directory names when placing a file. Use the saved path.
+        val columns = arrayOf(MediaStore.Downloads.RELATIVE_PATH, MediaStore.Downloads.VOLUME_NAME)
+        core.ctx.contentResolver.query(uri, columns, null, null, null)?.use { row ->
+            if (row.moveToFirst() && row.getString(1) == MediaStore.VOLUME_EXTERNAL_PRIMARY) {
+                row.getString(0)?.removeSuffix("/")
+            } else null
+        }
+    }.getOrNull().orEmpty()
 
     private fun note(b: Batch, force: Boolean) {
         val now = System.currentTimeMillis()
@@ -1251,6 +1264,30 @@ class Files(core: Core) : Feature(core) {
         fun plural(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
         fun pct(a: Long, b: Long) = if (b <= 0) 100 else ((a * 100) / b).toInt().coerceIn(0, 100)
     }
+}
+
+internal fun receivedFilesIntent(placed: List<Pair<Uri, String?>>, folderFor: (Uri) -> String): Intent {
+    if (placed.size == 1) return Notify.viewIntent(placed[0].first, placed[0].second)
+
+    val downloads = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    var folder: String? = null
+    for ((uri, _) in placed) {
+        val path = folderFor(uri)
+        val absolute = path.startsWith('/') || (path.getOrNull(1) == ':' && path.getOrNull(2) == '/')
+        if (path.isBlank() || absolute || ".." in path || '\\' in path || path.any(Char::isISOControl)) return downloads
+
+        // A batch with nested or sibling folders opens the nearest common parent.
+        var common = folder ?: path
+        while (common != path && !path.startsWith("$common/")) {
+            common = common.substringBeforeLast('/', "")
+            if (common.isEmpty()) return downloads
+        }
+        folder = common
+    }
+    if (folder == null) return downloads
+    val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$folder")
+    return Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
 // InputStream.readNBytes(buf, off, len) is API 33: fill the buffer as far as the stream allows.
