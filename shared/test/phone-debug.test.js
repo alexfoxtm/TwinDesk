@@ -137,6 +137,31 @@ test('production rosters expose the one-owner relay, backed by verified LAN and 
   assert.equal((await ask(B, 'log', { file: FILE, grep: 'COMPUTER' })).bin.toString(), '2000 COMPUTER_CONNECTED\n');
   await assert.rejects(ask(B, 'shot'), { code: 'unknown op' });
 
+  // The owner asks only its current authenticated phone with the Android pairing-time role.
+  const phoneCtx = C.hub.sessions.get(PHONE).ctx;
+  phoneCtx.authed = false;
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  phoneCtx.authed = true;
+  grant(GRANT); // the unauthenticated tenure was retired with its consent
+  C.pairs.get(PHONE).diagnosticOs = OS.WIN;
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  C.pairs.get(PHONE).diagnosticOs = OS.ANDROID;
+  assert.deepEqual((await ask(C, 'files')).data, [{ name: FILE, size: LOG.length }]);
+
+  // Both Macs verify the live TCP flow on their own side of the requester link.
+  const requesterSide = B.hub.sessions.get('C').ctx.ws._socket;
+  const beforeHop = traffic.length;
+  requesterSide.fixtureInterface = 'wg0';
+  await assert.rejects(ask(B, 'files'), { code: 'unreachable' });
+  assert.equal(traffic.slice(beforeHop).some(({ msg }) => msg.t === 'dbg.phone.req'), false);
+  requesterSide.fixtureInterface = 'en0';
+  x.requesterSocket._socket.fixtureInterface = 'wg0';
+  await C.service.debug._onPhoneReq({ req: '56'.repeat(16), from: 'B', to: PHONE, hops: 0, op: 'files', args: {} },
+    'B', x.requesterSocket);
+  assert.equal(traffic.slice(beforeHop).some(({ msg }) => msg.t === T.PHONE_DBG || msg.t === 'dbg.phone.res'), false);
+  x.requesterSocket._socket.fixtureInterface = 'en0';
+  assert.deepEqual((await ask(B, 'files')).data, [{ name: FILE, size: LOG.length }]);
+
   const flow = { iface: 'en0', local: '192.168.1.10', remote: '192.168.1.20', localPort: 40370, remotePort: 47800 };
   const sample = (row, hardware = 'Wi-Fi') => async (bin, args) => {
     if (bin === '/usr/bin/nettop') {
@@ -160,8 +185,31 @@ test('production rosters expose the one-owner relay, backed by verified LAN and 
 
   phoneSocket._socket.fixtureInterface = 'wg0';
   await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  assert.equal(C.hub.sessions.get(PHONE).connected, true, 'inconclusive interface evidence keeps the session');
+  phoneSocket._socket.fixtureInterface = 'en0';
+  phoneSocket._socket.remoteAddress = '192.168.2.20'; // private but off-link
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  IFACES.en0[0].address = '203.0.113.10'; // on-link but public
+  Object.assign(phoneSocket._socket, { localAddress: '203.0.113.10', remoteAddress: '203.0.113.20' });
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  IFACES.en0[0].address = '192.168.1.10';
+  Object.assign(phoneSocket._socket, { localAddress: '192.168.1.10', remoteAddress: '192.168.1.20' });
+  assert.deepEqual((await ask(C, 'files')).data, [{ name: FILE, size: LOG.length }]);
+
+  // Logs stop without route evidence while the session keeps carrying ordinary messages.
+  const ordinary = (text) => {
+    const before = traffic.length;
+    assert.equal(C.hub.bus.send(PHONE, { t: T.CLIP, text }), true);
+    assert.ok(traffic.slice(before).some(({ to, msg }) => to === PHONE && msg.t === T.CLIP && msg.text === text));
+  };
+  C.physicalWith(() => Promise.reject(new Error('interface evidence unavailable')));
+  await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  ordinary('unavailable evidence');
+  C.physicalWith(flow => flow.socket.fixtureInterface);
+  // USB (ADB reverse) arrives on loopback.
   Object.assign(phoneSocket._socket, { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' });
   await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
+  ordinary('adb reverse');
   C.receive(PHONE, { t: 'phone.wired', nonce: CABLE }, { readyState: 1 });
   await assert.rejects(ask(C, 'files'), { code: 'unreachable' });
   C.receive(PHONE, { t: 'phone.wired', nonce: CABLE });
@@ -234,7 +282,11 @@ test('phone log validation and queued sends reject malformed or retired grants, 
     assert.equal(ctx.diagnosticPair, null, 'old credentials may still connect for ordinary features');
     pairing._hello(ctx, { ...hello, os: OS.WIN });
     assert.equal(ctx.diagnosticPair, pairing.diagnosticPair(saved.id).identity);
+    pairing.grantFor({ id: 'introduced', name: 'introduced', os: OS.MAC });
+    assert.equal(pairing.diagnosticPair('introduced').identity, null, 'a mesh introduction records no pairing-time role');
   }
+  assert.equal(guestPair({ macId: 'owner', fp: 'fixture', token: '42'.repeat(32), diagnosticOs: null }), null,
+    'the guest side also needs a recorded pairing-time role');
 
   const x = setup();
   const { B, C, grant, traffic, respond, good, requesterSocket } = x;
