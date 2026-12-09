@@ -29,6 +29,7 @@ const tls = require('tls');
 const { EventEmitter } = require('events');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { withServerCurves } = require('../tls-curves.js');
 
 const PORT = 53317;
 const GROUP = '224.0.0.167';
@@ -507,7 +508,11 @@ class LocalSend extends EventEmitter {
     const attempt = (port) => new Promise((resolve) => {
       // requestCert: a sender is asked for its certificate and is the device that certificate is
       // (clientFingerprint); one that shows none is still heard, as a device nobody can name.
-      const server = https.createServer({ key: this.identity.keyPem, cert: this.identity.certPem, minVersion: 'TLSv1.2', handshakeTimeout: 10 * 1000, requestCert: true, rejectUnauthorized: false }, (req, res) => {
+      const tlsOptions = withServerCurves({
+        key: this.identity.keyPem, cert: this.identity.certPem, minVersion: 'TLSv1.2',
+        handshakeTimeout: 10 * 1000, requestCert: true, rejectUnauthorized: false,
+      });
+      const server = https.createServer(tlsOptions, (req, res) => {
         this._route(req, res).catch((e) => {
           this.o.log(`[localsend] ${req.method} ${req.url}: ${e.message}`);
           if (!res.headersSent) this._reply(res, 500, { message: 'error' });
