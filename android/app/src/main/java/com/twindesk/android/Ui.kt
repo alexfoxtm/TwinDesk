@@ -260,7 +260,7 @@ fun NavItem(icon: ImageVector, colors: List<Color>, label: String, selected: Boo
         if (on) Dot(pal.good, 6)
     }
     Row(
-        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp)).alpha(if (enabled) 1f else 0.4f)
+        Modifier.fillMaxWidth().heightIn(min = foldTouchTarget(48.dp)).clip(RoundedCornerShape(8.dp)).alpha(if (enabled) 1f else 0.4f)
             .background(if (selected) pal.accent else Color.Transparent).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

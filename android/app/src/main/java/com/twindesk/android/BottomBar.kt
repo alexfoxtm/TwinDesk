@@ -59,8 +59,11 @@ internal data class BottomDest(
 
 // The floating bar and, when [search] is set, the round button beside it (the same insets as the phone).
 @Composable
-internal fun PhoneBottomChrome(dests: List<BottomDest>, search: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun PhoneBottomChrome(dests: List<BottomDest>, search: (@Composable () -> Unit)? = null, compact: Boolean = false) {
+    // The cover keeps the same 48dp targets with less outer padding, so the row stays compact.
+    val side = if (compact) 8.dp else 14.dp
+    val bottom = if (compact) 6.dp else 10.dp
+    Row(Modifier.fillMaxWidth().padding(start = side, end = side, bottom = bottom, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         PhoneBottomBar(dests)
         if (search != null) {
             Spacer(Modifier.width(10.dp))

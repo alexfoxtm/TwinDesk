@@ -392,15 +392,12 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         MainActivity.openTab.value = null
     }
     val hinge = LocalWindowHinge.current.value
-    val folded = hinge?.splitsWindow == true
-    val book = folded && hinge.vertical
+    val book = hinge?.splitsWindow == true && hinge?.vertical == true
     val config = LocalConfiguration.current
-    val mediumWidth = config.screenWidthDp >= 600
-    val wide = !folded && mediumWidth && config.screenHeightDp >= 480
-    // A book fold gives the controls pane a full-height side, so the sidebar lives there. A tabletop
-    // fold keeps the bottom bar in the lower pane. Width, not the device model, decides the rest.
-    val sideNav = wide || book
-    val showDock = sideNav || (folded && mediumWidth)
+    // Cover stays a compact tab bar. The flat inner screen and a book fold use the sidebar.
+    // A tabletop fold keeps the tab bar in the lower pane. Width decides, not the device model.
+    val chrome = foldChrome(config.screenWidthDp, config.screenHeightDp, hinge)
+    val sideNav = chrome.sidebar
     val history = rememberSaveable(saver = listSaver(
         save = { entries -> entries.map { (page, overflow) -> if (overflow) "+${page.name}" else page.name } },
         restore = { values -> androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>().apply {
@@ -553,21 +550,25 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                         else Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) go(it, false) }
                     }
                 }
-                if (showDock) AuroraCommandBar(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
-                    onClick = { Search.open.value = true },
-                ) {
-                    Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
-                    Text(tr("Search settings and features"), color = pal.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (chrome.searchDock) CreaseSafe(Modifier.fillMaxWidth()) {
+                    AuroraCommandBar(
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+                        onClick = { Search.open.value = true },
+                    ) {
+                        Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
+                        Text(tr("Search settings and features"), color = pal.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
                 }
             }
         },
         controls = {
             if (sideNav) {
-                CoreUpdates(core) { Sidebar(core, it, tab, book) { go(it, false) } }
+                CreaseSafe(if (book) Modifier.fillMaxSize() else Modifier.width(AuroraSide).fillMaxHeight()) {
+                    CoreUpdates(core) { Sidebar(core, it, tab, book) { go(it, false) } }
+                }
             } else {
                 val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
-                Box(Modifier.align(Alignment.BottomCenter)) {
+                CreaseSafe(Modifier.fillMaxWidth()) {
                     PhoneBottomChrome(buildList {
                         for (t in BOTTOM) add(BottomDest(
                             if (t == Tab.Connection) tr("Connect") else tr(t.title),
@@ -580,7 +581,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                                 Icon(Ico.search, tr("Search"), tint = pal.text, modifier = Modifier.size(17.dp))
                             }
                         }
-                    } else null)
+                    } else null, compact = chrome.compact)
                 }
             }
         },

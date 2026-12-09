@@ -255,19 +255,21 @@ internal fun BoxScope.ViewerBarOverlay(
     AnimatedVisibility(visible,
         enter = if (reduceMotion) EnterTransition.None else fadeIn(),
         exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (macViewer) 40.dp else 28.dp,
+        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = if (macViewer) 40.dp else 28.dp,
             start = if (macViewer) 10.dp else 0.dp, end = if (macViewer) 10.dp else 0.dp)) {
         val density = LocalDensity.current
         var barWidth by remember { mutableStateOf(Dp.Unspecified) }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (macViewer) Box(Modifier.onSizeChanged { barWidth = with(density) { it.width.toDp() } }) { bar() } else bar()
-            if (note.isNotEmpty()) Text(
-                note,
-                color = Color.White,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 6.dp).widthIn(max = if (macViewer) barWidth else Dp.Unspecified).fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+        CreaseSafe(Modifier.fillMaxWidth()) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (macViewer) Box(Modifier.onSizeChanged { barWidth = with(density) { it.width.toDp() } }) { bar() } else bar()
+                if (note.isNotEmpty()) Text(
+                    note,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp).widthIn(max = if (macViewer) barWidth else Dp.Unspecified).fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }
@@ -332,20 +334,28 @@ internal fun BoxScope.ViewerChrome(
     }
     LaunchedEffect(dockOpen) { if (!dockOpen) action++ }
     val name = core.host?.name ?: "Mac"
-    // The handle remains available when the Mac toolbar has faded.
+    // The handle remains available when the Mac toolbar has faded. It is centred, so the hinge
+    // check is the full width of the pane and the grip keeps its own size inside the clear side.
     if (macViewer && !dockOpen && (!bar || !keyboard)) {
         val label = if (bar) tr("Hide viewer controls") else tr("Show viewer controls")
-        Box(Modifier.align(Alignment.TopCenter).width(64.dp).height(48.dp)
-            .clip(RoundedCornerShape(16.dp)).semantics { contentDescription = label }
-            .clickable(role = Role.Button) { bar = !bar; menu = "" }, contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.padding(top = 10.dp).width(34.dp).height(4.dp)
-                .clip(RoundedCornerShape(2.dp)).background(Color(0x99FFFFFF)))
+        CreaseSafe(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(48.dp)) {
+            Box(Modifier.width(64.dp).height(48.dp)
+                .clip(RoundedCornerShape(16.dp)).semantics { contentDescription = label }
+                .clickable(role = Role.Button) { bar = !bar; menu = "" }, contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.padding(top = 10.dp).width(34.dp).height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)).background(Color(0x99FFFFFF)))
+            }
         }
     }
-    if (!macViewer) Box(
-        Modifier.align(Alignment.TopCenter).padding(top = 4.dp).width(72.dp).height(18.dp)
-            .clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)).clickable { bar = !bar },
-    )
+    if (!macViewer) CreaseSafe(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(52.dp)) {
+        Box(
+            Modifier.padding(top = 4.dp).width(72.dp).height(foldTouchTarget(48.dp))
+                .clickable { bar = !bar },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(Modifier.width(72.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)))
+        }
+    }
     ViewerBarOverlay(bar && !dockOpen, macViewer, reduceMotion, note = s.spaceNote) {
         if (macViewer) {
             val transport = doctorTransport(core)
@@ -401,24 +411,24 @@ internal fun BoxScope.ViewerChrome(
                     for (mode in if (dockReady) emptyList() else modes) {
                         val on = s.sharing && (s.mode == mode || (mode == "mirror" && s.mode == "custom" && s.displayId.isNotEmpty()))
                         val label = if (mode == "mirror") tr("Mirror") else tr("Extend")
-                        if (on) FilledTonalButton(onClick = { bar = true }) { Text(label) }
-                        else TextButton(onClick = { s.pick(mode); bar = true }) { Text(label, color = Color.White) }
+                        if (on) FilledTonalButton(onClick = { bar = true }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) { Text(label) }
+                        else TextButton(onClick = { s.pick(mode); bar = true }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) { Text(label, color = Color.White) }
                     }
-                    if (s.sharing) TextButton(onClick = { stop() }) { Text(tr("Stop"), color = Color.White) }
+                    if (s.sharing) TextButton(onClick = { stop() }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) { Text(tr("Stop"), color = Color.White) }
                 }
                 if (dockReady) TextButton(
                     onClick = { dock = dock.open(android.os.SystemClock.uptimeMillis()); bar = true },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = foldTouchTarget(48.dp)),
                 ) { Text(tr("Displays & desktops"), color = Color.White) }
-                for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }) {
+                for (entry in rowEntries) TextButton(onClick = { entry.action(); bar = true }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) {
                     Text(entry.label, color = Color.White)
                 }
-                TextButton(onClick = { toggleKeyboard(); bar = true }) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
-                TextButton(onClick = { rail.screenshot(); bar = true }) { Text(tr("Screenshot"), color = Color.White) }
-                TextButton(onClick = { rail.toggleAuto(); autoRotate = rail.autoOn; bar = true }) {
+                TextButton(onClick = { toggleKeyboard(); bar = true }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) { Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White) }
+                TextButton(onClick = { rail.screenshot(); bar = true }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) { Text(tr("Screenshot"), color = Color.White) }
+                TextButton(onClick = { rail.toggleAuto(); autoRotate = rail.autoOn; bar = true }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) {
                     Text(if (autoRotate) tr("Auto-rotate on") else tr("Auto-rotate off"), color = Color.White)
                 }
-                TextButton(onClick = { s.end(); close() }) { Text(tr("Close"), color = Color.White) }
+                TextButton(onClick = { s.end(); close() }, modifier = Modifier.heightIn(min = foldTouchTarget(48.dp))) { Text(tr("Close"), color = Color.White) }
             }
             if (s.viewing && s.videoPlaying && s.sharing) s.doctorSummary?.let {
                 Text(it, color = Color(0xFFB9BDC6), fontSize = 11.sp,

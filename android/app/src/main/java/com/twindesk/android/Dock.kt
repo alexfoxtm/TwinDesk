@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -106,25 +107,32 @@ internal fun BoxScope.MacDock(
             visibility = visibility.outside()
         }.semantics { contentDescription = tr("Hide Dock") })
     } else if (items.isNotEmpty()) {
-        DockHandle(Modifier.align(Alignment.BottomCenter).zIndex(3f)) { visibility = visibility.open(now()) }
+        // The grip stays 72 dp. The slot is the full width so a centred handle can leave the hinge.
+        CreaseSafe(Modifier.align(Alignment.BottomCenter).zIndex(3f).fillMaxWidth().height(foldTouchTarget(48.dp))) {
+            DockHandle(Modifier) { visibility = visibility.open(now()) }
+        }
     }
     AnimatedVisibility(
         open,
         enter = if (reduceMotion) EnterTransition.None else fadeIn() + slideInVertically { it / 2 },
         exit = if (reduceMotion) ExitTransition.None else fadeOut() + slideOutVertically { it / 2 },
-        modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f).padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+        modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (note.isNotEmpty()) Text(
-                note, color = Ink, fontSize = 12.sp,
-                modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(DockBar)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-            DockBarRow(items,
-                onTouch = { visibility = visibility.touch(now()) },
-                onDisplay = { onDisplay(it); visibility = visibility.picked() },
-                onDesktop = { d, s -> onDesktop(d, s); visibility = visibility.picked() },
-            )
+        // The closed grip already leaves the hinge. The open row is the rest of that layout:
+        // a full-width slot keeps a centred tile row from being placed back across the crease.
+        CreaseSafe(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (note.isNotEmpty()) Text(
+                    note, color = Ink, fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(DockBar)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                DockBarRow(items,
+                    onTouch = { visibility = visibility.touch(now()) },
+                    onDisplay = { onDisplay(it); visibility = visibility.picked() },
+                    onDesktop = { d, s -> onDesktop(d, s); visibility = visibility.picked() },
+                )
+            }
         }
     }
 }
@@ -135,8 +143,7 @@ private fun DockHandle(modifier: Modifier, onOpen: () -> Unit) {
     val label = tr("Show Dock")
     Box(
         modifier
-            .width(72.dp).height(28.dp)
-            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+            .width(72.dp).height(foldTouchTarget(48.dp))
             .clickable(role = Role.Button, onClickLabel = label) { onOpen() }
             .pointerInput(Unit) {
                 var dy = 0f

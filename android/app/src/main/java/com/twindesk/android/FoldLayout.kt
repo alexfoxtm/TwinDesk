@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import kotlin.math.abs
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -96,6 +97,122 @@ internal class FoldWindow(activity: ComponentActivity) {
 internal val LocalWindowHinge = staticCompositionLocalOf<State<WindowHinge?>> { mutableStateOf(null) }
 
 internal enum class FlatControls { Bottom, Start }
+
+// 48dp is the Android control that meets a 44pt target. A larger control stays larger.
+internal val FoldTouchTarget = 48.dp
+
+internal fun foldTouchTarget(current: Dp): Dp = if (current < FoldTouchTarget) FoldTouchTarget else current
+
+// Cover is the compact outer window. The inner screen is the wide flat window. A half-open
+// book puts the sidebar in the controls pane; a half-open tabletop keeps the tab bar below.
+internal data class FoldChrome(
+    val sidebar: Boolean,
+    val tabBar: Boolean,
+    val compact: Boolean,
+    val searchDock: Boolean,
+)
+
+internal fun foldChrome(widthDp: Int, heightDp: Int, hinge: WindowHinge?): FoldChrome {
+    val split = hinge?.splitsWindow == true
+    val book = split && hinge?.vertical == true
+    val tabletop = split && hinge?.vertical == false
+    val wide = !split && widthDp >= 600 && heightDp >= 480
+    val sidebar = wide || book
+    return FoldChrome(
+        sidebar = sidebar,
+        tabBar = !sidebar,
+        compact = !sidebar && !tabletop && (widthDp < 600 || heightDp < 480),
+        searchDock = sidebar || (tabletop && widthDp >= 600),
+    )
+}
+
+// The hinge band in this control's coordinates. A flat inner crease does not split the page.
+// A zero-width or zero-height line inside the slot is still a crease: IntRect.isEmpty is true
+// for that line, and overlaps is the check that keeps it.
+internal fun WindowHinge?.bandLocal(origin: IntOffset, width: Int, height: Int): IntRect? {
+    if (this == null || width <= 0 || height <= 0) return null
+    val local = bounds.translate(-origin)
+    val window = IntRect(0, 0, width, height)
+    if (!local.overlaps(window)) return null
+    val hit = IntRect(
+        maxOf(local.left, window.left),
+        maxOf(local.top, window.top),
+        minOf(local.right, window.right),
+        minOf(local.bottom, window.bottom),
+    )
+    return if (hit.left > hit.right || hit.top > hit.bottom) null else hit
+}
+
+// The largest part of [control] that misses [crease] and still meets [minTouchPx], or the same
+// rect shifted clear when clipping would drop it under that size. Null only when nothing fits.
+// [crease] may be a hinge line, so a miss is !overlaps. isEmpty is true for that line even when
+// the control runs across it.
+internal fun clearOfCrease(control: IntRect, crease: IntRect?, minTouchPx: Int = 0): IntRect? {
+    if (control.isEmpty) return null
+    if (crease == null || !control.overlaps(crease)) return control
+    val hit = control.intersect(crease)
+    if (hit.left > hit.right || hit.top > hit.bottom) return control
+    val clipped = listOf(
+        IntRect(control.left, control.top, hit.left, control.bottom),
+        IntRect(hit.right, control.top, control.right, control.bottom),
+        IntRect(control.left, control.top, control.right, hit.top),
+        IntRect(control.left, hit.bottom, control.right, control.bottom),
+    ).filter { !it.isEmpty }
+    val kept = if (minTouchPx > 0) clipped.filter { it.width >= minTouchPx && it.height >= minTouchPx } else clipped
+    if (kept.isNotEmpty()) {
+        return kept.maxWith(compareBy({ it.width.toLong() * it.height }, { it.width }, { -it.top }))
+    }
+    val shifts = listOf(
+        control.translate(crease.left - control.right, 0),
+        control.translate(crease.right - control.left, 0),
+        control.translate(0, crease.top - control.bottom),
+        control.translate(0, crease.bottom - control.top),
+    ).filter { !it.isEmpty && !it.overlaps(crease) }
+    if (shifts.isEmpty()) return null
+    val verticalCrease = crease.width <= crease.height
+    return shifts.minWith(compareBy(
+        { abs(it.left - control.left) + abs(it.top - control.top) },
+        { if (verticalCrease) abs(it.left - control.left) else -it.top },
+    ))
+}
+
+// One child. Its touch target moves into the largest part of this slot that misses the hinge.
+// A slot that already misses the hinge keeps the child's measured size and place.
+@Composable
+internal fun CreaseSafe(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val hinge = LocalWindowHinge.current
+    var origin by remember { mutableStateOf(IntOffset.Zero) }
+    var knownHeight by remember { mutableStateOf(0) }
+    Layout(
+        modifier = modifier.onGloballyPositioned {
+            val p = it.positionInWindow()
+            val next = IntOffset(p.x.roundToInt(), p.y.roundToInt())
+            if (origin != next) origin = next
+            if (knownHeight != it.size.height) knownHeight = it.size.height
+        },
+        content = content,
+    ) { measurables, constraints ->
+        val child = measurables.firstOrNull()
+        if (child == null) {
+            layout(0, 0) {}
+        } else {
+            val slotW = if (constraints.maxWidth == Constraints.Infinity) 0 else constraints.maxWidth
+            val fixedH = constraints.hasFixedHeight && constraints.maxHeight != Constraints.Infinity
+            val slotH = if (fixedH) constraints.maxHeight else knownHeight
+            val crease = if (slotW > 0 && slotH > 0) hinge.value.bandLocal(origin, slotW, slotH) else null
+            val safe = if (slotH > 0) clearOfCrease(IntRect(0, 0, slotW, slotH), crease, FoldTouchTarget.roundToPx()) else null
+            val maxW = (safe?.width ?: slotW).coerceAtLeast(0)
+            val maxH = if (fixedH) (safe?.height ?: slotH).coerceAtLeast(0) else constraints.maxHeight
+            val placed = child.measure(Constraints(0, if (slotW == 0) constraints.maxWidth else maxW, 0, maxH))
+            val layoutW = if (constraints.hasFixedWidth && slotW > 0) slotW else placed.width
+            val layoutH = if (fixedH) slotH else placed.height
+            val regionW = safe?.width ?: placed.width
+            val x = (safe?.left ?: 0) + ((regionW - placed.width) / 2).coerceAtLeast(0)
+            val y = if (fixedH) (safe?.top ?: 0) else 0
+            layout(layoutW, layoutH) { placed.place(x, y) }
+        }
+    }
+}
 
 // Each slot always occupies the same composition position. A pose change only remeasures and
 // places the existing nodes, including AndroidView, its focused editor, and any open viewer sheet.
