@@ -9,6 +9,8 @@
 //   Ctrl chords and every other key still do nothing.
 package com.twindesk.android
 
+import android.accessibilityservice.AccessibilityService
+import android.os.Build
 import android.view.KeyEvent
 import kotlin.math.abs
 
@@ -41,6 +43,11 @@ internal object GameKeys {
         KeyEvent.KEYCODE_APP_SWITCH, KeyEvent.KEYCODE_NOTIFICATION, KeyEvent.KEYCODE_ALL_APPS -> true
         else -> false
     }
+
+    // The global action for All apps: the app drawer on Android 12 (API 31) and newer. Older
+    // versions have no drawer action, so none (Home would be the wrong screen).
+    fun allAppsAction(sdk: Int): Int? =
+        if (sdk >= Build.VERSION_CODES.S) AccessibilityService.GLOBAL_ACTION_ACCESSIBILITY_ALL_APPS else null
 
     // editable: a focused editable field exists. x, y: the point from anchor(), null when there
     // is none. density, width, height: the screen (DisplayMetrics) for the swipe's length and clamp.
