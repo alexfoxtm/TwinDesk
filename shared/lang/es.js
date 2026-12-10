@@ -264,6 +264,7 @@
   "Clipboard": "Portapapeles",
   "Clipboard & Sound": "Portapapeles y sonido",
   "Clipboard and Sound": "Portapapeles y sonido",
+  "Clipboard sharing is turned off for {name}": "El uso compartido del portapapeles está desactivado para {name}",
   "Clipboard sync": "Sincronización del portapapeles",
   "Close": "Cerrar",
   "Closed": "Cerrado",

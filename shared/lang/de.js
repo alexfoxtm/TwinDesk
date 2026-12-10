@@ -264,6 +264,7 @@
   "Clipboard": "Zwischenablage",
   "Clipboard & Sound": "Zwischenablage & Ton",
   "Clipboard and Sound": "Zwischenablage und Ton",
+  "Clipboard sharing is turned off for {name}": "Die Freigabe der Zwischenablage ist für {name} ausgeschaltet",
   "Clipboard sync": "Zwischenablage synchronisieren",
   "Close": "Schließen",
   "Closed": "Geschlossen",

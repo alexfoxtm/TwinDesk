@@ -2987,7 +2987,7 @@
   "Click again to restart": "לחץ שוב להפעלה מחדש",
   "Click an empty place to add a tile. Drag a tile to move it, or onto a page’s name; drag its corner to resize it.": "לחץ על מקום ריק כדי להוסיף אריח. גרור אריח כדי להזיז אותו, או אל שם של עמוד; גרור את הפינה שלו כדי לשנות את גודלו.",
   "Click Mirror or Extend to share it with the device in use, then click another device’s monitor to add it there. You can also drag a screen onto a monitor.": "לחץ על שיקוף או הרחבה כדי לשתף אותו עם המכשיר שבשימוש, ואז לחץ על הצג של מכשיר אחר כדי להוסיף אותו לשם. אפשר גם לגרור מסך אל צג.",
-  "Clipboard sharing is turned off for this device": "שיתוף לוח ההעתקה כבוי עבור מכשיר זה",
+  "Clipboard sharing is turned off for {name}": "שיתוף לוח ההעתקה כבוי עבור {name}",
   "Coding agents": "סוכני קוד",
   "Colour": "צבע",
   "Colour from the artwork": "צבע מתוך העטיפה",

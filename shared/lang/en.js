@@ -264,6 +264,7 @@
   "Clipboard": "Clipboard",
   "Clipboard & Sound": "Clipboard & Sound",
   "Clipboard and Sound": "Clipboard and Sound",
+  "Clipboard sharing is turned off for {name}": "Clipboard sharing is turned off for {name}",
   "Clipboard sync": "Clipboard sync",
   "Close": "Close",
   "Closed": "Closed",
