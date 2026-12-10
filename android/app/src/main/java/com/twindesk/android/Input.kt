@@ -195,7 +195,7 @@ class InputService : AccessibilityService() {
             KeyEvent.KEYCODE_HOME -> { performGlobalAction(GLOBAL_ACTION_HOME); return }
             KeyEvent.KEYCODE_APP_SWITCH -> { performGlobalAction(GLOBAL_ACTION_RECENTS); return }
             KeyEvent.KEYCODE_NOTIFICATION -> { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); return }
-            KeyEvent.KEYCODE_ALL_APPS -> { performGlobalAction(GLOBAL_ACTION_HOME); return }
+            KeyEvent.KEYCODE_ALL_APPS -> { GameKeys.allAppsAction(Build.VERSION.SDK_INT)?.let { performGlobalAction(it) }; return }
         }
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
         if (node == null) { gameKey(code, meta); return }
