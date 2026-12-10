@@ -897,7 +897,7 @@
   "Pinch to zoom. Swipe with three fingers to move the enlarged image.": "צבוט כדי להגדיל. החלק בשלוש אצבעות כדי להזיז את התמונה המוגדלת.",
   "Play": "נגן",
   "Play audio from one device on the other.": "נגן שמע ממכשיר אחד במכשיר השני.",
-  "Play audio from this device on {name}": "נגן שמע מהמכשיר הזה ב-{name}",
+  "Play audio from this {device} on {name}": "נגן שמע מה-{device} הזה ב-{name}",
   "Play audio from {name} on this phone": "נגן שמע מ-{name} בטלפון הזה",
   "Play audio while viewing {name}’s screen": "נגן שמע בזמן הצפייה במסך של {name}",
   "Play something on {name}": "נגן משהו ב-{name}",

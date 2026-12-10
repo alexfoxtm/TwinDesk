@@ -868,7 +868,7 @@
   "Pinch to zoom, slide to scroll": "Pellizca para ampliar y desliza para desplazarte",
   "Play": "Reproducir",
   "Play audio from one device on the other.": "Reproduce el audio de un dispositivo en el otro.",
-  "Play audio from this device on {name}": "Reproducir el audio de este dispositivo en {name}",
+  "Play audio from this {device} on {name}": "Reproducir el audio de este {device} en {name}",
   "Play audio from {name} on this phone": "Reproducir el audio de {name} en este teléfono",
   "Play audio while viewing {name}’s screen": "Reproducir el audio al ver la pantalla de {name}",
   "Play something on {name}": "Reproduce algo en {name}",

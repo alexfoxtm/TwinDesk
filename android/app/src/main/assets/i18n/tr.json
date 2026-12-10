@@ -701,7 +701,7 @@
   "Pictures": "Resimler",
   "Play": "Oynat",
   "Play audio from one device on the other.": "Bir cihazın sesini diğerinde çalın.",
-  "Play audio from this device on {name}": "Bu cihazın sesini {name} üzerinde çal",
+  "Play audio from this {device} on {name}": "Bu {device} sesini {name} üzerinde çal",
   "Play audio from {name} on this phone": "{name} cihazının sesini bu telefonda çal",
   "Play audio while viewing {name}’s screen": "{name} ekranını görüntülerken ses çal",
   "Play something on {name}": "{name} üzerinde bir şey çalın",
