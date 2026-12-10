@@ -327,7 +327,7 @@
   "Files dropped on this phone’s window on {name} are saved to this device": "{name} üzerindeki bu telefonun penceresine bırakılan dosyalar bu cihaza kaydedilir",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "{name} cihazından gelen dosyalar bu telefonda İndirilenler › TwinDesk klasörüne kaydedilir.",
   "Files on {name}": "{name} üzerindeki dosyalar",
-  "Files you drag to this device are saved in Downloads › TwinDesk": "Bu cihaza sürüklediğiniz dosyalar İndirilenler › TwinDesk klasörüne kaydedilir",
+  "Files you drag to this {device} are saved in Downloads › TwinDesk": "Bu {device} üzerine sürüklediğiniz dosyalar İndirilenler › TwinDesk klasörüne kaydedilir",
   "Files, clipboard and notifications are shared": "Dosyalar, pano ve bildirimler paylaşılıyor",
   "Filter": "Filtrele",
   "Find {name}": "{name} cihazını bul",

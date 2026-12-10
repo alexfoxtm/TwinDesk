@@ -448,7 +448,7 @@
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "קבצים מ-{name} נשמרים בתיקייה הורדות › TwinDesk בטלפון הזה.",
   "Files on {name}": "קבצים ב-{name}",
   "Files with LocalSend-compatible apps": "Files with LocalSend-compatible apps",
-  "Files you drag to this device are saved in Downloads › TwinDesk": "קבצים שגררת למכשיר הזה נשמרים בתיקייה הורדות › TwinDesk",
+  "Files you drag to this {device} are saved in Downloads › TwinDesk": "קבצים שגררת ל{device} נשמרים בתיקייה הורדות › TwinDesk",
   "Files, clipboard and notifications are shared": "קבצים, לוח העתקה והתראות משותפים",
   "Fill": "Fill",
   "Filter": "סינון",
