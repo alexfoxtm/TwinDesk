@@ -3102,5 +3102,7 @@
   "Turned off on {name} (Notifications page)": "{name} üzerinde kapatıldı (Bildirimler sayfası)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone ve iPad ekranlarını AirPlay ile paylaşır: {name} üzerinde Denetim Merkezi › Ekran Yansıtma’yı açın ve bu bilgisayarı seçin.",
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "{name} üzerinde TwinDesk Web’de Ekran gönder’i açın ve Sunmaya başla’yı seçin. Tarayıcı hangi ekranın, pencerenin veya sekmenin paylaşılacağını sorar.",
-  "With the screen, or on its own from {name}’s Audio page.": "Ekranla birlikte veya {name} üzerindeki Ses sayfasından ayrı olarak."
+  "With the screen, or on its own from {name}’s Audio page.": "Ekranla birlikte veya {name} üzerindeki Ses sayfasından ayrı olarak.",
+  "Adds a separate display that matches {name}’s screen": "{name} ekranıyla eşleşen ayrı bir ekran ekler",
+  "The picture never goes above this, whatever {name} picks.": "Görüntü bunun üzerine çıkmaz, {name} ne seçerse seçsin."
 });

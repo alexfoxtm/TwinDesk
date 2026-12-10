@@ -538,12 +538,13 @@
       const screenRow = UI.row('', tr('Includes this computer’s audio when the device requests it.'), [screenSw], { literal: true });
       const q = UI.select ? UI.select([[0, tr('As the device asks')], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']].map(([value, label]) => ({ value, label })), (v) => UI.webDev && api().webAllow({ id: UI.webDev, maxH: Number(v) })) : null;
       const stRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopScreen(UI.webDev), 'small')], { literalHint: true });
-      const extRow = UI.row(tr('Extend'), '', [extendSw]);
+      const extRow = UI.row(tr('Extend'), '', [extendSw], { literalHint: true });
       // Sharing settings, as for a computer or a phone: which display, how smooth, how sharp.
       const set = (k) => (v) => UI.webDev && api().webAllow({ id: UI.webDev, [k]: v });
       let dispKey = '';
       const dispSel = UI.select ? UI.select([{ value: '', label: tr('Main display') }], set('display')) : null;
       const dispRow = dispSel ? UI.row(tr('Display'), tr('The display shown in Mirror mode. Extend always adds a separate display.'), [dispSel]) : null;
+      const resRow = q ? UI.row(tr('Highest resolution'), tr('The picture never goes above this, whatever the device picks.'), [q], { literalHint: true }) : null;
       const fpsSeg = UI.segmented ? UI.segmented([{ value: '0', label: tr('Auto') }, { value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }], (v) => set('fps')(Number(v))) : null;
       const mbpsSel = UI.select ? UI.select([[0, tr('As the device asks')], [4, tr('Low (4 Mbps)')], [8, tr('Medium (8 Mbps)')], [12, tr('High (12 Mbps)')], [20, tr('Very high (20 Mbps)')], [30, tr('Highest (30 Mbps)')]].map(([value, label]) => ({ value: String(value), label })), (v) => set('mbps')(Number(v))) : null;
       const controlRow = UI.row(tr('Allow this device to control this computer'), tr('Mouse, keyboard and pen from the screen viewer, and the Remote page.'), [controlSw]);
@@ -555,7 +556,7 @@
         ]),
         UI.card(tr('Sharing'), [
           dispRow,
-          q ? UI.row(tr('Highest resolution'), tr('The picture never goes above this, whatever the device picks.'), [q]) : null,
+          resRow,
           fpsSeg ? UI.row(tr('Frame rate'), tr('60 for video and games, 30 saves battery and Wi-Fi.'), [fpsSeg]) : null,
           mbpsSel ? UI.row(tr('Quality'), tr('More is sharper on a strong Wi-Fi; less holds up on a weak one.'), [mbpsSel]) : null,
         ].filter(Boolean)),
@@ -572,6 +573,7 @@
         screenRow.label.textContent = tr('Allow {name} to view this screen', { name: d.name });
         screenRow.setHint(tr('Includes this computer’s audio when {name} requests it.', { name: d.name }));
         if (q) q.set(String((d.allow || {}).maxH || 0));
+        if (resRow) resRow.setHint(tr('The picture never goes above this, whatever {name} picks.', { name: d.name }));
         const al = d.allow || {};
         const ds = W(s).displays || [];
         if (dispSel && dispSel.options) {
@@ -582,7 +584,7 @@
         if (dispSel) dispSel.set(ds.some((x) => x.id === al.display) ? al.display : '');
         if (fpsSeg) fpsSeg.set(String(al.fps || 0));
         if (mbpsSel) mbpsSel.set(String(al.mbps || 0));
-        extRow.setHint(W(s).extend ? tr('Adds a separate display that matches the device’s screen') : tr('Not available while this screen is shared with the other computer'));
+        extRow.setHint(W(s).extend ? tr('Adds a separate display that matches {name}’s screen', { name: d.name }) : tr('Not available while this screen is shared with the other computer'));
         const st = d.watching;
         stRow.setHint(st ? `${st.video ? (st.mode === 'extend' ? tr('Extended screen') : tr('Mirrored screen')) : tr('Sound only')}, ${live(st.status)}` : tr('Not watching'));
         stRow.querySelector('button').hidden = !st;

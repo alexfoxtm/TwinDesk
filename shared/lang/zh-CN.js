@@ -3102,5 +3102,7 @@
   "Turned off on {name} (Notifications page)": "{name} 已关闭此功能（“通知”页面）",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone 和 iPad 通过 AirPlay 共享屏幕：在 {name} 上打开“控制中心”›“屏幕镜像”，然后选择本机。",
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "在 {name} 上打开 TwinDesk Web 的“发送屏幕”，然后选择“开始演示”。浏览器会询问要共享哪个屏幕、窗口或标签页。",
-  "With the screen, or on its own from {name}’s Audio page.": "随屏幕一起播放，或从 {name} 的“音频”页面单独播放。"
+  "With the screen, or on its own from {name}’s Audio page.": "随屏幕一起播放，或从 {name} 的“音频”页面单独播放。",
+  "Adds a separate display that matches {name}’s screen": "添加一个与 {name} 的屏幕匹配的独立显示器",
+  "The picture never goes above this, whatever {name} picks.": "画面不会超过此分辨率，无论 {name} 选择什么。"
 });
