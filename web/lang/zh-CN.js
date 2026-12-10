@@ -609,7 +609,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "按住屏幕并用{device}指向：转动时指针随之移动。轻点即可点击，按住左键可拖动，在滑条上滑动可滚动。",
   "Hold to point": "按住指向",
   "Next": "下一页",
-  "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "下一页和上一页可在 PowerPoint、Keynote、Google 幻灯片和 PDF 中翻页 · 按住指向时，转动{device}即可移动指针",
+  "A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.": "适用于 PowerPoint、Keynote、Google 幻灯片和 PDF 的翻页器：下一页和上一页、开始、黑屏，以及按住指向，转动{device}即可移动指针。",
   "Presentation": "演示",
   "Previous": "上一页",
   "Scroll": "滚动",

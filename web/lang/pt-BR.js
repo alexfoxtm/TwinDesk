@@ -609,7 +609,7 @@ window.TwinDeskWeb = { lang: 'pt-BR', messages: {
   "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Segure a tela e aponte o {device}: o ponteiro acompanha conforme você o gira. Toque para clicar, segure Clique esquerdo para arrastar e deslize a faixa para rolar.",
   "Hold to point": "Segure para apontar",
   "Next": "Próximo",
-  "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "Próximo e Anterior mudam os slides no PowerPoint, Keynote, Google Apresentações e PDFs · Segure para apontar move o ponteiro conforme você gira o {device}",
+  "A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.": "Um passador de slides para PowerPoint, Keynote, Google Apresentações e PDFs: Próximo e Anterior, Iniciar, Tela preta e Segure para apontar, que move o ponteiro conforme você gira o {device}.",
   "Presentation": "Apresentação",
   "Previous": "Anterior",
   "Scroll": "Rolar",
