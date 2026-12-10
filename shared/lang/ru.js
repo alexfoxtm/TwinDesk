@@ -3085,5 +3085,6 @@
   "Delete portal": "Удалить портал",
   "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере.",
   "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером",
-  "Files appear on {name}’s Files page until they are saved.": "Файлы отображаются на странице «Файлы» на {name}, пока их не сохранят."
+  "Files appear on {name}’s Files page until they are saved.": "Файлы отображаются на странице «Файлы» на {name}, пока их не сохранят.",
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Уведомления отображаются на странице «Уведомления» на {name}, а когда TwinDesk Web работает в фоне — как оповещения. {name} выбирает, о каких видах оповещать."
 });

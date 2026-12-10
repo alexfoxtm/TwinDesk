@@ -3085,5 +3085,6 @@
   "Delete portal": "Eliminar portal",
   "Reverse is only available for local portals on this computer.": "Invertir solo está disponible para portales locales en este equipo.",
   "Allow {name} to control this computer": "Permitir que {name} controle este equipo",
-  "Files appear on {name}’s Files page until they are saved.": "Los archivos aparecen en la página Archivos de {name} hasta que se guardan."
+  "Files appear on {name}’s Files page until they are saved.": "Los archivos aparecen en la página Archivos de {name} hasta que se guardan.",
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Las notificaciones aparecen en la página Notificaciones de {name} y como avisos cuando TwinDesk Web está en segundo plano. {name} elige de qué tipos recibe avisos."
 });

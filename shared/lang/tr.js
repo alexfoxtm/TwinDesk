@@ -3085,5 +3085,6 @@
   "Delete portal": "Portalı sil",
   "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir.",
   "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin",
-  "Files appear on {name}’s Files page until they are saved.": "Dosyalar, kaydedilene kadar {name} üzerindeki Dosyalar sayfasında görünür."
+  "Files appear on {name}’s Files page until they are saved.": "Dosyalar, kaydedilene kadar {name} üzerindeki Dosyalar sayfasında görünür.",
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Bildirimler {name} üzerindeki Bildirimler sayfasında, TwinDesk Web arka plandayken de uyarı olarak görünür. Hangi türler için uyarı alacağını {name} seçer."
 });

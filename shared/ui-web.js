@@ -701,11 +701,14 @@
     build(body) {
       const sw = allowSw('notifs');
       const devRow = UI.row(tr('On the device'), '', [], { literalHint: true });
-      body.append(UI.card(tr('Notifications'), [UI.row(tr('Send this computer’s notifications'), tr('Notifications appear on the device’s Notifications page, and as alerts when TwinDesk Web is in the background. The device chooses which kinds it is alerted for.'), [sw]), devRow]));
+      // literal: the hint carries the selected device's own name, so braces in it stay text.
+      const sendRow = UI.row(tr('Send this computer’s notifications'), tr('Notifications appear on the device’s Notifications page, and as alerts when TwinDesk Web is in the background. The device chooses which kinds it is alerted for.'), [sw], { literal: true });
+      body.append(UI.card(tr('Notifications'), [sendRow, devRow]));
       return (s) => {
         const d = UI.webDevOf(s);
         if (!d) return;
         setAll(d, [sw]);
+        sendRow.setHint(tr('Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.', { name: d.name }));
         devRow.setHint(!d.notifs ? tr('Turned off on the device (Notifications page)') : d.push && (d.alerts || {}).notifs ? tr('On, with alerts in the background') : tr('On. Shown while TwinDesk Web is open'));
       };
     },

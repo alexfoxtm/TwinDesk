@@ -3085,5 +3085,6 @@
   "Delete portal": "删除传送门",
   "Reverse is only available for local portals on this computer.": "反转仅适用于此电脑上的本地传送门。",
   "Allow {name} to control this computer": "允许 {name} 控制此电脑",
-  "Files appear on {name}’s Files page until they are saved.": "文件会显示在 {name} 的“文件”页面，直到保存为止。"
+  "Files appear on {name}’s Files page until they are saved.": "文件会显示在 {name} 的“文件”页面，直到保存为止。",
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "通知会显示在 {name} 的“通知”页面，TwinDesk Web 在后台时则以提醒形式出现。{name} 可选择接收哪些类型的提醒。"
 });
