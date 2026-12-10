@@ -750,7 +750,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         Button(onClick = { core.dev.stopRing() }, colors = ButtonDefaults.buttonColors(containerColor = pal.bad, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) { Text(tr("Stop")) }
     }
     if (connection) core.invite?.let { inv ->
-        Note(tr("{name} wants to pair with this device.", "name" to inv.name))
+        Note(tr("{name} wants to pair with this {device}.", "name" to inv.name, "device" to "phone"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
             Primary(tr("Pair")) { core.pair(inv) }
             Secondary(tr("Not now")) { core.dismissInvite() }

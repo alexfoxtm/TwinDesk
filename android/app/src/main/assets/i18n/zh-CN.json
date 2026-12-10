@@ -1213,7 +1213,7 @@
   "{name} wants to connect": "{name} 想要连接",
   "{name} wants to hear audio from this phone": "{name} 想收听来自这台手机的音频",
   "{name} wants to pair": "{name} 请求配对",
-  "{name} wants to pair with this device.": "{name} 想要与此设备配对。",
+  "{name} wants to pair with this {device}.": "{name} 想要与此{device}配对。",
   "{name} wants to see your screen": "{name} 想查看你的屏幕",
   "{name}’s TwinDesk can’t do this (its build doesn’t have it).": "{name} 的 TwinDesk 无法执行此操作（其版本不包含此功能）。",
   "{name}’s mouse here": "在这里使用 {name} 的鼠标",

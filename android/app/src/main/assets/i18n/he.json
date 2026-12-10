@@ -1646,7 +1646,7 @@
   "{name} wants to connect": "{name} מבקש להתחבר",
   "{name} wants to hear audio from this phone": "{name} מבקש לשמוע שמע מטלפון זה",
   "{name} wants to pair": "{name} מבקש לקשר",
-  "{name} wants to pair with this device.": "{name} מבקש לבצע קישור עם מכשיר זה.",
+  "{name} wants to pair with this {device}.": "{name} מבקש לבצע קישור עם ה-{device} הזה.",
   "{name} wants to see your screen": "{name} מבקש לראות את המסך שלך",
   "{name} wants to send {file} ({size})": "{name} wants to send {file} ({size})",
   "{name} was silenced already": "{name} was silenced already",
