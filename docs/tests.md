@@ -4,7 +4,7 @@ Coverage map for the rules in [architecture.md](architecture.md) and [permission
 
 ## Gate
 
-Hosted CI is [`.github/workflows/test.yml`](../.github/workflows/test.yml). On every pull request, and on every push to `main`, it runs each `shared/test/*.js` except `shared/test/movebench.js` with `node`, then runs four Mac fork tests with `node` (`mac/test/fork-identity.js`, `mac/test/fork-links.js`, `mac/test/fork-isolation.js`, and `mac/test/fork-ssh-isolation.test.js`), then runs `node --check` on tracked `*.js` outside `web/` and `node_modules`. That is the gate this repository states. It does not run the rest of `mac/test/`, `windows/test/`, `windows/mesh/test/`, `linux/` tests, `tools/twindesk-mcp/test.js`, or `go test` under `network/`.
+Hosted CI is [`.github/workflows/test.yml`](../.github/workflows/test.yml). On every pull request and push to `main`, the Ubuntu job runs each `shared/test/*.js` except `shared/test/movebench.js` with `node`. It then runs four Mac fork tests (`mac/test/fork-identity.js`, `mac/test/fork-links.js`, `mac/test/fork-isolation.js`, and `mac/test/fork-ssh-isolation.test.js`) and two Mac phone tests (`mac/test/phoneview-minimized.js` and `mac/mesh/test/phones.test.js`) with `node` before running `node --check` on tracked `*.js` outside `web/` and `node_modules`. The remaining Mac tests, Windows and Linux tests, `tools/twindesk-mcp/test.js`, and the Go tests under `network/` stay outside the hosted gate.
 
 Those other suites are real tests. They are outside the hosted gate. A change that only those suites would catch can merge on a green `test.yml`. That is a finding for the owner, not a proposal to replace the workflow.
 

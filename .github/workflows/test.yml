@@ -47,6 +47,11 @@ jobs:
           node mac/test/fork-isolation.js
           node mac/test/fork-ssh-isolation.test.js
 
+      - name: Mac phone tests
+        run: |
+          node mac/test/phoneview-minimized.js
+          node mac/mesh/test/phones.test.js
+
       - name: Syntax check
         run: |
           git ls-files '*.js' ':!:**/node_modules/**' ':!:web/**' | xargs -n 1 -P 4 node --check
