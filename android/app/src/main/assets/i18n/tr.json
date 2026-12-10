@@ -1213,7 +1213,7 @@
   "{name} wants to connect": "{name} bağlanmak istiyor",
   "{name} wants to hear audio from this phone": "{name} bu telefondan ses duymak istiyor",
   "{name} wants to pair": "{name} eşleşmek istiyor",
-  "{name} wants to pair with this device.": "{name} bu cihazla eşleşmek istiyor.",
+  "{name} wants to pair with this {device}.": "{name} bu {device} ile eşleşmek istiyor.",
   "{name} wants to see your screen": "{name} ekranınızı görmek istiyor",
   "{name}’s TwinDesk can’t do this (its build doesn’t have it).": "{name} üzerindeki TwinDesk bunu yapamaz (sürümünde yok).",
   "{name}’s mouse here": "{name} faresi burada",

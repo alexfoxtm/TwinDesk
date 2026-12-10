@@ -1213,7 +1213,7 @@
   "{name} wants to connect": "{name} quer se conectar",
   "{name} wants to hear audio from this phone": "{name} quer ouvir o áudio deste celular",
   "{name} wants to pair": "{name} quer parear",
-  "{name} wants to pair with this device.": "{name} quer parear com este dispositivo.",
+  "{name} wants to pair with this {device}.": "{name} quer parear com este {device}.",
   "{name} wants to see your screen": "{name} quer ver sua tela",
   "{name}’s TwinDesk can’t do this (its build doesn’t have it).": "O TwinDesk de {name} não consegue fazer isso (a versão dele não tem).",
   "{name}’s mouse here": "O mouse de {name} aqui",

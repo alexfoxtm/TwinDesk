@@ -1589,7 +1589,7 @@
   "{name} wants to connect": "{name} möchte sich verbinden",
   "{name} wants to hear audio from this phone": "{name} möchte Ton von diesem Smartphone hören",
   "{name} wants to pair": "{name} möchte sich koppeln",
-  "{name} wants to pair with this device.": "{name} möchte sich mit diesem Gerät koppeln.",
+  "{name} wants to pair with this {device}.": "{name} möchte sich mit diesem {device} koppeln.",
   "{name} wants to see your screen": "{name} möchte deinen Bildschirm sehen",
   "{name} wants to send {file} ({size})": "{name} möchte {file} ({size}) senden",
   "{name} was silenced already": "{name} war bereits stummgeschaltet",

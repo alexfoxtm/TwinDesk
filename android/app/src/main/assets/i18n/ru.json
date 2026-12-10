@@ -1213,7 +1213,7 @@
   "{name} wants to connect": "{name} хочет подключиться",
   "{name} wants to hear audio from this phone": "{name} хочет слышать звук с этого телефона",
   "{name} wants to pair": "{name} хочет выполнить сопряжение",
-  "{name} wants to pair with this device.": "{name} хочет создать пару с этим устройством.",
+  "{name} wants to pair with this {device}.": "{name} хочет создать пару с этим {device}.",
   "{name} wants to see your screen": "{name} хочет видеть ваш экран",
   "{name}’s TwinDesk can’t do this (its build doesn’t have it).": "TwinDesk на {name} так не умеет (в его сборке этого нет).",
   "{name}’s mouse here": "Мышь {name} здесь",
