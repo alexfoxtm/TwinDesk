@@ -525,7 +525,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Up": "上一级",
   "Up arrow": "上箭头",
   "Use Chrome for Android, or AirPlay or screen casting if the computer has it turned on.": "请使用 Android 版 Chrome，或在电脑开启时使用隔空播放或投屏。",
-  "Use Chrome, Edge or Firefox, or AirPlay if this device has it.": "请使用 Chrome、Edge 或 Firefox，或在此设备支持时使用隔空播放。",
+  "Use Chrome, Edge or Firefox, or AirPlay if this {device} has it.": "请使用 Chrome、Edge 或 Firefox，或在此 {device} 支持时使用隔空播放。",
   "Use TwinDesk from the share menu, the app icon and scripts.": "通过共享菜单、应用图标和脚本使用 TwinDesk。",
   "Use TwinDesk from the share sheet, Back Tap and Siri.": "通过共享表单、轻点背面和 Siri 使用 TwinDesk。",
   "Use a photo instead": "改用照片",
