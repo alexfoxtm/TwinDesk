@@ -945,7 +945,7 @@
   "Tap a shortcut to move or resize it, or − to remove it.": "点按快捷方式可移动或调整大小，点按 − 可移除。",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "轻点磁贴进行设置，或轻点空白处添加磁贴。在 {name} 的 Deck 页面上拖动以移动磁贴和调整大小。",
   "Tap to click": "轻点即点击",
-  "Tap to click. When off, use the click buttons.": "轻点即点击。关闭时请使用点击按钮。",
+  "A quick tap performs a left click": "轻点一下即左键单击",
   "Tap to set up": "点按即可设置",
   "Tap to share sound with {name}.": "点按即可与 {name} 共享声音。",
   "Tap to share this screen with {name}.": "点按即可与 {name} 共享此屏幕。",

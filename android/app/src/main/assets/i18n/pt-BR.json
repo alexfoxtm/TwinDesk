@@ -945,7 +945,7 @@
   "Tap a shortcut to move or resize it, or − to remove it.": "Toque em um atalho para mover ou redimensionar, ou em − para remover.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Toque em um bloco para configurá-lo ou em um espaço vazio para adicionar um. Mova e redimensione blocos arrastando na página Deck de {name}.",
   "Tap to click": "Tocar para clicar",
-  "Tap to click. When off, use the click buttons.": "Toque para clicar. Quando desativado, use os botões de clique.",
+  "A quick tap performs a left click": "Um toque rápido faz um clique esquerdo",
   "Tap to set up": "Toque para configurar",
   "Tap to share sound with {name}.": "Toque para compartilhar som com {name}.",
   "Tap to share this screen with {name}.": "Toque para compartilhar esta tela com {name}.",

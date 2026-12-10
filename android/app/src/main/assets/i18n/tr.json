@@ -945,7 +945,7 @@
   "Tap a shortcut to move or resize it, or − to remove it.": "Taşımak veya boyutlandırmak için bir kısayola, kaldırmak için − işaretine dokunun.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Ayarlamak için bir kutucuğa, eklemek için boş bir yere dokunun. Kutucukları {name} cihazının Deck sayfasında sürükleyerek taşıyın ve boyutlandırın.",
   "Tap to click": "Tıklamak için dokun",
-  "Tap to click. When off, use the click buttons.": "Tıklamak için dokunun. Kapalıyken tıklama düğmelerini kullanın.",
+  "A quick tap performs a left click": "Kısa bir dokunuş sol tıklar",
   "Tap to set up": "Kurmak için dokunun",
   "Tap to share sound with {name}.": "{name} ile ses paylaşmak için dokunun.",
   "Tap to share this screen with {name}.": "Bu ekranı {name} ile paylaşmak için dokunun.",
