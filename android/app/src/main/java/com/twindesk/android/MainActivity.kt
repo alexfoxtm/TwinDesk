@@ -2489,7 +2489,7 @@ private fun GeneralPage(core: Core, v: Int) {
             "calls" to tr("Answer and make calls on {name}", "name" to name),
             "messages" to tr("Read and send texts on {name}", "name" to name),
             "media" to tr("Your photos and videos on {name}", "name" to name),
-            "files" to tr("Browse this device’s storage and shared folders on {name}", "name" to name),
+            "files" to tr("Browse this {device}’s storage and shared folders on {name}", "device" to "phone", "name" to name),
         )) {
             val perm = core.hub.perm(what)
             if (perm == "none") MacRow(Hub.label(what), if (what == "files") tr("Requires Android 11 or later") else tr("Requires the full version of TwinDesk (install it from {name})", "name" to name))

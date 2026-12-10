@@ -119,7 +119,7 @@
   "Browse its storage": "Depolama alanına göz atın",
   "Browse its storage and save files to this phone.": "Depolama alanına göz atın ve dosyaları bu telefona kaydedin.",
   "Browse the phone’s storage": "Telefonun depolamasına göz at",
-  "Browse this device’s storage and shared folders on {name}": "Bu cihazın depolama alanına ve paylaşılan klasörlerine {name} üzerinden göz atın",
+  "Browse this {device}’s storage and shared folders on {name}": "{device} depolama alanına ve paylaşılan klasörlerine {name} üzerinden göz atın",
   "Browse this phone’s storage on {name} and copy files in either direction.": "Bu telefonun depolama alanına {name} üzerinden göz atın ve dosyaları iki yönde kopyalayın.",
   "Browse {name}’s storage and save files to this phone.": "{name} depolama alanına göz atın ve dosyaları bu telefona kaydedin.",
   "Browse, upload, download, rename and delete files": "Dosyalara göz atın, yükleyin, indirin, yeniden adlandırın ve silin",

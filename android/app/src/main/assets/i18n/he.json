@@ -177,7 +177,7 @@
   "Browse its storage": "עיין באחסון שלו",
   "Browse its storage and save files to this phone.": "עיין באחסון שלו ושמור קבצים בטלפון הזה.",
   "Browse the phone’s storage": "עיון באחסון הטלפון",
-  "Browse this device’s storage and shared folders on {name}": "עיין באחסון של המכשיר הזה ובתיקיות משותפות ב-{name}",
+  "Browse this {device}’s storage and shared folders on {name}": "עיין באחסון של {device} ובתיקיות משותפות ב-{name}",
   "Browse this phone’s storage on {name} and copy files in either direction.": "עיין באחסון של הטלפון הזה ב-{name} והעתק קבצים בשני הכיוונים.",
   "Browse {name}’s storage and save files to this phone.": "עיין באחסון של {name} ושמור קבצים בטלפון הזה.",
   "Browse, upload, download, rename and delete files": "עיין בקבצים, העלה, הורד, שנה שם ומחק",

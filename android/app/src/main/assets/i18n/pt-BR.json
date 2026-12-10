@@ -119,7 +119,7 @@
   "Browse its storage": "Navegue pelo armazenamento",
   "Browse its storage and save files to this phone.": "Navegue pelo armazenamento e salve arquivos neste celular.",
   "Browse the phone’s storage": "Navegar no armazenamento do celular",
-  "Browse this device’s storage and shared folders on {name}": "Navegue pelo armazenamento e pelas pastas compartilhadas deste dispositivo em {name}",
+  "Browse this {device}’s storage and shared folders on {name}": "Navegue pelo armazenamento e pelas pastas compartilhadas de {device} em {name}",
   "Browse this phone’s storage on {name} and copy files in either direction.": "Navegue pelo armazenamento deste celular em {name} e copie arquivos nos dois sentidos.",
   "Browse {name}’s storage and save files to this phone.": "Navegue pelo armazenamento de {name} e salve arquivos neste celular.",
   "Browse, upload, download, rename and delete files": "Navegar, enviar, baixar, renomear e excluir arquivos",
