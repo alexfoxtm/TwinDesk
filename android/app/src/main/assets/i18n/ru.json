@@ -1066,7 +1066,7 @@
   "Use the stylus as a drawing tablet on {name}, with pressure, tilt, eraser and side button. Touch is ignored while the pen is near. When off, the stylus acts as a mouse.": "Используйте стилус как графический планшет для {name} с нажимом, наклоном, ластиком и боковой кнопкой. Касания игнорируются, пока перо рядом. Если выключено, стилус работает как мышь.",
   "Use this device as a display for {name}, either mirroring its screen or extending it.": "Используйте это устройство как дисплей для {name}: повтор или расширение его экрана.",
   "Use this device as {name}’s touchpad and keyboard, an air mouse, a presentation remote, a gamepad, or to type by voice.": "Используйте это устройство как тачпад и клавиатуру {name}, аэромышь, пульт для презентаций, геймпад или для голосового ввода.",
-  "Use this device’s camera on {name}, in TwinDesk or in any app.": "Используйте камеру этого устройства на {name} — в TwinDesk или любом приложении.",
+  "Use this {device}’s camera on {name}, in TwinDesk or in any app.": "Используйте камеру этого устройства на {name} — в TwinDesk или любом приложении.",
   "Use this phone as a Bluetooth game controller for any computer, without drivers or TwinDesk. ": "Используйте этот телефон как Bluetooth-контроллер для любого компьютера без драйверов и TwinDesk. ",
   "Use wireless debugging instead, or install the full version of TwinDesk from the Phone page on {name}.": "Используйте вместо этого отладку по Wi-Fi или установите полную версию TwinDesk со страницы «Телефон» на {name}.",
   "Use your computer and phone together as one workspace.": "Используйте компьютер и телефон вместе как одно рабочее пространство.",

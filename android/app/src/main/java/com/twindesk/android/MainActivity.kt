@@ -1484,7 +1484,7 @@ private fun CameraPage(core: Core, v: Int) {
     val shown = if (cam.on) cam.facing ?: facing else facing
     PageHead(
         tr("Camera"),
-        tr("Use this device’s camera on {name}, in TwinDesk or in any app.", "name" to name),
+        tr("Use this {device}’s camera on {name}, in TwinDesk or in any app.", "device" to "phone", "name" to name),
         master = if (host != null && (canShow || cam.on)) cam.on else null,
         onMaster = { adb.cameraOnComputer(it, facing) },
     )
