@@ -3995,4 +3995,5 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "מחדש את הפרופילים דרך Xcode כשתוקפם פג בתוך הזמן שנבחר, ואז מרענן את {name}.",
   "Refresh from {name}": "רענון מ-{name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "הרזולוציה המרבית ש-{name} שולח. תחול בפעם הבאה שיתחיל שיתוף.",
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "המסך של {name} נפתח כאן בחלון. סגירת החלון מסיימת את ההפעלה.",
 });

@@ -3111,5 +3111,6 @@
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Yeni bir sürüm çıktığında {computer} onu imzalar ve yenilemedeki gibi {name} üzerine yükler. Uygulama ve verileri korunur.",
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Profillerin süresi seçilen zaman içinde dolduğunda onları Xcode ile yeniler, ardından {name} için yenileme yapar.",
   "Refresh from {name}": "{name} üzerinden yenile",
-  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} tarafından gönderilen en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır."
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} tarafından gönderilen en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır.",
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır."
 });

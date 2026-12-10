@@ -3111,5 +3111,6 @@
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "有新版本时，{computer} 会像续签一样为它签名并安装到 {name} 上。应用及其数据保持不变。",
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "描述文件在所选时间内到期时，通过 Xcode 续签，然后刷新“{name}”。",
   "Refresh from {name}": "从“{name}”刷新",
-  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} 发送的最高分辨率。下次开始共享时生效。"
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} 发送的最高分辨率。下次开始共享时生效。",
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。"
 });

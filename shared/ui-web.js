@@ -615,7 +615,7 @@
       const stopBtn = UI.button(tr('Stop'), () => UI.webDev && api().webStopCam({ id: UI.webDev, kind: 'scr' }), 'small');
       const stRow = UI.row(tr('Status'), '', [showBtn, stopBtn], { literalHint: true });
       const howRow = UI.row(tr('How to start'), '', [], { literalHint: true });
-      const shareRow = UI.row(tr('Allow screen sharing'), tr('Its screen opens in a window here. Closing the window ends the session.'), [sw]);
+      const shareRow = UI.row(tr('Allow screen sharing'), tr('Its screen opens in a window here. Closing the window ends the session.'), [sw], { literalHint: true });
       const audioRow = UI.row(tr('Play audio'), tr('Plays the shared tab or screen audio when the device includes it.'), [soundSw], { literalHint: true });
       body.append(
         UI.card(tr('Receive screen'), [shareRow, stRow]),
@@ -635,6 +635,7 @@
         if (!d) return;
         shareRow.label.textContent = tr('Allow screen sharing from {name}', { name: d.name });
         shareRow.label.dataset.literal = ''; // fillTree leaves {me} in a device's name alone
+        shareRow.setHint(tr('{name}’s screen opens in a window here. Closing the window ends the session.', { name: d.name }));
         audioRow.setHint(tr('Plays the shared tab or screen audio when {name} includes it.', { name: d.name }));
         setAll(d, [sw, topSw, soundSw]);
         fullSw.set((d.allow || {}).scrFull === true);
