@@ -350,7 +350,7 @@
 
       // ---- automatic refresh ----
       const autoSw = UI.switch((v) => act({ a: 'set', auto: v }));
-      const autoRow = UI.row(tr('Refresh automatically'), tr('{computer} sends refresh requests to TwinDesk on the iPhone over Wi-Fi, or over Bluetooth when the app is suspended.', { computer: Here }), [autoSw.el]);
+      const autoRow = UI.row(tr('Refresh automatically'), tr('{computer} sends refresh requests to TwinDesk on the iPhone over Wi-Fi, or over Bluetooth when the app is suspended.', { computer: Here }), [autoSw.el], { literalHint: true });
       const daysSel = UI.select([1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: n === 1 ? tr('Less than 1 day') : tr('Less than {count} days', { count: n }) })), (v) => act({ a: 'set', days: Number(v) }));
       const daysRow = UI.row(tr('Refresh when the remaining time is'), '', [daysSel.el]);
       const howSeg = UI.segmented([
@@ -480,7 +480,13 @@
           offlineAutoRow.label.textContent = tr('Refresh {name} automatically', { name: v.session.name });
           offlineAuto.set(v.session.auto !== false);
         }
-        autoRow.setHint(local ? tr('Renews the profiles through Xcode when they run out within the chosen time, then refreshes the device.')
+        // In developer mode Xcode refreshes the selected device, so the hint names it; a cleared
+        // selection goes back to the general sentence. The other branch describes the phone that
+        // receives refresh requests, not the selected row. The name is the device's own text, so the
+        // hint is literal and never filled.
+        autoRow.setHint(local ? (chosen
+          ? tr('Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.', { name: chosen.name })
+          : tr('Renews the profiles through Xcode when they run out within the chosen time, then refreshes the device.'))
           : tr('{computer} sends refresh requests to TwinDesk on the device.', { computer: Here }));
         updAutoRow.hidden = cacheRow.hidden = local;
         // Names the selected device; a cleared selection goes back to the general sentence.

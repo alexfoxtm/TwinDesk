@@ -3108,6 +3108,7 @@
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "{name} 的遥控页面上的触控板、键盘和手柄，以及其屏幕查看器中的指针和键盘。",
   "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "已通过蓝牙在附近发现。“立即刷新”会唤醒 {name} 上的 TwinDesk。",
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "有新版本时，{computer} 会像续签一样为它签名并安装到 {name} 上。应用及其数据保持不变。",
+  "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "描述文件在所选时间内到期时，通过 Xcode 续签，然后刷新“{name}”。",
   "Refresh from {name}": "从“{name}”刷新",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} 发送的最高分辨率。下次开始共享时生效。"
 });
