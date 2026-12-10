@@ -41,8 +41,11 @@ class ChargeLimitReceiverTest {
     }
 
     @Test fun alertsWhilePluggedEvenWhenAndroidSaysNotCharging() {
-        read(79, plugged = true, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        // Already at the limit. A first reading has no previous level, so it must not alert.
+        read(80, plugged = true, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
         assertNull("the first reading only sets the baseline", notice())
+        read(79, plugged = true, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        assertNull(notice())
         read(80, plugged = true, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
         assertEquals(tr("Battery reached {percent}%.", "percent" to 80), noticeText())
     }
