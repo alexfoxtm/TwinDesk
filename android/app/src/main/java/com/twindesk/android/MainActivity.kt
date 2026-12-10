@@ -2218,7 +2218,7 @@ private fun FilesPage(core: Core, v: Int) {
     MacCard(tr("From {name}", "name" to name)) {
         MacRow(tr("Drag across the screen edge"), tr("Files you drag to this device are saved in Downloads › TwinDesk"), first = true)
         MacRow(tr("Copy on {name} with ⌃⌥C", "name" to name), tr("Paste the files here, or save them to this device"))
-        MacRow(tr("Drop on the phone window"), tr("Files dropped on this phone’s window on {name} are saved to this device", "name" to name))
+        MacRow(tr("Drop on the phone window"), tr("Files dropped on this phone’s window on {name} are saved to this {device}", "name" to name, "device" to "phone"))
     }
 
     val moving = core.files.sending.map { Triple(tr("Sending {file}", "file" to it.name), Files.pct(it.sent, it.bytes), it.id) } +

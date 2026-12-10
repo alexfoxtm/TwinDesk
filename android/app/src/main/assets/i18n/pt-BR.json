@@ -324,7 +324,7 @@
   "Files and screens with {name} use Wi-Fi Direct. Tap to turn on Wi-Fi; no network connection is required.": "Arquivos e telas com {name} usam Wi-Fi Direct. Toque para ativar o Wi-Fi; não é preciso conectar a uma rede.",
   "Files arriving from your computer": "Arquivos chegando do seu computador",
   "Files copied with the shortcut, ready to paste or save": "Arquivos copiados com o atalho, prontos para colar ou salvar",
-  "Files dropped on this phone’s window on {name} are saved to this device": "Arquivos soltos na janela deste celular em {name} são salvos neste dispositivo",
+  "Files dropped on this phone’s window on {name} are saved to this {device}": "Arquivos soltos na janela deste celular em {name} são salvos neste {device}",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "Os arquivos de {name} são salvos em Downloads › TwinDesk neste celular.",
   "Files on {name}": "Arquivos em {name}",
   "Files you drag to this device are saved in Downloads › TwinDesk": "Os arquivos que você arrasta para este dispositivo são salvos em Downloads › TwinDesk",
