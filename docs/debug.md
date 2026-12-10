@@ -232,8 +232,8 @@ except `device_update_status`.
 
 ## Tests
 
-- `shared/test/phone-debug.test.js`: a phone's hello, log in pieces, status and refusals through the
-  computer it's connected to; that computer's rules; an older app.
+- `shared/test/phone-debug.test.js` checks `hello` replies, file listings, log reads, and refusals
+  through the phone's owning Mac.
 - `shared/test/meshdebug.test.js`, on a fake bus:
   - relayed answers, the hop limit, de-duplication;
   - a relay can't speak for another;
