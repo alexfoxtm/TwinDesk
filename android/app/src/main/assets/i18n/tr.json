@@ -110,7 +110,7 @@
   "Bluetooth": "Bluetooth",
   "Bluetooth and Wi-Fi Direct, when {name} isn’t on this network": "{name} bu ağda değilken Bluetooth ve Wi-Fi Direct",
   "Bluetooth gamepad · {name}": "Bluetooth oyun kumandası · {name}",
-  "Bluetooth is off on this device": "Bu cihazda Bluetooth kapalı",
+  "Bluetooth is off on this {device}": "Bu {device} üzerinde Bluetooth kapalı",
   "Bluetooth is off on this phone": "Bu telefonda Bluetooth kapalı",
   "Bluetooth stays on as a fallback if Wi-Fi drops": "Wi-Fi kesilirse yedek olarak Bluetooth açık kalır",
   "Bluetooth stopped: turn it on again": "Bluetooth durdu: yeniden açın",

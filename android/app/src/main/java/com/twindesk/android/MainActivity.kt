@@ -1190,7 +1190,7 @@ private fun BleSwitch(core: Core, askHint: String, first: Boolean = false, revis
     val allowed = (Ble.permissions() + BleServe.permissions() + Direct.permission()).all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
     SwitchRow(tr("Bluetooth with computers"), when {
         !core.bleOn -> tr("Off: only computers on this network or on USB")
-        !core.ble.radioOn -> tr("Bluetooth is off on this device")
+        !core.ble.radioOn -> tr("Bluetooth is off on this {device}", "device" to "phone")
         !allowed -> askHint
         core.bleWifiOff && link.connected && core.net.via == "Wi-Fi" -> tr("Paused while on the same Wi-Fi as {name}; resumes if Wi-Fi drops", "name" to name)
         else -> tr("Connects to {name} when it isn’t on this network. Files and screens use a temporary Wi-Fi Direct link", "name" to name)

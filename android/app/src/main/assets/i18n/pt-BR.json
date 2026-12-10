@@ -110,7 +110,7 @@
   "Bluetooth": "Bluetooth",
   "Bluetooth and Wi-Fi Direct, when {name} isn’t on this network": "Bluetooth e Wi-Fi Direct, quando {name} não está nesta rede",
   "Bluetooth gamepad · {name}": "Controle Bluetooth · {name}",
-  "Bluetooth is off on this device": "O Bluetooth está desativado neste dispositivo",
+  "Bluetooth is off on this {device}": "O Bluetooth está desativado neste {device}",
   "Bluetooth is off on this phone": "O Bluetooth está desativado neste celular",
   "Bluetooth stays on as a fallback if Wi-Fi drops": "O Bluetooth fica ativado como reserva se o Wi-Fi cair",
   "Bluetooth stopped: turn it on again": "O Bluetooth parou: ative-o novamente",
