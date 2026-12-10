@@ -1616,6 +1616,7 @@
   "Use {me}’s mouse and keyboard on {name}": "Maus und Tastatur von {me} auf {name} verwenden",
   "Use {name}’s mouse and keyboard on {me}": "Maus und Tastatur von {name} auf {me} verwenden",
   "Use {name}’s microphone on this computer": "Mikrofon von {name} auf diesem Computer verwenden",
+  "Use {name}’s camera on this computer": "Kamera von {name} auf diesem Computer verwenden",
   "Using {name}": "Verwendet {name}",
   "Version": "Version",
   "Version {version}": "Version {version}",

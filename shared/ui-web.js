@@ -932,10 +932,11 @@
         });
       }
       const camRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopCam({ id: UI.webDev, kind: 'cam' }), 'small')], { literalHint: true });
+      const useCamRow = UI.row(tr('Use the device’s camera on this computer'), '', [sw]);
       const picCard = UI.card('', [el('div', { class: 'web-cam-box' }, [img])]);
       body.append(
         UI.card(tr('Camera'), [
-          UI.row(tr('Use the device’s camera on this computer'), '', [sw]),
+          useCamRow,
           camRow,
           UI.row(tr('In other apps'), tr('Video apps on this computer can select TwinDesk Camera (Camera › Virtual Camera) to use it.'), [UI.button(tr('Camera'), () => { UI.webDev = null; UI.go('camera'); }, 'small')]),
         ]),
@@ -944,6 +945,10 @@
       return (s) => {
         const d = UI.webDevOf(s);
         if (!d) return;
+        // The web shell renames a row's label; the desktop shells expose the label element.
+        const camLabel = tr('Use {name}’s camera on this computer', { name: d.name });
+        if (useCamRow.setLabel) useCamRow.setLabel(camLabel);
+        else useCamRow.label.textContent = camLabel;
         setAll(d, [sw]);
         const c = (W(s).cam || {}).cam;
         const mine = c && c.dev === d.id;
