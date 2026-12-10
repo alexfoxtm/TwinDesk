@@ -389,7 +389,7 @@
   "Items from {name}": "来自 {name} 的项目",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "从 {name} 发送来的项目会直接打开。需要“显示在其他应用上层”，否则会显示通知。",
   "Its screen": "它的屏幕",
-  "Its screen, mouse, keyboard and sound work with this device now.": "它的屏幕、鼠标、键盘和声音现在可与此设备配合使用。",
+  "Its screen, mouse, keyboard and sound work with this {device} now.": "它的屏幕、鼠标、键盘和声音现在可与此 {device} 配合使用。",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "它现在是真实控制器：这些是它不作为真实控制器时按下的键（电脑上关闭“真实游戏手柄”，且不作为蓝牙游戏手柄时）。",
   "Joining {name}’s Wi-Fi Direct link…": "正在加入 {name} 的 WLAN 直连链接…",
   "Just now": "刚刚",

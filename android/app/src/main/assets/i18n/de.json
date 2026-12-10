@@ -516,7 +516,7 @@
   "Items from {name}": "Elemente von {name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "Von {name} gesendete Elemente öffnen sich ohne Nachfrage. Braucht „Über anderen Apps einblenden“, sonst wird eine Mitteilung angezeigt.",
   "Its screen": "Sein Bildschirm",
-  "Its screen, mouse, keyboard and sound work with this device now.": "Sein Bildschirm, seine Maus, Tastatur und sein Ton funktionieren jetzt mit diesem Gerät.",
+  "Its screen, mouse, keyboard and sound work with this {device} now.": "Sein Bildschirm, seine Maus, Tastatur und sein Ton funktionieren jetzt mit diesem {device}.",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "Es ist jetzt ein echter Controller: Diese Tasten drückt es, wenn es keiner ist („Echtes Gamepad“ auf dem Computer aus, nicht als Bluetooth-Gamepad).",
   "Joining {name}’s Wi-Fi Direct link…": "Tritt der Wi-Fi-Direct-Verbindung von {name} bei …",
   "Just now": "Gerade eben",

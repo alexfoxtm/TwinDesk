@@ -389,7 +389,7 @@
   "Items from {name}": "Элементы с {name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "Элементы с {name} открываются без вопросов. Нужно разрешение «Поверх других приложений», иначе показывается уведомление.",
   "Its screen": "Его экран",
-  "Its screen, mouse, keyboard and sound work with this device now.": "Его экран, мышь, клавиатура и звук теперь работают с этим устройством.",
+  "Its screen, mouse, keyboard and sound work with this {device} now.": "Его экран, мышь, клавиатура и звук теперь работают с этим {device}.",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "Сейчас это настоящий контроллер: эти клавиши он нажимает, когда им не является (настоящий геймпад выключен на компьютере, не как Bluetooth-геймпад).",
   "Joining {name}’s Wi-Fi Direct link…": "Подключение к Wi-Fi Direct {name}…",
   "Just now": "Только что",
