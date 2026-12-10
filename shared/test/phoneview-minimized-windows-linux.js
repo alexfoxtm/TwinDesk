@@ -100,8 +100,9 @@ function fixture(platform, kind = 'app') {
   const config = () => recv('video', { config: true, data: Uint8Array.from([0, 0, 1, 0x67, 0x42, 0, 0x1f]) });
   const frame = (id, timestamp = id) => ({ id, timestamp, displayWidth: 300, displayHeight: 600, closed: 0, close() { this.closed++; } });
   return {
-    recv, config, frame, decoders, painted, pushed, sent,
+    recv, config, frame, decoders, painted, pushed, sent, status: nodes.get('status'),
     output: (f) => decoders.at(-1).callbacks.output(f),
+    error: (e = new Error('refused')) => decoders.at(-1).callbacks.error(e),
     record(on) { recording = on; },
   };
 }
@@ -135,6 +136,48 @@ test('a minimized app on Windows and Linux keeps one latest frame and paints it 
     f.recv('opts', { minimized: false });
     assert.deepEqual(f.painted, [1, 3], `${platform} paints the held frame on restore`);
     assert.equal(latest.closed, 1, `${platform} releases it after painting`);
+  }
+});
+
+test('a frame that decodes after the capture closed is dropped on Windows and Linux', () => {
+  for (const platform of ['windows', 'linux']) {
+    const f = fixture(platform, 'app');
+    f.config();
+    f.recv('opts', { minimized: true });
+    f.output(f.frame(1));
+    f.recv('status', { closed: 'stopped' });
+    f.output(f.frame(2));
+    f.recv('opts', { minimized: false });
+    assert.deepEqual(f.painted, [], `${platform} paints nothing from a capture that closed`);
+    assert.equal(f.status.hidden, false, `${platform} keeps the closed message showing`);
+  }
+});
+
+test('a decoder error releases the held frame on Windows and Linux', () => {
+  for (const platform of ['windows', 'linux']) {
+    const f = fixture(platform, 'app');
+    f.config();
+    f.recv('opts', { minimized: true });
+    const held = f.frame(1);
+    f.output(held);
+    f.error();
+    f.recv('opts', { minimized: false });
+    assert.equal(held.closed, 1, `${platform} releases the held frame on a decoder error`);
+    assert.deepEqual(f.painted, [], `${platform} restore cannot paint a frame from before the error`);
+  }
+});
+
+test('restore asks again for a keyframe a minimized window skipped on Windows and Linux', () => {
+  for (const platform of ['windows', 'linux']) {
+    const f = fixture(platform, 'app');
+    f.config();
+    f.recv('opts', { minimized: true });
+    f.output(f.frame(1));
+    f.error(); // the hardware attempt fails, and the retry is scheduled
+    f.error(); // the software decoder fails while minimized: the ask is skipped
+    assert.deepEqual(f.sent.filter((m) => m.t === 'resetVideo'), [], `${platform} asks nothing while minimized`);
+    f.recv('opts', { minimized: false });
+    assert.deepEqual(f.sent.filter((m) => m.t === 'resetVideo'), [{ t: 'resetVideo' }], `${platform} asks again on restore`);
   }
 });
 

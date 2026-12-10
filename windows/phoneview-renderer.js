@@ -39,12 +39,19 @@
   // Skip to the next keyframe, and ask the phone for one now (it sends one only every ~10 s):
   // the frames in between build on each other, so drawing them on a gap smears the picture.
   let askedKey = 0;
-  function needKey() {
+  let skippedKey = false; // a keyframe ask the minimized window could not send
+  function needKey(force) {
     waitingKey = true;
     const now = performance.now();
-    if (now - askedKey < 1000) return;
+    if (!force && now - askedKey < 1000) return;
     askedKey = now;
     api.send({ t: 'resetVideo' });
+  }
+  // An ask skipped while minimized is sent again on restore: by then the decoder may be closed.
+  function askKey() {
+    waitingKey = true;
+    if (skipMinimized()) skippedKey = true;
+    else needKey();
   }
 
   const setStatus = (key, vars) => {
@@ -109,6 +116,8 @@
   // painting, and a recording is the canvas, which must stay current.
   let minimized = false;
   let heldFrame = null;
+  // The decoder generation: a closed capture retires it, so a frame still in the decoder is dropped.
+  let videoEpoch = 0;
 
   function releaseHeldFrame() {
     if (heldFrame) heldFrame.close();
@@ -137,15 +146,20 @@
     try { paintFrame(heldFrame); } finally { releaseHeldFrame(); }
   }
 
+  window.addEventListener('beforeunload', () => { videoEpoch++; releaseHeldFrame(); });
+
   function skipMinimized() {
+    // 'video' events arrive after this script has run, so recorder (a const below) is set by then.
     return minimized && kind !== 'camera' && !recorder?.recording();
   }
 
   function makeDecoder(codec) {
     if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch {}
     releaseHeldFrame();
+    const epoch = ++videoEpoch;
     decoder = new VideoDecoder({
       output: (frame) => {
+        if (epoch !== videoEpoch) { frame.close(); return; }
         if (kind === 'app' && minimized && !recorder?.recording()) {
           releaseHeldFrame();
           heldFrame = frame;
@@ -158,16 +172,18 @@
         if (!status.hidden) setStatus('');
       },
       error: (e) => {
+        if (epoch !== videoEpoch) return;
+        releaseHeldFrame();
         console.warn('decoder', e.message);
         // The GPU's decoder refused this stream (some drivers, a high H.264 level): the window waited
         // for the picture for good (#233), as a closed decoder takes nothing more. Software from then on.
         if (hwDecode) {
           hwDecode = false;
           console.warn('decoder: trying software decoding');
-          setTimeout(() => { makeDecoder(codec); waitingKey = true; if (!skipMinimized()) needKey(); }, 0);
+          setTimeout(() => { if (epoch !== videoEpoch) return; makeDecoder(codec); askKey(); }, 0);
           return;
         }
-        if (!skipMinimized()) needKey();
+        askKey();
       },
     });
     decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: hwDecode ? 'prefer-hardware' : 'prefer-software' });
@@ -203,6 +219,8 @@
 
   api.on('status', (s) => {
     if (s.closed || s.error) releaseHeldFrame();
+    // Retire the decoder: a chunk already in it can still output, and must not paint over the message.
+    if (s.closed) { videoEpoch++; skippedKey = false; }
     if (s.via) {
       const el = document.getElementById('via');
       el.textContent = s.via === 'usb' ? 'USB' : 'Wi-Fi';
@@ -636,7 +654,10 @@
     if (typeof m.minimized === 'boolean') {
       const was = minimized;
       minimized = m.minimized;
-      if (was && !minimized && kind === 'app') paintHeldFrame();
+      if (was && !minimized) {
+        paintHeldFrame();
+        if (skippedKey) { skippedKey = false; needKey(true); }
+      }
     }
     if (m.controls) layout(m.controls);
     if (m.controls && sideBtn) { sideBtn.classList.toggle('on', m.controls === 'side'); sideBtn.setAttribute('aria-pressed', String(m.controls === 'side')); }
