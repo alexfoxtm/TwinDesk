@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
 // The fork registers its own URL scheme and leaves upstream macshare:// unregistered. This reads the
-// Windows, Linux, iOS and Android registration points, fails if any of them claims macshare in any
-// spelling, and fails if a point that registers a scheme stops registering the fork's.
+// Windows, Linux, iOS, Android and Store registration points, fails if any of them claims macshare in
+// any spelling, and fails if a point that registers a scheme stops registering the fork's.
 // mac/test/fork-identity.js covers the Mac; this file is the hosted copy for the other platforms.
 // Run with: node shared/test/fork-scheme.js
 'use strict';
@@ -23,10 +23,34 @@ const UPSTREAM_SCHEME = [
   /URL\s*\(\s*string\s*:\s*['"`]\s*macshare\s*:/i, // Swift URL(string:)
   /android:scheme\s*=\s*['"]\s*macshare\s*['"]/i, // Android intent filter
   /x-scheme-handler\s*\/\s*macshare\b/i, // Linux desktop entry
+  /<uap3:Protocol\s+Name\s*=\s*['"]\s*macshare\s*['"]/i, // Windows Store MSIX protocol extension
 ];
 
 function lineOf(source, index) {
   return source.slice(0, index).split('\n').length;
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// A `setAsDefaultProtocolClient(P)` whose `P` is assigned a macshare literal on the line just
+// before it. One line of lookback only; this is not a data-flow analyzer.
+const PROTOCOL_CALL_VARIABLE = /setAsDefaultProtocolClient\s*\(\s*([A-Za-z_$][\w$]*)\s*(?:[,)])/gi;
+
+function variableHits(source) {
+  const lines = source.split('\n');
+  const hits = [];
+  PROTOCOL_CALL_VARIABLE.lastIndex = 0;
+  let m;
+  while ((m = PROTOCOL_CALL_VARIABLE.exec(source)) !== null) {
+    const line = lineOf(source, m.index);
+    const previous = lines[line - 2];
+    if (previous === undefined) continue;
+    const assigned = new RegExp(`\\b${escapeRegExp(m[1])}\\s*=\\s*[^;\\n]*['"\`]\\s*macshare\\s*['"\`]`, 'i');
+    if (assigned.test(previous)) hits.push({ line, text: m[0].replace(/\s+/g, ' ').trim() });
+  }
+  return hits;
 }
 
 // Every upstream spelling in the source, with the line it starts on. The whole source is searched,
@@ -40,7 +64,7 @@ function upstreamHits(source) {
       hits.push({ line: lineOf(source, m.index), text: m[0].replace(/\s+/g, ' ').trim() });
     }
   }
-  return hits;
+  return hits.concat(variableHits(source));
 }
 
 function describe(file, hits) {
@@ -57,17 +81,22 @@ const SITES = [
     fork: /<key>\s*CFBundleURLSchemes\s*<\/key>\s*<array>\s*<string>\s*twindesk\s*<\/string>/i,
   },
   { file: 'android/app/src/main/AndroidManifest.xml', fork: /android:scheme\s*=\s*['"]twindesk['"]/ },
+  { file: 'windows/installer/store-manifest.xml', fork: /<uap3:Protocol\s+Name\s*=\s*['"]twindesk['"]/i },
 ];
 
-// These handle links but register no URL scheme, so they are not registration points. On Linux the
-// desktop entry registers the scheme; main.js only receives the link through second-instance argv.
-// If one of them ever registers a scheme, the assertion below fails and it moves into SITES.
+// These handle links or package the app but register no URL scheme, so they are not registration
+// points. main.js only receives a Linux link through second-instance argv, and the Linux desktop
+// entries register no scheme. If one of them ever registers a scheme, the assertion below fails and
+// it moves into SITES.
 const NOT_REGISTERING = [
-  { file: 'linux/main.js', why: 'Linux registers URL schemes in the desktop entry; this file only handles second-instance argv' },
-  { file: 'linux/mesh/main.js', why: 'Linux registers URL schemes in the desktop entry; this file only handles second-instance argv' },
+  { file: 'linux/main.js', why: 'it only handles second-instance argv' },
+  { file: 'linux/mesh/main.js', why: 'it only handles second-instance argv' },
+  { file: 'linux/installer/build.js', why: 'the Linux desktop entry it configures registers no URL scheme' },
+  { file: 'flake.nix', why: 'its NixOS desktop entry registers no URL scheme' },
+  { file: 'linux/aur/PKGBUILD', why: 'it installs the .deb and registers no URL scheme' },
 ];
 
-const REGISTERS_ANY = /setAsDefaultProtocolClient\s*\(|android:scheme\s*=|CFBundleURLSchemes/i;
+const REGISTERS_ANY = /setAsDefaultProtocolClient\s*\(|android:scheme\s*=|CFBundleURLSchemes|x-scheme-handler\s*[=/]/i;
 
 // Each upstream spelling must be found once.
 for (const s of [
@@ -82,6 +111,10 @@ for (const s of [
   'c.scheme = "macshare"',
   'URL(string: "macshare:',
   'MimeType=x-scheme-handler/macshare;',
+  '<uap3:Protocol Name="macshare" Parameters="&quot;%1&quot;">',
+  "<uap3:Protocol Name='MacShare'>",
+  "const P = 'macshare';\nsetAsDefaultProtocolClient(P);",
+  "const proto = process.env.PROTO || 'macshare';\napp.setAsDefaultProtocolClient(proto, process.execPath);",
   'android:scheme="MacShare"',
   '<string>MACSHARE</string>',
 ]) {
@@ -92,9 +125,13 @@ for (const s of [
 for (const s of [
   "'org.macshare.windows'",
   "appId: 'org.macshare.windows.rezume'",
+  "appId: 'org.macshare.linux'",
   "path.join(app.getPath('appData'), 'MacShare')",
   "path.join(os.homedir(), 'MacShare')",
   'macshare-helper/Sources/macshare-share',
+  'macshare-winhelper.exe',
+  '<uap3:Protocol Name="twindesk" Parameters="&quot;%1&quot;">',
+  "const P = 'twindesk';\nsetAsDefaultProtocolClient(P);",
 ]) {
   assert.strictEqual(upstreamHits(s).length, 0, `detector flags a non-scheme: ${s}`);
 }
