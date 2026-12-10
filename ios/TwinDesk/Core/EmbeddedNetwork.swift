@@ -140,7 +140,7 @@ final class EmbeddedNetwork: ObservableObject {
                     self.store.setFlag("embeddedNetwork.profile", false)
                     self.store.setFlag("embeddedNetwork.logoutPending", false)
                     if reply.remoteRevoked == false {
-                        self.statusMessage = tr("Signed out here. Tailscale could not confirm removal of this device.")
+                        self.statusMessage = tr("Signed out here. Tailscale could not confirm removal of this {device}.", ["device": Device.word])
                     }
                 } else if !reply.ok {
                     self.statusMessage = signOut ? tr("Couldn’t sign out of Tailscale. Try again.") : tr("Couldn’t stop Tailscale.")

@@ -729,7 +729,7 @@
   "Sign out of Tailscale?": "¿Cerrar sesión en Tailscale?",
   "Sign out…": "Cerrar sesión…",
   "Signed in as {account}. Apple’s session lasts until {date}.": "Sesión iniciada como {account}. La sesión de Apple dura hasta el {date}.",
-  "Signed out here. Tailscale could not confirm removal of this device.": "Se cerró la sesión en este dispositivo. Tailscale no pudo confirmar su eliminación.",
+  "Signed out here. Tailscale could not confirm removal of this {device}.": "Se cerró la sesión en este {device}. Tailscale no pudo confirmar su eliminación.",
   "Signing again: the certificate or Apple ID changed": "Firmando de nuevo: el certificado o el Apple ID cambió",
   "Signing in to Apple…": "Iniciando sesión en Apple…",
   "Signing the app…": "Firmando la app…",

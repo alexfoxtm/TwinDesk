@@ -1051,7 +1051,7 @@
   "Sign in": "Entrar",
   "Sign in required": "É necessário entrar",
   "Sign out of Tailscale?": "Sair do Tailscale?",
-  "Signed out here. Tailscale could not confirm removal of this device.": "Sessão encerrada neste dispositivo. O Tailscale não pôde confirmar sua remoção.",
+  "Signed out here. Tailscale could not confirm removal of this {device}.": "Sessão encerrada neste {device}. O Tailscale não pôde confirmar sua remoção.",
   "Starting Tailscale…": "Iniciando o Tailscale…",
   "Tailscale is connected": "O Tailscale está conectado",
   "Tailscale is unavailable": "O Tailscale está indisponível",

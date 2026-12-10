@@ -1051,7 +1051,7 @@
   "Sign in": "登录",
   "Sign in required": "需要登录",
   "Sign out of Tailscale?": "要退出 Tailscale 吗？",
-  "Signed out here. Tailscale could not confirm removal of this device.": "已在此设备上退出登录。Tailscale 无法确认是否已移除此设备。",
+  "Signed out here. Tailscale could not confirm removal of this {device}.": "已在此处退出登录。Tailscale 无法确认是否已移除此 {device}。",
   "Starting Tailscale…": "正在启动 Tailscale…",
   "Tailscale is connected": "Tailscale 已连接",
   "Tailscale is unavailable": "Tailscale 不可用",

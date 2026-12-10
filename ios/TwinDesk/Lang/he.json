@@ -780,7 +780,7 @@
   "Sign out of Tailscale?": "Sign out of Tailscale?",
   "Sign out…": "התנתק…",
   "Signed in as {account}. Apple’s session lasts until {date}.": "מחובר בתור {account}. הפעלת Apple תקפה עד {date}.",
-  "Signed out here. Tailscale could not confirm removal of this device.": "Signed out here. Tailscale could not confirm removal of this device.",
+  "Signed out here. Tailscale could not confirm removal of this {device}.": "Signed out here. Tailscale could not confirm removal of this {device}.",
   "Signing again: the certificate or Apple ID changed": "חותם מחדש: האישור או ה-Apple ID השתנו",
   "Signing in to Apple…": "מתחבר ל-Apple…",
   "Signing the app…": "חותם על האפליקציה…",
