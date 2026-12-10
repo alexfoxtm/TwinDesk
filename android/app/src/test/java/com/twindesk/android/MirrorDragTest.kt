@@ -105,15 +105,21 @@ class MirrorDragTest {
         assertTrue(sent.all { !it.has("name") && !it.has("data") })
     }
 
-    @Test fun theRawCapFitsOneMessageOnceBase64AndJsonAreAdded() {
-        // data is base64: four bytes for every three. The name and the JSON around it come on top.
-        val encoded = 4L * ((MirrorDrag.MAX_DATA + 2) / 3)
+    // base64 is four characters for every three bytes.
+    private fun base64Len(raw: Int): Long = 4L * ((raw + 2) / 3)
+
+    @Test fun theRawCapIsTheMostThatFitsBeforeEscaping() {
+        // A bigger file cannot fit even if no '/' needs escaping: that is all the pre-read cap claims.
+        val encoded = base64Len(MirrorDrag.MAX_DATA)
         assertTrue("$encoded plus the envelope must fit ${Proto.MAX_PAYLOAD}", encoded + 4096 <= Proto.MAX_PAYLOAD)
+        // At the cap, an all-0xFF file is all '/' and doubling it overflows: hold() must measure.
+        assertTrue(2 * encoded >= Proto.MAX_PAYLOAD)
     }
 
-    @Test fun aFileAtTheRawCapIsSentUnderTheSocketLimit() = withCore { core, provider ->
+    @Test fun aFileAtTheRawCapThatEncodesWithoutSlashesIsSentUnderTheSocketLimit() = withCore { core, provider ->
         val socket = RecordingSocket()
         connect(core, socket)
+        // Zeros encode to 'A', never '/': nothing doubles, so this one fits.
         val atCap = provider.add("at-cap.bin", ByteArray(MirrorDrag.MAX_DATA))
 
         core.mirrorDrag.hold(atCap)
@@ -121,7 +127,45 @@ class MirrorDragTest {
         val sent = socket.frames.map(::JSONObject).single { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
         assertTrue(sent.has("data"))
         assertEquals(listOf(atCap), provider.opened)
-        assertTrue(sent.toString().toByteArray(Charsets.UTF_8).size <= Proto.MAX_PAYLOAD)
+        assertTrue(sent.toString().toByteArray(Charsets.UTF_8).size < Proto.MAX_PAYLOAD)
+    }
+
+    @Test fun anAllOnesFileAtTheRawCapClearsInsteadOfSendingTheBody() = withCore { core, provider ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        // 0xFF is base64 '/', which org.json writes as '\/': the message doubles past the socket.
+        val atCap = provider.add("at-cap.bin", ByteArray(MirrorDrag.MAX_DATA) { 0xFF.toByte() })
+
+        core.mirrorDrag.hold(atCap)
+
+        val drag = socket.frames.map(::JSONObject).filter { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
+        val cleared = drag.single()
+        assertFalse("the body must not be queued", cleared.has("name"))
+        assertFalse("the body must not be queued", cleared.has("data"))
+        // It was read and measured, not refused by size alone.
+        assertEquals(listOf(atCap), provider.opened)
+    }
+
+    @Test fun aFileWhoseBase64HasSlashesIsJudgedOnTheEscapedLength() = withCore { core, provider ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val raw = 7 * 1024 * 1024
+        val bytes = ByteArray(raw) { 0xFF.toByte() }
+        val unescaped = base64Len(raw)
+        // Unescaped it would fit, escaped it does not: only the escaped length can decide.
+        assertTrue(unescaped + 4096 < Proto.MAX_PAYLOAD)
+        assertTrue(2 * unescaped >= Proto.MAX_PAYLOAD)
+        val body = msg(Proto.T.PHONE_DRAG_FILE, "name" to "slashes.bin", "data" to Base64.encodeToString(bytes, Base64.NO_WRAP))
+        assertTrue(body.toString().toByteArray(Charsets.UTF_8).size >= Proto.MAX_PAYLOAD)
+
+        val held = provider.add("slashes.bin", bytes)
+        core.mirrorDrag.hold(held)
+
+        val drag = socket.frames.map(::JSONObject).filter { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
+        val cleared = drag.single()
+        assertFalse(cleared.has("name"))
+        assertFalse(cleared.has("data"))
+        assertEquals(listOf(held), provider.opened)
     }
 
     @Test fun aFileOverTheRawCapHoldsNothingAndIsNotQueued() = withCore { core, provider ->

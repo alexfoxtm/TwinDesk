@@ -26,7 +26,20 @@ class MirrorDrag(private val core: Core) {
             clear()
             return
         }
-        core.send(msg(Proto.T.PHONE_DRAG_FILE, "name" to held.first, "data" to Base64.encodeToString(held.second, Base64.NO_WRAP)))
+        val m = msg(
+            Proto.T.PHONE_DRAG_FILE,
+            "name" to held.first,
+            "data" to Base64.encodeToString(held.second, Base64.NO_WRAP),
+        )
+        // The socket counts the string actually written, after JSON escaping: org.json writes every
+        // '/' in base64 as '\/', so an all-0xFF file doubles. A message at or over the limit closes
+        // the phone's socket (OkHttp's queue overflows), so send the empty clear message instead and
+        // hold nothing back.
+        if (m.toString().toByteArray(Charsets.UTF_8).size >= Proto.MAX_PAYLOAD) {
+            clear()
+            return
+        }
+        core.send(m)
     }
 
     fun clear() {
@@ -34,9 +47,11 @@ class MirrorDrag(private val core: Core) {
     }
 
     companion object {
-        // The socket refuses any message over Proto.MAX_PAYLOAD (mac/server.js maxPayload). data is
-        // base64, four bytes for every three of the file, and the name and JSON envelope ride along:
-        // the file's cap leaves that growth and room to spare for the envelope.
+        // The most raw bytes that can fit in one message even before JSON escaping: data is base64,
+        // four bytes for every three of the file, and the name and envelope ride along. A larger file
+        // is refused before it is read (its size alone proves it cannot fit). A file at or below this
+        // may still not fit once org.json escapes '/' as '\/', so hold() measures the finished message
+        // and clears instead of sending it.
         private const val ENVELOPE_ROOM = 64 * 1024
         const val MAX_DATA = (Proto.MAX_PAYLOAD - ENVELOPE_ROOM) / 4 * 3 // one held file
     }
