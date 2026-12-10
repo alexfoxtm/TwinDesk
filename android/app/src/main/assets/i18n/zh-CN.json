@@ -874,7 +874,7 @@
   "Show in the notification shade": "在通知栏中显示",
   "Show the pointer": "显示指针",
   "Show this device’s notifications on your computer": "在电脑上显示此设备的通知",
-  "Show this device’s notifications on {name}": "在 {name} 上显示此设备的通知",
+  "Show this {device}’s notifications on {name}": "在 {name} 上显示此 {device} 的通知",
   "Show this phone’s screen on {name}": "在 {name} 上显示此手机的屏幕",
   "Show this screen": "显示此屏幕",
   "Show this screen on your computer and control it with a mouse and keyboard. Pairing is required only once.": "在电脑上显示此屏幕并用鼠标和键盘控制它。只需配对一次。",

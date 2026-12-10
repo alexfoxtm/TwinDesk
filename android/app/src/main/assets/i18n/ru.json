@@ -874,7 +874,7 @@
   "Show in the notification shade": "Показывать в шторке уведомлений",
   "Show the pointer": "Показывать указатель",
   "Show this device’s notifications on your computer": "Показывать уведомления этого устройства на компьютере",
-  "Show this device’s notifications on {name}": "Показывать уведомления этого устройства на {name}",
+  "Show this {device}’s notifications on {name}": "Показывать уведомления этого {device} на {name}",
   "Show this phone’s screen on {name}": "Показывать экран этого телефона на {name}",
   "Show this screen": "Показать этот экран",
   "Show this screen on your computer and control it with a mouse and keyboard. Pairing is required only once.": "Показывайте этот экран на компьютере и управляйте им мышью и клавиатурой. Сопряжение нужно только один раз.",
