@@ -21,6 +21,7 @@ const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const awake = require('../shared/awake.js');
 const { Outbox } = require('../shared/outbox.js');
+const { verify } = require('../shared/file-resume.js');
 
 const HIGH_WATER = 1024 * 1024; // pause reading while the socket has more than this queued
 const MAX_FILES = 10000;
@@ -106,6 +107,7 @@ class FileSend extends EventEmitter {
       const f = this.outgoing.get(m.id);
       if (f && f.state === 'offered') {
         f.state = 'accepted';
+        if (Array.isArray(m.resume)) f.resumeAsked = m.resume; // it kept some ranges: check them first
         const batch = f.batch && this.batches.get(f.batch);
         if (batch) batch.admitted = true;
         this.ready.push(f.id);
@@ -355,7 +357,7 @@ class FileSend extends EventEmitter {
           shown = f.sent;
           this._changed();
         }
-      });
+      }, f.have);
       if (this.outgoing.has(id)) this.server.sendToClient({ t: P.T.FILE_END, id, sha256, ...fx.endFields(id) }); // fx2: the ranges' hashes
     } catch (e) {
       if (!this.outgoing.has(id)) return true; // cancelled
@@ -373,19 +375,31 @@ class FileSend extends EventEmitter {
     const f = this.outgoing.get(id);
     if (!f || f.state !== 'accepted') return;
     f.state = 'sending';
+    if (f.resumeAsked) { // the receiver kept some ranges: only skip them once they check out
+      const d = await verify(f.path, f.size, f.resumeAsked);
+      if (!this.outgoing.has(id)) return;
+      if (d.off > 0) {
+        f.off = d.off;
+        f.have = d.have;
+        f.hash = d.hash;
+        this.server.sendToClient({ t: P.T.FILE_RESUME, id, off: d.off });
+      }
+    }
     if (await this._fast(f)) return;
     const ws = this.server.current && this.server.current.ws;
-    const hash = crypto.createHash('sha256');
+    const hash = f.hash || crypto.createHash('sha256');
     let seq = 0;
+    let first = true;
     try {
-      const stream = fs.createReadStream(f.path, { highWaterMark: P.FILE_CHUNK_BYTES });
+      const stream = fs.createReadStream(f.path, { highWaterMark: P.FILE_CHUNK_BYTES, ...(f.off ? { start: f.off } : {}) });
       for await (const chunk of stream) {
         while (this.outgoing.has(id) && ws && ws.readyState === ws.OPEN && ws.bufferedAmount > HIGH_WATER) {
           await new Promise((r) => setTimeout(r, 10));
         }
         if (!this.outgoing.has(id) || !ws || ws.readyState !== ws.OPEN) return stream.destroy();
         hash.update(chunk);
-        this.server.sendToClient({ t: P.T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64') });
+        this.server.sendToClient({ t: P.T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64'), ...(first && f.off ? { off: f.off } : {}) });
+        first = false;
         awake.touch(); // stay awake while the bytes go (shared/awake.js)
         f.sent += chunk.length;
         if (seq % 64 === 0) this._changed();

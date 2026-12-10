@@ -12,6 +12,8 @@ const fs = require('fs');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { streamPressure, receiverHook } = require('../shared/fastfile.js');
+const { plan } = require('../shared/fx2-engine.js');
+const { propose } = require('../shared/file-resume.js');
 const { receivedDir, fileIdentity, statIdentity, sameFile, placedIdentity, placeFile, removePlaced } = require('../shared/received.js');
 
 const receiveHistory = require('../shared/receive-history.js');
@@ -50,7 +52,7 @@ class FileRecv {
     this.expected = new Map(); // batch (fclip id) → {dir, bytes} chosen when this PC pasted
     // Send files batches that didn't finish (paused, cut off): their folders, so the rest (file.offer
     // cont: the first batch's id, shared/outbox.js) goes into them, not into "Photos 2".
-    this.kept = new Map(); // first batch id → {dir, tops, placed, at}
+    this.kept = new Map(); // first batch id → {dir, tops, placed, receipts, files, at}
     this.cancelledBatches = new Map();
     const link = this.link;
     link.on(T.FCLIP_GONE, (m, ws) => {
@@ -58,6 +60,7 @@ class FileRecv {
       if (receiveHistory.withdrawPaste(this.cancelledBatches, m.id, this.batches.get(m.id))) this.expected.delete(m.id);
     });
     link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
+    link.on(T.FILE_RESUME, (m) => this._resume(m));
     link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
     link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
     link.on(T.FILE_CANCEL, (m, ws) => {
@@ -70,7 +73,7 @@ class FileRecv {
         if (m.pause) return this._paused(m.batch);
         receiveHistory.retire(this.cancelledBatches, m.batch, b.kind, b.ids);
         this.batches.delete(m.batch);
-        if (b.cont && this.kept.get(b.cont)?.placed === b.placed) this.kept.delete(b.cont);
+        if (b.cont && this.kept.get(b.cont)?.placed === b.placed) this._dropKept(b.cont);
         for (const file of this.bfiles.values()) if (file.batch === m.batch) this._batchFail(file, null);
         link.send({ t: T.FILES_DONE, batch: m.batch, ok: false, cancelled: true, files: b.ok });
         this.onBatchStopped?.(b);
@@ -83,7 +86,7 @@ class FileRecv {
     });
     const endSession = () => {
       this.cancelledBatches.clear();
-      for (const [batch, b] of this.batches) this._keep(batch, b);
+      for (const [batch, b] of this.batches) this._keep(batch, b, this._collectPartials(b));
       this.batches.clear(); // cleanup cannot settle the old batch on a replacement peer
       for (const id of [...this.files.keys()]) this._drop(id);
       for (const f of [...this.bfiles.values()]) this._batchFail(f, null);
@@ -138,8 +141,17 @@ class FileRecv {
   _chunk(m) {
     const f = this.files.get(m.id) || this.bfiles.get(m.id);
     if (!f || f.done || m.seq !== f.seq || (typeof m.data !== 'string' && !Buffer.isBuffer(m.data))) return;
+    if (f.proposed && !f.checked) { // the first byte says where it starts: not our boundary = start over
+      f.checked = true;
+      if (Number(m.off) !== f.expectedOff) {
+        f.base = 0;
+        f.have = null;
+        f.hash = crypto.createHash('sha256');
+        try { fs.truncateSync(f.tmp, 0); } catch (_) { /* not there yet */ }
+      }
+    }
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
-    if (buf.length > f.size - f.got) return this._fileFail(f, 'size mismatch');
+    if (buf.length > f.size - (f.base || 0) - f.got) return this._fileFail(f, 'size mismatch');
     if (!f.out && !this._open(f)) return;
     f.seq++;
     f.got += buf.length;
@@ -159,7 +171,7 @@ class FileRecv {
     f.done = true;
     f.out.once('close', () => {
       if (this.files.get(f.id) !== f) return;
-      const ok = f.got === f.size && (f.verified || f.hash.digest('hex') === m.sha256);
+      const ok = (f.base || 0) + f.got === f.size && (f.verified || f.hash.digest('hex') === m.sha256);
       if (!ok) {
         this._finish(f, false, 'checksum mismatch');
         return;
@@ -177,13 +189,15 @@ class FileRecv {
 
   _open(f) {
     try {
-      f.out = fs.createWriteStream(f.tmp, { flags: 'wx' });
+      // A resumed file keeps its bytes: open at the boundary, not truncating.
+      const exists = f.tmp && fs.existsSync(f.tmp);
+      f.out = fs.createWriteStream(f.tmp, exists ? { flags: 'r+', start: f.base || 0 } : { flags: 'wx' });
       f.out.once('finish', () => {
         try { f.completedIdentity = statIdentity(fs.fstatSync(f.out.fd)); }
         catch { /* placement requires a completed source */ }
       });
       f.out.on('error', (e) => this._fileFail(f, e.message));
-      f.out.once('close', () => { if (f.removed) removeTemp(f); });
+      f.out.once('close', () => { if (f.removed && !f.keepStage) removeTemp(f); });
       return true;
     } catch (e) {
       this._fileFail(f, e.message);
@@ -295,7 +309,7 @@ class FileRecv {
       const was = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { batch: m.batch, ids: new Set(), conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: was ? was.tops : new Map(), paths: new Set(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), cont: was ? m.cont : '', total, got: 0, at: Date.now() };
+      b = { batch: m.batch, ids: new Set(), conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: was ? was.tops : new Map(), paths: new Set(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), cont: was ? m.cont : '', previous: was, total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
       if (pasted) this.expected.delete(m.batch);
     }
@@ -307,7 +321,7 @@ class FileRecv {
     const segs = rel.split('/');
     // The rest of a paused or cut-off batch resends only files that never arrived, so a file of its
     // own name here now is another one (sent meanwhile): this one gets a new name, nothing is replaced.
-    if (b.cont && segs.length === 1 && b.tops.has(segs[0])) {
+    if (b.cont && segs.length === 1 && b.tops.has(segs[0]) && !b.previous?.files?.has(rel)) {
       const old = path.join(b.dir, b.tops.get(segs[0]));
       if (fs.existsSync(old)) { b.tops.delete(segs[0]); const i = b.placed.indexOf(old); if (i >= 0) b.placed.splice(i, 1); }
     }
@@ -320,16 +334,28 @@ class FileRecv {
     const final = path.join(b.dir, b.tops.get(segs[0]), ...segs.slice(1));
     if (b.paths.has(final.toLowerCase())) { this._batchStep(m.batch, false); return refuse('bad_message'); }
     b.paths.add(final.toLowerCase());
-    const tmp = final + '.' + crypto.randomBytes(16).toString('hex') + '.macshare-part';
-    try {
-      fs.mkdirSync(path.dirname(tmp), { recursive: true });
-    } catch (e) {
-      this._batchStep(m.batch, false);
-      return refuse('not_allowed');
+    const rec = b.previous?.files?.get(rel) || null;
+    const resume = rec && rec.final === final ? propose(rec, { from: b.from, rel, size }) : null;
+    let tmp;
+    if (resume) {
+      b.previous.files.delete(rel);
+      rec.used = true;
+      tmp = rec.tmp;
+    } else {
+      if (rec) { b.previous.files.delete(rel); this._dropRecord(rec); }
+      tmp = final + '.' + crypto.randomBytes(16).toString('hex') + '.macshare-part';
+      try {
+        fs.mkdirSync(path.dirname(tmp), { recursive: true });
+      } catch (e) {
+        this._batchStep(m.batch, false);
+        return refuse('not_allowed');
+      }
     }
     // The Mac offers a whole folder at once: the file is opened with its first chunk.
-    this.bfiles.set(m.id, { id: m.id, batch: m.batch, name: segs[segs.length - 1], size, final, tmp, got: 0, seq: 0, hash: crypto.createHash('sha256'), out: null, done: false });
-    this.link.send({ t: T.FILE_ACCEPT, id: m.id });
+    const f = { id: m.id, batch: m.batch, rel, name: segs[segs.length - 1], size, final, tmp, got: 0, seq: 0, hash: (resume && rec.hash) || crypto.createHash('sha256'), out: null, done: false };
+    if (resume) Object.assign(f, { proposed: resume, expectedOff: rec.off, base: rec.off });
+    this.bfiles.set(m.id, f);
+    this.link.send({ t: T.FILE_ACCEPT, id: m.id, ...(resume ? { resume } : {}) });
     this.onChange();
   }
 
@@ -339,7 +365,7 @@ class FileRecv {
     if (!f.out && !this._open(f)) return; // an empty file
     f.out.once('close', async () => {
       if (this.bfiles.get(f.id) !== f) return;
-      if (f.got !== f.size || (!f.verified && f.hash.digest('hex') !== m.sha256)) return this._batchFail(f, f.got !== f.size ? 'size mismatch' : 'checksum mismatch');
+      if ((f.base || 0) + f.got !== f.size || (!f.verified && f.hash.digest('hex') !== m.sha256)) return this._batchFail(f, (f.base || 0) + f.got !== f.size ? 'size mismatch' : 'checksum mismatch');
       const batch = this.batches.get(f.batch);
       const top = batch && path.join(batch.dir, path.relative(batch.dir, f.final).split(path.sep)[0]);
       const folder = top && top !== f.final ? fileIdentity(top) : null;
@@ -366,11 +392,92 @@ class FileRecv {
     f.out.end();
   }
 
-  // A Send files batch not finished: its folders, for the rest.
-  _keep(batch, b) {
-    if (b.kind !== 'send') return;
-    this.kept.set(b.cont || batch, { dir: b.dir, tops: b.tops, placed: b.placed, receipts: b.receipts, at: Date.now() });
-    for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this.kept.delete(k);
+  // A Send files batch not finished: its folders, for the rest. records: rel -> what a continuation
+  // may skip (partial files still on disk).
+  _keep(batch, b, records = null) {
+    if (b.kind !== 'send' || b.saved) return;
+    const files = new Map(b.previous?.files || []);
+    for (const [rel, rec] of records || []) files.set(rel, rec);
+    b.saved = { dir: b.dir, tops: b.tops, placed: b.placed, receipts: b.receipts, files, at: Date.now() };
+    this.kept.set(b.cont || batch, b.saved);
+    for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this._dropKept(k);
+  }
+
+  // Forget a kept batch: its kept partial files go too (they are in memory only).
+  _dropKept(key) {
+    const v = this.kept.get(key);
+    if (!v) return;
+    this.kept.delete(key);
+    for (const rec of v.files?.values() || []) this._dropRecord(rec);
+  }
+
+  _dropRecord(rec) {
+    if (!rec || rec.used) return;
+    rec.used = true;
+    try { fs.rmSync(rec.tmp, { force: true }); } catch (_) { /* gone */ }
+  }
+
+  // A file of a batch that got bytes but did not finish: its complete leading ranges, hashed from
+  // what is on disk. The tmp stays for the continuation.
+  _partialRecord(f, b) {
+    if (!f || f.done || !f.tmp || !(f.got > 0) || f.keepStage) return null;
+    const ranges = plan(f.size);
+    let fd = null, len = 0;
+    try {
+      if (f.out && f.out.fd !== undefined) { fd = f.out.fd; len = fs.fstatSync(fd).size; }
+      else { fd = fs.openSync(f.tmp, 'r'); len = fs.fstatSync(fd).size; }
+    } catch (_) { return null; }
+    const hashes = [];
+    const whole = crypto.createHash('sha256');
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let k = 0;
+    try {
+      while (k < ranges.length && ranges[k].off + ranges[k].len <= len) {
+        const r = ranges[k];
+        const h = crypto.createHash('sha256');
+        let left = r.len, pos = r.off;
+        while (left > 0) {
+          const n = fs.readSync(fd, buf, 0, Math.min(buf.length, left), pos);
+          if (!n) break;
+          h.update(buf.subarray(0, n));
+          whole.update(buf.subarray(0, n));
+          pos += n; left -= n;
+        }
+        if (left) break;
+        hashes.push(h.digest('hex'));
+        k++;
+      }
+    } catch (_) { return null; } finally { if (!f.out || f.out.fd === undefined) try { fs.closeSync(fd); } catch (_) {} }
+    if (!k || k >= ranges.length) return null;
+    return { rel: f.rel, from: b.from, size: f.size, k, hashes, off: ranges[k].off, tmp: f.tmp, final: f.final, hash: whole, at: Date.now() };
+  }
+
+  _collectPartials(b) {
+    const records = new Map();
+    for (const f of this.bfiles.values()) {
+      if (f.batch !== b.batch) continue;
+      const rec = this._partialRecord(f, b);
+      if (!rec) continue;
+      f.keepStage = true;
+      records.set(rec.rel, rec);
+    }
+    return records;
+  }
+
+  // file.resume: the sender checked what we proposed and starts at off. Anything else (another
+  // offset, or the first byte without it) restarts the file from 0.
+  _resume(m) {
+    const f = this.bfiles.get(m.id) || this.files.get(m.id);
+    if (!f || !f.proposed) return;
+    if (Number(m.off) === f.expectedOff) {
+      f.have = f.proposed;
+      f.resumeOk = true;
+      return;
+    }
+    f.base = 0;
+    f.have = null;
+    f.hash = crypto.createHash('sha256');
+    try { fs.truncateSync(f.tmp, 0); } catch (_) { /* not there yet */ }
   }
 
   // file.cancel {pause}: the batch ends here without a files.done (the sender let it go), its
@@ -378,8 +485,9 @@ class FileRecv {
   _paused(batch) {
     const b = this.batches.get(batch);
     if (!b) return;
+    const records = this._collectPartials(b);
     this.batches.delete(batch);
-    this._keep(batch, b);
+    this._keep(batch, b, records);
     for (const f of this.bfiles.values()) if (f.batch === batch) this._batchFail(f, null);
     this.onBatchStopped?.(b);
     this.last = { name: b.placed.length === 1 ? path.basename(b.placed[0]) : b.placed.length + ' items', ok: true, text: 'Paused', at: Date.now() };
@@ -394,7 +502,7 @@ class FileRecv {
     this.bfiles.delete(f.id);
     f.removed = true;
     if (f.out) f.out.destroy();
-    removeTemp(f);
+    if (!f.keepStage) removeTemp(f);
     if (error) this.link.send({ t: T.FILE_DONE, id: f.id, ok: false, error });
     this._batchStep(f.batch, false);
   }
@@ -408,7 +516,7 @@ class FileRecv {
     if (b.done < b.count) return this.onChange();
     this.batches.delete(batch);
     if (b.ok < b.count) this._keep(batch, b);
-    else if (b.cont) this.kept.delete(b.cont);
+    else if (b.cont) this._dropKept(b.cont);
     this.link.send({ t: T.FILES_DONE, batch, ok: b.ok === b.count, where: b.dir, files: b.ok });
     if (b.kind === 'backup') { if (this.onBackup) this.onBackup({ batch, ok: b.ok === b.count, placed: b.placed }); return this.onChange(); } // quiet: Photo backup files it
     const name = b.placed.length === 1 ? path.basename(b.placed[0]) : b.placed.length + ' items';

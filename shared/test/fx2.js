@@ -51,8 +51,11 @@ function receiver(name) {
   };
   r.hook = receiverHook({
     find: (id) => r.files.get(id),
-    end: (f) => f.out.end(() => { r.files.delete(f.id); r.done.set(f.id, { ok: true, verified: f.verified, data: fs.readFileSync(f.tmp) }); }),
-    fail: (f, why) => { f.out.destroy(); r.files.delete(f.id); r.done.set(f.id, { ok: false, why }); },
+    end: (f) => {
+      const done = () => { r.files.delete(f.id); r.done.set(f.id, { ok: true, verified: f.verified, data: fs.readFileSync(f.tmp) }); };
+      if (f.out) f.out.end(done); else done();
+    },
+    fail: (f, why) => { if (f.out) f.out.destroy(); r.files.delete(f.id); r.done.set(f.id, { ok: false, why }); },
   });
   r.deliver = (m) => {
     if (m.t === T.FILE_CHUNK) {
@@ -194,6 +197,48 @@ async function arrived(to, id, p) {
       await assert.rejects(pk, /Cancelled/);
       await send(guest, host, 'after', small);
       await arrived(host, 'after', small);
+    } finally {
+      close();
+    }
+  }
+
+  // A resumed fx2 file: the receiver kept ranges 0-1 of a four-range file and proposes their
+  // hashes; the sender checks them and serves only ranges 2-3.
+  {
+    const { host, guest, close } = await pair();
+    try {
+      const big = file('resume.bin', 30 * 1024 * 1024 + 7);
+      const src = fs.readFileSync(big);
+      const ranges = plan(src.length);
+      assert.strictEqual(ranges.length, 4, 'four ranges');
+      const h = ranges.map((r) => crypto.createHash('sha256').update(src.subarray(r.off, r.off + r.len)).digest('hex'));
+      const tmp = path.join(dir, 'resumed.part');
+      fs.writeFileSync(tmp, src.subarray(0, ranges[2].off));
+      host.rx.files.set('res', { id: 'res', tmp, size: src.length, got: 0, seq: 0, have: h.slice(0, 2), out: null });
+      let counted = 0;
+      const sha256 = await guest.fx.send('res', big, src.length, (n) => { counted += n; }, h.slice(0, 2));
+      assert.ok(counted > 0 && counted < src.length, `only ranges 2-3 went (${counted} of ${src.length})`);
+      const end = { t: T.FILE_END, id: 'res', sha256, ...guest.fx.endFields('res') };
+      assert.deepStrictEqual(end.fx2, h, 'file.end carries every range’s hash');
+      guest.send(end);
+      await until(() => host.rx.done.has('res'), 'the resumed file settles');
+      const d = host.rx.done.get('res');
+      assert.ok(d.ok, d.why || 'ok');
+      assert.ok(d.data.equals(src), 'the final file equals the source');
+      // A resumed GET the other way: the host serves only ranges 2-3.
+      const ptmp = path.join(dir, 'resumed-pull.part');
+      fs.writeFileSync(ptmp, src.subarray(0, ranges[2].off));
+      guest.rx.files.set('pres', { id: 'pres', tmp: ptmp, size: src.length, got: 0, seq: 0, have: h.slice(0, 2), out: null });
+      let got = 0;
+      const ph = await host.fx.send('pres', big, src.length, (n) => { got += n; }, h.slice(0, 2));
+      assert.ok(got > 0 && got < src.length, `the GET served only ranges 2-3 (${got} of ${src.length})`);
+      const pend = { t: T.FILE_END, id: 'pres', sha256: ph, ...host.fx.endFields('pres') };
+      assert.deepStrictEqual(pend.fx2, h, 'the GET’s file.end carries every range’s hash');
+      host.send(pend);
+      await until(() => guest.rx.done.has('pres'), 'the pulled file settles');
+      const pd = guest.rx.done.get('pres');
+      assert.ok(pd.ok, pd.why || 'ok');
+      assert.ok(pd.data.equals(src), 'the pulled file equals the source');
     } finally {
       close();
     }
