@@ -15,7 +15,7 @@
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const { existsSync } = require('node:fs');
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeImage, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const I18n = require('../shared/i18n.js');
@@ -26,6 +26,7 @@ const { uhidKey } = require('../shared/uhidkbd.js');
 const { KeyState, ANDROID } = require('./android-keys');
 const chat = require('../shared/phonechat.js');
 const { MirrorSave } = require('../shared/mirror-save.js');
+const { MirrorDrag } = require('../shared/mirror-drag.js');
 const { DockStub, addToDock } = require('./dockstub');
 const { AppPanel } = require('./app-panel.js');
 const { startApp } = require('../shared/appstart.js');
@@ -120,9 +121,15 @@ class PhoneViews extends EventEmitter {
       popup: (key, vars) => this.bridge.emit('popup', 'away', { key, vars }),
       name: () => (this.server.current && this.server.current.name) || this._i18n().t('Phone'),
     });
+    // A file dragged out of the mirror: only the one the phone names (phone.drag.file) starts a
+    // native drag here. shared/mirror-drag.js keeps it apart from the phone's file offers.
+    this.mirrorDrag = new MirrorDrag({ nativeImage, icon: path.join(__dirname, 'assets/sidebar-icon@2x.png') });
+    server.on(`t:${T.PHONE_DRAG_FILE}`, (m) => this.mirrorDrag.note(m));
+    server.on('closed', () => this.mirrorDrag.clear());
     ipcMain.on('phoneview:in', (e, m) => {
       const v = [...this.views.values()].find((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender);
       if (!v || (v.ipadOwner && (v.ending || e.senderFrame !== e.sender.mainFrame))) return;
+      if (m && m.t === 'dragOut') { this.mirrorDrag.drag(v.win.webContents); return; }
       if (this.saver.handle(v.id, m)) return;
       if (m && typeof m === 'object') this._input(v, m);
     });
@@ -998,6 +1005,8 @@ class PhoneViews extends EventEmitter {
         break;
       }
       case 'touch': // a finger (pointer ≥ 0) or the mouse (-1) at video coordinates
+        // A gesture holds a file only while it lasts: the phone names it again for the next one.
+        if (m.action === ACTION.DOWN || m.action === ACTION.UP) this.mirrorDrag.clear();
         if (!size || (m.action === ACTION.HOVER_MOVE && (this.getSettings().phone || {}).hover === false)) return; // Phone › Hover off (#330)
         s.touch(m.action | 0, Math.max(-3, Math.min(9, m.pointer | 0)), num(m.x), num(m.y), size.width, size.height,
           m.action === ACTION.UP ? 0 : 1, m.actionButton | 0, m.buttons | 0);

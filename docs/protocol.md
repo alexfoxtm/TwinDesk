@@ -195,7 +195,8 @@ Node lane on the other is fine. Mesh uses the Node lane, one per device session.
 
 ### Before 2.5: file.chunk and fx
 
-`file.offer`, `accept`, `end`, `done` and `cancel` are control messages on the session.
+`file.offer`, `accept`, `end`, `done` and `cancel` are control messages on the session. `phone.drag.file`
+(below) is not an offer: it names the one file a mirror drag holds.
 
 - **file.chunk:** the bytes as base64 in 64 KB `file.chunk` messages on the session itself. This is
   always available, and it's what Bluetooth and links made by `shared/netlink.js` use.
@@ -259,6 +260,17 @@ computer sends `net.need {why}`, and the app moves the session onto the network 
 TwinDesk opens. The held offer then goes on the moved session. Nothing in 5 minutes: it goes through
 Bluetooth as `file.chunk`. Off screen or out of focus the app moves the session back onto its Bluetooth
 pipe the same way (`hello {resume}` over the pipe), so neither move ends the session.
+
+### Dragging a file out of the phone mirror
+
+`phone.drag.file` (phone → computer) names the one file held by the drag gesture in its mirrored
+screen: `{name, data?}`. `name` is the file's name and `data` is the file's bytes (base64). A
+`path` in the message is ignored, so the phone cannot name a file already on this computer. The
+computer writes `data` under its own temp directory and starts a native drag only for that file,
+when the pointer leaves the picture with the button held. No `name`, or no `data`: nothing is
+held, so no drag starts. An older phone sends nothing, so the window
+behaves as before. It never uses a `file.offer` from the same phone for this: an offer is an
+independent transfer. Dropping files onto the mirror (computer → phone) is unchanged.
 
 ### Fast files on a link made for them
 
