@@ -417,7 +417,7 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Shares this phone’s screen in a window there.": "Bu telefonun ekranını orada bir pencerede paylaşır.",
   "Sharing the screen requires a secure connection. Set it up under Connection.": "Ekran paylaşımı güvenli bir bağlantı gerektirir. Bağlantı altında kurun.",
   "Sharing this screen": "Bu ekran paylaşılıyor",
-  "Shortcut links include this device’s access key. Anyone with a link can use it on your network. Forgetting this device revokes them.": "Kestirme bağlantıları bu cihazın erişim anahtarını içerir. Bağlantıya sahip herkes onu ağınızda kullanabilir. Bu cihazı unutmak onları iptal eder.",
+  "Shortcut links include this {device}’s access key. Anyone with a link can use it on your network. Forgetting this {device} revokes them.": "Kestirme bağlantıları bu {device} üzerindeki erişim anahtarını içerir. Bağlantıya sahip herkes onu ağınızda kullanabilir. Bu {device} unutulursa bağlantılar iptal edilir.",
   "Shortcuts": "Kısayollar",
   "Show": "Göster",
   "Show previews": "Önizlemeleri göster",

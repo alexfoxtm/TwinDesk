@@ -428,7 +428,7 @@ window.TwinDeskWeb = { lang: 'es', messages: {
   "Shares this phone’s screen in a window there.": "Comparte la pantalla de este teléfono en una ventana allí.",
   "Sharing the screen requires a secure connection. Set it up under Connection.": "Compartir la pantalla requiere una conexión segura. Configúrala en Conexión.",
   "Sharing this screen": "Compartiendo esta pantalla",
-  "Shortcut links include this device’s access key. Anyone with a link can use it on your network. Forgetting this device revokes them.": "Los enlaces de atajos incluyen la clave de acceso de este dispositivo. Cualquiera con un enlace puede usarlo en tu red. Olvidar este dispositivo los revoca.",
+  "Shortcut links include this {device}’s access key. Anyone with a link can use it on your network. Forgetting this {device} revokes them.": "Los enlaces de atajos incluyen la clave de acceso de este {device}. Cualquiera con un enlace puede usarlo en tu red. Olvidar este {device} los revoca.",
   "Shortcuts": "Atajos",
   "Show": "Mostrar",
   "Show previews": "Mostrar vistas previas",
