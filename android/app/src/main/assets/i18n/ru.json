@@ -825,7 +825,7 @@
   "Send clipboard": "Отправить буфер обмена",
   "Send files": "Отправить файлы",
   "Send files between this phone and {name}.": "Отправляйте файлы между этим телефоном и {name}.",
-  "Send from this device": "Отправлять с этого устройства",
+  "Send from this {device}": "Отправлять с этого {device}",
   "Send screenshots to {name}": "Отправлять снимки экрана на {name}",
   "Send the clipboard now": "Отправить буфер обмена сейчас",
   "Send to {name}": "Отправить на {name}",

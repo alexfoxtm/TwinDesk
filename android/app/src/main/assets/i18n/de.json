@@ -1033,7 +1033,7 @@
   "Send clipboard": "Zwischenablage senden",
   "Send files": "Dateien senden",
   "Send files between this phone and {name}.": "Sende Dateien zwischen diesem Smartphone und {name}.",
-  "Send from this device": "Von diesem Gerät senden",
+  "Send from this {device}": "Von diesem {device} senden",
   "Send screenshots to {name}": "Bildschirmfotos an {name} senden",
   "Send the clipboard now": "Zwischenablage jetzt senden",
   "Send to": "Senden an",

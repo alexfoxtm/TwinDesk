@@ -90,6 +90,11 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     assert.ok(!generated.includes(line(en, 'Pairing with {name}', 'Connection')), `${en} kept Pairing with {name}`);
     assert.ok(!generated.includes(line(en, 'Pairing with {name}', 'Overview')), `${en} kept Pairing with {name}`);
   }
+  // A title that names this phone with {device} stays findable and passes the word the page passes.
+  // A title with a device's name in it ({name}) is still not a setting to look for.
+  assert.ok(generated.includes('        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),'), 'ReZume’s send switch left phone search');
+  assert.ok(!/^ {8}Entry\("[^"]*\{(?!device\})/m.test(generated), 'a title with a device’s name was indexed');
+  assert.ok([...generated.matchAll(/^ {8}Entry\("[^"]*\{device\}[^"]*", \{ tr\(("[^"]*")(.*?)\) \}/gm)].every((m) => m[2] === ', "device" to "phone"'), 'a {device} title must pass the phone word');
 }
 
 // The phones' copies.

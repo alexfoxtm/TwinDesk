@@ -18,10 +18,11 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // own code. Each page's composable (MainActivity's `Tab.X -> XPage(...)`) and the composables it
 // calls, and theirs, are followed, so a row is listed under the page it shows on (the first, if
 // more than one), except Screen and Messages, which PeerPage also shows on Overview. A name with a
-// {placeholder} (a device's, an app's) isn't a setting to look for. Overview and Connection both
-// render OverviewPage, and Overview is walked first, so the names below are skipped there and filed
-// on Connection. An untitled MacCard, or one whose first argument is not a tr("...") literal, clears
-// the current group.
+// {placeholder} (a device's, an app's) isn't a setting to look for; one whose only placeholder is
+// {device}, filled with the fixed word "phone", is, and its entry passes the same word. Overview
+// and Connection both render OverviewPage, and Overview is walked first, so the names below are
+// skipped there and filed on Connection. An untitled MacCard, or one whose first argument is not a
+// tr("...") literal, clears the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
 // Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
@@ -70,14 +71,18 @@ function functions(code) {
   return out;
 }
 
-// The tr("...") literal at i, or null when the first argument is not one.
-function trArg(body, i) {
+// What a title that says "this {device}" passes to tr() on the phone.
+const PHONE = ', "device" to "phone"';
+
+// The tr("...") literal at i, or null when the first argument is not one. `at`, when given, gets
+// the index just after the literal's closing quote.
+function trArg(body, i, at) {
   while (i < body.length && (body[i] === ' ' || body[i] === '\n' || body[i] === '\r' || body[i] === '\t')) i++;
   if (!body.startsWith('tr("', i)) return null;
   let s = '';
   for (let j = i + 4; j < body.length; j++) {
     if (body[j] === '\\') { s += body[j] + (body[++j] || ''); continue; }
-    if (body[j] === '"') return JSON.parse('"' + s + '"');
+    if (body[j] === '"') { if (at) at.end = j + 1; return JSON.parse('"' + s + '"'); }
     s += body[j];
   }
   return null;
@@ -94,11 +99,13 @@ function settings(already) {
   const roots = [...code.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
   const seen = new Set(already);
   const out = [];
-  const add = (t, page, card) => {
-    if (t.includes('{') || t.length > 80 || seen.has(t)) return;
+  const add = (t, page, card, args = '') => {
+    // {device} alone, filled with "phone" in the call itself, is a fixed word, not a device's name.
+    const phone = args === PHONE && /^[^{]*\{device\}[^{]*$/.test(t);
+    if ((t.includes('{') && !phone) || t.length > 80 || seen.has(t)) return;
     if (page === 'Overview' && CONNECTION_LABELS.has(t)) return;
     seen.add(t);
-    out.push({ t, page, card });
+    out.push({ t, page, card, args: phone ? PHONE : '' });
   };
   for (const [page, root] of roots) {
     const visited = new Set();
@@ -114,9 +121,11 @@ function settings(already) {
       let m;
       while ((m = re.exec(body))) {
         if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
-        const title = trArg(body, m.index + m[0].length);
-        if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, ''); }
-        else if (title !== null) add(title, page, card);
+        const at = {};
+        const title = trArg(body, m.index + m[0].length, at);
+        const args = title !== null && body.startsWith(PHONE + ')', at.end) ? PHONE : '';
+        if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
+        else if (title !== null) add(title, page, card, args);
       }
       for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
     }
@@ -141,7 +150,7 @@ function make() {
   L.push('');
   L.push('    // Each setting on the pages (found in the app’s own code), after the entries above.');
   L.push('    val SETTINGS = listOf(');
-  for (const e of settings(S.forApp('android').map((x) => x.t))) L.push(`        Entry(${q(e.t)}, { tr(${q(e.t)}) }, ${q(e.card)}, ${q(e.page)}, ""),`);
+  for (const e of settings(S.forApp('android').map((x) => x.t))) L.push(`        Entry(${q(e.t)}, { tr(${q(e.t)}${e.args || ''}) }, ${q(e.card)}, ${q(e.page)}, ""),`);
   L.push('    )');
   L.push('');
   const syn = Object.entries(S.SYN);

@@ -825,7 +825,7 @@
   "Send clipboard": "Enviar área de transferência",
   "Send files": "Enviar arquivos",
   "Send files between this phone and {name}.": "Envie arquivos entre este celular e {name}.",
-  "Send from this device": "Enviar deste dispositivo",
+  "Send from this {device}": "Enviar deste {device}",
   "Send screenshots to {name}": "Enviar capturas de tela para {name}",
   "Send the clipboard now": "Enviar a área de transferência agora",
   "Send to {name}": "Enviar para {name}",

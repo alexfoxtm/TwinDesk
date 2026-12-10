@@ -1068,7 +1068,7 @@
   "Send clipboard": "שלח לוח העתקה",
   "Send files": "שלח קבצים",
   "Send files between this phone and {name}.": "שלח קבצים בין הטלפון הזה ל-{name}.",
-  "Send from this device": "שלח ממכשיר זה",
+  "Send from this {device}": "שלח מה-{device} הזה",
   "Send screenshots to {name}": "שלח צילומי מסך ל-{name}",
   "Send the clipboard now": "שלח את לוח ההעתקה עכשיו",
   "Send to": "שלח אל",
