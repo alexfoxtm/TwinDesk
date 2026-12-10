@@ -647,6 +647,9 @@ class PhoneViews extends EventEmitter {
     // The title bar's side panel button: Phone › Side panel, at hand in every phone window.
     if (m.t === 'sidePanel') {
       const ph = this.getSettings().phone;
+      // A Bottom bar choice stays: the side panel is a layout of the other two modes, and this
+      // button must not quietly replace the bottom bar the person picked.
+      if (ph.controls === 'bottom') return;
       ph.controls = ph.controls === 'side' ? 'top' : 'side';
       this.bridge.emit('save');
       this.applyControls();
