@@ -54,6 +54,7 @@ UI.tab({
     }, 'small');
     const canRemove = () => !!(UI.state && UI.state.hub && UI.state.hub.perm && UI.state.hub.perm.media && UI.state.hub.perm.media.remove);
     const samePhone = (a, b) => !!a && !!b && a.deviceId === b.deviceId && a.session === b.session;
+    const mediaReady = (s = UI.state) => UI.hubReady(s, 'media') && !UI.onBle(s);
     const canTrash = () => canRemove() && !!(UI.state && UI.state.hub && UI.state.hub.perm && UI.state.hub.perm.media && UI.state.hub.perm.media.trash);
     const status = el('span', { class: 'hint hub-media-status', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
     const daySelect = el('select', { class: 'hub-media-day-select', attrs: { 'aria-label': tr('Loaded day to select'), 'aria-describedby': 'hub-media-limit', 'data-literal': '' } });
@@ -79,7 +80,7 @@ UI.tab({
     function paintAlbums() {
       albumList.hidden = !albums.length;
       wrap.classList.toggle('with-albums', !!albums.length);
-      if (!albums.length) return;
+      if (!albums.length) { albumList.replaceChildren(); return; }
       const total = albums.reduce((a, x) => a + x.n, 0);
       const row = (id, name, n, cover) => {
         const pic = el('span', { class: 'hub-album-pic' + (cover ? '' : ' all') });
@@ -578,7 +579,7 @@ UI.tab({
       }
       clearTimeout(thumbTimer);
       thumbTimer = setTimeout(() => {
-        if (UI.onBle(UI.state)) return; // over Bluetooth: none
+        if (!mediaReady()) return; // over Bluetooth, or gone: none
         const ids = [...visible].filter((id) => !thumbs.has(id));
         // A little ahead too: the next row or two below.
         const last = items.findIndex((x) => x.id === [...visible].pop());
@@ -589,7 +590,7 @@ UI.tab({
       }, 120);
     }, { root: document.getElementById('content'), rootMargin: '200px 0px' });
     const askCovers = () => {
-      if (UI.onBle(UI.state) || !covers.size) return;
+      if (!mediaReady() || !covers.size) return;
       const ids = [...visible].filter((id) => !thumbs.get(id)).concat([...covers].filter((id) => !thumbs.get(id)));
       if (ids.length) UI.hubAsk({ t: 'media.thumb', ids });
     };
@@ -600,12 +601,12 @@ UI.tab({
     end.observe(sentinel);
 
     function page1() {
-      if (UI.onBle(UI.state)) return;
+      if (!mediaReady()) return;
       asking = true;
       UI.hubAsk({ t: 'media.list', kind, before: nextKey, n: 120, ...(album ? { album } : {}) });
     }
 
-    function reset(request = UI.hubReady(UI.state, 'media') && !UI.onBle(UI.state)) {
+    function reset(request = mediaReady()) {
       cancelDrag();
       resetZoom();
       items = [];
@@ -715,7 +716,7 @@ UI.tab({
       confirmBig = null;
       bigData = '';
       paintBig();
-      if (!it) return;
+      if (!it) { bigImg.removeAttribute('src'); return; }
       if (thumbs.get(it.id)) bigImg.src = thumbs.get(it.id); else bigImg.removeAttribute('src');
       bigName.textContent = it.name;
       bigSub.textContent = [new Date(it.at).toLocaleString(), it.w && it.h ? `${it.w} × ${it.h}` : '', UI.bytes(it.size || 0), it.album].filter(Boolean).join(', ');
@@ -793,7 +794,19 @@ UI.tab({
       thumbsPhone = null;
     }
 
+    // The phone's pictures leave with it: the grid, the album covers and the open picture. A
+    // reconnect starts empty, so it cannot show an old thumbnail before a new one arrives.
+    function clearGallery(request = false) {
+      view(null);
+      clearThumbs();
+      albums = [];
+      covers.clear();
+      paintAlbums();
+      reset(request);
+    }
+
     function currentMediaReply(m) {
+      if (!mediaReady()) return false; // gone, or over Bluetooth: a reply from before does not refill the page
       if (!samePhone(phoneOf(), m.phone) || (galleryPhone && !samePhone(galleryPhone, m.phone))) return false;
       if (!samePhone(thumbsPhone, m.phone)) {
         clearThumbs();
@@ -859,19 +872,14 @@ UI.tab({
     let saveKey = '';
     UI.onShown(page, (shown) => {
       if (!shown) { cancelDrag(); view(null); }
-      else if (UI.hubReady(UI.state, 'media') && !UI.onBle(UI.state) && !loaded) { loaded = true; reset(); UI.hubAsk({ t: 'media.albums' }); }
+      else if (mediaReady() && !loaded) { loaded = true; reset(); UI.hubAsk({ t: 'media.albums' }); }
     });
     paint();
     UI.onDeviceChange(() => { // another device: its photos, not the previous one's
-      view(null);
-      clearThumbs();
       album = '';
-      albums = [];
-      covers.clear();
       selecting = false;
-      loaded = !page.hidden && UI.hubReady(UI.state, 'media') && !UI.onBle(UI.state);
-      paintAlbums();
-      reset(loaded);
+      loaded = !page.hidden && mediaReady();
+      clearGallery(loaded);
       if (loaded) UI.hubAsk({ t: 'media.albums' });
     });
 
@@ -908,16 +916,14 @@ UI.tab({
       }
       const key = s.hub?.photoSaveKey || '';
       const owner = galleryPhone || thumbsPhone;
-      if (saveKey !== key || (owner && !samePhone(phoneOf(), owner))) {
+      const ready = mediaReady(s); // over Bluetooth: the Wi-Fi Direct note only
+      wrap.hidden = !ready;
+      if (!ready || saveKey !== key || (owner && !samePhone(phoneOf(), owner))) {
         saveKey = key;
         loaded = false;
-        view(null);
-        clearThumbs();
-        reset(false);
+        clearGallery();
       }
-      const ready = UI.hubReady(s, 'media') && !UI.onBle(s); // over Bluetooth: the Wi-Fi Direct note only
-      wrap.hidden = !ready;
-      if (!ready) { loaded = false; cancelDrag(); view(null); return; }
+      if (!ready) { cancelDrag(); return; }
       paintRemoveBtn();
       paintBig();
       if (!loaded) { loaded = true; reset(); UI.hubAsk({ t: 'media.albums' }); }

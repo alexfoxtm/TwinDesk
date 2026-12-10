@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Photos (shared/ui-media.js): Select mode local-calendar day selection over loaded items,
-// preserved flows, Remove disarming, and the 300-item selection cap.
+// preserved flows, Remove disarming, the 300-item selection cap, and thumbnail lifetime.
 // Run: node --test shared/test/ui-media.js
 'use strict';
 
@@ -153,6 +153,11 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     Object.defineProperty(node, 'className', {
       get() { return node._className; },
       set(v) { node._className = String(v || ''); node.classList.sync(node._className); },
+    });
+    if (node.tag === 'img') Object.defineProperty(node, 'src', {
+      get() { return node.attrs.src; },
+      set(v) { node.attrs.src = String(v); },
+      configurable: true,
     });
     for (const [k, v] of Object.entries(props)) {
       if (k === 'class') node.className = v;
@@ -574,6 +579,56 @@ test('PhoneHub and Photos never fall back to permanent delete on failed/unsuppor
   assert.equal(f.viewer.hidden, false);
   assert.deepEqual(f.tileIds(), ['i1']);
   assert.equal(f.status.textContent, '1 couldn’t be moved to Trash');
+});
+
+test('A phone disconnect drops its held thumbnails, and another phone keeps its own', () => {
+  const photo = { id: 'i1', video: false, at: localTs(2026, 11, 27, 12), name: 'IMG_1.jpg', size: 100 };
+  const old = 'data:image/jpeg;base64,QUFB';
+  const late = 'data:image/jpeg;base64,QkJC';
+  const fresh = 'data:image/jpeg;base64,Q0ND';
+  const tileSrc = (f, id) => f.tileById(id).querySelector('img').src;
+
+  // Another phone's Photos page, holding its own picture for the same media id.
+  const other = mountMedia({ deviceId: 'other-phone' });
+  other.deliverList([photo]);
+  other.deliverThumb({ id: photo.id, data: late });
+  assert.equal(tileSrc(other, photo.id), late);
+
+  const f = mountMedia();
+  f.deliverList([photo]);
+  f.deliverThumb({ id: photo.id, data: old });
+  f.tileById(photo.id).onclick();
+  assert.equal(tileSrc(f, photo.id), old);
+  assert.equal(f.bigImg.src, old);
+  f.deliverAlbums([{ id: '10', name: 'Camera', cover: 'c1' }]);
+  f.deliverThumb({ id: 'c1', data: old });
+  const coverHas = (page, needle) => [...page.albumList.querySelectorAll('[data-cover]')].some((p) => (p.style.backgroundImage || '').includes(needle));
+  assert.equal(coverHas(f, 'QUFB'), true, 'the album cover is showing');
+
+  // The phone goes away while its identity (device and session) stays: only connected turns false.
+  f.state.hub.connected = false;
+  f.render(f.state);
+  assert.equal(f.wrap.hidden, true, 'the page is unavailable');
+  assert.equal(f.viewer.hidden, true, 'the open picture closes');
+  assert.equal(f.bigImg.src, undefined, 'the viewer drops its picture');
+  assert.deepEqual(f.tileIds(), [], 'the grid drops its tiles');
+  assert.equal(coverHas(f, 'QUFB'), false, 'album covers are cleared');
+
+  // A reply during the gap is not kept for the reconnect.
+  f.deliverAlbums([{ id: '11', name: 'Late', cover: 'c2' }]);
+  f.deliverThumb({ id: 'c2', data: late });
+  assert.equal(coverHas(f, 'QkJC'), false, 'an albums reply while gone is ignored');
+  f.deliverThumb({ id: photo.id, data: late });
+  f.deliverList([photo]);
+
+  f.state.hub.connected = true;
+  f.render(f.state);
+  f.deliverList([photo]);
+  assert.equal(tileSrc(f, photo.id), undefined, 'the old thumbnail is not shown before a new one arrives');
+  f.deliverThumb({ id: photo.id, data: fresh });
+  assert.equal(tileSrc(f, photo.id), fresh, 'a fresh thumbnail paints');
+
+  assert.equal(tileSrc(other, photo.id), late, 'another phone keeps its own thumbnail');
 });
 
 function parseTransform(tr) {
