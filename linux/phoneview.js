@@ -431,11 +431,16 @@ class PhoneViews extends EventEmitter {
     this.views.set(id, v);
     win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => win.show());
+    const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
       for (const [ch, m] of v.queue.splice(0)) win.webContents.send(ch, m);
       win.webContents.send('phoneview:opts', { panel: this.getSettings().phone.panel !== false });
+      tellMinimized();
     });
+    win.on('minimize', tellMinimized);
+    win.on('restore', tellMinimized);
+    win.on('show', tellMinimized);
     win.on('focus', () => this.emit('focus'));
     win.on('blur', () => this.emit('focus'));
     win.on('move', () => this.emit('focus')); // moved to or off the crossing side (#356)

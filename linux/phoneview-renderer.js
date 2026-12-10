@@ -105,24 +105,56 @@
     return 'avc1.42e01f';
   }
 
+  // A minimized app keeps only its latest frame, painted on restore. A screen and a camera keep
+  // painting, and a recording is the canvas, which must stay current.
+  let minimized = false;
+  let heldFrame = null;
+  let rail = null;
+
+  function releaseHeldFrame() {
+    if (heldFrame) heldFrame.close();
+    heldFrame = null;
+  }
+
+  function paintFrame(frame) {
+    // A picture a little larger than the screen it shows (an iPhone's encoder pads to its blocks,
+    // without saying so in the stream): the screen's part only.
+    const fw = frame.displayWidth;
+    const fh = frame.displayHeight;
+    const crop = size && size.width <= fw && size.height <= fh && fw - size.width < 32 && fh - size.height < 32;
+    const cw = crop ? size.width : fw;
+    const ch = crop ? size.height : fh;
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+      fit();
+    }
+    ctx.drawImage(frame, 0, 0, cw, ch, 0, 0, cw, ch);
+    if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
+  }
+
+  function paintHeldFrame() {
+    if (!heldFrame) return;
+    try { paintFrame(heldFrame); } finally { releaseHeldFrame(); }
+  }
+
+  function skipMinimized() {
+    return minimized && kind !== 'camera' && !rail?.recording();
+  }
+
   function makeDecoder(codec) {
     if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch {}
+    releaseHeldFrame();
     decoder = new VideoDecoder({
       output: (frame) => {
-        // A picture a little larger than the screen it shows (an iPhone's encoder pads to its blocks,
-        // without saying so in the stream): the screen's part only.
-        const fw = frame.displayWidth;
-        const fh = frame.displayHeight;
-        const crop = size && size.width <= fw && size.height <= fh && fw - size.width < 32 && fh - size.height < 32;
-        const cw = crop ? size.width : fw;
-        const ch = crop ? size.height : fh;
-        if (canvas.width !== cw || canvas.height !== ch) {
-          canvas.width = cw;
-          canvas.height = ch;
-          fit();
+        if (kind === 'app' && minimized && !rail?.recording()) {
+          releaseHeldFrame();
+          heldFrame = frame;
+          if (!status.hidden) setStatus('');
+          return;
         }
-        ctx.drawImage(frame, 0, 0, cw, ch, 0, 0, cw, ch);
-        if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
+        releaseHeldFrame();
+        paintFrame(frame);
         frame.close();
         if (!status.hidden) setStatus('');
       },
@@ -139,10 +171,10 @@
         if (hwDecode) {
           hwDecode = false;
           console.warn('decoder: trying software decoding');
-          setTimeout(() => { makeDecoder(codec); waitingKey = true; needKey(); }, 0);
+          setTimeout(() => { makeDecoder(codec); waitingKey = true; if (!skipMinimized()) needKey(); }, 0);
           return;
         }
-        needKey();
+        if (!skipMinimized()) needKey();
       },
     });
     // No preference: many Linux setups have no hardware H.264 decoding (VA-API) for Chromium.
@@ -179,6 +211,7 @@
   });
 
   api.on('status', (s) => {
+    if (s.closed || s.error) releaseHeldFrame();
     if (s.via) {
       const el = document.getElementById('via');
       el.textContent = s.via === 'usb' ? 'USB' : 'Wi-Fi';
@@ -478,6 +511,11 @@
   if (swipeBtn) swipeBtn.onclick = () => api.send({ t: 'toggle', what: 'arrowSwipe' });
   api.on('opts', (m) => {
     if (!m) return;
+    if (typeof m.minimized === 'boolean') {
+      const was = minimized;
+      minimized = m.minimized;
+      if (was && !minimized && kind === 'app') paintHeldFrame();
+    }
     if (powerBtn && typeof m.screenOff === 'boolean') powerBtn.classList.toggle('active', m.screenOff);
     if (enterBtn && typeof m.enterSends === 'boolean') enterBtn.classList.toggle('active', m.enterSends);
     if (swipeBtn && typeof m.arrowSwipe === 'boolean') swipeBtn.classList.toggle('active', m.arrowSwipe);
@@ -507,7 +545,15 @@
   // The side rail (shared/mirror-rail.js): Screenshot, Record, volume, Rotate, Power; its button sits
   // next to Keep on top. Not in the hidden sound and mic windows.
   if (window.MirrorRail && kind !== 'sound' && kind !== 'mic' && kind !== 'netsound') {
-    const r = window.MirrorRail({ api, canvas, kind, sound: () => (actx && player ? { actx, node: player } : null) }).mount(null);
+    rail = window.MirrorRail({ api, canvas, kind, sound: () => (actx && player ? { actx, node: player } : null) });
+    // Screenshots and new recordings consume the canvas, including a static frame held while minimized.
+    for (const control of rail.controls) {
+      if (control.k !== 'shot' && control.k !== 'rec') continue;
+      const orig = control.el.onclick;
+      if (typeof orig === 'function') control.el.onclick = function (e) { paintHeldFrame(); return orig.call(this, e); };
+      control.el.addEventListener('click', paintHeldFrame, { capture: true });
+    }
+    const r = rail.mount(null);
     const pin = document.getElementById('b-pin');
     pin.parentNode.insertBefore(r.btn, pin);
   }
