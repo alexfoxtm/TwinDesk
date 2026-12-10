@@ -187,7 +187,7 @@ final class Screen: Feature {
         let px = measuredViewport ?? UIScreen.main.nativeBounds.size
         let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
         if core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
-                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true, "displayPicker": true])) {
+                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true, "displayPicker": true, "full": true])) {
             advertisedViewport = measuredViewport
         }
     }
@@ -399,6 +399,9 @@ final class Screen: Feature {
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
         switch t {
         case "screen.state":
+            // A pointer-only update (mac/pointer-feed.js) is the viewer's overlay, not a state
+            // change: pass it on without replacing the Mac's state.
+            if m["pointer"] != nil, m["on"] == nil { host?.post(m); return true }
             let was = state
             state = m
             host?.post(m)

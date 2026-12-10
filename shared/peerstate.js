@@ -61,6 +61,13 @@ function arrivalSocket(source) {
   return socketLive(source) ? source : null;
 }
 
+// A pointer-only screen.state (the Mac's pointer overlay, mac/pointer-feed.js) is an update to the
+// viewer, not the peer's state: remembering it would replay an overlay instead of what it shares.
+function pointerOnly(m) {
+  return !!m && m.t === 'screen.state' && m.on === undefined &&
+    Object.prototype.hasOwnProperty.call(m, 'pointer');
+}
+
 // The last REMEMBER message of each type from each device id, bound to its active primary socket.
 class Heard {
   constructor() {
@@ -79,7 +86,7 @@ class Heard {
   // Record msg only when it is in REMEMBER and arrived on the session's current active primary socket.
   note(session, msg, source) {
     const active = this.sync(session);
-    if (!active || !msg || typeof msg !== 'object' || !REMEMBER.has(msg.t)) return false;
+    if (!active || !msg || typeof msg !== 'object' || !REMEMBER.has(msg.t) || pointerOnly(msg)) return false;
     const ws = arrivalSocket(source);
     if (!ws || ws !== active) return false;
     let entry = this.by.get(session.id);

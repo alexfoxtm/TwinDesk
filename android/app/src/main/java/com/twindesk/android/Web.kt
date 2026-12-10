@@ -471,7 +471,7 @@ class Screen(core: Core) : Feature(core) {
         if (state == null) wantStart = true else startIfNeeded()
     }
 
-    private fun acceptance(w: Int, h: Int) = msg("screen.policy", "accept" to true, "width" to w, "height" to h, "displayPicker" to true)
+    private fun acceptance(w: Int, h: Int) = msg("screen.policy", "accept" to true, "width" to w, "height" to h, "displayPicker" to true, "full" to true)
 
     internal fun noteSharingRoute(m: JSONObject, route: Link.TrustedRoute?) {
         if (route == null || !core.link.accepts(route)) return
@@ -1128,6 +1128,12 @@ class Screen(core: Core) : Feature(core) {
         }
         when (t) {
             "screen.state" -> {
+                // A pointer-only update (mac/pointer-feed.js) is the viewer's overlay, not a state
+                // change: pass it on without replacing the Mac's state.
+                if (m.has("pointer") && !m.has("on")) {
+                    host?.post(m)
+                    return true
+                }
                 val was = state
                 state = m
                 val on = m.optBoolean("on")

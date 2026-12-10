@@ -164,6 +164,13 @@ gives it an app display).
   away while sharing a Mac's screen: in the iOS bar, and on Android's one-row toolbar (Fill, Fit, 100%)
   when the pane has room for them, otherwise in View options (More when View options is not there). The
   choice is saved on the device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
+- **The viewer's pointer overlay** (`shared/viewer-pointer.js`, `viewer.js`, `mac/pointer-feed.js`): while a
+  phone or tablet viewer says its picture fills the screen (`screen.policy full`), the Mac sends its
+  pointer as pointer-only `screen.state` updates, normalized to the display that viewer is shown (20 a
+  second, and only when it moved). The viewer draws it at that place in the drawn picture, zoom and pan
+  included; a pointer outside the picture (on another display) or none draws nothing, as before. `map`
+  is pure and tested: inside the frame, outside it, and a missing position. An app that does not know
+  the field ignores it.
 - **Android's Mac viewer toolbar** (`MacViewerToolbar.kt`, `ViewerQuickTools.kt`, mounted by
   `ViewerBarOverlay`): one row, never two, as wide as the pane allows less 10 dp each side (no 520 dp cap).
   In order: the host's name (it keeps 126 dp before a quick tool goes on the row, and gives up width

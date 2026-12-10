@@ -59,6 +59,7 @@ function fakeHub(ids) {
   assert.strictEqual(h.note(s, { t: 'audio.policy', accept: false }, ws), true);
   assert.strictEqual(h.note(s, { t: 'audio.policy', accept: true, ask: true, meshLeave: true }, ws), true);
   assert.strictEqual(h.note(s, { t: 'screen.state', on: true, mode: 'extend', ask: true }, ws), true);
+  assert.strictEqual(h.note(s, { t: 'screen.state', pointer: { x: 0.5, y: 0.5 } }, ws), false, 'a pointer-only update is not the peer state');
   assert.strictEqual(h.note(s, { t: 'screen.policy', accept: true, width: 1920, height: 1080 }, ws), true);
 
   for (const excluded of [
