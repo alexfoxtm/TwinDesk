@@ -1613,6 +1613,7 @@
   "Use {me} as a second screen for {name}.": "Use {me} as a second screen for {name}.",
   "Use {me}’s mouse and keyboard on {name}": "Use {me}’s mouse and keyboard on {name}",
   "Use {name}’s mouse and keyboard on {me}": "Use {name}’s mouse and keyboard on {me}",
+  "Use {name}’s microphone on this computer": "Use {name}’s microphone on this computer",
   "Using {name}": "Using {name}",
   "Version": "Version",
   "Version {version}": "Version {version}",
