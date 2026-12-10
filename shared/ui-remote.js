@@ -29,7 +29,7 @@ UI.tab({
   },
   build(body) {
     const status = UI.row(tr('Now'), '');
-    const how = UI.row(tr('On {name}'), tr('Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Its speed, tap to click and the gamepad’s keys are set there'));
+    const how = UI.row(tr('On {name}'), tr('Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there'));
     const card = UI.card(tr('{name} as a remote'), [status, how]);
     const note = UI.note('warn', '');
     const padSwitch = UI.switch((v) => UI.api.setRemote({ pad: v }), { label: tr('Real gamepad') });

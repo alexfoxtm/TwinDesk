@@ -875,6 +875,7 @@
   "Open TwinDesk on the other computer.": "Abra o TwinDesk no outro computador.",
   "Open TwinDesk on {name}.": "Abra o TwinDesk em {name}.",
   "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Its speed, tap to click and the gamepad’s keys are set there": "Abra TwinDesk › Remoto lá e depois Touchpad e teclado ou Controle. A velocidade, o toque para clicar e as teclas do controle são definidos lá",
+  "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there": "Abra TwinDesk › Remoto lá e depois Touchpad e teclado ou Controle. A velocidade de {name}, o toque para clicar e as teclas do controle são definidos lá",
   "Open TwinDesk…": "Abrir o TwinDesk…",
   "Open a shell on the other computer. No passwords needed.": "Abra um shell no outro computador. Sem precisar de senhas.",
   "Open a terminal on the other computer from this one. No passwords needed.": "Abra um terminal no outro computador a partir deste. Sem precisar de senhas.",
