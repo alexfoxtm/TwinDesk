@@ -461,7 +461,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             onDismissRequest = {},
             containerColor = pal.card,
             title = { Text(tr("{name} wants to pair", "name" to inv.name), color = pal.text) },
-            text = { Text(tr("Tap Pair to pair this device with {name}. You’ll confirm that both devices show the same code.", "name" to inv.name), color = pal.muted) },
+            text = { Text(tr("Tap Pair to pair this {device} with {name}. You’ll confirm that both devices show the same code.", "device" to "phone", "name" to inv.name), color = pal.muted) },
             confirmButton = { TextButton(onClick = { core.pair(inv) }) { Text(tr("Pair"), color = pal.accent) } },
             dismissButton = { TextButton(onClick = { core.dismissInvite() }) { Text(tr("Not now"), color = pal.muted) } },
         )

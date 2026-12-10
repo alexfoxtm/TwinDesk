@@ -945,7 +945,7 @@
   "Take over": "接管",
   "Take {name}’s": "接续 {name} 的内容",
   "Tap": "轻点",
-  "Tap Pair to pair this device with {name}. You’ll confirm that both devices show the same code.": "点按“配对”即可将此设备与 {name} 配对。你需要确认两台设备显示相同的代码。",
+  "Tap Pair to pair this {device} with {name}. You’ll confirm that both devices show the same code.": "点按“配对”即可将此 {device} 与 {name} 配对。你需要确认两台设备显示相同的代码。",
   "Tap a shortcut to move or resize it, or − to remove it.": "点按快捷方式可移动或调整大小，点按 − 可移除。",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "轻点磁贴进行设置，或轻点空白处添加磁贴。在 {name} 的 Deck 页面上拖动以移动磁贴和调整大小。",
   "Tap to click": "轻点即点击",

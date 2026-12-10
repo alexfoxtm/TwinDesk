@@ -1194,7 +1194,7 @@
   "Take over": "Übernehmen",
   "Take {name}’s": "Das von {name} übernehmen",
   "Tap": "Tippen",
-  "Tap Pair to pair this device with {name}. You’ll confirm that both devices show the same code.": "Tippe auf „Koppeln“, um dieses Gerät mit {name} zu koppeln. Du bestätigst, dass beide Geräte denselben Code zeigen.",
+  "Tap Pair to pair this {device} with {name}. You’ll confirm that both devices show the same code.": "Tippe auf „Koppeln“, um dieses {device} mit {name} zu koppeln. Du bestätigst, dass beide Geräte denselben Code zeigen.",
   "Tap a shortcut to move or resize it, or − to remove it.": "Tippe auf einen Kurzbefehl, um ihn zu verschieben oder seine Größe zu ändern, oder auf −, um ihn zu entfernen.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Tippe auf eine Kachel, um sie einzurichten, oder auf einen leeren Platz, um eine hinzuzufügen. Verschiebe Kacheln und ändere ihre Größe durch Ziehen auf der Deck-Seite von {name}.",
   "Tap an app to see where it can go, hold one to pick more. Or drag it onto the display.": "Tippe auf eine App, um zu sehen, wohin sie kann, und halte eine gedrückt, um mehrere auszuwählen. Oder ziehe sie auf den Bildschirm.",
