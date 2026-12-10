@@ -45,8 +45,15 @@ const B = {
   nw: 'deadbeefcafebabe0123456789abcdef',
   nm: '0a1b2c3d4e5f60718293a4b5c6d7e8f9',
 };
+// Vector C: B's fingerprint and nw, with nm's last byte changed. Its reference starts with 0,
+// so a dropped 6-digit pad returns five digits and fails.
+const C = {
+  fp: B.fp,
+  nw: B.nw,
+  nm: '0a1b2c3d4e5f60718293a4b5c6d7e801',
+};
 
-for (const [name, v] of [['A', A], ['B', B]]) {
+for (const [name, v] of [['A', A], ['B', B], ['C', C]]) {
   assert.ok(v.fp.length % 2 === 0 && v.nw.length % 2 === 0 && v.nm.length % 2 === 0, `${name}: even-length hex`);
   const want = expectedCode(LABEL, v.fp, v.nw, v.nm);
   assert.match(want, /^\d{6}$/, `${name}: reference is 6 digits`);
@@ -83,5 +90,27 @@ for (const [name, v] of [['A', A], ['B', B]]) {
 }
 
 assert.notStrictEqual(expectedCode(LABEL, A.fp, A.nw, A.nm), expectedCode(LABEL, B.fp, B.nw, B.nm), 'the two vectors differ');
+assert.ok(expectedCode(LABEL, C.fp, C.nw, C.nm).startsWith('0'), 'vector C pins the 6-digit pad');
+
+// A missing, empty or odd-length hex input gives no code. Buffer.from would drop the last
+// nibble or read no bytes, and the 6 digits would be a code another caller could reuse.
+const bad = [
+  ['missing fp', [undefined, A.nw, A.nm]],
+  ['null fp', [null, A.nw, A.nm]],
+  ['empty fp', ['', A.nw, A.nm]],
+  ['odd fp', [A.fp.slice(0, -1), A.nw, A.nm]],
+  ['missing nw', [A.fp, undefined, A.nm]],
+  ['null nw', [A.fp, null, A.nm]],
+  ['empty nw', [A.fp, '', A.nm]],
+  ['odd nw', [A.fp, A.nw.slice(0, -1), A.nm]],
+  ['missing nm', [A.fp, A.nw, undefined]],
+  ['null nm', [A.fp, A.nw, null]],
+  ['empty nm', [A.fp, A.nw, '']],
+  ['odd nm', [A.fp, A.nw, A.nm.slice(0, -1)]],
+];
+for (const [what, args] of bad) {
+  const out = P.sasCode(...args);
+  assert.ok(!/^\d{6}$/.test(String(out)), `${what}: no 6-digit code, got ${JSON.stringify(out)}`);
+}
 
 console.log('sas-code: ok');
