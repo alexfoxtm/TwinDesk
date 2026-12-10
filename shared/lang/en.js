@@ -3108,6 +3108,7 @@
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.",
   "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.",
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.",
+  "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.",
   "Refresh from {name}": "Refresh from {name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "The highest resolution {name} sends. Applies the next time it starts sharing."
 });

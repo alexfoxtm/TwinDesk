@@ -242,6 +242,16 @@ assert.deepStrictEqual(sent.pop(), { a: 'set', udid: 'U2', deviceAuto: true });
   assert.strictEqual(bindRow.label.textContent, 'Refresh from the device');
   assert.strictEqual(bindRow.label.dataset.literal, undefined);
 }
+// In developer mode the automatic-refresh hint names the device Xcode refreshes, and goes back to
+// the general sentence once the selection is cleared.
+{
+  const autoRow = find(body, (n) => n.textContent === 'Refresh automatically')[0];
+  const picked = { ...localView, devices: [{ ...localDevice, name: 'Pad {me}' }], udid: 'U1' };
+  update({ iosSign: picked });
+  assert.strictEqual(autoRow.hintText, 'Renews the profiles through Xcode when they run out within the chosen time, then refreshes Pad {me}.');
+  update({ iosSign: { ...picked, udid: '' } });
+  assert.strictEqual(autoRow.hintText, 'Renews the profiles through Xcode when they run out within the chosen time, then refreshes the device.');
+}
 // Polling reuses interactive nodes and a removal stays bound to the membership that opened it.
 const available = { udid: 'U2', name: 'Phone', managed: false, developerMode: 'off', connection: 'usb' };
 const roster = { ...localView, devices: [localDevice, available] };
