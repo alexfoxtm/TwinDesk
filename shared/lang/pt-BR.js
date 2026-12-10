@@ -1604,6 +1604,7 @@
   "Use {me} as a second screen for {name}.": "Use {me} como segunda tela de {name}.",
   "Use {me}’s mouse and keyboard on {name}": "Usar o mouse e o teclado de {me} em {name}",
   "Use {name}’s mouse and keyboard on {me}": "Usar o mouse e o teclado de {name} em {me}",
+  "Use {name}’s microphone on this computer": "Usar o microfone de {name} neste computador",
   "Using {name}": "Usando {name}",
   "Version": "Versão",
   "Version {version}": "Versão {version}",

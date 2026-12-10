@@ -1597,6 +1597,7 @@
   "Use {me} as a second screen for {name}.": "השתמש ב-{me} כמסך שני עבור {name}.",
   "Use {me}’s mouse and keyboard on {name}": "השתמש בעכבר ובמקלדת של {me} ב-{name}",
   "Use {name}’s mouse and keyboard on {me}": "השתמש בעכבר ובמקלדת של {name} ב-{me}",
+  "Use {name}’s microphone on this computer": "השתמש במיקרופון של {name} במחשב זה",
   "Using {name}": "משתמש ב-{name}",
   "Version": "גרסה",
   "Version {version}": "גרסה {version}",

@@ -1612,6 +1612,7 @@
   "Use {me} as a second screen for {name}.": "将 {me} 用作 {name} 的第二块屏幕。",
   "Use {me}’s mouse and keyboard on {name}": "使用 {me} 的鼠标和键盘控制 {name}",
   "Use {name}’s mouse and keyboard on {me}": "使用 {name} 的鼠标和键盘控制 {me}",
+  "Use {name}’s microphone on this computer": "在这台电脑上使用 {name} 的麦克风",
   "Using {name}": "正在使用 {name}",
   "Version": "版本",
   "Version {version}": "版本 {version}",
