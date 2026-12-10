@@ -3095,6 +3095,7 @@
   "In the log folder, under peers, as they grow": "בתיקיית היומנים, תחת peers, תוך כדי הצטברותם",
   "In TwinDesk’s own pop-ups": "בחלונות הקופצים של TwinDesk",
   "Includes this computer’s audio when the device requests it.": "כולל את השמע של המחשב הזה כשהמכשיר מבקש זאת.",
+  "Includes this computer’s audio when {name} requests it.": "כולל את השמע של המחשב הזה כאשר {name} מבקש זאת.",
   "Install {name}": "התקן את {name}",
   "Install it, or make the AppImage executable": "התקן אותו, או הפוך את ה-AppImage לבר-הרצה",
   "Install TwinDesk": "התקן את TwinDesk",

@@ -3085,5 +3085,6 @@
   "Delete portal": "Portal löschen",
   "Reverse is only available for local portals on this computer.": "Umkehren ist nur für lokale Portale auf diesem Computer verfügbar.",
   "Allow {name} to control this computer": "{name} erlauben, diesen Computer zu steuern",
-  "Files appear on {name}’s Files page until they are saved.": "Dateien erscheinen auf der Seite „Dateien“ von {name}, bis sie gespeichert werden."
+  "Files appear on {name}’s Files page until they are saved.": "Dateien erscheinen auf der Seite „Dateien“ von {name}, bis sie gespeichert werden.",
+  "Includes this computer’s audio when {name} requests it.": "Enthält den Ton dieses Computers, wenn {name} ihn anfordert."
 });
