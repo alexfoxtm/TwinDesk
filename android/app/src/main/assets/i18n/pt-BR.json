@@ -509,7 +509,7 @@
   "Mouse": "Mouse",
   "Mouse and keyboard": "Mouse e teclado",
   "Move here": "Mover para cá",
-  "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "Mova o ponteiro em {name} além da borda da tela dele para controlar este dispositivo. Pressione {hotkey} duas vezes para voltar.",
+  "Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.": "Mova o ponteiro em {name} além da borda da tela dele para controlar este {device}. Pressione {hotkey} duas vezes para voltar.",
   "Move the pointer past the edge of the screen": "Mova o ponteiro além da borda da tela",
   "Move the pointer past the edge of the screen on {name} to control this {device}.": "Mova o ponteiro além da borda da tela em {name} para controlar este {device}.",
   "Moves the pointer": "Move o ponteiro",

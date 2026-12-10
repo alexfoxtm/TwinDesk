@@ -509,7 +509,7 @@
   "Mouse": "Мышь",
   "Mouse and keyboard": "Мышь и клавиатура",
   "Move here": "Переместить сюда",
-  "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "Переместите указатель на {name} за край его экрана, чтобы управлять этим устройством. Дважды нажмите {hotkey}, чтобы вернуться.",
+  "Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.": "Переместите указатель на {name} за край его экрана, чтобы управлять этим {device}. Дважды нажмите {hotkey}, чтобы вернуться.",
   "Move the pointer past the edge of the screen": "Переместите указатель за край экрана",
   "Move the pointer past the edge of the screen on {name} to control this {device}.": "Переместите указатель на {name} за край экрана, чтобы управлять этим {device}.",
   "Moves the pointer": "Двигает указатель",

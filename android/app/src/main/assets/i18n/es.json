@@ -623,7 +623,7 @@
   "Mouse and keyboard": "Ratón y teclado",
   "Move a pointer on {name} and tap to click.": "Mueve un puntero en {name} y toca para hacer clic.",
   "Move here": "Mover aquí",
-  "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "Mueve el puntero en {name} más allá del borde de su pantalla para controlar este dispositivo. Toca dos veces {hotkey} para volver.",
+  "Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.": "Mueve el puntero en {name} más allá del borde de su pantalla para controlar este {device}. Toca dos veces {hotkey} para volver.",
   "Move the pointer past the edge of the screen": "Mueve el puntero más allá del borde de la pantalla",
   "Move the pointer past the edge of the screen on {name} to control this {device}.": "Mueve el puntero más allá del borde de la pantalla en {name} para controlar este {device}.",
   "Move {what} to Trash?": "¿Mover {what} a la papelera?",

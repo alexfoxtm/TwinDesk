@@ -509,7 +509,7 @@
   "Mouse": "Fare",
   "Mouse and keyboard": "Fare ve klavye",
   "Move here": "Buraya taşı",
-  "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "Bu cihazı kontrol etmek için {name} üzerindeki işaretçiyi ekranının kenarından geçirin. Geri dönmek için {hotkey} tuşuna iki kez basın.",
+  "Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.": "Bu {device}, {name} üzerindeki işaretçi ekranının kenarından geçirilerek kontrol edilir. Geri dönmek için {hotkey} tuşuna iki kez basın.",
   "Move the pointer past the edge of the screen": "İşaretçiyi ekranın kenarından geçirin",
   "Move the pointer past the edge of the screen on {name} to control this {device}.": "Bu {device}, {name} üzerindeki işaretçi ekranın kenarından geçirilerek kontrol edilir.",
   "Moves the pointer": "İşaretçiyi hareket ettirir",
