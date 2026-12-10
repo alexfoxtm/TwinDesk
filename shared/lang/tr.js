@@ -1093,6 +1093,7 @@
   "Receive": "Al",
   "Receive Screen": "Ekranı Al",
   "Receive from {name}": "{name} cihazından al",
+  "Receive files from {name}": "Şuradan dosya al: {name}",
   "Receive input": "Girişi al",
   "Receive input from {device}": "{device} cihazından girişi al",
   "Receive screen": "Ekranı al",
