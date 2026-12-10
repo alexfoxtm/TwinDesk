@@ -1604,7 +1604,7 @@
   "Allow Messages access in Android settings": "在 Android 设置中允许访问消息",
   "Waiting for TwinDesk Network media": "正在等待 TwinDesk Network 媒体连接",
   "Desk mode": "桌面模式",
-  "Clock, music and quick actions while this device is on your desk.": "设备放在桌面上时显示时钟、音乐和快捷操作。",
+  "Clock, music and quick actions while this {device} is on your desk.": "此 {device} 放在桌面上时显示时钟、音乐和快捷操作。",
   "Keep screen on while charging": "充电时保持屏幕亮起",
   "Uses the screen’s normal timeout when unplugged.": "拔下电源后恢复正常的屏幕超时设置。",
   "Plug in to keep the screen on": "接通电源以保持屏幕亮起",
