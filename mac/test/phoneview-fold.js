@@ -182,6 +182,40 @@ test('a cabled iPhone from the device picker fits an 880 px work area', async ()
     { width: 500, window: 736, picture: 700 });
 });
 
+test('a discovered USB iPhone window keeps its content inside the work area under the Bottom bar', async () => {
+  const iosusb = require('../iosusb.js');
+  const realList = iosusb.list;
+  const discovered = async (usb, o) => {
+    const { views, peer, settings } = fixture();
+    views._start = async () => {};
+    settings.phone.controls = 'bottom';
+    peer.os = 'ios';
+    iosusb.list = async () => [usb];
+    const workHeight = work.height;
+    work.height = 880;
+    try {
+      await views.openIosScreen(o);
+    } finally {
+      work.height = workHeight;
+    }
+    const view = [...views.views.values()].at(-1);
+    return { width: view.win.bounds.width, window: view.win.bounds.height, picture: view.win.bounds.height - view.bottomNav };
+  };
+  try {
+    // 880 - 80 = 800; the Bottom bar (36) leaves a 764 px picture, and _open adds it back: 800.
+    const control = await discovered({ id: 'usb-discovery', name: 'iPhone', model: 'iPhone14,2', control: true });
+    assert.deepEqual({ window: control.window, picture: control.picture }, { window: 800, picture: 764 });
+    // No control: no navigation, so no bar, and the picture keeps all 800.
+    const viewOnly = await discovered({ id: 'usb-discovery-view', name: 'iPhone', model: 'iPhone14,2', control: false });
+    assert.deepEqual({ window: viewOnly.window, picture: viewOnly.picture }, { window: 800, picture: 800 });
+    // An explicit size from a caller still wins.
+    const explicit = await discovered({ id: 'usb-discovery-explicit', name: 'iPhone', model: 'iPhone14,2', control: true }, { width: 500, height: 700 });
+    assert.deepEqual({ width: explicit.width, window: explicit.window, picture: explicit.picture }, { width: 500, window: 736, picture: 700 });
+  } finally {
+    iosusb.list = realList;
+  }
+});
+
 test('stale sockets, other phones and stopped streams cannot reshape the app', () => {
   const f = fixture();
   const inner = { w: 2076, h: 2152 };
