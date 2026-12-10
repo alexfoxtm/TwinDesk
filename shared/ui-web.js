@@ -627,6 +627,7 @@
         const d = UI.webDevOf(s);
         if (!d) return;
         shareRow.label.textContent = tr('Allow screen sharing from {name}', { name: d.name });
+        shareRow.label.dataset.literal = ''; // fillTree leaves {me} in a device's name alone
         audioRow.setHint(tr('Plays the shared tab or screen audio when {name} includes it.', { name: d.name }));
         setAll(d, [sw, topSw, soundSw]);
         fullSw.set((d.allow || {}).scrFull === true);
