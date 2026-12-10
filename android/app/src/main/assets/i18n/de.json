@@ -1676,7 +1676,7 @@
   "Reconnecting, network, Bluetooth, paired computers and Tailscale": "Wiederverbinden, Netzwerk, Bluetooth, gekoppelte Computer und Tailscale",
   "Startup, this device, page order, modules and notification": "Start, dieses Gerät, Seitenreihenfolge, Module und Mitteilung",
   "Theme, accent colour and language": "Design, Akzentfarbe und Sprache",
-  "What TwinDesk may use on this device": "Was TwinDesk auf diesem Gerät verwenden darf",
+  "What TwinDesk may use on this {device}": "Was TwinDesk auf diesem {device} verwenden darf",
   "Show Dock": "Dock einblenden",
   "Hide Dock": "Dock ausblenden",
   "Reverse touchpad scrolling": "Touchpad-Scrollen umkehren",

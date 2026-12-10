@@ -1676,7 +1676,7 @@
   "Reconnecting, network, Bluetooth, paired computers and Tailscale": "Yeniden bağlanma, ağ, Bluetooth, eşlenen bilgisayarlar ve Tailscale",
   "Startup, this device, page order, modules and notification": "Başlangıç, bu cihaz, sayfa sırası, modüller ve bildirim",
   "Theme, accent colour and language": "Tema, vurgu rengi ve dil",
-  "What TwinDesk may use on this device": "TwinDesk’in bu cihazda kullanabilecekleri",
+  "What TwinDesk may use on this {device}": "TwinDesk’in bu {device} üzerinde kullanabilecekleri",
   "Show Dock": "Dock'u göster",
   "Hide Dock": "Dock'u gizle",
   "Reverse touchpad scrolling": "Dokunmatik yüzeyde ters kaydırma",

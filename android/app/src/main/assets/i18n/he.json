@@ -1487,7 +1487,7 @@
   "Web pages": "דפי אינטרנט",
   "Webcam": "מצלמת רשת",
   "Website": "אתר אינטרנט",
-  "What TwinDesk may use on this device": "במה TwinDesk רשאי להשתמש במכשיר זה",
+  "What TwinDesk may use on this {device}": "במה TwinDesk רשאי להשתמש ב-{device} הזה",
   "What each control presses on the computer. The left stick is four keys; the right stick moves the mouse.": "מה שכל פקד לוחץ עליו במחשב. הסטיק השמאלי הוא ארבעה מקשים; הסטיק הימני מזיז את העכבר.",
   "What plays on your computer, with its controls": "מה שמתנגן במחשב שלך, כולל פקדי השליטה",
   "What plays on {name} appears with this phone’s media controls": "מה שמתנגן ב-{name} מופיע יחד עם פקדי המדיה של הטלפון",
