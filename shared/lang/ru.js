@@ -127,6 +127,8 @@
   "Allow shells here": "Разрешить командные оболочки здесь",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "Разрешите {feature} на {phone}: TwinDesk запросит {permissions}.",
   "Allow {name} to view this screen": "Разрешите {name} просматривать этот экран",
+  "Send this computer’s clipboard to {name}": "Отправлять буфер обмена этого компьютера на {name}",
+  "Receive {name}’s clipboard": "Получать буфер обмена {name}",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Разрешите {phone} делиться фото и видео с TwinDesk.",
   "Allowed": "Разрешено",
   "Allowed by Accessibility": "Разрешено через специальные возможности",

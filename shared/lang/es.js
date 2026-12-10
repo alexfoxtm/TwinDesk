@@ -126,6 +126,8 @@
   "Allow shells here": "Permitir shells aquí",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{feature} en {phone} necesita {permissions}.",
   "Allow {name} to view this screen": "Permite que {name} vea esta pantalla",
+  "Send this computer’s clipboard to {name}": "Enviar el portapapeles de este equipo a {name}",
+  "Receive {name}’s clipboard": "Recibir el portapapeles de {name}",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Permite que {phone} comparta sus fotos y vídeos con TwinDesk.",
   "Allowed": "Permitido",
   "Allowed by Accessibility": "Permitido por Accesibilidad",
