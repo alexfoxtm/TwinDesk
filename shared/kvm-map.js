@@ -13,6 +13,7 @@
 const { EventEmitter } = require('events');
 const P = require('./protocol.js');
 const G = require('./kvm-geom.js');
+const IdLabels = require('./id-labels.js');
 // Loaded when first needed: the one-to-one app loads nothing of Multi-device at start (switch.test.js).
 const normalizeDisplays = (list) => require('./screen-mesh.js').normalizeDisplays(list);
 
@@ -116,26 +117,27 @@ class KvmMap extends EventEmitter {
   // Identify: our numbers here, and ask the other computer to show its own.
   identify(tell = true) {
     if (tell) this.send({ t: P.T.KVM_IDENTIFY });
-    const { screen, BrowserWindow } = this.electron;
-    const order = G.numbered(this.mine);
+    const { BrowserWindow } = this.electron;
+    const mine = this._read();
+    const order = G.numbered(mine);
+    const byId = new Map(mine.map((d) => [d.id, d]));
+    const monitors = order.map((id, i) => ({ ...byId.get(id), n: i + 1 }));
+    // Each number's own rectangle: apart even when two monitors mirror each other or are small
+    // (shared/id-labels.js, #182).
+    const labels = IdLabels.place(monitors);
     // On Wayland our windows can't be placed (every number came on one monitor): the helper's, if it can.
-    const list = screen.getAllDisplays().map((d) => [d, order.indexOf(String(d.id)) + 1]).filter(([, n]) => n)
-      .map(([d, n]) => [d.bounds.x, d.bounds.y, d.bounds.width, d.bounds.height, n].map(Math.round).join(',')).join(';');
+    const list = labels.map((l) => [l.x, l.y, l.w, l.h, l.n].map(Math.round).join(',')).join(';');
     if (this.identifyHere && list && this.identifyHere(list)) return;
-    for (const d of screen.getAllDisplays()) {
-      const n = order.indexOf(String(d.id)) + 1;
-      if (!n) continue;
-      const size = 200;
+    for (const l of labels) {
       const w = new BrowserWindow({
-        x: Math.round(d.bounds.x + (d.bounds.width - size) / 2), y: Math.round(d.bounds.y + (d.bounds.height - size) / 2),
-        width: size, height: size, frame: false, ...(process.platform === 'linux' ? { roundedCorners: false } : {}), transparent: true, resizable: false, movable: false, focusable: false,
+        x: l.x, y: l.y, width: l.w, height: l.h, frame: false, ...(process.platform === 'linux' ? { roundedCorners: false } : {}), transparent: true, resizable: false, movable: false, focusable: false,
         skipTaskbar: true, hasShadow: false, alwaysOnTop: true, show: false, backgroundColor: '#00000000', webPreferences: { javascript: false },
       });
       w.setIgnoreMouseEvents(true);
       w.setAlwaysOnTop(true, 'screen-saver');
       const html = '<body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;'
-        + 'font:600 120px -apple-system,system-ui,Segoe UI,sans-serif;color:#fff;background:rgba(0,0,0,.55);border-radius:36px;'
-        + `overflow:hidden">${n}</body>`;
+        + `font:600 ${Math.round(l.h * 0.6)}px -apple-system,system-ui,Segoe UI,sans-serif;color:#fff;background:rgba(0,0,0,.55);border-radius:${Math.round(l.h * 0.18)}px;`
+        + `overflow:hidden">${l.n}</body>`;
       w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
       w.once('ready-to-show', () => w.showInactive());
       setTimeout(() => !w.isDestroyed() && w.close(), 1800);

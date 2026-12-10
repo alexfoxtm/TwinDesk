@@ -31,8 +31,7 @@ issue when there is one.
 - **Wayland:** dragging files out of Linux and opening its apps in windows on the other computer
   need an Xorg session.
 - **Extend on X11** needs a spare output from the graphics driver, which NVIDIA's driver doesn't have.
-- **KDE Plasma on Wayland:** identify labels can overlap (#182), and the phone's touchpad can't reach
-  a second monitor (#183).
+- **KDE Plasma on Wayland:** the phone's touchpad can't reach a second monitor (#183).
 - **x86_64 only.**
 
 ## Android

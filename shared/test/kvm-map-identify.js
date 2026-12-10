@@ -15,8 +15,16 @@ const make = (identifyHere) => new KvmMap({ electron: { screen, BrowserWindow },
 let list = null;
 const m = make((l) => { list = l; return true; });
 m.identify(false);
-assert.ok(/^0,0,1920,1080,\d;1920,0,2560,1440,\d$/.test(list), list);
-assert.deepStrictEqual(list.split(';').map((x) => +x.split(',')[4]).sort(), [1, 2], 'each its own number');
+const labels = list.split(';').map((x) => x.split(',').map(Number));
+assert.strictEqual(labels.length, 2, list);
+assert.deepStrictEqual(labels.map((l) => l[4]).sort(), [1, 2], 'each its own number');
+labels.forEach((l, i) => {
+  const [x, y, w, h] = l;
+  const d = displays[i].bounds;
+  assert.ok(x >= d.x && y >= d.y && x + w <= d.x + d.width && y + h <= d.y + d.height, `label ${i + 1} on its monitor`);
+});
+const [a, b] = labels;
+assert.ok(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1], 'labels apart');
 assert.strictEqual(windows, 0, 'no window of ours');
 make((l) => false).identify(false); // couldn't: our windows, as before
 assert.strictEqual(windows, 2);
