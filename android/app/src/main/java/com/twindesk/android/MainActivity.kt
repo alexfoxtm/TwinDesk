@@ -1836,7 +1836,7 @@ private fun RemotePage(core: Core, v: Int) {
     val ctx = LocalContext.current
     val name = them(core)
     val me = core.store.deviceName
-    PageHead(tr("Remote"), tr("Use this device as {name}’s touchpad and keyboard, an air mouse, a presentation remote, a gamepad, or to type by voice.", "name" to name))
+    PageHead(tr("Remote"), tr("Use this {device} as {name}’s touchpad and keyboard, an air mouse, a presentation remote, a gamepad, or to type by voice.", "name" to name, "device" to "phone"))
     if (core.host == null) {
         NotConnected(core, v)
         return BtPadCard(core) // works without TwinDesk on the computer
