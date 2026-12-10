@@ -1553,7 +1553,7 @@
   "{name} didn’t arrive": "{name} ist nicht angekommen",
   "{name} didn’t confirm this pairing. Use Connect to try again.": "{name} hat diese Kopplung nicht bestätigt. Nutze „Verbinden“, um es erneut zu versuchen.",
   "{name} doesn’t accept input from this device. Turn on Receive input in Share screen on {name}.": "{name} nimmt keine Eingaben von diesem Gerät an. Schalte auf {name} unter „Bildschirm teilen“ „Eingaben empfangen“ ein.",
-  "{name} doesn’t accept input from this device. Turn on Remote in TwinDesk on {name}.": "{name} nimmt keine Eingaben von diesem Gerät an. Schalte in TwinDesk auf {name} „Fernbedienung“ ein.",
+  "{name} doesn’t accept input from this {device}. Turn on Remote in TwinDesk on {name}.": "{name} nimmt keine Eingaben von diesem {device} an. Schalte in TwinDesk auf {name} „Fernbedienung“ ein.",
   "{name} doesn’t answer the remote: update TwinDesk there.": "{name} antwortet der Fernbedienung nicht: Aktualisiere TwinDesk dort.",
   "{name} doesn’t support Remote. Update TwinDesk there.": "{name} unterstützt die Fernbedienung nicht. Aktualisiere TwinDesk dort.",
   "{name} doesn’t take input from {me}. On {name}, turn on Remote in TwinDesk.": "{name} nimmt keine Eingaben von {me} an. Schalte auf {name} in TwinDesk „Fernbedienung“ ein.",

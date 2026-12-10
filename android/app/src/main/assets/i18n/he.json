@@ -1610,7 +1610,7 @@
   "{name} didn’t arrive": "{name} לא הגיע",
   "{name} didn’t confirm this pairing. Use Connect to try again.": "{name} לא אישר את הקישור הזה. השתמש בהתחבר כדי לנסות שוב.",
   "{name} doesn’t accept input from this device. Turn on Receive input in Share screen on {name}.": "{name} אינו מקבל קלט ממכשיר זה. הפעל קבלת קלט תחת שיתוף מסך ב-{name}.",
-  "{name} doesn’t accept input from this device. Turn on Remote in TwinDesk on {name}.": "{name} אינו מקבל קלט ממכשיר זה. הפעל שלט רחוק ב-TwinDesk ב-{name}.",
+  "{name} doesn’t accept input from this {device}. Turn on Remote in TwinDesk on {name}.": "{name} אינו מקבל קלט מה-{device} הזה. הפעל שלט רחוק ב-TwinDesk ב-{name}.",
   "{name} doesn’t answer the remote: update TwinDesk there.": "{name} לא מגיב לשלט הרחוק: עדכן שם את TwinDesk.",
   "{name} doesn’t support Remote. Update TwinDesk there.": "{name} אינו תומך בשלט רחוק. עדכן שם את TwinDesk.",
   "{name} doesn’t take input from {me}. On {name}, turn on Remote in TwinDesk.": "{name} אינו מקבל קלט מ-{me}. ב-{name}, הפעל שלט רחוק ב-TwinDesk.",

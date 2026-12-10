@@ -1182,7 +1182,7 @@
   "{name} didn’t arrive": "{name} 未到达",
   "{name} didn’t confirm this pairing. Use Connect to try again.": "{name} 未确认此配对。请使用“连接”再试一次。",
   "{name} doesn’t accept input from this device. Turn on Receive input in Share screen on {name}.": "{name} 不接受来自此设备的输入。请在 {name} 的“共享屏幕”中开启“接收输入”。",
-  "{name} doesn’t accept input from this device. Turn on Remote in TwinDesk on {name}.": "{name} 不接受来自此设备的输入。请在 {name} 上的 TwinDesk 中开启“远程控制”。",
+  "{name} doesn’t accept input from this {device}. Turn on Remote in TwinDesk on {name}.": "{name} 不接受来自此 {device} 的输入。请在 {name} 上的 TwinDesk 中开启“远程控制”。",
   "{name} doesn’t answer the remote: update TwinDesk there.": "{name} 不响应远程控制：请在那里更新 TwinDesk。",
   "{name} doesn’t support Remote. Update TwinDesk there.": "{name} 不支持远程控制。请在那里更新 TwinDesk。",
   "{name} doesn’t take input from {me}. On {name}, turn on Remote in TwinDesk.": "{name} 不接受来自 {me} 的输入。请在 {name} 上的 TwinDesk 中开启“远程控制”。",
