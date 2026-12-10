@@ -1531,7 +1531,7 @@ private fun ScreenPage(core: Core, v: Int) {
     val s = core.screen
     val ctx = LocalContext.current
     val name = them(core)
-    PageHead(tr("Screen"), tr("Use this device as a display for {name}, either mirroring its screen or extending it.", "name" to name))
+    PageHead(tr("Screen"), tr("Use this {device} as a display for {name}, either mirroring its screen or extending it.", "device" to "phone", "name" to name))
     if (host == null) return NotConnected(core, v)
     // The other way round: this device's screen in a window on the computer, over wireless debugging.
     // Paired now or before: the computer brings it back by itself (on Bluetooth, onto Wi-Fi first).
