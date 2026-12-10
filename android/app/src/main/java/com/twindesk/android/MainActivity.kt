@@ -2426,7 +2426,7 @@ private fun GeneralPage(core: Core, v: Int) {
     // Settings in sections: the list first; only the open one's cards are built (and asked for what they show).
     var tab by rememberSaveable { mutableStateOf("") }
     val sections = listOf(
-        SettingsSection("general", tr("General"), tr("Startup, this device, page order, modules and notification"), Ico.general, listOf(Color(0xFFAEAEB2), Color(0xFF636366))),
+        SettingsSection("general", tr("General"), tr("Startup, this {device}, page order, modules and notification", "device" to "phone"), Ico.general, listOf(Color(0xFFAEAEB2), Color(0xFF636366))),
         SettingsSection("connections", tr("Connections"), tr("Reconnecting, network, Bluetooth, paired computers and Tailscale"), Ico.link, listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF))),
         SettingsSection("permissions", tr("Permissions"), tr("What TwinDesk may use on this {device}", "device" to "phone"), Ico.shield, listOf(Color(0xFF5EE07A), Color(0xFF30B94D))),
         SettingsSection("unlock", tr("Unlock"), tr("Biometric unlock"), Ico.lock, listOf(Color(0xFFFFB340), Color(0xFFFF9500))),

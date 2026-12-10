@@ -1674,7 +1674,7 @@
   "{h} h {m} min": "{h} sa {m} dk",
   "{n} min": "{n} dk",
   "Reconnecting, network, Bluetooth, paired computers and Tailscale": "Yeniden bağlanma, ağ, Bluetooth, eşlenen bilgisayarlar ve Tailscale",
-  "Startup, this device, page order, modules and notification": "Başlangıç, bu cihaz, sayfa sırası, modüller ve bildirim",
+  "Startup, this {device}, page order, modules and notification": "Başlangıç, bu {device}, sayfa sırası, modüller ve bildirim",
   "Theme, accent colour and language": "Tema, vurgu rengi ve dil",
   "What TwinDesk may use on this {device}": "TwinDesk’in bu {device} üzerinde kullanabilecekleri",
   "Show Dock": "Dock'u göster",

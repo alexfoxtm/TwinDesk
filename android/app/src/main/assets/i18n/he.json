@@ -1195,7 +1195,7 @@
   "Starting a direct Wi-Fi link…": "מפעיל חיבור Wi-Fi ישיר…",
   "Starting…": "מתחיל…",
   "Startup": "הפעלה",
-  "Startup, this device, page order, modules and notification": "הפעלה, מכשיר זה, סדר דפים, מודולים והתראה",
+  "Startup, this {device}, page order, modules and notification": "הפעלה, {device} זה, סדר דפים, מודולים והתראה",
   "Status": "מצב",
   "Stays connected while TwinDesk is closed, and starts with the phone": "נשאר מחובר כש-TwinDesk סגור, ומופעל עם הטלפון",
   "Stays on after {name} disconnects": "נשאר פעיל לאחר ש-{name} מתנתק",

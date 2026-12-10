@@ -1674,7 +1674,7 @@
   "{h} h {m} min": "{h} h {m} min",
   "{n} min": "{n} min",
   "Reconnecting, network, Bluetooth, paired computers and Tailscale": "Reconexão, rede, Bluetooth, computadores pareados e Tailscale",
-  "Startup, this device, page order, modules and notification": "Inicialização, este dispositivo, ordem das páginas, módulos e notificação",
+  "Startup, this {device}, page order, modules and notification": "Inicialização, este {device}, ordem das páginas, módulos e notificação",
   "Theme, accent colour and language": "Tema, cor de destaque e idioma",
   "What TwinDesk may use on this {device}": "O que o TwinDesk pode usar neste {device}",
   "Show Dock": "Mostrar Dock",
