@@ -3090,5 +3090,6 @@
   "Allow {name} to control this computer": "Permitir que {name} controle este equipo",
   "Files appear on {name}’s Files page until they are saved.": "Los archivos aparecen en la página Archivos de {name} hasta que se guardan.",
   "Includes this computer’s audio when {name} requests it.": "Incluye el audio de este equipo cuando {name} lo solicita.",
-  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Finaliza la conexión. {name} conserva la vinculación y se vuelve a conectar cuando se pulsa Conectar allí."
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Finaliza la conexión. {name} conserva la vinculación y se vuelve a conectar cuando se pulsa Conectar allí.",
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Las notificaciones aparecen en la página Notificaciones de {name} y como avisos cuando TwinDesk Web está en segundo plano. {name} elige de qué tipos recibe avisos."
 });

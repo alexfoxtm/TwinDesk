@@ -3974,4 +3974,5 @@
   "Allow {name} to control this computer": "אפשר ל-{name} לשלוט במחשב זה",
   "Files appear on {name}’s Files page until they are saved.": "קבצים מופיעים בעמוד הקבצים של {name} עד שהם נשמרים.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "מסיים את החיבור. {name} נשאר מקושר ומתחבר מחדש בלחיצה על התחבר בו.",
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "התראות מופיעות בעמוד ההתראות של {name}, וכהתראות קופצות כש-TwinDesk Web נמצא ברקע. ב-{name} בוחרים על אילו סוגים לקבל התראה.",
 });
