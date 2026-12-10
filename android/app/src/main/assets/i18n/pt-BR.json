@@ -43,7 +43,7 @@
   "Allow Nearby devices for TwinDesk first": "Permita Dispositivos por perto para o TwinDesk primeiro",
   "Allow Nearby devices permission in General": "Permita a permissão Dispositivos por perto em Geral",
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "Permita a permissão Dispositivos por perto para verificar o pareamento Bluetooth com {name}",
-  "Allow Notification access to show this device’s notifications on {name}.": "Permita o Acesso a notificações para mostrar as notificações deste dispositivo em {name}.",
+  "Allow Notification access to show this {device}’s notifications on {name}.": "Permita o Acesso a notificações para mostrar as notificações deste {device} em {name}.",
   "Allow TwinDesk in Accessibility settings so {name} can tap and type on this device.": "Permita o TwinDesk nas configurações de Acessibilidade para que {name} possa tocar e digitar neste dispositivo.",
   "Allow TwinDesk to install apps, then tap Install now again": "Permita que o TwinDesk instale apps e toque em Instalar agora de novo",
   "Allow access to photos and videos so {name} can show them.": "Permita o acesso a fotos e vídeos para que {name} possa mostrá-los.",

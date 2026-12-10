@@ -2049,7 +2049,7 @@ private fun NotificationsPage(core: Core, v: Int) {
             tr("Once wireless debugging is set up, install the full version from the Phone page on {name}. Your settings and pairings are kept.", "name" to name),
         "warn",
     )
-    else if (!access) Note(tr("Allow Notification access to show this device’s notifications on {name}.", "name" to name), "warn")
+    else if (!access) Note(tr("Allow Notification access to show this {device}’s notifications on {name}.", "name" to name, "device" to "phone"), "warn")
     MacCard {
         DirHead(me, true, name, false)
         SwitchRow(tr("Show this {device}’s notifications on {name}", "name" to name, "device" to "phone"), tr("{count} sent", "count" to sent), outOn, first = true) { core.sync.set("notifs", "out", it) }
