@@ -94,7 +94,7 @@ UI.tab({
           status,
           UI.pair(
         UI.dir('m2w', [peerRow(I18n.t('Use {me}’s mouse and keyboard on {name}'), I18n.t('Push the pointer past the edge'), [drive]), viaRow]),
-        UI.dir('w2m', [driven2 = peerRow(I18n.t('Use {name}’s mouse and keyboard on {me}'), '', [driven])]),
+        UI.dir('w2m', [driven2 = peerRow(I18n.t('Use {name}’s mouse and keyboard on {me}'), I18n.t('Push the pointer past the edge there'), [driven])]),
       ),
           hotkeyCard,
         ] },
