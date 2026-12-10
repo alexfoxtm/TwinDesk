@@ -39,6 +39,7 @@ for (const platform of ['windows', 'mac']) for (const preference of ['', 'en', '
     setVisibleOnAllWorkspaces() {}
     setContentProtection() {}
     loadFile(file, options) { loaded = options; return Promise.resolve(); }
+    webContents = { on() {} }
   }
   const module = { exports: {} };
   const customRequire = (name) => name === 'electron' ? { app: { getLocale: () => 'zh_CN' }, BrowserWindow: FakeWindow } : name.includes('i18n') ? I18n : require(name);
