@@ -86,7 +86,7 @@ npm start
 
 Packaging also needs the native build dependencies and a configured signing identity. The fork’s build script validates the configured Apple Development identity. Check [`mac/build-app.sh`](mac/build-app.sh) before packaging. [`mac/fork-install.sh`](mac/fork-install.sh) can build matching Mac and Android packages with `--no-install`; its default invocation also installs them.
 
-The Mac installer waits for the installed app’s main process to exit before replacing the bundle. After launch it logs the new main process PID and its `CFBundleVersion`. In-app updates also require the main process to exit before replacing the bundle or rolling back to the previous copy.
+The Mac installer waits for the installed app’s main process to exit before replacing the bundle. After launch it logs the new main process PID and its `CFBundleVersion`. In-app updates also require the main process to exit before replacing the bundle or rolling back to the previous copy. A `twindesk-notify` command from the current profile can keep running through either operation.
 
 ### Android
 

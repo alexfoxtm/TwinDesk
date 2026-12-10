@@ -504,6 +504,7 @@ class Stream extends EventEmitter {
   // Start a fresh WebRTC session (or stop, if sharing is off or no PC is connected).
   async restart(reason) {
     clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     shapeSlot0(this.displays); // Extend or Mirror, sharing on or off: who is on slot 0 may have changed
     if (!this._sharing()) {
       if (!this.scopedScreen) return this.stop('off');
@@ -703,6 +704,7 @@ class Stream extends EventEmitter {
       this.onViewerExtraReleased?.();
     }
     clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this._releaseAudio();
     this.audio.on = false;
     this.active = null;

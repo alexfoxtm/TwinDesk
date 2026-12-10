@@ -105,11 +105,11 @@ test('a killed capture and a failed reload are discarded, then sharing starts on
       original.webContents.emit('render-process-gone', {}, { reason: 'killed' });
       try {
         assert.equal(original.isDestroyed(), true);
-        assert.ok(stream.retryTimer, 'the killed renderer schedules a retry');
+        assert.equal(stream.retryTimer?._destroyed, false, 'the killed renderer schedules a live retry');
         // Drive each scheduled retry directly so the test also covers Direct's backoff.
         await stream.restart('retry');
         assert.equal(failed.isDestroyed(), true);
-        assert.ok(stream.retryTimer, 'ERR_FAILED schedules another attempt');
+        assert.equal(stream.retryTimer?._destroyed, false, 'ERR_FAILED schedules a live retry');
         await stream.restart('retry');
         assert.equal(windows.length, n + 2);
         assert.equal(path.basename(stream.win.file), 'capture.html');

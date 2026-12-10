@@ -209,10 +209,13 @@ class SelfUpdate {
     const note = this.failedFile();
     const script = [
       'pid="$1"; app="$2"; new="$3"; marker="$4"; note="$5"; ver="$6"; bin="$7"; old="$app.old-$$"',
+      // LocalApi runs this script using Electron as Node. It can outlive the app without holding the GUI open.
+      'notify="$bin ${marker%/*}/bin/twindesk-notify.js"',
       'main_pids() {',
       '  listing=$(ps -axww -o pid=,command=) || return 1',
-      '  printf "%s\\n" "$listing" | TD_UPDATE_BIN="$bin" awk \'',
+      '  printf "%s\\n" "$listing" | TD_UPDATE_BIN="$bin" TD_UPDATE_NOTIFY="$notify" awk \'',
       '    { pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); bin = ENVIRON["TD_UPDATE_BIN"] }',
+      '    $0 == ENVIRON["TD_UPDATE_NOTIFY"] || index($0, ENVIRON["TD_UPDATE_NOTIFY"] " ") == 1 { next }',
       '    $0 == bin || index($0, bin " ") == 1 { print pid }',
       "  '",
       '}',

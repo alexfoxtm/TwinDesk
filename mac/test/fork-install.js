@@ -90,6 +90,9 @@ sed -n "s/^$2=//p" "$4"
 printf "package: name='io.github.alexfoxtm.twindesk.android' versionCode='%s' versionName='3.2.1'\\n" "\${STUB_APK_VERSION_CODE:-100074}"
 `, 0o755);
   write(path.join(bin, 'open'), `${header}
+if [ -n "\${STUB_LAUNCH_BUILD:-}" ]; then
+  printf 'CFBundleVersion=%s\\n' "$STUB_LAUNCH_BUILD" > "$1/Contents/Info.plist"
+fi
 printf '%s\\n' "\${STUB_LAUNCH_PID-6262}" > "$STUB_DIR/launched"
 `, 0o755);
   write(path.join(bin, 'codesign'), `${header}
@@ -194,6 +197,15 @@ case "\$mode" in
     print_helper
     exit 0
     ;;
+  before-move-aside)
+    if [ -d "$STUB_ROOT/mac/dist/previous-before-aaaaaaaa/installed" ]; then print_main 7777; fi
+    ;;
+  before-open|before-archive-partial)
+    if [ -f "$mainbin" ]; then print_main 7777; fi
+    ;;
+  before-restore)
+    if [ -d "$STUB_ROOT/mac/dist/previous-before-aaaaaaaa/installed/partial-TwinDesk Fork.app" ]; then print_main 7777; fi
+    ;;
   second)
     quits=\$(awk -F '\\t' '\$2 == "osascript" { c++ } END { print c + 0 }' ${shellQuote(log)})
     if [ "\$quits" -lt 2 ]; then print_main 4242; fi
@@ -205,6 +217,7 @@ case "\$mode" in
     exit 0
     ;;
 esac
+print_helper
 `, 0o755);
   write(path.join(bin, 'pgrep'), `${header}echo 'pgrep stub should not be used' >&2; exit 99\n`, 0o755);
   write(path.join(stubDir, 'devices'), 'List of devices attached\n');
@@ -462,6 +475,56 @@ function main() {
     assert.equal(fs.readFileSync(archived, 'utf8'), 'installed');
   } finally {
     fs.rmSync(relaunched.tmp, { recursive: true, force: true });
+  }
+
+  // The competing process appears at each filesystem transition in isolation.
+  for (const [mode, installed, archived, partial] of [
+    ['before-move-aside', 'old', false, false],
+    ['before-open', 'new', true, false],
+    ['before-archive-partial', 'new', true, false],
+    ['before-restore', null, true, true],
+  ]) {
+    const ctx = makeCheckout();
+    try {
+      placeBuiltApp(ctx);
+      placeInstalled(ctx);
+      commitApk(ctx);
+      write(path.join(ctx.stubDir, 'ps.mode'), mode);
+      const rollback = mode === 'before-archive-partial' || mode === 'before-restore';
+      const result = run(ctx, ['--skip-android', '--skip-mac'], rollback ? { STUB_DITTO_FAIL: '1' } : {});
+      const app = path.join(ctx.applications, 'TwinDesk Fork.app');
+      const archive = path.join(ctx.root, 'mac/dist/previous-before-aaaaaaaa/installed');
+      assert.notEqual(result.status, 0, mode);
+      assert.equal(called(callsOf(ctx.calls), 'open').length, 0, mode);
+      assert.equal(fs.existsSync(path.join(app, 'MARKER')), installed === 'old', mode);
+      assert.equal(fs.existsSync(ctx.mainBin), installed === 'new', mode);
+      assert.equal(fs.existsSync(app), installed !== null, mode);
+      assert.equal(fs.existsSync(path.join(archive, 'TwinDesk Fork.app/MARKER')), archived, mode);
+      assert.equal(fs.existsSync(path.join(archive, 'partial-TwinDesk Fork.app/Contents/MacOS/TwinDesk')), partial, mode);
+      assert.match(result.stderr, /main process is running \(pid 7777\)/, mode);
+    } finally {
+      fs.rmSync(ctx.tmp, { recursive: true, force: true });
+    }
+  }
+
+  for (const [launch, diagnostic] of [
+    [{ STUB_LAUNCH_PID: '4242' }, /launch still shows the previous pid 4242/],
+    [{ STUB_LAUNCH_BUILD: '73' }, /pid 6262 is running build 73, expected 74/],
+  ]) {
+    const ctx = makeCheckout();
+    try {
+      placeBuiltApp(ctx);
+      placeInstalled(ctx);
+      commitApk(ctx);
+      write(path.join(ctx.stubDir, 'ps.mode'), 'count');
+      write(path.join(ctx.stubDir, 'ps.limit'), '1');
+      const result = run(ctx, ['--skip-android', '--skip-mac'], launch);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.equal(called(callsOf(ctx.calls), 'open').length, 1);
+      assert.match(result.stderr, diagnostic);
+    } finally {
+      fs.rmSync(ctx.tmp, { recursive: true, force: true });
+    }
   }
 
   const emulator = makeCheckout();

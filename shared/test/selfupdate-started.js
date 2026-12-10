@@ -36,15 +36,18 @@ fs.mkdirSync(bin);
 function stub(name, body) { fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); }
 stub('sleep', 'exit 0');
 stub('pkill', 'exit 1');
-stub('open', 'touch "$TEST_OPENED"; [ "$TEST_MODE" != started ] || touch "$TEST_MARKER"');
+stub('open', 'cat "$1/build" >> "$TEST_OPENED"; [ "$TEST_MODE" != started ] || touch "$TEST_MARKER"');
 stub('ps', `
 if [ "$TEST_MODE" = reopened ] || { [ "$TEST_MODE" = rollback ] && [ -f "$TEST_OPENED" ]; }; then
   printf '  2147483647 %s --flag\\n' "$TEST_MAIN"
 fi
+if [ "$TEST_MODE" = started ] || [ "$TEST_MODE" = rollback-notify ]; then
+  printf '  2147483646 %s %s/bin/twindesk-notify.js -- sleep 600\\n' "$TEST_MAIN" "\${TEST_MARKER%/*}"
+fi
 exit 0`);
 
-for (const mode of ['reopened', 'rollback', 'started']) {
-  const dir = path.join(root, mode);
+for (const mode of ['reopened', 'rollback', 'started', 'rollback-notify']) {
+  const dir = path.join(root, 'Test Profile', mode);
   const app = path.join(dir, 'TwinDesk Fork.app');
   const staged = path.join(dir, 'staged.app');
   const main = path.join(app, 'Contents', 'MacOS', 'TwinDesk');
@@ -53,16 +56,30 @@ for (const mode of ['reopened', 'rollback', 'started']) {
   const opened = path.join(dir, 'opened');
   for (const [bundle, value] of [[app, 'old'], [staged, 'new']]) {
     fs.mkdirSync(bundle, { recursive: true });
-    fs.writeFileSync(path.join(bundle, 'build'), value);
+    fs.writeFileSync(path.join(bundle, 'build'), value + '\n');
   }
   const run = spawnSync('/bin/sh', ['-c', script, 'test-update', '2147483647', app, staged, marker, note, '3.3.4', main], {
     env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, TEST_MODE: mode, TEST_MAIN: main, TEST_OPENED: opened, TEST_MARKER: marker },
     encoding: 'utf8',
   });
   assert.ifError(run.error);
-  assert.equal(run.status, mode === 'started' ? 0 : 1, `${mode}: ${run.stderr}`);
-  assert.equal(fs.readFileSync(path.join(app, 'build'), 'utf8'), mode === 'reopened' ? 'old' : 'new');
-  assert.equal(fs.existsSync(opened), mode !== 'reopened');
-  assert.equal(fs.existsSync(note), false, 'no rollback was performed while the main process was alive');
+  const rolledBack = mode === 'rollback-notify';
+  const success = mode === 'started' || rolledBack;
+  assert.equal(run.status, success ? 0 : 1, `${mode}: ${run.stderr}`);
+  assert.equal(fs.readFileSync(path.join(app, 'build'), 'utf8'), mode === 'reopened' || rolledBack ? 'old\n' : 'new\n');
+  if (mode === 'reopened') {
+    assert.equal(fs.existsSync(opened), false);
+  } else {
+    assert.equal(fs.readFileSync(opened, 'utf8'), rolledBack ? 'new\nold\n' : 'new\n');
+  }
+  if (rolledBack) {
+    assert.equal(fs.readFileSync(note, 'utf8'), '3.3.4\n');
+  } else {
+    assert.equal(fs.existsSync(note), false);
+  }
+  if (success) {
+    assert.equal(fs.existsSync(staged), false);
+    assert.deepEqual(fs.readdirSync(dir).filter((entry) => entry.startsWith('TwinDesk Fork.app.')), []);
+  }
 }
 console.log('selfupdate-started: ok');
