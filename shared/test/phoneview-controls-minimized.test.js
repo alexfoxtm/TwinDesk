@@ -133,6 +133,54 @@ function testRendererMinimized(relPath) {
   assert.strictEqual(recFrame.closed, 1);
 }
 
+function testWindowsPhoneControlsSetting() {
+  const { normalize } = require('../../windows/settings.js');
+  assert.strictEqual(normalize({ rev: 12, phone: { controls: 'bottom' } }).phone.controls, 'bottom', 'a saved Bottom bar stays');
+  assert.strictEqual(normalize({ phone: { controls: 'bottom' } }).phone.controls, 'bottom', 'Bottom bar is not an old-revision upgrade');
+  assert.strictEqual(normalize({ rev: 12, phone: { controls: 'side' } }).phone.controls, 'side', 'a saved Side panel stays');
+  assert.strictEqual(normalize({ phone: { controls: 'side' } }).phone.controls, 'top', 'rev 11 still moves an old side panel to the title bar');
+  assert.strictEqual(normalize({ rev: 12, phone: { controls: 'elsewhere' } }).phone.controls, 'top', 'an unknown choice is the title bar');
+}
+
+function testWindowsMirrorUi() {
+  const made = { selects: [], switches: [], tabs: [], setPhone: [] };
+  const el = (tag) => ({ tag, hidden: false, replaceChildren() {} });
+  const api = { setPhone: (p) => made.setPhone.push(p), phoneScreen() {} };
+  const UI = {
+    api,
+    el,
+    card: (title, rows) => ({ title, rows, hidden: false }),
+    row: (label, hint, controls = []) => ({ label, hint, controls, hidden: false, setHint(h) { this.hint = h; } }),
+    button: (text) => ({ text, disabled: false }),
+    segmented: (options) => ({ el: el('segmented'), options, set() {} }),
+    select: (options, onchange) => {
+      const s = { options, onchange, value: null, set(v) { this.value = v; } };
+      made.selects.push(s);
+      return s;
+    },
+    switch: (onchange, opts) => {
+      const s = { onchange, opts, value: null, set(v) { this.value = v; }, disable() {} };
+      made.switches.push(s);
+      return s;
+    },
+    go() {},
+    onBle: () => false,
+    tab(def) { made.tabs.push(def); },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-mirror.js'), 'utf8'), { window: {}, navigator: { platform: 'Win32' }, UI });
+  const mirror = made.tabs.find((t) => t.id === 'mirror');
+  const update = mirror.build({ append() {} });
+  const controls = made.selects.find((s) => s.options.some((o) => o.label === 'Window toolbar'));
+  assert.deepStrictEqual([...controls.options].map((o) => o.label), ['Window toolbar', 'Side panel', 'Bottom bar'], 'Windows offers the title bar, side panel and bottom bar');
+  controls.onchange('side');
+  controls.onchange('bottom');
+  assert.deepStrictEqual(made.setPhone.map((p) => p.controls), ['side', 'bottom'], 'choosing side or bottom saves it');
+  update({ phone: { settings: { controls: 'bottom' } } });
+  assert.strictEqual(controls.value, 'bottom', 'a saved bottom choice shows as Bottom bar');
+  update({ phone: { settings: { controls: 'side' } } });
+  assert.strictEqual(controls.value, 'side', 'a saved side choice shows as Side panel');
+}
+
 function testWindowControls() {
   const f = runRendererFixture('windows/phoneview-renderer.js', 'screen', '&controls=bottom');
   assert.strictEqual(f.body.dataset.controls, 'bottom', 'sets data-controls=bottom on body');
@@ -193,12 +241,12 @@ function testWindowControls() {
   };
   try {
     const { PhoneViews } = require('../../windows/phoneview.js');
-    const controls = 'bottom';
+    const phoneSettings = { controls: 'bottom' };
     const pv = new PhoneViews({
       server: Object.assign(new EventEmitter(), { current: { name: 'Moto G64' } }),
       phone: Object.assign(new EventEmitter(), { apps: [], info: {} }),
-      bridge: Object.assign(new EventEmitter(), { state: 'ready', sessionOpts: (_k, extra) => extra, via: 'wifi', adb: {}, serial: 's' }),
-      getSettings: () => ({ phone: { controls } }),
+      bridge: Object.assign(new EventEmitter(), { state: 'ready', sessionOpts: (_k, extra) => extra, via: 'wifi', adb: {}, serial: 's', _tellPhone() {}, _sound() {} }),
+      getSettings: () => ({ phone: phoneSettings }),
       i18n: () => ({ locale: 'en', t: (k) => k }),
     });
     assert.strictEqual(pv._controls(), 'bottom');
@@ -206,6 +254,12 @@ function testWindowControls() {
     assert.deepStrictEqual(pv._chrome('bottom', 'camera'), { w: 0, h: 32 }, 'camera has no bottom navigation');
     assert.deepStrictEqual(pv._chrome('top'), { w: 0, h: 32 });
     assert.deepStrictEqual(pv._chrome('side'), { w: 44, h: 32 });
+    pv._input({}, { t: 'sidePanel' });
+    assert.strictEqual(phoneSettings.controls, 'bottom', 'the side panel button keeps a Bottom bar choice');
+    phoneSettings.controls = 'top';
+    pv._input({}, { t: 'sidePanel' });
+    assert.strictEqual(phoneSettings.controls, 'side', 'the side panel button still opens the side panel from the title bar');
+    phoneSettings.controls = 'bottom';
 
     pv.views.set(1, { kind: 'app', app: 'com.example.app', win: new FakeBrowserWindow({}) });
     pv.views.get(1).win._min = true;
@@ -281,6 +335,8 @@ function testWindowControls() {
   }
 }
 
+testWindowsPhoneControlsSetting();
+testWindowsMirrorUi();
 testRendererMinimized('windows/phoneview-renderer.js');
 testRendererMinimized('linux/phoneview-renderer.js');
 testWindowControls();

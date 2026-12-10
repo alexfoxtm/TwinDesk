@@ -264,8 +264,9 @@ function normalize(s) {
       mirror: ['adb', 'native'].includes(ph.mirror) ? ph.mirror : 'auto',
       soundVia: ['adb', 'native'].includes(ph.soundVia) ? ph.soundVia : 'auto',
       // Where a phone window's controls sit (phoneview.js): 'top' (the title bar, as on the Mac: the
-      // default) or 'side' (Phone › Side panel: a panel down the right). rev 11: the title bar once.
-      controls: (s.rev || 0) >= 11 && ph.controls === 'side' ? 'side' : 'top',
+      // default), 'side' (Phone › Side panel: a panel down the right), or 'bottom' (Mirroring › Phone
+      // windows › Window controls: Back, Home and Recents under the picture). rev 11: the title bar once.
+      controls: ph.controls === 'bottom' ? 'bottom' : (s.rev || 0) >= 11 && ph.controls === 'side' ? 'side' : 'top',
       // Keys in a phone window and on the phone (shared/phonechat.js): Enter sends in WhatsApp,
       // Instagram and Telegram (Shift+Enter a new line); the arrow keys swipe the screen.
       enterSends: bool(ph.enterSends, true),

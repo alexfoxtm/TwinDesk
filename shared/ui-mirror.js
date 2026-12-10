@@ -71,9 +71,13 @@
         ], (v) => api.setPhone({ controls: v }));
         rows.push(UI.row(tr('Window controls'), '', [controls]));
       } else {
-        // Windows keeps its title bar and side panel switch.
-        controls = UI.switch((v) => api.setPhone({ controls: v ? 'side' : 'top' }), { label: tr('Side panel') });
-        rows.push(UI.row(tr('Side panel'), tr('All the buttons down the right of each phone window: volume, rotate, screenshot and more. Off: Back, Home, Recents and Notifications in the title bar.'), [controls]));
+        // Windows: the title bar, the side panel, or the bottom bar.
+        controls = UI.select([
+          { value: 'top', label: tr('Window toolbar') },
+          { value: 'side', label: tr('Side panel') },
+          { value: 'bottom', label: tr('Bottom bar') },
+        ], (v) => api.setPhone({ controls: v }));
+        rows.push(UI.row(tr('Window controls'), tr('Title bar: Back, Home, Recents and the main ones up top. Side panel: those, volume, rotate, screenshot and more down the right of each phone window. Bottom bar: Back, Home and Recents under the picture.'), [controls]));
       }
       let enterSends = null, enterAll = null, enterAllRow = null, arrowSwipe = null, hover = null;
       {
@@ -137,7 +141,7 @@
         direct.set(!!st.direct);
         lowLatency.set(!!st.lowLatency);
         if (mac || linux) controls.set(st.controls === 'bottom' ? 'bottom' : 'top');
-        else controls.set(st.controls === 'side');
+        else controls.set(st.controls === 'side' || st.controls === 'bottom' ? st.controls : 'top');
         if (enterSends) enterSends.set(st.enterSends !== false);
         if (enterAll) { enterAll.set(st.enterAll === true); enterAllRow.hidden = st.enterSends === false; }
         if (arrowSwipe) arrowSwipe.set(st.arrowSwipe === true);
