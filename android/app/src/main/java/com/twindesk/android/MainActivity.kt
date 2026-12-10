@@ -1771,7 +1771,7 @@ private fun KeyboardPage(core: Core, v: Int) {
         } else MacRow(tr("Hide the on-screen keyboard"), tr("In Android’s Settings › Keyboard, turn off Show on-screen keyboard while a physical keyboard is connected, or use Type as a hardware keyboard in TwinDesk on {name}.", "name" to name), first = true)
     }
     MacCard(tr("In the screen view")) {
-        MacRow(tr("{name}’s screen here", "name" to name), tr("A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.", "name" to name), first = true)
+        MacRow(tr("{name}’s screen here", "name" to name), tr("A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.", "device" to "phone", "name" to name), first = true)
     }
 }
 

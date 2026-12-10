@@ -22,7 +22,7 @@
   "A day": "יום אחד",
   "A file arrived changed: the transfer was stopped": "A file arrived changed: the transfer was stopped",
   "A file couldn’t be read": "A file couldn’t be read",
-  "A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.": "מקלדת המחוברת למכשיר הזה מקלידה ב-{name}. הקש על מקלדת כדי לפתוח את המקלדת על המסך.",
+  "A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.": "מקלדת המחוברת ל{device} הזה מקלידה ב-{name}. הקש על מקלדת כדי לפתוח את המקלדת על המסך.",
   "A microphone on {name}": "מיקרופון ב-{name}",
   "A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.": "מודול כבוי אינו נטען כלל: אין דף, אין פריטי תפריט ושום דבר אינו רץ. כללי, אודות, חיבור וסקירה כללית פעילים תמיד.",
   "A new version of TwinDesk on GitHub": "גרסה חדשה של TwinDesk ב-GitHub",

@@ -12,7 +12,7 @@
   "30 days": "30 gün",
   "6-digit pairing code": "6 haneli eşleştirme kodu",
   "A day": "Bir gün",
-  "A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.": "Bu cihaza bağlı bir klavye {name} üzerinde yazar. Ekran klavyesini açmak için Klavye’ye dokunun.",
+  "A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.": "Bu {device} bağlı bir klavye {name} üzerinde yazar. Ekran klavyesini açmak için Klavye’ye dokunun.",
   "A microphone on {name}": "{name} üzerinde mikrofon",
   "A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.": "Kapalı bir modül hiç yüklenmez: sayfası, menü öğesi yoktur, hiçbir şey çalışmaz. Genel, Hakkında, Bağlantı ve Genel Bakış her zaman açıktır.",
   "A new version of TwinDesk on GitHub": "GitHub’da yeni bir TwinDesk sürümü",
