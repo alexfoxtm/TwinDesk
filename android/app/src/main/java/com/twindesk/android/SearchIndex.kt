@@ -123,7 +123,7 @@ object SearchIndex {
         Entry("Fast writing", { tr("Fast writing") }, "Stylus", "Screen", ""),
         Entry("Playback", { tr("Playback") }, "", "Screen", ""),
         Entry("Resolution", { tr("Resolution") }, "Playback", "Screen", ""),
-        Entry("Smooth motion", { tr("Smooth motion") }, "Playback", "Screen", ""),
+        Entry("Smooth", { tr("Smooth") }, "Playback", "Screen", ""),
         Entry("Control method", { tr("Control method") }, "", "Cursor", ""),
         Entry("Pointer", { tr("Pointer") }, "", "Cursor", ""),
         Entry("Pointer speed", { tr("Pointer speed") }, "Pointer", "Cursor", ""),

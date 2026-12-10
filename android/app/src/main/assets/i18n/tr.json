@@ -895,7 +895,7 @@
   "Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers. Includes a keyboard and media keys.": "İşaretçiyi kaydırarak hareket ettirin, tıklamak için dokunun, sağ tık için basılı tutun, iki parmakla kaydırın. Klavye ve medya tuşları içerir.",
   "Slide to move · tap to click · hold to right click": "Hareket için kaydırın · tıklamak için dokunun · sağ tık için basılı tutun",
   "Small": "Küçük",
-  "Smooth motion": "Akıcı hareket",
+  "Smooth": "Akıcı",
   "Smooth pointer": "Akıcı işaretçi",
   "Smoother playback with about one frame of added delay": "Yaklaşık bir karelik ek gecikmeyle daha akıcı oynatma",
   "Smoother pointer movement on {name}, with about one frame of added delay": "{name} üzerinde yaklaşık bir karelik ek gecikmeyle daha akıcı işaretçi hareketi",
