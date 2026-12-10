@@ -900,7 +900,7 @@
   "Smooth": "Плавно",
   "Smooth pointer": "Плавный указатель",
   "Smoother playback with about one frame of added delay": "Более плавное воспроизведение с задержкой примерно в один кадр",
-  "Smoother pointer movement on {name}, with about one frame of added delay": "Более плавное движение указателя на {name} с задержкой примерно в один кадр",
+  "Smoother pointer movement with about one frame of added delay": "Более плавное движение указателя с задержкой примерно в один кадр",
   "Snap windows from the phone": "Раскладывать окна с телефона",
   "Software update": "Обновление ПО",
   "Some files didn’t arrive from {from}": "Некоторые файлы с {from} не пришли",
