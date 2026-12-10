@@ -44,7 +44,7 @@
   "Allow Nearby devices permission in General": "请在“通用”中允许“附近的设备”权限",
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "允许“附近的设备”权限以检查与 {name} 的蓝牙配对",
   "Allow Notification access to show this {device}’s notifications on {name}.": "允许“通知使用权”以在 {name} 上显示此 {device} 的通知。",
-  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this device.": "在无障碍设置中允许 TwinDesk，让 {name} 能在此设备上点按和输入。",
+  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this {device}.": "在无障碍设置中允许 TwinDesk，让 {name} 能在此 {device} 上点按和输入。",
   "Allow TwinDesk to install apps, then tap Install now again": "允许 TwinDesk 安装应用，然后再次点按“立即安装”",
   "Allow access to photos and videos so {name} can show them.": "允许访问照片和视频，让 {name} 能显示它们。",
   "Allow list": "允许列表",
