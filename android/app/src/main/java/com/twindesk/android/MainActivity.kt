@@ -1842,7 +1842,7 @@ private fun RemotePage(core: Core, v: Int) {
         return BtPadCard(core) // works without TwinDesk on the computer
     }
     if (r.unsupported) Note(tr("{name} doesn’t support Remote. Update TwinDesk there.", "name" to name), "warn")
-    else if (r.allowed == false) Note(r.why.ifEmpty { tr("{name} doesn’t accept input from this device. Turn on Remote in TwinDesk on {name}.", "name" to name) }, "warn")
+    else if (r.allowed == false) Note(r.why.ifEmpty { tr("{name} doesn’t accept input from this {device}. Turn on Remote in TwinDesk on {name}.", "name" to name, "device" to "phone") }, "warn")
     val open = { mode: String -> ctx.startActivity(Intent(ctx, RemoteActivity::class.java).putExtra("mode", mode)) }
     MacCard {
         MacRow(tr("Touchpad and keyboard"), tr("Control the pointer, click, scroll and type on {name}", "name" to name), first = true) {

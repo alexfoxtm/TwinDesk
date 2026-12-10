@@ -1553,7 +1553,7 @@
   "{name} didn’t arrive": "{name} no llegó",
   "{name} didn’t confirm this pairing. Use Connect to try again.": "{name} no confirmó esta vinculación. Usa Conectar para reintentar.",
   "{name} doesn’t accept input from this {device}. Turn on Receive input in Share screen on {name}.": "{name} no acepta entrada de este {device}. Activa Recibir entrada en Compartir pantalla en {name}.",
-  "{name} doesn’t accept input from this device. Turn on Remote in TwinDesk on {name}.": "{name} no acepta entrada de este dispositivo. Activa Remoto en TwinDesk en {name}.",
+  "{name} doesn’t accept input from this {device}. Turn on Remote in TwinDesk on {name}.": "{name} no acepta entrada de este {device}. Activa Remoto en TwinDesk en {name}.",
   "{name} doesn’t answer the remote: update TwinDesk there.": "{name} no responde al mando: actualiza TwinDesk allí.",
   "{name} doesn’t support Remote. Update TwinDesk there.": "{name} no admite Remoto. Actualiza TwinDesk allí.",
   "{name} doesn’t take input from {me}. On {name}, turn on Remote in TwinDesk.": "{name} no acepta entrada de {me}. En {name}, activa Remoto en TwinDesk.",
