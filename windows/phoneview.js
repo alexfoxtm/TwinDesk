@@ -194,7 +194,7 @@ class PhoneViews extends EventEmitter {
     if (open) { open.win.show(); open.win.focus(); return true; }
     if (this.onUsbScreen) this.onUsbScreen(c.udid);
     const h = Math.min(860, screen.getPrimaryDisplay().workAreaSize.height - 80);
-    this._open({ kind: 'screen', usb: c.udid, title: name || 'iPhone', titleKey: '', width: Math.round(h * 9 / 19.5), height: h, opts: { maxSize: 0, videoBitRate: 12000000, control: c.control } });
+    this._open({ kind: 'screen', usb: c.udid, title: name || 'iPhone', titleKey: '', width: this._screenWidth(h, !!c.control), height: h, opts: { maxSize: 0, videoBitRate: 12000000, control: c.control } });
     return true;
   }
 
@@ -213,7 +213,7 @@ class PhoneViews extends EventEmitter {
     const open = [...this.views.values()].find((v) => v.relay && v.relay.id === relay.id);
     if (open) return open.win.show(), open.win.focus();
     const h = Math.min(860, require('electron').screen.getPrimaryDisplay().workAreaSize.height - 80);
-    this._open({ kind: 'screen', relay, title: relay.name || 'iPhone', titleKey: '', width: Math.round(h * 9 / 19.5), height: h, opts: {} });
+    this._open({ kind: 'screen', relay, title: relay.name || 'iPhone', titleKey: '', width: this._screenWidth(h), height: h, opts: {} });
   }
 
   openScreen() {
@@ -504,6 +504,14 @@ class PhoneViews extends EventEmitter {
   _chrome(controls = this._controls(), kind) {
     const bottom = controls === 'bottom' && kind !== 'camera';
     return { w: controls === 'side' ? PANEL_W : 0, h: TITLE_H + (bottom ? BOTTOM_H : 0) };
+  }
+
+  // The picture width of a phone screen at window height h: the title bar and, when the window
+  // shows navigation in Bottom mode, the Bottom bar are inside h (the chrome height openScreen
+  // uses). A view-only cable (hasNavigation false) has only the title bar.
+  _screenWidth(h, hasNavigation = true) {
+    const c = this._chrome();
+    return Math.round((h - (hasNavigation ? c.h : TITLE_H)) * 9 / 19.5);
   }
 
   // The window's switches as they are now (its controls light up).
