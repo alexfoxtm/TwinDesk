@@ -1642,7 +1642,7 @@
   "{name} sees {me} as “TwinDesk Gamepad”, a Bluetooth game controller": "{name} מזהה את {me} כ-\"TwinDesk Gamepad\", בקר משחק ב-Bluetooth",
   "{name} shows a notification when the camera takes one. Only how many is sent, never the picture.": "{name} shows a notification when the camera takes one. Only how many is sent, never the picture.",
   "{name} starts Share Screen in TwinDesk, then you tap View.": "{name} מתחיל שיתוף מסך ב-TwinDesk, ואז אתה מקיש על צפה.",
-  "{name} uses it to show this screen, control this device with its mouse and keyboard, and play sound. ": "{name} משתמש בו כדי להציג מסך זה, לשלוט במכשיר באמצעות העכבר והמקלדת שלו ולהשמיע שמע. ",
+  "{name} uses it to show this screen, control this {device} with its mouse and keyboard, and play sound. ": "{name} משתמש בו כדי להציג מסך זה, לשלוט ב-{device} הזה באמצעות העכבר והמקלדת שלו ולהשמיע שמע. ",
   "{name} wants to connect": "{name} מבקש להתחבר",
   "{name} wants to hear audio from this phone": "{name} מבקש לשמוע שמע מטלפון זה",
   "{name} wants to pair": "{name} מבקש לקשר",
