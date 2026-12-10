@@ -43,6 +43,10 @@ const MAX_CONVS = 100; // per phone
 const MAX_ITEMS = 150; // per conversation
 const VIEW_CONVS = 60;
 const VIEW_ITEMS = 80;
+// How long a chat note stays. Nothing in this module names a shorter retention, so 30 days. They go
+// when the list is read (view), never on a timer, so nothing runs after the process exits.
+const NOTE_DAYS = 30;
+const NOTE_TTL = NOTE_DAYS * 86400000;
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 const same = (a, b) => a.me === b.me && a.text === b.text && Math.abs(a.at - b.at) < (a.local || b.local ? 5 * 60000 : 1500);
 
@@ -355,9 +359,40 @@ class Chats {
     return !!(this.socket && this.messagingPhones[this.who()]);
   }
 
+  // Notes older than NOTE_TTL go, for every phone, the first time the list is read. A conversation
+  // left with no notes goes too (unless a live notification Reply still shows it). The phone's own
+  // chats and SMS are untouched: only this computer's saved notes are dropped.
+  _expire() {
+    const cutoff = Date.now() - NOTE_TTL;
+    let changed = false;
+    for (const [dev, convs] of Object.entries(this.phones)) {
+      if (!convs || typeof convs !== 'object') continue;
+      for (const [key, c] of Object.entries(convs)) {
+        if (!c || !Array.isArray(c.items)) continue;
+        const kept = c.items.filter((i) => {
+          if (!i) return false;
+          const at = Number(i.at);
+          return !Number.isFinite(at) || at >= cutoff;
+        });
+        if (kept.length === c.items.length) continue;
+        changed = true;
+        if (!kept.length && !this._messageReply(key)) delete convs[key];
+        else c.items = kept;
+      }
+      // Nothing left for that phone: the Messages page falls back to notifications, as for one
+      // that never sent any.
+      if (!Object.keys(convs).length) {
+        delete this.phones[dev];
+        changed = true;
+      }
+    }
+    if (changed) this._save();
+  }
+
   // For the state: this phone's, newest first (null: the phone hasn't sent any, ever).
   view(includeMatches = false) {
     this.sync();
+    this._expire();
     const convs = this.phones[this.who()];
     if (!convs && !this.heard) return null;
     return Object.values(convs || {}).flatMap((c) => {
