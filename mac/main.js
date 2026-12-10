@@ -338,6 +338,8 @@ function pushState() {
     if (kvm && svc) svc.fileClip.syncConnected(!!kvm.server.current); // the file shortcuts too
     if (svc) state.terminal = { ...settings.terminal, ...svc.terminal.view, toPc: svc.sshClient.view };
     if (svc) state.files = { ...settings.files, ...svc.drop.view, ...svc.fileSend.view, clip: svc.fileClip.view };
+    // Galaxy → Mac folder sync: only a Direct Mac session's Drop has this view.
+    state.folderSync = svc && svc.drop && typeof svc.drop.folderSyncView === 'function' ? svc.drop.folderSyncView() : null;
     if (svc) state.drive = svc.drive ? svc.drive.view() : { on: false, folder: settings.drive.folder || path.join(require('os').homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder };
     state.folders = folders ? folders.view() : null; // File Sharing › Shared folders, and the Share folder sheet
     state.pads = padShare ? padShare.view() : null; // Camera & Controller › Controller (shared/pad-share.js)

@@ -42,6 +42,7 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 | Screen, input, files, clipboard, notifications | Use the feature | Paired, that direction's switch on, OS permission granted on the sharing side | Switch off, permission missing, or the peer was forgotten. A screen offers a control only when both sides advertise the capability ([capabilities.md](capabilities.md)) |
 | Clipboard text | Send | `P.clipAllowed` (UTF-8 size cap). Password-manager private items are dropped before send ([guide/privacy-and-security.md](guide/privacy-and-security.md)) | Over the cap: not sent |
 | File bytes | Transfer | Default: encrypted fx2 / fx. Plain `fxPlain` only when both computers turned encryption off, or, with an Android phone on the LAN, when the computer did (the phone always allows it there) | On the plain server, anything but that session's plain token, including the session's fx token: HTTP 403 before the body (`shared/test/fx2.js`) |
+| One Galaxy folder | Copy into one Mac folder | A Direct Mac session with `folderSync: 1` on both, the exact pairing approved on the Mac, a destination folder, and the phone's read grant to the tree it picked. Every file also needs the current socket-bound grant and its source selection ([drive.md](drive.md)) | No grant for a missing field, an unapproved pair, no destination, a changed folder or selection, a route change, Stop, Forget, or a message from the replaced socket. No sync file is written then. Paths that escape the root, links, colliding names and unreadable entries are skipped |
 | Full KVM unlock | Sign in past the lock screen | A key that device enrolled, a fresh nonce, a signature that verifies (`shared/fullkvm/unlock.js`) | Other user, other nonce, other key, garbage signature, or a spent nonce (`shared/test/fullkvm-unlock.js`). Off until Biometric unlock is on ([full-kvm.md](full-kvm.md)) |
 | Mesh auto-join | Add a device | Join every device automatically is on, and the introducer is already paired | Off: each pair is paired by hand (`docs/multi-device.md`) |
 | Android phone screen from a computer | View or control | Wireless debugging or the phone's Accessibility service, as that phone allows | The phone-to-phone screen in [android-peer.md](android-peer.md) is view-only |
@@ -64,6 +65,7 @@ The app asks when the feature is turned on. The operating system still decides.
 | Android | Notifications, contacts, call log, phone | Calls and notifications, only for those features |
 | Android | Media projection, record audio | Mirroring and sound |
 | Android | All files, photos | Phone storage and photo backup. Backup also needs photo location because the copy keeps metadata |
+| Android | Folder access (Storage Access Framework) | Folder sync reads one tree the person picked. Only a read grant to that tree is kept; no other folder is read (`FolderSync.kt`) |
 | Android wireless debugging | The phone's own ADB approval | Screen and app control that the Accessibility path cannot do. TwinDesk Network does not enroll a new ADB key (`network/README.md`) |
 
 ## Local API

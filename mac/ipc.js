@@ -524,6 +524,33 @@ function setupIpc(ctx) {
       settings.files.folder = r.filePaths[0];
       save();
     },
+    // File Sharing › Folder sync: one Galaxy folder into one Mac folder (mac/drop.js).
+    // {do: 'folder'} picks the destination, {do: 'on', on} approves this Galaxy, {do: 'forget'}.
+    async folderSync(arg) {
+      const d = ctx.drop;
+      if (!d || typeof d.folderSyncChanged !== 'function') return;
+      const a = arg && typeof arg === 'object' ? arg : {};
+      const cur = settings.folderSync;
+      const c = ctx.server && ctx.server.current;
+      if (a.do === 'folder') {
+        const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], buttonLabel: t('Use This Folder') });
+        if (r.canceled || !r.filePaths[0]) return;
+        cur.folder = r.filePaths[0];
+        // A new destination is a new consent: each Galaxy turns it on again.
+        for (const p of Object.values(cur.peers)) p.on = false;
+        save();
+        d.folderSyncChanged();
+      } else if (a.do === 'on' && c && c.deviceId && typeof c.folderSyncPair === 'string') {
+        if (typeof a.on !== 'boolean' || (a.on && !cur.folder)) return;
+        cur.peers[c.deviceId] = { pair: c.folderSyncPair, on: a.on };
+        save();
+        d.folderSyncChanged();
+      } else if (a.do === 'forget' && c && c.deviceId) {
+        delete cur.peers[c.deviceId];
+        save();
+        d.folderSyncChanged();
+      }
+    },
     resetDropFolder() {
       settings.files.folder = '';
       save();

@@ -347,6 +347,9 @@ class Link(
     // has no pb; the first welcome's answer stays until the socket closes.
     @Volatile var peerBackup = false
         private set
+    // welcome {folderSync: 1}: this Mac can receive one folder from here (FolderSync.kt).
+    @Volatile var peerFolderSync = false
+        private set
     private var fxClient: Pair<String, OkHttpClient>? = null // (pinned fingerprint, client), kept for its connections
 
     private fun run(block: () -> Unit) = exec.execute { try { block() } catch (e: Exception) { Log.e("TwinDesk", "link", e) } }
@@ -1476,6 +1479,9 @@ class Link(
                 put("em", 1)
             }
             if (offerPhotoBackup() && h.os == "mac") put("pb", 1)
+            // One folder copied into a folder on the Mac (FolderSync.kt); the Mac's welcome says
+            // whether it takes it. A missing field is an older Mac, and nothing changes.
+            if (h.os == "mac") put("folderSync", 1)
             put("pa", 1)
             put("par", 1)
             if (netemDial?.let { it.socket === ws } == true) put("netem", 1)
@@ -1779,6 +1785,7 @@ class Link(
         lastUse = System.currentTimeMillis()
         scheduleBeat(Proto.PING_MS)
         peerBackup = m.opt("pb") == 1
+        peerFolderSync = m.opt("folderSync") == 1
         setState("connected", "")
         netemElapsed(ws)?.let { Log.i("TwinDeskNetem", "welcome_ms=$it") }
         events.onWelcome(welcomed)

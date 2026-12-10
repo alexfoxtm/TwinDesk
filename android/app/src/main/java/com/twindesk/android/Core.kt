@@ -123,6 +123,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val companion = CompanionApproval(this)
     val history by lazy { History(this) } // the clipboard's and notifications' history, kept encrypted when asked (History.kt)
     val files = Files(this)
+    val folderSync = FolderSync(this) // one folder copied into a folder on the paired Mac
     val localSend = LocalSend(this) // files with LocalSend-compatible apps: off until turned on (LocalSend.kt)
     val fclip = FileClip(this)
     val debugLog = DebugLog(this)
@@ -185,7 +186,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // shown and its features hear nothing from the computer.
     val modulesAtStart: Set<String> = Modules.off(store)
     fun moduleOn(id: String) = id in Modules.FIXED || id !in modulesAtStart
-    private val features: List<Feature> = listOf(drop, net, sync, clip, notifs, companion, files, fclip, info, apps, wake, adb, pointer, input, drive, screen, lockView, macSound, shortcuts, kvm, remote, hub, photos, share, sound, mirror, shots, nowPlaying, rezume, videoHandoff, dev, pcMedia, deck, silence, tether, phoneNet, mesh, unlock)
+    private val features: List<Feature> = listOf(drop, net, sync, clip, notifs, companion, files, folderSync, fclip, info, apps, wake, adb, pointer, input, drive, screen, lockView, macSound, shortcuts, kvm, remote, hub, photos, share, sound, mirror, shots, nowPlaying, rezume, videoHandoff, dev, pcMedia, deck, silence, tether, phoneNet, mesh, unlock)
         .filter { f ->
             when (f) {
                 clip, fclip -> moduleOn("clipboard")

@@ -287,6 +287,10 @@ class Pairing extends EventEmitter {
     // A re-pair with the same install id gets a new token, and must opt in again.
     ctx.photoBackupPair = P.sha256Hex('photo backup:' + e.tokenHash);
     ctx.photoBackup = msg.pb === 1; // camera photo backup (shared/photobackup.js); missing: an older phone
+    // One Galaxy folder copied into one Mac folder (mac/drop.js). Its own pairing value, so a
+    // re-pair starts over, and only a Direct session carries it.
+    ctx.folderSyncPair = P.sha256Hex('folder sync:' + e.tokenHash);
+    ctx.folderSync = msg.folderSync === 1 && !ctx.embeddedPeer;
     if (e.os === P.OS.ANDROID && msg.pa === 1) {
       ctx.appsPair = P.sha256Hex(`phone apps:${e.id}:${e.tokenHash}`);
       ctx.appsRequestId = msg.par === 1;
@@ -295,6 +299,7 @@ class Pairing extends EventEmitter {
     this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN, cable: msg.cable }, {
       t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC,
       ...(ctx.photoBackup && e.os === P.OS.ANDROID && this.photoBackupOn?.() === true ? { pb: 1 } : {}),
+      ...(ctx.folderSync && e.os === P.OS.ANDROID ? { folderSync: 1 } : {}),
       ...(ctx.appsPair ? { pa: 1 } : {}),
       rc: 1, // this single-session Mac accepts a paired Android's non-takeover return
       tail: require('../shared/tailnet.js').mine(), // its Tailscale addresses, for reconnecting away from this network (#161)

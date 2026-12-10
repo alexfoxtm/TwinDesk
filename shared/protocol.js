@@ -211,6 +211,9 @@
       FILES_RELAY_READY: 'files.relay.ready', // desktop -> desktop: {ready}, reception on this exact connection
       FILES_TARGETS: 'files.targets', // Multi-device host -> phone, current session: {targets: [{id, name}]}
       FILES_DONE: 'files.done', // receiver->sender {batch, ok, where?, files}: a Send/paste batch landed
+      // Galaxy -> Mac folder sync (one readable folder copied one way into a Mac folder), only between
+      // two apps that said folderSync:1 in hello/welcome and on a Direct Mac session with fx.
+      FOLDER_SYNC: 'folder.sync', // Galaxy->Mac {sel (opaque selection id), on} | Mac->Galaxy {sel?, on, grant?, why?}: the Mac grants one receive for that socket and selection
       // roadmap, (PC -> Mac media)
       RTC2_OFFER: 'rtc2.offer', // W->M {session, sdp, kind}
       RTC2_ANSWER: 'rtc2.answer', // M->W {session, sdp}

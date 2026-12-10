@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
         Core.get(this).hub.let { if (it.callsOn || it.messagesOn || it.mediaOn || it.filesOn) it.permsChanged() }
         Core.get(this).taskAlerts.linkChanged()
         Core.get(this).share.let { if (it.on && it.serving != it.allowed) it.core.bg.execute { it.sync() } } // All files access just allowed (or taken away)
+        Core.get(this).folderSync.foreground() // a folder pass runs only while the window is shown
         Core.get(this).unlock.opened() // opened from "is locked": the Unlock asks at once
     }
 
@@ -1380,6 +1381,30 @@ private fun FileAccessPage(core: Core, v: Int) {
         MacRow(tr("Connection"), tr("Works over USB, Wi-Fi and Wi-Fi Direct"))
     }
     if (core.host != null) SharedFolders(core, v)
+    FolderSyncCard(core, v)
+}
+
+// One folder copied one way into a folder on the paired Mac (FolderSync.kt).
+@Composable
+private fun FolderSyncCard(core: Core, v: Int) {
+    @Suppress("UNUSED_EXPRESSION") v
+    val fs = core.folderSync
+    val name = them(core)
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) fs.choose(uri) }
+    MacCard(tr("Folder sync")) {
+        SwitchRow(
+            tr("Copy a folder to {name}", "name" to name),
+            fs.hint(name),
+            fs.on(),
+            first = true,
+            enabled = fs.tree() != null && fs.access(),
+        ) { want -> fs.setOn(want) }
+        MacRow(tr("Folder"), fs.tree()?.lastPathSegment ?: tr("None")) { Secondary(tr("Choose…")) { pick.launch(null) } }
+        MacRow(
+            tr("Progress"),
+            tr("{copied} copied, {skipped} skipped", "copied" to fs.copied, "skipped" to fs.skipped),
+        ) { Secondary(tr("Sync now")) { fs.syncNow() } }
+    }
 }
 
 // Shared folders, both ways (FolderShare.kt): this phone's in the computer's file manager, the

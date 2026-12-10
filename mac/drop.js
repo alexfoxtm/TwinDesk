@@ -29,6 +29,7 @@ const photoSave = require('./photo-save-as.js');
 const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
 const { DragIn } = require('./dragin');
 const receiveHistory = require('../shared/receive-history.js');
+const folderSync = require('./folder-sync.js');
 
 const DESKTOP = path.join(os.homedir(), 'Desktop');
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
@@ -289,6 +290,9 @@ class Drop extends EventEmitter {
     // Keep folders and file receipts for an interrupted Send files batch (file.offer cont).
     this.kept = new Map();
     this.retired = new WeakMap(); // a live session cannot reopen its retired batch IDs
+    // Galaxy folder sync: the source selection announced on this socket, and the one
+    // grant the Mac gave for it. Both die with the socket.
+    this.fs = { conn: null, sel: null, on: false, grant: null };
     if (server.fx) server.fx.pressure((id) => this.pressure(id)); // fast files wait for our disk
     // Fast files v2 (shared/fx2.js): the files engine writes the file into its tmp; we finish it.
     if (server.fx && server.fx.receiver) {
@@ -319,6 +323,7 @@ class Drop extends EventEmitter {
 
     const on = (t, fn) => server.on(`t:${t}`, fn);
     on(P.T.FILE_OFFER, (m, ctx, ws) => this._offer(m, ctx, ws));
+    on(P.T.FOLDER_SYNC, (m, ctx, ws) => this._folderSyncAnnounce(m, ctx, ws));
     on(P.T.FCLIP_GONE, (m, ctx, ws) => {
       const route = this._batchRoute();
       const source = connectionOf(ctx, ws ?? undefined);
@@ -337,6 +342,7 @@ class Drop extends EventEmitter {
       const t = this.active.get(m.id);
       if (batch !== undefined && t && t.batch !== batch) return false;
       if (t?.photo) return this._photoSource(t.photo, ctx, ws);
+      if (t?.folderSync) return this._folderSyncLive(t, ctx, ws);
       const b = batch === undefined ? t?.attempt : this.batches.get(batch);
       if (!b) return batch === undefined;
       if (batch !== undefined && (receiveHistory.refuses(this.retired.get(b.owner)?.get(batch), b, m.id) ||
@@ -371,6 +377,7 @@ class Drop extends EventEmitter {
     const routeChanged = () => {
       this.checkPhotoSave();
       const route = this._batchRoute();
+      this._folderSyncRoute(route);
       const changed = route?.owner !== previousRoute?.owner || route?.conn !== previousRoute?.conn;
       previousRoute = route;
       if (this.asked.open && this.asked.open.conn !== route?.conn) this.asked.clear();
@@ -534,11 +541,187 @@ class Drop extends EventEmitter {
     }
   }
 
+  // ---- Galaxy folder sync (one folder copied one way into a Mac folder) ----
+
+  _folderSyncSettings() {
+    const s = this.getSettings().folderSync;
+    return s && typeof s === 'object' ? s : {};
+  }
+
+  _folderSyncRoot() {
+    const folder = this._folderSyncSettings().folder;
+    if (typeof folder !== 'string' || !folder) return null;
+    try {
+      const real = fs.realpathSync.native(folder);
+      return fs.statSync(real).isDirectory() ? real : null;
+    } catch { return null; }
+  }
+
+  _folderSyncPeer(ctx) {
+    const peers = this._folderSyncSettings().peers;
+    const p = peers && ctx?.deviceId ? peers[ctx.deviceId] : null;
+    return !!(p && p.on === true && p.pair === ctx.folderSyncPair);
+  }
+
+  _folderSyncWhy(ctx) {
+    if (!ctx || ctx.folderSync !== true) return 'unsupported';
+    if (!this._folderSyncRoot()) return 'folder';
+    if (!this._folderSyncPeer(ctx)) return 'not_approved';
+    return '';
+  }
+
+  // One grant for one socket, one source selection and one destination.
+  _folderSyncCurrent(g, ctx, ws) {
+    return !!g && this.fs.grant === g && this.fs.on === true && this.fs.sel === g.sel &&
+      this._folderSyncRoot() === g.dest && this._folderSyncApproved(ctx) &&
+      this._batchRoute()?.conn === ws && g.conn === ws;
+  }
+
+  _folderSyncApproved(ctx) {
+    return this._folderSyncWhy(ctx) === '';
+  }
+
+  _folderSyncRevoke(tell = false) {
+    this.fs.grant = null;
+    for (const t of [...this.active.values()]) if (t.folderSync) this._abort(t.id, 'cancelled', tell);
+  }
+
+  // A new socket (or none) ends the old selection and grant.
+  _folderSyncRoute(route) {
+    const conn = route?.conn || null;
+    if (this.fs.conn === conn) return;
+    this._folderSyncRevoke(false);
+    this.fs = { conn, sel: null, on: false, grant: null };
+  }
+
+  _folderSyncLive(t, ctx, ws) {
+    const g = this.fs.grant;
+    return !!g && t.fsGrant === g.token && t.fsSel === g.sel && t.fsDest === g.dest &&
+      this._folderSyncCurrent(g, ctx, ws);
+  }
+
+  // The Galaxy says which readable tree it holds and whether copying is on. The Mac
+  // answers with a fresh grant only for the exact pairing and socket it approved.
+  _folderSyncAnnounce(m, ctx, ws) {
+    const reply = (body) => this.server.sendToClient({ t: P.T.FOLDER_SYNC, ...body });
+    const why = this._folderSyncWhy(ctx);
+    const sel = typeof m.sel === 'string' && m.sel.length <= 128 && /^[0-9A-Za-z._:-]+$/.test(m.sel) ? m.sel : '';
+    const route = this._batchRoute();
+    const live = !!sel && !!route && route.conn === ws && route.deviceId === ctx?.deviceId;
+    this._folderSyncRevoke(false);
+    this.fs.sel = sel || null;
+    this.fs.on = false;
+    if (why) return reply({ ...(sel ? { sel } : {}), on: false, why });
+    if (!live) return reply({ ...(sel ? { sel } : {}), on: false, why: 'route' });
+    if (m.on !== true) return reply({ sel, on: false, why: 'off' });
+    const grant = { token: crypto.randomBytes(18).toString('hex'), sel, conn: ws, deviceId: ctx.deviceId, dest: this._folderSyncRoot(), at: Date.now() };
+    this.fs.on = true;
+    this.fs.grant = grant;
+    reply({ sel, on: true, grant: grant.token });
+  }
+
+  async _offerFolderSync(m, ctx, ws, refuse) {
+    if (typeof m.id !== 'string' || this.active.has(m.id)) return;
+    const why = this._folderSyncWhy(ctx);
+    if (why) return refuse(why);
+    const g = this.fs.grant;
+    if (!this._folderSyncCurrent(g, ctx, ws) || m.grant !== g.token) return refuse('not_allowed');
+    const size = Number(m.size);
+    if (!Number.isSafeInteger(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
+    if (!folderSync.validSha(m.sha256)) return refuse('bad_message');
+    let target;
+    try { target = folderSync.resolve(g.dest, m.rel); }
+    catch (e) {
+      console.error(`[drop] folder sync ${m.rel}: ${e.message}`);
+      return refuse('bad_name');
+    }
+    let directory;
+    try {
+      directory = fs.lstatSync(target.parent, { bigint: true });
+      // Save As's publish compares the approved entry with bigint fields.
+      if (target.previous) target.previous = fs.lstatSync(target.final, { bigint: true });
+    } catch { return refuse('not_allowed'); }
+    if (!this._folderSyncCurrent(g, ctx, ws) || this._folderSyncRoot() !== g.dest) return refuse('not_allowed');
+    if (target.previous) {
+      const digest = await folderSync.digestOf(target.final);
+      if (!this._folderSyncCurrent(g, ctx, ws)) return refuse('not_allowed');
+      // The same bytes are already there (a lost acknowledgment): no upload.
+      if (digest && digest.toLowerCase() === String(m.sha256).toLowerCase()) {
+        return this.server.sendToClient({ t: P.T.FILE_DONE, id: m.id, ok: true, same: true });
+      }
+    }
+    let fd;
+    let tmp;
+    try {
+      tmp = path.join(target.parent, `.twindesk-sync-${crypto.randomBytes(8).toString('hex')}.part`);
+      fd = fs.openSync(tmp, 'wx', 0o644);
+    } catch (e) {
+      console.error(`[drop] folder sync ${m.rel}: ${e.message}`);
+      return refuse('not_allowed');
+    }
+    const reservation = photoSave.pathKey(target.final);
+    claimPath(reservation);
+    this.active.set(m.id, {
+      id: m.id, name: path.basename(target.final), size, tmp, final: target.final, dir: target.parent,
+      fd, reservation, folderSync: true, fsGrant: g.token, fsSel: g.sel, fsDest: g.dest,
+      fsPrevious: target.previous, fsDirectory: directory, sha256: String(m.sha256).toLowerCase(),
+      got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes(),
+    });
+    this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
+    this._changed();
+  }
+
+  // file.end of a sync file: verify again, then publish beside it with Save As's
+  // no-clobber link or guarded atomic replacement.
+  _finishFolderSync(t, digest) {
+    try {
+      if (String(digest).toLowerCase() !== t.sha256) throw new Error('checksum mismatch');
+      const g = this.fs.grant;
+      if (!g || t.fsGrant !== g.token || this.fs.sel !== g.sel || this.fs.on !== true ||
+          this._folderSyncRoot() !== t.fsDest || this._batchRoute()?.conn !== g.conn) {
+        throw new Error('The folder sync stopped');
+      }
+      const target = { dir: t.dir, final: t.final, previous: t.fsPrevious, directory: t.fsDirectory };
+      photoSave.checkDirectory(target);
+      photoSave.publish(target, t.tmp);
+      photoSave.discard(t.tmp);
+    } catch (e) {
+      return this._abort(t.id, e.message, true);
+    }
+    this.active.delete(t.id);
+    if (t.reservation) { releasePath(t.reservation); t.reservation = null; }
+    this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: true });
+    this._changed();
+  }
+
+  // Settings changed (on/off, destination): the old grant is gone at once.
+  folderSyncChanged() {
+    const route = this._batchRoute();
+    const was = this.fs.grant && route?.conn === this.fs.conn;
+    this._folderSyncRevoke(was);
+    this.fs.sel = null;
+    this.fs.on = false;
+    if (was) this.server.sendToClient({ t: P.T.FOLDER_SYNC, on: false, why: 'off' });
+    this._changed();
+  }
+
+  folderSyncView() {
+    const ctx = this.server.current;
+    const s = this._folderSyncSettings();
+    const p = ctx?.deviceId && s.peers ? s.peers[ctx.deviceId] : null;
+    return {
+      on: p?.on === true, folder: typeof s.folder === 'string' ? s.folder : '',
+      peer: ctx?.folderSync === true, approved: this._folderSyncApproved(ctx),
+      name: ctx?.name || '', selected: this.fs.sel, receiving: !!this.fs.grant && this.fs.on === true,
+    };
+  }
+
   async _offer(m, ctx, ws) {
     const refuse = (why) => this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why });
     if (typeof m.id !== 'string' || this.active.has(m.id)) return;
     if (Object.hasOwn(m, 'to')) return refuse('not_allowed'); // explicit destinations must go through the Mesh relay
     if (m.drop === 'photo-save-as') return this._offerPhoto(m, ctx, ws);
+    if (m.drop === 'folder-sync') return this._offerFolderSync(m, ctx, ws, refuse);
     if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ctx, ws); // rezume: a document taken here (shared/rezume.js)
     if (!this._accepts()) return refuse('not_allowed');
     const size = Number(m.size);
@@ -1066,6 +1249,7 @@ class Drop extends EventEmitter {
     if (got !== t.size || (!t.verified && String(m.sha256).toLowerCase() !== digest)) {
       return this._abort(t.id, got !== t.size ? 'size mismatch' : 'checksum mismatch', true);
     }
+    if (t.folderSync) return this._finishFolderSync(t, digest);
     if (!t.batch) this.active.delete(t.id);
     if (t.photo) {
       let error = '';
@@ -1339,6 +1523,7 @@ class Drop extends EventEmitter {
       this.dragIn.arrived(t, false);
       return this._changed();
     }
+    if (t.folderSync) return;
     this._remember({ name: t.name, size: t.size, path: null, ok: false, error });
   }
 
@@ -1383,6 +1568,7 @@ class Drop extends EventEmitter {
     const receiving = [];
     let more = 0;
     for (const t of this.active.values()) {
+      if (t.folderSync) continue;
       const b = t.batch && batches.get(t.batch);
       if (b) b.got += t.settled || t.discarded ? 0 : t.got;
       else if (receiving.length < 5) receiving.push({ name: t.name, size: t.size, got: t.got });
