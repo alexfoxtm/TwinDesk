@@ -190,7 +190,7 @@ class PhoneViews extends EventEmitter {
     const open = [...this.views.values()].find((v) => v.usb === c.udid);
     if (open) { open.win.show(); open.win.focus(); return true; }
     if (this.onUsbScreen) this.onUsbScreen(c.udid);
-    const h = Math.min(860, screen.getPrimaryDisplay().workAreaSize.height - 80);
+    const h = this._screenHeight({ usb: c.udid, opts: { control: c.control } });
     this._open({ kind: 'screen', usb: c.udid, title: name || 'iPhone', titleKey: '', width: Math.round(h * 9 / 19.5), height: h, opts: { maxSize: 0, videoBitRate: 12000000, control: c.control } });
     return true;
   }
@@ -209,7 +209,7 @@ class PhoneViews extends EventEmitter {
     if (!relay || !relay.host || !relay.id || !this.makeRelay) return;
     const open = [...this.views.values()].find((v) => v.relay && v.relay.id === relay.id);
     if (open) return open.win.show(), open.win.focus();
-    const h = Math.min(860, require('electron').screen.getPrimaryDisplay().workAreaSize.height - 80);
+    const h = this._screenHeight({ relay });
     this._open({ kind: 'screen', relay, title: relay.name || 'iPhone', titleKey: '', width: Math.round(h * 9 / 19.5), height: h, opts: {} });
   }
 
@@ -578,6 +578,16 @@ class PhoneViews extends EventEmitter {
 
   _controls(hasNavigation) {
     return hasNavigation && this.getSettings().phone?.controls === 'bottom' ? 'bottom' : 'top';
+  }
+
+  // The picture height of a phone screen window, before _open adds its toolbar and Bottom bar:
+  // the desktop's title bar and, in Bottom mode, both bars must fit in the work area too. The
+  // route decides whether there is a navigation row, exactly as _open will decide it.
+  _screenHeight({ native = false, relay = null, usb = '', opts = {} }) {
+    const work = screen.getPrimaryDisplay().workAreaSize;
+    const hasNavigation = this._hasNavigation({ kind: 'screen', native, relay, usb, opts });
+    const bars = this._controls(hasNavigation) === 'bottom' ? TOOLBAR_HEIGHT + BOTTOM_NAV : 0;
+    return Math.min(860, work.height - 80, work.height - TITLE_ROOM - bars);
   }
 
   // Whether a window shows the phone's navigation row (Back, Home, Recents): a phone screen or
