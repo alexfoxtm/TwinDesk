@@ -166,6 +166,8 @@ object Proto {
         const val SMS_SEND = "sms.send"
         const val SMS_SENT = "sms.sent"
         const val SMS_NEW = "sms.new"
+        const val SMS_READ_STATE = "sms.readstate"
+        const val SMS_READ_STATE_DONE = "sms.readstate.done"
         const val MEDIA_LIST = "media.list"
         const val MEDIA_ALBUMS = "media.albums"
         const val MEDIA_THUMB = "media.thumb"

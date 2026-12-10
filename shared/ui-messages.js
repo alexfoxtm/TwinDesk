@@ -282,6 +282,36 @@ UI.tab({
       renderConv();
     }, 'small');
     delText.title = tr('Delete this conversation from the list here (it stays on the phone, and comes back with a new message)');
+    // Archive, read, unread, all read: only a phone that holds Android's texting-app role may write
+    // its message store, so the phone says whether it does (hub.state messages.readState).
+    const readStateOk = (s) => !!(s && s.hub && s.hub.perm && s.hub.perm.messages && s.hub.perm.messages.readState);
+    let readMenu = null;
+    const closeReadMenu = () => { if (readMenu) { readMenu.remove(); readMenu = null; } };
+    const readBtn = UI.button(tr('Actions'), () => {
+      closeReadMenu();
+      if (!readStateOk(UI.state)) return;
+      const t = thread();
+      const newest = items[items.length - 1];
+      const ask = (op, extra = {}) => carrierAsk({ t: 'sms.readstate', op, ...extra });
+      const acts = [
+        [tr('Archive'), () => ask('archive', { thread: t && t.id }), !t],
+        [tr('Mark read'), () => ask('read', { id: newest && newest.id }), !newest],
+        [tr('Mark unread'), () => ask('unread', { id: newest && newest.id }), !newest],
+        [tr('Mark all read'), () => ask('allRead'), false],
+      ];
+      readMenu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, acts.map(([label, fn, off]) => {
+        const b = el('button', { class: 'hub-menu-item', text: label, attrs: { role: 'menuitem' } });
+        b.disabled = !!off;
+        b.onclick = () => { closeReadMenu(); fn(); };
+        return b;
+      }));
+      document.body.append(readMenu);
+      const r = readBtn.getBoundingClientRect();
+      readMenu.style.left = Math.min(r.left, window.innerWidth - readMenu.getBoundingClientRect().width - 8) + 'px';
+      readMenu.style.top = Math.round(r.bottom + 6) + 'px';
+    }, 'small');
+    readBtn.title = tr('Message actions (the phone must be your texting app)');
+    document.addEventListener?.('mousedown', (e) => { if (readMenu && !readMenu.contains(e.target) && e.target !== readBtn) closeReadMenu(); }, true);
     const textSideHead = el('div', { class: 'hub-side-head' }, [textSearch, newBtn]);
     const layout = el('div', { class: 'card hub-msgs' }, [el('div', { class: 'hub-side' }, [textSideHead, list]), conv, empty]);
     // ---- chat apps in one inbox (the switch here, settings.ui.chats): pills on top ----
@@ -1199,7 +1229,7 @@ UI.tab({
       conv.hidden = openId === null;
       empty.hidden = openId !== null;
       to.hidden = !isNew;
-      head.replaceChildren(...(isNew ? [to] : t ? [avatar(t.name, t.photo), el('div', { class: 'hub-conv-title' }, [el('div', { class: 'hub-conv-name', text: t.name || t.addrs.join(', ') }), el('div', { class: 'hint', text: t.name ? t.addrs.join(', ') : '' })]), delText] : []));
+      head.replaceChildren(...(isNew ? [to] : t ? [avatar(t.name, t.photo), el('div', { class: 'hub-conv-title' }, [el('div', { class: 'hub-conv-name', text: t.name || t.addrs.join(', ') }), el('div', { class: 'hint', text: t.name ? t.addrs.join(', ') : '' })]), delText, ...(readStateOk(UI.state) ? [readBtn] : [])] : []));
       const group = !!(t?.group || t?.addrs?.length > 1);
       // A member the phone could not resolve: never send to the resolved subset.
       const groupBlocked = !!t?.unresolved || (group && (!mmsOk() || t.addrs.length < 2 || t.addrs.length > MAX_GROUP));
@@ -1417,6 +1447,11 @@ UI.tab({
       if (!p.thread && m.ok) setTimeout(() => carrierAsk({ t: 'sms.threads', n: 80 }, p.phone), 800);
       if (openId === p.thread) renderConv();
       if (p.contact && p.contact === chatOpen) paintChats(UI.state, true);
+    });
+    UI.hubOn('sms.readstate.done', (m) => {
+      if (!m.ok) return;
+      carrierAsk({ t: 'sms.threads', n: 80 });
+      if (openId) loadThread(openId, false);
     });
     let threadsTimer = 0;
     // The phone's copy of one sent from here: the same text, and a picture if it had one.
