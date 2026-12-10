@@ -91,18 +91,37 @@ void screens_box(int *x, int *y, int *w, int *h) {
   *x = l; *y = t; *w = r - l; *h = b - t;
 }
 
+// Is there a monitor on the far side of `m`'s `side`, over a stretch shared with `m`? Not just at
+// the exact point: two monitors of different heights (or a few px apart) still make one desktop, and
+// an edge they share is not an outer edge (#183). The compositor reaches the far monitor there by
+// clamping into it, so we must too.
+static int edge_shared(const Rect *m, int side) {
+  for (int i = 0; i < nmon; i++) {
+    const Rect *r = &mons[i];
+    if (r == m) continue;
+    int far = side == SIDE_LEFT ? r->x + r->w <= m->x + 1
+            : side == SIDE_RIGHT ? r->x >= m->x + m->w - 1
+            : side == SIDE_TOP ? r->y + r->h <= m->y + 1
+            : r->y >= m->y + m->h - 1;
+    if (!far) continue;
+    int a0, a1, b0, b1;
+    if (side == SIDE_LEFT || side == SIDE_RIGHT) { a0 = m->y; a1 = m->y + m->h; b0 = r->y; b1 = r->y + r->h; }
+    else { a0 = m->x; a1 = m->x + m->w; b0 = r->x; b1 = r->x + r->w; }
+    if ((a1 < b1 ? a1 : b1) - (a0 > b0 ? a0 : b0) > 1) return 1;
+  }
+  return 0;
+}
+
 // On the outer edge of `side` (within 1 px) with no other monitor continuing beyond it.
 int screens_on_outer_edge(int x, int y, int side) {
   const Rect *m = monitor_at(x, y);
   if (!m) return 0;
   int right = m->x + m->w, bottom = m->y + m->h;
-  switch (side) {
-    case SIDE_LEFT: return x <= m->x + 1 && !screens_contains(m->x - 1, y);
-    case SIDE_RIGHT: return x >= right - 2 && !screens_contains(right, y);
-    case SIDE_TOP: return y <= m->y + 1 && !screens_contains(x, m->y - 1);
-    case SIDE_BOTTOM: return y >= bottom - 2 && !screens_contains(x, bottom);
-  }
-  return 0;
+  int at = side == SIDE_LEFT ? x <= m->x + 1
+         : side == SIDE_RIGHT ? x >= right - 2
+         : side == SIDE_TOP ? y <= m->y + 1
+         : y >= bottom - 2;
+  return at && !edge_shared(m, side);
 }
 
 // Outward component of a motion for `side` (positive = pushing through it).
@@ -177,6 +196,23 @@ void screens_clamp(int x, int y, int fromX, int fromY, int *ox, int *oy) {
   *oy = y < m->y ? m->y : y > m->y + m->h - 1 ? m->y + m->h - 1 : y;
 }
 
+// The monitor nearest (x, y), as the compositor's outputAt picks it (including `d` itself). A point
+// stepped just over an edge lands on the nearest monitor and is clamped into it, so the model
+// follows the same place the compositor puts the pointer, even when the point's other axis is
+// outside that monitor (monitors of different heights or a sub-pixel pointer, #183).
+static const Rect *monitor_nearest(int x, int y) {
+  const Rect *best = NULL;
+  double bestD = 0;
+  for (int i = 0; i < nmon; i++) {
+    const Rect *r = &mons[i];
+    int cx = x < r->x ? r->x : x > r->x + r->w - 1 ? r->x + r->w - 1 : x;
+    int cy = y < r->y ? r->y : y > r->y + r->h - 1 ? r->y + r->h - 1 : y;
+    double dist = (double)(cx - x) * (cx - x) + (double)(cy - y) * (cy - y);
+    if (!best || dist < bestD) { best = r; bestD = dist; }
+  }
+  return best;
+}
+
 // Where a relative move from (fromX, fromY) to (x, y) ends: like screens_clamp, but it follows the
 // path monitor by monitor and stops on the edge of a `stops` side where it is an outer edge, so a
 // large jump can't land on a monitor past the return edge (the rest counts toward the resistance).
@@ -201,10 +237,17 @@ void screens_walk(int x, int y, int fromX, int fromY, const int *stops, int nsto
     // Step just over the edge, onto the next monitor (or off the desktop: clamp below).
     int nx = s == SIDE_RIGHT ? r : s == SIDE_LEFT ? d->x - 1 : ex;
     int ny = s == SIDE_BOTTOM ? b : s == SIDE_TOP ? d->y - 1 : ey;
-    if (!screens_contains(nx, ny)) break;
+    if (!screens_contains(nx, ny)) {
+      const Rect *nb = monitor_nearest(nx, ny);
+      if (!nb || nb == d) break;
+      nx = nx < nb->x ? nb->x : nx > nb->x + nb->w - 1 ? nb->x + nb->w - 1 : nx;
+      ny = ny < nb->y ? nb->y : ny > nb->y + nb->h - 1 ? nb->y + nb->h - 1 : ny;
+    }
     px = nx; py = ny;
   }
-  screens_clamp(x, y, fromX, fromY, ox, oy);
+  // From where the walk got to, not the start: a move that crossed an edge stays on the monitor it
+  // reached even when its exact target is in a dead zone.
+  screens_clamp(x, y, (int)px, (int)py, ox, oy);
 }
 
 // kvmConfig / armReturn `zones` (shared/kvm-geom.js zonesText, shared/layout-world.js): "0.1-0.5,0.7-1"
