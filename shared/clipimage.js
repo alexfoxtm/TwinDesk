@@ -195,7 +195,7 @@ async function writeClipImage(clipboard, img, png) {
 // picture; a phone's own screenshots come marked `shot` (Screenshots.kt).
 class ClipImages {
   // o: {cfg() → settings.clipboard, send(msg), backlog(), connected(), ble(), peerName(),
-  //     remember(dir, item), popup(kind, text), onChange(), pasteKeys ('Ctrl+V' | '⌘V'), clipboard (default Electron's)}
+  //     remember(dir, item, from, to), popup(kind, text), onChange(), pasteKeys ('Ctrl+V' | '⌘V'), clipboard (default Electron's)}
   get nativeImage() { return require('electron').nativeImage; }
 
   constructor(o) {
@@ -308,7 +308,7 @@ class ClipImages {
     if (!p) return 'skipped a picture over ' + Math.round(MAX / 1048576) + ' MB';
     const ok = await this.out.send(p.png, { w: p.w, h: p.h, stillCurrent, validateSend, onSent });
     if (!ok) return '';
-    this.o.remember('out', this._item(p, img, false));
+    this.o.remember('out', this._item(p, img, false), undefined, [this.o.peerName()]);
     this.o.onChange();
     return 'sent';
   }
@@ -358,7 +358,7 @@ class ClipImages {
 // Each device has its own clip.policy (images: it takes them), its own sender and receiver; a
 // picture goes straight to each device that takes pictures (not relayed by the pool), never over
 // Bluetooth. o, as ClipImages', with: ids() → connected device ids, send(id, msg), backlog(id),
-// ble(id), peerName(id), remember(dir, item, fromName), log(line) (default console.log), and the
+// ble(id), peerName(id), remember(dir, item, fromName, toNames), log(line) (default console.log), and the
 // text's Latest (shared/clipsync.js) so the latest copy wins between a text and a picture too:
 // copied() → {ts, o} for a picture copied here, newest(pic) → false for one older than the newest copy.
 // sendsTo(id) / takes(id), optional: our pair with that device (shared/consent.js), else the settings' Send
@@ -520,7 +520,8 @@ class MeshClipImages extends ClipImages {
       (others.length ? '; not to ' + others.map((id) => `${this._name(id)} (${this.why(id)})`).join(', ') : ''));
     this.kept = '';
     if (!ok) return '';
-    this.o.remember('out', this._item(p, img, false), '');
+    const to = ids.filter((id, i) => went[i]).map((id) => this._name(id));
+    this.o.remember('out', this._item(p, img, false), '', [...new Set(to)]);
     this.o.onChange();
     return 'sent';
   }
@@ -562,8 +563,9 @@ function trimPictures(history) {
 
 // A Recent item for the tab: text cut short, a picture by its preview.
 function itemView(h, preview) {
-  if (h.image) return { dir: h.dir, at: h.at, size: h.size, text: '', image: { w: h.w, h: h.h, thumb: h.thumb, shot: h.shot, copy: !!h.png } };
-  return { dir: h.dir, at: h.at, size: h.size, text: h.text.slice(0, preview) };
+  const to = Array.isArray(h.to) ? h.to : [];
+  if (h.image) return { dir: h.dir, at: h.at, size: h.size, to, text: '', image: { w: h.w, h: h.h, thumb: h.thumb, shot: h.shot, copy: !!h.png } };
+  return { dir: h.dir, at: h.at, size: h.size, to, text: h.text.slice(0, preview) };
 }
 
 module.exports = { ImageOut, ImageIn, ClipImages, MeshClipImages, pngOf, sigOf, isPng, trimPictures, itemView, readClipImage, writeClipImage };

@@ -241,7 +241,9 @@
 
     function clipBubble(h, i, s) {
       const out = h.dir === 'out';
-      const kids = [el('div', { class: 'hub-from', text: out ? (mesh(s) ? t('Copied here') : t('To {name}', { name: UI.peer(s).name })) : (h.from || UI.peer(s).name) })];
+      const to = out && Array.isArray(h.to) ? h.to.filter(Boolean) : [];
+      const label = out ? (to.length ? t('To {name}', { name: to.join(', ') }) : t('Copied here')) : (h.from || UI.peer(s).name);
+      const kids = [el('div', { class: 'hub-from', text: label })];
       if (h.image && h.image.thumb) kids.push(el('img', { class: 'hub-pic', src: h.image.thumb, alt: '' }));
       kids.push(el('div', { class: 'hub-text' + (h.image ? ' hint' : ''), text: h.image ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` : (h.text || '').trim() || t('(whitespace)') }));
       const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(h.at), title: new Date(h.at).toLocaleString() })]);
@@ -302,7 +304,7 @@
     let feedKey = '';
     function paint(s) {
       const items = o.kind === 'clip' ? ((s.clipboard && s.clipboard.history) || []) : ((s.notifs && s.notifs.history) || []);
-      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned]), mesh(s)]);
+      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned, x.to]), mesh(s)]);
       if (key === feedKey) return;
       feedKey = key;
       const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
