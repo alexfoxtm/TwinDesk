@@ -213,12 +213,15 @@ static void got_uris(void) {
 // ---- Identify (#182): a number on each monitor ----
 // On Wayland the app's own windows can't be placed (the compositor put every number on one monitor), so
 // the numbers are dock windows here on XWayland, which the compositor puts where they're asked, as the
-// strip. Each is drawn as seven segments (the core X fonts are too small).
+// strip. Each is drawn as seven segments (the core X fonts are too small). The rectangles come from
+// shared/id-labels.js, which keeps them apart: this only draws each where it is told, at its size.
 #define ID_MAX 8
-#define ID_SIZE 200
+#define ID_BASE 200 // the segments below are in a 200 square; a label is drawn at its own size
 static Window ids[ID_MAX];
-static int idN, idNum[ID_MAX];
+static int idN, idNum[ID_MAX], idW[ID_MAX], idH[ID_MAX];
 static double idUntil;
+
+static int id_px(int v, int size) { return (v * size + ID_BASE / 2) / ID_BASE; }
 
 static void id_draw(int k) {
   static const unsigned char SEG[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f }; // a b c d e f g
@@ -226,7 +229,11 @@ static void id_draw(int k) {
   GC gc = XCreateGC(dpy, ids[k], 0, NULL);
   XSetForeground(dpy, gc, WhitePixel(dpy, DefaultScreen(dpy)));
   unsigned char m = SEG[idNum[k] % 10];
-  for (int i = 0; i < 7; i++) if (m & (1 << i)) XFillRectangle(dpy, ids[k], gc, R[i][0], R[i][1], (unsigned)R[i][2], (unsigned)R[i][3]);
+  int w = idW[k] > 0 ? idW[k] : ID_BASE, h = idH[k] > 0 ? idH[k] : ID_BASE;
+  for (int i = 0; i < 7; i++) if (m & (1 << i)) {
+    int rw = id_px(R[i][2], w), rh = id_px(R[i][3], h);
+    XFillRectangle(dpy, ids[k], gc, id_px(R[i][0], w), id_px(R[i][1], h), (unsigned)(rw > 0 ? rw : 1), (unsigned)(rh > 0 ? rh : 1));
+  }
   XFreeGC(dpy, gc);
 }
 
@@ -237,7 +244,7 @@ static void id_clear(void) {
   XFlush(dpy);
 }
 
-// list: "x,y,w,h,n;…" each monitor's rectangle (XWayland's root, as the strip's) and its number.
+// list: "x,y,w,h,n;…" each number's own rectangle (shared/id-labels.js keeps them apart) and the number.
 void wlstrip_identify(const char *list) {
   if (!open_x()) return;
   id_clear();
@@ -248,14 +255,15 @@ void wlstrip_identify(const char *list) {
     if (sscanf(s, "%d,%d,%d,%d,%d%n", &x, &y, &w, &h, &n, &used) != 5) break;
     s += used;
     if (*s == ';') s++;
-    Window iw = XCreateSimpleWindow(dpy, root, x + (w - ID_SIZE) / 2, y + (h - ID_SIZE) / 2, ID_SIZE, ID_SIZE, 0, 0, 0x2b2b2b);
+    if (w <= 0 || h <= 0) continue;
+    Window iw = XCreateSimpleWindow(dpy, root, x, y, (unsigned)w, (unsigned)h, 0, 0, 0x2b2b2b);
     Atom dock = atom("_NET_WM_WINDOW_TYPE_DOCK");
     XChangeProperty(dpy, iw, atom("_NET_WM_WINDOW_TYPE"), XA_ATOM, 32, PropModeReplace, (unsigned char *)&dock, 1);
     Atom st[3] = { atom("_NET_WM_STATE_ABOVE"), atom("_NET_WM_STATE_SKIP_TASKBAR"), atom("_NET_WM_STATE_SKIP_PAGER") };
     XChangeProperty(dpy, iw, atom("_NET_WM_STATE"), XA_ATOM, 32, PropModeReplace, (unsigned char *)st, 3);
     XSizeHints *hints = XAllocSizeHints();
     hints->flags = PPosition | PSize | USPosition | USSize;
-    hints->x = x + (w - ID_SIZE) / 2; hints->y = y + (h - ID_SIZE) / 2; hints->width = ID_SIZE; hints->height = ID_SIZE;
+    hints->x = x; hints->y = y; hints->width = w; hints->height = h;
     XSetWMNormalHints(dpy, iw, hints);
     XFree(hints);
     XStoreName(dpy, iw, "TwinDesk identify");
@@ -263,6 +271,8 @@ void wlstrip_identify(const char *list) {
     XMapRaised(dpy, iw);
     ids[idN] = iw;
     idNum[idN] = n;
+    idW[idN] = w;
+    idH[idN] = h;
     idN++;
   }
   idUntil = now_ms() + 1800;
