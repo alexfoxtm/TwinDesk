@@ -312,6 +312,36 @@ function testWindowControls() {
     usbControl.openScreen();
     const [usbView] = usbControl.views.values();
     assert.deepStrictEqual(usbView.win.getContentSize(), [384, 836], 'a USB cable with control fits both bars: 384 x 836, not 400 x 868');
+    // openCable and openRelay size the picture themselves: they must take the same navigation
+    // decision _open will take. On an 880 px work area with control the picture is 768, so the
+    // window is 768 + 32 toolbar + 36 Bottom bar = 836, under the 44 px title bar.
+    const cableSize = (control) => {
+      const views = new LinuxPhoneViews({
+        server: Object.assign(new EventEmitter(), { current: { name: 'iPhone', os: 'ios' } }),
+        phone: { info: { display: { w: 400, h: 800 } } },
+        bridge: Object.assign(new EventEmitter(), { serial: 'fixture', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }),
+        getSettings: () => ({ phone }),
+      });
+      views.cableFor = () => ({ udid: `usb-cable-${control}`, control });
+      views._start = async () => {};
+      views.openCable('iPhone', 'iPhone');
+      return [...views.views.values()][0].win.getContentSize();
+    };
+    assert.deepStrictEqual(cableSize(true), [354, 836], 'openCable with control fits both bars: 836, not 868');
+    assert.deepStrictEqual(cableSize(false), [369, 800], 'openCable without control shows no bars and keeps its 800 px picture');
+    const relaySize = (os) => {
+      const views = new LinuxPhoneViews({
+        server: Object.assign(new EventEmitter(), { current: { name: 'Phone', os } }),
+        phone: { info: { display: { w: 400, h: 800 } } },
+        bridge: Object.assign(new EventEmitter(), { serial: 'fixture', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }),
+        getSettings: () => ({ phone }),
+      });
+      views.makeRelay = () => new FakeSession();
+      views.openRelay({ host: 'fixture', id: `relay-${os}`, os, name: 'Phone' });
+      return [...views.views.values()][0].win.getContentSize();
+    };
+    assert.deepStrictEqual(relaySize('android'), [354, 836], 'an Android relay that shows the bars fits them: 836');
+    assert.deepStrictEqual(relaySize('ios'), [369, 800], 'an iOS relay shows no navigation, so its picture keeps 800');
     workHeight = 912;
     const linux = new LinuxPhoneViews({
       server: new EventEmitter(),
