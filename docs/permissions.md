@@ -18,7 +18,7 @@ What the tree does today:
 | Dock stub | Opens `alexfoxtm-twindesk://pc-app/<id>` (`mac-helper/Sources/macshare-dockstub/main.swift`) | `pc-app/` on the Mac handler | A `macshare://pc-app/` link is not claimed |
 | Mac bundle id | `io.github.alexfoxtm.twindesk` via `mac/build-app.sh` | Fork identity | `mac/test/fork-identity.js` fails the build script, both `main.js` files, the share extension, and the Android application id if they still claim `org.macshare.mac` or register `macshare` |
 | Pairing QR | Mac, Windows, and Linux all emit `twindesk://pair?id&n&a&p&k` (`mac/main.js`, `windows/main.js`, `linux/main.js`). The embedded-route QR (`mac/embedded-tailnet.js`) carries `ts` and `fp` instead of `a` | Android `QrActivity` intent filter `android:scheme="twindesk"` host `pair`. iOS `CFBundleURLSchemes` is `twindesk` (`ios/TwinDesk/Info.plist`, `ios/TwinDesk/Core/Core.swift`) | This is the cross-device pairing link. It is not `macshare://`. A change that rewrites it must keep phones and desktops on the same scheme |
-| Windows protocol client | `setAsDefaultProtocolClient('twindesk')` in `windows/main.js` and `windows/mesh/main.js` | The Windows `twindesk` registration | Those files are outside the file list `fork-identity.js` scans. Do not add a `macshare` registration beside `twindesk` |
+| Windows protocol client | `setAsDefaultProtocolClient('twindesk')` in `windows/main.js` and `windows/mesh/main.js` | The Windows `twindesk` registration | `mac/test/fork-identity.js` reads both files and fails a `macshare` registration there. Do not add a `macshare` registration beside `twindesk` |
 
 `window.macshare` in the Electron preload is an in-process bridge name. It is not a URL scheme. Renaming it is a separate change from the scheme rule.
 
