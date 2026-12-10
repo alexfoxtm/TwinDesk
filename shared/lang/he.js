@@ -3987,5 +3987,6 @@
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "ב-{name}, פתח את שליחת מסך ב-TwinDesk Web ובחר התחל הצגה. הדפדפן ישאל איזה מסך, חלון או לשונית לשתף.",
   "With the screen, or on its own from {name}’s Audio page.": "יחד עם המסך, או בנפרד מתוך עמוד השמע של {name}.",
   "Adds a separate display that matches {name}’s screen": "מוסיף תצוגה נפרדת שתואמת למסך של {name}",
-  "The picture never goes above this, whatever {name} picks.": "התמונה לעולם לא חורגת ממגבלה זו, ללא קשר למה ש-{name} בוחר."
+  "The picture never goes above this, whatever {name} picks.": "התמונה לעולם לא חורגת ממגבלה זו, ללא קשר למה ש-{name} בוחר.",
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "משטח מגע, מקלדת ובקר משחק בעמוד שלט רחוק של {name}, וכן הסמן והמקלדת במציג המסך שלו."
 });

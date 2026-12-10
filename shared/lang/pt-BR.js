@@ -3681,5 +3681,6 @@
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "Em {name}, abra Enviar tela no TwinDesk Web e escolha Começar a apresentar. O navegador pergunta qual tela, janela ou aba compartilhar.",
   "With the screen, or on its own from {name}’s Audio page.": "Com a tela, ou separadamente pela página Áudio de {name}.",
   "Adds a separate display that matches {name}’s screen": "Adiciona uma tela separada que corresponde à tela de {name}",
-  "The picture never goes above this, whatever {name} picks.": "A imagem nunca passa disso, o que quer que {name} escolha."
+  "The picture never goes above this, whatever {name} picks.": "A imagem nunca passa disso, o que quer que {name} escolha.",
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, teclado e controle de jogo na página Remoto de {name}, e o ponteiro e o teclado no visualizador de tela dele."
 });

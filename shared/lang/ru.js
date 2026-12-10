@@ -3104,5 +3104,6 @@
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "На {name} откройте «Показ экрана» в TwinDesk Web и выберите «Начать показ». Браузер спросит, какой экран, окно или вкладку показать.",
   "With the screen, or on its own from {name}’s Audio page.": "Вместе с экраном или отдельно со страницы «Звук» на {name}.",
   "Adds a separate display that matches {name}’s screen": "Добавляет отдельный экран, соответствующий экрану {name}",
-  "The picture never goes above this, whatever {name} picks.": "Изображение не превысит это значение, что бы ни выбрал {name}."
+  "The picture never goes above this, whatever {name} picks.": "Изображение не превысит это значение, что бы ни выбрал {name}.",
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Тачпад, клавиатура и геймпад на странице «Пульт» на {name}, а также указатель и клавиатура в окне просмотра экрана там."
 });
