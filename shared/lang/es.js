@@ -3099,5 +3099,6 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Finaliza la conexión. {name} conserva la vinculación y se vuelve a conectar cuando se pulsa Conectar allí.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Las notificaciones aparecen en la página Notificaciones de {name} y como avisos cuando TwinDesk Web está en segundo plano. {name} elige de qué tipos recibe avisos.",
   "Plays the shared tab or screen audio when {name} includes it.": "Reproduce el audio de la pestaña o pantalla compartida cuando {name} lo incluye.",
-  "Turned off on {name} (Notifications page)": "Desactivado en {name} (página Notificaciones)"
+  "Turned off on {name} (Notifications page)": "Desactivado en {name} (página Notificaciones)",
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, teclado y mando en la página Remoto de {name}, y el puntero y el teclado en su visor de pantalla."
 });

@@ -3982,5 +3982,6 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "מסיים את החיבור. {name} נשאר מקושר ומתחבר מחדש בלחיצה על התחבר בו.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "התראות מופיעות בעמוד ההתראות של {name}, וכהתראות קופצות כש-TwinDesk Web נמצא ברקע. ב-{name} בוחרים על אילו סוגים לקבל התראה.",
   "Plays the shared tab or screen audio when {name} includes it.": "מנגן את השמע של הלשונית או המסך המשותפים כש-{name} כולל אותו.",
-  "Turned off on {name} (Notifications page)": "כבוי ב-{name} (בעמוד התראות)"
+  "Turned off on {name} (Notifications page)": "כבוי ב-{name} (בעמוד התראות)",
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "משטח מגע, מקלדת ובקר משחק בעמוד שלט רחוק של {name}, וכן הסמן והמקלדת במציג המסך שלו."
 });
