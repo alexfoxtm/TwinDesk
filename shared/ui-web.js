@@ -463,8 +463,8 @@
       let nameRow = null; // its hint names the selected device once the page has it
       let disconnectRow = null; // its hint names the selected device once the page has it
       const pairCard = UI.card(tr('This device'), [
-        nameRow = UI.row(tr('Name'), tr('How this device appears on this computer'), [nameIn]),
-        disconnectRow = UI.row(tr('Disconnect'), tr('Ends the connection. The device stays paired and reconnects when Connect is pressed on it.'), [UI.button(tr('Disconnect'), () => UI.webDev && api().webDisconnect(UI.webDev), 'small')]),
+        nameRow = UI.row(tr('Name'), tr('How this device appears on this computer'), [nameIn], { literal: true }),
+        disconnectRow = UI.row(tr('Disconnect'), tr('Ends the connection. The device stays paired and reconnects when Connect is pressed on it.'), [UI.button(tr('Disconnect'), () => UI.webDev && api().webDisconnect(UI.webDev), 'small')], { literal: true }),
         forgetRow = UI.row(tr('Forget this device'), tr('Removes the pairing on both devices, with its messages and file list. Connecting again requires a new pairing code.'), [UI.button(tr('Forget'), () => UI.webDev && api().webForget(UI.webDev), 'small')]),
       ]);
       const airplay = UI.airplayPlaying ? UI.airplayPlaying() : null; // music this device plays here (AirPlay)
@@ -535,7 +535,7 @@
       const extendSw = allowSw('extend');
       const controlSw = allowSw('control');
       // Its label names the device, once the state says which one it is (below).
-      const screenRow = UI.row('', tr('Includes this computer’s audio when the device requests it.'), [screenSw]);
+      const screenRow = UI.row('', tr('Includes this computer’s audio when the device requests it.'), [screenSw], { literal: true });
       const q = UI.select ? UI.select([[0, tr('As the device asks')], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']].map(([value, label]) => ({ value, label })), (v) => UI.webDev && api().webAllow({ id: UI.webDev, maxH: Number(v) })) : null;
       const stRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopScreen(UI.webDev), 'small')], { literalHint: true });
       const extRow = UI.row(tr('Extend'), '', [extendSw]);
