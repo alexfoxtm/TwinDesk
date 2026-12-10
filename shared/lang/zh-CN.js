@@ -898,6 +898,8 @@
   "Open on this Mac": "在这台 Mac 上打开的窗口",
   "Open on this PC": "在本机打开的窗口",
   "Open on {computer}": "已在{computer}打开",
+  "Open on {name}": "已在 {name} 上打开",
+  "Not open on {name}": "未在 {name} 上打开",
   "Open phone apps in a window": "在窗口中打开手机应用",
   "Open received items automatically": "自动打开收到的内容",
   "Open shells on {name} from {me}": "从 {me} 打开 {name} 的终端",

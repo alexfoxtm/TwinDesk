@@ -898,6 +898,8 @@
   "Open on this Mac": "Open on this Mac",
   "Open on this PC": "Open on this PC",
   "Open on {computer}": "Open on {computer}",
+  "Open on {name}": "Open on {name}",
+  "Not open on {name}": "Not open on {name}",
   "Open phone apps in a window": "Open phone apps in a window",
   "Open received items automatically": "Open received items automatically",
   "Open shells on {name} from {me}": "Open shells on {name} from {me}",

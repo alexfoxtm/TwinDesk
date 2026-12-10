@@ -887,6 +887,8 @@
   "Open on this Mac": "פתח ב-Mac זה",
   "Open on this PC": "פתח ב-PC זה",
   "Open on {computer}": "פתח ב-{computer}",
+  "Open on {name}": "פתוח ב-{name}",
+  "Not open on {name}": "לא פתוח ב-{name}",
   "Open phone apps in a window": "פתח אפליקציות טלפון בחלון",
   "Open received items automatically": "פתח פריטים שהתקבלו אוטומטית",
   "Open shells on {name} from {me}": "פתח חלונות Shell ב-{name} מתוך {me}",
