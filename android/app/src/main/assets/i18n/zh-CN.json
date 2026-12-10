@@ -895,7 +895,7 @@
   "Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers. Includes a keyboard and media keys.": "滑动移动指针，轻点单击，长按右键单击，双指滚动。包含键盘和媒体键。",
   "Slide to move · tap to click · hold to right click": "滑动移动 · 轻点单击 · 长按右键单击",
   "Small": "小",
-  "Smooth motion": "平滑移动",
+  "Smooth": "流畅优先",
   "Smooth pointer": "平滑指针",
   "Smoother playback with about one frame of added delay": "播放更流畅，延迟约增加一帧",
   "Smoother pointer movement on {name}, with about one frame of added delay": "{name} 上的指针移动更平滑，延迟约增加一帧",
