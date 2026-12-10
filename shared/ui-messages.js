@@ -220,9 +220,11 @@ UI.tab({
       if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete gone[k];
       keep('td.msg.deleted', gone);
     };
-    // Search: one box over each list, for names, numbers and the last message.
+    // Search: one box over each list, for names, numbers and the last message. A Chinese name
+    // is also found by its pinyin (shared/pinyin.js): zw and zhangwei both find 张伟.
     let query = '';
-    const matches = (...texts) => !query || texts.some((x) => String(x || '').toLowerCase().includes(query));
+    const pinyin = window.Pinyin;
+    const matches = (...texts) => !query || texts.some((x) => String(x || '').toLowerCase().includes(query) || (pinyin && pinyin.match(x, query)));
     const searchBox = (onInput) => {
       const i = el('input', { type: 'search', class: 'hub-input hub-search', placeholder: tr('Search'), spellcheck: false, attrs: { 'aria-label': tr('Search conversations') } });
       i.addEventListener('input', () => { query = i.value.trim().toLowerCase(); for (const b of boxes) if (b !== i) b.value = i.value; onInput(); });
