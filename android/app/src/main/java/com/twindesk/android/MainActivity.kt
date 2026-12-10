@@ -1869,7 +1869,7 @@ private fun RemotePage(core: Core, v: Int) {
         }
         SwitchRow(tr("Tap to click"), tr("A quick tap performs a left click"), r.tapClick) { r.setTapClick(it) }
         SwitchRow(tr("Reverse touchpad scrolling"), tr("Scroll the other way: fingers down scroll down, as a mouse wheel"), r.flipScroll) { r.setFlipScroll(it) }
-        SwitchRow(tr("Smooth pointer"), tr("Smoother pointer movement on {name}, with about one frame of added delay", "name" to name), r.smooth) { r.setSmooth(it) }
+        SwitchRow(tr("Smooth pointer"), tr("Smoother pointer movement with about one frame of added delay"), r.smooth) { r.setSmooth(it) }
     }
     BtPadCard(core)
     Note(
