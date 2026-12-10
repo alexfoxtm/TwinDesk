@@ -3097,5 +3097,7 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Beendet die Verbindung. {name} bleibt gekoppelt und verbindet sich wieder, wenn dort „Verbinden“ gedrückt wird.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Mitteilungen erscheinen auf der Seite „Mitteilungen“ von {name} und als Hinweise, wenn TwinDesk Web im Hintergrund ist. {name} legt fest, für welche Arten es Hinweise gibt.",
   "Plays the shared tab or screen audio when {name} includes it.": "Gibt den Ton des geteilten Tabs oder Bildschirms wieder, wenn {name} ihn überträgt.",
-  "Turned off on {name} (Notifications page)": "Auf {name} ausgeschaltet (Seite „Mitteilungen“)"
+  "Turned off on {name} (Notifications page)": "Auf {name} ausgeschaltet (Seite „Mitteilungen“)",
+  "Adds a separate display that matches {name}’s screen": "Fügt einen separaten Bildschirm hinzu, der zum Bildschirm von {name} passt",
+  "The picture never goes above this, whatever {name} picks.": "Das Bild geht nie darüber hinaus, egal was {name} wählt."
 });

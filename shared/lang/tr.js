@@ -3097,5 +3097,7 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Bağlantıyı sonlandırır. {name} eşlenmiş kalır ve üzerinde Bağla'ya basıldığında yeniden bağlanır.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Bildirimler {name} üzerindeki Bildirimler sayfasında, TwinDesk Web arka plandayken de uyarı olarak görünür. Hangi türler için uyarı alacağını {name} seçer.",
   "Plays the shared tab or screen audio when {name} includes it.": "{name} dahil ettiğinde paylaşılan sekmenin veya ekranın sesini çalar.",
-  "Turned off on {name} (Notifications page)": "{name} üzerinde kapatıldı (Bildirimler sayfası)"
+  "Turned off on {name} (Notifications page)": "{name} üzerinde kapatıldı (Bildirimler sayfası)",
+  "Adds a separate display that matches {name}’s screen": "{name} ekranıyla eşleşen ayrı bir ekran ekler",
+  "The picture never goes above this, whatever {name} picks.": "Görüntü bunun üzerine çıkmaz, {name} ne seçerse seçsin."
 });

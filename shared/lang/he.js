@@ -3980,5 +3980,7 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "מסיים את החיבור. {name} נשאר מקושר ומתחבר מחדש בלחיצה על התחבר בו.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "התראות מופיעות בעמוד ההתראות של {name}, וכהתראות קופצות כש-TwinDesk Web נמצא ברקע. ב-{name} בוחרים על אילו סוגים לקבל התראה.",
   "Plays the shared tab or screen audio when {name} includes it.": "מנגן את השמע של הלשונית או המסך המשותפים כש-{name} כולל אותו.",
-  "Turned off on {name} (Notifications page)": "כבוי ב-{name} (בעמוד התראות)"
+  "Turned off on {name} (Notifications page)": "כבוי ב-{name} (בעמוד התראות)",
+  "Adds a separate display that matches {name}’s screen": "מוסיף תצוגה נפרדת שתואמת למסך של {name}",
+  "The picture never goes above this, whatever {name} picks.": "התמונה לעולם לא חורגת ממגבלה זו, ללא קשר למה ש-{name} בוחר."
 });
