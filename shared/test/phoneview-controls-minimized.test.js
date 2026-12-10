@@ -299,6 +299,19 @@ function testWindowControls() {
     };
     assert.strictEqual(navlessHeight({ bridge: Object.assign(new EventEmitter(), { serial: 'fixture', mirrorVia: 'native', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }) }), 800, 'an iPhone Native screen keeps the height it has without bars');
     assert.strictEqual(navlessHeight({ bridge: Object.assign(new EventEmitter(), { serial: 'fixture', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }), cableFor: () => ({ udid: 'usb-fixture', control: false }) }), 800, 'a USB cable without control keeps the height it has without bars');
+    // A locally cabled iPhone with USB control takes the USB route, not the mesh bridge's Native one:
+    // the toolbar and Bottom bar it adds must come out of the picture first (880 - 44 - 68 = 768 -> 836).
+    const usbControl = new LinuxPhoneViews({
+      server: Object.assign(new EventEmitter(), { current: { name: 'iPhone', os: 'ios' } }),
+      phone: { info: { display: { w: 400, h: 800 } } },
+      bridge: Object.assign(new EventEmitter(), { serial: 'fixture', mirrorVia: 'native', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }),
+      getSettings: () => ({ phone }),
+    });
+    usbControl.cableFor = () => ({ udid: 'usb-fixture', control: true });
+    usbControl._start = async () => {}; // no real USB helper: only the window's size matters
+    usbControl.openScreen();
+    const [usbView] = usbControl.views.values();
+    assert.deepStrictEqual(usbView.win.getContentSize(), [384, 836], 'a USB cable with control fits both bars: 384 x 836, not 400 x 868');
     workHeight = 912;
     const linux = new LinuxPhoneViews({
       server: new EventEmitter(),
