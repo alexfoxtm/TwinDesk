@@ -1857,7 +1857,7 @@ private fun RemotePage(core: Core, v: Int) {
         MacRow(tr("Air mouse"), tr("Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.", "device" to "phone")) {
             Primary(tr("Open")) { open("air") }
         }
-        MacRow(tr("Presentation"), tr("A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous (or the volume keys), Start, Black screen, and Hold to point, which moves the pointer as you turn the phone.")) {
+        MacRow(tr("Presentation"), tr("A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous (or the volume keys), Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.", "device" to "phone")) {
             Primary(tr("Open")) { open("present") }
         }
     }
