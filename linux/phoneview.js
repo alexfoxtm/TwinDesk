@@ -224,24 +224,26 @@ class PhoneViews extends EventEmitter {
     const info = this.phone.info || {};
     const d = info.display || { w: 1080, h: 2400 };
     const work = screen.getPrimaryDisplay().workAreaSize;
-    // Fit the picture under the desktop's title bar and, in Bottom mode, above our toolbar and
-    // bar: the bars are added to this height, so they must come out of it first.
-    const bars = this._controls(true) === 'bottom' ? TOOLBAR_HEIGHT + BOTTOM_NAV : 0;
-    const h = Math.min(860, work.height - 80, work.height - TITLE_ROOM - bars);
-    const w = Math.round(h * Math.min(d.w, d.h) / Math.max(d.w, d.h));
-    const name = (this.server.current && this.server.current.name) || this._i18n().t('Phone');
-    const titleKey = (this.server.current && this.server.current.name) ? '' : 'Phone';
     // An iPhone whose USB cable is on a Mac of the mesh (shared/ios-links.js, main.js cableFor): its
     // screen through that Mac's cable (shared/phone-relay.js), not its Share Screen.
     const cur = this.server.current;
     const cable = cur && cur.os === 'ios' && this.cableFor ? this.cableFor(cur.deviceId) : null;
+    const native = this.bridge.mirrorVia === 'native';
+    // Fit the picture under the desktop's title bar and, in Bottom mode, above our toolbar and
+    // bar: the bars are added to this height, so they must come out of it first. A window without
+    // navigation (an iPhone's Native screen, or a USB cable without control) shows neither.
+    const hasNavigation = this._hasNavigation({ kind: 'screen', native, relay: cable && cable.relay, usb: (cable && cable.udid) || '', opts: { control: cable && cable.control } });
+    const bars = this._controls(hasNavigation) === 'bottom' ? TOOLBAR_HEIGHT + BOTTOM_NAV : 0;
+    const h = Math.min(860, work.height - 80, work.height - TITLE_ROOM - bars);
+    const w = Math.round(h * Math.min(d.w, d.h) / Math.max(d.w, d.h));
+    const name = (this.server.current && this.server.current.name) || this._i18n().t('Phone');
+    const titleKey = (this.server.current && this.server.current.name) ? '' : 'Phone';
     if (cable && cable.relay) return this.openRelay({ ...cable.relay, name });
     if (cable && cable.udid) { // on our own cable
       if (this.onUsbScreen) this.onUsbScreen(cable.udid); // the background session gives way (one stream per device)
       return this._open({ kind: 'screen', usb: cable.udid, title: name, titleKey, width: w, height: h, opts: { maxSize: 0, videoBitRate: 12000000, control: cable.control } });
     }
     // Mirroring › Native (or Automatic without wireless debugging): the phone shares it itself.
-    const native = this.bridge.mirrorVia === 'native';
     this._open({ kind: 'screen', native, title: name, titleKey, width: w, height: h, opts: this.bridge.sessionOpts('screen') });
   }
 
@@ -431,7 +433,7 @@ class PhoneViews extends EventEmitter {
     const id = nextId++;
     const nativeIos = native && kind === 'screen' && this.server.current?.os === P.OS.IOS;
     // Only phone screen and app windows with navigation need the extra row.
-    const hasNavigation = (kind === 'screen' || kind === 'app') && !nativeIos && relay?.os !== P.OS.IOS && !(usb && !opts?.control);
+    const hasNavigation = this._hasNavigation({ kind, native, relay, usb, opts });
     const controls = this._controls(hasNavigation);
     const bottomNav = controls === 'bottom' ? BOTTOM_NAV : 0;
     // Only bottom-mode screen windows lock the aspect of the picture plus both bars.
@@ -573,6 +575,14 @@ class PhoneViews extends EventEmitter {
 
   _controls(hasNavigation) {
     return hasNavigation && this.getSettings().phone?.controls === 'bottom' ? 'bottom' : 'top';
+  }
+
+  // Whether a window shows the phone's navigation row (Back, Home, Recents): a phone screen or
+  // app, except an iPhone's Native screen or relay (its phone keeps them) and a USB cable that
+  // gives us no control. Its toolbar and Bottom bar come only with that row.
+  _hasNavigation({ kind, native = false, relay = null, usb = '', opts = {} }) {
+    const nativeIos = native && kind === 'screen' && this.server.current?.os === P.OS.IOS;
+    return (kind === 'screen' || kind === 'app') && !nativeIos && relay?.os !== P.OS.IOS && !(usb && !opts?.control);
   }
 
   applyControls() {

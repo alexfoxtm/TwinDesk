@@ -283,6 +283,22 @@ function testWindowControls() {
     const [shortView] = short.views.values();
     assert.deepStrictEqual(shortView.win.getContentSize(), [384, 836], 'Linux fits a short work area under the title bar and both bars');
     assert.ok(shortView.win.getContentSize()[1] <= 880 - 44, 'Linux leaves the desktop its 44px title bar');
+    // A window with no navigation row shows neither the toolbar nor the Bottom bar: it must not
+    // lose their 68 pixels from its picture.
+    const navlessHeight = (extra) => {
+      const requested = [];
+      const navless = new LinuxPhoneViews(Object.assign({
+        server: Object.assign(new EventEmitter(), { current: { name: 'iPhone', os: 'ios' } }),
+        phone: { info: { display: { w: 400, h: 800 } } },
+        getSettings: () => ({ phone }),
+      }, extra));
+      if (extra.cableFor) navless.cableFor = extra.cableFor;
+      navless._open = (o) => requested.push(o);
+      navless.openScreen();
+      return requested[0].height;
+    };
+    assert.strictEqual(navlessHeight({ bridge: Object.assign(new EventEmitter(), { serial: 'fixture', mirrorVia: 'native', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }) }), 800, 'an iPhone Native screen keeps the height it has without bars');
+    assert.strictEqual(navlessHeight({ bridge: Object.assign(new EventEmitter(), { serial: 'fixture', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }), cableFor: () => ({ udid: 'usb-fixture', control: false }) }), 800, 'a USB cable without control keeps the height it has without bars');
     workHeight = 912;
     const linux = new LinuxPhoneViews({
       server: new EventEmitter(),
