@@ -128,6 +128,8 @@
   "Allow {name} to view this screen": "Erlaube {name}, diesen Bildschirm anzuzeigen",
   "Send this computer’s clipboard to {name}": "Zwischenablage dieses Computers an {name} senden",
   "Receive {name}’s clipboard": "Zwischenablage von {name} empfangen",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "Auf diesem Computer kopierter Text erscheint auf der Zwischenablage-Seite von {name} und als Hinweis, wenn TwinDesk Web im Hintergrund ist.",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "Von {name} gesendeter Text und gesendete Fotos (über die Zwischenablage-Seite oder einen Kurzbefehl) werden in der Zwischenablage dieses Computers abgelegt.",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Erlaube {phone}, Fotos und Videos mit TwinDesk zu teilen.",
   "Allowed": "Erlaubt",
   "Allowed by Accessibility": "Über Bedienungshilfen erlaubt",

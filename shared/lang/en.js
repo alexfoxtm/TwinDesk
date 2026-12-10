@@ -128,6 +128,8 @@
   "Allow {name} to view this screen": "Allow {name} to view this screen",
   "Send this computer’s clipboard to {name}": "Send this computer’s clipboard to {name}",
   "Receive {name}’s clipboard": "Receive {name}’s clipboard",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Allow {phone} to share photos and videos with TwinDesk.",
   "Allowed": "Allowed",
   "Allowed by Accessibility": "Allowed by Accessibility",

@@ -101,6 +101,8 @@
   "Allow {name} to view this screen": "אפשר ל-{name} לצפות במסך זה",
   "Send this computer’s clipboard to {name}": "שלח את לוח ההעתקה של מחשב זה אל {name}",
   "Receive {name}’s clipboard": "קבל את לוח ההעתקה של {name}",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "טקסט שמועתק במחשב זה מופיע בעמוד לוח ההעתקה של {name}, וכהתראה כש-TwinDesk Web ברקע.",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "טקסט ותמונות שנשלחים מ-{name} (מעמוד לוח ההעתקה שלו או מקיצור דרך) מועברים ללוח ההעתקה של מחשב זה.",
   "Allow {phone} to share its photos and videos with TwinDesk.": "אפשר ל-{phone} לשתף את התמונות והסרטונים שלו עם TwinDesk.",
   "Allowed": "מאושר",
   "Allowed by Accessibility": "מאושר דרך נגישות",
