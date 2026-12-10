@@ -1067,7 +1067,7 @@
   "Use the stylus as a drawing tablet on {name}, with pressure, tilt, eraser and side button. Touch is ignored while the pen is near. When off, the stylus acts as a mouse.": "Use a caneta como mesa digitalizadora em {name}, com pressão, inclinação, borracha e botão lateral. O toque é ignorado enquanto a caneta está perto. Quando desativado, a caneta funciona como mouse.",
   "Use this device as a display for {name}, either mirroring its screen or extending it.": "Use este dispositivo como tela de {name}, espelhando ou estendendo a tela dele.",
   "Use this device as {name}’s touchpad and keyboard, an air mouse, a presentation remote, a gamepad, or to type by voice.": "Use este dispositivo como touchpad e teclado de {name}, air mouse, controle de apresentação, gamepad ou para digitar por voz.",
-  "Use this device’s camera on {name}, in TwinDesk or in any app.": "Use a câmera deste dispositivo em {name}, no TwinDesk ou em qualquer app.",
+  "Use this {device}’s camera on {name}, in TwinDesk or in any app.": "Use a câmera deste dispositivo em {name}, no TwinDesk ou em qualquer app.",
   "Use this phone as a Bluetooth game controller for any computer, without drivers or TwinDesk. ": "Use este celular como controle de jogo Bluetooth em qualquer computador, sem drivers nem TwinDesk. ",
   "Use wireless debugging instead, or install the full version of TwinDesk from the Phone page on {name}.": "Use a depuração por Wi-Fi ou instale a versão completa do TwinDesk pela página Celular em {name}.",
   "Use your computer and phone together as one workspace.": "Use o computador e o celular juntos como um só espaço de trabalho.",
