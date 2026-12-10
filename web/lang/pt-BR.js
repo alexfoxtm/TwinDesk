@@ -469,7 +469,7 @@ window.TwinDeskWeb = { lang: 'pt-BR', messages: {
   "Tap to click": "Tocar para clicar",
   "Test notification": "Notificação de teste",
   "Test sent. It appears when TwinDesk is in the background.": "Teste enviado. Ele aparece quando o TwinDesk está em segundo plano.",
-  "Test sent. Lock this device or switch apps to see it.": "Teste enviado. Bloqueie este aparelho ou troque de app para vê-lo.",
+  "Test sent. Lock this {device} or switch apps to see it.": "Teste enviado. Bloqueie este {device} ou troque de app para vê-lo.",
   "That isn’t a TwinDesk QR code": "Isso não é um código QR do TwinDesk",
   "The Dock app keeps its own sign-in, apart from Safari.": "O app do Dock tem seu próprio login, separado do Safari.",
   "The Home Screen app keeps its own sign-in, apart from Safari, so pair it inside the app.": "O app da Tela de Início tem seu próprio login, separado do Safari, então pareie dentro do app.",

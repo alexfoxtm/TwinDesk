@@ -469,7 +469,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Tap to click": "轻点即点击",
   "Test notification": "测试通知",
   "Test sent. It appears when TwinDesk is in the background.": "测试已发送。TwinDesk 在后台时会显示。",
-  "Test sent. Lock this device or switch apps to see it.": "测试已发送。锁定此设备或切换应用即可看到。",
+  "Test sent. Lock this {device} or switch apps to see it.": "测试已发送。锁定此 {device} 或切换应用即可看到。",
   "That isn’t a TwinDesk QR code": "这不是 TwinDesk 二维码",
   "The Dock app keeps its own sign-in, apart from Safari.": "程序坞应用有自己的登录信息，与 Safari 分开。",
   "The Home Screen app keeps its own sign-in, apart from Safari, so pair it inside the app.": "主屏幕应用有自己的登录信息，与 Safari 分开，所以请在应用内配对。",

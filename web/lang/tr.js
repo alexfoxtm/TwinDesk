@@ -469,7 +469,7 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Tap to click": "Tıklamak için dokun",
   "Test notification": "Test bildirimi",
   "Test sent. It appears when TwinDesk is in the background.": "Test gönderildi. TwinDesk arka plandayken görünür.",
-  "Test sent. Lock this device or switch apps to see it.": "Test gönderildi. Görmek için bu cihazı kilitleyin veya uygulama değiştirin.",
+  "Test sent. Lock this {device} or switch apps to see it.": "Test gönderildi. Görmek için bu {device} üzerinde ekranı kilitleyin veya uygulama değiştirin.",
   "That isn’t a TwinDesk QR code": "Bu bir TwinDesk QR kodu değil",
   "The Dock app keeps its own sign-in, apart from Safari.": "Dock uygulamasının Safari’den ayrı kendi oturumu vardır.",
   "The Home Screen app keeps its own sign-in, apart from Safari, so pair it inside the app.": "Ana Ekran uygulamasının Safari’den ayrı kendi oturumu vardır, bu yüzden uygulamanın içinde eşleştirin.",

@@ -720,7 +720,7 @@
         break;
       case 'alert': localAlert(m); break;
       case 'push.result':
-        toast(m.ok ? (m.local ? tr('Test sent. It appears when TwinDesk is in the background.') : tr('Test sent. Lock this device or switch apps to see it.')) : m.status ? tr('The test was not delivered (push service error {status})', { status: m.status }) : m.why ? tr('The test was not delivered: {reason}', { reason: m.why }) : tr('The test was not delivered'));
+        toast(m.ok ? (m.local ? tr('Test sent. It appears when TwinDesk is in the background.') : tr('Test sent. Lock this {device} or switch apps to see it.', { device: ME.kind })) : m.status ? tr('The test was not delivered (push service error {status})', { status: m.status }) : m.why ? tr('The test was not delivered: {reason}', { reason: m.why }) : tr('The test was not delivered'));
         break;
       case 'policy': S.allow = m.allow || {}; renderPage(); break;
       case 'scr.answer': case 'scr.ice': answerIn('scr', m); break;
