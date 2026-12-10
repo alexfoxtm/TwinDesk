@@ -430,8 +430,10 @@ class PhoneViews extends EventEmitter {
     const hasNavigation = (kind === 'screen' || kind === 'app') && !nativeIos && relay?.os !== P.OS.IOS && !(usb && !opts?.control);
     const controls = this._controls(hasNavigation);
     const bottomNav = controls === 'bottom' ? BOTTOM_NAV : 0;
+    // Only bottom-mode screen windows lock the aspect of the picture plus both bars.
+    const toolbar = kind === 'screen' && bottomNav ? TOOLBAR_HEIGHT : 0;
     const win = new BrowserWindow({
-      width, height: height + bottomNav, useContentSize: true, minWidth: 220, minHeight: 300, title, show: false, backgroundColor: '#000000',
+      width, height: height + toolbar + bottomNav, useContentSize: true, minWidth: 220, minHeight: 300, title, show: false, backgroundColor: '#000000',
       icon: path.join(__dirname, 'assets', 'icon.png'), autoHideMenuBar: true,
       // autoplayPolicy: the phone's sound plays without a click (its sound window is hidden, so a
       // click never comes: without this its AudioContext stays suspended and silent).

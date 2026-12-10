@@ -182,7 +182,7 @@ function testWindowControls() {
       return {
         app: { on() {}, getPath: () => '.', getLocale: () => 'en', isPackaged: true },
         BrowserWindow: FakeBrowserWindow,
-        screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1 }) },
+        screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 880 }, scaleFactor: 1 }) },
         clipboard: {},
         nativeImage: { createFromBuffer: () => ({}) },
         ipcMain: new EventEmitter(),
@@ -216,15 +216,18 @@ function testWindowControls() {
     const phone = require('../../linux/settings.js').normalize({ phone: { controls: 'bottom' } }).phone;
     const linux = new LinuxPhoneViews({
       server: new EventEmitter(),
-      bridge: Object.assign(new EventEmitter(), { serial: 'fixture', _tellPhone() {}, _sound() {} }),
+      phone: { info: { display: { w: 400, h: 800 } } },
+      bridge: Object.assign(new EventEmitter(), { serial: 'fixture', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }),
       getSettings: () => ({ phone }),
     });
+    linux.openScreen();
+    const [mirrorView] = linux.views.values();
     const open = (kind) => linux._open({ kind, title: 'Phone', width: 400, height: 832, opts: {} });
-    const mirrorView = open('screen');
     const appView = open('app');
     const cameraView = open('camera');
     const mirror = mirrorView.win;
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 868], 'Linux adds 36px below the phone picture');
+    assert.strictEqual(mirror.opts.useContentSize, true);
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 868], 'Linux opens with room for the picture, toolbar and bottom bar');
     assert.deepStrictEqual(appView.win.getContentSize(), [400, 868], 'Linux app windows get the same 36px');
     assert.deepStrictEqual(cameraView.win.getContentSize(), [400, 832], 'Linux camera has no bottom navigation');
 
