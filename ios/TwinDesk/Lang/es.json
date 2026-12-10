@@ -937,7 +937,7 @@
   "Use the phone as a microphone": "Usar el teléfono como micrófono",
   "Use the phone as a touchpad": "Usar el teléfono como touchpad",
   "Use the phone as a webcam": "Usar el teléfono como cámara web",
-  "Use the same Tailscale account on this device and your Mac.": "Usa la misma cuenta de Tailscale en este dispositivo y en tu Mac.",
+  "Use the same Tailscale account on this {device} and your Mac.": "Usa la misma cuenta de Tailscale en este {device} y en tu Mac.",
   "Use this {device}’s microphone on {name}": "Usar el micrófono de este {device} en {name}",
   "Use your {device} and computers together: clipboard, files, screens, remote control and audio.": "Usa tu {device} y tus equipos juntos: portapapeles, archivos, pantallas, control remoto y audio.",
   "Used for buttons, switches and the background": "Se usa para botones, interruptores y el fondo",

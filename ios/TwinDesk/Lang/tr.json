@@ -1062,7 +1062,7 @@
   "This Tailscale pairing QR code is invalid.": "Bu Tailscale eşleştirme QR kodu geçersiz.",
   "This device": "Bu cihaz",
   "Unavailable over Tailscale": "Tailscale üzerinden kullanılamıyor",
-  "Use the same Tailscale account on this device and your Mac.": "Bu cihazda ve Mac’inizde aynı Tailscale hesabını kullanın.",
+  "Use the same Tailscale account on this {device} and your Mac.": "Bu {device} üzerinde ve Mac’inizde aynı Tailscale hesabını kullanın.",
   "Check the recipient on the phone before sending.": "Göndermeden önce alıcıyı telefonda kontrol edin.",
   "Continue watching": "İzlemeye devam et",
   "Continue at {time}": "{time} noktasından devam et",

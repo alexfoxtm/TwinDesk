@@ -618,7 +618,7 @@ private struct EmbeddedConnectionCard: View {
     var body: some View {
         DenseCard(title: "Tailscale") {
             DenseRow(symbol: "network", title: status, hint: network.statusMessage.isEmpty
-                     ? tr("Use the same Tailscale account on this device and your Mac.")
+                     ? tr("Use the same Tailscale account on this {device} and your Mac.", ["device": Device.word])
                      : network.statusMessage, divider: false, wrapsText: true) {
                 if !network.busy {
                     switch network.state {

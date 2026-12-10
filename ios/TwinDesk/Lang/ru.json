@@ -1062,7 +1062,7 @@
   "This Tailscale pairing QR code is invalid.": "Этот QR-код сопряжения Tailscale недействителен.",
   "This device": "Это устройство",
   "Unavailable over Tailscale": "Недоступен через Tailscale",
-  "Use the same Tailscale account on this device and your Mac.": "Используйте одну учётную запись Tailscale на этом устройстве и на Mac.",
+  "Use the same Tailscale account on this {device} and your Mac.": "Используйте одну учётную запись Tailscale на этом {device} и на Mac.",
   "Check the recipient on the phone before sending.": "Перед отправкой проверьте получателя на телефоне.",
   "Continue watching": "Продолжить просмотр",
   "Continue at {time}": "Продолжить с {time}",
