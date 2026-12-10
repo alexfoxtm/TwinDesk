@@ -3970,4 +3970,5 @@
   "Reverse is only available for local portals on this computer.": "היפוך זמין רק לשערים מקומיים במחשב זה.",
   "Allow {name} to control this computer": "אפשר ל-{name} לשלוט במחשב זה",
   "Files appear on {name}’s Files page until they are saved.": "קבצים מופיעים בעמוד הקבצים של {name} עד שהם נשמרים.",
+  "Plays the shared tab or screen audio when {name} includes it.": "מנגן את השמע של הלשונית או המסך המשותפים כש-{name} כולל אותו.",
 });

@@ -3086,5 +3086,6 @@
   "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir.",
   "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin",
   "Files appear on {name}’s Files page until they are saved.": "Dosyalar, kaydedilene kadar {name} üzerindeki Dosyalar sayfasında görünür.",
-  "Includes this computer’s audio when {name} requests it.": "{name} istediğinde bu bilgisayarın sesini dahil eder."
+  "Includes this computer’s audio when {name} requests it.": "{name} istediğinde bu bilgisayarın sesini dahil eder.",
+  "Plays the shared tab or screen audio when {name} includes it.": "{name} dahil ettiğinde paylaşılan sekmenin veya ekranın sesini çalar."
 });

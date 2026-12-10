@@ -3086,5 +3086,6 @@
   "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере.",
   "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером",
   "Files appear on {name}’s Files page until they are saved.": "Файлы отображаются на странице «Файлы» на {name}, пока их не сохранят.",
-  "Includes this computer’s audio when {name} requests it.": "Включает звук этого компьютера, когда {name} запрашивает его."
+  "Includes this computer’s audio when {name} requests it.": "Включает звук этого компьютера, когда {name} запрашивает его.",
+  "Plays the shared tab or screen audio when {name} includes it.": "Воспроизводит звук общей вкладки или экрана, когда {name} его передаёт."
 });
