@@ -458,7 +458,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Switch to the secure address": "切换到安全地址",
   "System": "系统",
   "Tab": "Tab",
-  "Tap <b>Add to Shortcuts</b>. TwinDesk copies a link for this device.": "轻点<b>添加到快捷指令</b>。TwinDesk 会为此设备复制一个链接。",
+  "Tap <b>Add to Shortcuts</b>. TwinDesk copies a link for this {device}.": "轻点<b>添加到快捷指令</b>。TwinDesk 会为此 {device} 复制一个链接。",
   "Tap <b>Screen Mirroring</b>.": "轻点<b>屏幕镜像</b>。",
   "Tap <b>Share</b> (the square with an arrow) in Safari.": "在 Safari 中轻点<b>共享</b>（带箭头的方框）。",
   "Tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>. It opens connected, with alerts on the Lock Screen.": "在 Safari 中轻点<b>共享</b>，然后轻点<b>添加到主屏幕</b>。它打开时即已连接，锁定屏幕上会显示提醒。",

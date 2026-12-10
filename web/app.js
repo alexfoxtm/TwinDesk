@@ -2206,7 +2206,7 @@
             sc('link', PAGE.send.c, tr('Send to Drop'), tr('Send to Drop'), tr('Sends links and text from the share sheet'), '', U('/api/drop')),
           ]),
           card(tr('How it works'), [el('ol', { class: 'steps' }, [
-            el('li', { html: tr('Tap <b>Add to Shortcuts</b>. TwinDesk copies a link for this device.') }),
+            el('li', { html: tr('Tap <b>Add to Shortcuts</b>. TwinDesk copies a link for this {device}.', { device: ME.kind }) }),
             el('li', { html: tr('In Shortcuts, tap <b>Set Up Shortcut</b> and paste the link when asked.') }),
             el('li', { text: tr('Tap Add Shortcut.') }),
           ])]),
