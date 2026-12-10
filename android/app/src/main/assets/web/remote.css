@@ -133,6 +133,7 @@ body.voice { touch-action: auto; }
 #air-wheel.live { border-color: var(--accent); }
 #air-clicks { grid-area: 2 / 1 / 3 / 3; display: flex; gap: 10px; }
 #air-clicks button { flex: 1; font-size: 15px; }
+#a-keep { touch-action: manipulation; }
 @media (orientation: landscape) { #air-view { grid-template: 1fr 64px / 1fr 80px; } }
 
 /* ---- presentation remote: Next big under the thumb, Previous above it, the pointer at the bottom ---- */
