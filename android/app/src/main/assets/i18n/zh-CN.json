@@ -473,7 +473,7 @@
   "Light": "补光灯",
   "Limited": "受限",
   "Limited: taps and types through Accessibility, over Wi-Fi, Wi-Fi Direct and Bluetooth, without developer options": "受限：通过无障碍服务点按和输入，可经 Wi-Fi、WLAN 直连和蓝牙，无需开发者选项",
-  "Lines reach {name} a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting.": "线条会更早到达 {name}，但途中可能丢失点。若要流畅绘画和手写，请保持关闭。",
+  "Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting": "线条会更早到达电脑，但途中可能丢失点。若要流畅绘画和手写，请保持关闭",
   "Live": "开启",
   "Loading apps…": "正在加载应用…",
   "Loading windows…": "正在载入窗口…",
