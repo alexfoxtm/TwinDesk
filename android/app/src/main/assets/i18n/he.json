@@ -1432,7 +1432,7 @@
   "Use the stylus as a drawing tablet on {name}, with pressure, tilt, eraser and side button. Touch is ignored while the pen is near. When off, the stylus acts as a mouse.": "השתמש בעט המגע כלוח ציור ב-{name}, כולל לחץ, הטיה, מחק וכפתור צד. מגע אצבע מבוטל כשהעט קרוב. כשכבוי, עט המגע פועל כעכבר.",
   "Use this device as a display for {name}, either mirroring its screen or extending it.": "השתמש במכשיר הזה כצג עבור {name}, לשיקוף המסך או להרחבתו.",
   "Use this device as {name}’s touchpad and keyboard, an air mouse, a presentation remote, a gamepad, or to type by voice.": "השתמש במכשיר הזה כמשטח מגע ומקלדת עבור {name}, כעכבר אוויר, שלט למצגות, בקר משחק או להקלדה קולית.",
-  "Use this {device}’s camera on {name}, in TwinDesk or in any app.": "השתמש במצלמה של המכשיר הזה ב-{name}, בתוך TwinDesk או בכל אפליקציה.",
+  "Use this {device}’s camera on {name}, in TwinDesk or in any app.": "השתמש במצלמה של {device} ב-{name}, בתוך TwinDesk או בכל אפליקציה.",
   "Use this phone as a Bluetooth game controller for any computer, without drivers or TwinDesk. ": "השתמש בטלפון הזה כבקר משחק ב-Bluetooth לכל מחשב, ללא דרייברים או TwinDesk. ",
   "Use wireless debugging instead, or install the full version of TwinDesk from the Phone page on {name}.": "השתמש בניפוי שגיאות אלחוטי במקום זאת, או התקן את הגרסה המלאה של TwinDesk מעמוד הטלפון ב-{name}.",
   "Use your computer and phone together as one workspace.": "השתמש במחשב ובטלפון יחד כסביבת עבודה אחת.",
