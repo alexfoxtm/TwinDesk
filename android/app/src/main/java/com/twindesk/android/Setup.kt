@@ -150,7 +150,7 @@ fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissi
             Logo(84)
             Text(tr("Set up TwinDesk"), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = pal.text, modifier = Modifier.padding(top = 12.dp))
             Text(
-                tr("Allow these permissions so this device and your computer work together. You can change them at any time in General."),
+                tr("Allow these permissions so this {device} and your computer work together. You can change them at any time in General.", "device" to "phone"),
                 color = pal.muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, bottom = 22.dp),
             )
             MacCard {

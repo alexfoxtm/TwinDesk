@@ -51,7 +51,7 @@
   "Allow more": "Разрешить больше",
   "Allow motion": "Разрешить движение",
   "Allow photo access": "Разрешить доступ к фото",
-  "Allow these permissions so this device and your computer work together. You can change them at any time in General.": "Предоставьте эти разрешения, чтобы это устройство и компьютер работали вместе. Их можно изменить в любое время в разделе «Основные».",
+  "Allow these permissions so this {device} and your computer work together. You can change them at any time in General.": "Предоставьте эти разрешения, чтобы это {device} и компьютер работали вместе. Их можно изменить в любое время в разделе «Основные».",
   "Allow {feature} for {name}": "Разрешить {feature} для {name}",
   "Allow {name} to hear audio from this {device} during screen share": "Разрешить {name} слышать звук с этого {device} во время показа экрана",
   "Allow {name} to pair with this phone. Both devices will show a code to confirm.": "Разрешить {name} создать пару с этим телефоном. На обоих устройствах появится код для подтверждения.",
