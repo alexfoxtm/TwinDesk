@@ -1063,7 +1063,7 @@
       ['clipboard', ['#64D2FF', '#30B0C7'], tr('Shared clipboard'), tr('Copy on one device, paste on the other')],
       ['remote', ['#BF5AF2', '#8944AB'], tr('Remote control'), tr('Trackpad, keyboard, air mouse, slides and gamepad')],
       ['bell', ['#FF6961', '#FF3B30'], tr('Notifications'), tr('Computer notifications on your lock screen')],
-      ['camera', ['#BF5AF2', '#8944AB'], tr('Camera and microphone'), tr('Use this device as a webcam')],
+      ['camera', ['#BF5AF2', '#8944AB'], tr('Camera and microphone'), tr('Use this {device} as a webcam', { device: ME.kind })],
     ];
     const promo = el('div', { class: 'promo' }, [
       el('img', { class: 'logo', src: logo(), alt: '' }),
