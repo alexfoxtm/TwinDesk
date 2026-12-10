@@ -3687,5 +3687,6 @@
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Quando sai uma nova versão, {computer} a assina e instala em {name} da mesma forma que uma renovação. O app e seus dados são mantidos.",
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renova os perfis pelo Xcode quando eles expiram dentro do prazo escolhido e depois atualiza {name}.",
   "Refresh from {name}": "Atualizar a partir de {name}",
-  "The highest resolution {name} sends. Applies the next time it starts sharing.": "A resolução mais alta que {name} envia. Aplica-se na próxima vez que começar a compartilhar."
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "A resolução mais alta que {name} envia. Aplica-se na próxima vez que começar a compartilhar.",
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "A tela de {name} abre em uma janela aqui. Fechar a janela encerra a sessão."
 });
