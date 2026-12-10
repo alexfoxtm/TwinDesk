@@ -3985,4 +3985,5 @@
   "Turned off on {name} (Notifications page)": "כבוי ב-{name} (בעמוד התראות)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone ו-iPad משתפים את המסך שלהם עם AirPlay: ב-{name}, פתח את מרכז הבקרה › שיקוף מסך ובחר במחשב הזה.",
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "ב-{name}, פתח את שליחת מסך ב-TwinDesk Web ובחר התחל הצגה. הדפדפן ישאל איזה מסך, חלון או לשונית לשתף.",
+  "With the screen, or on its own from {name}’s Audio page.": "יחד עם המסך, או בנפרד מתוך עמוד השמע של {name}."
 });

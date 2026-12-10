@@ -3101,5 +3101,6 @@
   "Plays the shared tab or screen audio when {name} includes it.": "{name} dahil ettiğinde paylaşılan sekmenin veya ekranın sesini çalar.",
   "Turned off on {name} (Notifications page)": "{name} üzerinde kapatıldı (Bildirimler sayfası)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone ve iPad ekranlarını AirPlay ile paylaşır: {name} üzerinde Denetim Merkezi › Ekran Yansıtma’yı açın ve bu bilgisayarı seçin.",
-  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "{name} üzerinde TwinDesk Web’de Ekran gönder’i açın ve Sunmaya başla’yı seçin. Tarayıcı hangi ekranın, pencerenin veya sekmenin paylaşılacağını sorar."
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "{name} üzerinde TwinDesk Web’de Ekran gönder’i açın ve Sunmaya başla’yı seçin. Tarayıcı hangi ekranın, pencerenin veya sekmenin paylaşılacağını sorar.",
+  "With the screen, or on its own from {name}’s Audio page.": "Ekranla birlikte veya {name} üzerindeki Ses sayfasından ayrı olarak."
 });

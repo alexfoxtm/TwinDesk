@@ -3101,5 +3101,6 @@
   "Plays the shared tab or screen audio when {name} includes it.": "当 {name} 包含时，播放共享标签页或屏幕的音频。",
   "Turned off on {name} (Notifications page)": "{name} 已关闭此功能（“通知”页面）",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone 和 iPad 通过 AirPlay 共享屏幕：在 {name} 上打开“控制中心”›“屏幕镜像”，然后选择本机。",
-  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "在 {name} 上打开 TwinDesk Web 的“发送屏幕”，然后选择“开始演示”。浏览器会询问要共享哪个屏幕、窗口或标签页。"
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "在 {name} 上打开 TwinDesk Web 的“发送屏幕”，然后选择“开始演示”。浏览器会询问要共享哪个屏幕、窗口或标签页。",
+  "With the screen, or on its own from {name}’s Audio page.": "随屏幕一起播放，或从 {name} 的“音频”页面单独播放。"
 });
