@@ -174,3 +174,11 @@ December 10, 2026. Fork base `a97317b23a0baffb46ad390b936efa7d91ccc121`.
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [df9a5b42ef36bfccdbeaa95ae64b8547325f32e6](https://github.com/InukaAsith/TwinDesk/commit/df9a5b42ef36bfccdbeaa95ae64b8547325f32e6), [Kalpesh Virupaksh Kurbetti](https://github.com/itskalpesh), [#468](https://github.com/InukaAsith/TwinDesk/pull/468) | Ported pointer input for Android SystemUI and picture-in-picture, throttled drag moves, Windows bottom controls, and app-window restore on Windows and Linux. Kept the fork's closed-frame drop. Skipped the phone Home fallback and Home-before-drawer sequence because either would leave the current app. Android TV keeps its intentional Home mapping. |
+
+December 10, 2026. Fork base `db0f77a81ef1bcc7ec79d4e9088e5e9b4832d173`.
+Upstream tag `v3.3.4` was [`d3843549af2e07544d804f8d6e0d0b0346278aee`](https://github.com/InukaAsith/TwinDesk/commit/d3843549af2e07544d804f8d6e0d0b0346278aee). These two commits were `+` from `git cherry origin/main v3.3.4 v3.3.3`. The fork already had cursor portals. This port adds the direction labels and the keyboard actions.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [f2179ce73b3b035cb49fdcd59c799424510e3646](https://github.com/InukaAsith/TwinDesk/commit/f2179ce73b3b035cb49fdcd59c799424510e3646), [@Pengusto](https://github.com/Pengusto) | Ported as `1ac4f116`. The card labels Source and Destination. A local rule can be reversed or deleted from the keyboard. A remote rule cannot be reversed, and the menu says why. Standalone local portals, per-peer Multi-device rules, and the Remove button are unchanged. No backend file changed. |
+| [46a64e7f6d0845eb1e9a9c7a2f1cc42ab539df44](https://github.com/InukaAsith/TwinDesk/commit/46a64e7f6d0845eb1e9a9c7a2f1cc42ab539df44), [@InukaAsith](https://github.com/InukaAsith), [#454](https://github.com/InukaAsith/TwinDesk/issues/454) | Ported in the same commit. The seven portal-direction strings are Hebrew, including "Choose a different display for the destination." |
