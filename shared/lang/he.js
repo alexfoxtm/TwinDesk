@@ -3060,7 +3060,6 @@
   "Fewer controls": "פחות פקדים",
   "File or folder": "קובץ או תיקייה",
   "File transfer is turned off for {name}": "העברת קבצים כבויה עבור {name}",
-  "Files appear on the device’s Files page until they are saved.": "קבצים מופיעים בעמוד הקבצים של המכשיר עד שהם נשמרים.",
   "Find": "חיפוש",
   "Finish": "סיום",
   "Flipped left to right, as in a mirror: here, in its window and in the virtual camera": "הפוך מימין לשמאל, כמו במראה: כאן, בחלון שלה ובמצלמה הווירטואלית",
@@ -3969,4 +3968,5 @@
   "Delete portal": "מחק שער",
   "Reverse is only available for local portals on this computer.": "היפוך זמין רק לשערים מקומיים במחשב זה.",
   "Allow {name} to control this computer": "אפשר ל-{name} לשלוט במחשב זה",
+  "Files appear on {name}’s Files page until they are saved.": "קבצים מופיעים בעמוד הקבצים של {name} עד שהם נשמרים.",
 });

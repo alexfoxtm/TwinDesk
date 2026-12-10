@@ -3084,5 +3084,6 @@
   "Swap source and destination": "Swap source and destination",
   "Delete portal": "Delete portal",
   "Reverse is only available for local portals on this computer.": "Reverse is only available for local portals on this computer.",
-  "Allow {name} to control this computer": "Allow {name} to control this computer"
+  "Allow {name} to control this computer": "Allow {name} to control this computer",
+  "Files appear on {name}’s Files page until they are saved.": "Files appear on {name}’s Files page until they are saved."
 });

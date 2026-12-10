@@ -495,7 +495,7 @@
         dropBtn.disabled = !d.online;
         canSend = !!d.online && al.files !== false;
         zone.classList.toggle('off', !canSend);
-        zoneHint.textContent = !d.online ? tr('{name} is not connected', { name: d.name }) : al.files === false ? tr('File transfer is turned off for {name}', { name: d.name }) : tr('Files appear on the device’s Files page until they are saved.');
+        zoneHint.textContent = !d.online ? tr('{name} is not connected', { name: d.name }) : al.files === false ? tr('File transfer is turned off for {name}', { name: d.name }) : tr('Files appear on {name}’s Files page until they are saved.', { name: d.name });
         // Drop: the latest few.
         const chat = (d.chat || []).filter((x) => x.kind !== 'files').slice(-5).reverse();
         const k = JSON.stringify(chat.map((x) => x.id));

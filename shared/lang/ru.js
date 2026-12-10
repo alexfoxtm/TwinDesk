@@ -3084,5 +3084,6 @@
   "Swap source and destination": "Поменять источник и назначение местами",
   "Delete portal": "Удалить портал",
   "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере.",
-  "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером"
+  "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером",
+  "Files appear on {name}’s Files page until they are saved.": "Файлы отображаются на странице «Файлы» на {name}, пока их не сохранят."
 });

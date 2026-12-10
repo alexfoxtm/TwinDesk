@@ -3661,5 +3661,6 @@
   "Swap source and destination": "Trocar origem e destino",
   "Delete portal": "Excluir portal",
   "Reverse is only available for local portals on this computer.": "A inversão está disponível apenas para portais locais neste computador.",
-  "Allow {name} to control this computer": "Permitir que {name} controle este computador"
+  "Allow {name} to control this computer": "Permitir que {name} controle este computador",
+  "Files appear on {name}’s Files page until they are saved.": "Os arquivos aparecem na página Arquivos de {name} até serem salvos."
 });
