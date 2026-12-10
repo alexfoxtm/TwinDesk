@@ -8,7 +8,7 @@
 // monitor's middle, corners and edge middles, and an earlier label may move to another of its own
 // spots when that lets a later one fit (a bounded search, so a few monitors cost little). Only when
 // no monitor-sized arrangement is possible does the size shrink, and only when even the smallest
-// readable size is impossible do the labels go in a row below every monitor.
+// readable size is impossible do the labels sit in a row on the first monitor.
 //
 // Pure JavaScript, no I/O: the helper draws these rectangles on Wayland (linux-helper/src/wlstrip.c)
 // and the app's own windows use them elsewhere (shared/kvm-map.js).
@@ -84,10 +84,9 @@ function place(monitors) {
     labels = fit(ms, ms.map(() => s));
     if (labels) return labels;
   }
-  // No room on or around the monitors for a readable set: a row below all of them, still readable.
-  const x0 = Math.min(...ms.map((m) => m.x));
-  const y1 = Math.max(...ms.map((m) => m.y + m.h));
-  return ms.map((m, i) => ({ x: x0 + i * (MIN + GAP), y: y1 + GAP, w: MIN, h: MIN, n: m.n }));
+  // No room on or around the monitors for a readable set: a row on the first monitor, still readable.
+  const first = ms[0];
+  return ms.map((m, i) => ({ x: first.x + i * (MIN + GAP), y: first.y, w: MIN, h: MIN, n: m.n }));
 }
 
 module.exports = { PREFERRED, MIN, GAP, overlaps, anchors, place };
