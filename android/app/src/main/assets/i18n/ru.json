@@ -679,7 +679,7 @@
   "Partially allowed · {hint}": "Частично разрешено · {hint}",
   "Partially allowed. {ours}": "Частично разрешено. {ours}",
   "Paste it in any app, or share it.": "Вставьте в любое приложение или поделитесь.",
-  "Paste the files here, or save them to this device": "Вставьте файлы здесь или сохраните их на это устройство",
+  "Paste the files here, or save them to this {device}": "Вставьте файлы здесь или сохраните их на этот {device}",
   "Pause": "Пауза",
   "Paused while on the same Wi-Fi as {name}; resumes if Wi-Fi drops": "Приостановлено, пока вы в одной сети Wi-Fi с {name}; возобновится, если Wi-Fi пропадёт",
   "Pen": "Перо",

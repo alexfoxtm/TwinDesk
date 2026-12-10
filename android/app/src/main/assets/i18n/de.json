@@ -840,7 +840,7 @@
   "Partially allowed · {hint}": "Teilweise erlaubt · {hint}",
   "Partially allowed. {ours}": "Teilweise erlaubt. {ours}",
   "Paste it in any app, or share it.": "Füge es in einer beliebigen App ein oder teile es.",
-  "Paste the files here, or save them to this device": "Füge die Dateien hier ein oder speichere sie auf diesem Gerät",
+  "Paste the files here, or save them to this {device}": "Füge die Dateien hier ein oder speichere sie auf diesem {device}",
   "Pause": "Pause",
   "Paused": "Pausiert",
   "Paused while on the same Wi-Fi as {name}; resumes if Wi-Fi drops": "Pausiert, solange es im selben WLAN wie {name} ist. Geht weiter, wenn das WLAN abbricht",
