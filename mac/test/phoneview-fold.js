@@ -182,6 +182,48 @@ test('a cabled iPhone from the device picker fits an 880 px work area', async ()
     { width: 500, window: 736, picture: 700 });
 });
 
+test('a cable picture is sized to the height left under the Bottom bar', () => {
+  const f = fixture();
+  const saved = work.height;
+  work.height = 880;
+  try {
+    f.settings.phone.controls = 'bottom';
+    let opened;
+    f.views._open = (options) => { opened = options; return {}; };
+    f.views.cableFor = () => ({ udid: 'cable-control', control: true });
+    f.views.openCable({}, 'iPhone');
+    // 880 - 80 = 800; the Bottom bar (36) leaves a 764 px picture, and the width follows it.
+    assert.deepEqual([opened.width, opened.height], [353, 764]);
+    // View-only has no bar: the picture and the window stay 800.
+    f.views.cableFor = () => ({ udid: 'cable-view', control: false });
+    f.views.openCable({}, 'iPhone');
+    assert.deepEqual([opened.width, opened.height], [369, 800]);
+  } finally {
+    work.height = saved;
+  }
+});
+
+test('a USB iPhone window keeps its content inside the work area under the Bottom bar', async () => {
+  const f = fixture();
+  const saved = work.height;
+  work.height = 880;
+  try {
+    f.settings.phone.controls = 'bottom';
+    f.peer.os = 'ios';
+    f.views.cableFor = () => ({ udid: 'cable-control', control: true });
+    let opened;
+    f.views._open = (options) => { opened = options; return {}; };
+    await f.views.openIosScreen();
+    // _open adds the 36 px Bottom bar: 764 + 36 = 800, not 800 + 36 = 836.
+    assert.equal(opened.height + 36, 800);
+    // An explicit size still wins.
+    await f.views.openIosScreen({ width: 400, height: 700 });
+    assert.deepEqual([opened.width, opened.height], [400, 700]);
+  } finally {
+    work.height = saved;
+  }
+});
+
 test('stale sockets, other phones and stopped streams cannot reshape the app', () => {
   const f = fixture();
   const inner = { w: 2076, h: 2152 };
