@@ -1778,6 +1778,7 @@ function loadHub() {
   // Calls › Pause what plays here: what plays on this computer pauses for a call (shared/callpause.js, #293).
   const callPause = new (require('../../shared/callpause.js').CallPause)({ media: () => pcNowRef && pcNowRef.media, on: () => settings.hub.callPause === true });
   hub.on('call', (c) => callPause.onCall(c));
+  if (svc.notifs) svc.notifs.on('sound', () => callPause.onNotifSound());
   const callMedia = new (require('../../shared/callmedia.js').CallMedia)(hub);
   peer.route.onState(() => callMedia.refresh()); // also sees socket changes on the same route
   app.on('before-quit', () => callMedia.reset());

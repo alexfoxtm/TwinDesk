@@ -150,6 +150,7 @@ Richer notifications and messages (3.2.1). Each is a field an older app ignores:
 | `notif.policy` (computer to phone) | `rich: true` | This computer shows pictures and live progress (Pop-ups: TwinDesk, one-to-one and Multi-device), so the phone may send them. Pop-ups: System sends `rich: false` | the phone sends neither, and skips ongoing progress notifications as before |
 | `notif` (phone to computer) | `live: {v, max, ind?, done?}` | A progress bar or timer, updated in place (at most once a second, always when done) | shown once as plain text |
 | `notif` | `pic`, `avatar` | A notification's picture (a JPEG data URL up to 480 px) and the person's or chat's picture (72 px) | not shown |
+| `notif` | `sounded: true` | It made a sound the person could hear on the phone (a channel with a sound, a fresh alert, ringer on and the notification stream not muted), so the computer pauses what plays here for a moment (`shared/callpause.js`) | media is not paused, as before |
 | `chat.conv` | `avatar` | The chat's picture in Messages | a letter |
 | `sms.threads` | `photo` per thread | The contact's photo, for a thread with one other person | a letter |
 | `media.albums` (ask and answer) | `albums: [{id, name, n, cover}]` | Photos' album sidebar | no sidebar, the whole library as before |
