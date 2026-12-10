@@ -146,8 +146,8 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
 - **Destination.** On the Mac, one folder is chosen or made with the native chooser, then receiving
   is turned on for that Galaxy and the folder it announced. If the Galaxy later picks another
   folder, the Mac's switch reads off and nothing is copied until the Mac turns it on again for that
-  folder. The phone's contents land directly inside it at their relative
-  paths. Before it is turned on, the page says that changes on the Galaxy replace the Mac files and
+  folder. A click for an earlier pairing or source selection grants nothing. The phone's contents
+  land directly inside the destination at their relative paths. Before it is turned on, the page says that changes on the Galaxy replace the Mac files and
   that deletions on the Galaxy leave the Mac copies.
 - **Update rules.** Existing and new readable regular files are copied, zero-byte files included.
   A same-path copy is replaced when its content changes. A rename copies the new path and keeps the
@@ -156,8 +156,10 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   skipped. A file that changes while it is read is deferred to the next pass.
 - **Retry rules.** One file is offered at a time with its relative path, size and SHA-256. The Mac
   stages it beside the destination under its own name, checks the byte count and the digest of the
-  staged bytes (on every upload route), checks again that every parent is still a real folder
-  inside the destination, then publishes it with the Save As no-clobber or guarded replacement. If the Mac already has the same
+  staged bytes on every upload route, and publishes with the Save As no-clobber or guarded
+  replacement. Each write and publication require the same regular staging file at its original
+  path inside the destination. A move, symbolic link or extra hard link stops the upload and
+  clears any partial bytes. If the Mac already has the same
   bytes, it acknowledges without an upload. On a disconnect the partial file is discarded and kept
   files stay. On the next eligible connection the phone rescans: a completed file with a lost
   acknowledgment is recognized, an incomplete one starts again at byte zero with a new id.

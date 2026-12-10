@@ -233,7 +233,7 @@ class FastFiles {
     this.pressures.push(fn);
   }
 
-  // A receiver's hook for fx2 files: {target(id, size) -> tmp path | Promise | null (not ours, not
+  // A receiver's hook for fx2 files: {target(id, size) -> tmp path | guarded stage | Promise | null (not ours, not
   // the size it accepted, or bytes already came), untarget(id) (it goes the old way after all), adopt(id) (every byte is in
   // tmp and checked: finish as file.end would), fail(id, why), progress?(id, n)}.
   receiver(hook) {
@@ -406,9 +406,10 @@ class FastFiles {
       if (!live()) return;
       if (p) {
         receive.hook = hook;
-        // A resumed file brings the ranges it already has: the engine skips them too.
-        const file = typeof p === 'object' ? p.path : p;
-        const have = typeof p === 'object' ? (p.have || null) : null;
+        // A resume record is {path: string, have}. A guarded stage is an object too, and is submitted whole.
+        const resumed = p && typeof p === 'object' && typeof p.path === 'string' && Array.isArray(p.have);
+        const file = resumed ? p.path : p;
+        const have = resumed ? p.have : null;
         return submit(file, have, receive);
       }
     }
@@ -819,8 +820,9 @@ function receiverHook(o) {
       }
       f.fx2 = true;
       if (f.have && f.have.length && !f.rangeHashes) f.rangeHashes = f.have.slice();
-      const where = o.path ? o.path(f) : f.tmp; // path: somewhere else while it lands (windows/dragrecv.js)
-      return f.have && f.have.length ? { path: where, have: f.have } : where;
+      const where = o.path ? o.path(f) : f.tmp; // a string path, or a guarded stage for a host PUT
+      // Resume wraps a string. A stage object goes through as itself, or the engine would open the path with no check.
+      return f.have && f.have.length && typeof where === 'string' ? { path: where, have: f.have } : where;
     },
     untarget(id) {
       const f = find(id);

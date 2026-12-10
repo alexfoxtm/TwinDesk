@@ -6,7 +6,7 @@
 // It has its own HTTPS server on an ephemeral port with the session's identity; the guest pins it as
 // it pins the session. Requests: PUT|GET /twindesk/fx2/<id>?i=&off=&len=&total=, the fx token in
 // x-twindesk-fx. A file up to 8 MB goes as one range, a bigger one as 4 parallel ranges; the receiver
-// truncates the file to its size up front and writes each range at its offset. Each side hashes each
+// writes each range at its offset and sizes ordinary targets up front. Each side hashes each
 // range (SHA-256) while it streams; file.end carries the sender's, so nothing is read twice.
 //
 // Messages, main -> engine:
@@ -16,7 +16,7 @@
 //   {op:'serve', id, path, size}                           host: the guest GETs it
 //   {op:'put', id, path, size, to}                         guest: PUT it (to: {host, port, fp, token, plain?})
 //   {op:'pull', id, path, size, to}                        guest: GET it into path
-//   {op:'target', id, path}                                host: answer to 'want' (path null: refused)
+//   {op:'target', id, path}                                host: answer to 'want' (path, guarded stage, or null)
 //   {op:'cancel', id}, {op:'reset'}
 // engine -> main:
 //   {ev:'want', id, size}                                  host: a PUT came for a file not targeted yet
@@ -29,6 +29,7 @@ const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const crypto = require('crypto');
+const { ownsStagedFile, checkStagedFile, writeStagedFile } = require('./staged-file.js');
 
 const PATH = '/twindesk/fx2/';
 const HEADER = 'x-twindesk-fx';
@@ -73,8 +74,8 @@ function early(message) {
 // Writes into a file at offsets: one fd per file, writes gathered to WRITE_BYTES, the source paused
 // while one is on its way.
 class RangeWriter {
-  constructor(fd, off, len, src) {
-    Object.assign(this, { fd, pos: off, left: len, src, parts: [], size: 0, busy: false, err: null, got: 0 });
+  constructor(fd, off, len, src, stage) {
+    Object.assign(this, { fd, pos: off, left: len, src, stage, parts: [], size: 0, busy: false, err: null, got: 0 });
     this.hash = crypto.createHash('sha256');
     this.waiters = [];
   }
@@ -99,14 +100,24 @@ class RangeWriter {
     const pos = this.pos;
     this.pos += buf.length;
     this.left -= buf.length;
-    const go = (from) => fs.write(this.fd, buf, from, buf.length - from, pos + from, (err, n) => {
-      if (!err && from + n < buf.length) return go(from + n);
+    const complete = (err) => {
       this.busy = false;
       if (err) this.err = err;
       this.got += buf.length;
       if (this.src && !this.err) this.src.resume();
       if (this.size >= WRITE_BYTES) this._write();
       else if (!this.busy) for (const w of this.waiters.splice(0)) w();
+    };
+    if (this.stage) {
+      let error;
+      try { writeStagedFile(this.stage, this.fd, buf, pos); }
+      catch (e) { error = e; }
+      complete(error);
+      return;
+    }
+    const go = (from) => fs.write(this.fd, buf, from, buf.length - from, pos + from, (err, n) => {
+      if (!err && from + n < buf.length) return go(from + n);
+      complete(err);
     });
     go(0);
   }
@@ -115,9 +126,9 @@ class RangeWriter {
   finish() {
     return new Promise((resolve, reject) => {
       const check = () => {
+        if (this.err) return reject(this.err);
         if (this.size) return this._write();
         if (this.busy) return;
-        if (this.err) return reject(this.err);
         if (this.left !== 0) return reject(new Error('size mismatch'));
         resolve(this.hash.digest('hex'));
       };
@@ -338,32 +349,51 @@ class Engine {
       for (const req of f.reqs) req.destroy();
       return;
     }
-    const kept = haveOf(have, f.hashes.length);
+    // A guarded stage is one folder-sync file and is not a resume. An ordinary path may keep checked ranges.
+    const stage = path && typeof path === 'object' ? path : null;
+    const kept = stage ? [] : haveOf(have, f.hashes.length);
     try {
-      f.fd = fs.openSync(path, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o644);
-      // A resumed file keeps the bytes already there; the skipped ranges are not asked for again.
-      if (!kept.length) {
-        fs.ftruncateSync(f.fd, 0); // a partial from a proposal we did not honour goes
-        fs.ftruncateSync(f.fd, f.size);
+      if (stage) {
+        checkStagedFile(stage);
+        const fd = fs.openSync(stage.path, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        try {
+          if (!ownsStagedFile(stage, fs.fstatSync(fd, { bigint: true }))) throw new Error('The staged file changed');
+        } catch (e) {
+          fs.closeSync(fd);
+          throw e;
+        }
+        f.fd = fd;
+        f.stage = stage;
+      } else {
+        f.fd = fs.openSync(path, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o644);
+        // A resumed file keeps the bytes already there; the skipped ranges are not asked for again.
+        if (!kept.length) {
+          fs.ftruncateSync(f.fd, 0); // a partial from a proposal we did not honour goes
+          fs.ftruncateSync(f.fd, f.size);
+        }
       }
     } catch (e) {
-      return this._failed(id, 'recv', e, true);
+      // A moved guarded stage must fail the offer, even before its first range.
+      return this._failed(id, 'recv', e, !stage);
     }
-    for (let i = 0; i < kept.length; i++) f.hashes[i] = kept[i];
-    f.left -= kept.length;
-    f.path = path;
+    if (!stage) {
+      for (let i = 0; i < kept.length; i++) f.hashes[i] = kept[i];
+      f.left -= kept.length;
+    }
+    f.path = stage ? stage.path : path;
     for (const go of f.queue.splice(0)) go();
   }
 
   // The body of a range (a PUT's or a GET response's) into the file at its offset.
   _takeRange(id, f, r, src, ok, refuse) {
     if (this.incoming.get(id) !== f && this.pulls.get(id) !== f) return refuse && refuse(410);
-    const w = new RangeWriter(f.fd, r.off, r.len, src);
+    const w = new RangeWriter(f.fd, r.off, r.len, src, f.stage);
     src.on('data', (b) => {
       if (!w.push(b)) {
         src.destroy();
         return this._failed(id, 'recv', new Error('more data than offered'));
       }
+      if (f.stage && w.err) return this._failed(id, 'recv', w.err);
       f.got += b.length;
       f.touched = Date.now();
       this._count(id, 'recv', b.length);
@@ -556,7 +586,13 @@ class Engine {
         if (f.fd !== null && f.fd !== undefined) {
           const fd = f.fd;
           f.fd = null;
-          setTimeout(() => { try { fs.closeSync(fd); } catch (_) { /* closed */ } }, 50); // after writes in flight
+          if (f.stage) {
+            // Guarded writes run synchronously, so no write can follow this cleanup.
+            try { fs.ftruncateSync(fd, 0); } catch { /* the staging file may be gone */ }
+            try { fs.closeSync(fd); } catch { /* closed */ }
+          } else {
+            setTimeout(() => { try { fs.closeSync(fd); } catch (_) { /* closed */ } }, 50); // after writes in flight
+          }
         }
         had = true;
       }

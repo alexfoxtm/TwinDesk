@@ -340,8 +340,8 @@ the encrypted `fx` upload; it is not a Send and never appears in Received Files.
   for this socket, this selection and this destination. `why` is `unsupported`, `not_approved`,
   `folder`, `route` or `off`. A Mac with no destination folder, or no approval for the exact pairing
   and that `sel`, grants nothing; a new `sel` needs the Mac's approval again. A `folder.sync` from a
-  replaced socket is ignored and gets no answer. When the Mac approves the selection the current
-  socket asked for, it sends `{sel, on: true, grant}` unasked. The grant dies on a route change,
+  replaced socket is ignored and gets no answer. The Mac applies a click only to the pairing and
+  selection shown when it was made. When it approves the current selection, it sends `{sel, on: true, grant}` unasked. The grant dies on a route change,
   Stop, Forget, a changed grant, a changed folder or a changed selection.
 - **`file.offer drop: 'folder-sync'`:** `{id, grant, rel, size, sha256}`, one file at a time. `rel`
   is the path under the picked tree, `/`-separated, and `sha256` is the source digest. The Mac
@@ -353,9 +353,10 @@ the encrypted `fx` upload; it is not a Send and never appears in Received Files.
   socket is the current one, and a chunk on any other socket is ignored. The Mac stages beside the
   destination under a name it makes, requires the offered byte count and the offered digest of the
   staged bytes as they are on disk (an fx2 file is written by the files engine, so the running hash
-  never sees it), checks the grant, the destination and every parent folder once more, and
-  publishes with the Save As pattern
-  (no-clobber link, or a guarded atomic replacement of the approved entry). `file.done {ok: true}`
+  never sees it). Every writer checks that the same regular staging file is still inside the
+  destination and has one link. A missing, moved or linked stage aborts the transfer and clears
+  the partial bytes through its open descriptor. The Mac checks the grant and the staging path
+  again before publishing with the Save As pattern (no-clobber link or guarded atomic replacement). `file.done {ok: true}`
   follows publication.
 - **Reconnect:** a partial file is discarded. The next eligible connection gets a new grant and
   rescans. A completed file whose acknowledgment was lost is recognized by its bytes at the
