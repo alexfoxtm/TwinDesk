@@ -3081,5 +3081,6 @@
   "Swap source and destination": "Kaynak ve hedefi değiştir",
   "Delete portal": "Portalı sil",
   "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir.",
-  "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin"
+  "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin",
+  "Includes this computer’s audio when {name} requests it.": "{name} istediğinde bu bilgisayarın sesini dahil eder."
 });

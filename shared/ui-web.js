@@ -561,6 +561,7 @@
         if (!d) return;
         setAll(d, [screenSw, extendSw, controlSw]);
         screenRow.label.textContent = tr('Allow {name} to view this screen', { name: d.name });
+        screenRow.setHint(tr('Includes this computer’s audio when {name} requests it.', { name: d.name }));
         if (q) q.set(String((d.allow || {}).maxH || 0));
         const al = d.allow || {};
         const ds = W(s).displays || [];

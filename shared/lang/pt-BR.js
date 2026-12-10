@@ -3658,5 +3658,6 @@
   "Swap source and destination": "Trocar origem e destino",
   "Delete portal": "Excluir portal",
   "Reverse is only available for local portals on this computer.": "A inversão está disponível apenas para portais locais neste computador.",
-  "Allow {name} to control this computer": "Permitir que {name} controle este computador"
+  "Allow {name} to control this computer": "Permitir que {name} controle este computador",
+  "Includes this computer’s audio when {name} requests it.": "Inclui o áudio deste computador quando {name} solicita."
 });
