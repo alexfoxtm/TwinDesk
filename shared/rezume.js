@@ -43,6 +43,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const P = require('./protocol.js');
+const J = require('./jumpkeys.js');
 
 const T = P.T;
 const POLL_MS = 1500;
@@ -100,6 +101,8 @@ function clearCache(dir) {
 function normalize(h) {
   const out = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (h && typeof h[k] === 'boolean') out[k] = h[k];
+  // Multi-device: one shortcut for Send to (shared/jumpkeys.js valid(): 2 to 4 keys), local only.
+  out.key = h && typeof h.key === 'string' && J.valid(h.key) ? h.key : '';
   for (const k of Object.values(LISTS)) out[k] = records(h && h[k]);
   // Multi-device: the device ReZume is with ({id, at}: when it was picked; shared/rezume-solo.js), or null.
   const w = h && h.with;
@@ -748,6 +751,7 @@ class ReZume extends EventEmitter {
       connected: !!peer,
       phone: !!(peer && peer.os === P.OS.ANDROID),
       peerOn: !!(pp && pp.on),
+      peerPush: !!(pp && pp.push), // the other side opens what is pushed to it
       peerKnows: !!pp, // the other side has ReZume (an older app never says)
       peerDetects: !!(pp && pp.detect),
       mirrorReady: this._canMirror(),

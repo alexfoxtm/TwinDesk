@@ -208,6 +208,7 @@ let fileShelf = null; // File Shelf: the last files received (shared/file-shelf.
 let taskAlerts = null; // Local API › task alerts (shared/task-alerts.js); its server attaches when it is up
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
 let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
+let rzKey = null; // the ReZume shortcut at home: a second GlobalJumps, for Send to
 let layoutSync = null; // layout-sync.js: where every paired device sits; the kvm's edges come from it
 let wired = null; // wired.js, with the phone
 let phoneRemote = null; // each phone's Remote page: touchpad, keyboard and gamepad here (shared/perphone.js phoneRemote)
@@ -548,6 +549,10 @@ function start() {
   // The lock key at home: a global shortcut, held while connected (pushState syncs it).
   lockKey = new CL.GlobalLockKey(globalShortcut, () => kvm.toggleLock());
   jumpKeys = new (require('../../shared/jumpkeys.js').GlobalJumps)(globalShortcut, (id) => kvm.jumpTo(id)); // at home (shared/jumpkeys.js)
+  // The ReZume shortcut is its own GlobalJumps (not in the jump map): the tray's Send to, exactly.
+  rzKey = new (require('../../shared/jumpkeys.js').GlobalJumps)(globalShortcut, () => {
+    if (rezume) rezume.push().catch((e) => console.error('[rezume] shortcut: ' + e.message));
+  });
 
   vdd = new Vdd({ helper, onChange: pushState, savedExtras: () => settings.pcScreen.virtuals || [] });
   // Notifications both ways, Send files, copy/paste files with shortcuts
@@ -1543,6 +1548,8 @@ function pushState() {
       const s = buildState();
       s.inviting = phoneInviteView(s);
       if (jumpKeys) { jumpKeys.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.kvm.jumps : null); s.kvmState.jumpErrors = jumpKeys.errors; }
+      // The ReZume shortcut: only while ReZume is on and its device is connected (the tray's Send to).
+      if (rzKey && rzSolo) { rzKey.sync(settings.rezume.on && rzSolo.id() && settings.rezume.key ? { rezume: settings.rezume.key } : null); s.rezume.keyError = rzKey.errors.rezume || ''; }
       if (lockKey) {
         lockKey.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.keys.lockKeys : '');
         s.kvmState.lockError = lockKey.error;
