@@ -207,7 +207,7 @@ fun PeerPage(core: Core, v: Int, tab: String) {
             MacCard {
                 DirHead(name, false, me, true)
                 SwitchRow(
-                    tr("Play {name}’s sound here", "name" to name),
+                    tr("Play {name}’s sound on this {device}", "name" to name, "device" to "phone"),
                     if (peer.isPlayingAudio) tr("Playing") else tr("Play audio from {name} on this phone", "name" to name),
                     peer.screenSound,
                     first = true
