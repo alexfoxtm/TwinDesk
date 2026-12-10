@@ -3,9 +3,13 @@
 // the devices (Block) and Clear All in its place. Tap a message for its actions, shown as icons.
 package com.twindesk.android
 
+import android.content.ClipData
+import android.net.Uri
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -46,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -81,6 +86,14 @@ private fun IconBtn(icon: ImageVector, label: String, tint: Color, enabled: Bool
     }
 
 private fun bytes(n: Long) = if (n < 1024) "$n B" else if (n < 1048576) "%.1f KB".format(n / 1024.0) else "%.1f MB".format(n / 1048576.0)
+
+// A file bubble starts a system drag. The phone's mirror sends that one file's name and bytes
+// (MirrorDrag), so the computer can carry it out as a native drag; only this bubble's file is read.
+private fun Modifier.dragFileOut(core: Core, uri: () -> Uri?): Modifier = dragAndDropSource(transferData = { _ ->
+    val held = uri() ?: return@dragAndDropSource null
+    core.bg.execute { core.mirrorDrag.hold(held) }
+    DragAndDropTransferData(ClipData.newRawUri("TwinDesk", held), null, View.DRAG_FLAG_GLOBAL)
+})
 
 @Composable
 fun ColumnScope.DropPage(core: Core, v: Int) {
@@ -172,7 +185,7 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                         if (f.image) drop.thumb(x)?.let { b ->
                             Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = 4.dp).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)))
                         }
-                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.padding(top = 4.dp).dragFileOut(core) { drop.uriOf(x) }, verticalAlignment = Alignment.CenterVertically) {
                             Icon(DropIco.file, null, tint = fg, modifier = Modifier.size(22.dp))
                             Column(Modifier.padding(start = 8.dp)) {
                                 Text(f.name, color = fg, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

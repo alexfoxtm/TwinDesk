@@ -162,6 +162,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val phoneNet = PhoneNet(this) // this phone's internet for the computer (only when it asks, #361)
     val sound = PhoneSound(this) // this phone's sound there without wireless debugging
     val mirror = PhoneMirror(this) // this phone's screen there without wireless debugging
+    val mirrorDrag = MirrorDrag(this) // the one file a gesture in that mirror holds
     val shots = Screenshots(this) // screenshots both ways, onto the other clipboard
     val nowPlaying = NowPlaying(this) // what plays here, for the computer's media controls
     val drop = Drop(this) // opt-in conversation with the devices of the paired computer
