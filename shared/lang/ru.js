@@ -126,6 +126,7 @@
   "Allow sending on the phone to answer here": "Разрешите отправку на телефоне, чтобы отвечать здесь",
   "Allow shells here": "Разрешить командные оболочки здесь",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "Разрешите {feature} на {phone}: TwinDesk запросит {permissions}.",
+  "Allow {name} to view this screen": "Разрешите {name} просматривать этот экран",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Разрешите {phone} делиться фото и видео с TwinDesk.",
   "Allowed": "Разрешено",
   "Allowed by Accessibility": "Разрешено через специальные возможности",
