@@ -194,6 +194,9 @@ function testWindowControls() {
 
   const realLoad = Module._load;
   const fakeWindows = [];
+  // The desktop keeps 44 pixels of the work area for its title bar; 912 leaves exactly a
+  // 400 x 800 picture above the 32 px toolbar and the 36 px bar.
+  let workHeight = 912;
   class FakeBrowserWindow extends EventEmitter {
     constructor(opts) {
       super();
@@ -230,7 +233,7 @@ function testWindowControls() {
       return {
         app: { on() {}, getPath: () => '.', getLocale: () => 'en', isPackaged: true },
         BrowserWindow: FakeBrowserWindow,
-        screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 880 }, scaleFactor: 1 }) },
+        screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: workHeight }, scaleFactor: 1 }) },
         clipboard: {},
         nativeImage: { createFromBuffer: () => ({}) },
         ipcMain: new EventEmitter(),
@@ -268,6 +271,19 @@ function testWindowControls() {
 
     const { PhoneViews: LinuxPhoneViews } = require('../../linux/phoneview.js');
     const phone = require('../../linux/settings.js').normalize({ phone: { controls: 'bottom' } }).phone;
+    // A short work area: the picture, both bars and the desktop's title bar must still fit.
+    workHeight = 880;
+    const short = new LinuxPhoneViews({
+      server: new EventEmitter(),
+      phone: { info: { display: { w: 400, h: 800 } } },
+      bridge: Object.assign(new EventEmitter(), { serial: 'fixture', sessionOpts: () => ({}), _tellPhone() {}, _sound() {} }),
+      getSettings: () => ({ phone }),
+    });
+    short.openScreen();
+    const [shortView] = short.views.values();
+    assert.deepStrictEqual(shortView.win.getContentSize(), [384, 836], 'Linux fits a short work area under the title bar and both bars');
+    assert.ok(shortView.win.getContentSize()[1] <= 880 - 44, 'Linux leaves the desktop its 44px title bar');
+    workHeight = 912;
     const linux = new LinuxPhoneViews({
       server: new EventEmitter(),
       phone: { info: { display: { w: 400, h: 800 } } },

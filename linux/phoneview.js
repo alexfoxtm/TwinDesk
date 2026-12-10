@@ -26,6 +26,7 @@ const { MirrorSave } = require('../shared/mirror-save.js');
 const T = P.T;
 const TOOLBAR_HEIGHT = 32; // #bar height in phoneview.css
 const BOTTOM_NAV = 36; // #bottom-nav height in phoneview.css
+const TITLE_ROOM = 44; // the desktop's title bar above our content, which the work area must also hold
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
@@ -223,7 +224,10 @@ class PhoneViews extends EventEmitter {
     const info = this.phone.info || {};
     const d = info.display || { w: 1080, h: 2400 };
     const work = screen.getPrimaryDisplay().workAreaSize;
-    const h = Math.min(860, work.height - 80);
+    // Fit the picture under the desktop's title bar and, in Bottom mode, above our toolbar and
+    // bar: the bars are added to this height, so they must come out of it first.
+    const bars = this._controls(true) === 'bottom' ? TOOLBAR_HEIGHT + BOTTOM_NAV : 0;
+    const h = Math.min(860, work.height - 80, work.height - TITLE_ROOM - bars);
     const w = Math.round(h * Math.min(d.w, d.h) / Math.max(d.w, d.h));
     const name = (this.server.current && this.server.current.name) || this._i18n().t('Phone');
     const titleKey = (this.server.current && this.server.current.name) ? '' : 'Phone';
