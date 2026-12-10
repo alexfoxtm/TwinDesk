@@ -825,7 +825,7 @@
   "Send clipboard": "发送剪贴板",
   "Send files": "发送文件",
   "Send files between this phone and {name}.": "在这台手机和 {name} 之间发送文件。",
-  "Send from this device": "从这台设备发送",
+  "Send from this {device}": "从这台 {device} 发送",
   "Send screenshots to {name}": "将截图发送到 {name}",
   "Send the clipboard now": "立即发送剪贴板",
   "Send to {name}": "发送到 {name}",

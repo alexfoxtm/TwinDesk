@@ -825,7 +825,7 @@
   "Send clipboard": "Panoyu gönder",
   "Send files": "Dosya gönder",
   "Send files between this phone and {name}.": "Bu telefon ile {name} arasında dosya gönderin.",
-  "Send from this device": "Bu cihazdan gönder",
+  "Send from this {device}": "Bu {device} üzerinden gönder",
   "Send screenshots to {name}": "Ekran görüntülerini {name} cihazına gönder",
   "Send the clipboard now": "Panoyu şimdi gönder",
   "Send to {name}": "{name} cihazına gönder",

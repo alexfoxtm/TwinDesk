@@ -193,7 +193,7 @@ object SearchIndex {
         Entry("Content", { tr("Content") }, "", "Rezume", ""),
         Entry("Web pages", { tr("Web pages") }, "Content", "Rezume", ""),
         Entry("Documents", { tr("Documents") }, "Content", "Rezume", ""),
-        Entry("Send from this device", { tr("Send from this device") }, "Sharing", "Rezume", ""),
+        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),
         Entry("Open received items automatically", { tr("Open received items automatically") }, "Sharing", "Rezume", ""),
         Entry("Show a notification", { tr("Show a notification") }, "Items from {name}", "Rezume", ""),
         Entry("Nothing yet", { tr("Nothing yet") }, "", "Activity", ""),
