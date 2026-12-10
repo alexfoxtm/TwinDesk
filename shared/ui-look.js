@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The control window's look, in the renderer of each app (after its UI kit):
-//   UI.look(state.look): the accent colour into --accent (and --accent-soft, from it in the CSS), and
-//     Glass or Simple as html.glass (shared/ui-glass.css; shared/look-early.js set it before the first paint).
-//   UI.styleRow / UI.themeRow / UI.accentRow: General › Appearance's pickers.
+//   UI.look(state.look): the accent colour into --accent (and --accent-soft, from it in the CSS), Glass
+//     or Simple as html.glass (shared/ui-glass.css; shared/look-early.js set it before the first paint),
+//     and the app font and bigger text (shared/app-font.js, shared/ui-look.css).
+//   UI.styleRow / UI.themeRow / UI.accentRow / UI.fontRow / UI.bigTextRow: General › Appearance's pickers.
 //   UI.sections(cards): a long page in sections, a sticky list of the card titles beside it. A click
 //     scrolls to that card, and the list follows where the page is as it scrolls (one page still).
 'use strict';
@@ -13,6 +14,7 @@
 
   UI.look = (look) => {
     if (look && look.style) document.documentElement.classList.toggle('glass', look.style !== 'simple');
+    if (window.AppFont) window.AppFont.apply(document, look);
     const c = look && look.color;
     if (!c || c === applied) return;
     applied = c;
@@ -66,6 +68,24 @@
         b.setAttribute('aria-checked', on ? 'true' : 'false');
       }
     };
+    return row;
+  };
+
+  // The app font: the system font (the default), or one named font for the whole shell. The
+  // Deck's own text size is separate (shared/ui-deck.js).
+  UI.fontRow = (onChange) => {
+    const fonts = (window.AppFont && window.AppFont.FONTS) || [];
+    const sel = UI.select([{ value: '', label: t('System') }, ...fonts.map((f) => ({ value: f, label: f }))], onChange);
+    const row = UI.row(t('App font'), t('The text of TwinDesk’s own window. The Deck keeps its own text size'), [sel.el]);
+    row.render = (v) => sel.set(v || '');
+    return row;
+  };
+
+  // Bigger text everywhere: a size only, never a different font.
+  UI.bigTextRow = (onChange) => {
+    const sw = UI.switch(onChange, { label: t('Bigger text') });
+    const row = UI.row(t('Bigger text'), t('Larger text everywhere, without changing the font'), [sw.el]);
+    row.render = (v) => sw.set(v === true);
     return row;
   };
 
