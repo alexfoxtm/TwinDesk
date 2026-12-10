@@ -297,9 +297,24 @@ function end(id, data) {
   assert.equal(fs.existsSync(path.join(outside, 'Moved/in/new.txt')), false, 'nothing is published outside the destination');
   fs.unlinkSync(path.join(dest, 'Moved'));
 
+  // The staging path is gone. The phone hears a fixed reason, not the Mac path.
+  const gone = Buffer.from('path must stay on the mac');
+  sent.length = 0;
+  offer(g, 'x4-gone', 'Gone/in/new.txt', gone);
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'x4-gone'));
+  fs.renameSync(path.join(dest, 'Gone'), path.join(outside, 'Gone'));
+  bytes('x4-gone', gone);
+  end('x4-gone', gone);
+  await until(() => done('x4-gone'));
+  assert.equal(done('x4-gone').ok, false);
+  assert.equal(done('x4-gone').error, 'The staged file moved outside the destination');
+  assert.equal(done('x4-gone').error.includes(dest), false);
+  assert.equal(done('x4-gone').error.includes('ENOENT'), false);
+
   // The fx2 engine started writing while the directory was inside the destination.
+  // The rest is a full engine write, so a missing guard appends it before file.end.
   const first = Buffer.alloc(1024 * 1024, 0x61);
-  const rest = Buffer.from('must not follow the moved folder');
+  const rest = Buffer.alloc(1024 * 1024, 0x62);
   const fx2Data = Buffer.concat([first, rest]);
   offer(g, 'x4-fx2', 'MovedFx2/in/new.txt', fx2Data);
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'x4-fx2'));
@@ -308,13 +323,17 @@ function end(id, data) {
   fx2Body.write(first);
   await until(() => fs.statSync(fx2Transfer.tmp).size === first.length);
   fs.renameSync(path.join(dest, 'MovedFx2'), path.join(outside, 'MovedFx2'));
+  const movedStage = path.join(outside, 'MovedFx2/in', path.basename(fx2Transfer.tmp));
   fx2Body.end(rest);
-  assert.equal(server.fx.incoming({ t: P.T.FILE_END, id: 'x4-fx2', fx2: [sha(fx2Data)] }), true);
+  await until(() => fs.statSync(movedStage).size !== first.length);
+  assert.equal(fs.statSync(movedStage).size, 0,
+    'the engine refuses the rest and clears the moved stage before file.end');
   await until(() => done('x4-fx2'));
   assert.equal(done('x4-fx2').ok, false);
-  const movedFx2Dir = path.join(outside, 'MovedFx2/in');
-  assert.equal(fs.existsSync(path.join(movedFx2Dir, 'new.txt')), false);
-  assert.equal(fs.statSync(path.join(movedFx2Dir, path.basename(fx2Transfer.tmp))).size, 0,
+  assert.equal(done('x4-fx2').error, 'The staged file moved outside the destination');
+  assert.equal(done('x4-fx2').error.includes(root), false);
+  assert.equal(fs.existsSync(path.join(outside, 'MovedFx2/in/new.txt')), false);
+  assert.equal(fs.statSync(movedStage).size, 0,
     'the moved stage keeps neither the earlier partial upload nor the rest');
 
   // ---- a new source selection ----
