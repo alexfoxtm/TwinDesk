@@ -327,7 +327,7 @@
   "Files dropped on this phone’s window on {name} are saved to this device": "拖放到 {name} 上此手机窗口的文件会保存到此设备",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "来自 {name} 的文件会保存到此手机的“下载 › TwinDesk”。",
   "Files on {name}": "{name} 上的文件",
-  "Files you drag to this device are saved in Downloads › TwinDesk": "拖到此设备的文件会保存在“下载 › TwinDesk”",
+  "Files you drag to this {device} are saved in Downloads › TwinDesk": "拖到此 {device} 的文件会保存在“下载 › TwinDesk”",
   "Files, clipboard and notifications are shared": "文件、剪贴板和通知已共享",
   "Filter": "筛选",
   "Find {name}": "查找 {name}",

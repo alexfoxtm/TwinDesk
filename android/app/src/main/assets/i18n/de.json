@@ -430,7 +430,7 @@
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "Dateien von {name} werden auf diesem Smartphone unter Downloads › TwinDesk gespeichert.",
   "Files on {name}": "Dateien auf {name}",
   "Files with LocalSend-compatible apps": "Dateien mit LocalSend-kompatiblen Apps austauschen",
-  "Files you drag to this device are saved in Downloads › TwinDesk": "Dateien, die du auf dieses Gerät ziehst, werden unter Downloads › TwinDesk gespeichert",
+  "Files you drag to this {device} are saved in Downloads › TwinDesk": "Dateien, die du auf dieses {device} ziehst, werden unter Downloads › TwinDesk gespeichert",
   "Files, clipboard and notifications are shared": "Dateien, Zwischenablage und Mitteilungen werden geteilt",
   "Fill": "Ausfüllen",
   "Filter": "Filter",

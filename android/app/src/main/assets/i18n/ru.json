@@ -327,7 +327,7 @@
   "Files dropped on this phone’s window on {name} are saved to this device": "Файлы, перетащенные в окно этого телефона на {name}, сохраняются на это устройство",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "Файлы с {name} сохраняются в «Загрузки › TwinDesk» на этом телефоне.",
   "Files on {name}": "Файлы на {name}",
-  "Files you drag to this device are saved in Downloads › TwinDesk": "Файлы, перетащенные на это устройство, сохраняются в «Загрузки › TwinDesk»",
+  "Files you drag to this {device} are saved in Downloads › TwinDesk": "Файлы, перетащенные на это {device}, сохраняются в «Загрузки › TwinDesk»",
   "Files, clipboard and notifications are shared": "Файлы, буфер обмена и уведомления общие",
   "Filter": "Фильтр",
   "Find {name}": "Найти {name}",

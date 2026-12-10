@@ -327,7 +327,7 @@
   "Files dropped on this phone’s window on {name} are saved to this device": "Arquivos soltos na janela deste celular em {name} são salvos neste dispositivo",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "Os arquivos de {name} são salvos em Downloads › TwinDesk neste celular.",
   "Files on {name}": "Arquivos em {name}",
-  "Files you drag to this device are saved in Downloads › TwinDesk": "Os arquivos que você arrasta para este dispositivo são salvos em Downloads › TwinDesk",
+  "Files you drag to this {device} are saved in Downloads › TwinDesk": "Os arquivos que você arrasta para este {device} são salvos em Downloads › TwinDesk",
   "Files, clipboard and notifications are shared": "Arquivos, área de transferência e notificações são compartilhados",
   "Filter": "Filtrar",
   "Find {name}": "Encontrar {name}",
