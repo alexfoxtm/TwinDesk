@@ -223,7 +223,7 @@ object SearchIndex {
         Entry("Linked with Android", { tr("Linked with Android") }, "", "General", ""),
         Entry("Start TwinDesk when it’s near", { tr("Start TwinDesk when it’s near") }, "Linked with Android", "General", ""),
         Entry("Desk mode", { tr("Desk mode") }, "", "General", ""),
-        Entry("Clock, music and quick actions while this device is on your desk.", { tr("Clock, music and quick actions while this device is on your desk.") }, "Desk mode", "General", ""),
+        Entry("Clock, music and quick actions while this {device} is on your desk.", { tr("Clock, music and quick actions while this {device} is on your desk.", "device" to "phone") }, "Desk mode", "General", ""),
         Entry("Keep screen on while charging", { tr("Keep screen on while charging") }, "Desk mode", "General", ""),
         Entry("Connect through Tailscale", { tr("Connect through Tailscale") }, "", "General", ""),
         Entry("How to set it up", { tr("How to set it up") }, "", "General", ""),

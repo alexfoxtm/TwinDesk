@@ -218,7 +218,7 @@
   "Clipboard": "Zwischenablage",
   "Clipboard history": "Verlauf der Zwischenablage",
   "Clipboard sent to {name}": "Zwischenablage an {name} gesendet",
-  "Clock, music and quick actions while this device is on your desk.": "Uhr, Musik und Schnellaktionen, während das Gerät auf deinem Schreibtisch liegt.",
+  "Clock, music and quick actions while this {device} is on your desk.": "Uhr, Musik und Schnellaktionen, während das {device} auf deinem Schreibtisch liegt.",
   "Close": "Schließen",
   "Close TwinDesk for banking apps": "TwinDesk für Banking-Apps schließen",
   "Close its window on the computer, or Stop, to end it.": "Schließe sein Fenster auf dem Computer oder tippe auf „Stoppen“, um es zu beenden.",

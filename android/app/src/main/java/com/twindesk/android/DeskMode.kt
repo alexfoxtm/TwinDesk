@@ -57,7 +57,7 @@ internal class DeskScreenAwake(private val window: Window) {
 fun DeskModeCard(core: Core) {
     val context = LocalContext.current
     MacCard(tr("Desk mode")) {
-        MacRow(tr("Clock, music and quick actions while this device is on your desk."), first = true) {
+        MacRow(tr("Clock, music and quick actions while this {device} is on your desk.", "device" to "phone"), first = true) {
             TextButton(onClick = { context.startActivity(Intent(context, DeskModeActivity::class.java)) }) { Text(tr("Open")) }
         }
         SwitchRow(

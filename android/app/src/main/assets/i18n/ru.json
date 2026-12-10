@@ -1604,7 +1604,7 @@
   "Allow Messages access in Android settings": "Разрешите доступ к сообщениям в настройках Android",
   "Waiting for TwinDesk Network media": "Ожидание медиаподключения TwinDesk Network",
   "Desk mode": "Настольный режим",
-  "Clock, music and quick actions while this device is on your desk.": "Часы, музыка и быстрые действия, пока устройство на столе.",
+  "Clock, music and quick actions while this {device} is on your desk.": "Часы, музыка и быстрые действия, пока {device} на столе.",
   "Keep screen on while charging": "Не выключать экран при зарядке",
   "Uses the screen’s normal timeout when unplugged.": "Без зарядки действует обычное время отключения экрана.",
   "Plug in to keep the screen on": "Подключите зарядку, чтобы экран не гас",

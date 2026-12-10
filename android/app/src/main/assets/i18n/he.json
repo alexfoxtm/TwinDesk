@@ -230,7 +230,7 @@
   "Clipboard history": "היסטוריית לוח העתקה",
   "Clipboard sent to {name}": "לוח ההעתקה נשלח אל {name}",
   "Clipboard, notifications and files, newest first.": "לוח העתקה, התראות וקבצים, מהחדש לישן.",
-  "Clock, music and quick actions while this device is on your desk.": "Clock, music and quick actions while this device is on your desk.",
+  "Clock, music and quick actions while this {device} is on your desk.": "Clock, music and quick actions while this {device} is on your desk.",
   "Close": "סגור",
   "Close TwinDesk for banking apps": "סגור את TwinDesk עבור אפליקציות בנקאות",
   "Close its window on the computer, or Stop, to end it.": "סגור את החלון שלו במחשב, או הקש על עצור כדי לסיים.",

@@ -218,7 +218,7 @@
   "Clipboard": "Portapapeles",
   "Clipboard history": "Historial del portapapeles",
   "Clipboard sent to {name}": "Portapapeles enviado a {name}",
-  "Clock, music and quick actions while this device is on your desk.": "Reloj, música y acciones rápidas mientras el dispositivo está en tu escritorio.",
+  "Clock, music and quick actions while this {device} is on your desk.": "Reloj, música y acciones rápidas mientras el {device} está en tu escritorio.",
   "Close": "Cerrar",
   "Close TwinDesk for banking apps": "Cerrar TwinDesk para apps bancarias",
   "Close its window on the computer, or Stop, to end it.": "Cierra su ventana en el equipo, o Detener, para terminarlo.",
