@@ -368,7 +368,7 @@
       const cacheSw = UI.switch((v) => act({ a: 'set', cache: v }));
       const cacheRow = UI.row(tr('Store IPAs on {computer}', { computer: here }), tr('Each IPA installed from here is kept, so TwinDesk and other apps are signed again from it instead of being downloaded again. Turning this off deletes the stored IPAs.'), [cacheSw.el], { literal: true });
       const updSw = UI.switch((v) => act({ a: 'set', update: v }));
-      const updAutoRow = UI.row(tr('Update TwinDesk automatically'), tr('When a new release is out, {computer} signs and installs it on the device the same way as a refresh. The app and its data stay.', { computer: Here }), [updSw.el]);
+      const updAutoRow = UI.row(tr('Update TwinDesk automatically'), tr('When a new release is out, {computer} signs and installs it on the device the same way as a refresh. The app and its data stay.', { computer: Here }), [updSw.el], { literalHint: true });
       const autoCard = UI.card(tr('Automatic refresh'), [autoRow, deviceAutoRow, offlineAutoRow, daysRow, howRow, whichRow, retryRow, updAutoRow, cacheRow]);
 
       // ---- keep a copy (on by default) ----
@@ -449,6 +449,15 @@
         renewNote.set([...new Set([accountMessage, renewalMessage, commandMessage].filter(Boolean))].join(' · '));
         bindRow.hidden = !on || local || !v.developer || !peerId || !exact || v.session.udid === exact;
         bindRow.setHint(bindRow.hidden ? '' : tr('Use the selected device for refresh requests from {name}.', { name: v.session.name }));
+        // The label names the selected device while the row offers it. The name is the device's own
+        // text, so the label alone is marked literal and never filled.
+        if (chosen && !bindRow.hidden) {
+          bindRow.label.textContent = tr('Refresh from {name}', { name: chosen.name });
+          bindRow.label.dataset.literal = '';
+        } else {
+          bindRow.label.textContent = tr('Refresh from the device');
+          delete bindRow.label.dataset.literal;
+        }
         bindButton.disabled = !!run;
         deviceAutoRow.hidden = !v.developer || !chosen || !v.auto;
         deviceAutoRow.label.textContent = local && chosen ? tr('Refresh {name} automatically', { name: chosen.name }) : tr('Refresh this device automatically');
@@ -463,6 +472,10 @@
         autoRow.setHint(local ? tr('Renews the profiles through Xcode when they run out within the chosen time, then refreshes the device.')
           : tr('{computer} sends refresh requests to TwinDesk on the device.', { computer: Here }));
         updAutoRow.hidden = cacheRow.hidden = local;
+        // Names the selected device; a cleared selection goes back to the general sentence.
+        updAutoRow.setHint(chosen
+          ? tr('When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.', { computer: Here, name: chosen.name })
+          : tr('When a new release is out, {computer} signs and installs it on the device the same way as a refresh. The app and its data stay.', { computer: Here }));
         if (local) pass.value = '';
         anisette.textContent = tr('Your Apple ID and password are sent only to Apple. Apple’s sign-in also requires an anisette server ({server}). It never receives your credentials, but it does hold the device identity Apple trusts after two-factor verification.', { server: v.anisette || 'ani.iloader.app' });
         if (!on) return;

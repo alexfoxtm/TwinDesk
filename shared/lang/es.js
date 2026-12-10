@@ -3106,5 +3106,7 @@
   "Adds a separate display that matches {name}’s screen": "Añade una pantalla separada que coincide con la pantalla de {name}",
   "The picture never goes above this, whatever {name} picks.": "La imagen nunca supera esto, elija lo que elija {name}.",
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, teclado y mando en la página Remoto de {name}, y el puntero y el teclado en su visor de pantalla.",
-  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Cerca por Bluetooth. Actualizar ahora activa TwinDesk en {name}."
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Cerca por Bluetooth. Actualizar ahora activa TwinDesk en {name}.",
+  "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Cuando sale una nueva versión, {computer} la firma y la instala en {name} igual que una renovación. La app y sus datos se conservan.",
+  "Refresh from {name}": "Actualizar desde {name}"
 });

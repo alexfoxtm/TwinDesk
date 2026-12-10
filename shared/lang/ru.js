@@ -3106,5 +3106,7 @@
   "Adds a separate display that matches {name}’s screen": "Добавляет отдельный экран, соответствующий экрану {name}",
   "The picture never goes above this, whatever {name} picks.": "Изображение не превысит это значение, что бы ни выбрал {name}.",
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Тачпад, клавиатура и геймпад на странице «Пульт» на {name}, а также указатель и клавиатура в окне просмотра экрана там.",
-  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Рядом по Bluetooth. «Обновить сейчас» пробуждает TwinDesk на {name}."
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Рядом по Bluetooth. «Обновить сейчас» пробуждает TwinDesk на {name}.",
+  "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Когда выходит новая версия, {computer} подписывает её и устанавливает на «{name}» так же, как при обновлении подписи. Приложение и его данные сохраняются.",
+  "Refresh from {name}": "Обновление с «{name}»"
 });
