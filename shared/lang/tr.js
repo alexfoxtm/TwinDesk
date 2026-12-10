@@ -129,6 +129,8 @@
   "Allow {name} to view this screen": "{name} bu ekranı görüntüleyebilsin",
   "Send this computer’s clipboard to {name}": "Bu bilgisayarın panosunu {name} ile paylaş",
   "Receive {name}’s clipboard": "{name} üzerindeki panoyu al",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "Bu bilgisayarda kopyalanan metin {name} üzerindeki Pano sayfasında ve TwinDesk Web arka plandayken bildirim olarak görünür.",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "{name} tarafından gönderilen metin ve fotoğraflar (Pano sayfası veya bir Kısayol) bu bilgisayarın panosuna yerleştirilir.",
   "Allow {phone} to share its photos and videos with TwinDesk.": "{phone} cihazının fotoğraf ve videolarını TwinDesk ile paylaşmasına izin verin.",
   "Allowed": "İzin verildi",
   "Allowed by Accessibility": "Erişilebilirlik ile izin verildi",

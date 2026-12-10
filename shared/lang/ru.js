@@ -129,6 +129,8 @@
   "Allow {name} to view this screen": "Разрешите {name} просматривать этот экран",
   "Send this computer’s clipboard to {name}": "Отправлять буфер обмена этого компьютера на {name}",
   "Receive {name}’s clipboard": "Получать буфер обмена {name}",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "Текст, скопированный на этом компьютере, появляется на странице буфера обмена {name}, а также как уведомление, когда TwinDesk Web работает в фоновом режиме.",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "Текст и фото, которые {name} отправляет (со своей страницы буфера обмена или через Быструю команду), попадают в буфер обмена этого компьютера.",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Разрешите {phone} делиться фото и видео с TwinDesk.",
   "Allowed": "Разрешено",
   "Allowed by Accessibility": "Разрешено через специальные возможности",

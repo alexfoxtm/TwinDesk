@@ -128,6 +128,8 @@
   "Allow {name} to view this screen": "Permite que {name} vea esta pantalla",
   "Send this computer’s clipboard to {name}": "Enviar el portapapeles de este equipo a {name}",
   "Receive {name}’s clipboard": "Recibir el portapapeles de {name}",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "El texto copiado en este equipo aparece en la página Portapapeles de {name}, y como alerta cuando TwinDesk Web está en segundo plano.",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "El texto y las fotos enviados desde {name} (su página Portapapeles o un Atajo) se colocan en el portapapeles de este equipo.",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Permite que {phone} comparta sus fotos y vídeos con TwinDesk.",
   "Allowed": "Permitido",
   "Allowed by Accessibility": "Permitido por Accesibilidad",

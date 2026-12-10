@@ -128,6 +128,8 @@
   "Allow {name} to view this screen": "请允许 {name} 查看此屏幕",
   "Send this computer’s clipboard to {name}": "将此电脑的剪贴板发送到 {name}",
   "Receive {name}’s clipboard": "接收 {name} 的剪贴板",
+  "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "在这台电脑上复制的文字会显示在 {name} 的剪贴板页面，并在 TwinDesk Web 处于后台时作为提醒显示。",
+  "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "从 {name} 发送的文字和照片（来自其剪贴板页面或快捷指令）会放到这台电脑的剪贴板上。",
   "Allow {phone} to share its photos and videos with TwinDesk.": "请允许 {phone} 向 TwinDesk 共享照片和视频。",
   "Allowed": "已允许",
   "Allowed by Accessibility": "已通过辅助功能授权",
