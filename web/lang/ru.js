@@ -609,7 +609,7 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Удерживайте экран и наводите {device}: указатель следует за его поворотом. Коснитесь, чтобы щёлкнуть, удерживайте «Левый щелчок», чтобы перетащить, и проведите по полосе, чтобы прокрутить.",
   "Hold to point": "Удерживайте для указки",
   "Next": "Далее",
-  "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "«Далее» и «Назад» переключают слайды в PowerPoint, Keynote, Google Презентациях и PDF · «Удерживайте для указки» двигает указатель, когда вы поворачиваете {device}",
+  "A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.": "Пульт для слайдов PowerPoint, Keynote, Google Презентаций и PDF: «Далее» и «Назад», «Начать», «Чёрный экран» и «Удерживайте для указки» — указатель движется, когда вы поворачиваете {device}.",
   "Presentation": "Презентация",
   "Previous": "Назад",
   "Scroll": "Прокрутка",

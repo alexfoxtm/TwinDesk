@@ -609,7 +609,7 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Ekranı basılı tutup {device} cihazını doğrultun: çevirdikçe işaretçi onu izler. Tıklamak için dokunun, sürüklemek için Sol tıkı basılı tutun ve kaydırmak için şeritte kaydırın.",
   "Hold to point": "Basılı tutup işaret et",
   "Next": "Sonraki",
-  "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "Sonraki ve Önceki; PowerPoint, Keynote, Google Slaytlar ve PDF'lerde slayt değiştirir · Basılı tutup işaret et, {device} cihazını çevirdikçe işaretçiyi hareket ettirir",
+  "A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.": "PowerPoint, Keynote, Google Slaytlar ve PDF'ler için slayt kumandası: Sonraki ve Önceki, Başlat, Siyah ekran ve {device} cihazını çevirdikçe işaretçiyi hareket ettiren Basılı tutup işaret et.",
   "Presentation": "Sunum",
   "Previous": "Önceki",
   "Scroll": "Kaydır",

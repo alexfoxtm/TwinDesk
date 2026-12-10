@@ -256,7 +256,7 @@ window.TwinDeskWeb = { lang: 'de', messages: {
   "Name": "Name",
   "Name updated": "Name aktualisiert",
   "Next": "Weiter",
-  "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "Weiter und Zurück wechseln Folien in PowerPoint, Keynote, Google Präsentationen und PDFs · „Zum Zeigen halten“ bewegt den Zeiger, wenn du das {device} drehst",
+  "A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.": "Ein Präsentations-Clicker für PowerPoint, Keynote, Google Präsentationen und PDFs: Weiter und Zurück, Start, Schwarzer Bildschirm und „Zum Zeigen halten“, das den Zeiger bewegt, wenn du das {device} drehst.",
   "No QR code in that photo": "Auf diesem Foto ist kein QR-Code",
   "No messages yet. Send a note, link or photo to {name}.": "Noch keine Nachrichten. Sende eine Notiz, einen Link oder ein Foto an {name}.",
   "No notifications yet.": "Noch keine Mitteilungen.",

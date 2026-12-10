@@ -260,7 +260,7 @@ window.TwinDeskWeb = { lang: 'he', messages: {
   "Name": "שם",
   "Name updated": "השם עודכן",
   "Next": "הבא",
-  "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "הבא והקודם מחליפים שקופיות ב-PowerPoint, Keynote, Google Slides וקובצי PDF · לחיצה ארוכה מזיזה את הסמן כשמזיזים את {device} זה",
+  "A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.": "שלט מצגות עבור PowerPoint,‏ Keynote,‏ Google Slides וקובצי PDF: הבא והקודם, התחל, מסך שחור והחזקה להצבעה המזיזה את הסמן כשמטים את ה-{device}.",
   "No QR code in that photo": "לא נמצא קוד QR בתמונה הזו",
   "No messages yet. Send a note, link or photo to {name}.": "אין עדיין הודעות. שלח הערה, קישור או תמונה אל {name}.",
   "No notifications yet.": "אין עדיין התראות.",
