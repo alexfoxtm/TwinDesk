@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 const UPSTREAM_BUNDLE = /org\.macshare\.mac(?:\.|$)/;
-const UPSTREAM_SCHEME = /setAsDefaultProtocolClient\('macshare'\)|<string>macshare<\/string>|c\.scheme = "macshare"|URL\(string: "macshare:/;
+const UPSTREAM_SCHEME = /setAsDefaultProtocolClient\('macshare'\)|<string>macshare<\/string>|c\.scheme = "macshare"|URL\(string: "macshare:|android:scheme="macshare"/;
 
 function claimsUpstream(source) {
   return UPSTREAM_BUNDLE.test(source) || UPSTREAM_SCHEME.test(source);
@@ -33,6 +33,11 @@ const files = {
   'mac-helper/Sources/twindesk-vcam/main.swift': read('mac-helper/Sources/twindesk-vcam/main.swift'),
   'android/app/build.gradle.kts': read('android/app/build.gradle.kts'),
   'android/app/src/main/res/xml/shortcuts.xml': read('android/app/src/main/res/xml/shortcuts.xml'),
+  'windows/main.js': read('windows/main.js'),
+  'windows/mesh/main.js': read('windows/mesh/main.js'),
+  'linux/main.js': read('linux/main.js'),
+  'ios/TwinDesk/Info.plist': read('ios/TwinDesk/Info.plist'),
+  'android/app/src/main/AndroidManifest.xml': read('android/app/src/main/AndroidManifest.xml'),
 };
 
 function main() {
@@ -75,6 +80,9 @@ function failure() {
   const scheme = "app.setAsDefaultProtocolClient('macshare');";
   assert.equal(claimsUpstream(appex), true);
   assert.equal(claimsUpstream(scheme), true);
+  assert.equal(claimsUpstream('<string>macshare</string>'), true, 'the iOS URL types string');
+  assert.equal(claimsUpstream('<data android:scheme="macshare" />'), true, 'the Android intent filter');
+  assert.equal(claimsUpstream("'org.macshare.windows'"), false, 'the Windows app id registers no scheme');
   assert.equal(claimsUpstream('<string>io.github.alexfoxtm.twindesk.share</string>'), false);
   assert.throws(() => {
     if (claimsUpstream(appex)) throw new Error('upstream share extension id');
