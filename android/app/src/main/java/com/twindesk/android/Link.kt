@@ -729,10 +729,18 @@ class Link(
         if (w !== ws || (cableOnly() && !wired)) return false
         if (embedded && (parting || !embeddedMessageAllowed(m, outgoing = true))) return false
         val raw = m.toString()
-        val apps = m.optString("t") == Proto.T.PHONE_APPS
-        val bytes = if (apps) raw.toByteArray(Charsets.UTF_8).size else 0
-        // OkHttp closes the socket if send() overflows its outgoing queue. Let the Mac retry.
-        val fitsQueue = !apps || bytes <= Proto.MAX_PAYLOAD - w.queueSize()
+        val t = m.optString("t")
+        val apps = t == Proto.T.PHONE_APPS
+        val drag = t == Proto.T.PHONE_DRAG_FILE
+        val budgeted = apps || drag // the flag widened, so it gets its own name
+        val bytes = if (budgeted) raw.toByteArray(Charsets.UTF_8).size else 0
+        // OkHttp closes the socket if send() overflows its outgoing queue. phone.apps: let the Mac
+        // retry. phone.drag.file: MirrorDrag.hold() clears instead.
+        val fitsQueue = when {
+            apps -> bytes <= Proto.MAX_PAYLOAD - w.queueSize()
+            drag -> MirrorDrag.fitsSocket(bytes, w.queueSize())
+            else -> true
+        }
         val sent = fitsQueue && w.send(raw)
         if (apps) {
             val reason = if (sent) "ok" else if (fitsQueue) "socket-rejected" else "queue-budget"
