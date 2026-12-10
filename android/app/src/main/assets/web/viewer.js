@@ -23,12 +23,14 @@
   const audio = document.getElementById('audio');
   const overlay = document.getElementById('overlay');
   const pointerCue = document.getElementById('pointer-cue');
+  const pointerEl = document.getElementById('pointer');
+  const VP = window.ViewerPointer || null; // shared/viewer-pointer.js: the Mac's pointer in the view
   const kbd = document.getElementById('kbd');
-  document.addEventListener('visibilitychange', () => { if (document.hidden) hidePointerCue(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { hidePointerCue(); hideRemotePointer(); } });
   window.addEventListener('blur', hidePointerCue);
   window.addEventListener('resize', hidePointerCue);
   video.addEventListener('resize', hidePointerCue);
-  for (const event of ['waiting', 'stalled', 'emptied', 'ended']) video.addEventListener(event, hidePointerCue);
+  for (const event of ['waiting', 'stalled', 'emptied', 'ended']) video.addEventListener(event, () => { hidePointerCue(); hideRemotePointer(); });
   // The app's language (I18n.kt through TD.tr): {name} parts filled from vars, English without the app.
   const t = (text, vars = {}) => (typeof TD.tr === 'function' ? TD.tr(text, JSON.stringify(vars))
     : text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)));
@@ -205,6 +207,7 @@
     panX = Math.max(-dx, Math.min(dx, panX));
     panY = Math.max(-dy, Math.min(dy, panY));
     video.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+    scheduleRemotePointer(); // the picture moved: the pointer's place in it did too
   }
   window.addEventListener('resize', () => { if (viewGestures) cancelViewTouch(); else hidePointerCue(); applyViewport(); scheduleDetail(); });
 
@@ -356,6 +359,7 @@
     video.srcObject = null;
     audio.srcObject = null;
     hidePointerCue();
+    hideRemotePointer();
   }
 
   function applyAudio() {
@@ -440,6 +444,7 @@
     applyViewport();
     TD.playing(video.videoWidth, video.videoHeight);
     requireCurrentFrame();
+    scheduleRemotePointer();
   });
   for (const event of ['waiting', 'stalled', 'emptied', 'ended']) video.addEventListener(event, () => {
     reportVideo(false);
@@ -507,11 +512,22 @@
         if (!inputAllowsCue) hidePointerCue();
         break;
       case 'screen.state':
+        // A pointer-only update (mac/pointer-feed.js) is the overlay and nothing else: it must not
+        // reset the sharing state below. A full state may carry one too; without it the overlay stays
+        // as it was (stream.stop, on: false and a lost picture clear it).
+        const hasPointer = Object.prototype.hasOwnProperty.call(msg, 'pointer');
+        if (hasPointer) {
+          remotePointer = VP ? VP.read(msg.pointer) : null;
+          scheduleRemotePointer();
+        }
+        if (msg.on === false) hideRemotePointer();
+        if (hasPointer && msg.on === undefined && msg.touch === undefined) break;
         updateTouch('touch' in msg ? msg.touch === true : realTouch, touchMode);
         shareAllowsCue = msg.on === true && !msg.spaceHold;
         if (!shareAllowsCue) hidePointerCue();
         if (msg.on === false) reportVideo(false);
         updateSharingOverlay(msg.on);
+        scheduleRemotePointer(); // a full state can make an early pointer drawable
         break;
       case 'viewer.scale':
         selectScale(msg.mode);
@@ -834,6 +850,36 @@
       pointerCue.style.transform = `translate(${r.x + cur.x * r.w}px, ${r.y + cur.y * r.h}px)`;
       pointerCue.hidden = false;
     });
+  }
+
+  // The computer's pointer over its picture, as it sent it (screen.state pointer): shown only in
+  // this full-screen viewer, at the place shared/viewer-pointer.js maps into the drawn picture.
+  // No position (or one outside the picture) means no overlay, as before.
+  let remotePointer = null, pointerFrame = null;
+
+  function hideRemotePointer() {
+    remotePointer = null;
+    if (pointerFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pointerFrame);
+    pointerFrame = null;
+    if (pointerEl) pointerEl.hidden = true;
+  }
+
+  function paintRemotePointer() {
+    pointerFrame = null;
+    if (!pointerEl) return;
+    const at = VP ? VP.map(remotePointer, drawn()) : null;
+    if (!at || document.hidden || !frameAllowed || !shareAllowsCue ||
+        !(videoOwner && videoOwner.playing) || !pc || pc.connectionState !== 'connected') {
+      pointerEl.hidden = true;
+      return;
+    }
+    pointerEl.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    pointerEl.hidden = false;
+  }
+
+  function scheduleRemotePointer() {
+    if (pointerFrame !== null) return;
+    pointerFrame = requestAnimationFrame(paintRemotePointer);
   }
 
   function padDown(e) {

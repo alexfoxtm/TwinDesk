@@ -14,6 +14,20 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .75), inset 0 0 0 1px rgba(0, 0, 0, .55);
   pointer-events: none;
 }
+/* The computer's pointer, drawn where it is on the picture (viewer-pointer.js maps it). */
+#pointer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 24px;
+  z-index: 2;
+  pointer-events: none;
+  background: #fff;
+  clip-path: polygon(0 0, 0 100%, 30% 74%, 48% 100%, 64% 92%, 46% 66%, 100% 66%);
+  filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 1px rgba(0, 0, 0, .8));
+  transform-origin: 0 0;
+}
 #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: #9a9fa8; font: 17px/1.45 system-ui, sans-serif; pointer-events: none; }
 #overlay.hidden { display: none; }
 /* The soft keyboard types into this (off screen); what is typed goes to the Mac as keys. */

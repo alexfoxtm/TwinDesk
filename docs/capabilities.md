@@ -129,6 +129,8 @@ Each is switched on by a field the computer sends; the messages themselves are d
 | `spaces`, `desktops`, `spaceHold` | `screen.state` (Mac only) | Previous/next desktop on the display being shown, the catalog of its displays and desktops, and why remote control is paused (Mission Control open, accessibility unreadable). In Multi-device each device's message is for the display it is shown (#264) | no Dock; the bar keeps Mirror, Extend and the display list. The Dock shows no pictures: `screen.preview.want` and `screen.preview` are gone, so an older phone's sheet says Not previewed yet |
 | `multi: true` | `screen.policy` (viewer to sharer) | This viewer takes extra streams: a second screen of the same computer comes as stream `ch` 1 to 3 (`shared/screen-ch.js`), its messages tagged `ch`; stream 0 never carries `ch` | a second screen replaces the first, as before |
 | `place` | `screen.state` | The viewer's display id the picture fills (Share screen map); several on one monitor share it in a grid (`shared/screen-place.js`) | the window opens where it always did |
+| `pointer: {x, y}` | `screen.state` (Mac only) | The Mac's pointer over the picture, normalized to the display this viewer is shown (0..1 inside it); `null` hides it, and a message with only `pointer` changes no state. The viewer draws it at that place in the drawn picture (`shared/viewer-pointer.js`). Sent 20 times a second at most, and only when it moved | no overlay |
+| `full: true` | `screen.policy` (viewer to sharer) | This viewer's picture fills the screen, so the Mac sends it the pointer overlay | no pointer is sent |
 
 ## Phone capabilities
 

@@ -13,6 +13,7 @@ const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
 const ScreenCodec = require('../../shared/screencodec.js');
 const { loopback } = require('../audiohub.js');
+const { PointerFeed } = require('../pointer-feed.js');
 
 const RETRY_MS = 2000;
 
@@ -89,6 +90,10 @@ class Stream extends EventEmitter {
     this.active = null; // {session, displayId, width, height} while a session runs
     this.retryTimer = null;
     this.viewer = null; // the peer's screen.policy accept; null = never said (older app: always watching)
+    this.viewerFull = false; // its viewer fills the screen (screen.policy full): it wants the pointer overlay
+    this.pointer = new PointerFeed(() => (this.active ? this._target() : null), (m) => {
+      if (this.server.current) this.server.sendToClient(m);
+    });
     this.view = { status: 'off', display: null, width: 0, height: 0, fps: 0, mbps: 0, encoder: '', codec: '' };
 
     this.choice = null; // this target's own choice {mode: 'none'|'mirror'|'virtual', displayId?}; null = the shared settings
@@ -104,6 +109,8 @@ class Stream extends EventEmitter {
     // does. So wait up to 1.5 s before sending anything, then treat silence as "watching".
     server.on('client', () => {
       this.viewer = null;
+      this.viewerFull = false;
+      this.pointer.stop();
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
       this.viewerUsesDisplayPicker = false;
@@ -139,6 +146,8 @@ class Stream extends EventEmitter {
       }
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
+      this.viewerFull = on && msg.full === true; // only a full-screen viewer gets the pointer overlay
+      this._syncPointer();
       if (!onChanged) {
         shapeSlot0(this.displays);
         if (epochChanged || pickerChanged) this.emit('change');
@@ -156,6 +165,8 @@ class Stream extends EventEmitter {
     server.on(`t:${P.T.SCREEN_CTL}`, (msg, ctx) => this._scopedControl(msg, ctx));
     server.on('closed', () => {
       clearTimeout(this.policyTimer);
+      this.viewerFull = false;
+      this.pointer.stop();
       this.displays.phoneView?.(this, null);
       this.viewer = null;
       this.viewerSocket = null;
@@ -551,6 +562,7 @@ class Stream extends EventEmitter {
     this._setStatus('starting');
     console.log(`[stream] session ${s} (${reason}): ${target.label} ${target.pixelWidth}x${target.pixelHeight} -> ${width}x${height}`);
     this.server.sendToClient({ t: P.T.STREAM_INFO, name: target.label, width, height, audio: !!audio });
+    this._syncPointer();
     try {
       await this._ensureWindow();
       if (this.session !== s || this.active?.session !== s) return;
@@ -656,10 +668,16 @@ class Stream extends EventEmitter {
     if (pick?.holdsExtra) this.displays.holdExtra(pick, null);
   }
 
+  // The pointer overlay runs only for a full-screen viewer with a picture.
+  _syncPointer() {
+    this.pointer.set(!!this.active && this.viewerFull);
+  }
+
   _stopWindow(status, waiting = false) {
     if (!waiting) this.cancelDisplayPick();
     this.session++;
     this.awaitingDisplay = false;
+    this.pointer.stop();
     if (!waiting) {
       this.displays.hold?.(this, false);
       this.displays.captureWanted?.(this, false);
