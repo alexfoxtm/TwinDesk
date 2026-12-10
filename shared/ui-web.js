@@ -694,8 +694,8 @@
       const out = allowSw('clipOut');
       const inn = allowSw('clipIn');
       const nowRow = UI.row(tr('On this computer’s clipboard'), '', [], { literalHint: true });
-      const outRow = UI.row(tr('Send this computer’s clipboard to it'), tr('Text copied on this computer appears on the device’s Clipboard page, and as an alert when TwinDesk Web is in the background.'), [out], { literal: true });
-      const inRow = UI.row(tr('Receive the device’s clipboard'), tr('Text and photos sent from the device (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.'), [inn], { literal: true });
+      const outRow = UI.row(tr('Send this computer’s clipboard to it'), tr('Text copied on this computer appears on the device’s Clipboard page, and as an alert when TwinDesk Web is in the background.'), [out], { literalHint: true });
+      const inRow = UI.row(tr('Receive the device’s clipboard'), tr('Text and photos sent from the device (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.'), [inn], { literalHint: true });
       body.append(
         UI.card(tr('Clipboard'), [
           outRow,
@@ -707,7 +707,9 @@
         const d = UI.webDevOf(s);
         if (!d) return;
         outRow.label.textContent = tr('Send this computer’s clipboard to {name}', { name: d.name });
+        outRow.label.setAttribute('data-literal', ''); // the device's own name: a {me} in it stays text
         inRow.label.textContent = tr('Receive {name}’s clipboard', { name: d.name });
+        inRow.label.setAttribute('data-literal', '');
         outRow.setHint(tr('Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.', { name: d.name }));
         inRow.setHint(tr('Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.', { name: d.name }));
         setAll(d, [out, inn]);
