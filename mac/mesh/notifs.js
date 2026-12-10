@@ -17,6 +17,7 @@ const { modeOf } = require('../../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../../shared/otp.js');
 const { OtpOfferTracker } = require('../../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('../otp-shortcut.js');
+const { typeLatest } = require('../../shared/otp-type.js');
 
 const T = P.T;
 const RELAYABLE_OS = new Set([P.OS.MAC, P.OS.WIN, P.OS.LINUX]);
@@ -86,6 +87,8 @@ class Notifs extends EventEmitter {
     this.nativePermission.on('change', () => this.emit('change'));
     this.nativeFailure = false;
     void this.nativePermission.refresh();
+    this.otpKey = ''; // the "Type latest code" global shortcut, registered
+    this.applyOtpKey();
     this.guard = new NotifGuard(); // the same text from the same app within seconds goes once (a loop between devices)
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
 
@@ -169,7 +172,40 @@ class Notifs extends EventEmitter {
     this.otp.revalidate();
     this.sendPolicy();
     this._watch();
+    this.applyOtpKey();
     this.emit('change');
+  }
+
+  // (Re)register the one shortcut from settings.notifs.typeKeys: it types the code TwinDesk
+  // already holds (typeOtp), so it does nothing when there is none.
+  applyOtpKey() {
+    const acc = (this.cfg && this.cfg.typeKeys) || '';
+    if (acc === this.otpKey) return;
+    if (this.otpKey) {
+      try { require('electron').globalShortcut.unregister(this.otpKey); } catch (_) { /* already gone */ }
+    }
+    this.otpKey = '';
+    if (!acc) return;
+    let gs = null;
+    try { gs = require('electron').globalShortcut; } catch (_) { /* no Electron: nothing to register */ }
+    if (!gs) return;
+    let ok = false;
+    try {
+      ok = gs.register(acc, () => this.typeOtp());
+    } catch (_) { /* not an accelerator here */ }
+    if (ok) this.otpKey = acc;
+  }
+
+  // The shortcut's action: the newest code TwinDesk holds, typed through the same text-input
+  // path a pasted code takes (the helper types text as it is, whatever the layout). No stored
+  // code: nothing is typed.
+  typeOtp(typer) {
+    const fill = typer || ((code) => {
+      this._captureOtpTarget().then((target) => {
+        if (target && target.valid && target.token) this._fillOtp(code, target.token);
+      });
+    });
+    return typeLatest(this.otp.view, fill);
   }
 
   _tr(key, vars) {

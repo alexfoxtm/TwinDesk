@@ -6,7 +6,7 @@
 // Events: 'change' — this.view changed; 'click' ({app, appName}) — one of the peer's was clicked.
 'use strict';
 
-const { Notification, nativeImage } = require('electron');
+const { Notification, nativeImage, globalShortcut } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const { IconsOut, IconsIn } = require('../shared/notificon.js');
@@ -16,6 +16,7 @@ const { modeOf } = require('../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../shared/otp.js');
 const { OtpOfferTracker } = require('../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('./otp-shortcut.js');
+const { typeLatest } = require('../shared/otp-type.js');
 
 const T = P.T;
 const str = (v, n = 500) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -52,6 +53,8 @@ class Notifs extends EventEmitter {
     this.nativePermission.on('change', () => this.emit('change'));
     this.nativeFailure = false;
     void this.nativePermission.refresh();
+    this.otpKey = ''; // the "Type latest code" global shortcut, registered
+    this.applyOtpKey();
 
     server.on('client', () => {
       this.otp.clearAll();
@@ -97,7 +100,37 @@ class Notifs extends EventEmitter {
     else this.otp.revalidate();
     this.sendPolicy();
     this._watch();
+    this.applyOtpKey();
     this.emit('change');
+  }
+
+  // (Re)register the one shortcut from settings.notifs.typeKeys: it types the code TwinDesk
+  // already holds (typeOtp), so it does nothing when there is none.
+  applyOtpKey() {
+    const acc = (this.cfg && this.cfg.typeKeys) || '';
+    if (acc === this.otpKey) return;
+    if (this.otpKey) {
+      try { globalShortcut.unregister(this.otpKey); } catch (_) { /* already gone */ }
+    }
+    this.otpKey = '';
+    if (!acc || !globalShortcut) return;
+    let ok = false;
+    try {
+      ok = globalShortcut.register(acc, () => this.typeOtp());
+    } catch (_) { /* not an accelerator here */ }
+    if (ok) this.otpKey = acc;
+  }
+
+  // The shortcut's action: the newest code TwinDesk holds, typed through the same text-input
+  // path a pasted code takes (the helper types text as it is, whatever the layout). No stored
+  // code: nothing is typed.
+  typeOtp(typer) {
+    const fill = typer || ((code) => {
+      this._captureOtpTarget().then((target) => {
+        if (target && target.valid && target.token) this._fillOtp(code, target.token);
+      });
+    });
+    return typeLatest(this.otp.view, fill);
   }
 
   _tr(key, vars) {
