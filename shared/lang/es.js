@@ -896,6 +896,8 @@
   "Open on this Mac": "Abrir en este Mac",
   "Open on this PC": "Abrir en este PC",
   "Open on {computer}": "Abrir en {computer}",
+  "Open on {name}": "Abierto en {name}",
+  "Not open on {name}": "No abierto en {name}",
   "Open phone apps in a window": "Abrir apps del teléfono en una ventana",
   "Open received items automatically": "Abrir automáticamente los elementos recibidos",
   "Open shells on {name} from {me}": "Abrir shells en {name} desde {me}",

@@ -896,6 +896,8 @@
   "Open on this Mac": "Открыть на этом Mac",
   "Open on this PC": "Открыть на этом ПК",
   "Open on {computer}": "Открыть на {computer}",
+  "Open on {name}": "Открыто на {name}",
+  "Not open on {name}": "Не открыто на {name}",
   "Open phone apps in a window": "Открывать приложения телефона в окне",
   "Open received items automatically": "Автоматически открывать полученное",
   "Open shells on {name} from {me}": "Открывать командные оболочки на {name} с {me}",

@@ -669,7 +669,7 @@
               : p.live ? tr('On. The device’s gamepad appears to games as a controller ({controller}).', { controller: p.name || tr('Xbox 360 Controller') })
                 : tr('On. Ready when the device opens its gamepad.'));
         if (padNote) { padNote.set(p.message ? tr(p.message) : ''); }
-        stRow.setHint(d.remote ? (r.why ? tr(r.why) : r.using ? tr('In use') : tr('Open on the device')) : tr('Not open on the device'));
+        stRow.setHint(d.remote ? (r.why ? tr(r.why) : r.using ? tr('In use') : tr('Open on {name}', { name: d.name })) : tr('Not open on {name}', { name: d.name }));
       };
     },
   });

@@ -896,6 +896,8 @@
   "Open on this Mac": "Bu Mac'te aç",
   "Open on this PC": "Bu PC'de aç",
   "Open on {computer}": "{computer} üzerinde aç",
+  "Open on {name}": "{name} üzerinde açık",
+  "Not open on {name}": "{name} üzerinde açık değil",
   "Open phone apps in a window": "Telefon uygulamalarını pencerede aç",
   "Open received items automatically": "Alınan öğeleri otomatik aç",
   "Open shells on {name} from {me}": "{me} üzerinden {name} cihazında kabuk aç",
