@@ -22,7 +22,6 @@ object Notify {
     const val CH_SCREEN = "screen"
     const val CH_ASK = "ask"
     const val CH_TASK = "task"
-    private const val CH_CHARGE_LIMIT = "charge_limit"
     const val CH_REZUME = "rezume.now" // what's in use on the computer: shown with the others, no sound ("rezume", silent, hid it)
     const val CH_REZUME_SENT = "rezume.sent" // … sent on purpose (Send to), rings
     private const val CH_CHARGE_LIMIT = "charge_limit" // General › Charging limit alert: the phone's own battery

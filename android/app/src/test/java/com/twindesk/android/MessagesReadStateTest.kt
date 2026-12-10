@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Messages.kt: archive, mark read, mark unread and mark all read write the SMS provider only
+// Messages.kt: archive, mark read, mark unread and mark all read write the SMS and MMS providers only
 // while this app already holds Android's default-texting-app role. Without it, nothing is written
 // and the computer is told why (synthetic fixtures only).
 package com.twindesk.android
@@ -96,9 +96,10 @@ class MessagesReadStateTest {
         val unread = Messages.readStateWrites(true, Messages.ReadStateOp.UNREAD, 7, "m12").single()
         assertEquals("content://mms", unread.uri)
         assertEquals(0, unread.values.getAsInteger("read")!!)
-        val all = Messages.readStateWrites(true, Messages.ReadStateOp.ALL_READ, 7, "s12").single()
-        assertEquals("content://sms", all.uri)
-        assertEquals("read = 0", all.selection)
+        // Mark all read covers plain texts and picture messages, not only content://sms.
+        val all = Messages.readStateWrites(true, Messages.ReadStateOp.ALL_READ, 7, "s12")
+        assertEquals(listOf("content://sms", "content://mms"), all.map { it.uri })
+        assertTrue(all.all { it.values.getAsInteger("read") == 1 && it.selection == "read = 0" })
         assertTrue("a malformed id is never a wider update", Messages.readStateWrites(true, Messages.ReadStateOp.READ, 7, "x12").isEmpty())
         assertTrue(Messages.readStateWrites(true, Messages.ReadStateOp.ARCHIVE, 0, "s12").isEmpty())
     }
@@ -124,9 +125,10 @@ class MessagesReadStateTest {
         val f = fixture(true)
         try {
             for (op in listOf("archive", "read", "unread", "allRead")) act(f, op)
-            assertEquals("one write per action", 4, updates.size)
+            // Mark all read writes both stores: plain texts and picture messages.
+            assertEquals("archive, two message writes, and mark all read's two", 5, updates.size)
             assertEquals(listOf(
-                "content://mms-sms/conversations/7", "content://sms", "content://sms", "content://sms"
+                "content://mms-sms/conversations/7", "content://sms", "content://sms", "content://sms", "content://mms"
             ), updates.map { it.toString() })
             val done = replies(f.socket)
             assertEquals(4, done.size)
