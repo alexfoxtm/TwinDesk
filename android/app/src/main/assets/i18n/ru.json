@@ -710,7 +710,7 @@
   "Play the phone’s sound on the computer": "Звук телефона на компьютере",
   "Play this device’s sound on {name}": "Воспроизводить звук этого устройства на {name}",
   "Play this phone’s sound on {name}": "Воспроизводить звук этого телефона на {name}",
-  "Play {name}’s sound here": "Воспроизводить звук {name} здесь",
+  "Play {name}’s sound on this {device}": "Воспроизводить звук {name} на этом {device}",
   "Play/Pause": "Пуск/пауза",
   "Playback": "Воспроизведение",
   "Playing": "Воспроизводится",

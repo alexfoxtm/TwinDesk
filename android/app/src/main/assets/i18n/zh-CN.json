@@ -710,7 +710,7 @@
   "Play the phone’s sound on the computer": "在电脑上播放手机的声音",
   "Play this device’s sound on {name}": "在 {name} 上播放此设备的声音",
   "Play this phone’s sound on {name}": "在 {name} 上播放此手机的声音",
-  "Play {name}’s sound here": "在这里播放 {name} 的声音",
+  "Play {name}’s sound on this {device}": "在此 {device} 上播放 {name} 的声音",
   "Play/Pause": "播放/暂停",
   "Playback": "播放方式",
   "Playing": "正在播放",

@@ -2278,7 +2278,7 @@ private fun SoundPage(core: Core, v: Int) {
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(name, false, me, true)
-        SwitchRow(tr("Play {name}’s sound here", "name" to name), if (core.macSound.playing) tr("Playing") else "", core.sync.get("audio", "in"), first = true) { core.sync.set("audio", "in", it) }
+        SwitchRow(tr("Play {name}’s sound on this {device}", "name" to name, "device" to "phone"), if (core.macSound.playing) tr("Playing") else "", core.sync.get("audio", "in"), first = true) { core.sync.set("audio", "in", it) }
     }
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content

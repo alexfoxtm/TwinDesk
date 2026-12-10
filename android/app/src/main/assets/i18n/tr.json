@@ -710,7 +710,7 @@
   "Play the phone’s sound on the computer": "Telefonun sesini bilgisayarda çal",
   "Play this device’s sound on {name}": "Bu cihazın sesini {name} üzerinde çal",
   "Play this phone’s sound on {name}": "Bu telefonun sesini {name} üzerinde çal",
-  "Play {name}’s sound here": "{name} sesini burada çal",
+  "Play {name}’s sound on this {device}": "{name} sesini bu {device} cihazında çal",
   "Play/Pause": "Oynat/Duraklat",
   "Playback": "Oynatma",
   "Playing": "Çalıyor",
