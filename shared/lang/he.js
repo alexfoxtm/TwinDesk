@@ -848,6 +848,8 @@
   "On: ready when {name} is connected": "מוכן כש-{name} מחובר",
   "On: {name}’s gamepad page is a game controller here": "בקר המשחק של {name} פועל כבקר משחק במחשב זה",
   "On: {name}’s gamepad page is a game controller here ({controller})": "בקר המשחק של {name} פועל כבקר משחק במחשב זה ({controller})",
+  "On. {name}’s gamepad appears to games as a controller ({controller}).": "פעיל. בקר המשחק של {name} מופיע במשחקים בתור בקר ({controller}).",
+  "On. Ready when {name} opens its gamepad.": "פעיל. מוכן ברגע שבקר המשחק ייפתח ב-{name}.",
   "Online": "מקוון",
   "Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.": "נדרש חיבור Wi-Fi Direct או אותה רשת Wi-Fi. כרגע מחובר דרך Bluetooth.",
   "Only available over Wi-Fi Direct. Connecting…": "זמין דרך Wi-Fi Direct בלבד. מתחבר…",

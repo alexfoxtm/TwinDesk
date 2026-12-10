@@ -859,6 +859,8 @@
   "On: ready when {name} is connected": "Ready when {name} is connected",
   "On: {name}’s gamepad page is a game controller here": "{name}’s gamepad works as a controller on this computer",
   "On: {name}’s gamepad page is a game controller here ({controller})": "{name}’s gamepad works as a controller on this computer ({controller})",
+  "On. {name}’s gamepad appears to games as a controller ({controller}).": "On. {name}’s gamepad appears to games as a controller ({controller}).",
+  "On. Ready when {name} opens its gamepad.": "On. Ready when {name} opens its gamepad.",
   "Online": "Online",
   "Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.": "Requires Wi-Fi Direct or the same Wi-Fi network. Currently connected over Bluetooth.",
   "Only available over Wi-Fi Direct. Connecting…": "Available over Wi-Fi Direct only. Connecting…",

@@ -859,6 +859,8 @@
   "On: ready when {name} is connected": "{name} bağlandığında hazır",
   "On: {name}’s gamepad page is a game controller here": "{name} cihazının oyun kumandası bu bilgisayarda oyun denetleyicisi olarak çalışır",
   "On: {name}’s gamepad page is a game controller here ({controller})": "{name} cihazının oyun kumandası bu bilgisayarda oyun denetleyicisi olarak çalışır ({controller})",
+  "On. {name}’s gamepad appears to games as a controller ({controller}).": "Açık. {name} oyun kumandası oyunlara denetleyici olarak görünür ({controller}).",
+  "On. Ready when {name} opens its gamepad.": "Açık. {name} oyun kumandasını açınca hazır olur.",
   "Online": "Çevrimiçi",
   "Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.": "Wi-Fi Direct veya aynı Wi-Fi ağı gerekir. Bluetooth ile bağlısınız.",
   "Only available over Wi-Fi Direct. Connecting…": "Yalnızca Wi-Fi Direct ile kullanılabilir. Bağlanıyor…",

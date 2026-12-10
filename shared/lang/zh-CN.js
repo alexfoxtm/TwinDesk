@@ -859,6 +859,8 @@
   "On: ready when {name} is connected": "已开启：连接 {name} 后即可使用",
   "On: {name}’s gamepad page is a game controller here": "已开启：{name} 的手柄页面已作为本机的游戏控制器",
   "On: {name}’s gamepad page is a game controller here ({controller})": "已开启：{name} 的手柄页面已作为本机的游戏控制器（{controller}）",
+  "On. {name}’s gamepad appears to games as a controller ({controller}).": "已开启。{name} 的手柄在游戏中显示为控制器（{controller}）。",
+  "On. Ready when {name} opens its gamepad.": "已开启。{name} 打开手柄后即可使用。",
   "Online": "在线",
   "Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.": "此功能需要 Wi-Fi Direct 或同一 Wi-Fi 网络，当前使用蓝牙连接。",
   "Only available over Wi-Fi Direct. Connecting…": "仅支持 Wi-Fi Direct，正在连接…",
