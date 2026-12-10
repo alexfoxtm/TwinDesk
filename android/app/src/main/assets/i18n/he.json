@@ -964,7 +964,7 @@
   "Reconnect paused": "החיבור מחדש מושהה",
   "Reconnecting, network, Bluetooth, paired computers and Tailscale": "חיבור מחדש, רשת, Bluetooth, מחשבים מקושרים ו-Tailscale",
   "Reconnecting…": "מתחבר מחדש…",
-  "Record voice notes and share this device’s sound": "Record voice notes and share this device’s sound",
+  "Record voice notes and share this {device}’s sound": "Record voice notes and share this {device}’s sound",
   "Recording": "מקליט",
   "Records a voice note and sends it to the computer": "מקליט הודעה קולית ושולח אותה למחשב",
   "Refresh": "רענן",

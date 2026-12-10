@@ -2482,7 +2482,7 @@ private fun GeneralPage(core: Core, v: Int) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         Setup(tr("Notifications"), tr("Incoming files, pairing requests and connection status"),
             RuntimeGrant.notificationsEnabled(ctx), notifyAction, onClick = askNotify)
-        Setup(tr("Microphone"), tr("Record voice notes and share this device’s sound"),
+        Setup(tr("Microphone"), tr("Record voice notes and share this {device}’s sound", "device" to "phone"),
             RuntimeGrant.granted(ctx, Manifest.permission.RECORD_AUDIO), micAction, onClick = askMic)
         // Calls, Messages, Photos and Files on $name (Hub): what each needs, asked here too.
         for ((what, hint) in listOf(
