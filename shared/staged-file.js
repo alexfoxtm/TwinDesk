@@ -12,9 +12,20 @@ function ownsStagedFile(stage, stat) {
 // Reject hard links too: a second name for this inode could be outside the root.
 function checkStagedFile(stage) {
   const rel = path.relative(stage.root, stage.path);
-  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ||
-      fs.realpathSync.native(stage.path) !== stage.path) throw new Error('The staged file moved outside the destination');
-  const stat = fs.lstatSync(stage.path, { bigint: true });
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+    throw new Error('The staged file moved outside the destination');
+  }
+  let real;
+  let stat;
+  try {
+    real = fs.realpathSync.native(stage.path);
+    stat = fs.lstatSync(stage.path, { bigint: true });
+  } catch {
+    // realpath and lstat name the absolute path. The phone is a paired device, and file.done
+    // carries this message, so a missing stage stays the same fixed reason.
+    throw new Error('The staged file moved outside the destination');
+  }
+  if (real !== stage.path) throw new Error('The staged file moved outside the destination');
   if (!ownsStagedFile(stage, stat) || stat.nlink !== 1n) throw new Error('The staged file changed');
   return stat;
 }

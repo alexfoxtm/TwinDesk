@@ -355,7 +355,7 @@ the encrypted `fx` upload; it is not a Send and never appears in Received Files.
   staged bytes as they are on disk (an fx2 file is written by the files engine, so the running hash
   never sees it). Every writer checks that the same regular staging file is still inside the
   destination and has one link. A missing, moved or linked stage aborts the transfer and clears
-  the partial bytes through its open descriptor. The Mac checks the grant and the staging path
+  the partial bytes through its open descriptor. `file.done {ok: false}` names that fixed reason and carries no path. The Mac checks the grant and the staging path
   again before publishing with the Save As pattern (no-clobber link or guarded atomic replacement). `file.done {ok: true}`
   follows publication.
 - **Reconnect:** a partial file is discarded. The next eligible connection gets a new grant and

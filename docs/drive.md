@@ -159,7 +159,7 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   staged bytes on every upload route, and publishes with the Save As no-clobber or guarded
   replacement. Each write and publication require the same regular staging file at its original
   path inside the destination. A move, symbolic link or extra hard link stops the upload and
-  clears any partial bytes. If the Mac already has the same
+  clears any partial bytes. The phone hears a fixed reason, with no path. If the Mac already has the same
   bytes, it acknowledges without an upload. On a disconnect the partial file is discarded and kept
   files stay. On the next eligible connection the phone rescans: a completed file with a lost
   acknowledgment is recognized, an incomplete one starts again at byte zero with a new id.
