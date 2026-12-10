@@ -687,3 +687,23 @@ test('a picture names only the devices whose pieces went', async () => {
   assert.equal(clip.history[0].dir, 'out');
   assert.deepEqual(clip.history[0].to, ['Phone']);
 });
+
+test('an out row with no recipients says Copied here, not the selected device', () => {
+  const { readFileSync } = require('node:fs');
+  const { runInNewContext } = require('node:vm');
+  const { join } = require('node:path');
+  const UI = { el() { return {}; }, peer: () => ({ name: 'Selected' }) };
+  runInNewContext(readFileSync(join(__dirname, '../ui-feed.js'), 'utf8'), {
+    UI,
+    I18n: { t: (k, v) => (v && v.name ? k.replace('{name}', v.name) : k) },
+    document: { querySelector() { return null; } },
+    window: {},
+    setTimeout,
+    clearTimeout,
+  });
+  assert.equal(UI.clipRecipientLabel({ dir: 'out' }, 'Selected'), 'Copied here');
+  assert.equal(UI.clipRecipientLabel({ dir: 'out', to: [] }, 'Selected'), 'Copied here');
+  assert.equal(UI.clipRecipientLabel({ dir: 'out', to: ['Phone', 'PC'] }, 'Selected'), 'To Phone, PC');
+  assert.equal(UI.clipRecipientLabel({ dir: 'in', from: 'PC' }, 'Selected'), 'PC');
+  assert.equal(UI.clipRecipientLabel({ dir: 'in' }, 'Selected'), 'Selected');
+});
