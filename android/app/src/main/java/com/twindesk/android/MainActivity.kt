@@ -1613,7 +1613,7 @@ private fun ScreenPage(core: Core, v: Int) {
     MacCard(tr("Stylus")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         SwitchRow(tr("Pen"), tr("Use the stylus as a drawing tablet on {name}, with pressure, tilt, eraser and side button. Touch is ignored while the pen is near. When off, the stylus acts as a mouse.", "name" to name), core.store.flag("screen.pen", true), first = true) { s.setOpt("screen.pen", it) }
-        SwitchRow(tr("Fast writing"), tr("Lines reach {name} a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting.", "name" to name), core.store.flag("screen.penFast", false), enabled = core.store.flag("screen.pen", true)) { s.setOpt("screen.penFast", it) }
+        SwitchRow(tr("Fast writing"), tr("Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting"), core.store.flag("screen.penFast", false), enabled = core.store.flag("screen.pen", true)) { s.setOpt("screen.penFast", it) }
     }
     MacCard(tr("Playback")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
