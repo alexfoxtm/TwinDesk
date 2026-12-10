@@ -501,7 +501,7 @@
   "Hold here and point": "החזק כאן והצבע",
   "Hold the phone": "החזק את הטלפון",
   "Hold the phone sideways like a controller. The left stick acts as WASD and the right stick as the mouse. Customise buttons with Keys.": "החזק את הטלפון לרוחב כמו בקר משחק. הסטיק השמאלי פועל כ-WASD והסטיק הימני כעכבר. התאם אישית כפתורים תחת מקשים.",
-  "Hold the screen and point the phone: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "החזק את המסך והצבע עם הטלפון: הסמן עוקב אחר התנועה כשמטים אותו. הקש ללחיצה, החזק לחיצה שמאלית לגרירה, והחלק על הפס לגלילה.",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "החזק את המסך וכוון את ה-{device}: הסמן עוקב אחרי הסיבוב. הקש ללחיצה, החזק את הלחיצה השמאלית לגרירה והחלק על הפס לגלילה.",
   "Hold to point": "החזק להצבעה",
   "Hold to point the laser": "החזק להצבעת לייזר",
   "Home": "בית",
