@@ -3681,5 +3681,7 @@
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "Em {name}, abra Enviar tela no TwinDesk Web e escolha Começar a apresentar. O navegador pergunta qual tela, janela ou aba compartilhar.",
   "With the screen, or on its own from {name}’s Audio page.": "Com a tela, ou separadamente pela página Áudio de {name}.",
   "Adds a separate display that matches {name}’s screen": "Adiciona uma tela separada que corresponde à tela de {name}",
-  "The picture never goes above this, whatever {name} picks.": "A imagem nunca passa disso, o que quer que {name} escolha."
+  "The picture never goes above this, whatever {name} picks.": "A imagem nunca passa disso, o que quer que {name} escolha.",
+  "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Quando sai uma nova versão, {computer} a assina e instala em {name} da mesma forma que uma renovação. O app e seus dados são mantidos.",
+  "Refresh from {name}": "Atualizar a partir de {name}"
 });

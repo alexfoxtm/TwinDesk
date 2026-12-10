@@ -208,6 +208,24 @@ const offline = find(body, (n) => n.label?.textContent === 'Refresh My iPhone au
 assert.equal(offline.firstChild.checked, false);
 offline.firstChild.change(true);
 assert.deepStrictEqual(sent.pop(), { a: 'set', udid: 'U2', deviceAuto: true });
+// The update hint and the bind label name the selected device, and go back once it is cleared.
+{
+  const updRow = find(body, (n) => n.textContent === 'Update TwinDesk automatically')[0];
+  const bindRow = find(body, (n) => n.textContent === 'Refresh from the device')[0];
+  const picked = { ...localView, mode: 'apple', devices: [{ ...localDevice, name: 'Pad {me}', muxUdid: 'U1' }], udid: 'U1', session: { id: 'Peer', name: 'My iPhone', udid: 'U2' } };
+  update({ iosSign: picked });
+  assert.strictEqual(updRow.hintText, 'When a new release is out, This Mac signs and installs it on Pad {me} the same way as a refresh. The app and its data stay.');
+  assert.ok(visible(bindRow));
+  assert.strictEqual(bindRow.label.textContent, 'Refresh from Pad {me}');
+  assert.strictEqual(bindRow.label.dataset.literal, '');
+  assert.strictEqual(bindRow.label.dataset.peer, undefined);
+  assert.strictEqual(bindRow.dataset.literal, undefined, 'only the label is literal');
+  assert.strictEqual(bindRow.hintText, 'Use the selected device for refresh requests from My iPhone.');
+  update({ iosSign: { ...picked, udid: '' } });
+  assert.strictEqual(updRow.hintText, 'When a new release is out, This Mac signs and installs it on the device the same way as a refresh. The app and its data stay.');
+  assert.strictEqual(bindRow.label.textContent, 'Refresh from the device');
+  assert.strictEqual(bindRow.label.dataset.literal, undefined);
+}
 // Polling reuses interactive nodes and a removal stays bound to the membership that opened it.
 const available = { udid: 'U2', name: 'Phone', managed: false, developerMode: 'off', connection: 'usb' };
 const roster = { ...localView, devices: [localDevice, available] };

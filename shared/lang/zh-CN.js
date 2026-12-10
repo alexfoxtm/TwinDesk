@@ -3104,5 +3104,7 @@
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "在 {name} 上打开 TwinDesk Web 的“发送屏幕”，然后选择“开始演示”。浏览器会询问要共享哪个屏幕、窗口或标签页。",
   "With the screen, or on its own from {name}’s Audio page.": "随屏幕一起播放，或从 {name} 的“音频”页面单独播放。",
   "Adds a separate display that matches {name}’s screen": "添加一个与 {name} 的屏幕匹配的独立显示器",
-  "The picture never goes above this, whatever {name} picks.": "画面不会超过此分辨率，无论 {name} 选择什么。"
+  "The picture never goes above this, whatever {name} picks.": "画面不会超过此分辨率，无论 {name} 选择什么。",
+  "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "有新版本时，{computer} 会像续签一样为它签名并安装到 {name} 上。应用及其数据保持不变。",
+  "Refresh from {name}": "从“{name}”刷新"
 });

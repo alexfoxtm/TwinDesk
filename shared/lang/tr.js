@@ -3104,5 +3104,7 @@
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "{name} üzerinde TwinDesk Web’de Ekran gönder’i açın ve Sunmaya başla’yı seçin. Tarayıcı hangi ekranın, pencerenin veya sekmenin paylaşılacağını sorar.",
   "With the screen, or on its own from {name}’s Audio page.": "Ekranla birlikte veya {name} üzerindeki Ses sayfasından ayrı olarak.",
   "Adds a separate display that matches {name}’s screen": "{name} ekranıyla eşleşen ayrı bir ekran ekler",
-  "The picture never goes above this, whatever {name} picks.": "Görüntü bunun üzerine çıkmaz, {name} ne seçerse seçsin."
+  "The picture never goes above this, whatever {name} picks.": "Görüntü bunun üzerine çıkmaz, {name} ne seçerse seçsin.",
+  "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Yeni bir sürüm çıktığında {computer} onu imzalar ve yenilemedeki gibi {name} üzerine yükler. Uygulama ve verileri korunur.",
+  "Refresh from {name}": "{name} üzerinden yenile"
 });
