@@ -380,7 +380,7 @@
   "Do not disturb you turned on yourself is never turned off": "Wenn du „Nicht stören“ selbst aktivierst, bleibt es aktiv",
   "Documents": "Dokumente",
   "Done": "Fertig",
-  "Done. {name} is paired with this device’s wireless debugging.": "Fertig. {name} ist mit dem kabellosen Debugging dieses Geräts gekoppelt.",
+  "Done. {name} is paired with this {device}’s wireless debugging.": "Fertig. {name} ist mit dem kabellosen Debugging dieses Geräts gekoppelt.",
   "Don’t ask again": "Nicht mehr fragen",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "Tippe auf {name} zweimal, um die Zeigerfreigabe ein- oder auszuschalten. Du kannst das in TwinDesk auf {name} ändern.",
   "Down": "Nach unten",

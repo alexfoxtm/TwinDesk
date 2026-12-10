@@ -79,7 +79,7 @@ fun WirelessGuide(core: Core, ctx: Context, v: Int) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            if (a.paired) Note(tr("Done. {name} is paired with this device’s wireless debugging.", "name" to name), "info")
+            if (a.paired) Note(tr("Done. {name} is paired with this {device}’s wireless debugging.", "name" to name, "device" to "phone"), "info")
             WirelessSteps(core, ctx, "")
             Spacer(Modifier.height(8.dp))
             Button(

@@ -274,7 +274,7 @@
   "Do not disturb": "Não perturbe",
   "Documents": "Documentos",
   "Done": "Concluído",
-  "Done. {name} is paired with this device’s wireless debugging.": "Pronto. {name} está pareado com a depuração por Wi-Fi deste dispositivo.",
+  "Done. {name} is paired with this {device}’s wireless debugging.": "Pronto. {name} está pareado com a depuração por Wi-Fi deste dispositivo.",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "Pressione-a duas vezes em {name} para ativar ou desativar o compartilhamento do cursor. Você pode alterá-la no TwinDesk em {name}.",
   "Down": "Para baixo",
   "Down arrow": "Seta para baixo",
