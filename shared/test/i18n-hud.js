@@ -52,9 +52,17 @@ for (const platform of ['windows', 'mac']) {
   const file = path.join(__dirname, '../../', platform, 'fclip.js');
   const source = fs.readFileSync(file, 'utf8');
   const captures = [];
-  const stub = { app: {}, globalShortcut: {}, clipboard: {} };
+  const stub = { app: {}, globalShortcut: {}, clipboard: {}, shell: {}, screen: {} };
+  // fclip.js loads drop.js through the real require, and drop.js asks for electron at load.
+  const Module = require('module');
+  const origRequire = Module.prototype.require;
+  Module.prototype.require = function (request) {
+    if (request === 'electron') return stub;
+    return origRequire.apply(this, arguments);
+  };
   const customRequire = (name) => name === 'electron' ? stub : name.includes('pastefiles') ? {} : require(name.startsWith('.') ? path.resolve(path.dirname(file), name) : name);
   const module = { exports: {} };
+  try {
   vm.runInNewContext(source, { require: customRequire, module, process, console, Buffer, setTimeout, clearTimeout });
   const FileClip = platform === 'windows' ? module.exports : module.exports.FileClip;
   if (platform === 'windows') {
@@ -71,6 +79,9 @@ for (const platform of ['windows', 'mac']) {
     drop.forgetPaste = () => {};
     drop.emit('batch', { kind: 'paste', paste, batch: paste.id, from: route.deviceId, conn: route.conn, ok: false, files: 1, count: 2 });
     assert.deepEqual(JSON.parse(JSON.stringify(captures[0])), { key: 'Pasted {count} of {total} files', vars: { count: 1, total: 2 } });
+  }
+  } finally {
+    Module.prototype.require = origRequire;
   }
 }
 for (const platform of ['windows', 'mac']) for (const mesh of [false, true]) {

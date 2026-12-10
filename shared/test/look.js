@@ -44,20 +44,20 @@ assert.strictEqual(osAccent({ getAccentColor: () => 'AABBCCDD' }), '#aabbcc');
 const { accents, ...defaultView } = view(null);
 assert.strictEqual(accents, ACCENTS);
 assert.deepStrictEqual(defaultView, {
-  style: 'glass', theme: 'system', accent: '', os: '#0a84ff', color: '#0a84ff',
+  style: 'glass', theme: 'system', accent: '', os: '#0a84ff', color: '#0a84ff', font: '', bigText: false,
 });
 
 const systemPreferences = { getAccentColor: () => '112233ff' };
 const { accents: chosenAccents, ...chosenView } = view({ style: 'simple', theme: 'dark', accent: '#FF375F' }, systemPreferences);
 assert.strictEqual(chosenAccents, ACCENTS);
 assert.deepStrictEqual(chosenView, {
-  style: 'simple', theme: 'dark', accent: '#ff375f', os: '#112233', color: '#ff375f',
+  style: 'simple', theme: 'dark', accent: '#ff375f', os: '#112233', color: '#ff375f', font: '', bigText: false,
 });
 
 const { accents: fallbackAccents, ...fallbackView } = view({ accent: '#zzzzzz', style: 'nope', theme: 'nope' }, systemPreferences);
 assert.strictEqual(fallbackAccents, ACCENTS);
 assert.deepStrictEqual(fallbackView, {
-  style: 'glass', theme: 'system', accent: '', os: '#112233', color: '#112233',
+  style: 'glass', theme: 'system', accent: '', os: '#112233', color: '#112233', font: '', bigText: false,
 });
 
 assert.doesNotThrow(() => applyTheme(null, 'dark'));

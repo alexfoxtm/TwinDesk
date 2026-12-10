@@ -57,7 +57,10 @@ const { spawnSync } = require('child_process');
 const { test } = require('node:test');
 const Module = require('module');
 
-const realWs = require(path.join(__dirname, '../../mac/node_modules/ws'));
+// The Mac app keeps ws in mac/node_modules. The hosted gate installs it at the repo root instead.
+const realWs = require(fs.existsSync(path.join(__dirname, '../../mac/node_modules/ws/package.json'))
+  ? path.join(__dirname, '../../mac/node_modules/ws')
+  : 'ws');
 const { loadTestCert } = require('../../windows/mesh/test/lib/testcert.js');
 const store = require('../../mac/store.js');
 
