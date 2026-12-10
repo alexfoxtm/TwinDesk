@@ -73,7 +73,7 @@ class Phone extends EventEmitter {
       const wallpaper = typeof m.wallpaper === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(m.wallpaper) && m.wallpaper.length < 400000 ? m.wallpaper : (this.info && this.info.wallpaper) || '';
       const prev = this.info;
       const display = m.display && Number.isInteger(m.display.w) && Number.isInteger(m.display.h)
-        ? { w: m.display.w, h: m.display.h, rot: m.display.rot | 0, dpi: m.display.dpi | 0 } : null;
+        ? { w: m.display.w, h: m.display.h, rot: m.display.rot | 0, dpi: m.display.dpi | 0, id: Number.isInteger(m.display.id) && m.display.id >= 0 ? m.display.id : 0 } : null;
       this.info = {
         model: str(m.model, 80), maker: str(m.maker, 40), release: str(m.release, 20), sdk: m.sdk | 0,
         battery: Number.isFinite(m.battery) ? Math.max(0, Math.min(100, Math.round(m.battery))) : null,

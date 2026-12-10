@@ -1,0 +1,101 @@
+package com.twindesk.android
+
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowDisplayManager
+import org.robolectric.shadows.ShadowSettings
+import org.robolectric.shadows.ShadowWindowManagerImpl
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, qualifiers = "w400dp-h800dp-mdpi")
+class PointerDisplayTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+
+    private fun dex(on: Boolean) {
+        val ui = context.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+        shadowOf(ui).setCurrentModeType(if (on) Configuration.UI_MODE_TYPE_DESK else Configuration.UI_MODE_TYPE_NORMAL)
+    }
+
+    @Test fun inDeXThePointerFollowsTheExternalDisplay() {
+        val dexDisplay = ShadowDisplayManager.addDisplay("w1920dp-h1080dp-mdpi")
+        val appWindow = ShadowDisplayManager.addDisplay("w800dp-h600dp-mdpi")
+        try {
+            dex(true)
+            val d = core().info.display()
+            assertNotNull(d)
+            assertEquals(1920, d!!.getInt("w"))
+            assertEquals(1080, d.getInt("h"))
+            assertEquals(dexDisplay, d.getInt("id"))
+        } finally {
+            dex(false)
+            ShadowDisplayManager.removeDisplay(appWindow)
+            ShadowDisplayManager.removeDisplay(dexDisplay)
+        }
+    }
+
+    @Test fun withoutDeXThePointerStaysOnTheTablet() {
+        val dexDisplay = ShadowDisplayManager.addDisplay("w1920dp-h1080dp-mdpi")
+        try {
+            dex(false)
+            val d = core().info.display()!!
+            assertEquals(400, d.getInt("w"))
+            assertEquals(800, d.getInt("h"))
+            assertEquals(0, d.getInt("id"))
+        } finally {
+            dex(false)
+            ShadowDisplayManager.removeDisplay(dexDisplay)
+        }
+    }
+
+    @Test fun theArrowIsAddedToTheDeXDisplaysWindowManager() {
+        val dexDisplay = ShadowDisplayManager.addDisplay("w1920dp-h1080dp-mdpi")
+        dex(true)
+        val pointer = core().pointer
+        try {
+            // The overlay work on the main looper, as PointerTest does.
+            Pointer::class.java.getDeclaredField("worker").apply { isAccessible = true }
+                .set(pointer, Handler.createAsync(Looper.getMainLooper()))
+            ShadowSettings.setCanDrawOverlays(true)
+            pointer.onPointer(JSONObject().put("on", true).put("x", 10).put("y", 20), 0L)
+            shadowOf(Looper.getMainLooper()).idle()
+            val display = context.getSystemService(DisplayManager::class.java).getDisplay(dexDisplay)
+            val wm = context.createDisplayContext(display).getSystemService(Context.WINDOW_SERVICE)
+            val shadow: ShadowWindowManagerImpl = Shadow.extract(wm)
+            assertEquals(1, shadow.views.size)
+        } finally {
+            pointer.hide()
+            shadowOf(Looper.getMainLooper()).idle()
+            ShadowSettings.setCanDrawOverlays(false)
+            dex(false)
+            ShadowDisplayManager.removeDisplay(dexDisplay)
+        }
+    }
+
+    @Test fun theDeXMonitorWinsOverAnAppWindowDisplay() {
+        val tablet = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false)
+        val app = PointerScreen(1, 800, 600, 0, 160, isDefault = false, presentation = false)
+        val dex = PointerScreen(2, 1920, 1080, 0, 320, isDefault = false, presentation = true)
+        assertEquals(dex, pointerDisplay(listOf(tablet, app, dex), deskMode = true))
+        // No presentation display: the first external one is still better than the tablet.
+        assertEquals(app, pointerDisplay(listOf(tablet, app), deskMode = true))
+        // Without DeX, nothing moves.
+        assertEquals(tablet, pointerDisplay(listOf(tablet, app, dex), deskMode = false))
+        assertNull(pointerDisplay(emptyList(), deskMode = true))
+    }
+}
