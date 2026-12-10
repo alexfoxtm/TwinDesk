@@ -895,7 +895,7 @@
   "Slide": "滑动",
   "Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers.": "滑动移动指针，轻点单击，按住右键单击，双指滚动。",
   "The pointer follows your finger: tap to click, drag to drag, touch and hold to right-click, and scroll with two fingers.": "指针跟随手指：轻点单击，拖移即拖动，按住右键单击，双指滚动。",
-  "Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers. Includes a keyboard and media keys.": "滑动移动指针，轻点单击，长按右键单击，双指滚动。包含键盘和媒体键。",
+  "Control the pointer, click, scroll and type on {name}": "在 {name} 上控制指针、点击、滚动和输入",
   "Slide to move · tap to click · hold to right click": "滑动移动 · 轻点单击 · 长按右键单击",
   "Small": "小",
   "Smooth": "流畅优先",

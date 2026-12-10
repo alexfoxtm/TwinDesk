@@ -895,7 +895,7 @@
   "Slide": "Kaydır",
   "Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers.": "İşaretçiyi taşımak için kaydırın, tıklamak için dokunun, sağ tıklamak için basılı tutun, iki parmakla kaydırın.",
   "The pointer follows your finger: tap to click, drag to drag, touch and hold to right-click, and scroll with two fingers.": "İşaretçi parmağınızı izler: tıklamak için dokunun, sürüklemek için sürükleyin, sağ tıklamak için basılı tutun, iki parmakla kaydırın.",
-  "Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers. Includes a keyboard and media keys.": "İşaretçiyi kaydırarak hareket ettirin, tıklamak için dokunun, sağ tık için basılı tutun, iki parmakla kaydırın. Klavye ve medya tuşları içerir.",
+  "Control the pointer, click, scroll and type on {name}": "{name} üzerinde işaretçiyi kontrol edin, tıklayın, kaydırın ve yazın",
   "Slide to move · tap to click · hold to right click": "Hareket için kaydırın · tıklamak için dokunun · sağ tık için basılı tutun",
   "Small": "Küçük",
   "Smooth": "Akıcı",
