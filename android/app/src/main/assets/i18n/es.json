@@ -417,7 +417,7 @@
   "Exempts TwinDesk so {name} can connect at any time": "Exime a TwinDesk para que {name} pueda conectarse en cualquier momento",
   "Exit": "Salir",
   "Extend": "Extender",
-  "Extend uses this device as a second display for {name}": "Extender usa este dispositivo como segunda pantalla de {name}",
+  "Extend uses this {device} as a second display for {name}": "Extender usa este {device} como segunda pantalla de {name}",
   "Fast writing": "Escritura rápida",
   "File Sharing": "Compartir archivos",
   "File access": "Acceso a archivos",

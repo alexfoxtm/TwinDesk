@@ -316,7 +316,7 @@
   "Exempts TwinDesk so {name} can connect at any time": "{name} istediği zaman bağlanabilsin diye TwinDesk’i muaf tutar",
   "Exit": "Çık",
   "Extend": "Genişlet",
-  "Extend uses this device as a second display for {name}": "Genişlet, bu cihazı {name} için ikinci ekran olarak kullanır",
+  "Extend uses this {device} as a second display for {name}": "Genişlet modunda bu {device}, {name} için ikinci ekran olarak kullanılır",
   "Fast writing": "Hızlı yazma",
   "File access": "Dosya erişimi",
   "File access requires Android 11 or later. You can still mount this phone on {name} using ADB.": "Dosya erişimi Android 11 veya üstünü gerektirir. Bu telefonu yine de ADB ile {name} üzerine bağlayabilirsiniz.",

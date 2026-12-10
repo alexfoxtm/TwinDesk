@@ -316,7 +316,7 @@
   "Exempts TwinDesk so {name} can connect at any time": "Isenta o TwinDesk para que {name} possa se conectar a qualquer momento",
   "Exit": "Sair",
   "Extend": "Estender",
-  "Extend uses this device as a second display for {name}": "Estender usa este dispositivo como segunda tela de {name}",
+  "Extend uses this {device} as a second display for {name}": "Estender usa este {device} como segunda tela de {name}",
   "Fast writing": "Escrita rápida",
   "File access": "Acesso a arquivos",
   "File access requires Android 11 or later. You can still mount this phone on {name} using ADB.": "O acesso a arquivos requer o Android 11 ou posterior. Você ainda pode montar este celular em {name} usando o ADB.",
