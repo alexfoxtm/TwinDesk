@@ -417,7 +417,7 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Shares this phone’s screen in a window there.": "Показывает экран этого телефона в окне там.",
   "Sharing the screen requires a secure connection. Set it up under Connection.": "Для показа экрана нужно защищённое подключение. Настройте его в разделе «Подключение».",
   "Sharing this screen": "Этот экран показывается",
-  "Shortcut links include this device’s access key. Anyone with a link can use it on your network. Forgetting this device revokes them.": "Ссылки команд содержат ключ доступа этого устройства. Любой, у кого есть ссылка, может использовать её в вашей сети. Если забыть это устройство, ссылки перестанут работать.",
+  "Shortcut links include this {device}’s access key. Anyone with a link can use it on your network. Forgetting this {device} revokes them.": "Ссылки команд содержат ключ доступа этого {device}. Любой, у кого есть ссылка, может использовать её в вашей сети. Если забыть этот {device}, ссылки перестанут работать.",
   "Shortcuts": "Ярлыки",
   "Show": "Показать",
   "Show previews": "Показывать превью",

@@ -417,7 +417,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Shares this phone’s screen in a window there.": "在那里的窗口中共享此手机的屏幕。",
   "Sharing the screen requires a secure connection. Set it up under Connection.": "共享屏幕需要安全连接。请在“连接”下设置。",
   "Sharing this screen": "正在共享此屏幕",
-  "Shortcut links include this device’s access key. Anyone with a link can use it on your network. Forgetting this device revokes them.": "快捷指令链接包含此设备的访问密钥。任何拥有链接的人都可以在你的网络上使用它。忘记此设备会撤销这些链接。",
+  "Shortcut links include this {device}’s access key. Anyone with a link can use it on your network. Forgetting this {device} revokes them.": "快捷指令链接包含此 {device} 的访问密钥。任何拥有链接的人都可以在你的网络上使用它。忘记此 {device} 会撤销这些链接。",
   "Shortcuts": "快捷方式",
   "Show": "显示",
   "Show previews": "显示预览",

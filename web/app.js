@@ -2182,7 +2182,7 @@
       const U = (p, extra = '') => `${base}${p}?t=${token}${extra}`;
       const warn = note(tr('Set up a secure connection first (Connection). Shortcuts then keep working when {name}’s network address changes.', { name: pcName() }), 'warn');
       warn.hidden = S.secure;
-      const security = note(tr('Shortcut links include this device’s access key. Anyone with a link can use it on your network. Forgetting this device revokes them.'), '');
+      const security = note(tr('Shortcut links include this {device}’s access key. Anyone with a link can use it on your network. Forgetting this {device} revokes them.', { device: ME.kind }), '');
       if (ME.apple) {
         const sc = (ic, colors, file, title, desc, tip, url) => {
           const add = el('button', { class: 'btn big add', type: 'button', onclick: async () => {
