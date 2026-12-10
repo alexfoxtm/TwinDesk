@@ -1,5 +1,14 @@
 /* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
 /* shared/ui-look.js: the section list beside a long page, the accent swatches. Each app's own variables. */
+
+/* General › Appearance: the app font and bigger text (shared/app-font.js). A named font goes after
+   the flag font so language flags still draw; the system font leaves each shell's own stack alone.
+   Bigger text scales the shell, so it changes sizes and never the family. */
+html.app-font body { font-family: "TwinDesk Flags", var(--app-font), system-ui, sans-serif !important; }
+html.big-text body { zoom: 1.15; }
+/* The Deck keeps its own text size: undo the shell zoom on that page. */
+html.big-text #deck { zoom: calc(1 / 1.15); }
+
 .sections { display: flex; align-items: flex-start; gap: 22px; }
 .sec-nav { position: sticky; top: 16px; width: 168px; flex: none; display: flex; flex-direction: column; gap: 2px; padding-top: 22px; }
 .sec-body { flex: 1; min-width: 0; }

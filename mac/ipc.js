@@ -819,13 +819,17 @@ function setupIpc(ctx) {
     adbQr(on) {
       if (ctx.adbQr) ctx.adbQr(on === true);
     },
-    // General › Appearance: { style }, { theme } and/or { accent } ('' follows the system); local only.
+    // General › Appearance: { style }, { theme }, { accent } ('' follows the system), { font } ('' the
+    // system font) and/or { bigText }; local only.
     setLook(o) {
       if (!o || typeof o !== 'object') return;
       const Look = require('../shared/look.js');
+      const AppFont = require('../shared/app-font.js');
       if (typeof o.style === 'string') settings.ui.style = Look.style(o.style);
       if (typeof o.theme === 'string') settings.ui.theme = Look.theme(o.theme);
       if (typeof o.accent === 'string') settings.ui.accent = Look.accent(o.accent);
+      if (typeof o.font === 'string') settings.ui.font = AppFont.font(o.font);
+      if (typeof o.bigText === 'boolean') settings.ui.bigText = AppFont.big(o.bigText);
       store.saveSettings(settings);
       if (ctx.onLook) ctx.onLook();
       ctx.pushState();

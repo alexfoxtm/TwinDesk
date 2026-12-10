@@ -27,9 +27,11 @@ function setupIpc(ctx) {
     if (!require('../../shared/i18n.js').savedLanguage(language)) return;
     change('ui', { language }, () => ctx.onLanguage());
   });
-  // General › Appearance: { theme } and/or { accent } ('' follows the system); local only.
+  // General › Appearance: { theme }, { accent } ('' follows the system), { font } ('' the system
+  // font) and/or { bigText }; local only.
   handle('setLook', (o) => o && typeof o === 'object' && change('ui', {
     ...(typeof o.theme === 'string' ? { theme: o.theme } : {}), ...(typeof o.accent === 'string' ? { accent: o.accent } : {}),
+    ...(typeof o.font === 'string' ? { font: o.font } : {}), ...(typeof o.bigText === 'boolean' ? { bigText: o.bigText } : {}),
   }, () => ctx.onLook && ctx.onLook()));
   // Calls, Messages and Photos (shared/phonehub.js, loaded the first time it's used).
   handle('hub', (r) => ctx.phoneHub().act(r));

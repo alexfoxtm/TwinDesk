@@ -99,10 +99,12 @@ UI.tab({
       return UI.row(label, hint, [partSw[k]]);
     });
 
-    // Theme and accent colour (shared/look.js, shared/ui-look.js).
+    // Theme, accent colour, app font and bigger text (shared/look.js, shared/app-font.js, shared/ui-look.js).
     const styleRow = UI.styleRow((v) => api.setLook({ style: v })); // Glass or Simple (shared/ui-glass.css)
     const themeRow = UI.themeRow((v) => api.setLook({ theme: v }));
     const accentRow = UI.accentRow((v) => api.setLook({ accent: v }));
+    const fontRow = UI.fontRow((v) => api.setLook({ font: v }));
+    const bigTextRow = UI.bigTextRow((v) => api.setLook({ bigText: v }));
     // One page that scrolls, its sections listed beside it; Permissions first.
     // Advanced: how input travels (shared/inputlane.js). UDP (tdv2, the default): moves on their own
     // lane beside the session. TCP (tdv1): everything on the session. Read at startup, so Restart shows.
@@ -144,6 +146,8 @@ UI.tab({
         styleRow,
         themeRow,
         accentRow,
+        fontRow,
+        bigTextRow,
         UI.arrangeRow ? UI.arrangeRow() : null,
         UI.row(t('Show a popup when switching'), t('When the mouse and keyboard move between devices'), [hudSw]),
         wallRow,
@@ -179,6 +183,8 @@ UI.tab({
       styleRow.render(s.look && s.look.style);
       themeRow.render(s.look && s.look.theme);
       accentRow.render(s.look);
+      fontRow.render(s.look && s.look.font);
+      bigTextRow.render(s.look && s.look.bigText);
       sections.spy();
       media.update(s);
       engines.update(s);

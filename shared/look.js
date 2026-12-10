@@ -1,10 +1,13 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The window's look (General › Appearance), in the main process of each app: the style (Glass, the
-// default, or Simple; shared/ui-glass.css), the theme (System, Light, Dark) and the accent colour.
-// settings.ui.style, settings.ui.theme and settings.ui.accent; an empty accent
-// follows the system's accent colour (macOS and Windows; Linux has none to read: blue).
+// default, or Simple; shared/ui-glass.css), the theme (System, Light, Dark), the accent colour, the
+// app font and bigger text. settings.ui.style, .theme, .accent, .font and .bigText; an empty accent
+// follows the system's accent colour (macOS and Windows; Linux has none to read: blue). The font and
+// bigger text are shared/app-font.js's.
 // A local preference, never synchronized to another device.
 'use strict';
+
+const AppFont = require('./app-font.js');
 
 const THEMES = ['system', 'light', 'dark'];
 const STYLES = ['glass', 'simple'];
@@ -30,7 +33,8 @@ function osAccent(systemPreferences) {
 function view(ui, systemPreferences) {
   const os = osAccent(systemPreferences);
   const a = accent(ui && ui.accent);
-  return { style: style(ui && ui.style), theme: theme(ui && ui.theme), accent: a, os: os || FALLBACK, color: a || os || FALLBACK, accents: ACCENTS };
+  const f = AppFont.view(ui);
+  return { style: style(ui && ui.style), theme: theme(ui && ui.theme), accent: a, os: os || FALLBACK, color: a || os || FALLBACK, accents: ACCENTS, font: f.font, bigText: f.bigText };
 }
 
 // nativeTheme.themeSource for a theme choice. On Linux, "system" is left to linux/theme.js.
