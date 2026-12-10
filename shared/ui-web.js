@@ -527,6 +527,8 @@
       const screenSw = allowSw('screen');
       const extendSw = allowSw('extend');
       const controlSw = allowSw('control');
+      // Its label names the device, once the state says which one it is (below).
+      const screenRow = UI.row('', tr('Includes this computer’s audio when the device requests it.'), [screenSw]);
       const q = UI.select ? UI.select([[0, tr('As the device asks')], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']].map(([value, label]) => ({ value, label })), (v) => UI.webDev && api().webAllow({ id: UI.webDev, maxH: Number(v) })) : null;
       const stRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopScreen(UI.webDev), 'small')], { literalHint: true });
       const extRow = UI.row(tr('Extend'), '', [extendSw]);
@@ -539,7 +541,7 @@
       const mbpsSel = UI.select ? UI.select([[0, tr('As the device asks')], [4, tr('Low (4 Mbps)')], [8, tr('Medium (8 Mbps)')], [12, tr('High (12 Mbps)')], [20, tr('Very high (20 Mbps)')], [30, tr('Highest (30 Mbps)')]].map(([value, label]) => ({ value: String(value), label })), (v) => set('mbps')(Number(v))) : null;
       body.append(
         UI.card(tr('Share screen'), [
-          UI.row(tr('Allow this device to view this screen'), tr('Includes this computer’s audio when the device requests it.'), [screenSw]),
+          screenRow,
           extRow,
           UI.row(tr('Allow this device to control this computer'), tr('Mouse, keyboard and pen from the screen viewer, and the Remote page.'), [controlSw]),
         ]),
@@ -555,6 +557,7 @@
         const d = UI.webDevOf(s);
         if (!d) return;
         setAll(d, [screenSw, extendSw, controlSw]);
+        screenRow.label.textContent = tr('Allow {name} to view this screen', { name: d.name });
         if (q) q.set(String((d.allow || {}).maxH || 0));
         const al = d.allow || {};
         const ds = W(s).displays || [];

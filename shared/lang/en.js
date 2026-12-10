@@ -125,6 +125,7 @@
   "Allow sending on the phone to answer here": "Enable sending on the phone to reply here",
   "Allow shells here": "Allow shells here",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{feature} on {phone} requires {permissions}.",
+  "Allow {name} to view this screen": "Allow {name} to view this screen",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Allow {phone} to share photos and videos with TwinDesk.",
   "Allowed": "Allowed",
   "Allowed by Accessibility": "Allowed by Accessibility",

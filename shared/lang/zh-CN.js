@@ -125,6 +125,7 @@
   "Allow sending on the phone to answer here": "请在手机上允许发送短信，之后即可在此回复",
   "Allow shells here": "允许在本机打开终端",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "请在 {phone} 上授权{feature}：TwinDesk 需要{permissions}。",
+  "Allow {name} to view this screen": "请允许 {name} 查看此屏幕",
   "Allow {phone} to share its photos and videos with TwinDesk.": "请允许 {phone} 向 TwinDesk 共享照片和视频。",
   "Allowed": "已允许",
   "Allowed by Accessibility": "已通过辅助功能授权",

@@ -126,6 +126,7 @@
   "Allow sending on the phone to answer here": "Burada yanıtlamak için telefonda göndermeye izin verin",
   "Allow shells here": "Burada kabuklara izin ver",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{phone} cihazında {feature} özelliğine izin verin: TwinDesk {permissions} ister.",
+  "Allow {name} to view this screen": "{name} bu ekranı görüntüleyebilsin",
   "Allow {phone} to share its photos and videos with TwinDesk.": "{phone} cihazının fotoğraf ve videolarını TwinDesk ile paylaşmasına izin verin.",
   "Allowed": "İzin verildi",
   "Allowed by Accessibility": "Erişilebilirlik ile izin verildi",

@@ -125,6 +125,7 @@
   "Allow sending on the phone to answer here": "Schalte das Senden auf dem Smartphone ein, um hier zu antworten",
   "Allow shells here": "Shells hier erlauben",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{feature} auf {phone} benötigt {permissions}.",
+  "Allow {name} to view this screen": "Erlaube {name}, diesen Bildschirm anzuzeigen",
   "Allow {phone} to share its photos and videos with TwinDesk.": "Erlaube {phone}, Fotos und Videos mit TwinDesk zu teilen.",
   "Allowed": "Erlaubt",
   "Allowed by Accessibility": "Über Bedienungshilfen erlaubt",
