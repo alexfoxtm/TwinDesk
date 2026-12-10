@@ -346,7 +346,10 @@ class PhoneViews extends EventEmitter {
     if (usb.length) {
       const { width, height } = this._iosSize(o, usb[0].model);
       if (this.onUsbScreen) this.onUsbScreen(usb[0].id);
-      return void this._open({ kind: 'screen', usb: usb[0].id, title: o.title || usb[0].name, width, height, opts: { maxSize: 0, videoBitRate: 12000000, control: usb[0].control } });
+      // _open adds the Bottom bar below the picture when the USB screen has control: take it out
+      // first, as the cable branches do, so the window content stays within the work area.
+      const bar = this._controls(!!usb[0].control) === 'bottom' ? BOTTOM_NAV : 0;
+      return void this._open({ kind: 'screen', usb: usb[0].id, title: o.title || usb[0].name, width, height: o.height || height - bar, opts: { maxSize: 0, videoBitRate: 12000000, control: usb[0].control } });
     }
     if (owner) this._openIosNative(o, owner);
   }
