@@ -439,10 +439,15 @@ class PhoneViews extends EventEmitter {
     if (kind === 'screen') win.on('resized', () => this._fit(v, 'height'));
     if (kind === 'app') this._details(win, app, title);
     if (!hidden) win.once('ready-to-show', () => win.show());
+    const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
       for (const [ch, m] of v.queue.splice(0)) win.webContents.send(ch, m);
+      tellMinimized();
     });
+    win.on('minimize', tellMinimized);
+    win.on('restore', tellMinimized);
+    win.on('show', tellMinimized);
     win.on('focus', () => this.emit('focus'));
     win.on('blur', () => this.emit('focus'));
     win.on('moved', () => this.emit('focus')); // moved to or off the crossing side (#356)

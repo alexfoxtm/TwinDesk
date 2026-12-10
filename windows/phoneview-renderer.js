@@ -105,24 +105,55 @@
     return 'avc1.42e01f';
   }
 
+  // A minimized app keeps only its latest frame, painted on restore. A screen and a camera keep
+  // painting, and a recording is the canvas, which must stay current.
+  let minimized = false;
+  let heldFrame = null;
+
+  function releaseHeldFrame() {
+    if (heldFrame) heldFrame.close();
+    heldFrame = null;
+  }
+
+  function paintFrame(frame) {
+    // A picture a little larger than the screen it shows (an iPhone's encoder pads to its blocks,
+    // without saying so in the stream): the screen's part only.
+    const fw = frame.displayWidth;
+    const fh = frame.displayHeight;
+    const crop = size && size.width <= fw && size.height <= fh && fw - size.width < 32 && fh - size.height < 32;
+    const cw = crop ? size.width : fw;
+    const ch = crop ? size.height : fh;
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+      fit();
+    }
+    ctx.drawImage(frame, 0, 0, cw, ch, 0, 0, cw, ch);
+    if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
+  }
+
+  function paintHeldFrame() {
+    if (!heldFrame) return;
+    try { paintFrame(heldFrame); } finally { releaseHeldFrame(); }
+  }
+
+  function skipMinimized() {
+    return minimized && kind !== 'camera' && !recorder?.recording();
+  }
+
   function makeDecoder(codec) {
     if (decoder && decoder.state !== 'closed') try { decoder.close(); } catch {}
+    releaseHeldFrame();
     decoder = new VideoDecoder({
       output: (frame) => {
-        // A picture a little larger than the screen it shows (an iPhone's encoder pads to its blocks,
-        // without saying so in the stream): the screen's part only.
-        const fw = frame.displayWidth;
-        const fh = frame.displayHeight;
-        const crop = size && size.width <= fw && size.height <= fh && fw - size.width < 32 && fh - size.height < 32;
-        const cw = crop ? size.width : fw;
-        const ch = crop ? size.height : fh;
-        if (canvas.width !== cw || canvas.height !== ch) {
-          canvas.width = cw;
-          canvas.height = ch;
-          fit();
+        if (kind === 'app' && minimized && !recorder?.recording()) {
+          releaseHeldFrame();
+          heldFrame = frame;
+          if (!status.hidden) setStatus('');
+          return;
         }
-        ctx.drawImage(frame, 0, 0, cw, ch, 0, 0, cw, ch);
-        if (vcam) vcam.push(frame, frame.displayWidth, frame.displayHeight);
+        releaseHeldFrame();
+        paintFrame(frame);
         frame.close();
         if (!status.hidden) setStatus('');
       },
@@ -133,10 +164,10 @@
         if (hwDecode) {
           hwDecode = false;
           console.warn('decoder: trying software decoding');
-          setTimeout(() => { makeDecoder(codec); waitingKey = true; needKey(); }, 0);
+          setTimeout(() => { makeDecoder(codec); waitingKey = true; if (!skipMinimized()) needKey(); }, 0);
           return;
         }
-        needKey();
+        if (!skipMinimized()) needKey();
       },
     });
     decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: hwDecode ? 'prefer-hardware' : 'prefer-software' });
@@ -171,6 +202,7 @@
   });
 
   api.on('status', (s) => {
+    if (s.closed || s.error) releaseHeldFrame();
     if (s.via) {
       const el = document.getElementById('via');
       el.textContent = s.via === 'usb' ? 'USB' : 'Wi-Fi';
@@ -566,8 +598,8 @@
     playerI18n.translate(c.el);
     c.el.innerHTML = `<svg viewBox="0 0 20 20">${ICONS[c.k]}</svg>`;
     c.el.onclick = () => {
-      if (c.k === 'shot') return shot();
-      if (c.k === 'rec') return recorder && recorder.controls.find((x) => x.k === 'rec').el.click(); // shared/mirror-rail.js
+      if (c.k === 'shot') { paintHeldFrame(); return shot(); }
+      if (c.k === 'rec') { paintHeldFrame(); return recorder && recorder.controls.find((x) => x.k === 'rec').el.click(); } // shared/mirror-rail.js
       if (c.k === 'pin') return api.send({ t: 'pin' });
       if (c.k === 'enterSends' || c.k === 'arrowSwipe' || c.k === 'autoRotate') api.send({ t: 'toggle', what: c.k });
       else if (c.k === 'screenOff') api.send({ t: 'nav', key: 'screenPower' });
@@ -601,6 +633,11 @@
   if (sideBtn) sideBtn.classList.toggle('on', q.get('controls') === 'side');
   api.on('opts', (m) => {
     if (!m) return;
+    if (typeof m.minimized === 'boolean') {
+      const was = minimized;
+      minimized = m.minimized;
+      if (was && !minimized && kind === 'app') paintHeldFrame();
+    }
     if (m.controls) layout(m.controls);
     if (m.controls && sideBtn) { sideBtn.classList.toggle('on', m.controls === 'side'); sideBtn.setAttribute('aria-pressed', String(m.controls === 'side')); }
     if (typeof m.full === 'boolean') { document.body.classList.toggle('full', m.full); fit(); }
