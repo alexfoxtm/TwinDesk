@@ -24,6 +24,7 @@ const UPSTREAM_SCHEME = [
   /android:scheme\s*=\s*['"]\s*macshare\s*['"]/i, // Android intent filter
   /x-scheme-handler\s*\/\s*macshare\b/i, // Linux desktop entry
   /<uap3:Protocol\s+Name\s*=\s*['"]\s*macshare\s*['"]/i, // Windows Store MSIX protocol extension
+  /\bschemes\s*:\s*\[[^\]]*['"`]\s*macshare\s*['"`]/i, // electron-builder protocols: [{ schemes: [...] }]
 ];
 
 function lineOf(source, index) {
@@ -96,7 +97,20 @@ const NOT_REGISTERING = [
   { file: 'linux/aur/PKGBUILD', why: 'it installs the .deb and registers no URL scheme' },
 ];
 
-const REGISTERS_ANY = /setAsDefaultProtocolClient\s*\(|android:scheme\s*=|CFBundleURLSchemes|x-scheme-handler\s*[=/]/i;
+const REGISTERS_ANY = /setAsDefaultProtocolClient\s*\(|android:scheme\s*=|CFBundleURLSchemes|x-scheme-handler\s*[=/]|\bprotocols\s*:|\bschemes\s*:/i;
+
+// A `protocols:` or `schemes:` key registers a scheme whatever it names: electron-builder writes it
+// into the Linux desktop entry as MimeType=x-scheme-handler/<scheme>. So a file that must register
+// none is checked for the keys themselves, and a new scheme fails until it is added here on purpose.
+for (const s of [
+  "protocols: [{ name: 'TwinDesk', schemes: ['twindesk'] }]",
+  "schemes: ['twindesk']",
+]) {
+  assert.ok(REGISTERS_ANY.test(s), `REGISTERS_ANY misses a scheme registration: ${JSON.stringify(s)}`);
+}
+for (const s of ["const schemes = ['twindesk'];", "appId: 'org.macshare.linux'"]) {
+  assert.ok(!REGISTERS_ANY.test(s), `REGISTERS_ANY flags a non-registration: ${JSON.stringify(s)}`);
+}
 
 // Each upstream spelling must be found once.
 for (const s of [
@@ -113,6 +127,9 @@ for (const s of [
   'MimeType=x-scheme-handler/macshare;',
   '<uap3:Protocol Name="macshare" Parameters="&quot;%1&quot;">',
   "<uap3:Protocol Name='MacShare'>",
+  "protocols: [{ name: 'MacShare', schemes: ['macshare'] }]",
+  'schemes: ["MacShare"]',
+  "schemes: [ `macshare` ]",
   "const P = 'macshare';\nsetAsDefaultProtocolClient(P);",
   "const proto = process.env.PROTO || 'macshare';\napp.setAsDefaultProtocolClient(proto, process.execPath);",
   'android:scheme="MacShare"',
@@ -131,6 +148,7 @@ for (const s of [
   'macshare-helper/Sources/macshare-share',
   'macshare-winhelper.exe',
   '<uap3:Protocol Name="twindesk" Parameters="&quot;%1&quot;">',
+  "protocols: [{ name: 'TwinDesk', schemes: ['twindesk'] }]",
   "const P = 'twindesk';\nsetAsDefaultProtocolClient(P);",
 ]) {
   assert.strictEqual(upstreamHits(s).length, 0, `detector flags a non-scheme: ${s}`);
