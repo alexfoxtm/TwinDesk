@@ -579,7 +579,7 @@ UI.tab({
       }
       clearTimeout(thumbTimer);
       thumbTimer = setTimeout(() => {
-        if (!mediaReady()) return;
+        if (!mediaReady()) return; // over Bluetooth, or gone: none
         const ids = [...visible].filter((id) => !thumbs.has(id));
         // A little ahead too: the next row or two below.
         const last = items.findIndex((x) => x.id === [...visible].pop());
@@ -795,8 +795,19 @@ UI.tab({
       thumbsPhone = null;
     }
 
+    // The phone's pictures leave with it: the grid, the album covers and the open picture. A
+    // reconnect starts empty, so it cannot show an old thumbnail before a new one arrives.
+    function clearGallery(request = false) {
+      view(null);
+      clearThumbs();
+      albums = [];
+      covers.clear();
+      paintAlbums();
+      reset(request);
+    }
+
     function currentMediaReply(m) {
-      if (!mediaReady()) return false;
+      if (!mediaReady()) return false; // gone, or over Bluetooth: a reply from before does not refill the page
       if (!samePhone(phoneOf(), m.phone) || (galleryPhone && !samePhone(galleryPhone, m.phone))) return false;
       if (!samePhone(thumbsPhone, m.phone)) {
         clearThumbs();
@@ -930,7 +941,7 @@ UI.tab({
         loaded = false;
         clearGallery();
       }
-      if (!ready) return;
+      if (!ready) { cancelDrag(); return; }
       paintRemoveBtn();
       paintBig();
       if (!loaded) { loaded = true; reset(); UI.hubAsk({ t: 'media.albums' }); }
