@@ -52,6 +52,7 @@ class PeerServer(private val handler: Handler) {
         thread(isDaemon = true, name = "td-peer-srv") {
             while (!s.isClosed) {
                 val c = runCatching { s.accept() }.getOrNull() ?: break
+                (c as? javax.net.ssl.SSLSocket)?.let { PqTls.prefer(it) }
                 thread(isDaemon = true, name = "td-peer-c") { runCatching { serve(c) }.onFailure { runCatching { c.close() } } }
             }
         }

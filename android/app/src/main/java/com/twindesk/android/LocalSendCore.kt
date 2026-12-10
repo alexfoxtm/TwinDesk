@@ -632,6 +632,7 @@ class LocalSendCore(
         Thread({
             while (running) {
                 val s = try { ss.accept() as SSLSocket } catch (e: IOException) { break }
+                PqTls.prefer(s)
                 // The port is open on every network this device is on; a connection that came in on
                 // an address that isn't a local one (a public one) is closed before a byte of it is read.
                 if (s.localAddress?.let(opts.allowLocal) != true) { runCatching { s.close() }; continue }
@@ -1137,6 +1138,7 @@ class LocalSendCore(
             if (out?.cancelled == true) throw LsException("cancelled")
             try { raw.connect(InetSocketAddress(InetAddress.getByName(ip), port), Ls.CONNECT_MS) } catch (e: IOException) { throw LsException("unreachable", e.message ?: "unreachable") }
             val s = SSLContext.getInstance("TLS").apply { init(arrayOf(keys), arrayOf(trust), null) }.socketFactory.createSocket(raw, ip, port, true) as SSLSocket
+            PqTls.prefer(s)
             s.soTimeout = Ls.CONNECT_MS
             try { s.startHandshake() } catch (e: IOException) {
                 var c: Throwable? = e

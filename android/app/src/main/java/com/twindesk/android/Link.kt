@@ -1243,7 +1243,7 @@ class Link(
                     followSslRedirects(false)
                 }
             }
-            .sslSocketFactory(ssl.socketFactory, trust)
+            .sslSocketFactory(PqTls.factory(ssl.socketFactory), trust)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)

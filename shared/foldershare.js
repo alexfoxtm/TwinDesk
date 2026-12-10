@@ -32,6 +32,7 @@ const tls = require('tls');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const P = require('./protocol.js');
+const { withPq } = require('./pqtls.js');
 
 const op = (url) => String(url).replace(/^\/[^/?]+/, '/…'); // a request, for the log: never the token
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === 'localhost';
@@ -306,7 +307,7 @@ class FolderShare extends EventEmitter {
             socket.destroy();
             return callback(new Error('the phone folder disconnected'));
           }
-          try { callback(null, tls.connect({ ...opts, socket })); }
+          try { callback(null, tls.connect(withPq({ ...opts, socket }))); }
           catch (failure) { socket.destroy(); callback(failure); }
         });
       };
@@ -436,7 +437,7 @@ class FolderShare extends EventEmitter {
     const tls = this.tls && this.tls();
     if (!tls) return Promise.reject(new Error('no certificate yet'));
     this.servePending = new Promise((resolve, reject) => {
-      const srv = https.createServer(tls, (req, res) => this._handle(req, res).catch((e) => {
+      const srv = https.createServer(withPq(tls), (req, res) => this._handle(req, res).catch((e) => {
         console.log(`[share] ${req.method} ${op(req.url)}: ${e.message}`);
         if (!res.headersSent) res.writeHead(500);
         res.end();

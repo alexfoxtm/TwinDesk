@@ -248,7 +248,7 @@ class CompanionApproval(core: Core) : Feature(core) {
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         val timeout = minOf(10000L, until - SystemClock.elapsedRealtime()).coerceAtLeast(1).toInt()
-        (ssl.socketFactory.createSocket() as SSLSocket).use {
+        (PqTls.factory(ssl.socketFactory).createSocket() as SSLSocket).use {
             it.soTimeout = timeout
             it.connect(InetSocketAddress("127.0.0.1", port), timeout)
             it.startHandshake()

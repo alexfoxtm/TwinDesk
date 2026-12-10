@@ -63,6 +63,7 @@ const webca = require('./webca.js');
 const { MdnsHost, ipv4s } = require('./mdnshost.js');
 const { WebPush } = require('./webpush.js');
 const { ifaceFor, kindOf, isUsbLink, refreshPorts } = require('../lantype.js');
+const { withPq } = require('../pqtls.js');
 const Spaces = require('../mac-spaces.js');
 const Picks = require('../screen-pick.js');
 
@@ -296,7 +297,7 @@ class WebHub extends EventEmitter {
       console.warn('[web] http:', e.message);
       try { res.writeHead(500); res.end(); } catch (_) {}
     });
-    this.https = https.createServer({ key: this.certs.leaf.keyPem, cert: this.certs.leaf.certPem + this.certs.ca.certPem }, handler(true));
+    this.https = https.createServer(withPq({ key: this.certs.leaf.keyPem, cert: this.certs.leaf.certPem + this.certs.ca.certPem }), handler(true));
     this.http = http.createServer(handler(false));
     this.wss = new WS.WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
     for (const srv of [this.https, this.http]) {
@@ -319,7 +320,7 @@ class WebHub extends EventEmitter {
     this.http.listen(this.port + 1);
     // The short address: only where the ports are free (not as root on Linux: they aren't then).
     this.short = { http: false, https: false };
-    const tls = () => ({ key: this.certs.leaf.keyPem, cert: this.certs.leaf.certPem + this.certs.ca.certPem });
+    const tls = () => withPq({ key: this.certs.leaf.keyPem, cert: this.certs.leaf.certPem + this.certs.ca.certPem });
     this.shortSrv = [[http.createServer((q, r) => this._forward(q, r, false)), 80, 'http'], [https.createServer(tls(), (q, r) => this._forward(q, r, true)), 443, 'https']];
     for (const [srv, port, k] of this.shortSrv) {
       srv.on('error', () => { this.short[k] = false; this.emit('change'); });
@@ -371,8 +372,8 @@ class WebHub extends EventEmitter {
       const c = webca.load(this.dir, this.host, [ALIAS]);
       if (c.fresh) {
         this.certs = c;
-        this.https.setSecureContext({ key: c.leaf.keyPem, cert: c.leaf.certPem + c.ca.certPem });
-        if (this.shortSrv) try { this.shortSrv[1][0].setSecureContext({ key: c.leaf.keyPem, cert: c.leaf.certPem + c.ca.certPem }); } catch (_) {}
+        this.https.setSecureContext(withPq({ key: c.leaf.keyPem, cert: c.leaf.certPem + c.ca.certPem }));
+        if (this.shortSrv) try { this.shortSrv[1][0].setSecureContext(withPq({ key: c.leaf.keyPem, cert: c.leaf.certPem + c.ca.certPem })); } catch (_) {}
       }
     } catch (e) { console.warn('[web] certificate:', e.message); }
     this.emit('change');

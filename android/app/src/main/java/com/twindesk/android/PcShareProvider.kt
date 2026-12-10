@@ -87,7 +87,7 @@ class PcShareProvider : DocumentsProvider() {
         requireCurrent(p)
         core.net.touch("folder") // Keep Wi-Fi Direct up while Files uses the share.
         val c = URL("https://${if (p.host.contains(':')) "[${p.host}]" else p.host}:${p.port}${path(p, op, id, extra)}").openConnection() as HttpsURLConnection
-        c.sslSocketFactory = pinned(p.fp).socketFactory
+        c.sslSocketFactory = PqTls.factory(pinned(p.fp).socketFactory)
         c.hostnameVerifier = HostnameVerifier { _, _ -> true } // the pin is the identity, not the name
         return c
     }

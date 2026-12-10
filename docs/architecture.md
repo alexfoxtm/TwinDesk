@@ -35,6 +35,8 @@ Desktop `package.json` version and Android `versionName` in this tree are `3.3.2
 
 Discovery on the LAN is UDP **47801**. The session is TLS (WSS) on TCP **47800**, pinned to the paired device's certificate, including USB (adb) and Bluetooth LE. Control messages are JSON. The guest sends `hello`; the host answers `welcome`. A field the other side does not know is ignored. Wire detail: [protocol.md](protocol.md). What each field turns on: [capabilities.md](capabilities.md).
 
+The TLS endpoints offer the post-quantum hybrid key exchange `X25519MLKEM768` first, with the classical curves (`X25519`, `P-256`, `P-384`) after it (`shared/pqtls.js`; on Android, `PqTls` sets the same list on API 37 and later). A peer that cannot do the hybrid negotiates one of the classical curves and connects as before.
+
 Pairing is numeric comparison. Both sides show a 6-digit code from the host certificate fingerprint and a nonce from each side (`P.sasCode` in `shared/protocol.js`). The host stores `sha256(token)` and checks later hellos with `P.tokenMatches` (`timingSafeEqual` on the digests). A miss fails the socket with `BAD_TOKEN` (`mac/pairing.js`, `windows/hostpair.js`, and the mesh pairing modules). Five failed or cancelled attempts from one address in 10 minutes lock that address (`shared/pairfail.js`). `127.0.0.1` is the local Bluetooth/wired pipe and is not locked.
 
 Input can leave the TLS session for an encrypted UDP lane (tdv2, AES-256-GCM, keys derived from a key that `welcome` carries on the TLS session) when both sides advertise `il`. Otherwise input stays on the session (tdv1).

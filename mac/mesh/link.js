@@ -12,6 +12,7 @@
 const WebSocket = require('ws');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const { withPq } = require('../../shared/pqtls.js');
 const { PairLimit, versionMessage } = require('../../shared/pairlimit.js');
 const Tailnet = require('../../shared/tailnet.js'); // away from its network: its Tailscale address (#161)
 const Quiet = require('../../shared/quiet.js'); // idle sessions stop pinging every second (#143)
@@ -203,11 +204,11 @@ class Link extends EventEmitter {
     this.dialAt = '';
     this.dialPort = 0;
     this.fromSeen = false;
-    const ws = new WebSocket(`wss://${target.address}:${target.port}`, {
+    const ws = new WebSocket(`wss://${target.address}:${target.port}`, withPq({
       rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
       maxPayload: P.MAX_PAYLOAD,
       handshakeTimeout: 5000,
-    });
+    }));
     Object.assign(ws, { address: target.address, port: target.port, fromSeen }); // fromSeen: discovery's address, saved once a session is up there
     this.ws = ws;
     let seenFp = '';

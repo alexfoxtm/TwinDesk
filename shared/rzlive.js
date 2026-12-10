@@ -24,6 +24,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
+const { withPq } = require('./pqtls.js');
 
 const MAX_SHARES = 8;
 const MAX_MOUNTS = 3;
@@ -85,7 +86,7 @@ class LiveShare {
   _listen(opts) {
     if (this.server) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const srv = https.createServer(opts, (req, res) => this._handle(req, res).catch((e) => {
+      const srv = https.createServer(withPq(opts), (req, res) => this._handle(req, res).catch((e) => {
         console.log(`[rzlive] ${req.method}: ${e.message}`);
         if (!res.headersSent) res.writeHead(500, { 'Content-Length': 0 });
         res.end();
@@ -309,7 +310,7 @@ class LiveShare {
       let won = false;
       if (!left) return resolve('');
       for (const host of hosts) {
-        const sock = tls.connect({ host, port, ca: cert, checkServerIdentity: () => undefined, timeout: 3000 }, () => {
+        const sock = tls.connect(withPq({ host, port, ca: cert, checkServerIdentity: () => undefined, timeout: 3000 }), () => {
           sock.destroy();
           if (!won) { won = true; resolve(host); }
         });

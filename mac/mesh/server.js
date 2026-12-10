@@ -29,6 +29,7 @@ const https = require('https');
 const { EventEmitter } = require('events');
 const { WebSocketServer } = require('ws');
 const P = require('../../shared/protocol.js');
+const { withPq } = require('../../shared/pqtls.js');
 const Quiet = require('../../shared/quiet.js'); // idle sessions stop pinging every second (#143)
 const CloseInfo = require('../../shared/ws-close-info.js');
 const { LanePool } = require('../../shared/inputlane.js');
@@ -56,7 +57,7 @@ class Server extends EventEmitter {
     this.phoneGrace = null; // always null: a phone no longer holds the session (kept for phone.js)
     this.blePorts = new Map(); // local ports of our own connections that carry a Bluetooth pipe (blepipe.js) -> last bytes
     this._now = now || (() => Date.now());
-    this.tls = { key: keyPem, cert: certPem }; // also the shared folder's server (shared/foldershare.js)
+    this.tls = withPq({ key: keyPem, cert: certPem }); // also the shared folder's server (shared/foldershare.js)
     this.https = https.createServer(this.tls);
     this.https.requestTimeout = 0; // not Node's 5-min cap on a whole request: fast files' PUTs (a phone's, a guest's) outlast it
     this.wss = new WebSocketServer({ server: this.https, maxPayload: P.MAX_PAYLOAD });

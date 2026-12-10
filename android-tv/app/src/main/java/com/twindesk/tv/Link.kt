@@ -6,6 +6,7 @@
 package com.twindesk.tv
 
 import android.util.Log
+import com.twindesk.android.PqTls
 import com.twindesk.android.Proto
 import com.twindesk.android.hex
 import com.twindesk.android.msg
@@ -164,7 +165,7 @@ class Link(private val store: Store, private val events: Events) {
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         return OkHttpClient.Builder()
-            .sslSocketFactory(ssl.socketFactory, trust)
+            .sslSocketFactory(PqTls.factory(ssl.socketFactory), trust)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)

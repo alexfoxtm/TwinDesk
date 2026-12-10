@@ -7,6 +7,7 @@
 // the session again if the network goes. A move that doesn't last is tried again later and later (resumeBackoff).
 const WebSocket = require('ws');
 const P = require('../shared/protocol.js');
+const { withPq } = require('../shared/pqtls.js');
 const Tailnet = require('../shared/tailnet.js'); // away from its network: its Tailscale address (#161)
 const Quiet = require('../shared/quiet.js'); // idle sessions stop pinging every second (#143)
 const { PairLimit, versionMessage } = require('../shared/pairlimit.js');
@@ -230,11 +231,11 @@ class Link {
 
   // A WSS to the host; messages go to whichever role it has then (session, fallback, moving).
   _socket(address, port, transport) {
-    const ws = new WebSocket('wss://' + address + ':' + port, {
+    const ws = new WebSocket('wss://' + address + ':' + port, withPq({
       rejectUnauthorized: false, // self-signed; we pin the fingerprint instead
       maxPayload: P.MAX_PAYLOAD,
       handshakeTimeout: transport === 'ble' ? P.BLE_TIMEOUT_MS : 5000,
-    });
+    }));
     Object.assign(ws, { transport, fp: '', lastRx: Date.now(), address, port });
     ws.on('upgrade', (res) => {
       ws.fp = P.normFingerprint(res.socket.getPeerCertificate().fingerprint256);

@@ -29,6 +29,7 @@ const tls = require('tls');
 const { EventEmitter } = require('events');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { withPq } = require('../pqtls.js');
 
 const PORT = 53317;
 const GROUP = '224.0.0.167';
@@ -273,7 +274,7 @@ function pinnedSocket(ip, port, fingerprint, signal, identity) {
   return new Promise((resolve, reject) => {
     let done = false;
     // The certificate is self-signed by design: what's checked is its hash, below.
-    const socket = tls.connect({ host: ip, port, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'], ...(identity ? { key: identity.keyPem, cert: identity.certPem } : {}) });
+    const socket = tls.connect(withPq({ host: ip, port, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'], ...(identity ? { key: identity.keyPem, cert: identity.certPem } : {}) }));
     const fail = (e) => {
       if (done) return;
       done = true;
@@ -507,7 +508,7 @@ class LocalSend extends EventEmitter {
     const attempt = (port) => new Promise((resolve) => {
       // requestCert: a sender is asked for its certificate and is the device that certificate is
       // (clientFingerprint); one that shows none is still heard, as a device nobody can name.
-      const server = https.createServer({ key: this.identity.keyPem, cert: this.identity.certPem, minVersion: 'TLSv1.2', handshakeTimeout: 10 * 1000, requestCert: true, rejectUnauthorized: false }, (req, res) => {
+      const server = https.createServer(withPq({ key: this.identity.keyPem, cert: this.identity.certPem, minVersion: 'TLSv1.2', handshakeTimeout: 10 * 1000, requestCert: true, rejectUnauthorized: false }), (req, res) => {
         this._route(req, res).catch((e) => {
           this.o.log(`[localsend] ${req.method} ${req.url}: ${e.message}`);
           if (!res.headersSent) this._reply(res, 500, { message: 'error' });

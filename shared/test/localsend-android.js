@@ -23,6 +23,7 @@ const ls = require('../localsend/core.js');
 const { LocalSend, API } = ls;
 const ROOT = path.join(__dirname, '../..');
 const CORE = path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/LocalSendCore.kt');
+const PQ = path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/PqTls.kt'); // pure Kotlin, no Android
 const HARNESS = path.join(ROOT, 'android/tools/LocalSendHarness.kt');
 const adapter = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/LocalSend.kt'), 'utf8');
 assert.match(adapter, /val on: Boolean get\(\) = core\.moduleOn\("files"\) && "files" !in Modules\.off\(core\.store\) && core\.store\.flag\(FLAG, false\)/, 'the Android listener requires the loaded Files module and its current switch');
@@ -67,7 +68,7 @@ if (t.missing) {
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-localsend-android-')));
 const classes = path.join(tmp, 'classes');
 const built = spawnSync('java', ['-cp', t.compiler.join(path.delimiter), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-nowarn',
-  '-jvm-target', '17', '-cp', [t.stdlib, t.json].join(path.delimiter), '-d', classes, CORE, HARNESS], { encoding: 'utf8' });
+  '-jvm-target', '17', '-cp', [t.stdlib, t.json].join(path.delimiter), '-d', classes, CORE, PQ, HARNESS], { encoding: 'utf8' });
 assert.strictEqual(built.status, 0, `LocalSendCore.kt compiles without Android:\n${built.stdout}${built.stderr}`);
 
 // ---- the Kotlin node ----

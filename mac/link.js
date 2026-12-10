@@ -9,6 +9,7 @@
 const WebSocket = require('ws');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const { withPq } = require('../shared/pqtls.js');
 const Tailnet = require('../shared/tailnet.js');
 const Quiet = require('../shared/quiet.js'); // idle sessions stop pinging every second (#143)
 const { PairLimit, versionMessage } = require('../shared/pairlimit.js');
@@ -158,11 +159,11 @@ class Link extends EventEmitter {
     this.dialSeen = mode === 'session' ? seen : null;
     const target = mode === 'pair' ? this.pairState
       : seen ? { ...host, address: seen.address, port: seen.port } : { ...host, address: at || host.address };
-    const ws = new WebSocket(`wss://${target.address.includes(':') ? `[${target.address}]` : target.address}:${target.port}`, {
+    const ws = new WebSocket(`wss://${target.address.includes(':') ? `[${target.address}]` : target.address}:${target.port}`, withPq({
       rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
       maxPayload: P.MAX_PAYLOAD,
       handshakeTimeout: 5000,
-    });
+    }));
     this.ws = ws;
     let seenFp = '';
     ws.on('upgrade', (res) => { seenFp = P.normFingerprint(res.socket.getPeerCertificate().fingerprint256); });

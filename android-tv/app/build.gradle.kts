@@ -13,7 +13,7 @@ val sharePhone = tasks.register<Sync>("sharePhone") {
     into(shared)
     // Proto.kt: the wire protocol; PeerServer.kt: the phone's host for another phone, which a phone's
     // trackpad connects to here (Phones.kt).
-    from(phone.resolve("java/com/twindesk/android")) { include("Proto.kt", "PeerServer.kt"); into("kotlin/com/twindesk/android") }
+    from(phone.resolve("java/com/twindesk/android")) { include("Proto.kt", "PeerServer.kt", "PqTls.kt"); into("kotlin/com/twindesk/android") }
     from(phone.resolve("assets/web")) {
         include("viewer.html", "viewer.js", "viewer.css", "audio.html", "audio.js")
         into("assets/web")
