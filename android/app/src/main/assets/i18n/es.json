@@ -104,7 +104,7 @@
   "Android took the controller away: turn it off and on again": "Android retiró el controlador: desactívalo y vuelve a activarlo",
   "Android watches for it over Bluetooth: when it shows up, TwinDesk starts and goes back to the session it was in": "Android lo vigila por Bluetooth: cuando aparece, TwinDesk se inicia y vuelve a la sesión en la que estaba",
   "Another VPN took over, or the VPN was switched off in Android’s settings": "Otra VPN tomó el control, o la VPN se desactivó en los ajustes de Android",
-  "Another app is using this device as a Bluetooth keyboard or controller: turn that off first": "Otra app usa este dispositivo como teclado o mando Bluetooth: desactívala primero",
+  "Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first": "Otra app usa este {device} como teclado o mando Bluetooth: desactívala primero",
   "Another device connected": "Otro dispositivo conectado",
   "Another device took over": "Otro dispositivo tomó el control",
   "Another device uses this name: this may not be the one you think.": "Otro dispositivo usa el mismo nombre. Puede que este no sea el que esperabas.",

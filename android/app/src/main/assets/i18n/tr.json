@@ -73,7 +73,7 @@
   "Android hides or draws the pointer under the notification shade, Quick Settings, and lock screen unless TwinDesk’s Accessibility service is on": "TwinDesk Erişilebilirlik hizmeti açık değilse Android işaretçiyi bildirim gölgesi, Hızlı Ayarlar ve kilit ekranının altında gizler veya çizer.",
   "Android requires screen capture permission to capture audio playback. Audio also plays on this phone.": "Android, ses çalmayı yakalamak için ekran kaydı izni gerektirir. Ses bu telefonda da çalar.",
   "Android took the controller away: turn it off and on again": "Android kumandayı geri aldı: kapatıp yeniden açın",
-  "Another app is using this device as a Bluetooth keyboard or controller: turn that off first": "Başka bir uygulama bu cihazı Bluetooth klavye veya kumanda olarak kullanıyor: önce onu kapatın",
+  "Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first": "Başka bir uygulama bu {device} Bluetooth klavye veya kumanda olarak kullanıyor: önce onu kapatın",
   "Another device connected": "Başka bir cihaz bağlandı",
   "Answer and decline": "Yanıtla ve reddet",
   "Answer and make calls on {name}": "{name} üzerinde arama yanıtlayın ve yapın",

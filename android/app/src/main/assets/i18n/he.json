@@ -110,7 +110,7 @@
   "Android took the controller away: turn it off and on again": "Android ניתק את בקר המשחק: כבה והפעל אותו שוב",
   "Android watches for it over Bluetooth: when it shows up, TwinDesk starts and goes back to the session it was in": "Android מחפש אותו דרך Bluetooth: כשהוא מופיע, TwinDesk מופעל וחוזר להפעלה שבה היה",
   "Another VPN took over, or the VPN was switched off in Android’s settings": "VPN אחר השתלט על החיבור, או שה-VPN כובה בהגדרות Android",
-  "Another app is using this device as a Bluetooth keyboard or controller: turn that off first": "אפליקציה אחרת משתמשת במכשיר הזה כמקלדת או כבקר משחק ב-Bluetooth: כבה אותה תחילה",
+  "Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first": "אפליקציה אחרת משתמשת ב{device} הזה כמקלדת או כבקר משחק ב-Bluetooth: כבה אותה תחילה",
   "Another device connected": "מכשיר אחר התחבר",
   "Another device took over": "מכשיר אחר השתלט על החיבור",
   "Another device uses this name: this may not be the one you think.": "Another device uses this name: this may not be the one you think.",

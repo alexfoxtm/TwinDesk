@@ -108,7 +108,7 @@ class BtPad(private val core: Core) {
                 if (!on) return stop()
                 val sdp = BluetoothHidDeviceAppSdpSettings("TwinDesk Gamepad", "${core.store.deviceName} as a gamepad", "TwinDesk",
                     BluetoothHidDevice.SUBCLASS2_GAMEPAD, DESCRIPTOR)
-                if (!h.registerApp(sdp, null, null, io, callback)) set("unavailable", tr("Another app is using this device as a Bluetooth keyboard or controller: turn that off first"))
+                if (!h.registerApp(sdp, null, null, io, callback)) set("unavailable", tr("Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first", "device" to "phone"))
             }
             override fun onServiceDisconnected(profile: Int) {
                 hid = null
