@@ -470,6 +470,7 @@
   "For the screen window and app windows": "לחלון המסך ולחלונות אפליקציות",
   "Forget": "שכח",
   "Forget {name}": "שכח את {name}",
+  "How {name} appears on this computer": "איך {name} מופיע במחשב הזה",
   "Forget?": "לשכוח?",
   "Found nearby": "נמצאו בקרבת מקום",
   "Frame generation": "יצירת פריימים",

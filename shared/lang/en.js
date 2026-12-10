@@ -490,6 +490,7 @@
   "For the screen window and app windows": "For the screen window and app windows",
   "Forget": "Forget",
   "Forget {name}": "Forget {name}",
+  "How {name} appears on this computer": "How {name} appears on this computer",
   "Forget?": "Forget?",
   "Found nearby": "Found nearby",
   "Frame generation": "Frame generation",

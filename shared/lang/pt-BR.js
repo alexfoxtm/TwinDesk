@@ -482,6 +482,7 @@
   "For the screen window and app windows": "Para a janela da tela e as janelas de apps",
   "Forget": "Esquecer",
   "Forget {name}": "Esquecer {name}",
+  "How {name} appears on this computer": "Como {name} aparece neste computador",
   "Forget?": "Esquecer?",
   "Found nearby": "Encontrados por perto",
   "Frame generation": "Geração de quadros",

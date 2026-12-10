@@ -490,6 +490,7 @@
   "For the screen window and app windows": "Para la ventana de pantalla y las ventanas de apps",
   "Forget": "Olvidar",
   "Forget {name}": "Olvidar {name}",
+  "How {name} appears on this computer": "Cómo aparece {name} en este ordenador",
   "Forget?": "¿Olvidar?",
   "Found nearby": "Encontrado cerca",
   "Frame generation": "Generación de fotogramas",
