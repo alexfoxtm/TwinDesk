@@ -218,7 +218,7 @@ fun PeerPage(core: Core, v: Int, tab: String) {
                 val hint = when {
                     peer.isCapturingAudio -> tr("Playing on {name}", "name" to name)
                     peer.soundError.isNotEmpty() -> peer.soundError
-                    else -> tr("Play audio from this device on {name}", "name" to name)
+                    else -> tr("Play audio from this {device} on {name}", "device" to "phone", "name" to name)
                 }
                 SwitchRow(
                     tr("Play this device’s sound on {name}", "name" to name),

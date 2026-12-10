@@ -701,7 +701,7 @@
   "Pictures": "Imagens",
   "Play": "Reproduzir",
   "Play audio from one device on the other.": "Toque o áudio de um dispositivo no outro.",
-  "Play audio from this device on {name}": "Tocar o áudio deste dispositivo em {name}",
+  "Play audio from this {device} on {name}": "Tocar o áudio deste {device} em {name}",
   "Play audio from {name} on this phone": "Tocar o áudio de {name} neste celular",
   "Play audio while viewing {name}’s screen": "Tocar o áudio ao visualizar a tela de {name}",
   "Play something on {name}": "Toque algo em {name}",

@@ -701,7 +701,7 @@
   "Pictures": "Изображения",
   "Play": "Воспроизвести",
   "Play audio from one device on the other.": "Воспроизводите звук одного устройства на другом.",
-  "Play audio from this device on {name}": "Воспроизводить звук этого устройства на {name}",
+  "Play audio from this {device} on {name}": "Воспроизводить звук этого {device} на {name}",
   "Play audio from {name} on this phone": "Воспроизводить звук с {name} на этом телефоне",
   "Play audio while viewing {name}’s screen": "Воспроизводить звук при просмотре экрана {name}",
   "Play something on {name}": "Включите что-нибудь на {name}",

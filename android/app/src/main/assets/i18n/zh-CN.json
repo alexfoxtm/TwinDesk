@@ -701,7 +701,7 @@
   "Pictures": "图片",
   "Play": "播放",
   "Play audio from one device on the other.": "在一台设备上播放另一台设备的音频。",
-  "Play audio from this device on {name}": "在 {name} 上播放此设备的音频",
+  "Play audio from this {device} on {name}": "在 {name} 上播放此 {device} 的音频",
   "Play audio from {name} on this phone": "在此手机上播放来自 {name} 的音频",
   "Play audio while viewing {name}’s screen": "在查看 {name} 的屏幕时播放音频",
   "Play something on {name}": "在 {name} 上播放内容",

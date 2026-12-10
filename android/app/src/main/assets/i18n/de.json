@@ -868,7 +868,7 @@
   "Pinch to zoom, slide to scroll": "Mit zwei Fingern zoomen, zum Scrollen wischen",
   "Play": "Abspielen",
   "Play audio from one device on the other.": "Spiele den Ton eines Geräts auf dem anderen ab.",
-  "Play audio from this device on {name}": "Ton von diesem Gerät auf {name} abspielen",
+  "Play audio from this {device} on {name}": "Ton von diesem {device} auf {name} abspielen",
   "Play audio from {name} on this phone": "Ton von {name} auf diesem Smartphone abspielen",
   "Play audio while viewing {name}’s screen": "Ton abspielen, während der Bildschirm von {name} angezeigt wird",
   "Play something on {name}": "Etwas auf {name} abspielen",
