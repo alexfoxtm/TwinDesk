@@ -240,7 +240,7 @@
       const winList = allowList('windows', 'newWindows', 'Windows from these apps', 'No apps yet. An app is added here the first time its window can be sent.');
       const fileList = allowList('files', 'newFiles', 'Documents from these apps', 'No apps yet. An app is added here the first time one of its documents is offered.');
 
-      const sendRow = UI.row(tr('Send from this device'), '', [sw.send.el]);
+      const sendRow = UI.row(tr('Send from this computer'), '', [sw.send.el]);
       const recvRow = UI.row(tr('Receive from {name}'), '', [sw.receive.el]);
       const pushRow = UI.row(tr('Open received items automatically'), '', [sw.push.el]);
       const ways = UI.card(tr('Sharing'), [sendRow, recvRow, pushRow]);

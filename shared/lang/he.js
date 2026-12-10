@@ -1195,6 +1195,7 @@
   "Send files": "שלח קבצים",
   "Send files and folders between your devices, or share a folder.": "שלח קבצים בין מכשירים ושתף תיקיות.",
   "Send files from {me} to {name}": "שלח קבצים מ-{me} אל {name}",
+  "Send from this computer": "שלח ממחשב זה",
   "Send from this device": "שלח ממכשיר זה",
   "Send notifications": "שלח התראות",
   "Send sound": "שלח שמע",
