@@ -98,6 +98,7 @@
   "Allow sending on the phone to answer here": "הפעל שליחה בטלפון כדי להשיב מכאן",
   "Allow shells here": "אפשר גישת shell כאן",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{feature} ב-{phone} דורש {permissions}.",
+  "Allow {name} to control this computer": "אפשר ל-{name} לשלוט במחשב זה",
   "Allow {phone} to share its photos and videos with TwinDesk.": "אפשר ל-{phone} לשתף את התמונות והסרטונים שלו עם TwinDesk.",
   "Allowed": "מאושר",
   "Allowed by Accessibility": "מאושר דרך נגישות",

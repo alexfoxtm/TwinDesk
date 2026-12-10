@@ -537,11 +537,12 @@
       const dispRow = dispSel ? UI.row(tr('Display'), tr('The display shown in Mirror mode. Extend always adds a separate display.'), [dispSel]) : null;
       const fpsSeg = UI.segmented ? UI.segmented([{ value: '0', label: tr('Auto') }, { value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }], (v) => set('fps')(Number(v))) : null;
       const mbpsSel = UI.select ? UI.select([[0, tr('As the device asks')], [4, tr('Low (4 Mbps)')], [8, tr('Medium (8 Mbps)')], [12, tr('High (12 Mbps)')], [20, tr('Very high (20 Mbps)')], [30, tr('Highest (30 Mbps)')]].map(([value, label]) => ({ value: String(value), label })), (v) => set('mbps')(Number(v))) : null;
+      const controlRow = UI.row(tr('Allow this device to control this computer'), tr('Mouse, keyboard and pen from the screen viewer, and the Remote page.'), [controlSw]);
       body.append(
         UI.card(tr('Share screen'), [
           UI.row(tr('Allow this device to view this screen'), tr('Includes this computer’s audio when the device requests it.'), [screenSw]),
           extRow,
-          UI.row(tr('Allow this device to control this computer'), tr('Mouse, keyboard and pen from the screen viewer, and the Remote page.'), [controlSw]),
+          controlRow,
         ]),
         UI.card(tr('Sharing'), [
           dispRow,
@@ -554,6 +555,10 @@
       return (s) => {
         const d = UI.webDevOf(s);
         if (!d) return;
+        // The web shell renames a row's label; the desktop shells expose the label element.
+        const controlLabel = tr('Allow {name} to control this computer', { name: d.name });
+        if (controlRow.setLabel) controlRow.setLabel(controlLabel);
+        else controlRow.label.textContent = controlLabel;
         setAll(d, [screenSw, extendSw, controlSw]);
         if (q) q.set(String((d.allow || {}).maxH || 0));
         const al = d.allow || {};
