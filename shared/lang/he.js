@@ -99,6 +99,8 @@
   "Allow shells here": "אפשר גישת shell כאן",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{feature} ב-{phone} דורש {permissions}.",
   "Allow {name} to view this screen": "אפשר ל-{name} לצפות במסך זה",
+  "Send this computer’s clipboard to {name}": "שלח את לוח ההעתקה של מחשב זה אל {name}",
+  "Receive {name}’s clipboard": "קבל את לוח ההעתקה של {name}",
   "Allow {phone} to share its photos and videos with TwinDesk.": "אפשר ל-{phone} לשתף את התמונות והסרטונים שלו עם TwinDesk.",
   "Allowed": "מאושר",
   "Allowed by Accessibility": "מאושר דרך נגישות",

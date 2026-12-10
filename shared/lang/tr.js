@@ -127,6 +127,8 @@
   "Allow shells here": "Burada kabuklara izin ver",
   "Allow {feature} on {phone}: TwinDesk asks for {permissions}.": "{phone} cihazında {feature} özelliğine izin verin: TwinDesk {permissions} ister.",
   "Allow {name} to view this screen": "{name} bu ekranı görüntüleyebilsin",
+  "Send this computer’s clipboard to {name}": "Bu bilgisayarın panosunu {name} ile paylaş",
+  "Receive {name}’s clipboard": "{name} üzerindeki panoyu al",
   "Allow {phone} to share its photos and videos with TwinDesk.": "{phone} cihazının fotoğraf ve videolarını TwinDesk ile paylaşmasına izin verin.",
   "Allowed": "İzin verildi",
   "Allowed by Accessibility": "Erişilebilirlik ile izin verildi",
