@@ -379,6 +379,7 @@
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "Artık gerçek bir kumanda: bu tuşlar, gerçek kumanda olmadığında bastığı tuşlardır (bilgisayarda Gerçek oyun kumandası kapalıyken, Bluetooth oyun kumandası olarak değil).",
   "Joining {name}’s Wi-Fi Direct link…": "{name} cihazının Wi-Fi Direct bağlantısına katılınıyor…",
   "Just now": "Az önce",
+  "Keep aiming": "Nişanı koru",
   "Keep for": "Saklama süresi",
   "Keep history": "Geçmişi sakla",
   "Keep history, encrypted": "Geçmişi şifreli sakla",

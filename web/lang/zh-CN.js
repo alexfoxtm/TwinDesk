@@ -205,6 +205,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "It opens connected in its own window, with alerts and the share menu.": "它会在自己的窗口中打开并保持连接，带有提醒和共享菜单。",
   "It opens like an app, with alerts and shortcuts.": "它像应用一样打开，带有提醒和快捷方式。",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "它现在是真实控制器：这些是它不作为真实控制器时按下的键（电脑上关闭“真实游戏手柄”，且不作为蓝牙游戏手柄时）。",
+  "Keep aiming": "保持瞄准",
   "Keep receiving updates from {name} while this {device} is locked or another app is open.": "在此 {device} 锁定或打开其他应用时，继续接收来自 {name} 的更新。",
   "Key": "按键",
   "Keyboard": "键盘",

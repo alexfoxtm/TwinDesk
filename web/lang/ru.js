@@ -205,6 +205,7 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "It opens connected in its own window, with alerts and the share menu.": "Он открывается подключённым в своём окне, с оповещениями и меню «Поделиться».",
   "It opens like an app, with alerts and shortcuts.": "Он открывается как приложение, с оповещениями и ярлыками.",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "Сейчас это настоящий контроллер: эти клавиши он нажимает, когда им не является (настоящий геймпад выключен на компьютере, не как Bluetooth-геймпад).",
+  "Keep aiming": "Держать прицел",
   "Keep receiving updates from {name} while this {device} is locked or another app is open.": "Продолжайте получать обновления с {name}, пока этот {device} заблокирован или открыто другое приложение.",
   "Key": "Клавиша",
   "Keyboard": "Клавиатура",

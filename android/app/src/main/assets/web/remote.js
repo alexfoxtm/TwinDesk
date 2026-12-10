@@ -885,11 +885,13 @@
   // the screen); tdMotion(null): no gyroscope. Left and right is the turn about up, whichever way the
   // phone is held; up and down is the turn about the screen's horizontal (its right, made level).
   const nativeMotion = typeof TD.motion === 'function';
+  const recenterAim = (typeof tdAim === 'object' && tdAim.recenterAim) || ((keep, held) => !keep && !held); // aim.js missing: the old aim, held or Keep aiming both continue
   const clutch = new Set(); // what holds the pointer to the phone now (the air area, a click, Hold to point)
   let motionOn = false;
   let motionNone = false; // no gyroscope here
   let motionSeen = false; // a reading came
   let motionAt = 0;
+  let keepAiming = false; // the air mouse follows without holding (Keep aiming, default off)
   let airDx = 0, airDy = 0; // the last smoothed move
   let turnPx = 0; // how far the pointer went while the air area was held (a tap moves it hardly at all)
   let up = [0, 0, 1];
@@ -905,7 +907,7 @@
     const now = performance.now();
     const dt = Math.max(0.004, Math.min(0.1, (now - motionAt) / 1000));
     motionAt = now;
-    if (!clutch.size) { airDx = airDy = 0; return; }
+    if (recenterAim(keepAiming && opts.mode === 'air', clutch.size > 0)) { airDx = airDy = 0; return; }
     const [x, y, z] = up;
     const yaw = ax * x + ay * y + az * z; // + turning left
     const r = screenAngle() * Math.PI / 180;
@@ -1048,6 +1050,17 @@
   $('a-right').addEventListener('pointerdown', (e) => { e.preventDefault(); $('a-right').classList.add('down'); });
   $('a-right').addEventListener('pointerup', () => { $('a-right').classList.remove('down'); tapKey('Mouse1'); tick(); });
   $('a-right').addEventListener('pointercancel', () => $('a-right').classList.remove('down'));
+  // Keep aiming: the pointer follows the phone without holding the air area, until it is turned off.
+  // Turning it on starts from where the phone points now; turned off, the next motion event recenters.
+  const keepBtn = $('a-keep');
+  const keepShow = () => { keepBtn.classList.toggle('on', keepAiming); keepBtn.setAttribute('aria-pressed', keepAiming ? 'true' : 'false'); };
+  keepBtn.addEventListener('click', () => {
+    keepAiming = !keepAiming;
+    if (keepAiming) { airDx = airDy = 0; motionAt = performance.now(); }
+    keepShow();
+    tick();
+  });
+  keepShow();
   bindScrollStrip($('air-wheel'), scroll);
 
   // ---- presentation remote ----
