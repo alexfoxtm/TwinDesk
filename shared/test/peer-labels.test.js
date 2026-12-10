@@ -109,7 +109,7 @@ function renderer(entry) {
   const def = { ...UI.tabs.find((tab) => tab.id === (mac ? 'share' : 'pc-mac')), build() {} };
   const offline = mac ? { macName: me, paired: [peer] } : { device: { name: me }, peer, link: { state: 'idle' } };
   const online = mac ? { ...offline, client: peer } : { ...offline, link: { state: 'connected' } };
-  return { UI, ctx, def, mac, mesh, offline, online, pages };
+  return { UI, ctx, def, mac, mesh, offline, online, pages, source };
 }
 
 test('Share screen uses the localized computer name while disconnected in every desktop entry', () => {
@@ -165,5 +165,26 @@ test('Connecting and disconnecting refresh peer text while preserving literal ho
     ctx.render(offline);
     assert.equal(localLabel.textContent, '本机', entry);
     assert.equal(description.textContent, disconnectedText, entry);
+  }
+});
+
+test('A device named {me} keeps its name in the Windows and Linux notifications row title', () => {
+  for (const entry of entries.filter((name) => !name.startsWith('mac/'))) {
+    const { UI, ctx, source } = renderer(entry);
+    vm.runInContext(source(/(^|\/)ui-web\.js$/), ctx);
+    const def = UI.tabs.find((tab) => tab.id === 'wd-notifications');
+    const page = UI.el('section');
+    const render = def.build(page, page);
+    UI.webDev = 'w1';
+    render({ web: { cfg: {}, devices: [{ id: 'w1', name: '{me}', notifs: true, allow: {} }] } });
+    UI.fillTree(page); // what windows/app.js and linux/app.js run after a page's render
+    const [title] = page.querySelectorAll('span').filter((span) => span.className === 'label'
+      && span.parentElement.parentElement.querySelectorAll('input').length === 0);
+    assert.equal(title.textContent, t('On {name}', { name: '{me}' }), entry);
+    const row = title.parentElement.parentElement;
+    assert.equal(row.className, 'row', entry);
+    assert.ok(!('literal' in row.dataset), entry + ': the row itself stays unmarked');
+    assert.ok('literal' in title.dataset, entry + ': the title label carries the mark');
+    assert.ok(!('peer' in title.dataset), entry);
   }
 });

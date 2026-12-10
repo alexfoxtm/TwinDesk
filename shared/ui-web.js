@@ -722,6 +722,9 @@
         const devLabel = tr('On {name}', { name: d.name });
         if (devRow.setLabel) devRow.setLabel(devLabel);
         else devRow.label.textContent = devLabel;
+        // literal: the title carries the device's own name, so Windows and Linux UI.fillTree leaves a {me} in it as text.
+        // On the label only: the row's hint and controls keep their own marks.
+        devRow.label.dataset.literal = '';
         sendRow.setHint(tr('Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.', { name: d.name }));
         devRow.setHint(!d.notifs ? tr('Turned off on {name} (Notifications page)', { name: d.name }) : d.push && (d.alerts || {}).notifs ? tr('On, with alerts in the background') : tr('On. Shown while TwinDesk Web is open'));
       };
