@@ -868,7 +868,7 @@
   "Partially allowed. {ours}": "מאושר חלקית. {ours}",
   "Passed": "עבר",
   "Paste it in any app, or share it.": "הדבק בכל אפליקציה, או שתף.",
-  "Paste the files here, or save them to this device": "הדבק את הקבצים כאן, או שמור אותם במכשיר הזה",
+  "Paste the files here, or save them to this {device}": "הדבק את הקבצים כאן, או שמור אותם ב-{device} הזה",
   "Pause": "השהה",
   "Paused": "מושהה",
   "Paused while on the same Wi-Fi as {name}; resumes if Wi-Fi drops": "מושהה בזמן חיבור לאותה רשת Wi-Fi כמו {name}; יתחדש אם ה-Wi-Fi יתנתק",
