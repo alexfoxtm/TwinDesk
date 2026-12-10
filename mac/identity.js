@@ -1,29 +1,146 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Mac's identity: macId/macName in settings.json, a self-signed TLS cert and its fingerprint.
+// The private key is sealed with Electron safeStorage (macOS Keychain-backed) in identity/key.enc,
+// never kept in a plain file: a key left in identity/key.pem is migrated on the next start.
 'use strict';
 
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const { execFileSync } = require('child_process');
 const P = require('../shared/protocol.js');
 const store = require('./store');
 
-function ensureCert() {
-  const dir = store.filePath('identity');
-  const key = store.filePath('identity/key.pem');
-  const cert = store.filePath('identity/cert.pem');
-  if (!fs.existsSync(key) || !fs.existsSync(cert)) {
-    fs.mkdirSync(dir, { recursive: true });
+const dir = () => store.filePath('identity');
+const certPath = () => store.filePath('identity/cert.pem');
+const sealedPath = () => store.filePath('identity/key.enc');
+const legacyPath = () => store.filePath('identity/key.pem');
+
+// safeStorage keeps its own master key in the macOS Keychain; the sealed key is useless without it.
+function secure() {
+  const { safeStorage } = require('electron');
+  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+    throw new Error('the macOS Keychain is not available, so the identity key cannot be stored safely');
+  }
+  return safeStorage;
+}
+
+function readText(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+// The sealed key, decrypted, or null when none is stored yet. A stored key that cannot be read is an
+// error, not "missing": making a new one would quietly change this Mac's identity and break pairing.
+// load() runs once at start, before any window, so the synchronous Keychain read has no live session
+// to freeze (unlike mac/smb.js, which decrypts while the app is running).
+function readSealedKey() {
+  const sealed = readText(sealedPath());
+  if (!sealed || !sealed.trim()) return null;
+  try {
+    return secure().decryptString(Buffer.from(sealed.trim(), 'base64'));
+  } catch (e) {
+    throw new Error(`the identity key in the Keychain could not be read: ${e.message}`);
+  }
+}
+
+function writeSealedKey(keyPem) {
+  const sealed = secure().encryptString(keyPem).toString('base64');
+  const target = sealedPath();
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(path.dirname(target), 0o700); } catch (_) { /* best effort */ }
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, sealed, { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, target);
+}
+
+function writeCert(certPem) {
+  const target = certPath();
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, certPem, { mode: 0o644 });
+  fs.renameSync(tmp, target);
+}
+
+// A plain key file from an older build: seal it first, then remove it. If sealing fails the file stays.
+function migrateLegacyKey() {
+  const pem = readText(legacyPath());
+  if (!pem) return null;
+  try { crypto.createPrivateKey(pem); } catch (e) { throw new Error(`${legacyPath()} is not a usable private key: ${e.message}`); }
+  writeSealedKey(pem);
+  removeLegacyKey();
+  return pem;
+}
+
+function removeLegacyKey() {
+  try {
+    const size = fs.statSync(legacyPath()).size;
+    fs.writeFileSync(legacyPath(), Buffer.alloc(size), { mode: 0o600 }); // best effort; the filesystem may keep old blocks
+  } catch (_) { /* already gone */ }
+  fs.rmSync(legacyPath(), { force: true });
+}
+
+function inTempDir(fn) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-identity-'));
+  try {
+    return fn(tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// A new self-signed key and certificate, made outside the profile so only the sealed result is kept.
+function makePair() {
+  return inTempDir((tmp) => {
+    const keyFile = path.join(tmp, 'key.pem');
+    const certFile = path.join(tmp, 'cert.pem');
     execFileSync(
       '/usr/bin/openssl',
-      ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
+      ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyFile, '-out', certFile,
         '-days', '3650', '-subj', '/CN=MacShare'],
       { stdio: 'ignore' },
     );
-    fs.chmodSync(key, 0o600);
+    return { keyPem: fs.readFileSync(keyFile, 'utf8'), certPem: fs.readFileSync(certFile, 'utf8') };
+  });
+}
+
+// A certificate for a key we already hold (the cert file was lost or removed).
+function makeCert(keyPem) {
+  return inTempDir((tmp) => {
+    const keyFile = path.join(tmp, 'key.pem');
+    const certFile = path.join(tmp, 'cert.pem');
+    fs.writeFileSync(keyFile, keyPem, { mode: 0o600 });
+    execFileSync(
+      '/usr/bin/openssl',
+      ['req', '-x509', '-new', '-key', keyFile, '-out', certFile, '-days', '3650', '-subj', '/CN=MacShare'],
+      { stdio: 'ignore' },
+    );
+    return fs.readFileSync(certFile, 'utf8');
+  });
+}
+
+function ensureCert() {
+  let keyPem = readSealedKey();
+  if (keyPem) removeLegacyKey(); // a crash between sealing and deleting must not leave the plain key
+  else keyPem = migrateLegacyKey();
+  let certPem = readText(certPath());
+
+  if (keyPem && certPem) return { keyPem, certPem };
+
+  fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
+  if (keyPem) {
+    certPem = makeCert(keyPem);
+  } else {
+    ({ keyPem, certPem } = makePair());
+    writeSealedKey(keyPem);
   }
-  return { keyPem: fs.readFileSync(key, 'utf8'), certPem: fs.readFileSync(cert, 'utf8') };
+  writeCert(certPem);
+  return { keyPem, certPem };
 }
 
 // Returns {macId, macName, keyPem, certPem, fp}. Persists a new macId in settings if needed.
