@@ -311,7 +311,11 @@ class PhoneViews extends EventEmitter {
     if (this.cableFor && ios) {
       const c = this.cableFor(cur.deviceId);
       if (c && c.relay) {
-        return void this._open({ kind: 'screen', relay: { ...c.relay, name: cur.name }, title: o.title || cur.name, titleKey: o.titleKey || '', width: o.width || 397, height: o.height || 860, opts: {} });
+        const { width, height } = this._iosSize(o);
+        // _open adds the Bottom bar below the picture: take it out of the picture first, so the
+        // window content stays within the work area's budget (min(860, work.height - 80)).
+        const bar = this._controls(true) === 'bottom' ? BOTTOM_NAV : 0;
+        return void this._open({ kind: 'screen', relay: { ...c.relay, name: cur.name }, title: o.title || cur.name, titleKey: o.titleKey || '', width, height: o.height || height - bar, opts: {} });
       }
       if (c) {
         if (this.onUsbScreen) this.onUsbScreen(c.udid);

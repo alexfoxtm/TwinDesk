@@ -124,6 +124,29 @@ test('the current Galaxy app follows unfolding with app auto-rotation off', () =
   assert.match(opened.opts.newDisplay, /^1600x1664\/320$/);
 });
 
+test('a relayed iPhone fits an 880 px work area, with or without the Bottom bar', async () => {
+  const relayWindowHeight = async (controls) => {
+    const { views, peer, settings } = fixture();
+    views._start = async () => {};
+    settings.phone.controls = controls;
+    peer.os = 'ios';
+    views.cableFor = () => ({ relay: { id: `relay-${controls}`, host: 'fixture' }, name: 'iPhone' });
+    const workHeight = work.height;
+    work.height = 880;
+    try {
+      await views.openIosScreen();
+    } finally {
+      work.height = workHeight;
+    }
+    const view = [...views.views.values()].at(-1);
+    return { window: view.win.bounds.height, picture: view.win.bounds.height - view.bottomNav };
+  };
+  // min(860, 880 - 80) = 800: the picture, plus the 36 px bar _open adds under it.
+  assert.deepEqual(await relayWindowHeight('bottom'), { window: 800, picture: 764 });
+  assert.deepEqual(await relayWindowHeight('top'), { window: 800, picture: 800 });
+  assert.deepEqual(await relayWindowHeight('side'), { window: 800, picture: 800 });
+});
+
 test('stale sockets, other phones and stopped streams cannot reshape the app', () => {
   const f = fixture();
   const inner = { w: 2076, h: 2152 };
