@@ -1209,7 +1209,7 @@
   "{name} sees it as “TwinDesk Gamepad”, an Xbox 360 controller": "{name} onu Xbox 360 kumandası olan “TwinDesk Gamepad” olarak görür",
   "{name} sees {me} as “TwinDesk Gamepad”, a Bluetooth game controller": "{name}, {me} cihazını Bluetooth oyun kumandası olan “TwinDesk Gamepad” olarak görür",
   "{name} starts Share Screen in TwinDesk, then you tap View.": "{name} TwinDesk’te Ekranı Paylaş’ı başlatır, sonra siz Görüntüle’ye dokunursunuz.",
-  "{name} uses it to show this screen, control this device with its mouse and keyboard, and play sound. ": "{name} bunu bu ekranı göstermek, bu cihazı faresi ve klavyesiyle kontrol etmek ve ses çalmak için kullanır.",
+  "{name} uses it to show this screen, control this {device} with its mouse and keyboard, and play sound. ": "{name} bunu bu ekranı göstermek, faresi ve klavyesiyle bu {device} üzerinde kontrol sağlamak ve ses çalmak için kullanır. ",
   "{name} wants to connect": "{name} bağlanmak istiyor",
   "{name} wants to hear audio from this phone": "{name} bu telefondan ses duymak istiyor",
   "{name} wants to pair": "{name} eşleşmek istiyor",

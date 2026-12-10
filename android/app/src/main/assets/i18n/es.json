@@ -1585,7 +1585,7 @@
   "{name} sees {me} as “TwinDesk Gamepad”, a Bluetooth game controller": "{name} ve {me} como «TwinDesk Gamepad», un mando de juegos Bluetooth",
   "{name} shows a notification when the camera takes one. Only how many is sent, never the picture.": "{name} muestra un aviso cuando la cámara toma una foto o graba un vídeo. Solo se envía la cantidad de capturas.",
   "{name} starts Share Screen in TwinDesk, then you tap View.": "{name} inicia Compartir pantalla en TwinDesk y luego tocas Ver.",
-  "{name} uses it to show this screen, control this device with its mouse and keyboard, and play sound. ": "{name} lo usa para mostrar esta pantalla, controlar este dispositivo con su ratón y teclado, y reproducir sonido. ",
+  "{name} uses it to show this screen, control this {device} with its mouse and keyboard, and play sound. ": "{name} lo usa para mostrar esta pantalla, controlar este {device} con su ratón y teclado, y reproducir sonido. ",
   "{name} wants to connect": "{name} quiere conectarse",
   "{name} wants to hear audio from this phone": "{name} quiere oír el audio de este teléfono",
   "{name} wants to pair": "{name} quiere vincularse",

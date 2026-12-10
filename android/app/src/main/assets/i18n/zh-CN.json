@@ -1209,7 +1209,7 @@
   "{name} sees it as “TwinDesk Gamepad”, an Xbox 360 controller": "{name} 将其识别为“TwinDesk Gamepad”，一个 Xbox 360 控制器",
   "{name} sees {me} as “TwinDesk Gamepad”, a Bluetooth game controller": "{name} 将 {me} 识别为“TwinDesk Gamepad”，一个蓝牙游戏控制器",
   "{name} starts Share Screen in TwinDesk, then you tap View.": "{name} 在 TwinDesk 中开始“共享屏幕”，然后你点按“查看”。",
-  "{name} uses it to show this screen, control this device with its mouse and keyboard, and play sound. ": "{name} 用它来显示此屏幕、用其鼠标和键盘控制此设备并播放声音。",
+  "{name} uses it to show this screen, control this {device} with its mouse and keyboard, and play sound. ": "{name} 用它来显示此屏幕、用其鼠标和键盘控制此 {device} 并播放声音。",
   "{name} wants to connect": "{name} 想要连接",
   "{name} wants to hear audio from this phone": "{name} 想收听来自这台手机的音频",
   "{name} wants to pair": "{name} 请求配对",

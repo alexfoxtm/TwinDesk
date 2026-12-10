@@ -422,7 +422,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             title = { Text(tr("Turn on wireless debugging"), color = pal.text) },
             text = {
                 Text(
-                    tr("{name} uses it to show this screen, control this device with its mouse and keyboard, and play sound. ", "name" to name) +
+                    tr("{name} uses it to show this screen, control this {device} with its mouse and keyboard, and play sound. ", "name" to name, "device" to "phone") +
                         tr("Some phones (MIUI, HyperOS) turn it off after a network change, screen lock or restart.\n\n") +
                         tr("Developer options will open. Turn on USB debugging and Wireless debugging, then return to TwinDesk."),
                     color = pal.muted,
