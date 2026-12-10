@@ -630,6 +630,6 @@ window.TwinDeskWeb = { lang: 'he', messages: {
   "{name} · Not reachable": "{name} · לא זמין",
   "{name}’s clipboard": "לוח ההעתקה של {name}",
   "{sent} of {size}": "{sent} מתוך {size}",
-  "{what} and {last} are turned off for this {device} on {name}. Turn them on in TwinDesk there, on this device’s page.": "{what} ו-{last} במצב כבוי עבור {device} זה ב-{name}. הפעל אותם שם ב-TwinDesk, בעמוד של מכשיר זה.",
-  "{what} is turned off for this {device} on {name}. Turn it on in TwinDesk there, on this device’s page.": "{what} במצב כבוי עבור {device} זה ב-{name}. הפעל זאת שם ב-TwinDesk, בעמוד של מכשיר זה.",
+  "{what} and {last} are turned off for this {device} on {name}. Turn them on in TwinDesk there, on this {device}’s page.": "{what} ו-{last} במצב כבוי עבור {device} זה ב-{name}. הפעל אותם שם ב-TwinDesk, בעמוד של {device} זה.",
+  "{what} is turned off for this {device} on {name}. Turn it on in TwinDesk there, on this {device}’s page.": "{what} במצב כבוי עבור {device} זה ב-{name}. הפעל זאת שם ב-TwinDesk, בעמוד של {device} זה.",
 } };
