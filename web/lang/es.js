@@ -322,7 +322,7 @@ window.TwinDeskWeb = { lang: 'es', messages: {
   "Pairing code": "Código de vinculación",
   "Password": "Contraseña",
   "Paste": "Pegar",
-  "Paste from this device": "Pegar desde este dispositivo",
+  "Paste from this {device}": "Pegar desde este {device}",
   "Paste into the text box, then tap Send": "Pega en el cuadro de texto y toca Enviar",
   "Photos and videos": "Fotos y vídeos",
   "Play the computer’s audio with the video": "Reproducir el audio del equipo con el vídeo",

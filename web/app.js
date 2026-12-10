@@ -1935,7 +1935,7 @@
     const hist = el('div', { class: 'card' });
     const histWrap = el('div', { class: 'card-wrap' }, [el('div', { class: 'card-title', text: tr('History') }), hist]);
     const onPc = card('', [el('div', { class: 'pad16' }, [text, btn(tr('Copy'), () => copy(S.clip.text), 'soft big', 'copy')])], when);
-    const toPc = card('', [el('div', { class: 'pad16' }, [box, el('div', { class: 'two' }, [btn(tr('Paste from this device'), () => pastePhone(), '', 'clipboard'), sendB])])]);
+    const toPc = card('', [el('div', { class: 'pad16' }, [box, el('div', { class: 'two' }, [btn(tr('Paste from this {device}', { device: ME.kind }), () => pastePhone(), '', 'clipboard'), sendB])])]);
     const tip = row(ME.apple ? tr('Copy with Back Tap') : tr('Clipboard alerts'), ME.apple ? tr('Set up a shortcut to copy the computer’s clipboard with a double tap on the back of your iPhone') : tr('Get notified when something is copied on the computer'), [chev()], () => go(ME.apple ? 'shortcuts' : 'background'));
     page.append(hd, onPc, toPc, histWrap, card('', [tip]));
     return () => {

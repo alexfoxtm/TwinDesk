@@ -317,7 +317,7 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Pairing code": "Eşleme kodu",
   "Password": "Parola",
   "Paste": "Yapıştır",
-  "Paste from this device": "Bu cihazdan yapıştır",
+  "Paste from this {device}": "Bu {device} üzerinden yapıştır",
   "Paste into the text box, then tap Send": "Metin kutusuna yapıştırın, sonra Gönder’e dokunun",
   "Photos and videos": "Fotoğraflar ve videolar",
   "Play the computer’s audio with the video": "Bilgisayarın sesini videoyla birlikte çal",

@@ -317,7 +317,7 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Pairing code": "Код сопряжения",
   "Password": "Пароль",
   "Paste": "Вставить",
-  "Paste from this device": "Вставить с этого устройства",
+  "Paste from this {device}": "Вставить с этого {device}",
   "Paste into the text box, then tap Send": "Вставьте в текстовое поле и нажмите «Отправить»",
   "Photos and videos": "Фото и видео",
   "Play the computer’s audio with the video": "Воспроизводить звук компьютера вместе с видео",
