@@ -117,7 +117,7 @@ struct SignerView: View {
         let f = s.facts
         let mine = s.apps.first { $0.twindesk }
         return VStack(alignment: .leading, spacing: 12) {
-            CardHeader(symbol: "signature", color: Page.signing.color, title: tr("TwinDesk on this device"),
+            CardHeader(symbol: "signature", color: Page.signing.color, title: tr("TwinDesk on this {device}", ["device": Device.word]),
                        detail: mine.map { left($0.expires) } ?? "")
             if f.signedIn {
                 Text(tr("Signed in as {account}. Apple’s session lasts until {date}.", ["account": f.email, "date": day(f.until / 1000)]))
@@ -126,7 +126,7 @@ struct SignerView: View {
                 Text(tr("Not signed in.")).font(.caption).foregroundStyle(.secondary)
             }
             if !s.seen {
-                Text(tr("{name} doesn’t see this device for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.", ["name": pc]))
+                Text(tr("{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.", ["name": pc, "device": Device.word]))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if f.signedIn && !s.running {
@@ -296,7 +296,7 @@ struct SignerView: View {
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ToggleRow(title: tr("Refresh automatically"), detail: tr("When {name} says an app here has few days left: by itself while this device is unlocked, else a notification to tap.", ["name": pc]),
+            ToggleRow(title: tr("Refresh automatically"), detail: tr("When {name} says an app here has few days left: by itself while this {device} is unlocked, else a notification to tap.", ["name": pc, "device": Device.word]),
                       on: Binding(get: { s.auto }, set: { s.auto = $0 }))
             if s.computerKeeps {
                 Label(tr("{name} keeps a copy of the signing session (switched on there).", ["name": pc]), systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
@@ -317,7 +317,7 @@ struct SignerView: View {
                 Group {
                     Text(tr("An app from outside the App Store runs for 7 days when it is signed with a free Apple ID, and then has to be signed again. AltStore and Sideloadly do that. This does the same from TwinDesk."))
                     Text(tr("The computer signs in to Apple with your Apple ID the way Xcode does, asks for a development certificate named “TwinDesk”, signs the app with it and installs it through the cable or Wi-Fi sync."))
-                    Text(tr("Your password is used once and kept nowhere. What is kept, in this device’s Keychain only, is Apple’s developer session (about a year; it can manage certificates and app IDs, not iCloud or purchases), the certificate’s key and a device identity. For each refresh they are sealed for the computer’s signing helper, which keeps nothing."))
+                    Text(tr("Your password is used once and kept nowhere. What is kept, in this {device}’s Keychain only, is Apple’s developer session (about a year; it can manage certificates and app IDs, not iCloud or purchases), the certificate’s key and a device identity. For each refresh they are sealed for the computer’s signing helper, which keeps nothing.", ["device": Device.word]))
                     Text(tr("The Apple ID and password go to Apple only. One more server is used, an “anisette” server ({server}), which Apple’s sign-in needs. It never gets the Apple ID or the password, but it does hold the identity Apple trusts after your verification code.", ["server": s.anisette]))
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -332,7 +332,7 @@ struct SignerView: View {
         case "cached": return tr("Using the TwinDesk copy stored on the computer…")
         case "download": return tr("Downloading TwinDesk…")
         case "signin": return tr("Signing in to Apple…")
-        case "find": return tr("Waiting for the computer to see this device…")
+        case "find": return tr("Waiting for the computer to see this {device}…", ["device": Device.word])
         case "session": return tr("Opening the Apple session…")
         case "register": return tr("Registering the device…")
         case "revoke": return tr("Revoking TwinDesk’s certificate…")
