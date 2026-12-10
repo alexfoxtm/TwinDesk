@@ -3685,5 +3685,6 @@
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, teclado e controle de jogo na página Remoto de {name}, e o ponteiro e o teclado no visualizador de tela dele.",
   "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Por perto via Bluetooth. Atualizar agora desperta o TwinDesk em {name}.",
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Quando sai uma nova versão, {computer} a assina e instala em {name} da mesma forma que uma renovação. O app e seus dados são mantidos.",
-  "Refresh from {name}": "Atualizar a partir de {name}"
+  "Refresh from {name}": "Atualizar a partir de {name}",
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "A resolução mais alta que {name} envia. Aplica-se na próxima vez que começar a compartilhar."
 });

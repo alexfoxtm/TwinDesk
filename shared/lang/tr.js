@@ -3108,5 +3108,6 @@
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "{name} üzerindeki Uzaktan sayfasında dokunmatik yüzey, klavye ve oyun kumandası; oradaki ekran görüntüleyicide işaretçi ve klavye.",
   "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Bluetooth ile yakında. Şimdi yenile, {name} üzerinde TwinDesk’i uyandırır.",
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "Yeni bir sürüm çıktığında {computer} onu imzalar ve yenilemedeki gibi {name} üzerine yükler. Uygulama ve verileri korunur.",
-  "Refresh from {name}": "{name} üzerinden yenile"
+  "Refresh from {name}": "{name} üzerinden yenile",
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} öğesinin gönderdiği en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır."
 });

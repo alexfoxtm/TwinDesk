@@ -3991,5 +3991,6 @@
   "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "משטח מגע, מקלדת ובקר משחק בעמוד שלט רחוק של {name}, וכן הסמן והמקלדת במציג המסך שלו.",
   "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "בקרבת מקום דרך Bluetooth. \"רענן עכשיו\" מעיר את TwinDesk ב-{name}.",
   "When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.": "כשיוצאת גרסה חדשה, {computer} חותם ומתקין אותה ב-{name} בדיוק כמו רענון. האפליקציה והנתונים שלה נשמרים.",
-  "Refresh from {name}": "רענון מ-{name}"
+  "Refresh from {name}": "רענון מ-{name}",
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "הרזולוציה המרבית ש-{name} שולח. תחול בפעם הבאה שיתחיל שיתוף.",
 });

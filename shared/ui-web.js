@@ -602,6 +602,7 @@
       const soundSw = allowSw('scrSound');
       const set = (k) => (v) => UI.webDev && api().webAllow({ id: UI.webDev, [k]: Number(v) });
       const resSel = UI.select ? UI.select([[0, tr('Automatic')], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']].map(([value, label]) => ({ value: String(value), label })), set('scrMaxH')) : null;
+      const resRow = resSel ? UI.row(tr('Maximum resolution'), tr('The highest resolution the device sends. Applies the next time it starts sharing.'), [resSel], { literalHint: true }) : null;
       const fpsSeg = UI.segmented ? UI.segmented([{ value: '0', label: tr('Auto') }, { value: '15', label: '15 fps' }, { value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }], set('scrFps')) : null;
       const showBtn = UI.button(tr('Show Window'), () => api().webShowScr && api().webShowScr(), 'small');
       const stopBtn = UI.button(tr('Stop'), () => UI.webDev && api().webStopCam({ id: UI.webDev, kind: 'scr' }), 'small');
@@ -617,7 +618,7 @@
           audioRow,
         ]),
         UI.card(tr('Quality'), [
-          resSel ? UI.row(tr('Maximum resolution'), tr('The highest resolution the device sends. Applies the next time it starts sharing.'), [resSel]) : null,
+          resRow,
           fpsSeg ? UI.row(tr('Frame rate'), tr('60 fps for video and animation, 15 fps for documents and slides on a weak network.'), [fpsSeg]) : null,
         ].filter(Boolean)),
         UI.card('', [howRow]),
@@ -631,6 +632,7 @@
         fullSw.set((d.allow || {}).scrFull === true);
         topSw.set((d.allow || {}).scrTop === true);
         if (resSel) resSel.set(String((d.allow || {}).scrMaxH || 0));
+        if (resRow) resRow.setHint(tr('The highest resolution {name} sends. Applies the next time it starts sharing.', { name: d.name }));
         if (fpsSeg) fpsSeg.set(String((d.allow || {}).scrFps || 0));
         const c = (W(s).cam || {}).scr;
         const mine = c && c.dev === d.id;
