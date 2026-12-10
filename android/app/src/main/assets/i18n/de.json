@@ -482,7 +482,7 @@
   "Hold here and point": "Hier halten und zeigen",
   "Hold the phone": "Smartphone halten",
   "Hold the phone sideways like a controller. The left stick acts as WASD and the right stick as the mouse. Customise buttons with Keys.": "Halte das Smartphone quer wie einen Controller. Der linke Stick wirkt als WASD, der rechte als Maus. Passe Tasten unter „Tasten“ an.",
-  "Hold the screen and point the phone: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Halte den Bildschirm gedrückt und richte das Smartphone aus: Der Zeiger folgt, wenn du es drehst. Tippe zum Klicken, halte „Linksklick“ zum Ziehen und wische über den Streifen zum Scrollen.",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Halte den Bildschirm gedrückt und richte das {device} aus: Der Zeiger folgt, wenn du es drehst. Tippe zum Klicken, halte „Linksklick“ zum Ziehen und wische über den Streifen zum Scrollen.",
   "Hold to point": "Zum Zeigen halten",
   "Hold to point the laser": "Halten, um mit dem Laser zu zeigen",
   "Home": "Home",
