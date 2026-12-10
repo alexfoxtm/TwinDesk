@@ -47,10 +47,12 @@ jobs:
           node mac/test/fork-isolation.js
           node mac/test/fork-ssh-isolation.test.js
 
-      - name: Mac phone tests
+      - name: Mac phone and menu bar tests
         run: |
           node mac/test/phoneview-minimized.js
+          node --test mac/test/phoneview-fold.js
           node mac/mesh/test/phones.test.js
+          node --test mac/test/menu-bar-title.test.js
 
       - name: Syntax check
         run: |
