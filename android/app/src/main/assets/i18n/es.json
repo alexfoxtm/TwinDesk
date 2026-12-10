@@ -426,7 +426,7 @@
   "Files and screens with {name} use Wi-Fi Direct. Tap to turn on Wi-Fi; no network connection is required.": "Los archivos y las pantallas con {name} usan Wi-Fi Direct. Toca para activar la Wi-Fi; no se necesita conexión de red.",
   "Files arriving from your computer": "Archivos que llegan de tu equipo",
   "Files copied with the shortcut, ready to paste or save": "Archivos copiados con el atajo, listos para pegar o guardar",
-  "Files dropped on this phone’s window on {name} are saved to this device": "Los archivos soltados en la ventana de este teléfono en {name} se guardan en este dispositivo",
+  "Files dropped on this phone’s window on {name} are saved to this {device}": "Los archivos soltados en la ventana de este teléfono en {name} se guardan en este {device}",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "Los archivos de {name} se guardan en Descargas › TwinDesk en este teléfono.",
   "Files on {name}": "Archivos en {name}",
   "Files with LocalSend-compatible apps": "Intercambiar archivos con apps compatibles con LocalSend",

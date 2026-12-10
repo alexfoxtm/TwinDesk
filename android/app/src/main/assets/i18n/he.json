@@ -444,7 +444,7 @@
   "Files and screens with {name} use Wi-Fi Direct. Tap to turn on Wi-Fi; no network connection is required.": "קבצים ומסכים עם {name} משתמשים ב-Wi-Fi Direct. הקש כדי להפעיל Wi-Fi; אין צורך בחיבור לרשת.",
   "Files arriving from your computer": "קבצים המגיעים מהמחשב שלך",
   "Files copied with the shortcut, ready to paste or save": "קבצים שהועתקו עם קיצור המקשים, מוכנים להדבקה או לשמירה",
-  "Files dropped on this phone’s window on {name} are saved to this device": "קבצים ששוחררו על חלון הטלפון הזה ב-{name} נשמרים במכשיר הזה",
+  "Files dropped on this phone’s window on {name} are saved to this {device}": "קבצים ששוחררו על חלון הטלפון הזה ב-{name} נשמרים ב-{device} הזה",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "קבצים מ-{name} נשמרים בתיקייה הורדות › TwinDesk בטלפון הזה.",
   "Files on {name}": "קבצים ב-{name}",
   "Files with LocalSend-compatible apps": "Files with LocalSend-compatible apps",

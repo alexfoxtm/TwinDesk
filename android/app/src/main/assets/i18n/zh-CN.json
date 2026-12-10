@@ -324,7 +324,7 @@
   "Files and screens with {name} use Wi-Fi Direct. Tap to turn on Wi-Fi; no network connection is required.": "与 {name} 之间的文件和屏幕使用 WLAN 直连。点按即可打开 Wi-Fi；不需要连接网络。",
   "Files arriving from your computer": "来自电脑的文件",
   "Files copied with the shortcut, ready to paste or save": "用快捷键复制的文件，可直接粘贴或保存",
-  "Files dropped on this phone’s window on {name} are saved to this device": "拖放到 {name} 上此手机窗口的文件会保存到此设备",
+  "Files dropped on this phone’s window on {name} are saved to this {device}": "拖放到 {name} 上此手机窗口的文件会保存到此 {device}",
   "Files from {name} are saved to Downloads › TwinDesk on this phone.": "来自 {name} 的文件会保存到此手机的“下载 › TwinDesk”。",
   "Files on {name}": "{name} 上的文件",
   "Files you drag to this {device} are saved in Downloads › TwinDesk": "拖到此 {device} 的文件会保存在“下载 › TwinDesk”",
