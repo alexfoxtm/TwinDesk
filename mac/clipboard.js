@@ -330,6 +330,11 @@ class Clipboard extends EventEmitter {
       return this._skip(`skipped ${Math.round(Buffer.byteLength(text, 'utf8') / 1024)} KB (over ${c.maxKB} KB)`);
     }
     this.images.text();
+    return this._keepSentText(ctx, text);
+  }
+
+  // A text copy that reached the other device is named in Recent. One that did not is not a row.
+  _keepSentText(ctx, text) {
     if (!this.server.send(ctx, { t: P.T.CLIP, text })) return this._skip('the copy didn’t reach the device');
     this.lastSent = text;
     this.lastReceived = null;
@@ -451,7 +456,11 @@ class Clipboard extends EventEmitter {
     if (!this._queueEnabled() || !this._outboundIs(ctx, ws) || this.queueOwner?.ctx !== ctx) return;
     const m = this.queue.take();
     if (!m) return;
-    if (!this.server.send(ctx, m)) return;
+    if (!this.server.send(ctx, m)) {
+      // Same as Windows and Linux: a failed flush puts the copies back. They were already off the queue.
+      for (const x of m.items) this.queue.add(x.text, this.cfg.maxKB);
+      return;
+    }
     for (const x of m.items) this._remember('out', x.text, x.at, [ctx.name]);
     this.emit('change');
   }

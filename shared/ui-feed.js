@@ -15,6 +15,14 @@
 
 (function () {
   const t = (k, v) => I18n.t(k, v);
+  // Out rows name who took the copy. No recorded names (an older item) stays "Copied here",
+  // never the device selected now.
+  UI.clipRecipientLabel = (h, peerName) => {
+    const out = h && h.dir === 'out';
+    const to = out && Array.isArray(h.to) ? h.to.filter(Boolean) : [];
+    if (out) return to.length ? t('To {name}', { name: to.join(', ') }) : t('Copied here');
+    return (h && h.from) || peerName;
+  };
   const el = (...a) => UI.el(...a);
   const OSNAME = { mac: 'Mac', win: 'Windows', linux: 'Linux', android: 'Android', ios: 'iPhone', ipados: 'iPad' };
   const ICON = {
@@ -240,9 +248,7 @@
     const clock = (at) => (UI.clock ? UI.clock(at) : new Date(at).toLocaleDateString());
 
     function clipBubble(h, i, s) {
-      const out = h.dir === 'out';
-      const to = out && Array.isArray(h.to) ? h.to.filter(Boolean) : [];
-      const label = out ? (to.length ? t('To {name}', { name: to.join(', ') }) : t('Copied here')) : (h.from || UI.peer(s).name);
+      const label = UI.clipRecipientLabel(h, UI.peer(s).name);
       const kids = [el('div', { class: 'hub-from', text: label })];
       if (h.image && h.image.thumb) kids.push(el('img', { class: 'hub-pic', src: h.image.thumb, alt: '' }));
       kids.push(el('div', { class: 'hub-text' + (h.image ? ' hint' : ''), text: h.image ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` : (h.text || '').trim() || t('(whitespace)') }));
