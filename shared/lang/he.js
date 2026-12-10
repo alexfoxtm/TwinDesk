@@ -3056,7 +3056,7 @@
   "Failed: {reason}": "נכשל: {reason}",
   "Fewer controls": "פחות פקדים",
   "File or folder": "קובץ או תיקייה",
-  "File transfer is turned off for this device": "העברת קבצים כבויה עבור מכשיר זה",
+  "File transfer is turned off for {name}": "העברת קבצים כבויה עבור {name}",
   "Files appear on the device’s Files page until they are saved.": "קבצים מופיעים בעמוד הקבצים של המכשיר עד שהם נשמרים.",
   "Find": "חיפוש",
   "Finish": "סיום",
