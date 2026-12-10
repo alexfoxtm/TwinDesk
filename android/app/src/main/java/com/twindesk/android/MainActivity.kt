@@ -2428,7 +2428,7 @@ private fun GeneralPage(core: Core, v: Int) {
     val sections = listOf(
         SettingsSection("general", tr("General"), tr("Startup, this device, page order, modules and notification"), Ico.general, listOf(Color(0xFFAEAEB2), Color(0xFF636366))),
         SettingsSection("connections", tr("Connections"), tr("Reconnecting, network, Bluetooth, paired computers and Tailscale"), Ico.link, listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF))),
-        SettingsSection("permissions", tr("Permissions"), tr("What TwinDesk may use on this device"), Ico.shield, listOf(Color(0xFF5EE07A), Color(0xFF30B94D))),
+        SettingsSection("permissions", tr("Permissions"), tr("What TwinDesk may use on this {device}", "device" to "phone"), Ico.shield, listOf(Color(0xFF5EE07A), Color(0xFF30B94D))),
         SettingsSection("unlock", tr("Unlock"), tr("Biometric unlock"), Ico.lock, listOf(Color(0xFFFFB340), Color(0xFFFF9500))),
         SettingsSection("security", tr("Security"), tr("Banking apps"), Ico.shield, listOf(Color(0xFFFF6961), Color(0xFFFF3B30))),
         SettingsSection("appearance", tr("Appearance"), tr("Theme, accent colour and language"), Ico.display, listOf(Color(0xFFBF5AF2), Color(0xFF5E5CE6))),
