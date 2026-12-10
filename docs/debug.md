@@ -27,40 +27,56 @@ one switch per paired computer (`mesh.debug.allow` in `multi.json`).
 ## Android app diagnostic logs
 
 On the phone, open **General › Diagnostics › Share TwinDesk diagnostic logs**. The switch is on by
-default, matching upstream's automatic collection. TwinDesk keeps timestamped app lifecycle and
-computer connection events in its private storage. It keeps three files of at most 64 KiB each and
-serves at most one request at a time and eight requests per second.
+default. TwinDesk keeps timestamped app lifecycle and computer connection events in its private
+storage, in up to three files of at most 64 KiB each.
 
 On a computer, open **Multi-device › Debug**, select the Android phone, then choose a file under
-**Logs**. The phone answers its current authenticated, paired macOS owner. The live TCP flow
-must use on-link private IPv4 over verified Wi-Fi or Ethernet. Linux and Windows sessions, USB
-(ADB reverse), and LAN routes with unavailable or inconclusive interface evidence continue to
-carry ordinary features.
-Another Mac directly connected to the phone’s owner can request logs over a verified LAN link.
-Both Macs verify the live TCP flow on their side of that link. The owner must grant that requester
-access in its Debug settings. The grant is bound to the pairing and is removed when the owner
-forgets or replaces it. Android log sharing
-requires an explicit role recorded at pairing on each side. Pair again to establish the role
-for an older pairing or a mesh introduction, then grant access in Debug if using a relay. The mesh
-roster advertises direct peers only, so other computers cannot discover the phone through an
-additional desktop.
+**Logs**. The owning Mac requires an authenticated phone session, an Android role recorded at
+pairing, and a current `phone.dbg.grant`. An unauthenticated phone, a non-Android pairing role, or a
+phone that advertises log capabilities without a grant is `unreachable`. An ordinary hello cannot
+establish a missing pairing-time role, and superseded pairing credentials cannot authorize
+diagnostic logs. Pair again if the pairing predates role recording or came from a mesh introduction.
 
-Turning the switch off stops sharing and collection immediately. TwinDesk saves the setting before
-confirming it and offers a retry if the save fails. The files stay on the phone and
-resume rotating when sharing is turned back on. A computer keeps any copies it already fetched in
-its Debug log folder. The files contain fixed TwinDesk event names and timestamps. Requests can list
-these files or read a bounded range with a positive length or tail size. Android screenshots,
-commands and other device diagnostics are outside this feature.
+The Mac requires on-link private IPv4 over verified Wi-Fi or Ethernet. It refuses off-link private
+addresses, on-link public addresses, and unavailable or inconclusive interface evidence. The macOS
+probe rejects a mismatched TCP port, a tunnel interface, and Bluetooth PAN. The probe supplies no
+interface evidence on Windows or Linux. A rejected interface probe or ADB reverse loopback blocks
+the log read while clipboard delivery still works. A `phone.wired` message leaves the loopback
+denial in place.
 
-The phone sends ordered `phone.dbg.grant` messages on the verified socket. An enable creates a
-fresh grant identifier and Off sends a null grant. The paired computer includes the grant and
-operation in every `phone.dbg` request and validates them in each `phone.dbg.res`. The owner relays
-validated metadata and bounded base64 bytes with `dbg.phone.req` and `dbg.phone.res` after checking
-the requester's grant and primary socket again. Older clients keep their existing session features.
+Another Mac directly connected to the owner can request logs. The mesh roster exposes the phone one
+hop from its owner. A requester with an additional desktop in between cannot reach it. Each Mac
+checks the live TCP flow on its end of the relay link. If either check fails, the request does not
+reach the phone. The requesting Mac needs a recorded pairing-time role on either pairing path.
+The owner refuses Windows and Linux log requesters even with Debug approval. Ordinary computer
+Debug remains available to those requesters. For a Mac requester without the owner's Debug grant,
+`hello` reports `allowed: false` and a log list request returns `not allowed`. Forgetting or
+replacing that pairing removes its approval.
+
+The switch controls collection and sharing. TwinDesk saves the setting and offers a retry if the
+save fails. The files stay on the phone and resume rotating when sharing is turned back on. A
+computer keeps any copies it already fetched in its Debug log folder. The files contain fixed
+TwinDesk event names and timestamps.
+
+The desktop supports `hello`, `files`, and `log` for this path. The file names are `TwinDesk.log`,
+`TwinDesk.log.1`, and `TwinDesk.log.2`. The desktop rejects `shot` as `unknown op`
+and rejects a zero-length range, a zero-byte tail, or a log filename with a trailing newline as
+`log unavailable`. Log requests use `phone.dbg` and `phone.dbg.res` between the owner and phone,
+and `dbg.phone.req` and `dbg.phone.res` between the two Macs. The owner rejects a phone read reply
+whose filename and offset differ from the request. The requesting Mac rejects relay replies with
+the wrong origin or operation, a different file or offset, noncanonical base64 padding, or a byte
+count that disagrees with the requested range. It also rejects a listing reply that carries bytes
+and reports a file over 64 KiB. File lists expose names and sizes and omit any supplied file paths.
+
+An in-flight read fails if the phone grant changes or the owner forgets the requester. The owner
+drops a queued reply if the requester's primary socket changes, even if the original socket comes
+back. An asynchronous LAN probe cannot authorize a request after its phone grant or observed
+socket route changes.
 
 ## Wire
 
-`shared/meshdebug.js`, on the hub's bus. An older app may ignore them. The paired computer answers Android log requests on the phone’s behalf.
+`shared/meshdebug.js`, on the hub's bus. An older app may ignore these messages.
+See [Android app diagnostic logs](#android-app-diagnostic-logs) for the phone-log messages.
 
 ```
 dbg.req {req, from, to, hops, op, args, bin? (put: a base64 piece of the file, at most 128 KB)}
@@ -151,28 +167,8 @@ installed is skipped. On Windows they're the app's own scripts (`windows/scripts
 
 ## Phones
 
-A phone has no Debug tab and isn't a computer of the mesh, so the computer an Android phone is
-connected to answers for it (`shared/phone-debug.js`, `meshdebug.js`'s `phone()`). That computer's
-own rules apply: whoever may debug it may debug its phones. The mesh's routing takes a request there,
-whichever computer that is now, and the answer comes back from the phone's id.
-
-| op | for a phone |
-|---|---|
-| `hello`, `status` | what that computer knows: `phone.info` (model, Android version, the app's version and caps, battery), the session, wireless debugging's state; `phone: true` and `through` (that computer's name) |
-| `files`, `log` | the app's own log: `TwinDesk.log` (and `.1`), asked over its session in pieces of 256 KB |
-| `shot` | the screen through `adb exec-out screencap`, only while wireless debugging (or the cable) is up |
-| the rest | `not on a phone` |
-
-The app keeps its log itself (`DebugLog.kt`): from each start, a `logcat` of its own process writes
-every tag, crashes too, into `filesDir/logs/TwinDesk.log`, rotated at 2 MB with one older file kept.
-An app reads only its own logcat, nothing of other apps. It says `debug.log` in `phone.info`'s caps;
-an older app has no log, and the computer says so without asking it.
-
-```
-phone.dbg {req, op: 'files'}                  -> phone.dbg.res {req, files: [{name, size}]}
-phone.dbg {req, op: 'read', name, from, len}  -> phone.dbg.res {req, data (base64), size}
-                                              -> phone.dbg.res {req, error}
-```
+A phone has no Debug tab. For [Android app diagnostic logs](#android-app-diagnostic-logs), the
+owning Mac handles Debug requests through `shared/phone-debug.js` and `shared/meshdebug.js`.
 
 ## Updating through the mesh
 
