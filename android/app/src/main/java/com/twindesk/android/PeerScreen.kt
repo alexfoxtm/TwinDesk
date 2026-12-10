@@ -432,7 +432,7 @@ class PeerGrantActivity : Activity() {
         val wantsAudio = PeerScreen.wantsAudio(peer)
         val audioAllowed = PeerScreen.canCaptureAudio(peer, this)
         if (wantsAudio && !audioAllowed) {
-            Toast.makeText(this, tr("Allow Microphone in General › Permissions to share this device’s sound"), Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Allow Microphone in General › Permissions to share this {device}’s sound", "device" to "phone"), Toast.LENGTH_LONG).show()
         }
         if (peer.connected && (audioAllowed || PeerScreen.screenActive)) ask() else finish()
     }

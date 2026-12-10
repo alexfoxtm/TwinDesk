@@ -1558,7 +1558,7 @@
   "Verified on this network": "Проверено в этой сети",
   "Checking availability…": "Проверка доступности…",
   "Record voice notes and share this device’s sound": "Запись голосовых заметок и передача звука этого устройства",
-  "Allow Microphone in General › Permissions to share this device’s sound": "Разрешите доступ к микрофону в разделе «Основные › Разрешения», чтобы передавать звук этого устройства",
+  "Allow Microphone in General › Permissions to share this {device}’s sound": "Разрешите доступ к микрофону в разделе «Основные › Разрешения», чтобы передавать звук этого {device}",
   "Microphone": "Микрофон",
   "Can’t pair over TwinDesk Network. Check that both devices are signed in and scan a fresh code.": "Не удалось выполнить сопряжение через сеть TwinDesk. Проверьте, что вход выполнен на обоих устройствах, и отсканируйте новый код.",
   "Network account": "Учётная запись сети",
