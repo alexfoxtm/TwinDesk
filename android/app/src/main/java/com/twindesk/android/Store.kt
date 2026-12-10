@@ -162,6 +162,11 @@ class Store(private val ctx: Context) {
 
     fun setFlag(key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
 
+    // General › Charging limit alert: 0 is off, else the battery percentage to alert at.
+    internal var chargeLimit: Int
+        get() = prefs.getInt("chargeLimit", 0)
+        set(percent) { prefs.edit().putInt("chargeLimit", percent).apply() }
+
     // Cable-only must be on disk before wireless teardown. apply() can die with the process first.
     fun commitFlag(key: String, on: Boolean): Boolean = prefs.edit().putBoolean(key, on).commit()
 

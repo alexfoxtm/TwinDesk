@@ -48,9 +48,21 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
+// Whether a battery reading just crossed the saved charging limit: only upward, only while
+// plugged in, and only with a limit set (0 is off). The first reading of a session has no
+// previous level, so a phone already above the limit does not alert. A level at or above the
+// limit is the crossing's end, so it does not repeat; dropping below arms it again.
+// Plugged, not Android's charging status: a phone held at its limit may report NOT_CHARGING,
+// and a level that rises must be charging anyway.
+internal fun chargeLimitReached(previous: Int?, current: Int?, plugged: Boolean, limit: Int): Boolean =
+    plugged && limit in 1..100 &&
+        previous != null && previous in 0 until limit &&
+        current != null && current in limit..100
+
 class PhoneInfo(core: Core) : Feature(core) {
     private var battery: Int? = null
     private var charging = false
+    private var lastChargeLevel: Int? = null // for the charging limit alert (chargeLimitReached)
     private var wallpaper: String? = null // data URL, made once per wallpaper change
     private var lastSent = ""
 
@@ -61,6 +73,13 @@ class PhoneInfo(core: Core) : Feature(core) {
                 val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
                 val b = if (level >= 0 && scale > 0) level * 100 / scale else null
                 val ch = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1).let { it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL }
+                if (b != null && b in 0..100) {
+                    val limit = core.store.chargeLimit
+                    val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                    val reached = chargeLimitReached(lastChargeLevel, b, plugged, limit)
+                    lastChargeLevel = b
+                    if (reached && !core.store.flag("exited", false)) Notify.chargeLimit(core.ctx, b)
+                }
                 if (b != battery || ch != charging) {
                     battery = b
                     charging = ch
