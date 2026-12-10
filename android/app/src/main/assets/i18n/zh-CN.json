@@ -53,7 +53,7 @@
   "Allow photo access": "允许访问照片",
   "Allow these permissions so this device and your computer work together. You can change them at any time in General.": "允许这些权限，让此设备与电脑协同工作。你可以随时在“通用”中更改。",
   "Allow {feature} for {name}": "为 {name} 允许{feature}",
-  "Allow {name} to hear audio from this device during screen share": "允许 {name} 在屏幕共享期间听到此设备的音频",
+  "Allow {name} to hear audio from this {device} during screen share": "允许 {name} 在屏幕共享期间听到此{device}的音频",
   "Allow {name} to pair with this phone. Both devices will show a code to confirm.": "允许 {name} 与这台手机配对。两台设备都会显示一个代码供确认。",
   "Allow “Show the pointer” in General to see the pointer from {name}.": "在“通用”中允许“显示指针”，以看到来自 {name} 的指针。",
   "Allowed": "已允许",

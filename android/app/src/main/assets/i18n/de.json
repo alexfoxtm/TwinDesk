@@ -75,7 +75,7 @@
   "Allow photo locations on the phone. Backup copies that location with the photo.": "Erlaube auf dem Smartphone den Zugriff auf Fotostandorte. Die Standortdaten werden mit dem Foto gesichert.",
   "Allow these permissions so this device and your computer work together. You can change them at any time in General.": "Erlaube diese Berechtigungen, damit dieses Gerät und dein Computer zusammenarbeiten. Du kannst sie jederzeit unter „Allgemein“ ändern.",
   "Allow {feature} for {name}": "{feature} für {name} erlauben",
-  "Allow {name} to hear audio from this device during screen share": "{name} erlauben, während der Bildschirmfreigabe Ton von diesem Gerät zu hören",
+  "Allow {name} to hear audio from this {device} during screen share": "{name} erlauben, während der Bildschirmfreigabe Ton von diesem {device} zu hören",
   "Allow {name} to pair with this phone. Both devices will show a code to confirm.": "Erlaube {name}, sich mit diesem Smartphone zu koppeln. Beide Geräte zeigen einen Code zur Bestätigung.",
   "Allow “Show the pointer” in General to see the pointer from {name}.": "Erlaube „Zeiger anzeigen“ unter „Allgemein“, um den Zeiger von {name} zu sehen.",
   "Allowed": "Erlaubt",

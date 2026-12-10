@@ -53,7 +53,7 @@
   "Allow photo access": "Fotoğraf erişimine izin ver",
   "Allow these permissions so this device and your computer work together. You can change them at any time in General.": "Bu cihaz ve bilgisayarınız birlikte çalışsın diye bu izinleri verin. Bunları istediğiniz zaman Genel’den değiştirebilirsiniz.",
   "Allow {feature} for {name}": "{name} için {feature} izni ver",
-  "Allow {name} to hear audio from this device during screen share": "Ekran paylaşımı sırasında {name} adlı kullanıcının bu cihazdaki sesleri duymasına izin ver",
+  "Allow {name} to hear audio from this {device} during screen share": "Ekran paylaşımı sırasında {name} adlı kullanıcının bu {device} üzerindeki sesleri duymasına izin ver",
   "Allow {name} to pair with this phone. Both devices will show a code to confirm.": "{name} bu telefonla eşleşsin mi? Onaylamak için iki cihaz da bir kod gösterecek.",
   "Allow “Show the pointer” in General to see the pointer from {name}.": "{name} işaretçisini görmek için Genel’de “İşaretçiyi göster”e izin verin.",
   "Allowed": "İzin verildi",
