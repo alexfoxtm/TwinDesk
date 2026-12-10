@@ -3096,5 +3096,7 @@
   "Includes this computer’s audio when {name} requests it.": "Includes this computer’s audio when {name} requests it.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.",
-  "Plays the shared tab or screen audio when {name} includes it.": "Plays the shared tab or screen audio when {name} includes it."
+  "Plays the shared tab or screen audio when {name} includes it.": "Plays the shared tab or screen audio when {name} includes it.",
+  "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.",
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share."
 });

@@ -3096,5 +3096,7 @@
   "Includes this computer’s audio when {name} requests it.": "当 {name} 请求时，包含此电脑的音频。",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "结束连接。{name} 仍保持配对，在其上点击“连接”后会重新连接。",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "通知会显示在 {name} 的“通知”页面，TwinDesk Web 在后台时则以提醒形式出现。{name} 可选择接收哪些类型的提醒。",
-  "Plays the shared tab or screen audio when {name} includes it.": "当 {name} 包含时，播放共享标签页或屏幕的音频。"
+  "Plays the shared tab or screen audio when {name} includes it.": "当 {name} 包含时，播放共享标签页或屏幕的音频。",
+  "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone 和 iPad 通过 AirPlay 共享屏幕：在 {name} 上打开“控制中心”›“屏幕镜像”，然后选择本机。",
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "在 {name} 上打开 TwinDesk Web 的“发送屏幕”，然后选择“开始演示”。浏览器会询问要共享哪个屏幕、窗口或标签页。"
 });

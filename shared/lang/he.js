@@ -3980,4 +3980,6 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "מסיים את החיבור. {name} נשאר מקושר ומתחבר מחדש בלחיצה על התחבר בו.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "התראות מופיעות בעמוד ההתראות של {name}, וכהתראות קופצות כש-TwinDesk Web נמצא ברקע. ב-{name} בוחרים על אילו סוגים לקבל התראה.",
   "Plays the shared tab or screen audio when {name} includes it.": "מנגן את השמע של הלשונית או המסך המשותפים כש-{name} כולל אותו.",
+  "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone ו-iPad משתפים את המסך שלהם עם AirPlay: ב-{name}, פתח את מרכז הבקרה › שיקוף מסך ובחר במחשב הזה.",
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "ב-{name}, פתח את שליחת מסך ב-TwinDesk Web ובחר התחל הצגה. הדפדפן ישאל איזה מסך, חלון או לשונית לשתף.",
 });

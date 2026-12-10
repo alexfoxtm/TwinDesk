@@ -3096,5 +3096,7 @@
   "Includes this computer’s audio when {name} requests it.": "{name} istediğinde bu bilgisayarın sesini dahil eder.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Bağlantıyı sonlandırır. {name} eşlenmiş kalır ve üzerinde Bağla'ya basıldığında yeniden bağlanır.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Bildirimler {name} üzerindeki Bildirimler sayfasında, TwinDesk Web arka plandayken de uyarı olarak görünür. Hangi türler için uyarı alacağını {name} seçer.",
-  "Plays the shared tab or screen audio when {name} includes it.": "{name} dahil ettiğinde paylaşılan sekmenin veya ekranın sesini çalar."
+  "Plays the shared tab or screen audio when {name} includes it.": "{name} dahil ettiğinde paylaşılan sekmenin veya ekranın sesini çalar.",
+  "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone ve iPad ekranlarını AirPlay ile paylaşır: {name} üzerinde Denetim Merkezi › Ekran Yansıtma’yı açın ve bu bilgisayarı seçin.",
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "{name} üzerinde TwinDesk Web’de Ekran gönder’i açın ve Sunmaya başla’yı seçin. Tarayıcı hangi ekranın, pencerenin veya sekmenin paylaşılacağını sorar."
 });
