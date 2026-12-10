@@ -666,6 +666,7 @@
         if (!d) return;
         setAll(d, [sw]);
         allowRow.label.textContent = tr('Allow {name} to control this computer', { name: d.name });
+        allowRow.label.dataset.literal = ''; // the device's own name is already in the label; fillTree must not rewrite a {me} in it
         allowRow.setHint(tr('Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.', { name: d.name }));
         const r = W(s).remote || {};
         const p = r.pad || {};
