@@ -905,7 +905,7 @@
   "Play the computer’s sound on the phone": "השמעת שמע המחשב בטלפון",
   "Play the phone’s sound on the computer": "השמעת שמע הטלפון במחשב",
   "Play this device’s sound on {name}": "נגן את השמע של המכשיר הזה ב-{name}",
-  "Play {device}’s sound on {name}": "נגן את השמע של המכשיר הזה ב-{name}",
+  "Play {device}’s sound on {name}": "נגן את השמע של {device} ב-{name}",
   "Play this phone’s sound on {name}": "נגן את השמע של הטלפון הזה ב-{name}",
   "Play {name}’s sound on this {device}": "השמע את השמע של {name} ב-{device} זה",
   "Play/Pause": "נגן/השהה",
