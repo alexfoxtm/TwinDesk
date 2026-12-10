@@ -3078,5 +3078,6 @@
   "Reverse direction": "Поменять направление",
   "Swap source and destination": "Поменять источник и назначение местами",
   "Delete portal": "Удалить портал",
-  "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере."
+  "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере.",
+  "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером"
 });

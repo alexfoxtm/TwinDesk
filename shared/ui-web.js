@@ -627,18 +627,20 @@
     desc: 'Use the device as a touchpad, keyboard and gamepad for this computer.',
     build(body) {
       const sw = allowSw('control');
+      const allowRow = UI.row(tr('Allow this device to control this computer'), tr('Touchpad, keyboard and gamepad on the device’s Remote page, and the pointer and keyboard in its screen viewer.'), [sw]);
       const stRow = UI.row(tr('Status'), '', [], { literalHint: true });
       const padSw = UI.switch((v) => api().webRemotePad && api().webRemotePad(v));
       const padRow = UI.row(tr('Real gamepad'), '', [padSw]);
       const padNote = UI.note ? UI.note('info', '') : null;
       body.append(
-        UI.card(tr('Remote'), [UI.row(tr('Allow this device to control this computer'), tr('Touchpad, keyboard and gamepad on the device’s Remote page, and the pointer and keyboard in its screen viewer.'), [sw]), stRow]),
+        UI.card(tr('Remote'), [allowRow, stRow]),
         UI.card(tr('Gamepad'), [padRow, padNote].filter(Boolean)),
       );
       return (s) => {
         const d = UI.webDevOf(s);
         if (!d) return;
         setAll(d, [sw]);
+        allowRow.label.textContent = tr('Allow {name} to control this computer', { name: d.name });
         const r = W(s).remote || {};
         const p = r.pad || {};
         padSw.set(!!p.on);
