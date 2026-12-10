@@ -3079,5 +3079,6 @@
   "Reverse direction": "Yönü ters çevir",
   "Swap source and destination": "Kaynak ve hedefi değiştir",
   "Delete portal": "Portalı sil",
-  "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir."
+  "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir.",
+  "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin"
 });

@@ -3966,4 +3966,5 @@
   "Swap source and destination": "החלף בין המקור ליעד",
   "Delete portal": "מחק שער",
   "Reverse is only available for local portals on this computer.": "היפוך זמין רק לשערים מקומיים במחשב זה.",
+  "Allow {name} to control this computer": "אפשר ל-{name} לשלוט במחשב זה",
 });

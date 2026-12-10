@@ -3079,5 +3079,6 @@
   "Reverse direction": "Invertir dirección",
   "Swap source and destination": "Intercambiar origen y destino",
   "Delete portal": "Eliminar portal",
-  "Reverse is only available for local portals on this computer.": "Invertir solo está disponible para portales locales en este equipo."
+  "Reverse is only available for local portals on this computer.": "Invertir solo está disponible para portales locales en este equipo.",
+  "Allow {name} to control this computer": "Permitir que {name} controle este equipo"
 });
