@@ -934,7 +934,7 @@
   "Reconnect in the background": "Im Hintergrund neu verbinden",
   "Reconnect paused": "Neu verbinden pausiert",
   "Reconnecting…": "Verbindet erneut …",
-  "Record voice notes and share this device’s sound": "Sprachnotizen aufnehmen und den Ton dieses Geräts teilen",
+  "Record voice notes and share this {device}’s sound": "Sprachnotizen aufnehmen und den Ton dieses {device} teilen",
   "Recording": "Aufnahme",
   "Records a voice note and sends it to the computer": "Nimmt eine Sprachnotiz auf und sendet sie an den Computer",
   "Refresh": "Aktualisieren",

@@ -85,7 +85,7 @@ object SetupCheck {
             Ico.bell, c(0xFFFF6961, 0xFFFF3B30), true,
             RuntimeGrant.notificationsEnabled(ctx),
         )
-        list += Item("microphone", tr("Microphone"), tr("Record voice notes and share this device’s sound"),
+        list += Item("microphone", tr("Microphone"), tr("Record voice notes and share this {device}’s sound", "device" to "phone"),
             Ico.mic, c(0xFF5AC8FA, 0xFF0A84FF), false, RuntimeGrant.granted(ctx, Manifest.permission.RECORD_AUDIO))
         if (core.notifs.supported) list += Item("listener", tr("Notification access"), tr("Show this device’s notifications on your computer"), Ico.bell, c(0xFFFFB340, 0xFFFF9500), true, core.notifs.hasAccess)
         list += Item("battery", tr("Run in the background"), tr("Lets your computer connect to this device at any time"), Ico.general, c(0xFFAEAEB2, 0xFF636366), true, pm.isIgnoringBatteryOptimizations(ctx.packageName))

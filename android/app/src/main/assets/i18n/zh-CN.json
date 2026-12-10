@@ -1558,7 +1558,7 @@
   "No reachable devices": "没有可连接的设备",
   "Verified on this network": "已在此网络上验证",
   "Checking availability…": "正在检查是否可连接…",
-  "Record voice notes and share this device’s sound": "录制语音留言并共享此设备的声音",
+  "Record voice notes and share this {device}’s sound": "录制语音留言并共享此 {device} 的声音",
   "Allow Microphone in General › Permissions to share this {device}’s sound": "在“通用 › 权限”中允许使用麦克风，即可共享此 {device} 的声音",
   "Microphone": "麦克风",
   "Can’t pair over TwinDesk Network. Check that both devices are signed in and scan a fresh code.": "无法通过 TwinDesk 网络配对。请确认两台设备均已登录，然后扫描新的二维码。",
