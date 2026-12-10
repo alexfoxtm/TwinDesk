@@ -1603,7 +1603,7 @@
   "{name} can now be unlocked from this phone. Key {fp}": "ניתן כעת לבטל את הנעילה של {name} מהטלפון הזה. מפתח {fp}",
   "{name} can’t do this.": "{name} לא יכול לבצע זאת.",
   "{name} can’t host Wi-Fi": "{name} לא יכול לארח Wi-Fi",
-  "{name} controls this device through wireless debugging, which is off. You can also choose Limited below.": "{name} שולט במכשיר זה דרך ניפוי שגיאות אלחוטי, שכרגע כבוי. תוכל גם לבחור במצב מוגבל למטה.",
+  "{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.": "{name} שולט ב-{device} הזה דרך ניפוי שגיאות אלחוטי, שכרגע כבוי. תוכל גם לבחור במצב מוגבל למטה.",
   "{name} couldn’t be silenced": "{name} couldn’t be silenced",
   "{name} didn’t answer over Bluetooth. Open TwinDesk on it, or put both on the same Wi-Fi, then Pair again.": "{name} לא ענה דרך Bluetooth. פתח בו את TwinDesk, או חבר את שניהם לאותה רשת Wi-Fi וקשר שוב.",
   "{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.": "{name} לא ענה. פתח בו את TwinDesk, או הפעל שם אירוח לטלפונים אחרים.",

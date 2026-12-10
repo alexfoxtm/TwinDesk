@@ -1546,7 +1546,7 @@
   "{name} can now be unlocked from this phone. Key {fp}": "{name} kann jetzt von diesem Smartphone aus entsperrt werden. Schlüssel {fp}",
   "{name} can’t do this.": "{name} kann das nicht.",
   "{name} can’t host Wi-Fi": "{name} kann kein WLAN bereitstellen",
-  "{name} controls this device through wireless debugging, which is off. You can also choose Limited below.": "{name} steuert dieses Gerät über kabelloses Debugging, das aus ist. Du kannst unten auch „Eingeschränkt“ wählen.",
+  "{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.": "{name} steuert dieses {device} über kabelloses Debugging, das aus ist. Du kannst unten auch „Eingeschränkt“ wählen.",
   "{name} couldn’t be silenced": "{name} konnte nicht stummgeschaltet werden",
   "{name} didn’t answer over Bluetooth. Open TwinDesk on it, or put both on the same Wi-Fi, then Pair again.": "{name} hat über Bluetooth nicht geantwortet. Öffne dort TwinDesk oder bringe beide ins selbe WLAN und kopple dann erneut.",
   "{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.": "{name} hat nicht geantwortet. Öffne dort TwinDesk oder schalte dort „Host für andere Smartphones“ ein.",

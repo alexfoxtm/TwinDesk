@@ -1176,7 +1176,7 @@
   "{name} can continue what you’re using": "{name} 可以继续你正在使用的内容",
   "{name} can’t do this.": "{name} 无法执行此操作。",
   "{name} can’t host Wi-Fi": "{name} 无法创建 Wi-Fi 热点",
-  "{name} controls this device through wireless debugging, which is off. You can also choose Limited below.": "{name} 通过无线调试控制此设备，但无线调试已关闭。你也可以在下方选择“受限”。",
+  "{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.": "{name} 通过无线调试控制此 {device}，但无线调试已关闭。你也可以在下方选择“受限”。",
   "{name} didn’t answer over Bluetooth. Open TwinDesk on it, or put both on the same Wi-Fi, then Pair again.": "{name} 未通过蓝牙响应。在其上打开 TwinDesk，或将两者连接到同一 Wi-Fi，然后重新配对。",
   "{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.": "{name} 没有响应。在其上打开 TwinDesk，或在那里开启“为其他手机提供连接”。",
   "{name} didn’t arrive": "{name} 未到达",
