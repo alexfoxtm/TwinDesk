@@ -1559,7 +1559,7 @@
   "Verified on this network": "Bu ağda doğrulandı",
   "Checking availability…": "Erişilebilirlik kontrol ediliyor…",
   "Record voice notes and share this device’s sound": "Sesli not kaydetmek ve bu cihazın sesini paylaşmak için",
-  "Allow Microphone in General › Permissions to share this {device}’s sound": "Bu {device} cihazının sesini paylaşmak için Genel › İzinler bölümünden mikrofona izin verin",
+  "Allow Microphone in General › Permissions to share this {device}’s sound": "Bu {device} sesini paylaşmak için Genel › İzinler bölümünden mikrofona izin verin",
   "Microphone": "Mikrofon",
   "Can’t pair over TwinDesk Network. Check that both devices are signed in and scan a fresh code.": "TwinDesk Ağı üzerinden eşleştirme yapılamadı. İki cihazda da oturum açıldığını kontrol edip yeni bir kod tarayın.",
   "Network account": "Ağ hesabı",
