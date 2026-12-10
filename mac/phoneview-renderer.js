@@ -439,6 +439,20 @@
   let rightDown = false;
   let rightDragging = false;
   let rightStart = null;
+  let lastDragOut = 0; // a held file leaving the picture: asked at most this often
+
+  // The pointer left the picture with the left button held (the phone may be dragging a file): ask
+  // main for a native drag. It starts one only when the phone named the file (phone.drag.file), so
+  // a gesture that names none does nothing, and an independent file offer is never used.
+  const dragOut = (e) => {
+    if ((kind !== 'screen' && kind !== 'app') || !down || (e.buttons & 1) === 0) return;
+    const r = canvas.getBoundingClientRect();
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return;
+    const now = performance.now();
+    if (now - lastDragOut < 250) return;
+    lastDragOut = now;
+    api.send({ t: 'dragOut' });
+  };
 
   // A touchscreen on this computer (#316): each finger is one of the phone's, so a tap taps, a swipe
   // swipes and two fingers pinch, without the mouse's right-click Back or hover. The canvas takes
@@ -477,6 +491,7 @@
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     down = true;
+    lastDragOut = 0;
     api.send({ t: 'touch', action: ACTION.DOWN, pointer: FINGER, ...at(e) });
   });
 
@@ -493,7 +508,7 @@
       }
       return;
     }
-    if (down) api.send({ t: 'touch', action: ACTION.MOVE, pointer: FINGER, ...at(e) });
+    if (down) { api.send({ t: 'touch', action: ACTION.MOVE, pointer: FINGER, ...at(e) }); dragOut(e); }
     else api.send({ t: 'touch', action: ACTION.HOVER_MOVE, pointer: -1, ...at(e) });
   });
 
@@ -536,6 +551,7 @@
   onAndroidPointer('pointerleave', (e) => {
     if (e.pointerType === 'touch') return;
     if (!down && !rightDown) api.send({ t: 'touch', action: ACTION.HOVER_EXIT, pointer: -1, ...at(e) });
+    else dragOut(e);
   });
   onAndroidPointer('contextmenu', (e) => e.preventDefault());
 

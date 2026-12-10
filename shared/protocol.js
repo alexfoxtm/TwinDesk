@@ -302,6 +302,7 @@
       // scrcpy's 12-byte packets. Only to a phone whose phone.info caps has 'mirror.native'.
       PHONE_MIRROR_WANT: 'phone.mirror.want', // computer->phone {on, key (a secret for the stream), maxSize, bitrate (b/s), fps} | {on, sync: true} (a keyframe now)
       PHONE_MIRROR_STATE: 'phone.mirror.state', // phone->computer {on, waiting (for Start on the phone), error, w, h (the picture), sw, sh (the screen, for phone.in)}
+      PHONE_DRAG_FILE: 'phone.drag.file', // phone->computer {name, data?}: the one file held by the drag in its mirror. data is its bytes, base64, written under this computer's temp directory. A path in the message is ignored. No name, or no data: nothing held, so no drag. An older phone sends nothing, and a file.offer is never used for this
       // A phone's screen through the computer that has it (an iPhone on its cable, an Android phone connected
       // to it), seen and used from another computer through it (shared/phone-relay.js; ios.* from when only
       // an iPhone came this way):
