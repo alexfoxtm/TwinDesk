@@ -77,7 +77,7 @@
   "Allow notifications in Android settings to receive task alerts.": "אפשר התראות בהגדרות Android כדי לקבל התראות על משימות.",
   "Allow photo access": "אפשר גישה לתמונות",
   "Allow photo locations on the phone. Backup copies that location with the photo.": "Allow photo locations on the phone. Backup copies that location with the photo.",
-  "Allow these permissions so this device and your computer work together. You can change them at any time in General.": "אפשר את ההרשאות האלה כדי שהמכשיר הזה והמחשב שלך יעבדו יחד. ניתן לשנות אותן בכל עת תחת כללי.",
+  "Allow these permissions so this {device} and your computer work together. You can change them at any time in General.": "אפשר את ההרשאות האלה כדי שה{device} הזה והמחשב שלך יעבדו יחד. ניתן לשנות אותן בכל עת תחת כללי.",
   "Allow {feature} for {name}": "לאפשר {feature} עבור {name}",
   "Allow {name} to hear audio from this {device} during screen share": "אפשר ל-{name} לשמוע שמע מה-{device} הזה במהלך שיתוף מסך",
   "Allow {name} to pair with this phone. Both devices will show a code to confirm.": "אפשר ל-{name} לקשר עם הטלפון הזה. בשני המכשירים יוצג קוד לאישור.",

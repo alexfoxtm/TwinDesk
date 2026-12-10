@@ -73,7 +73,7 @@
   "Allow notifications in Android settings to receive task alerts.": "Permite las notificaciones en los ajustes de Android para recibir avisos de tareas.",
   "Allow photo access": "Permitir acceso a fotos",
   "Allow photo locations on the phone. Backup copies that location with the photo.": "Permite el acceso a la ubicación de las fotos en el teléfono. La copia guarda la ubicación junto con cada foto.",
-  "Allow these permissions so this device and your computer work together. You can change them at any time in General.": "Concede estos permisos para que este dispositivo y tu equipo funcionen juntos. Puedes cambiarlos en cualquier momento en General.",
+  "Allow these permissions so this {device} and your computer work together. You can change them at any time in General.": "Concede estos permisos para que este {device} y tu equipo funcionen juntos. Puedes cambiarlos en cualquier momento en General.",
   "Allow {feature} for {name}": "Permitir {feature} para {name}",
   "Allow {name} to hear audio from this {device} during screen share": "Permitir que {name} oiga el audio de este {device} al compartir pantalla",
   "Allow {name} to pair with this phone. Both devices will show a code to confirm.": "Permite que {name} se vincule con este teléfono. Ambos dispositivos mostrarán un código para confirmar.",
