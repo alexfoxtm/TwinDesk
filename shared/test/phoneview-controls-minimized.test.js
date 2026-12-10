@@ -162,6 +162,7 @@ function testWindowControls() {
     loadFile(_file, { query } = {}) { this.query = query; }
     getContentSize() { return this.contentSize; }
     setContentSize(width, height) { this.contentSize = [width, height]; }
+    setAspectRatio(...args) { this.aspect = args; }
     isDestroyed() { return false; }
     isMinimized() { return this._min; }
     isNormal() { return !this._min; }
@@ -172,7 +173,11 @@ function testWindowControls() {
     setMenuBarVisibility() {}
     setAlwaysOnTop() {}
   }
+  class FakeSession extends EventEmitter {
+    async start() {} // no capture or device input
+  }
   Module._load = function (request, parent, isMain) {
+    if (request === './scrcpy' && parent.filename.endsWith('/linux/phoneview.js')) return { Session: FakeSession };
     if (request === 'electron') {
       return {
         app: { on() {}, getPath: () => '.', getLocale: () => 'en', isPackaged: true },
@@ -214,14 +219,20 @@ function testWindowControls() {
       bridge: Object.assign(new EventEmitter(), { serial: 'fixture', _tellPhone() {}, _sound() {} }),
       getSettings: () => ({ phone }),
     });
-    linux._start = async () => {}; // no capture or device input
-    const open = (kind) => linux._open({ kind, title: 'Phone', width: 400, height: 800, opts: {} }).win;
-    const mirror = open('screen');
-    const app = open('app');
-    const camera = open('camera');
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 836], 'Linux adds 36px below the phone picture');
-    assert.deepStrictEqual(app.getContentSize(), [400, 836], 'Linux app windows get the same 36px');
-    assert.deepStrictEqual(camera.getContentSize(), [400, 800], 'Linux camera has no bottom navigation');
+    const open = (kind) => linux._open({ kind, title: 'Phone', width: 400, height: 832, opts: {} });
+    const mirrorView = open('screen');
+    const appView = open('app');
+    const cameraView = open('camera');
+    const mirror = mirrorView.win;
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 868], 'Linux adds 36px below the phone picture');
+    assert.deepStrictEqual(appView.win.getContentSize(), [400, 868], 'Linux app windows get the same 36px');
+    assert.deepStrictEqual(cameraView.win.getContentSize(), [400, 832], 'Linux camera has no bottom navigation');
+
+    const picture = { width: 400, height: 800 };
+    for (const view of [mirrorView, appView, cameraView]) view.session.emit('size', picture);
+    assert.deepStrictEqual(mirror.aspect, [400 / 868], 'Linux locks the full content including both bars');
+    assert.strictEqual(appView.win.aspect, undefined, 'Linux app windows stay unlocked');
+    assert.deepStrictEqual(cameraView.win.aspect, [400 / 800], 'Linux camera keeps the picture ratio');
 
     const f = runRendererFixture('linux/phoneview-renderer.js', mirror.query.kind, `&controls=${mirror.query.controls}`);
     const navigation = ['back', 'home', 'recents'].map((key) => f.nodes[`b-${key}`]);
@@ -232,7 +243,8 @@ function testWindowControls() {
     mirror.webContents.emit('did-finish-load');
     phone.controls = 'top';
     linux.applyControls();
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 800], 'Linux restores the toolbar height');
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 832], 'Linux restores the toolbar height');
+    assert.deepStrictEqual(mirror.aspect, [400 / 800], 'Linux restores the toolbar-only aspect lock');
     const [channel, message] = mirror.webContents.sent.at(-1);
     assert.strictEqual(channel, 'phoneview:opts');
     f.recv('opts', message);
@@ -242,9 +254,16 @@ function testWindowControls() {
     mirror._min = true;
     phone.controls = 'bottom';
     linux.applyControls();
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 800], 'Linux waits to resize a minimized window');
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 832], 'Linux waits to resize a minimized window');
     mirror.restore();
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 836], 'Linux adds the pending bottom bar on restore');
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 868], 'Linux adds the pending bottom bar on restore');
+    assert.deepStrictEqual(mirror.aspect, [400 / 868], 'Linux updates the lock when the pending bar is added');
+
+    phone.autoRotate = false;
+    mirrorView.session.emit('size', { width: 800, height: 400 });
+    mirror.setContentSize(500, 1068);
+    mirror.emit('resize');
+    assert.deepStrictEqual(mirror.aspect, [500 / 1068], 'Linux updates the lock after a resize and retains the picture shape with auto-rotate off');
 
     f.recv('opts', { controls: 'bottom' });
     f.config();

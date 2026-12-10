@@ -24,6 +24,7 @@ const { KeyState, ANDROID } = require('./android-keys');
 const { MirrorSave } = require('../shared/mirror-save.js');
 
 const T = P.T;
+const TOOLBAR_HEIGHT = 32; // #bar height in phoneview.css
 const BOTTOM_NAV = 36; // #bottom-nav height in phoneview.css
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 let nextId = 1;
@@ -457,7 +458,10 @@ class PhoneViews extends EventEmitter {
     win.on('focus', () => this.emit('focus'));
     win.on('blur', () => this.emit('focus'));
     win.on('move', () => this.emit('focus')); // moved to or off the crossing side (#356)
-    win.on('resize', () => this.emit('focus'));
+    win.on('resize', () => {
+      if (v.bottomNav && win.isNormal()) this._lockScreenAspect(v);
+      this.emit('focus');
+    });
     // Its warnings in the log (a decoder that failed: the picture that never came).
     win.webContents.on('console-message', (e, level, message) => {
       const lvl = e && e.level !== undefined ? e.level : level;
@@ -507,7 +511,16 @@ class PhoneViews extends EventEmitter {
       this._send(v, 'phoneview:size', size);
       const auto = require('../shared/appturn.js').autoRotate(this.getSettings());
       if (v.kind === 'app') require('../shared/appturn.js').appSized(v, size, auto); // the app turned its display round (#258)
-      else if ((v.kind === 'camera' || auto || !v.shaped) && v.win && !v.win.isDestroyed()) v.win.setAspectRatio(size.width / size.height); // Auto-rotate off: the window keeps its shape
+      else if ((v.kind === 'camera' || auto || !v.shaped) && v.win && !v.win.isDestroyed()) {
+        // Auto-rotate off: keep the shape from the first size event.
+        const aspect = size.width / size.height;
+        if (v.kind === 'screen' && v.hasNavigation) {
+          v.pictureAspect = aspect;
+          this._lockScreenAspect(v);
+        } else {
+          v.win.setAspectRatio(aspect);
+        }
+      }
       v.shaped = true;
     });
     s.on('video', (p) => {
@@ -568,10 +581,19 @@ class PhoneViews extends EventEmitter {
     if (v.ending || v.win.isDestroyed() || !v.win.isNormal()) return;
     const bottomNav = this._controls(v.hasNavigation) === 'bottom' ? BOTTOM_NAV : 0;
     const delta = bottomNav - v.bottomNav;
-    if (!delta) return;
     const [width, height] = v.win.getContentSize();
     v.bottomNav = bottomNav;
-    v.win.setContentSize(width, height + delta);
+    this._lockScreenAspect(v, height + delta);
+    if (delta) v.win.setContentSize(width, height + delta);
+  }
+
+  _lockScreenAspect(v, height) {
+    if (!v.pictureAspect || v.ending || v.win.isDestroyed()) return;
+    if (!v.bottomNav) return v.win.setAspectRatio(v.pictureAspect);
+    // On Linux the aspect hint covers the whole content, so include both bars at this height.
+    height ??= v.win.getContentSize()[1];
+    const pictureHeight = height - TOOLBAR_HEIGHT - v.bottomNav;
+    if (pictureHeight > 0) v.win.setAspectRatio(v.pictureAspect * pictureHeight / height);
   }
 
   // Enter in a chat app, an arrow that swipes (shared/phonechat.js): done here, the key (and its
