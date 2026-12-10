@@ -20,7 +20,9 @@ const HEX = /^[0-9a-f]{64}$/i;
 // peer, another rel, another size, or a file with nothing left to get proposes nothing.
 function propose(record, { from, rel, size } = {}) {
   if (!record || !Array.isArray(record.hashes)) return null;
-  if (record.from !== undefined && from !== undefined && record.from !== from) return null;
+  // Another paired peer can never resume into these bytes: a missing device id on either side is
+  // no match, never a wildcard.
+  if (typeof record.from !== 'string' || !record.from || record.from !== from) return null;
   if (record.rel !== undefined && rel !== undefined && record.rel !== rel) return null;
   if (Number(record.size) !== Number(size)) return null;
   const ranges = plan(size);

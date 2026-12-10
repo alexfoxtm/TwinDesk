@@ -27,17 +27,20 @@ const rangesOf = (buf) => plan(buf.length).map((r) => hash(buf.subarray(r.off, r
   const h = rangesOf(source);
 
   // What a receiver proposes.
-  assert.deepStrictEqual(propose({ size: SIZE, k: 1, hashes: h }, { from: 'A', rel: 'a.bin', size: SIZE }), [h[0]], 'one complete range');
-  assert.deepStrictEqual(propose({ size: SIZE, k: 1, hashes: [h[0], h[1]] }, { from: 'A', rel: 'a.bin', size: SIZE }), [h[0]],
+  assert.deepStrictEqual(propose({ size: SIZE, k: 1, hashes: h, from: 'A' }, { from: 'A', rel: 'a.bin', size: SIZE }), [h[0]], 'one complete range');
+  assert.deepStrictEqual(propose({ size: SIZE, k: 1, hashes: [h[0], h[1]], from: 'A' }, { from: 'A', rel: 'a.bin', size: SIZE }), [h[0]],
     'a hole after k stops the list at k');
-  assert.deepStrictEqual(propose({ size: SIZE, k: 2, hashes: h }, { from: 'A', size: SIZE }), [h[0], h[1]], 'two');
+  assert.deepStrictEqual(propose({ size: SIZE, k: 2, hashes: h, from: 'A' }, { from: 'A', size: SIZE }), [h[0], h[1]], 'two');
   assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h, from: 'A' }, { from: 'B', size: SIZE }), null, 'another peer');
-  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h, rel: 'a.bin' }, { rel: 'b.bin', size: SIZE }), null, 'another rel');
-  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h }, { size: SIZE + 1 }), null, 'another size');
-  assert.strictEqual(propose({ size: SIZE, k: 0, hashes: h }, { size: SIZE }), null, 'nothing complete');
-  assert.strictEqual(propose({ size: SIZE, k: 4, hashes: h }, { size: SIZE }), null, 'the whole file is here');
-  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: ['nope'] }, { size: SIZE }), null, 'not a hash');
-  assert.strictEqual(propose(null, { size: SIZE }), null, 'no record');
+  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h, from: 'A' }, { size: SIZE }), null, 'no device id in the ask');
+  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h }, { from: 'A', size: SIZE }), null, 'no device id in the record');
+  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h }, { size: SIZE }), null, 'no device id on either side');
+  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h, rel: 'a.bin', from: 'A' }, { from: 'A', rel: 'b.bin', size: SIZE }), null, 'another rel');
+  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: h, from: 'A' }, { from: 'A', size: SIZE + 1 }), null, 'another size');
+  assert.strictEqual(propose({ size: SIZE, k: 0, hashes: h, from: 'A' }, { from: 'A', size: SIZE }), null, 'nothing complete');
+  assert.strictEqual(propose({ size: SIZE, k: 4, hashes: h, from: 'A' }, { from: 'A', size: SIZE }), null, 'the whole file is here');
+  assert.strictEqual(propose({ size: SIZE, k: 1, hashes: ['nope'], from: 'A' }, { from: 'A', size: SIZE }), null, 'not a hash');
+  assert.strictEqual(propose(null, { from: 'A', size: SIZE }), null, 'no record');
 
   // The sender's decision.
   const d0 = await verify(file, SIZE, undefined);

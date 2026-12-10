@@ -41,6 +41,7 @@ class FileRecv {
         },
         end: (f) => this._end({ t: T.FILE_END, id: f.id, sha256: '' }),
         fail: (f, why) => (f.batch ? this._batchFail(f, why) : this._finish(f, false, why)),
+        restart: (f) => this._restart(f),
       }));
     }
     this.files = new Map(); // id → {name, size, got, seq, hash, out, tmp, done, released}
@@ -59,7 +60,7 @@ class FileRecv {
       if (receiveHistory.withdrawPaste(this.cancelledBatches, m.id, this.batches.get(m.id))) this.expected.delete(m.id);
     });
     link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
-    link.on(T.FILE_RESUME, (m) => this._resume(m));
+    link.on(T.FILE_RESUME, (m, ws) => this._resume(m, ws));
     link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
     link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
     link.on(T.FILE_CANCEL, (m, ws) => {
@@ -141,14 +142,9 @@ class FileRecv {
   _chunk(m) {
     const f = this.files.get(m.id) || this.bfiles.get(m.id);
     if (!f || f.done || m.seq !== f.seq || (typeof m.data !== 'string' && !Buffer.isBuffer(m.data))) return;
-    if (f.proposed && !f.checked) { // the first byte says where it starts: not our boundary = start over
+    if (f.proposed && !f.checked) { // the first byte repeats where it starts: no file.resume, or not ours = start over
       f.checked = true;
-      if (Number(m.off) !== f.expectedOff) {
-        f.base = 0;
-        f.have = null;
-        f.hash = crypto.createHash('sha256');
-        try { fs.truncateSync(f.tmp, 0); } catch (_) { /* not there yet */ }
-      }
+      if (!f.resumeOk || Number(m.off) !== f.expectedOff) this._restart(f);
     }
     if (!f.out && !this._open(f)) return;
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
@@ -175,8 +171,9 @@ class FileRecv {
     f.done = true;
     f.out.once('close', () => {
       if (this.files.get(f.id) !== f) return;
-      const ok = (f.base || 0) + f.got === f.size && (f.verified || f.hash.digest('hex') === m.sha256);
-      if (!ok) return this._finish(f, false, 'checksum mismatch');
+      const got = f.fx2 ? f.got : (f.base || 0) + f.got;
+      const ok = got === f.size && (f.verified || f.hash.digest('hex') === m.sha256);
+      if (!ok) return this._finish(f, false, got !== f.size ? 'size mismatch' : 'checksum mismatch');
       f.complete = true;
       if (this.target) this._place(f);
     });
@@ -291,10 +288,13 @@ class FileRecv {
       if (m.drop === 'send' && !this._accepts() && !(Date.now() < this.askedUntil)) return refuse('not_allowed');
       // total: the whole batch's bytes (file.offer `bytes`, or what fclip.offer said); 0 = unknown.
       const total = Number(m.bytes) > 0 ? Number(m.bytes) : pasted ? pasted.bytes : 0;
-      const was = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
+      const from = ws?.ctx?.deviceId || this.link.id;
+      const saved = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
+      // Only the peer that owns a kept batch may continue it: no device id is no match.
+      const was = saved && typeof from === 'string' && saved.from === from ? saved : null;
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { batch: m.batch, ids: new Set(), conn: ws || null, from: ws?.ctx?.deviceId || this.link.id, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', previous: was, total, got: 0, at: Date.now() };
+      b = { batch: m.batch, ids: new Set(), conn: ws || null, from, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', previous: was, total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
       if (pasted) this.expected.delete(m.batch);
     }
@@ -345,7 +345,7 @@ class FileRecv {
     }
     // The Mac offers a whole folder at once: the file is opened with its first chunk.
     const f = { id: m.id, batch: m.batch, rel, name: segs[segs.length - 1], size, final, tmp, top, folder, got: 0, seq: 0, hash: (resume && rec.hash) || crypto.createHash('sha256'), out: null, done: false };
-    if (resume) Object.assign(f, { proposed: resume, expectedOff: rec.off, base: rec.off });
+    if (resume) Object.assign(f, { proposed: resume, expectedOff: rec.off });
     this.bfiles.set(m.id, f);
     this.link.send({ t: T.FILE_ACCEPT, id: m.id, ...(resume ? { resume } : {}) });
     this.onChange();
@@ -395,7 +395,7 @@ class FileRecv {
     if (b.kind !== 'send' || b.saved) return;
     const files = new Map(b.previous?.files || []);
     for (const [rel, rec] of records || []) files.set(rel, rec);
-    b.saved = { dir: b.dir, tops: b.tops, placed: b.placed, receipts: b.receipts, files, at: Date.now() };
+    b.saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, receipts: b.receipts, files, at: Date.now() };
     this.kept.set(b.cont || batch, b.saved);
     for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this._dropKept(k);
   }
@@ -417,7 +417,11 @@ class FileRecv {
   // A file of a batch that got bytes but did not finish: its complete leading ranges, hashed from
   // what is on disk. The tmp stays for the continuation.
   _partialRecord(f, b) {
-    if (!f || f.done || !f.tmp || !(f.got > 0) || f.keepStage) return null;
+    if (!f || f.done || !f.tmp || f.keepStage) return null;
+    // fx2 truncates the tmp to its full size up front: its length says nothing. The engine's
+    // per-range hashes are what actually arrived.
+    const fx2Hashes = f.fx2 && Array.isArray(f.rangeHashes) ? f.rangeHashes : null;
+    if (!(f.got > 0) && !(fx2Hashes && fx2Hashes.some((h) => typeof h === 'string'))) return null;
     const ranges = plan(f.size);
     let fd = null, len = 0, own = false;
     try {
@@ -429,7 +433,7 @@ class FileRecv {
     const buf = Buffer.allocUnsafe(1024 * 1024);
     let k = 0;
     try {
-      while (k < ranges.length && ranges[k].off + ranges[k].len <= len) {
+      while (k < ranges.length && (fx2Hashes ? typeof fx2Hashes[k] === 'string' : ranges[k].off + ranges[k].len <= len)) {
         const r = ranges[k];
         const h = crypto.createHash('sha256');
         let left = r.len, pos = r.off;
@@ -441,7 +445,7 @@ class FileRecv {
           pos += n; left -= n;
         }
         if (left) break;
-        hashes.push(h.digest('hex'));
+        hashes.push(fx2Hashes ? fx2Hashes[k] : h.digest('hex'));
         k++;
       }
     } catch (_) { return null; } finally { if (own) try { fs.closeSync(fd); } catch (_) {} }
@@ -463,16 +467,27 @@ class FileRecv {
 
   // file.resume: the sender checked what we proposed and starts at off. Anything else (another
   // offset, or the first byte without it) restarts the file from 0.
-  _resume(m) {
+  _resume(m, ws) {
     const f = this.bfiles.get(m.id) || this.files.get(m.id);
-    if (!f || !f.proposed) return;
-    if (Number(m.off) === f.expectedOff) {
+    if (!f || !f.proposed || f.checked) return; // the first byte already decided
+    const b = f.batch && this.batches.get(f.batch);
+    if (b && b.conn && ws !== b.conn) return; // only the connection that holds the transfer
+    const ok = Number(m.off) === f.expectedOff;
+    if (ok) {
       f.have = f.proposed;
       f.resumeOk = true;
-      return;
+      f.base = f.expectedOff;
+    } else {
+      this._restart(f);
     }
+    for (const wake of f.resumeWaiters?.splice(0) || []) wake(ok);
+  }
+
+  // Drop a partial the sender did not resume (or resumed at another offset): the file starts at 0.
+  _restart(f) {
     f.base = 0;
     f.have = null;
+    f.resumeOk = false;
     f.hash = crypto.createHash('sha256');
     try { fs.truncateSync(f.tmp, 0); } catch (_) { /* not there yet */ }
   }

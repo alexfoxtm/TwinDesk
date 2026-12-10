@@ -9,6 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const Module = require('node:module');
 const P = require('../../shared/protocol.js');
+const { plan } = require('../../shared/fx2-engine.js');
 
 let activeDir;
 const load = Module._load;
@@ -31,7 +32,7 @@ function fixture(t, Receiver = FileRecv) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-recv-'));
   activeDir = dir;
   const sent = [], batches = [];
-  const link = Object.assign(new EventEmitter(), { send: (m) => sent.push(m) });
+  const link = Object.assign(new EventEmitter(), { id: 'pc', send: (m) => sent.push(m) });
   const recv = new Receiver({ link, settings: { files: { acceptFromMac: true } }, helper: { request: async () => ({ path: dir }) }, onChange() {}, onBatch: (b) => batches.push(b) });
   t.after(async () => { link.emit('closed'); await tick(); fs.rmSync(dir, { recursive: true, force: true }); });
   const offer = (id, name, size, extra = {}) => link.emit(P.T.FILE_OFFER, { id, name, size, ...extra });
@@ -394,3 +395,92 @@ test('PC senders stop an early terminal failure and settle local cancellation on
     });
   }
 });
+
+// ---- a continued Send files batch (file.accept {resume} / file.resume) ----
+const SIZE4 = 10 * 1024 * 1024 + 5; // four ranges of the fx2 plan
+const H = (s) => digest(Buffer.from(s));
+
+// A kept batch with one partial file at range k, as _keep stores it after an interruption.
+function keepPartial(f, { from = 'pc', size = SIZE4, k = 1, hashes = [H('range 0')], rel = 'a.bin' } = {}) {
+  const ranges = plan(size);
+  const tmp = path.join(f.dir, `kept-${crypto.randomBytes(4).toString('hex')}.part`);
+  fs.writeFileSync(tmp, Buffer.alloc(ranges[k].off, 7));
+  const rec = { rel, from, size, k, hashes, off: ranges[k].off, tmp, final: path.join(f.dir, rel), hash: crypto.createHash('sha256'), at: Date.now() };
+  f.recv.kept.set('old', { from, dir: f.dir, tops: new Map(), placed: [], receipts: new Map(), files: new Map([[rel, rec]]), at: Date.now() });
+  return { rec, tmp, ranges };
+}
+
+const offerCont = (f, { id = 'next', rel = 'a.bin', size = SIZE4 } = {}) =>
+  f.offer(id, path.basename(rel), size, { drop: 'send', batch: 'b2', count: 1, rel, cont: 'old' });
+
+for (const [label, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]]) {
+  test(`${label}: a first byte without file.resume starts the file over`, async (t) => {
+    const f = fixture(t, Receiver);
+    const { ranges, tmp } = keepPartial(f);
+    offerCont(f);
+    const accept = f.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next');
+    assert.ok(accept && Array.isArray(accept.resume), 'the kept range is proposed');
+    const kept = f.recv.bfiles.get('next');
+    assert.ok(!kept.base, 'nothing is skipped before file.resume');
+    // The sender skips file.resume and sends its first chunk at the boundary anyway.
+    f.link.emit(P.T.FILE_CHUNK, { id: 'next', seq: 0, off: ranges[1].off, data: Buffer.from('hello') });
+    await tick();
+    assert.equal(kept.base, 0, 'the boundary is not kept');
+    assert.equal(fs.statSync(tmp).size, 5, 'the partial is truncated and the new bytes start at 0');
+  });
+
+  test(`${label}: another peer cannot continue kept bytes`, async (t) => {
+    const f = fixture(t, Receiver);
+    keepPartial(f, { from: 'other' });
+    offerCont(f);
+    assert.equal(f.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next').resume, undefined, 'another device id');
+    const g = fixture(t, Receiver);
+    keepPartial(g, { from: 'pc' });
+    g.link.id = undefined; // Direct mode: no device id on the connection either
+    g.recv.kept.get('old').from = undefined;
+    for (const rec of g.recv.kept.get('old').files.values()) rec.from = undefined;
+    offerCont(g);
+    assert.equal(g.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next').resume, undefined, 'no device id on either side');
+  });
+
+  test(`${label}: a proposed file that finishes over fx2 is not failed`, async (t) => {
+    const f = fixture(t, Receiver);
+    keepPartial(f);
+    offerCont(f);
+    const kept = f.recv.bfiles.get('next');
+    fs.truncateSync(kept.tmp, SIZE4); // the fx2 engine truncated it to its full size up front
+    Object.assign(kept, { fx2: true, got: SIZE4, verified: true }); // the engine adopted every range
+    f.link.emit(P.T.FILE_END, { id: 'next', sha256: '' });
+    await until(() => f.sent.some((m) => m.t === P.T.FILE_DONE && m.id === 'next'));
+    assert.equal(f.sent.find((m) => m.t === P.T.FILE_DONE && m.id === 'next').ok, true);
+    assert.equal(fs.statSync(path.join(f.dir, 'a.bin')).size, SIZE4);
+  });
+
+  test(`${label}: an fx2 partial records the ranges the engine wrote`, async (t) => {
+    const f = fixture(t, Receiver);
+    const ranges = plan(SIZE4);
+    const tmp = path.join(f.dir, 'fx2.part');
+    fs.writeFileSync(tmp, Buffer.alloc(SIZE4)); // the engine truncated it to its full size up front
+    const h0 = H('range 0');
+    const bfile = { id: 'p', batch: 'b', rel: 'p.bin', size: SIZE4, tmp, final: path.join(f.dir, 'p.bin'), got: 1, seq: 0, hash: crypto.createHash('sha256'), out: null, fx2: true, rangeHashes: [h0] };
+    const rec = f.recv._partialRecord(bfile, { batch: 'b', from: 'pc' });
+    assert.ok(rec, 'a record even though the tmp is full length');
+    assert.equal(rec.k, 1);
+    assert.deepEqual(rec.hashes, [h0]);
+    assert.equal(rec.off, ranges[1].off);
+  });
+
+  test(`${label}: file.resume is taken only from the connection that holds the transfer`, async (t) => {
+    const f = fixture(t, Receiver);
+    const { ranges } = keepPartial(f);
+    offerCont(f);
+    const kept = f.recv.bfiles.get('next');
+    const owner = {};
+    f.recv.batches.get('b2').conn = owner;
+    f.link.emit(P.T.FILE_RESUME, { id: 'next', off: ranges[1].off }, {});
+    assert.notEqual(kept.resumeOk, true, 'another connection is ignored');
+    f.link.emit(P.T.FILE_RESUME, { id: 'next', off: ranges[1].off }, owner);
+    assert.equal(kept.resumeOk, true);
+    assert.equal(kept.base, ranges[1].off);
+  });
+}
