@@ -427,3 +427,15 @@ test('a scoped Mesh phone keeps its crossing across selection and ends it on rec
     clearTimeout(bridge.kickTimer);
   }
 });
+
+test('input follows the display the phone reports for the pointer', () => {
+  const { bridge } = harness();
+  bridge.phone.info = { display: { w: 1920, h: 1080, dpi: 320, id: 2 } };
+  assert.equal(bridge._pointerDisplayId(), 2);
+  bridge.phone.info = { display: { w: 1080, h: 2400, dpi: 420 } };
+  assert.equal(bridge._pointerDisplayId(), 0, 'an older app that sends no id keeps the phone display');
+  bridge.phone.info = { display: { w: 1080, h: 2400, dpi: 420, id: 0 } };
+  assert.equal(bridge._pointerDisplayId(), 0);
+  bridge.phone.info = null;
+  assert.equal(bridge._pointerDisplayId(), 0);
+});

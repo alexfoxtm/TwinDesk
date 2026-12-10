@@ -413,7 +413,13 @@ class PhoneBridge extends EventEmitter {
     const epoch = this._epoch;
     if (this.state === 'ready' && this.control && !this.control.closed) {
       const usb = this.wired && this.wired.serialOf(this.server.current.deviceId);
-      if (usb && usb !== this.serial) {
+      const displayChanged = this._pointerDisplayId() !== ((this.control.opts || {}).displayId | 0);
+      if (displayChanged) {
+        // DeX came or went: the input must go to the display the pointer is on.
+        if (this.pinch) this.pinch.cancel();
+        if (this.pan) this.pan.end();
+        this._dropControl();
+      } else if (usb && usb !== this.serial) {
         // The cable was plugged in: move onto it (windows opened from now on use it too).
         // Same phone, so this does not retire the session; a different phone already went through _switchPhone.
         console.log(`[phone] moving onto the USB cable (${usb})`);
@@ -698,7 +704,10 @@ class PhoneBridge extends EventEmitter {
     this._set('connecting', 'Connecting to the phone’s screen…');
     // powerOn false: scrcpy presses the power key as it starts, and this session restarts whenever
     // the phone's adb drops (adb tcpip too), so a phone lying locked kept lighting up its lock screen.
-    const s = new Session(this.adb, serial, { video: false, audio: false, control: true, clipboardAutosync: true, powerOn: false });
+    // A display id only when the pointer left the phone's own display (DeX): an id of 0 is the
+    // server's default, and the command line stays short for the phones that abort on a long one.
+    const displayId = this._pointerDisplayId();
+    const s = new Session(this.adb, serial, { video: false, audio: false, control: true, clipboardAutosync: true, powerOn: false, ...(displayId ? { displayId } : {}) });
     s.on('clipboard', (text) => {
       if (this.control === s) this._phoneCopied(text);
     });
@@ -778,6 +787,15 @@ class PhoneBridge extends EventEmitter {
   _display() {
     const info = this.phone.info;
     return info && info.display;
+  }
+
+  // The display the phone puts the shared pointer on (its DeX display while DeX is on; 0
+  // otherwise, from PointerDisplay.kt). Injected input goes to the same display, or the arrow
+  // would move where a click cannot land.
+  _pointerDisplayId() {
+    const d = this._display();
+    const id = d && d.id;
+    return Number.isInteger(id) && id > 0 ? id : 0;
   }
 
   handle(m) {

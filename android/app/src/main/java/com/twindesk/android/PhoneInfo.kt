@@ -7,6 +7,7 @@ package com.twindesk.android
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.app.UiModeManager
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -34,7 +35,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
-import android.view.Display
+import androidx.core.content.ContextCompat
 import com.twindesk.android.embedded.embeddedMediaKey
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -95,10 +96,18 @@ class PhoneInfo(core: Core) : Feature(core) {
             }
         }, IntentFilter(Intent.ACTION_WALLPAPER_CHANGED))
         core.ctx.getSystemService(DisplayManager::class.java).registerDisplayListener(object : DisplayManager.DisplayListener {
-            override fun onDisplayAdded(id: Int) {}
-            override fun onDisplayRemoved(id: Int) {}
-            override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) sendInfo(false) }
+            override fun onDisplayAdded(id: Int) { sendInfo(false) }
+            override fun onDisplayRemoved(id: Int) { sendInfo(false) }
+            override fun onDisplayChanged(id: Int) { sendInfo(false) }
         }, Handler(Looper.getMainLooper()))
+        // DeX on or off changes which display the pointer is on, without a display change of its own.
+        val desks = IntentFilter().apply {
+            addAction(UiModeManager.ACTION_ENTER_DESK_MODE)
+            addAction(UiModeManager.ACTION_EXIT_DESK_MODE)
+        }
+        ContextCompat.registerReceiver(core.ctx, object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { sendInfo(false) }
+        }, desks, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private var lastInfoSocket: Any? = null
@@ -112,12 +121,13 @@ class PhoneInfo(core: Core) : Feature(core) {
         sendInfo(true)
     }
 
+    // The display the pointer is drawn on: in DeX the external display, else the tablet's own
+    // (PointerDisplay.kt). The Mac keeps the pointer inside these pixels, so it must be the same
+    // display the arrow is placed on, or the pointer stops at the tablet's edge.
     fun display(): JSONObject? {
-        val d = core.ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) ?: return null
-        val mode = d.mode
-        val rot = d.rotation
-        val (w, h) = if (rot % 2 == 0) mode.physicalWidth to mode.physicalHeight else mode.physicalHeight to mode.physicalWidth
-        return JSONObject().put("w", w).put("h", h).put("rot", rot).put("dpi", core.ctx.resources.displayMetrics.densityDpi)
+        val d = pointerDisplay(core.ctx) ?: return null
+        return JSONObject().put("w", d.width).put("h", d.height).put("rot", d.rotation)
+            .put("dpi", d.dpi).put("id", d.id)
     }
 
     private fun colors(): List<String> {

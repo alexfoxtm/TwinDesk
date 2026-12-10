@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -23,6 +24,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
@@ -37,6 +39,7 @@ class Pointer(core: Core) : Feature(core) {
         val service: InputService?,
         val wm: WindowManager,
         val preDraw: ViewTreeObserver.OnPreDrawListener,
+        val displayId: Int,
     ) {
         var retired = false
         var layoutWaiting = false
@@ -86,6 +89,30 @@ class Pointer(core: Core) : Feature(core) {
     )
 
     @Volatile private var worker: Handler? = null
+
+    // The display the arrow is placed on (DeX's external display while DeX is on, else the
+    // tablet). Kept until the display list changes: asking DisplayManager per pointer message
+    // would put a binder call in every move.
+    @Volatile private var targetDisplay = Display.DEFAULT_DISPLAY
+
+    init {
+        refreshTarget()
+        core.ctx.getSystemService(DisplayManager::class.java)?.registerDisplayListener(
+            object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(id: Int) { refreshTarget() }
+                override fun onDisplayRemoved(id: Int) { refreshTarget() }
+                override fun onDisplayChanged(id: Int) { refreshTarget() }
+            },
+            Handler(Looper.getMainLooper()),
+        )
+    }
+
+    private fun refreshTarget() {
+        val id = pointerDisplay(core.ctx)?.id ?: Display.DEFAULT_DISPLAY
+        if (id == targetDisplay) return
+        targetDisplay = id
+        hide() // the old arrow goes; the next position is placed on the new display
+    }
 
     // This tiny window owns its Looper. A vendor traversal waiting for vsync must not hold
     // Core's main-thread messages behind the window's synchronization barrier.
@@ -188,7 +215,8 @@ class Pointer(core: Core) : Feature(core) {
         val service = InputService.running
         val want: Context = service ?: core.ctx
         if (service == null && !Settings.canDrawOverlays(core.ctx)) return remove()
-        if (overlay != null && overlay?.host !== want) remove() // the service came or went: move the arrow over
+        // The service came or went, or DeX came or went: move the arrow over.
+        if (overlay != null && (overlay?.host !== want || overlay?.displayId != targetDisplay)) remove()
         if (overlay == null) {
             attachOverlay(x, y, receivedAt, preserveSession = false)
             return
@@ -200,7 +228,11 @@ class Pointer(core: Core) : Feature(core) {
     }
 
     private fun createOverlay(want: Context, service: InputService?): Overlay {
-        val density = core.ctx.resources.displayMetrics.density
+        // The pointer's display (DeX's external one while DeX is on): its WindowManager places the
+        // arrow there, and its density sizes it for that screen.
+        val target = targetDisplay
+        val host = pointerWindowContext(want, target)
+        val density = host.resources.displayMetrics.density
         val size = (22 * density).toInt()
         var owner: Overlay? = null
         // updateViewLayout moves the window; OnPreDraw runs on the traversal scheduled for
@@ -209,7 +241,7 @@ class Pointer(core: Core) : Feature(core) {
             owner?.let { onOverlayPreDraw(it) }
             true
         }
-        val arrowView = object : View(want) {
+        val arrowView = object : View(host) {
             val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.FILL }
             val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 1.6f * density; strokeJoin = Paint.Join.ROUND }
             val arrow = Path().apply {
@@ -240,8 +272,8 @@ class Pointer(core: Core) : Feature(core) {
             layoutInDisplayCutoutMode = pointerCutoutMode()
             title = "TwinDesk pointer"
         }
-        val m = want.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        return Overlay(arrowView, p, want, service, m, preDraw).also { owner = it }
+        val m = host.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        return Overlay(arrowView, p, want, service, m, preDraw, target).also { owner = it }
     }
 
     private fun attachOverlay(
