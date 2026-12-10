@@ -1590,7 +1590,7 @@ private fun ScreenPage(core: Core, v: Int) {
     MacCard(tr("Touch")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         val pad = core.store.flag("screen.touchpad", true)
-        SwitchRow(tr("Touchpad"), tr("Slide to move the pointer, like a laptop touchpad. When off, the pointer follows your finger."), pad, first = true) { s.setOpt("screen.touchpad", it) }
+        SwitchRow(tr("Touchpad"), if (pad) tr("Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers.") else tr("The pointer follows your finger: tap to click, drag to drag, touch and hold to right-click, and scroll with two fingers."), pad, first = true) { s.setOpt("screen.touchpad", it) }
         if (pad) {
             MacRow(tr("Slide"), tr("Moves the pointer"))
             MacRow(tr("Tap"), if (core.remote.tapClick) tr("Clicks") else tr("No action (Tap to click is off in Remote)"))
