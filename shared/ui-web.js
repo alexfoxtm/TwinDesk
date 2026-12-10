@@ -536,7 +536,7 @@
       const extendSw = allowSw('extend');
       const controlSw = allowSw('control');
       // Its label names the device, once the state says which one it is (below).
-      const screenRow = UI.row('', tr('Includes this computer’s audio when the device requests it.'), [screenSw], { literal: true });
+      const screenRow = UI.row('', tr('Includes this computer’s audio when the device requests it.'), [screenSw], { literalHint: true });
       const q = UI.select ? UI.select([[0, tr('As the device asks')], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']].map(([value, label]) => ({ value, label })), (v) => UI.webDev && api().webAllow({ id: UI.webDev, maxH: Number(v) })) : null;
       const stRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopScreen(UI.webDev), 'small')], { literalHint: true });
       const extRow = UI.row(tr('Extend'), '', [extendSw], { literalHint: true });
@@ -575,6 +575,9 @@
         controlRow.label.dataset.literal = '';
         setAll(d, [screenSw, extendSw, controlSw]);
         screenRow.label.textContent = tr('Allow {name} to view this screen', { name: d.name });
+        // literal: the label carries the device's own name, so Windows and Linux UI.fillTree leaves a {me} in it as text.
+        // On the label only: a row marked as a whole is skipped by settings search, and the hint has its own mark (literalHint).
+        screenRow.label.dataset.literal = '';
         screenRow.setHint(tr('Includes this computer’s audio when {name} requests it.', { name: d.name }));
         if (q) q.set(String((d.allow || {}).maxH || 0));
         if (resRow) resRow.setHint(tr('The picture never goes above this, whatever {name} picks.', { name: d.name }));

@@ -177,7 +177,7 @@ for (const entry of entries) {
     assert.ok(!('literal' in controlRow.dataset), at + ': the row itself stays unmarked');
     assert.ok(!('peer' in label.dataset), at + ': no template kept for a refill');
     assert.ok(!('literal' in controlRow.hint.dataset), at + ': the hint keeps its own fill');
-    assert.ok('literal' in screenRow.dataset, at + ': the view row stays literal as a whole');
+    assert.ok(!('literal' in screenRow.dataset), at + ': the view row is unmarked too (label-literal-screen.js covers its label)');
     assert.equal(screenRow.label.textContent, t('Allow {name} to view this screen', { name: device }), at);
   }
 }
