@@ -981,7 +981,7 @@
   "The download didn’t match the release’s file": "İndirilen dosya sürümdeki dosyayla eşleşmedi",
   "The download failed ({code})": "İndirme başarısız oldu ({code})",
   "The first ones are in the bottom bar, the rest under More.": "İlkler alt çubukta, diğerleri Daha Fazla altında.",
-  "The keyboard on {name} types on this device while its pointer is here.": "{name} işaretçisi buradayken klavyesi bu cihazda yazar.",
+  "The keyboard on {name} types on this {device} while its pointer is here.": "{name} işaretçisi buradayken klavyesi bu {device} üzerinde yazar.",
   "The language TwinDesk uses on this phone": "TwinDesk’in bu telefonda kullandığı dil",
   "The latest release has no version number": "Son sürümün sürüm numarası yok",
   "The pairing code has six digits": "Eşleştirme kodu altı hanelidir",

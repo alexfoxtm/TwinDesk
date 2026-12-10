@@ -1295,7 +1295,7 @@
   "The download didn’t match the release’s file": "ההורדה לא תאמה לקובץ הגרסה",
   "The download failed ({code})": "ההורדה נכשלה ({code})",
   "The first ones are in the bottom bar, the rest under More.": "הראשונים מופיעים בסרגל התחתון, והשאר תחת עוד.",
-  "The keyboard on {name} types on this device while its pointer is here.": "המקלדת ב-{name} מקלידה במכשיר הזה כשהסמן שלו נמצא כאן.",
+  "The keyboard on {name} types on this {device} while its pointer is here.": "המקלדת ב-{name} מקלידה ב-{device} הזה כשהסמן שלו נמצא כאן.",
   "The language TwinDesk uses on this phone": "השפה שבה TwinDesk משתמש בטלפון הזה",
   "The latest release has no version number": "לגרסה האחרונה אין מספר גרסה",
   "The list of desktops changed. Look again.": "רשימת שולחנות העבודה השתנתה. בדוק שוב.",

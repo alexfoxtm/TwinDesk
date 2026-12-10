@@ -1753,7 +1753,7 @@ private fun KeyboardPage(core: Core, v: Int) {
     val on = core.sync.value("keyboard") == "true"
     PageHead(tr("Keyboard"), tr("Type on whichever device the pointer is on."), if (host != null) on else null) { core.sync.setValue("keyboard", it) }
     if (host == null) return NotConnected(core, v)
-    Note(if (on) tr("The keyboard on {name} types on this device while its pointer is here.", "name" to name) else tr("Keyboard sharing is off. Only the pointer is shared."))
+    Note(if (on) tr("The keyboard on {name} types on this {device} while its pointer is here.", "name" to name, "device" to "phone") else tr("Keyboard sharing is off. Only the pointer is shared."))
     MacCard(tr("Hotkey")) {
         MacRow(core.kvm.hotkey, tr("Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.", "name" to name), first = true)
     }

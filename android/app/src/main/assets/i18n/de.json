@@ -1254,7 +1254,7 @@
   "The download didn’t match the release’s file": "Der Download passte nicht zur Datei der Version",
   "The download failed ({code})": "Der Download ist fehlgeschlagen ({code})",
   "The first ones are in the bottom bar, the rest under More.": "Die ersten sind in der unteren Leiste, der Rest unter „Mehr“.",
-  "The keyboard on {name} types on this device while its pointer is here.": "Die Tastatur auf {name} tippt auf diesem Gerät, solange ihr Zeiger hier ist.",
+  "The keyboard on {name} types on this {device} while its pointer is here.": "Die Tastatur auf {name} tippt auf diesem {device}, solange ihr Zeiger hier ist.",
   "The language TwinDesk uses on this phone": "Die Sprache, die TwinDesk auf diesem Smartphone verwendet",
   "The latest release has no version number": "Die neueste Version hat keine Versionsnummer",
   "The list of desktops changed. Look again.": "Die Liste der Schreibtische hat sich geändert. Sieh noch einmal nach.",
