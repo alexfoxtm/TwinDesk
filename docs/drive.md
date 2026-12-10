@@ -132,6 +132,39 @@ gets what changed since the last place this side had everything, the failed file
 Never over Bluetooth. A session on Bluetooth waits, and when it moves to Wi-Fi or a cable, the link
 kicks (`again`) and everything that waited goes.
 
+## Folder sync, Galaxy to Mac
+
+One folder on an Android phone copied one way into one folder on the Mac. It is not Drive: the Mac
+does not send changes back, and the phone does not keep the Mac's copies. It is in **Files › Folder
+sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct session only.
+
+- **Picking.** On the phone, Android's folder picker (`ACTION_OPEN_DOCUMENT_TREE`) picks one local
+  storage folder. TwinDesk keeps only the read grant to that tree and reads every descendant
+  through the content resolver; it never keeps a second copy. If the grant is gone (the folder was
+  removed, or the permission was reset), the page asks the person to pick it again. The page shows
+  the exact paired Mac by name.
+- **Destination.** On the Mac, one folder is chosen or made with the native chooser, then receiving
+  is turned on for that Galaxy. The phone's contents land directly inside it at their relative
+  paths. Before it is turned on, the page says that changes on the Galaxy replace the Mac files and
+  that deletions on the Galaxy leave the Mac copies.
+- **Update rules.** Existing and new readable regular files are copied, zero-byte files included.
+  A same-path copy is replaced when its content changes. A rename copies the new path and keeps the
+  old copy. Empty folders, virtual or unreadable entries, Drive's usual temporary and system names
+  (`shared/drive.js` `IGNORE`), unsafe names, and case or Unicode-normalization collisions are
+  skipped. A file that changes while it is read is deferred to the next pass.
+- **Retry rules.** One file is offered at a time with its relative path, size and SHA-256. The Mac
+  stages it beside the destination under its own name, checks the byte count and digest, then
+  publishes it with the Save As no-clobber or guarded replacement. If the Mac already has the same
+  bytes, it acknowledges without an upload. On a disconnect the partial file is discarded and kept
+  files stay. On the next eligible connection the phone rescans: a completed file with a lost
+  acknowledgment is recognized, an incomplete one starts again at byte zero with a new id.
+- **When a pass starts.** First approval, the window coming to the front, an eligible reconnect
+  while it is in front, or **Sync now**. A pass runs only while the phone window is shown. The page
+  shows the current folder, waiting or copying state, and the skipped count.
+
+The Mac side is in `mac/drop.js` with `mac/folder-sync.js`; the phone side is `FolderSync.kt`.
+`shared/test/folder-sync.js` drives the real Mac receive handler.
+
 ## Multi-device
 
 One engine and one index, and a link (`shared/drive-link.js`) to each connected computer, made when

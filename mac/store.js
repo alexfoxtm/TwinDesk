@@ -143,6 +143,9 @@ const DEFAULT_SETTINGS = {
   // New camera photos from a paired Android phone (shared/photobackup.js). Nothing is copied until
   // this Mac and that phone each turn it on. peers: {deviceId: {on, since, rev, folder}}.
   photoBackup: { peers: {} },
+  // One Galaxy folder copied one way into a Mac folder (mac/drop.js). folder: where it lands;
+  // peers: {deviceId: {pair, on}} the exact pairing approved to send it.
+  folderSync: { folder: '', peers: {} },
 };
 
 // mediaAlerts: a notification here for new camera photos and videos on the phone (photoalert.js), with media on.
@@ -163,6 +166,19 @@ function cleanPhotoPeers(raw) {
   return peers;
 }
 
+// Folder sync consent: the exact pairing value of this Galaxy and the switch. No folder here:
+// the one destination belongs to the Mac.
+function cleanFolderSyncPeers(raw) {
+  const peers = Object.create(null);
+  if (!raw || typeof raw !== 'object') return peers;
+  for (const [id, p] of Object.entries(raw)) {
+    if (!/^[0-9A-Za-z._-]{1,64}$/.test(id) || !p || typeof p !== 'object') continue;
+    if (typeof p.pair !== 'string' || !/^[0-9a-f]{64}$/.test(p.pair)) continue;
+    peers[id] = { pair: p.pair, on: p.on === true };
+  }
+  return peers;
+}
+
 function validScrollSpeed(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return DEFAULT_SETTINGS.kvm.scrollSpeed;
@@ -176,8 +192,10 @@ function loadSettings() {
   for (const k of ['wake', 'sharing', 'virtual', 'kvm', 'keys', 'clipboard', 'ui', 'app', 'audio', 'terminal', 'files', 'smb', 'apps', 'receive', 'papps', 'notifs', 'updates', 'phone', 'mount', 'drive', 'hub', 'camera', 'remote', 'web']) out[k] = { ...DEFAULT_SETTINGS[k], ...(s[k] || {}) };
   out.app.proximityLock = out.app.proximityLock === true;
   if (!['', 'Command', 'Control', 'Alt', 'Shift'].includes(out.kvm.crossingModifier)) out.kvm.crossingModifier = '';
-  for (const k of ['localsend', 'silence', 'photoBackup']) out[k] = { ...DEFAULT_SETTINGS[k], ...(s[k] || {}) };
+  for (const k of ['localsend', 'silence', 'photoBackup', 'folderSync']) out[k] = { ...DEFAULT_SETTINGS[k], ...(s[k] || {}) };
   out.photoBackup.peers = cleanPhotoPeers(s.photoBackup && s.photoBackup.peers);
+  out.folderSync.folder = typeof out.folderSync.folder === 'string' && path.isAbsolute(out.folderSync.folder) ? out.folderSync.folder : '';
+  out.folderSync.peers = cleanFolderSyncPeers(s.folderSync && s.folderSync.peers);
   if (!out.silence.peers || typeof out.silence.peers !== 'object') out.silence.peers = {};
   out.kvm.scrollSpeed = validScrollSpeed(out.kvm.scrollSpeed);
   out.rezume = require('../shared/rezume.js').normalize(s.rezume);

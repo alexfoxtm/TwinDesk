@@ -184,6 +184,12 @@ UI.tab({
       UI.dir('w2m', [acceptRow, pcRow, drivesBox]),
     ));
     const shelf = UI.shelfTab ? UI.shelfTab(api) : null;
+    // File Sharing › Folder sync: one Galaxy folder into one Mac folder (mac/drop.js).
+    const fsSw = UI.switch((v) => api.folderSync({ do: 'on', on: v }), { label: I18n.t('Receive a folder') });
+    const fsChoose = UI.button(I18n.t('Choose…'), () => api.folderSync({ do: 'folder' }), 'small');
+    const fsRow = UI.row(I18n.t('Folder sync'), '', [fsChoose, fsSw], { literalHint: true });
+    const fsNote = UI.row('', I18n.t('Changes on the Galaxy replace the Mac files. Deletions there leave the Mac copies.'));
+    const fsCard = UI.card(I18n.t('Folder sync'), [fsRow, fsNote]);
 
     // Four tabs listed beside the page: File Sharing, TwinDesk Drive, Shared folders, Settings.
     // LocalSend-compatible devices (shared/ui-localsend.js) sit on File Sharing; phone folders on Shared folders.
@@ -192,6 +198,7 @@ UI.tab({
       { id: 'share', title: I18n.t('File Sharing'), cards: [
         UI.card(I18n.t('Send'), [...(sendPick ? [sendPick.el] : []), sendRow, zone, progress], { cls: 'keep-on' }),
         netFolders,
+        fsCard,
         meshFolders,
         outbox ? outbox.card : null,
         ...(lan ? lan.els : []),
@@ -243,6 +250,15 @@ UI.tab({
       if (shelf) shelf.update(s);
       if (outbox) outbox.update(f);
       const pc = UI.peer(s).name;
+      const fss = s.folderSync;
+      fsCard.hidden = !fss;
+      if (fss) {
+        fsSw.set(fss.on);
+        fsSw.disable(!fss.peer || !fss.folder);
+        fsRow.setHint(fss.folder ? tilde(fss.folder) : I18n.t('Choose a folder on this Mac'));
+        fsRow.hint.classList.toggle('bad', fss.on && !fss.approved);
+        fsNote.hidden = !fss.peer;
+      }
       // Send files
       canSend = !!s.client;
       // Not connected: they wait for the device last connected (shared/outbox.js), when that's on.

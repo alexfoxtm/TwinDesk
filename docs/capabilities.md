@@ -41,6 +41,17 @@ old behaviour.
 | `tail: [addresses]` | welcome | This computer's Tailscale addresses, for reaching it away from home (#161) | local discovery only |
 | `takeover: true` | hello | Take the session from the device that holds it | refused while busy |
 | `pb: 1` | Android hello, Mac welcome | This build can back up new camera photos from a paired Android phone into a folder on that Mac | no photo backup |
+| `folderSync: 1` | Android hello, Direct Mac welcome | This build can copy one chosen phone folder into one folder on that Mac | no folder sync |
+
+`folderSync: 1` is negotiated between Android and the direct Mac app; a missing field leaves
+ordinary transfers exactly as they are. It is not a permission by itself. The Mac must also have a
+destination folder and must have turned receiving on for that exact pairing, and the person on the
+phone picks one readable folder. The Galaxy announces `folder.sync {sel, on}` with an opaque
+selection id, and the Mac answers `folder.sync {sel, on, grant}` only on the socket that announced
+it. A route change, Stop, Forget, grant loss, folder change or a late message from the replaced
+socket grants nothing. Files then come as `file.offer drop: 'folder-sync'` with that grant, the
+relative path, the size and the source SHA-256. Identical bytes already at the destination are
+answered `file.done ok` with no upload. See [drive.md](drive.md).
 
 `pb: 1` is negotiated between Android and the direct Mac app. A missing flag leaves backup off.
 The Android phone must be running Android 11 or later. Both sides must turn backup on for that

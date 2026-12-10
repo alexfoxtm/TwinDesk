@@ -326,6 +326,33 @@ looked at when a device connects.
 
 Both fields are optional: an older app ignores them, so no capability is needed.
 
+### Folder sync, Galaxy to Mac
+
+With hello `folderSync: 1` and a Direct Mac welcome `folderSync: 1`, one readable folder on the
+Galaxy can be copied one way into one folder on the Mac. It uses the ordinary `file.*` messages and
+the encrypted `fx` upload; it is not a Send and never appears in Received Files.
+
+- **`folder.sync`:** the Galaxy sends `{sel, on}`. `sel` is an opaque selection id (letters, digits,
+  `.`, `_`, `:`, `-`) for the picked tree, and `on` is whether copying is on. The Mac answers on that
+  socket with `{sel, on, grant}` or `{sel?, on: false, why}`. `grant` is a fresh opaque receive grant
+  for this socket, this selection and this destination. `why` is `unsupported`, `not_approved`,
+  `folder`, `route` or `off`. A Mac with no destination folder, no approval for the exact pairing,
+  or another current socket grants nothing. The grant dies on a route change, Stop, Forget, a
+  changed grant, a changed folder or a changed selection.
+- **`file.offer drop: 'folder-sync'`:** `{id, grant, rel, size, sha256}`, one file at a time. `rel`
+  is the path under the picked tree, `/`-separated, and `sha256` is the source digest. The Mac
+  refuses an offer whose grant is not current, whose path has a segment it cannot represent, or
+  whose size is over `FILE_MAX_BYTES`. A file already there with the same bytes gets
+  `file.done {ok: true, same: true}` and no `file.accept`: nothing is uploaded.
+- **Then as any file:** `file.accept`, the fx PUT or `file.chunk`, and `file.end {sha256}`. The Mac
+  stages beside the destination under a name it makes, requires the offered byte count and both
+  digests, checks the grant and the destination once more, and publishes with the Save As pattern
+  (no-clobber link, or a guarded atomic replacement of the approved entry). `file.done {ok: true}`
+  follows publication.
+- **Reconnect:** a partial file is discarded. The next eligible connection gets a new grant and
+  rescans. A completed file whose acknowledgment was lost is recognized by its bytes at the
+  destination and is not uploaded again. An incomplete one starts at byte zero with a new id.
+
 ### File size
 
 `FILE_MAX_BYTES` is 16 TiB (it was 4 GiB, #143). Offers above an older app's 4 GiB are refused there
