@@ -73,7 +73,7 @@
   "Android hides or draws the pointer under the notification shade, Quick Settings, and lock screen unless TwinDesk’s Accessibility service is on": "A menos que o serviço de Acessibilidade do TwinDesk esteja ligado, o Android oculta o ponteiro ou o desenha sob a cortina de notificações, as Configurações rápidas e a tela de bloqueio.",
   "Android requires screen capture permission to capture audio playback. Audio also plays on this phone.": "O Android requer permissão de captura de tela para gravar o áudio. O áudio também toca neste celular.",
   "Android took the controller away: turn it off and on again": "O Android tirou o controle: desative e ative novamente",
-  "Another app is using this device as a Bluetooth keyboard or controller: turn that off first": "Outro app está usando este dispositivo como teclado ou controle Bluetooth: desative-o primeiro",
+  "Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first": "Outro app está usando este {device} como teclado ou controle Bluetooth: desative-o primeiro",
   "Another device connected": "Outro dispositivo se conectou",
   "Answer and decline": "Atender e recusar",
   "Answer and make calls on {name}": "Atender e fazer chamadas em {name}",

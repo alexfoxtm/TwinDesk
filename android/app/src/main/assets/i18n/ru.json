@@ -73,7 +73,7 @@
   "Android hides or draws the pointer under the notification shade, Quick Settings, and lock screen unless TwinDesk’s Accessibility service is on": "Пока служба специальных возможностей TwinDesk выключена, Android прячет указатель или рисует его под шторкой уведомлений, быстрыми настройками и экраном блокировки.",
   "Android requires screen capture permission to capture audio playback. Audio also plays on this phone.": "Android требует разрешение на запись экрана для захвата звука. Звук также воспроизводится на этом телефоне.",
   "Android took the controller away: turn it off and on again": "Android отключил контроллер: выключите и снова включите",
-  "Another app is using this device as a Bluetooth keyboard or controller: turn that off first": "Другое приложение использует это устройство как Bluetooth-клавиатуру или контроллер: сначала отключите его",
+  "Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first": "Другое приложение использует это {device} как Bluetooth-клавиатуру или контроллер: сначала отключите его",
   "Another device connected": "Подключилось другое устройство",
   "Answer and decline": "Ответ и отклонение",
   "Answer and make calls on {name}": "Принимайте и совершайте звонки на {name}",

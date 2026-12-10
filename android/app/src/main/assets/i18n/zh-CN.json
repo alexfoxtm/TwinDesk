@@ -73,7 +73,7 @@
   "Android hides or draws the pointer under the notification shade, Quick Settings, and lock screen unless TwinDesk’s Accessibility service is on": "除非打开 TwinDesk 的无障碍服务，否则 Android 会把指针藏在通知栏、快捷设置和锁屏下面，或画在它们下面。",
   "Android requires screen capture permission to capture audio playback. Audio also plays on this phone.": "Android 需要屏幕录制权限才能捕获音频播放。音频也会在此手机上播放。",
   "Android took the controller away: turn it off and on again": "Android 收回了控制器：请关闭后再打开",
-  "Another app is using this device as a Bluetooth keyboard or controller: turn that off first": "另一个应用正在将此设备用作蓝牙键盘或控制器：请先关闭它",
+  "Another app is using this {device} as a Bluetooth keyboard or controller: turn that off first": "另一个应用正在将此{device}用作蓝牙键盘或控制器：请先关闭它",
   "Another device connected": "另一台设备已连接",
   "Answer and decline": "接听和拒接",
   "Answer and make calls on {name}": "在 {name} 上接听和拨打电话",
