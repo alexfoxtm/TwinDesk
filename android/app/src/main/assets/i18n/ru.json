@@ -44,7 +44,7 @@
   "Allow Nearby devices permission in General": "Разрешите доступ к устройствам поблизости в разделе «Основные»",
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "Разрешите доступ к устройствам поблизости, чтобы проверить Bluetooth-сопряжение с {name}",
   "Allow Notification access to show this {device}’s notifications on {name}.": "Разрешите доступ к уведомлениям, чтобы показывать уведомления этого {device} на {name}.",
-  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this device.": "Разрешите TwinDesk в настройках специальных возможностей, чтобы {name} мог нажимать и печатать на этом устройстве.",
+  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this {device}.": "Разрешите TwinDesk в настройках специальных возможностей, чтобы {name} мог нажимать и печатать на этом {device}.",
   "Allow TwinDesk to install apps, then tap Install now again": "Разрешите TwinDesk устанавливать приложения и снова нажмите «Установить»",
   "Allow access to photos and videos so {name} can show them.": "Разрешите доступ к фото и видео, чтобы {name} мог их показывать.",
   "Allow list": "Список разрешённых",

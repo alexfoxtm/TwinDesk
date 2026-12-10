@@ -66,7 +66,7 @@
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "אפשר את הרשאת \"מכשירים בקרבת מקום\" כדי לבדוק את קישור ה-Bluetooth עם {name}",
   "Allow Notification access first.": "Allow Notification access first.",
   "Allow Notification access to show this {device}’s notifications on {name}.": "אפשר גישה להתראות כדי להציג את ההתראות של {device} זה ב-{name}.",
-  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this device.": "אפשר את TwinDesk בהגדרות הנגישות כדי ש-{name} יוכל להקיש ולהקליד במכשיר הזה.",
+  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this {device}.": "אפשר את TwinDesk בהגדרות הנגישות כדי ש-{name} יוכל להקיש ולהקליד ב{device} הזה.",
   "Allow TwinDesk in Accessibility settings to hide the on-screen keyboard": "אפשר את TwinDesk בהגדרות הנגישות כדי להסתיר את המקלדת על המסך",
   "Allow TwinDesk to install apps, then tap Install now again": "אפשר ל-TwinDesk להתקין אפליקציות, ולאחר מכן הקש שוב על התקן עכשיו",
   "Allow access to photos and videos so {name} can show them.": "אפשר גישה לתמונות ולסרטונים כדי ש-{name} יוכל להציג אותם.",

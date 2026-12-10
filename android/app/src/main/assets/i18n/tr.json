@@ -44,7 +44,7 @@
   "Allow Nearby devices permission in General": "Genel bölümünden Yakındaki cihazlar iznini verin",
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "{name} ile Bluetooth eşleşmesini kontrol etmek için Yakındaki cihazlar iznini verin",
   "Allow Notification access to show this {device}’s notifications on {name}.": "Bu {device} bildirimlerini {name} üzerinde göstermek için Bildirim erişimine izin verin.",
-  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this device.": "{name} bu cihazda dokunup yazabilsin diye Erişilebilirlik ayarlarında TwinDesk’e izin verin.",
+  "Allow TwinDesk in Accessibility settings so {name} can tap and type on this {device}.": "{name} bu {device} üzerinde dokunup yazabilsin diye Erişilebilirlik ayarlarında TwinDesk’e izin verin.",
   "Allow TwinDesk to install apps, then tap Install now again": "TwinDesk’in uygulama yüklemesine izin verin, sonra yeniden Şimdi yükle’ye dokunun",
   "Allow access to photos and videos so {name} can show them.": "{name} bunları gösterebilsin diye fotoğraflara ve videolara erişime izin verin.",
   "Allow list": "İzin listesi",
