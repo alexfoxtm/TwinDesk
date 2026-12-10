@@ -34,6 +34,8 @@ function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false } = 
     hidden, style: {}, dataset: {}, children: [], classList: { add() {}, toggle() {} },
     setAttribute() {}, addEventListener(_name, fn) { this.click = fn; },
     append(...children) { this.children.push(...children); },
+    appendChild(child) { this.children.push(child); return child; },
+    focus() {}, blur() {},
   });
   const nodes = { screen: canvas, stage: { clientWidth: 400, clientHeight: 800 }, status: element(), title: element() };
   const toolbar = element();
