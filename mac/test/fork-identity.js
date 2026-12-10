@@ -6,9 +6,15 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const forkScheme = require('../../shared/test/fork-scheme.js');
 
 const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const append = (source, text) => `${source}\n${text}`;
+function replaceOnce(source, from, to) {
+  assert.ok(source.includes(from), `fixture text missing: ${from}`);
+  return source.replace(from, to);
+}
 
 const UPSTREAM_BUNDLE = /org\.macshare\.mac(?:\.|$)/;
 const UPSTREAM_SCHEME = /setAsDefaultProtocolClient\('macshare'\)|<string>macshare<\/string>|c\.scheme = "macshare"|URL\(string: "macshare:|android:scheme="macshare"/;
@@ -89,6 +95,49 @@ function failure() {
   }, /upstream share extension id/);
 }
 
+// The five non-Mac files are read above for the Mac identity too, but a one-line regex cannot tell a
+// scheme position from the same text elsewhere. The shared scan parses those positions, so its
+// answer is the one that counts here: each file passes, and the spellings it rejects are rejected.
+function sharedScan() {
+  const scan = forkScheme.check;
+  const five = [
+    'windows/main.js',
+    'windows/mesh/main.js',
+    'linux/main.js',
+    'ios/TwinDesk/Info.plist',
+    'android/app/src/main/AndroidManifest.xml',
+  ];
+  for (const name of five) {
+    assert.deepEqual(scan(name, files[name]), [], `${name} does not pass the shared scheme scan`);
+  }
+
+  const windows = files['windows/main.js'];
+  const manifest = files['android/app/src/main/AndroidManifest.xml'];
+  const plist = files['ios/TwinDesk/Info.plist'];
+
+  // org.macshare.windows is the notification app id, not a scheme, so it passes ...
+  assert.deepEqual(scan('windows/main.js', append(windows, "const AUMID_FIXTURE = 'org.macshare.windows';")), []);
+  // ... but the same string as a scheme argument fails.
+  assert.notDeepEqual(scan('windows/main.js', append(windows, "app.setAsDefaultProtocolClient('org.macshare.windows');")), []);
+
+  // A single-quoted android:scheme registers a scheme just as a double-quoted one does.
+  const singleQuoted = replaceOnce(manifest, 'android:scheme="twindesk"', "android:scheme='macshare'");
+  assert.notDeepEqual(scan('android/app/src/main/AndroidManifest.xml', singleQuoted), [], 'single-quoted android:scheme');
+
+  // A plist string split across lines is the same string to the parser.
+  const split = replaceOnce(plist, '<string>twindesk</string>', '<string>\n\t\t\t\tmacshare\n\t\t\t</string>');
+  assert.notDeepEqual(scan('ios/TwinDesk/Info.plist', split), [], 'plist string split across lines');
+
+  // A scheme is compared in one case, so another case is not the fork's.
+  const mixedCase = replaceOnce(manifest, 'android:scheme="twindesk"', 'android:scheme="MacShare"');
+  assert.notDeepEqual(scan('android/app/src/main/AndroidManifest.xml', mixedCase), [], 'a different case');
+
+  // A file that stops registering the fork scheme fails, even with no macshare in it.
+  const removed = replaceOnce(plist, '<string>twindesk</string>', '');
+  assert.notDeepEqual(scan('ios/TwinDesk/Info.plist', removed), [], 'stops registering twindesk');
+}
+
 main();
+sharedScan();
 failure();
 console.log('fork-identity: ok');
