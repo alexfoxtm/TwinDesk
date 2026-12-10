@@ -3097,5 +3097,6 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "结束连接。{name} 仍保持配对，在其上点击“连接”后会重新连接。",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "通知会显示在 {name} 的“通知”页面，TwinDesk Web 在后台时则以提醒形式出现。{name} 可选择接收哪些类型的提醒。",
   "Plays the shared tab or screen audio when {name} includes it.": "当 {name} 包含时，播放共享标签页或屏幕的音频。",
-  "Turned off on {name} (Notifications page)": "{name} 已关闭此功能（“通知”页面）"
+  "Turned off on {name} (Notifications page)": "{name} 已关闭此功能（“通知”页面）",
+  "With the screen, or on its own from {name}’s Audio page.": "随屏幕一起播放，或从 {name} 的“音频”页面单独播放。"
 });
