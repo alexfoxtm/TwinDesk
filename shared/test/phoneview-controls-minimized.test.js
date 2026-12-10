@@ -246,7 +246,7 @@ function testWindowControls() {
     mirror.webContents.emit('did-finish-load');
     phone.controls = 'top';
     linux.applyControls();
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 832], 'Linux restores the toolbar height');
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 800], 'Linux restores the Window toolbar height');
     assert.deepStrictEqual(mirror.aspect, [400 / 800], 'Linux restores the toolbar-only aspect lock');
     const [channel, message] = mirror.webContents.sent.at(-1);
     assert.strictEqual(channel, 'phoneview:opts');
@@ -257,7 +257,7 @@ function testWindowControls() {
     mirror._min = true;
     phone.controls = 'bottom';
     linux.applyControls();
-    assert.deepStrictEqual(mirror.getContentSize(), [400, 832], 'Linux waits to resize a minimized window');
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 800], 'Linux waits to resize a minimized window');
     mirror.restore();
     assert.deepStrictEqual(mirror.getContentSize(), [400, 868], 'Linux adds the pending bottom bar on restore');
     assert.deepStrictEqual(mirror.aspect, [400 / 868], 'Linux updates the lock when the pending bar is added');
