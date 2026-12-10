@@ -169,24 +169,25 @@ const UI = {
   // A row: label (+ hint) on the left, controls on the right. Returns the row with .hint/.label.
   // Labels and hints may name the computers: {me} (this PC's name), {name} / {Name} (the other
   // one's, or "the other computer"); app.js fills them in again whenever a name changes.
-  row(label, hint, controls = [], { onClick, literal = false } = {}) {
+  row(label, hint, controls = [], { onClick, literal = false, literalHint = literal } = {}) {
     const fill = (text) => literal ? text || '' : UI.fill(text);
     const lab = UI.el('span', { class: 'label', text: fill(label) });
     if (!literal && String(label).includes('{')) lab.dataset.peer = label;
-    const hintEl = UI.el('span', { class: 'hint', text: fill(hint || '') });
-    if (!literal && String(hint || '').includes('{')) hintEl.dataset.peer = hint;
+    const hintEl = UI.el('span', { class: 'hint', text: literalHint ? hint || '' : UI.fill(hint || '') });
+    if (!literalHint && String(hint || '').includes('{')) hintEl.dataset.peer = hint;
     if (!hint) hintEl.hidden = true;
     const row = UI.el('div', { class: 'row' }, [
       UI.el('div', { class: 'text' }, [lab, hintEl]),
       UI.el('div', { class: 'controls' }, [].concat(controls).map((c) => (c && c.el) || c)),
     ]);
     if (literal) row.dataset.literal = '';
+    if (literalHint) hintEl.dataset.literal = '';
     row.label = lab;
     row.hint = hintEl;
     row.setHint = (t) => {
-      if (!literal && String(t || '').includes('{')) hintEl.dataset.peer = t;
+      if (!literalHint && String(t || '').includes('{')) hintEl.dataset.peer = t;
       else delete hintEl.dataset.peer;
-      const text = fill(t || '');
+      const text = literalHint ? t || '' : UI.fill(t || '');
       if (hintEl.textContent !== text) hintEl.textContent = text; // the same text: left alone (no repaint)
       hintEl.hidden = !t;
     };
