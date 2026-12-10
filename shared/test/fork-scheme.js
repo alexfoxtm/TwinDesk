@@ -603,163 +603,179 @@ function check(rel, source) {
   return FILES[rel](source);
 }
 
-// ---------------------------------------------------------------- fixtures
+if (require.main === module) {
+  // ---------------------------------------------------------------- fixtures
 
-function insertBefore(source, anchor, text) {
-  assert.ok(source.includes(anchor), `anchor missing: ${anchor}`);
-  return source.replace(anchor, text + anchor);
+  function insertBefore(source, anchor, text) {
+    assert.ok(source.includes(anchor), `anchor missing: ${anchor}`);
+    return source.replace(anchor, text + anchor);
+  }
+
+  function insertAfter(source, anchor, text) {
+    assert.ok(source.includes(anchor), `anchor missing: ${anchor}`);
+    return source.replace(anchor, anchor + text);
+  }
+
+  function replaceOnce(source, from, to) {
+    assert.ok(source.includes(from), `fixture text missing: ${from}`);
+    return source.replace(from, to);
+  }
+
+  function append(source, text) {
+    return `${source}\n${text}`;
+  }
+
+  function mustFail(label, problems) {
+    assert.ok(problems.length > 0, `fixture did not fail: ${label}`);
+  }
+
+  function mustFailUnresolved(label, problems) {
+    assert.ok(problems.some((entry) => entry.includes(`cannot resolve the ${TARGET_CALL} scheme argument`)), `fixture did not fail closed: ${label}: ${problems.join(' | ')}`);
+  }
+
+  function mustPass(label, problems) {
+    assert.deepStrictEqual(problems, [], `fixture failed: ${label}: ${problems.join(' | ')}`);
+  }
+
+  const BUILD = 'linux/installer/build.js';
+  const BUILD_ANCHOR = 'desktop: { entry:';
+  const buildSrc = read(BUILD);
+  const winSrc = read('windows/main.js');
+  const storeSrc = read('windows/installer/store-manifest.xml');
+  const androidSrc = read('android/app/src/main/AndroidManifest.xml');
+  const plistSrc = read('ios/TwinDesk/Info.plist');
+
+  // 14 first: the real files and the real listing pass.
+  for (const rel of Object.keys(FILES)) mustPass(rel, check(rel, read(rel)));
+  mustPass('linux listing', checkLinuxListing(fs.readdirSync(path.join(ROOT, 'linux'))));
+
+  // 1. The round-3 line: a quoted key with a macshare scheme.
+  mustFail('1 quoted protocols', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "'protocols': [{ 'name': 'MacShare', 'schemes': ['macshare'] }],")));
+
+  // 2. An unquoted protocols key.
+  mustFail('2 unquoted protocols', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "protocols: [{ name: 'MacShare', schemes: ['macshare'] }],")));
+
+  // 3. A schemes key on its own, either quote.
+  mustFail('3 schemes single', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "schemes: ['macshare'],")));
+  mustFail('3 schemes double', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, 'schemes: ["MacShare"],')));
+
+  // 4. Double-quoted keys and computed keys.
+  mustFail('4 quoted both', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, '"protocols": [{ "schemes": ["MacShare"] }],')));
+  mustFail('4 computed scheme', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "['protocols']: [{ [`schemes`]: ['macshare'] }],")));
+
+  // 5. Any other scheme name still fails: a new scheme is added here on purpose.
+  mustFail('5 example', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "protocols: [{ name: 'X', schemes: ['example'] }],")));
+  mustFail('5 twindesk protocols', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "'protocols': [{ schemes: ['twindesk'] }],")));
+  mustFail('5 twindesk schemes', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "'schemes': ['twindesk'],")));
+
+  // 6. A key held in a variable, a MIME type, and extends.
+  const buildWithK = insertBefore(insertBefore(buildSrc, 'async function main', "const K = 'protocols';\n"), BUILD_ANCHOR, '[K]: [],');
+  mustFail('6 computed variable key', check(BUILD, buildWithK));
+  mustFail('6 mimeTypes', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "mimeTypes: ['x-scheme-handler/macshare'],")));
+  mustFail('6 extends', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "extends: 'other.yml',")));
+
+  // 7. Linux main registers a scheme, directly or through xdg-settings.
+  const linuxMainSrc = read('linux/main.js');
+  mustFail('7 setAsDefaultProtocolClient', check('linux/main.js', append(linuxMainSrc, "app.setAsDefaultProtocolClient('twindesk');")));
+  mustFail('7 xdg-settings', check('linux/main.js', append(linuxMainSrc, "execFile('xdg-settings', ['set', 'default-url-scheme-handler', 'macshare', 'twindesk.desktop']);")));
+
+  // 8. A desktop entry MimeType in flake.nix and in the PKGBUILD.
+  mustFail('8 flake MimeType', check('flake.nix', insertAfter(read('flake.nix'), 'Categories=Utility;', '\nMimeType=x-scheme-handler/twindesk;')));
+  mustFail('8 PKGBUILD MimeType', check('linux/aur/PKGBUILD', append(read('linux/aur/PKGBUILD'), "echo 'MimeType=x-scheme-handler/macshare;' >> x.desktop")));
+
+  // 9. A build key in linux/package.json, and an electron-builder config in the listing.
+  const pkgSrc = read('linux/package.json');
+  mustFail('9 package build', check('linux/package.json', replaceOnce(pkgSrc, '"name": "macshare-linux",', '"build": { "protocols": [{ "schemes": ["macshare"] }] },\n  "name": "macshare-linux",')));
+  mustFail('9 listing', checkLinuxListing(['electron-builder.yml']));
+
+  // 10. The Store manifest.
+  mustFail('10 Name MacShare', check('windows/installer/store-manifest.xml', replaceOnce(storeSrc, 'Name="twindesk"', "Name='MacShare'")));
+  mustFail('10 spaced attribute', check('windows/installer/store-manifest.xml', insertBefore(storeSrc, '</Extensions>', '<uap3:Extension Category="windows.protocol"><uap3:Protocol\n   Name = "macshare"/></uap3:Extension>')));
+  mustFail('10 second namespace', check('windows/installer/store-manifest.xml', insertBefore(storeSrc, '</Extensions>', '<uap10:Extension Category="windows.protocol"><uap10:Protocol Name="macshare"/></uap10:Extension>')));
+  mustFail('10 removed protocol', check('windows/installer/store-manifest.xml', replaceOnce(storeSrc, 'Name="twindesk"', 'Name="other"')));
+  mustFail('10 malformed tag', check('windows/installer/store-manifest.xml', replaceOnce(storeSrc, 'Name="twindesk" Parameters=', 'Name="twindesk" broken Parameters=')));
+
+  // 11. Windows main.
+  mustFail('11 variable scheme', check('windows/main.js', append(winSrc, "const SCHEME_X = 'macshare';\napp.setAsDefaultProtocolClient(SCHEME_X);")));
+  mustFail('11 unresolved or', check('windows/main.js', append(winSrc, "app.setAsDefaultProtocolClient(process.env.PROTO || 'macshare');")));
+  mustFail('11 computed member', check('windows/main.js', append(winSrc, "app['setAsDefaultProtocolClient']('MacShare');")));
+  mustFail('11 destructured', check('windows/main.js', append(winSrc, 'const { setAsDefaultProtocolClient: reg } = app;')));
+  // The review's reassignment: the declared value is not what the call sees.
+  mustFailUnresolved('11 reassigned', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\nFORK_P = 'macshare';\napp.setAsDefaultProtocolClient(FORK_P);")));
+  // A parameter shadowing an outer const.
+  mustFailUnresolved('11 parameter shadow', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\nfunction forkF(FORK_P) { app.setAsDefaultProtocolClient(FORK_P); }\nforkF('macshare');")));
+  mustFailUnresolved('11 catch parameter', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\ntry { throw 'macshare'; } catch (FORK_P) { app.setAsDefaultProtocolClient(FORK_P); }")));
+  mustFailUnresolved('11 for-of target', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\nfor (FORK_P of ['macshare']) app.setAsDefaultProtocolClient(FORK_P);")));
+  mustFailUnresolved('11 destructuring assignment', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\n[FORK_P] = ['macshare'];\napp.setAsDefaultProtocolClient(FORK_P);")));
+  mustFailUnresolved('11 block redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const FORK_P = 'macshare'; app.setAsDefaultProtocolClient(FORK_P); }")));
+  mustFailUnresolved('11 destructured redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const { FORK_P } = { FORK_P: 'macshare' }; app.setAsDefaultProtocolClient(FORK_P); }")));
+  // Declared once and never re-bound still resolves.
+  mustPass('11 declared once', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
+  // `with` and a direct eval can change what even a once-declared name means.
+  mustFailUnresolved('11 with statement', check('windows/main.js', append(winSrc, "with ({}) { void 0; }\nconst FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
+  mustFailUnresolved('11 direct eval', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\neval('1');\napp.setAsDefaultProtocolClient(FORK_P);")));
+  const withoutCalls = winSrc.replace(/app\.setAsDefaultProtocolClient\('twindesk'[^;]*\);/g, 'void 0;');
+  assert.notStrictEqual(withoutCalls, winSrc, 'fixture found no Windows registration to remove');
+  mustFail('11 removed calls', check('windows/main.js', withoutCalls));
+
+  // 12. Android and Info.plist.
+  mustFail('12 android MacShare', check('android/app/src/main/AndroidManifest.xml', insertAfter(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', "\n                <data android:scheme='MacShare' />")));
+  mustFail('12 android removed', check('android/app/src/main/AndroidManifest.xml', replaceOnce(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', '')));
+  mustFail('12 plist added', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '<string>\n\t\t\t\tMACSHARE\n\t\t\t</string>')));
+  mustFail('12 plist removed', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '')));
+
+  // 13. A file that does not parse fails with its file name, and is not skipped.
+  const PARSE_ERRORS = [
+    ['windows/main.js', (src) => append(src, 'function (')],
+    ['windows/mesh/main.js', (src) => append(src, 'function (')],
+    ['linux/main.js', (src) => append(src, 'function (')],
+    ['linux/mesh/main.js', (src) => append(src, 'function (')],
+    ['linux/installer/build.js', (src) => append(src, 'function (')],
+    ['windows/installer/store-manifest.xml', (src) => append(src, '<')],
+    ['android/app/src/main/AndroidManifest.xml', (src) => append(src, '<')],
+    ['ios/TwinDesk/Info.plist', (src) => append(src, '<')],
+    ['linux/package.json', (src) => src.replace(/}\s*$/, '')],
+    ['flake.nix', (src) => insertAfter(src, 'Categories=Utility;', '\nthis line has no equals')],
+  ];
+  for (const [rel, mutate] of PARSE_ERRORS) {
+    const problems = check(rel, mutate(read(rel)));
+    assert.ok(problems.length > 0, `parse error did not fail: ${rel}`);
+    assert.ok(problems.some((entry) => entry.startsWith(rel)), `parse error does not name ${rel}: ${problems.join(' | ')}`);
+  }
+
+  // 15. The old name outside a scheme position passes.
+  for (const snippet of ["appId: 'org.macshare.windows',", "appId: 'org.macshare.linux',"]) {
+    mustPass(`15 build ${snippet}`, check(BUILD, insertAfter(buildSrc, 'config: {', `\n      ${snippet}`)));
+    mustPass(`15 windows ${snippet}`, check('windows/main.js', append(winSrc, `const _fixture = { ${snippet} };`)));
+  }
+  for (const snippet of ["path.join(app.getPath('appData'), 'MacShare')", "'macshare-winhelper.exe'"]) {
+    mustPass(`15 build ${snippet}`, check(BUILD, append(buildSrc, `void (${snippet});`)));
+    mustPass(`15 windows ${snippet}`, check('windows/main.js', append(winSrc, `void (${snippet});`)));
+  }
+
+  // 16. A URL in a string is not a scheme position.
+  for (const url of ["'twindesk://pair'", "'alexfoxtm-twindesk://pair'"]) {
+    mustPass(`16 windows ${url}`, check('windows/main.js', append(winSrc, `void (${url});`)));
+    mustPass(`16 linux ${url}`, check('linux/main.js', append(linuxMainSrc, `void (${url});`)));
+  }
+
+  // 17. A variable named schemes is neither a property key nor the string 'schemes'.
+  mustPass('17 build schemes variable', check(BUILD, append(buildSrc, "const schemes = ['twindesk'];")));
+  mustPass('17 windows schemes variable', check('windows/main.js', append(winSrc, "const schemes = ['twindesk'];")));
+
+  console.log('fork-scheme: ok');
 }
 
-function insertAfter(source, anchor, text) {
-  assert.ok(source.includes(anchor), `anchor missing: ${anchor}`);
-  return source.replace(anchor, anchor + text);
-}
-
-function replaceOnce(source, from, to) {
-  assert.ok(source.includes(from), `fixture text missing: ${from}`);
-  return source.replace(from, to);
-}
-
-function append(source, text) {
-  return `${source}\n${text}`;
-}
-
-function mustFail(label, problems) {
-  assert.ok(problems.length > 0, `fixture did not fail: ${label}`);
-}
-
-function mustFailUnresolved(label, problems) {
-  assert.ok(problems.some((entry) => entry.includes(`cannot resolve the ${TARGET_CALL} scheme argument`)), `fixture did not fail closed: ${label}: ${problems.join(' | ')}`);
-}
-
-function mustPass(label, problems) {
-  assert.deepStrictEqual(problems, [], `fixture failed: ${label}: ${problems.join(' | ')}`);
-}
-
-const BUILD = 'linux/installer/build.js';
-const BUILD_ANCHOR = 'desktop: { entry:';
-const buildSrc = read(BUILD);
-const winSrc = read('windows/main.js');
-const storeSrc = read('windows/installer/store-manifest.xml');
-const androidSrc = read('android/app/src/main/AndroidManifest.xml');
-const plistSrc = read('ios/TwinDesk/Info.plist');
-
-// 14 first: the real files and the real listing pass.
-for (const rel of Object.keys(FILES)) mustPass(rel, check(rel, read(rel)));
-mustPass('linux listing', checkLinuxListing(fs.readdirSync(path.join(ROOT, 'linux'))));
-
-// 1. The round-3 line: a quoted key with a macshare scheme.
-mustFail('1 quoted protocols', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "'protocols': [{ 'name': 'MacShare', 'schemes': ['macshare'] }],")));
-
-// 2. An unquoted protocols key.
-mustFail('2 unquoted protocols', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "protocols: [{ name: 'MacShare', schemes: ['macshare'] }],")));
-
-// 3. A schemes key on its own, either quote.
-mustFail('3 schemes single', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "schemes: ['macshare'],")));
-mustFail('3 schemes double', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, 'schemes: ["MacShare"],')));
-
-// 4. Double-quoted keys and computed keys.
-mustFail('4 quoted both', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, '"protocols": [{ "schemes": ["MacShare"] }],')));
-mustFail('4 computed scheme', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "['protocols']: [{ [`schemes`]: ['macshare'] }],")));
-
-// 5. Any other scheme name still fails: a new scheme is added here on purpose.
-mustFail('5 example', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "protocols: [{ name: 'X', schemes: ['example'] }],")));
-mustFail('5 twindesk protocols', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "'protocols': [{ schemes: ['twindesk'] }],")));
-mustFail('5 twindesk schemes', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "'schemes': ['twindesk'],")));
-
-// 6. A key held in a variable, a MIME type, and extends.
-const buildWithK = insertBefore(insertBefore(buildSrc, 'async function main', "const K = 'protocols';\n"), BUILD_ANCHOR, '[K]: [],');
-mustFail('6 computed variable key', check(BUILD, buildWithK));
-mustFail('6 mimeTypes', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "mimeTypes: ['x-scheme-handler/macshare'],")));
-mustFail('6 extends', check(BUILD, insertBefore(buildSrc, BUILD_ANCHOR, "extends: 'other.yml',")));
-
-// 7. Linux main registers a scheme, directly or through xdg-settings.
-const linuxMainSrc = read('linux/main.js');
-mustFail('7 setAsDefaultProtocolClient', check('linux/main.js', append(linuxMainSrc, "app.setAsDefaultProtocolClient('twindesk');")));
-mustFail('7 xdg-settings', check('linux/main.js', append(linuxMainSrc, "execFile('xdg-settings', ['set', 'default-url-scheme-handler', 'macshare', 'twindesk.desktop']);")));
-
-// 8. A desktop entry MimeType in flake.nix and in the PKGBUILD.
-mustFail('8 flake MimeType', check('flake.nix', insertAfter(read('flake.nix'), 'Categories=Utility;', '\nMimeType=x-scheme-handler/twindesk;')));
-mustFail('8 PKGBUILD MimeType', check('linux/aur/PKGBUILD', append(read('linux/aur/PKGBUILD'), "echo 'MimeType=x-scheme-handler/macshare;' >> x.desktop")));
-
-// 9. A build key in linux/package.json, and an electron-builder config in the listing.
-const pkgSrc = read('linux/package.json');
-mustFail('9 package build', check('linux/package.json', replaceOnce(pkgSrc, '"name": "macshare-linux",', '"build": { "protocols": [{ "schemes": ["macshare"] }] },\n  "name": "macshare-linux",')));
-mustFail('9 listing', checkLinuxListing(['electron-builder.yml']));
-
-// 10. The Store manifest.
-mustFail('10 Name MacShare', check('windows/installer/store-manifest.xml', replaceOnce(storeSrc, 'Name="twindesk"', "Name='MacShare'")));
-mustFail('10 spaced attribute', check('windows/installer/store-manifest.xml', insertBefore(storeSrc, '</Extensions>', '<uap3:Extension Category="windows.protocol"><uap3:Protocol\n   Name = "macshare"/></uap3:Extension>')));
-mustFail('10 second namespace', check('windows/installer/store-manifest.xml', insertBefore(storeSrc, '</Extensions>', '<uap10:Extension Category="windows.protocol"><uap10:Protocol Name="macshare"/></uap10:Extension>')));
-mustFail('10 removed protocol', check('windows/installer/store-manifest.xml', replaceOnce(storeSrc, 'Name="twindesk"', 'Name="other"')));
-mustFail('10 malformed tag', check('windows/installer/store-manifest.xml', replaceOnce(storeSrc, 'Name="twindesk" Parameters=', 'Name="twindesk" broken Parameters=')));
-
-// 11. Windows main.
-mustFail('11 variable scheme', check('windows/main.js', append(winSrc, "const SCHEME_X = 'macshare';\napp.setAsDefaultProtocolClient(SCHEME_X);")));
-mustFail('11 unresolved or', check('windows/main.js', append(winSrc, "app.setAsDefaultProtocolClient(process.env.PROTO || 'macshare');")));
-mustFail('11 computed member', check('windows/main.js', append(winSrc, "app['setAsDefaultProtocolClient']('MacShare');")));
-mustFail('11 destructured', check('windows/main.js', append(winSrc, 'const { setAsDefaultProtocolClient: reg } = app;')));
-// The review's reassignment: the declared value is not what the call sees.
-mustFailUnresolved('11 reassigned', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\nFORK_P = 'macshare';\napp.setAsDefaultProtocolClient(FORK_P);")));
-// A parameter shadowing an outer const.
-mustFailUnresolved('11 parameter shadow', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\nfunction forkF(FORK_P) { app.setAsDefaultProtocolClient(FORK_P); }\nforkF('macshare');")));
-mustFailUnresolved('11 catch parameter', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\ntry { throw 'macshare'; } catch (FORK_P) { app.setAsDefaultProtocolClient(FORK_P); }")));
-mustFailUnresolved('11 for-of target', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\nfor (FORK_P of ['macshare']) app.setAsDefaultProtocolClient(FORK_P);")));
-mustFailUnresolved('11 destructuring assignment', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\n[FORK_P] = ['macshare'];\napp.setAsDefaultProtocolClient(FORK_P);")));
-mustFailUnresolved('11 block redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const FORK_P = 'macshare'; app.setAsDefaultProtocolClient(FORK_P); }")));
-mustFailUnresolved('11 destructured redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const { FORK_P } = { FORK_P: 'macshare' }; app.setAsDefaultProtocolClient(FORK_P); }")));
-// Declared once and never re-bound still resolves.
-mustPass('11 declared once', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
-// `with` and a direct eval can change what even a once-declared name means.
-mustFailUnresolved('11 with statement', check('windows/main.js', append(winSrc, "with ({}) { void 0; }\nconst FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
-mustFailUnresolved('11 direct eval', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\neval('1');\napp.setAsDefaultProtocolClient(FORK_P);")));
-const withoutCalls = winSrc.replace(/app\.setAsDefaultProtocolClient\('twindesk'[^;]*\);/g, 'void 0;');
-assert.notStrictEqual(withoutCalls, winSrc, 'fixture found no Windows registration to remove');
-mustFail('11 removed calls', check('windows/main.js', withoutCalls));
-
-// 12. Android and Info.plist.
-mustFail('12 android MacShare', check('android/app/src/main/AndroidManifest.xml', insertAfter(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', "\n                <data android:scheme='MacShare' />")));
-mustFail('12 android removed', check('android/app/src/main/AndroidManifest.xml', replaceOnce(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', '')));
-mustFail('12 plist added', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '<string>\n\t\t\t\tMACSHARE\n\t\t\t</string>')));
-mustFail('12 plist removed', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '')));
-
-// 13. A file that does not parse fails with its file name, and is not skipped.
-const PARSE_ERRORS = [
-  ['windows/main.js', (src) => append(src, 'function (')],
-  ['windows/mesh/main.js', (src) => append(src, 'function (')],
-  ['linux/main.js', (src) => append(src, 'function (')],
-  ['linux/mesh/main.js', (src) => append(src, 'function (')],
-  ['linux/installer/build.js', (src) => append(src, 'function (')],
-  ['windows/installer/store-manifest.xml', (src) => append(src, '<')],
-  ['android/app/src/main/AndroidManifest.xml', (src) => append(src, '<')],
-  ['ios/TwinDesk/Info.plist', (src) => append(src, '<')],
-  ['linux/package.json', (src) => src.replace(/}\s*$/, '')],
-  ['flake.nix', (src) => insertAfter(src, 'Categories=Utility;', '\nthis line has no equals')],
-];
-for (const [rel, mutate] of PARSE_ERRORS) {
-  const problems = check(rel, mutate(read(rel)));
-  assert.ok(problems.length > 0, `parse error did not fail: ${rel}`);
-  assert.ok(problems.some((entry) => entry.startsWith(rel)), `parse error does not name ${rel}: ${problems.join(' | ')}`);
-}
-
-// 15. The old name outside a scheme position passes.
-for (const snippet of ["appId: 'org.macshare.windows',", "appId: 'org.macshare.linux',"]) {
-  mustPass(`15 build ${snippet}`, check(BUILD, insertAfter(buildSrc, 'config: {', `\n      ${snippet}`)));
-  mustPass(`15 windows ${snippet}`, check('windows/main.js', append(winSrc, `const _fixture = { ${snippet} };`)));
-}
-for (const snippet of ["path.join(app.getPath('appData'), 'MacShare')", "'macshare-winhelper.exe'"]) {
-  mustPass(`15 build ${snippet}`, check(BUILD, append(buildSrc, `void (${snippet});`)));
-  mustPass(`15 windows ${snippet}`, check('windows/main.js', append(winSrc, `void (${snippet});`)));
-}
-
-// 16. A URL in a string is not a scheme position.
-for (const url of ["'twindesk://pair'", "'alexfoxtm-twindesk://pair'"]) {
-  mustPass(`16 windows ${url}`, check('windows/main.js', append(winSrc, `void (${url});`)));
-  mustPass(`16 linux ${url}`, check('linux/main.js', append(linuxMainSrc, `void (${url});`)));
-}
-
-// 17. A variable named schemes is neither a property key nor the string 'schemes'.
-mustPass('17 build schemes variable', check(BUILD, append(buildSrc, "const schemes = ['twindesk'];")));
-mustPass('17 windows schemes variable', check('windows/main.js', append(winSrc, "const schemes = ['twindesk'];")));
-
-console.log('fork-scheme: ok');
+module.exports = {
+  FILES,
+  check,
+  checkRegisteringJs,
+  checkLinuxJs,
+  checkStoreManifest,
+  checkAndroidManifest,
+  checkInfoPlist,
+  checkFlake,
+  checkPkgbuild,
+  checkLinuxPackage,
+  checkLinuxListing,
+};
