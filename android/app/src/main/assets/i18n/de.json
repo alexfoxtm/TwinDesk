@@ -169,7 +169,7 @@
   "Browse its storage": "Seinen Speicher durchsuchen",
   "Browse its storage and save files to this phone.": "Durchsuche seinen Speicher und speichere Dateien auf diesem Smartphone.",
   "Browse the phone’s storage": "Speicher des Smartphones durchsuchen",
-  "Browse this device’s storage and shared folders on {name}": "Speicher und freigegebene Ordner dieses Geräts auf {name} durchsuchen",
+  "Browse this {device}’s storage and shared folders on {name}": "Speicher und freigegebene Ordner von {device} auf {name} durchsuchen",
   "Browse this phone’s storage on {name} and copy files in either direction.": "Durchsuche den Speicher dieses Smartphones auf {name} und kopiere Dateien in beide Richtungen.",
   "Browse {name}’s storage and save files to this phone.": "Durchsuche den Speicher von {name} und speichere Dateien auf diesem Smartphone.",
   "Browse, upload, download, rename and delete files": "Dateien durchsuchen, hochladen, laden, umbenennen und löschen",
