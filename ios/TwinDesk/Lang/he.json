@@ -1001,7 +1001,7 @@
   "Use the phone as a microphone": "שימוש בטלפון כמיקרופון",
   "Use the phone as a touchpad": "שימוש בטלפון כמשטח מגע",
   "Use the phone as a webcam": "שימוש בטלפון כמצלמת רשת",
-  "Use the same Tailscale account on this device and your Mac.": "Use the same Tailscale account on this device and your Mac.",
+  "Use the same Tailscale account on this {device} and your Mac.": "Use the same Tailscale account on this {device} and your Mac.",
   "Use this {device}’s microphone on {name}": "השתמש במיקרופון של {device} זה ב-{name}",
   "Use your {device} and computers together: clipboard, files, screens, remote control and audio.": "השתמש ב-{device} ובמחשבים שלך יחד: לוח העתקה, קבצים, מסכים, שלט רחוק ושמע.",
   "Used for buttons, switches and the background": "משמש לכפתורים, מתגים ולרקע",
