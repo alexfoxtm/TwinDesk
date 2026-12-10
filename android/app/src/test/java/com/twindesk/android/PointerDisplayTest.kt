@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.WindowManager
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -32,8 +33,17 @@ class PointerDisplayTest {
         shadowOf(ui).setCurrentModeType(if (on) Configuration.UI_MODE_TYPE_DESK else Configuration.UI_MODE_TYPE_NORMAL)
     }
 
+    // A real DeX monitor reports FLAG_PRESENTATION. ShadowDisplayManager.addDisplay leaves the
+    // flags empty, so set it here or the stand-in is just another non-presentation display.
+    private fun addPresentationDisplay(qualifiers: String): Int {
+        val id = ShadowDisplayManager.addDisplay(qualifiers)
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(id)
+        shadowOf(display).setFlags(Display.FLAG_PRESENTATION)
+        return id
+    }
+
     @Test fun inDeXThePointerFollowsTheExternalDisplay() {
-        val dexDisplay = ShadowDisplayManager.addDisplay("w1920dp-h1080dp-mdpi")
+        val dexDisplay = addPresentationDisplay("w1920dp-h1080dp-mdpi")
         val appWindow = ShadowDisplayManager.addDisplay("w800dp-h600dp-mdpi")
         try {
             dex(true)
@@ -64,7 +74,7 @@ class PointerDisplayTest {
     }
 
     @Test fun theArrowIsAddedToTheDeXDisplaysWindowManager() {
-        val dexDisplay = ShadowDisplayManager.addDisplay("w1920dp-h1080dp-mdpi")
+        val dexDisplay = addPresentationDisplay("w1920dp-h1080dp-mdpi")
         dex(true)
         val pointer = core().pointer
         try {
@@ -103,11 +113,25 @@ class PointerDisplayTest {
         assertEquals(dex, pointerDisplay(listOf(tablet, app, dex), deskMode = true))
         // DeX on the tablet's own screen, no monitor: the app window does not take the pointer.
         assertEquals(tablet, pointerDisplay(listOf(tablet, app), deskMode = true))
-        // A real external display that is not presentation is still better than the tablet.
-        val plain = PointerScreen(1, 800, 600, 0, 160, isDefault = false, presentation = false, appWindow = false)
-        assertEquals(plain, pointerDisplay(listOf(tablet, plain), deskMode = true))
         // Without DeX, nothing moves.
         assertEquals(tablet, pointerDisplay(listOf(tablet, app, dex), deskMode = false))
         assertNull(pointerDisplay(emptyList(), deskMode = true))
+    }
+
+    @Test fun theDeXTabletKeepsThePointerFromAPrivateMirrorDisplay() {
+        val tablet = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false, appWindow = false)
+        // The screen-share mirrors are the app's own private virtual displays: "TwinDesk" in
+        // Mirror.kt and "TwinDesk peer" in PeerScreen.kt, both made with AUTO_MIRROR alone, so
+        // neither public nor presentation. With DeX on the tablet's own screen and no monitor
+        // they must not take the pointer, or the Mac is told the mirror's scaled size instead of
+        // the panel's.
+        val mirror = PointerScreen(1, 800, 600, 0, 160, isDefault = false, presentation = false, appWindow = false)
+        val peer = PointerScreen(2, 640, 480, 0, 160, isDefault = false, presentation = false, appWindow = false)
+        assertEquals(tablet, pointerDisplay(listOf(tablet, mirror), deskMode = true))
+        assertEquals(tablet, pointerDisplay(listOf(tablet, peer), deskMode = true))
+        assertEquals(tablet, pointerDisplay(listOf(tablet, mirror, peer), deskMode = true))
+        // A real DeX monitor still wins over them.
+        val dex = PointerScreen(3, 1920, 1080, 0, 320, isDefault = false, presentation = true, appWindow = false)
+        assertEquals(dex, pointerDisplay(listOf(tablet, mirror, peer, dex), deskMode = true))
     }
 }

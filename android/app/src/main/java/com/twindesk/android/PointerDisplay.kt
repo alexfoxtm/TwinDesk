@@ -28,14 +28,16 @@ private const val APP_WINDOW_DISPLAY = "scrcpy"
 
 // The DeX monitor is a real presentation display. A Mac app window is scrcpy's virtual display:
 // it is created public and for presentation too (virtual-display flags 0x1CB), so presentation
-// alone cannot tell them apart, but it is an app window and never a monitor. With DeX on the
-// tablet's own screen there is no other real display, so the tablet keeps the pointer. More than
+// alone cannot tell them apart, but it is an app window and never a monitor. Every other
+// non-default display is something an app made too: the screen-share mirrors ("TwinDesk" in
+// Mirror.kt, "TwinDesk peer" in PeerScreen.kt) are private virtual displays, made with
+// AUTO_MIRROR alone, so neither presentation nor a monitor. Only a presentation display can be
+// the DeX monitor; with DeX on the tablet's own screen the tablet keeps the pointer. More than
 // one external display: the first that DisplayManager lists.
 internal fun pointerDisplay(screens: List<PointerScreen>, deskMode: Boolean): PointerScreen? {
     val def = screens.firstOrNull { it.isDefault }
     if (!deskMode) return def ?: screens.firstOrNull()
     return screens.firstOrNull { !it.isDefault && it.presentation && !it.appWindow }
-        ?: screens.firstOrNull { !it.isDefault && !it.appWindow }
         ?: def ?: screens.firstOrNull()
 }
 
