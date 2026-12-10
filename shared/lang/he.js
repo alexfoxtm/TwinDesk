@@ -2911,7 +2911,7 @@
   "Allow it through the firewall when Windows asks": "אפשר זאת בחומת האש כש-Windows מבקש",
   "Allow other devices to unlock this computer remotely": "אפשר למכשירים אחרים לבטל את נעילת המחשב הזה מרחוק",
   "Allow other devices to unlock this computer?": "לאפשר למכשירים אחרים לבטל את נעילת המחשב הזה?",
-  "Allow screen sharing from this device": "אפשר שיתוף מסך ממכשיר זה",
+  "Allow screen sharing from {name}": "אפשר שיתוף מסך מ{name}",
   "Allow SSH into this computer from": "אפשר חיבור SSH למחשב זה מ:",
   "Allow this device to control this computer": "אפשר למכשיר זה לשלוט במחשב זה",
   "Allow this device to play this computer’s audio": "אפשר למכשיר זה להשמיע את השמע של מחשב זה",

@@ -589,8 +589,9 @@
       const stopBtn = UI.button(tr('Stop'), () => UI.webDev && api().webStopCam({ id: UI.webDev, kind: 'scr' }), 'small');
       const stRow = UI.row(tr('Status'), '', [showBtn, stopBtn], { literalHint: true });
       const howRow = UI.row(tr('How to start'), '', [], { literalHint: true });
+      const shareRow = UI.row(tr('Allow screen sharing'), tr('Its screen opens in a window here. Closing the window ends the session.'), [sw]);
       body.append(
-        UI.card(tr('Receive screen'), [UI.row(tr('Allow screen sharing from this device'), tr('Its screen opens in a window here. Closing the window ends the session.'), [sw]), stRow]),
+        UI.card(tr('Receive screen'), [shareRow, stRow]),
         UI.card(tr('Window'), [
           UI.row(tr('Open in full screen'), tr('The window fills this display when sharing starts. Press Esc to leave full screen.'), [fullSw]),
           UI.row(tr('Keep on top'), tr('The window stays above other windows.'), [topSw]),
@@ -605,6 +606,7 @@
       return (s) => {
         const d = UI.webDevOf(s);
         if (!d) return;
+        shareRow.label.textContent = tr('Allow screen sharing from {name}', { name: d.name });
         setAll(d, [sw, topSw, soundSw]);
         fullSw.set((d.allow || {}).scrFull === true);
         topSw.set((d.allow || {}).scrTop === true);
