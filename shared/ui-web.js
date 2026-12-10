@@ -463,8 +463,8 @@
       let nameRow = null; // its hint names the selected device once the page has it
       let disconnectRow = null; // its hint names the selected device once the page has it
       const pairCard = UI.card(tr('This device'), [
-        nameRow = UI.row(tr('Name'), tr('How this device appears on this computer'), [nameIn], { literal: true }),
-        disconnectRow = UI.row(tr('Disconnect'), tr('Ends the connection. The device stays paired and reconnects when Connect is pressed on it.'), [UI.button(tr('Disconnect'), () => UI.webDev && api().webDisconnect(UI.webDev), 'small')], { literal: true }),
+        nameRow = UI.row(tr('Name'), tr('How this device appears on this computer'), [nameIn], { literalHint: true }),
+        disconnectRow = UI.row(tr('Disconnect'), tr('Ends the connection. The device stays paired and reconnects when Connect is pressed on it.'), [UI.button(tr('Disconnect'), () => UI.webDev && api().webDisconnect(UI.webDev), 'small')], { literalHint: true }),
         forgetRow = UI.row(tr('Forget this device'), tr('Removes the pairing on both devices, with its messages and file list. Connecting again requires a new pairing code.'), [UI.button(tr('Forget'), () => UI.webDev && api().webForget(UI.webDev), 'small')]),
       ]);
       const airplay = UI.airplayPlaying ? UI.airplayPlaying() : null; // music this device plays here (AirPlay)
