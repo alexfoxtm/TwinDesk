@@ -92,8 +92,32 @@ function checkRegisteringJs(file, source) {
   const declarators = new Map();
   const calls = [];
   const references = new Set();
+  const bindingCount = new Map(); // name -> number of declaration sites in the file
+  const rebound = new Set();      // names that are ever assigned, updated, or used as a parameter
+
+  // Identifier names a binding or assignment pattern introduces. A MemberExpression target binds no name.
+  function patternNames(pattern, out) {
+    if (!pattern) return out;
+    if (pattern.type === 'Identifier') out.push(pattern.name);
+    else if (pattern.type === 'ObjectPattern') for (const prop of pattern.properties) patternNames(prop.type === 'RestElement' ? prop.argument : prop.value, out);
+    else if (pattern.type === 'ArrayPattern') for (const el of pattern.elements) patternNames(el, out);
+    else if (pattern.type === 'AssignmentPattern') patternNames(pattern.left, out);
+    else if (pattern.type === 'RestElement') patternNames(pattern.argument, out);
+    return out;
+  }
+  const bind = (name) => bindingCount.set(name, (bindingCount.get(name) || 0) + 1);
 
   walk(ast, (node) => {
+    if (node.type === 'VariableDeclarator') for (const name of patternNames(node.id, [])) bind(name);
+    if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration' ||
+         node.type === 'FunctionExpression' || node.type === 'ClassExpression') && node.id) bind(node.id.name);
+    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression')
+      for (const param of node.params) for (const name of patternNames(param, [])) rebound.add(name);
+    if (node.type === 'CatchClause') for (const name of patternNames(node.param, [])) rebound.add(name);
+    if (node.type === 'AssignmentExpression') for (const name of patternNames(node.left, [])) rebound.add(name);
+    if (node.type === 'UpdateExpression') for (const name of patternNames(node.argument, [])) rebound.add(name);
+    if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left.type !== 'VariableDeclaration')
+      for (const name of patternNames(node.left, [])) rebound.add(name);
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier') {
       if (!declarators.has(node.id.name)) declarators.set(node.id.name, []);
       declarators.get(node.id.name).push(node.init);
@@ -129,6 +153,9 @@ function checkRegisteringJs(file, source) {
     if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return { values: [node.quasis[0].value.cooked], unresolved: false };
     if (node.type === 'Identifier') {
       if (seen.has(node.name)) return { values: [], unresolved: true };
+      // A name that is re-bound anywhere, or bound other than exactly once, cannot be read from its
+      // declaration: a later assignment, a parameter, or a second declaration may be what the call sees.
+      if (rebound.has(node.name) || bindingCount.get(node.name) !== 1) return { values: [], unresolved: true };
       const inits = declarators.get(node.name);
       if (!inits || inits.length === 0) return { values: [], unresolved: true };
       const next = new Set(seen);
@@ -592,6 +619,10 @@ function mustFail(label, problems) {
   assert.ok(problems.length > 0, `fixture did not fail: ${label}`);
 }
 
+function mustFailUnresolved(label, problems) {
+  assert.ok(problems.some((entry) => entry.includes(`cannot resolve the ${TARGET_CALL} scheme argument`)), `fixture did not fail closed: ${label}: ${problems.join(' | ')}`);
+}
+
 function mustPass(label, problems) {
   assert.deepStrictEqual(problems, [], `fixture failed: ${label}: ${problems.join(' | ')}`);
 }
@@ -659,6 +690,17 @@ mustFail('11 variable scheme', check('windows/main.js', append(winSrc, "const SC
 mustFail('11 unresolved or', check('windows/main.js', append(winSrc, "app.setAsDefaultProtocolClient(process.env.PROTO || 'macshare');")));
 mustFail('11 computed member', check('windows/main.js', append(winSrc, "app['setAsDefaultProtocolClient']('MacShare');")));
 mustFail('11 destructured', check('windows/main.js', append(winSrc, 'const { setAsDefaultProtocolClient: reg } = app;')));
+// The review's reassignment: the declared value is not what the call sees.
+mustFailUnresolved('11 reassigned', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\nFORK_P = 'macshare';\napp.setAsDefaultProtocolClient(FORK_P);")));
+// A parameter shadowing an outer const.
+mustFailUnresolved('11 parameter shadow', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\nfunction forkF(FORK_P) { app.setAsDefaultProtocolClient(FORK_P); }\nforkF('macshare');")));
+mustFailUnresolved('11 catch parameter', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\ntry { throw 'macshare'; } catch (FORK_P) { app.setAsDefaultProtocolClient(FORK_P); }")));
+mustFailUnresolved('11 for-of target', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\nfor (FORK_P of ['macshare']) app.setAsDefaultProtocolClient(FORK_P);")));
+mustFailUnresolved('11 destructuring assignment', check('windows/main.js', append(winSrc, "let FORK_P = 'twindesk';\n[FORK_P] = ['macshare'];\napp.setAsDefaultProtocolClient(FORK_P);")));
+mustFailUnresolved('11 block redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const FORK_P = 'macshare'; app.setAsDefaultProtocolClient(FORK_P); }")));
+mustFailUnresolved('11 destructured redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const { FORK_P } = { FORK_P: 'macshare' }; app.setAsDefaultProtocolClient(FORK_P); }")));
+// Declared once and never re-bound still resolves.
+mustPass('11 declared once', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
 const withoutCalls = winSrc.replace(/app\.setAsDefaultProtocolClient\('twindesk'[^;]*\);/g, 'void 0;');
 assert.notStrictEqual(withoutCalls, winSrc, 'fixture found no Windows registration to remove');
 mustFail('11 removed calls', check('windows/main.js', withoutCalls));
