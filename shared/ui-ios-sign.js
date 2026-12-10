@@ -460,7 +460,18 @@
         }
         bindButton.disabled = !!run;
         deviceAutoRow.hidden = !v.developer || !chosen || !v.auto;
-        deviceAutoRow.label.textContent = local && chosen ? tr('Refresh {name} automatically', { name: chosen.name }) : tr('Refresh this device automatically');
+        // The row is offered only for a selected device, in either signing mode, so the label names
+        // it. The name is the device's own text and the switch repeats it as its aria-label, so the
+        // label and the switch are marked literal and never filled; the row itself is not.
+        if (chosen) {
+          deviceAutoRow.label.textContent = tr('Refresh {name} automatically', { name: chosen.name });
+          deviceAutoRow.label.dataset.literal = '';
+          deviceAuto.el.dataset.literal = '';
+        } else {
+          deviceAutoRow.label.textContent = tr('Refresh this device automatically');
+          delete deviceAutoRow.label.dataset.literal;
+          delete deviceAuto.el.dataset.literal;
+        }
         deviceAuto.el.setAttribute('aria-label', deviceAutoRow.label.textContent);
         deviceAuto.set(chosen?.auto !== false);
         offlineUdid = !local && !v.session?.udid ? v.session?.boundUdid || '' : '';
