@@ -1,11 +1,16 @@
 // TwinDesk — Copyright (C) 2026 inukaasith, Erdoğan Yeşil. GPL-3.0, see LICENSE.
 // Two phones at once on the Mac: a stack each (Phone, bridge, windows) on a link bound to its phone, Kvm's
 // `local` routed by the partner it drives, and what one phone says about itself never lands on the other.
-// Run with: node mac/test/phones.test.js  (NODE_PATH as in CI)
+// Run with: node mac/mesh/test/phones.test.js  (with the Mac dependencies on NODE_PATH)
 'use strict';
 
 const assert = require('assert');
-const { defaultMaxListeners } = require('node:events');
+const { defaultMaxListeners, EventEmitter } = require('node:events');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const Module = require('node:module');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
 const P = require('../../../shared/protocol.js');
 const { Phone } = require('../../phone.js');
 const { PhoneSet, PhoneDir } = require('../phones.js');
@@ -29,6 +34,52 @@ function fakeStack(log) {
   };
 }
 
+test('the Mac phone stack starts with all its close listeners within the route cap', async () => {
+  const A = await node('A');
+  const userData = mkdtempSync(join(tmpdir(), 'twindesk-phone-route-'));
+  const app = Object.assign(new EventEmitter(), { getPath: () => userData });
+  const electron = { app, clipboard: {}, ipcMain: new EventEmitter() };
+  const load = Module._load;
+  const svc = { kvm: new EventEmitter() };
+  const warnings = [];
+  const onWarning = (w) => {
+    if (w.name === 'MaxListenersExceededWarning' && w.emitter === svc.phone?.first.link.route) warnings.push(w.message);
+  };
+  process.on('warning', onWarning);
+  Module._load = function (name, ...args) {
+    return name === 'electron' ? electron : load.call(this, name, ...args);
+  };
+  try {
+    const mainPath = require.resolve('../main.js');
+    const main = readFileSync(mainPath, 'utf8');
+    const start = main.indexOf('  svc.nowPlaying =');
+    const end = main.indexOf("  svc.phone.on('change'", start);
+    assert.ok(start >= 0 && end > start, 'the per-phone startup wiring is present');
+    // Run the real stack wiring with Electron stubbed and the system signer disabled.
+    // The signing link still installs its per-phone listener.
+    runInNewContext(main.slice(start, end), {
+      require: Module.createRequire(mainPath),
+      svc, P, app, modulesAtStart: ['iossign'], settings: { audio: {}, remote: {}, kvm: {} },
+      hub: A.hub, server: A.server, pairing: A.pairing,
+      discovery: {}, adb: {}, phoneDir: new PhoneDir(A.hub, A.server),
+      PhoneSet, Phone, PhoneBridge: require('../phone-bridge.js').PhoneBridge,
+      PhoneViews: require('../../phoneview.js').PhoneViews, pushState() {},
+      layoutSync: null, pcNowRef: null,
+    }, { filename: mainPath, lineOffset: main.slice(0, start).split('\n').length - 1 });
+    const route = svc.phone.first.link.route;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(warnings, [], 'startup emits no warning for this route');
+    assert.strictEqual(route.listenerCount('closed'), 14);
+    assert.strictEqual(route.getMaxListeners(), route.listenerCount('closed'));
+  } finally {
+    process.off('warning', onWarning);
+    Module._load = load;
+    if (svc.phone) clearInterval(svc.phone.first.bridge.pollTimer);
+    rmSync(userData, { recursive: true, force: true });
+    close(A);
+  }
+});
+
 test('two phones: a stack each, routed by id, what each says about itself stays with it', async () => {
   const A = await node('A');
   const clients = [];
@@ -36,7 +87,6 @@ test('two phones: a stack each, routed by id, what each says about itself stays 
     const log = [];
     const set = new PhoneSet({ hub: A.hub, link: new PhoneDir(A.hub, A.server), raw: A.server, discovery: { list: () => [], get: () => null }, pairing: { list: () => [] }, make: fakeStack(log) });
     assert.strictEqual(set.all.length, 1);
-    assert.strictEqual(set.first.link.route.getMaxListeners(), 12);
     assert.strictEqual(A.hub.facade.getMaxListeners(), defaultMaxListeners);
     const p1 = await pairPhone(A, { name: 'One' });
     const p2 = await pairPhone(A, { name: 'Two' });
@@ -77,7 +127,7 @@ test('two phones: a stack each, routed by id, what each says about itself stays 
     const unit = set.unit(p2.id);
     const route = unit.link.route;
     const closed = route.listeners('closed');
-    assert.strictEqual(route.getMaxListeners(), 12);
+    assert.strictEqual(route.getMaxListeners(), set.first.link.route.getMaxListeners());
     p2.client.close();
     await waitFor(() => !set.byId.get(p2.id).link.current, 'phone two is gone');
     assert.ok(set.drives(p1.id) && !set.drives(p2.id));
