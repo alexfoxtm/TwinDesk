@@ -434,7 +434,7 @@
   "Exempts TwinDesk so {name} can connect at any time": "מחריג את TwinDesk כדי ש-{name} יוכל להתחבר בכל עת",
   "Exit": "יציאה",
   "Extend": "הרחבה",
-  "Extend uses this device as a second display for {name}": "הרחבה משתמשת במכשיר הזה כצג שני עבור {name}",
+  "Extend uses this {device} as a second display for {name}": "הרחבה משתמשת ב-{device} הזה כצג שני עבור {name}",
   "Failed": "נכשל",
   "Fast writing": "כתיבה מהירה",
   "File Sharing": "File Sharing",

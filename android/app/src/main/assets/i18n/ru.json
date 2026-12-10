@@ -316,7 +316,7 @@
   "Exempts TwinDesk so {name} can connect at any time": "Исключает TwinDesk, чтобы {name} мог подключиться в любое время",
   "Exit": "Выход",
   "Extend": "Расширить",
-  "Extend uses this device as a second display for {name}": "«Расширить» использует это устройство как второй дисплей для {name}",
+  "Extend uses this {device} as a second display for {name}": "«Расширить» использует этот {device} как второй дисплей для {name}",
   "Fast writing": "Быстрое письмо",
   "File access": "Доступ к файлам",
   "File access requires Android 11 or later. You can still mount this phone on {name} using ADB.": "Для доступа к файлам нужен Android 11 или новее. Вы всё равно можете подключить этот телефон на {name} через ADB.",

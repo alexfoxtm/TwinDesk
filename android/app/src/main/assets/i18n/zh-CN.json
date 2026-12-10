@@ -316,7 +316,7 @@
   "Exempts TwinDesk so {name} can connect at any time": "将 TwinDesk 排除在外，让 {name} 随时可以连接",
   "Exit": "退出",
   "Extend": "扩展",
-  "Extend uses this device as a second display for {name}": "“扩展”会把此设备用作 {name} 的第二块屏幕",
+  "Extend uses this {device} as a second display for {name}": "“扩展”会把此 {device} 用作 {name} 的第二块屏幕",
   "Fast writing": "快速书写",
   "File access": "文件访问",
   "File access requires Android 11 or later. You can still mount this phone on {name} using ADB.": "文件访问需要 Android 11 或更高版本。你仍可通过 ADB 在 {name} 上挂载这台手机。",
