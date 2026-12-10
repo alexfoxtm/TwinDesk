@@ -94,6 +94,7 @@ function checkRegisteringJs(file, source) {
   const references = new Set();
   const bindingCount = new Map(); // name -> number of declaration sites in the file
   const rebound = new Set();      // names that are ever assigned, updated, or used as a parameter
+  let dynamicScope = false;       // a with statement or a direct eval makes every name unknowable
 
   // Identifier names a binding or assignment pattern introduces. A MemberExpression target binds no name.
   function patternNames(pattern, out) {
@@ -134,6 +135,11 @@ function checkRegisteringJs(file, source) {
         (callee.type === 'MemberExpression' && staticName(callee.property, callee.computed) === TARGET_CALL);
       if (direct) calls.push(node);
     }
+    // `with` adds an object to the scope chain, and a direct eval() can declare anything in it, so no
+    // name a call sees is trustworthy after either appears. Only the AST forms count: a string
+    // "eval", a member .eval, new Function, and (0, eval)() are not a direct eval.
+    if (node.type === 'WithStatement') dynamicScope = true;
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'eval') dynamicScope = true;
   });
 
   const problems = [];
@@ -152,6 +158,9 @@ function checkRegisteringJs(file, source) {
     if (node.type === 'Literal' && typeof node.value === 'string') return { values: [node.value], unresolved: false };
     if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return { values: [node.quasis[0].value.cooked], unresolved: false };
     if (node.type === 'Identifier') {
+      // A file with `with` or a direct eval can change what this name means at runtime, so it is
+      // unresolved even when it is declared once and never re-bound.
+      if (dynamicScope) return { values: [], unresolved: true };
       if (seen.has(node.name)) return { values: [], unresolved: true };
       // A name that is re-bound anywhere, or bound other than exactly once, cannot be read from its
       // declaration: a later assignment, a parameter, or a second declaration may be what the call sees.
@@ -701,6 +710,9 @@ mustFailUnresolved('11 block redeclare', check('windows/main.js', append(winSrc,
 mustFailUnresolved('11 destructured redeclare', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\n{ const { FORK_P } = { FORK_P: 'macshare' }; app.setAsDefaultProtocolClient(FORK_P); }")));
 // Declared once and never re-bound still resolves.
 mustPass('11 declared once', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
+// `with` and a direct eval can change what even a once-declared name means.
+mustFailUnresolved('11 with statement', check('windows/main.js', append(winSrc, "with ({}) { void 0; }\nconst FORK_P = 'twindesk';\napp.setAsDefaultProtocolClient(FORK_P);")));
+mustFailUnresolved('11 direct eval', check('windows/main.js', append(winSrc, "const FORK_P = 'twindesk';\neval('1');\napp.setAsDefaultProtocolClient(FORK_P);")));
 const withoutCalls = winSrc.replace(/app\.setAsDefaultProtocolClient\('twindesk'[^;]*\);/g, 'void 0;');
 assert.notStrictEqual(withoutCalls, winSrc, 'fixture found no Windows registration to remove');
 mustFail('11 removed calls', check('windows/main.js', withoutCalls));
