@@ -981,7 +981,7 @@
   "The download didn’t match the release’s file": "Загруженный файл не совпадает с файлом релиза",
   "The download failed ({code})": "Загрузка не удалась ({code})",
   "The first ones are in the bottom bar, the rest under More.": "Первые — на нижней панели, остальные — в «Ещё».",
-  "The keyboard on {name} types on this device while its pointer is here.": "Клавиатура {name} печатает на этом устройстве, пока его указатель здесь.",
+  "The keyboard on {name} types on this {device} while its pointer is here.": "Клавиатура {name} печатает на этом {device}, пока его указатель здесь.",
   "The language TwinDesk uses on this phone": "Язык TwinDesk на этом телефоне",
   "The latest release has no version number": "У последнего выпуска нет номера версии",
   "The pairing code has six digits": "Код сопряжения состоит из шести цифр",

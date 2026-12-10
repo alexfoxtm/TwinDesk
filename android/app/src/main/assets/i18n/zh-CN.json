@@ -981,7 +981,7 @@
   "The download didn’t match the release’s file": "下载的文件与发布的文件不一致",
   "The download failed ({code})": "下载失败（{code}）",
   "The first ones are in the bottom bar, the rest under More.": "前几个在底部栏，其余在“更多”中。",
-  "The keyboard on {name} types on this device while its pointer is here.": "当 {name} 的指针在这里时，其键盘会在此设备上输入。",
+  "The keyboard on {name} types on this {device} while its pointer is here.": "当 {name} 的指针在这里时，其键盘会在此 {device} 上输入。",
   "The language TwinDesk uses on this phone": "TwinDesk 在此手机上使用的语言",
   "The latest release has no version number": "最新发布没有版本号",
   "The pairing code has six digits": "配对码为六位数字",
