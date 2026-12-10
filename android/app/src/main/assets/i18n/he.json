@@ -1152,7 +1152,7 @@
   "Sign in to Tailscale": "Sign in to Tailscale",
   "Sign out": "Sign out",
   "Signed in": "Signed in",
-  "Signed out on this device. Tailscale couldn’t confirm removal.": "Signed out on this device. Tailscale couldn’t confirm removal.",
+  "Signed out on this {device}. Tailscale couldn’t confirm removal.": "Signed out on this {device}. Tailscale couldn’t confirm removal.",
   "Signing in to Screen Sharing…": "Signing in to Screen Sharing…",
   "Silence this phone when {name} is in a Focus": "Silence this phone when {name} is in a Focus",
   "Silence together": "Silence together",

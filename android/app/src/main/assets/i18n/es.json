@@ -1115,7 +1115,7 @@
   "Sign in to Tailscale": "Iniciar sesión en Tailscale",
   "Sign out": "Cerrar sesión",
   "Signed in": "Sesión iniciada",
-  "Signed out on this device. Tailscale couldn’t confirm removal.": "Se cerró la sesión en este dispositivo. Tailscale no pudo confirmar su eliminación.",
+  "Signed out on this {device}. Tailscale couldn’t confirm removal.": "Se cerró la sesión en este {device}. Tailscale no pudo confirmar su eliminación.",
   "Signing in to Screen Sharing…": "Iniciando sesión en Compartir Pantalla…",
   "Silence this phone when {name} is in a Focus": "Silenciar este teléfono cuando haya un modo de concentración activo en {name}",
   "Silence together": "Silenciar ambos dispositivos",

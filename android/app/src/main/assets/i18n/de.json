@@ -1115,7 +1115,7 @@
   "Sign in to Tailscale": "Bei Tailscale anmelden",
   "Sign out": "Abmelden",
   "Signed in": "Angemeldet",
-  "Signed out on this device. Tailscale couldn’t confirm removal.": "Auf diesem Gerät abgemeldet. Tailscale konnte das Entfernen des Geräts nicht bestätigen.",
+  "Signed out on this {device}. Tailscale couldn’t confirm removal.": "Auf diesem {device} abgemeldet. Tailscale konnte das Entfernen des Geräts nicht bestätigen.",
   "Signing in to Screen Sharing…": "Anmeldung bei der Bildschirmfreigabe …",
   "Silence this phone when {name} is in a Focus": "Dieses Smartphone stummschalten, wenn auf {name} ein Fokus aktiv ist",
   "Silence together": "Gemeinsam stummschalten",

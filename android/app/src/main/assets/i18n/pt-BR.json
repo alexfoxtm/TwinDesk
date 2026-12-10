@@ -1569,7 +1569,7 @@
   "Sign in to Tailscale": "Entrar no Tailscale",
   "Sign out": "Sair",
   "Signed in": "Sessão iniciada",
-  "Signed out on this device. Tailscale couldn’t confirm removal.": "Sessão encerrada neste dispositivo. O Tailscale não pôde confirmar a remoção.",
+  "Signed out on this {device}. Tailscale couldn’t confirm removal.": "Sessão encerrada neste {device}. O Tailscale não pôde confirmar a remoção.",
   "Stopped": "Parado",
   "Stopping…": "Parando…",
   "The Mac didn’t accept this TwinDesk Network pairing. Scan a fresh pairing code.": "O Mac não aceitou este pareamento pela rede TwinDesk. Escaneie um novo código.",

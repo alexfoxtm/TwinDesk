@@ -950,7 +950,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
         "running" -> tr("Signed in")
         "stopping" -> tr("Stopping…")
         "error" -> tr("TwinDesk Network couldn’t start or stopped responding")
-        else -> if (status.logoutPending) tr("Signed out on this device. Tailscale couldn’t confirm removal.")
+        else -> if (status.logoutPending) tr("Signed out on this {device}. Tailscale couldn’t confirm removal.", "device" to "phone")
             else tr("Stopped")
     }
     MacCard(tr("TwinDesk Network")) {
