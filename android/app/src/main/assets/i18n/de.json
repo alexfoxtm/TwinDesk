@@ -876,7 +876,7 @@
   "Play the computer’s sound on the phone": "Ton des Computers auf dem Smartphone abspielen",
   "Play the phone’s sound on the computer": "Ton des Smartphones auf dem Computer abspielen",
   "Play this device’s sound on {name}": "Ton dieses Geräts auf {name} abspielen",
-  "Play {device}’s sound on {name}": "Ton dieses Geräts auf {name} abspielen",
+  "Play {device}’s sound on {name}": "Ton von {device} auf {name} abspielen",
   "Play this phone’s sound on {name}": "Ton dieses Smartphones auf {name} abspielen",
   "Play {name}’s sound on this {device}": "Ton von {name} auf diesem {device} abspielen",
   "Play/Pause": "Abspielen/Pause",
