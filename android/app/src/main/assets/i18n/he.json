@@ -397,7 +397,7 @@
   "Do not disturb you turned on yourself is never turned off": "Do not disturb you turned on yourself is never turned off",
   "Documents": "מסמכים",
   "Done": "בוצע",
-  "Done. {name} is paired with this device’s wireless debugging.": "בוצע. {name} מקושר לניפוי השגיאות האלחוטי של המכשיר הזה.",
+  "Done. {name} is paired with this {device}’s wireless debugging.": "בוצע. {name} מקושר לניפוי השגיאות האלחוטי של המכשיר הזה.",
   "Don’t ask again": "אל תשאל שוב",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "הקש פעמיים ב-{name} כדי להפעיל או לכבות שיתוף סמן. ניתן לשנות זאת ב-TwinDesk ב-{name}.",
   "Down": "למטה",

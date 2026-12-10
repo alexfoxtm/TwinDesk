@@ -380,7 +380,7 @@
   "Do not disturb you turned on yourself is never turned off": "Si activas «No molestar» por tu cuenta, se mantiene activo",
   "Documents": "Documentos",
   "Done": "Listo",
-  "Done. {name} is paired with this device’s wireless debugging.": "Listo. {name} está vinculado con la depuración inalámbrica de este dispositivo.",
+  "Done. {name} is paired with this {device}’s wireless debugging.": "Listo. {name} está vinculado con la depuración inalámbrica de este dispositivo.",
   "Don’t ask again": "No volver a preguntar",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "Toca dos veces en {name} para activar o desactivar el cursor compartido. Puedes cambiarlo en TwinDesk en {name}.",
   "Down": "Abajo",
