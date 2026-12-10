@@ -874,7 +874,7 @@
   "Show in the notification shade": "Bildirim panelinde göster",
   "Show the pointer": "İşaretçiyi göster",
   "Show this device’s notifications on your computer": "Bu cihazın bildirimlerini bilgisayarınızda göster",
-  "Show this {device}’s notifications on {name}": "Bu {device} cihazının bildirimlerini {name} üzerinde göster",
+  "Show this {device}’s notifications on {name}": "Bu {device} bildirimlerini {name} üzerinde göster",
   "Show this phone’s screen on {name}": "Bu telefonun ekranını {name} üzerinde göster",
   "Show this screen": "Bu ekranı göster",
   "Show this screen on your computer and control it with a mouse and keyboard. Pairing is required only once.": "Bu ekranı bilgisayarınızda gösterin ve fare ile klavyeyle kontrol edin. Eşleştirme yalnızca bir kez gerekir.",
