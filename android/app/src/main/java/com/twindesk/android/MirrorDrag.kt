@@ -18,7 +18,8 @@ import java.io.ByteArrayOutputStream
 
 class MirrorDrag(private val core: Core) {
     // The file this gesture holds: read that URI alone, then send its name and bytes. An unreadable
-    // URI, a folder, a name that is not a plain file name, or more than MAX_DATA sends nothing held.
+    // URI, a folder, a name that is not a plain file name, or a file whose base64 would not fit in
+    // one message sends nothing held.
     fun hold(uri: Uri?) {
         val held = heldFile(uri, core.ctx.contentResolver)
         if (held == null) {
@@ -33,7 +34,11 @@ class MirrorDrag(private val core: Core) {
     }
 
     companion object {
-        const val MAX_DATA = 16 * 1024 * 1024 // one held file; the computer's limit is the same
+        // The socket refuses any message over Proto.MAX_PAYLOAD (mac/server.js maxPayload). data is
+        // base64, four bytes for every three of the file, and the name and JSON envelope ride along:
+        // the file's cap leaves that growth and room to spare for the envelope.
+        private const val ENVELOPE_ROOM = 64 * 1024
+        const val MAX_DATA = (Proto.MAX_PAYLOAD - ENVELOPE_ROOM) / 4 * 3 // one held file
     }
 }
 
