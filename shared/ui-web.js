@@ -636,8 +636,8 @@
         showBtn.hidden = !mine;
         stopBtn.hidden = !mine;
         howRow.setHint(d.os === 'ios' || d.os === 'ipados'
-          ? tr('iPhone and iPad share their screens with AirPlay: on the device, open Control Center › Screen Mirroring and choose this computer.')
-          : tr('On the device, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.'));
+          ? tr('iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.', { name: d.name })
+          : tr('On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.', { name: d.name }));
       };
     },
   });

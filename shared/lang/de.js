@@ -3099,5 +3099,7 @@
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Beendet die Verbindung. {name} bleibt gekoppelt und verbindet sich wieder, wenn dort „Verbinden“ gedrückt wird.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Mitteilungen erscheinen auf der Seite „Mitteilungen“ von {name} und als Hinweise, wenn TwinDesk Web im Hintergrund ist. {name} legt fest, für welche Arten es Hinweise gibt.",
   "Plays the shared tab or screen audio when {name} includes it.": "Gibt den Ton des geteilten Tabs oder Bildschirms wieder, wenn {name} ihn überträgt.",
-  "Turned off on {name} (Notifications page)": "Auf {name} ausgeschaltet (Seite „Mitteilungen“)"
+  "Turned off on {name} (Notifications page)": "Auf {name} ausgeschaltet (Seite „Mitteilungen“)",
+  "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone und iPad teilen ihren Bildschirm über AirPlay: Öffne auf {name} das Kontrollzentrum › „Bildschirmsynchronisierung“ und wähle diesen Computer.",
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "Öffne auf {name} „Bildschirm senden“ in TwinDesk Web und wähle „Präsentieren starten“. Der Browser fragt, welcher Bildschirm, welches Fenster oder welcher Tab geteilt werden soll."
 });
