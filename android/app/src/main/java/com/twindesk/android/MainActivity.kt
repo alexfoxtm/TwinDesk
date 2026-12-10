@@ -2561,7 +2561,8 @@ private fun GeneralPage(core: Core, v: Int) {
         @Suppress("UNUSED_EXPRESSION") v
         val saved = core.store.chargeLimit
         var draft by rememberSaveable(saved) { mutableStateOf(if (saved == 0) "" else saved.toString()) }
-        val percent = if (draft.isEmpty()) 0 else draft.toIntOrNull()?.takeIf { it in 1..100 }
+        // Blank saves 0 (off). Digits only, so "+80" or a stray sign is not a limit.
+        val percent = if (draft.isEmpty()) 0 else draft.takeIf { it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it in 1..100 }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("Get a notification when charging reaches the limit."), color = pal.muted, fontSize = 12.5.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2577,9 +2578,7 @@ private fun GeneralPage(core: Core, v: Int) {
             }
             Text(tr("Enter 1–100, or leave blank to turn off."), color = pal.muted, fontSize = 12.5.sp)
         }
-        if (saved != 0 && !RuntimeGrant.notificationsEnabled(ctx)) {
-            Setup(tr("Notifications"), "", false, notifyAction, onClick = askNotify)
-        }
+        if (saved != 0 && !RuntimeGrant.notificationsEnabled(ctx)) Setup(tr("Notifications"), "", false, notifyAction, onClick = askNotify)
     }
     if (tab == "general") {
         NotifButtonsCard(core) // TwinDesk's notification: which buttons (QuickActions.kt)
