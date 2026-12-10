@@ -145,6 +145,12 @@ class FileRecv {
     if (f.proposed && !f.checked) { // the first byte repeats where it starts: no file.resume, or not ours = start over
       f.checked = true;
       if (!f.resumeOk || Number(m.off) !== f.expectedOff) this._restart(f);
+      // An fx2 want can open the stream before file.resume. Reopen at the checked offset
+      // before writing chunks, since fx2 writes through its own descriptor.
+      if (f.out && f.outStart !== (f.base || 0)) {
+        f.out.destroy();
+        f.out = null;
+      }
     }
     if (!f.out && !this._open(f)) return;
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
@@ -182,15 +188,21 @@ class FileRecv {
 
   _open(f) {
     // A resumed file keeps its bytes: open at the boundary, not truncating.
-    const exists = f.tmp && fs.existsSync(f.tmp);
-    f.out = fs.createWriteStream(f.tmp, exists ? { flags: 'r+', start: f.base || 0 } : { flags: 'wx' });
-    f.out.once('open', () => { f.ownsTemp = true; });
-    f.out.once('finish', () => {
-      try { f.completedIdentity = statIdentity(fs.fstatSync(f.out.fd)); }
+    f.outStart = f.base || 0;
+    const flags = f.outStart || fs.existsSync(f.tmp) ? 'r+' : 'wx';
+    const out = fs.createWriteStream(f.tmp, { flags, start: f.outStart });
+    f.out = out;
+    out.once('open', () => { f.ownsTemp = true; });
+    out.once('finish', () => {
+      try { f.completedIdentity = statIdentity(fs.fstatSync(out.fd)); }
       catch { /* placement requires a completed source */ }
     });
-    f.out.on('error', (e) => f.batch ? this._batchFail(f, e.message) : this._finish(f, false, e.message));
-    f.out.once('close', () => { if (f.removed && !f.placing && !f.keepStage) removeTemp(f); });
+    out.on('error', (e) => {
+      if (f.out !== out) return;
+      if (f.batch) this._batchFail(f, e.message);
+      else this._finish(f, false, e.message);
+    });
+    out.once('close', () => { if (f.out === out && f.removed && !f.placing && !f.keepStage) removeTemp(f); });
     return true;
   }
 
@@ -290,8 +302,8 @@ class FileRecv {
       const total = Number(m.bytes) > 0 ? Number(m.bytes) : pasted ? pasted.bytes : 0;
       const from = ws?.ctx?.deviceId || this.link.id;
       const saved = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null; // the rest of an earlier one
-      // Only the peer that owns a kept batch may continue it: no device id is no match.
-      const was = saved && typeof from === 'string' && saved.from === from ? saved : null;
+      // A Direct guest without a device id can reuse the folder. propose() still requires an id to reuse bytes.
+      const was = saved && saved.from === from ? saved : null;
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
       b = { batch: m.batch, ids: new Set(), conn: ws || null, from, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', previous: was, total, got: 0, at: Date.now() };
@@ -357,7 +369,9 @@ class FileRecv {
     if (!f.out && !this._open(f)) return; // an empty file
     f.out.once('close', async () => {
       if (this.bfiles.get(f.id) !== f) return;
-      if ((f.base || 0) + f.got !== f.size || (!f.verified && f.hash.digest('hex') !== m.sha256)) return this._batchFail(f, (f.base || 0) + f.got !== f.size ? 'size mismatch' : 'checksum mismatch');
+      const got = f.fx2 ? f.got : (f.base || 0) + f.got;
+      if (got !== f.size) return this._batchFail(f, 'size mismatch');
+      if (!f.verified && f.hash.digest('hex') !== m.sha256) return this._batchFail(f, 'checksum mismatch');
       const batch = this.batches.get(f.batch);
       if (!batch) return this._batchFail(f, null);
       f.placing = true;
