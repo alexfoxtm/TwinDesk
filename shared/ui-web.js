@@ -980,6 +980,9 @@
         const camLabel = tr('Use {name}’s camera on this computer', { name: d.name });
         if (useCamRow.setLabel) useCamRow.setLabel(camLabel);
         else useCamRow.label.textContent = camLabel;
+        // literal: the title carries the device's own name, so Windows and Linux UI.fillTree leaves a {me} in it as text.
+        // On the label only: the row's hint and controls keep their own marks.
+        useCamRow.label.dataset.literal = '';
         setAll(d, [sw]);
         const c = (W(s).cam || {}).cam;
         const mine = c && c.dev === d.id;
