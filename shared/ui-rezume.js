@@ -129,7 +129,7 @@
       videoCard.hidden = !mac || !api.videoHandoff;
       const labels = {
         web: 'Web pages', video: 'Videos', docs: 'Documents', apps: 'Phone apps', mirror: 'Mirror apps',
-        send: 'Send from this device', receive: 'Receive from {name}', push: 'Open received items automatically', notify: 'Notification',
+        send: 'Send from this computer', receive: 'Receive from {name}', push: 'Open received items automatically', notify: 'Notification',
         taskbar: mac ? 'Dock' : linux ? 'Taskbar or dock' : 'Taskbar', tray: mac ? 'Menu bar' : 'Tray', tab: 'Apps and Phone pages',
         windows: 'App windows', live: 'Edit documents in place', newWindows: 'Allow newly found apps', newFiles: 'Allow newly found apps',
       };

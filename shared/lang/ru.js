@@ -1208,7 +1208,6 @@
   "Send files and folders between your devices, or share a folder.": "Отправляйте файлы и папки между устройствами или откройте общий доступ к папке.",
   "Send files from {me} to {name}": "Отправлять файлы с {me} на {name}",
   "Send from this computer": "Отправлять с этого компьютера",
-  "Send from this device": "Отправлять с этого устройства",
   "Send notifications": "Отправлять уведомления",
   "Send sound": "Отправлять звук",
   "Send to": "Отправить на",

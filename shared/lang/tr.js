@@ -1208,7 +1208,6 @@
   "Send files and folders between your devices, or share a folder.": "Cihazlarınız arasında dosya ve klasör gönderin veya bir klasör paylaşın.",
   "Send files from {me} to {name}": "{me} cihazından {name} cihazına dosya gönder",
   "Send from this computer": "Bu bilgisayardan gönder",
-  "Send from this device": "Bu cihazdan gönder",
   "Send notifications": "Bildirim gönder",
   "Send sound": "Ses gönder",
   "Send to": "Şuraya gönder",
