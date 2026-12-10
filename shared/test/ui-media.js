@@ -641,6 +641,7 @@ test('Photos clears pictures whenever the same phone becomes unavailable and wai
     assert.equal(tileSrc(photo.id), fresh);
     assert.equal(cover(), `url("${fresh}")`);
   }
+});
 
 test('A phone disconnect drops its held thumbnails, and another phone keeps its own', () => {
   const photo = { id: 'i1', video: false, at: localTs(2026, 11, 27, 12), name: 'IMG_1.jpg', size: 100 };
