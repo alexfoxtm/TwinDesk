@@ -1010,7 +1010,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
 @Composable
 private fun LanBlockedNote() {
     val ctx = LocalContext.current
-    Note(tr("Android is blocking TwinDesk from your Wi-Fi network, so computers only find this device over Bluetooth. In Permissions, set Nearby devices to Allow."), "warn")
+    Note(tr("Android is blocking TwinDesk from your Wi-Fi network, so computers only find this {device} over Bluetooth. In Permissions, set Nearby devices to Allow.", "device" to "phone"), "warn")
     Row(Modifier.padding(bottom = 14.dp)) {
         Primary(tr("Open permissions")) {
             runCatching {
