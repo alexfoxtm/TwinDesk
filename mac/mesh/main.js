@@ -675,7 +675,13 @@ app.whenReady().then(() => {
   require('../../shared/quiet.js').use(() => !!(settings && settings.app && settings.app.keepPinging === true));
   require('../../shared/tailnet.js').use(() => !(settings && settings.net && settings.net.tailscale === false)); // General › Tailscale (#161)
   i18n = I18n.create(I18n.resolveLanguage(settings.ui.language, app.getLocale()));
-  id = identity.load(settings);
+  try {
+    id = identity.load(settings);
+  } catch (err) {
+    dialog.showErrorBox('TwinDesk cannot start', `${err.message}\n\nidentity/key.enc`);
+    app.quit();
+    return;
+  }
   Object.assign(state, { macName: id.macName, macId: id.macId, fp: id.fp, version: app.getVersion(), about: aboutInfo(app) });
   console.log(`[main] ${id.macName} (${id.macId}) fp ${id.fp}`);
 

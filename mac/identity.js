@@ -41,7 +41,10 @@ function readText(file) {
 // to freeze (unlike mac/smb.js, which decrypts while the app is running).
 function readSealedKey() {
   const sealed = readText(sealedPath());
-  if (!sealed || !sealed.trim()) return null;
+  if (sealed === null) return null; // no store yet: a legacy key or a brand-new identity
+  // An empty file is a damaged store, not a missing one: making a new key would change this Mac's
+  // identity and break pairing, so only ENOENT counts as "no key".
+  if (!sealed.trim()) throw new Error(`${sealedPath()} is empty, so the identity key cannot be read`);
   try {
     return secure().decryptString(Buffer.from(sealed.trim(), 'base64'));
   } catch (e) {
@@ -67,14 +70,30 @@ function writeCert(certPem) {
   fs.renameSync(tmp, target);
 }
 
-// A plain key file from an older build: seal it first, then remove it. If sealing fails the file stays.
-function migrateLegacyKey() {
+// A plain key file from an older build, validated, or null when there is none.
+function readLegacyKey() {
   const pem = readText(legacyPath());
   if (!pem) return null;
   try { crypto.createPrivateKey(pem); } catch (e) { throw new Error(`${legacyPath()} is not a usable private key: ${e.message}`); }
-  writeSealedKey(pem);
-  removeLegacyKey();
   return pem;
+}
+
+function publicDer(keyPem) {
+  return crypto.createPublicKey(crypto.createPrivateKey(keyPem)).export({ type: 'spki', format: 'der' });
+}
+
+function sameKey(a, b) {
+  try { return publicDer(a).equals(publicDer(b)); } catch (_) { return false; }
+}
+
+// Whether cert.pem belongs to this key. A cert that cannot be parsed is "no match", not a crash.
+function certMatches(keyPem, certPem) {
+  if (!keyPem || !certPem) return false;
+  try {
+    return new crypto.X509Certificate(certPem).checkPrivateKey(crypto.createPrivateKey(keyPem));
+  } catch (_) {
+    return false;
+  }
 }
 
 function removeLegacyKey() {
@@ -124,22 +143,47 @@ function makeCert(keyPem) {
   });
 }
 
+// The key/cert pair to run with. A plain key is only ever removed once we know which key cert.pem
+// belongs to, and a pair that fails checkPrivateKey is never returned: a sealed key must not be
+// paired with a different certificate, or tls.createSecureContext fails with "key values mismatch".
 function ensureCert() {
-  let keyPem = readSealedKey();
-  if (keyPem) removeLegacyKey(); // a crash between sealing and deleting must not leave the plain key
-  else keyPem = migrateLegacyKey();
+  const sealedKey = readSealedKey(); // throws when the store is unreadable or empty
+  const legacyKey = readLegacyKey();
   let certPem = readText(certPath());
 
-  if (keyPem && certPem) return { keyPem, certPem };
+  let keyPem = sealedKey;
+  if (sealedKey && legacyKey && !sameKey(sealedKey, legacyKey)) {
+    // Two different keys: cert.pem decides which one is the real identity.
+    if (certMatches(legacyKey, certPem)) {
+      // The older build's cert names the plain key: keep that pair and reseal it. Do not delete it.
+      writeSealedKey(legacyKey);
+      keyPem = legacyKey;
+      removeLegacyKey();
+    } else if (certMatches(sealedKey, certPem)) {
+      removeLegacyKey(); // the cert names the sealed key: the plain copy is stale
+    } else {
+      throw new Error(`cannot tell which key ${certPath()} belongs to: it matches neither ` +
+        `${sealedPath()} nor ${legacyPath()}. Both keys are kept; remove the stale one by hand.`);
+    }
+  } else if (sealedKey && legacyKey) {
+    removeLegacyKey(); // same key: the plain copy is redundant
+  } else if (legacyKey) {
+    // No sealed key yet: migrate the plain key. Sealing happens before the file is removed.
+    writeSealedKey(legacyKey);
+    removeLegacyKey();
+    keyPem = legacyKey;
+  }
 
   fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
-  if (keyPem) {
-    certPem = makeCert(keyPem);
-  } else {
+  if (!keyPem) {
     ({ keyPem, certPem } = makePair());
     writeSealedKey(keyPem);
+    writeCert(certPem);
+  } else if (!certMatches(keyPem, certPem)) {
+    certPem = makeCert(keyPem);
+    writeCert(certPem);
   }
-  writeCert(certPem);
+  if (!certMatches(keyPem, certPem)) throw new Error(`${certPath()} does not match the identity key`);
   return { keyPem, certPem };
 }
 
