@@ -14,6 +14,12 @@ const source = fs.readFileSync(path.join(root, 'mac/main.js'), 'utf8');
 
 assert.match(source, /\.CallMedia\)\(hub\)/, 'CallMedia still answers calls in Direct mode');
 assert.match(source, /callPause\.onNotifSound\(\)/, 'CallPause still holds a notification sound');
+assert.match(source, /CallPause\)\(\{[^\n]*soundOn: \(\) => settings\.hub\.callPause === true/, 'the notification sound follows Calls › Pause');
 assert.doesNotMatch(source, /callPause\.onCall\(/, 'CallPause must not also answer calls in Direct mode');
+
+for (const file of ['windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js']) {
+  const text = fs.readFileSync(path.join(root, file), 'utf8');
+  assert.match(text, /soundOn: \(\) => settings\.hub\.callPause === true/, `${file} follows Calls › Pause`);
+}
 
 console.log('call-pause-owner: ok');

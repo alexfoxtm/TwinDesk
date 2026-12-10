@@ -8,6 +8,7 @@
 // a notification still holds.
 // Where another owner (Mac Direct mode's CallMedia) handles a call's pause, it is passed as
 // blocked: the sound never takes that pause, and its end never plays while the call still holds it.
+// soundOn is the Calls › Pause switch: while it is off, a notification's sound takes no pause.
 //   const cp = new CallPause({ media: () => PcMedia | null, on: () => boolean, soundOn: () => boolean, blocked: () => boolean })
 //   hub.on('call', (call, was) => cp.onCall(call))
 //   notifs.on('sound', () => cp.onNotifSound())
