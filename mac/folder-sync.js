@@ -96,8 +96,29 @@ function digestOf(file) {
   });
 }
 
+// Immediately before publication. resolve() checked the parents when the offer came in;
+// a Mac-side move can put a link where one of them was while the bytes arrive, and
+// lstat of dir alone follows that link. Every folder from root down to dir must still be
+// a real folder at its path, and dir must still resolve to itself.
+function checkInside(root, dir) {
+  const rel = path.relative(root, dir);
+  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('the folder moved outside the destination');
+  let cur = root;
+  for (const part of [null, ...(rel ? rel.split(path.sep) : [])]) {
+    if (part !== null) cur = path.join(cur, part);
+    const stat = fs.lstatSync(cur);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('the folder moved outside the destination');
+  }
+  if (fs.realpathSync.native(dir) !== dir) throw new Error('the folder moved outside the destination');
+}
+
+// The Galaxy's opaque source selection ID (FolderSync.kt): short, plain characters.
+function validSel(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 && /^[0-9A-Za-z._:-]+$/.test(value);
+}
+
 function validSha(value) {
   return typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 }
 
-module.exports = { segments, resolve, digestOf, validSha, sameName, collision, identity };
+module.exports = { segments, resolve, checkInside, digestOf, validSel, validSha, sameName, collision, identity };

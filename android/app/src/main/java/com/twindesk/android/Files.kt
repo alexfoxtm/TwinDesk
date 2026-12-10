@@ -95,7 +95,7 @@ class Files(core: Core) : Feature(core) {
 
     class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null, val folderSync: Boolean = false) {
         val photoSocket = photoBatch?.photoSocket
-        @Volatile var state = "offered" // offered | accepted | sending
+        @Volatile var state = "offered" // offered | accepted | sending | ended (a folder-sync file waiting for file.done)
         var sent = 0L
     }
 
@@ -1018,6 +1018,10 @@ class Files(core: Core) : Feature(core) {
             if (outBatches[file.batch] === batch && outgoing.remove(file)) {
                 offered.remove(file.id)
                 core.send(msg(Proto.T.FILE_CANCEL, "id" to file.id))
+                if (file.folderSync) {
+                    outBatches.remove(file.batch)
+                    folderSyncHook?.invoke(file.id, false, false) // FolderSync stops this pass now, not after its timeout
+                }
             }
         }
     }
@@ -1045,7 +1049,7 @@ class Files(core: Core) : Feature(core) {
                 }
                 if (hashes != null) {
                     core.send(msg(Proto.T.FILE_END, "id" to f.id, "sha256" to Fx2.joined(hashes), "fx2" to org.json.JSONArray(hashes)))
-                    outgoing.remove(f)
+                    sentEnd(f)
                     continue
                 }
             }
@@ -1063,7 +1067,7 @@ class Files(core: Core) : Feature(core) {
                 }
                 if (sha != null) {
                     core.send(msg(Proto.T.FILE_END, "id" to f.id, "sha256" to sha))
-                    outgoing.remove(f)
+                    sentEnd(f)
                     continue
                 }
             }
@@ -1099,8 +1103,16 @@ class Files(core: Core) : Feature(core) {
                 else if (f.photoSocket == null) failOutgoingFile(f)
                 else f.photoBatch?.let { abortPhoto(it, tell = true) }
             }
-            if (f.photoSocket == null) outgoing.remove(f)
+            if (f.photoSocket == null) sentEnd(f)
         }
+    }
+
+    // After file.end. A folder-sync file stays in outgoing (ended, so the pump skips it) until
+    // its file.done or refusal: FolderSync waits for that answer before the next file, and the
+    // FILE_DONE branch finds it only there. Anything else is finished here.
+    private fun sentEnd(f: Outgoing) {
+        if (f.folderSync && outgoing.contains(f)) f.state = "ended"
+        else outgoing.remove(f)
     }
 
     private class Early(message: String) : IOException(message)

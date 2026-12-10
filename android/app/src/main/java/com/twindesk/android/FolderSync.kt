@@ -88,14 +88,17 @@ class FolderSync(core: Core) : Feature(core) {
         core.changed()
     }
 
+    // No grant yet (the Mac had not approved this folder, or it was revoked): ask again.
     fun syncNow() {
-        if (on()) startPass()
-        else announce()
+        if (grant.isEmpty()) announce()
+        else startPass()
     }
 
     // The window came back: a pass may start now (it never runs while hidden).
     fun foreground() {
-        if (on() && peer()) startPass()
+        if (!on() || !peer()) return
+        if (grant.isEmpty()) announce()
+        else startPass()
     }
 
     // ---- the Mac's grant ----
