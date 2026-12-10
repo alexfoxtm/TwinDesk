@@ -185,7 +185,10 @@ UI.tab({
     ));
     const shelf = UI.shelfTab ? UI.shelfTab(api) : null;
     // File Sharing › Folder sync: one Galaxy folder into one Mac folder (mac/drop.js).
-    const fsSw = UI.switch((v) => api.folderSync({ do: 'on', on: v }), { label: I18n.t('Receive a folder') });
+    let fsApproval = null;
+    const fsSw = UI.switch((v) => {
+      if (fsApproval) api.folderSync({ do: 'on', on: v, ...fsApproval });
+    }, { label: I18n.t('Receive a folder') });
     const fsChoose = UI.button(I18n.t('Choose…'), () => api.folderSync({ do: 'folder' }), 'small');
     const fsRow = UI.row(I18n.t('Folder sync'), '', [fsChoose, fsSw], { literalHint: true });
     const fsNote = UI.row('', I18n.t('Changes on the Galaxy replace the Mac files. Deletions there leave the Mac copies.'));
@@ -251,11 +254,12 @@ UI.tab({
       if (outbox) outbox.update(f);
       const pc = UI.peer(s).name;
       const fss = s.folderSync;
+      fsApproval = fss?.pair ? { pair: fss.pair, sel: fss.selected } : null;
       fsCard.hidden = !fss;
       if (fss) {
         fsSw.set(fss.on);
         // Approval is for the folder the Galaxy announced; nothing to approve until it does.
-        fsSw.disable(!fss.peer || !fss.folder || (!fss.on && !fss.selected));
+        fsSw.disable(!fsApproval || !fss.folder || (!fss.on && !fss.selected));
         fsRow.setHint(!fss.folder ? I18n.t('Choose a folder on this Mac')
           : fss.changed ? I18n.t('The Galaxy chose another folder. Turn this on to allow it.')
             : !fss.on && !fss.selected ? I18n.t('Turn on Folder sync on the Galaxy first.') : tilde(fss.folder));

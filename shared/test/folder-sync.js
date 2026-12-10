@@ -7,8 +7,8 @@
 // Real uploads: the bytes of an fx PUT (file.chunk delivered with no socket) land, and a chunk
 // from another socket is ignored; an fx2 file is checked against the bytes the engine wrote,
 // so an honest file lands and an offer whose digest is not the bytes' is not published.
-// Publication: a parent replaced by a link during the upload is refused.
-// Approval: a new source selection gets no grant until the Mac approves that selection.
+// Staging: moving a parent out of the destination stops writes and clears partial bytes.
+// Approval: a stale click grants nothing. A current approval grants the announced selection.
 // Run with: node shared/test/folder-sync.js
 'use strict';
 
@@ -22,6 +22,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const P = require('../protocol.js');
 const { FastFiles } = require('../fastfile.js');
+const { Engine } = require('../fx2-engine.js');
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'td-folder-sync-')));
 const dest = path.join(root, 'dest');
@@ -32,12 +33,15 @@ fs.mkdirSync(files);
 fs.mkdirSync(outside);
 const pair = crypto.createHash('sha256').update('folder sync:test token').digest('hex');
 
+const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
 const load = Module._load;
 Module._load = function (id, ...args) {
-  if (id === 'electron') return { shell: { showItemInFolder() {} }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } };
+  if (id === 'electron') return { ipcMain, shell: { showItemInFolder() {} }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } };
   return load.call(this, id, ...args);
 };
 const { Drop } = require('../../mac/drop.js');
+const { setupIpc } = require('../../mac/ipc.js');
+const store = require('../../mac/store.js');
 Module._load = load;
 
 const sha = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -62,11 +66,30 @@ const drop = new Drop({
   getSettings: () => settings,
 });
 
-function connect(capable = true) {
+store.init(path.join(root, 'profile'));
+const actions = setupIpc({ state: { connect: {} }, settings, server, drop, pushState() {} });
+
+// Enter at the engine's PUT-body handler, as the fx fixture does for the fx body.
+const engine = new Engine((m) => {
+  if (m.ev === 'want') {
+    void server.fx._target(m.id, m.size, (stage) => engine.handle({ op: 'target', id: m.id, path: stage }));
+  } else if (m.ev === 'done') {
+    server.fx._got2(m.id, m.hashes);
+  } else if (m.ev === 'failed') {
+    server.fx._recvFailed2(m.id, m.early, m.message);
+  }
+});
+function put2(id, size) {
+  const body = new PassThrough();
+  engine._putIn(id, { i: 0, off: 0, len: size, total: size }, body, { writeHead() {}, end() {} });
+  return body;
+}
+
+function connect(capable = true, pairing = pair) {
   const ws = socket();
   const ctx = {
     deviceId: 'galaxy', name: 'Galaxy', os: 'android', authed: true,
-    folderSync: capable, folderSyncPair: pair, ws,
+    folderSync: capable, folderSyncPair: pairing, ws,
   };
   server.current = ctx;
   server.emit('client', ctx);
@@ -233,15 +256,12 @@ function end(id, data) {
   assert.equal(fs.readFileSync(path.join(dest, 'Fx/put.txt'), 'utf8'), viaFx.toString());
 
   // fx2: the files engine writes the staged file and hands it over. Honest bytes land.
-  const hook = server.fx.hooks[0];
   const viaFx2 = Buffer.from('bytes the fx2 engine wrote');
   sent.length = 0;
   offer(g, 'x2', 'Fx/two.txt', viaFx2);
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'x2'));
-  const staged2 = await hook.target('x2', viaFx2.length);
-  assert.ok(staged2, 'the engine gets the staging file');
-  fs.writeFileSync(staged2, viaFx2);
-  hook.adopt('x2');
+  put2('x2', viaFx2.length).end(viaFx2);
+  assert.equal(server.fx.incoming({ t: P.T.FILE_END, id: 'x2', fx2: [sha(viaFx2)] }), true);
   await until(() => done('x2'));
   assert.equal(done('x2').ok, true, JSON.stringify(done('x2')));
   assert.equal(fs.readFileSync(path.join(dest, 'Fx/two.txt'), 'utf8'), viaFx2.toString());
@@ -251,9 +271,8 @@ function end(id, data) {
   sent.length = 0;
   offer(g, 'x3', 'Fx/bad.txt', unoffered, { sha256: sha('') });
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'x3'));
-  const staged3 = await hook.target('x3', unoffered.length);
-  fs.writeFileSync(staged3, unoffered);
-  hook.adopt('x3');
+  put2('x3', unoffered.length).end(unoffered);
+  assert.equal(server.fx.incoming({ t: P.T.FILE_END, id: 'x3', fx2: [sha(unoffered)] }), true);
   await until(() => done('x3'));
   assert.equal(done('x3').ok, false);
   assert.equal(done('x3').error, 'checksum mismatch');
@@ -267,12 +286,36 @@ function end(id, data) {
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'x4'));
   fs.renameSync(path.join(dest, 'Moved'), path.join(outside, 'Moved'));
   fs.symlinkSync(path.join(outside, 'Moved'), path.join(dest, 'Moved'));
+  const transfer = drop.active.get('x4');
   bytes('x4', moved);
+  await transfer.q;
+  assert.ok(!tree(path.join(outside, 'Moved')).some((entry) => entry.includes(moved.toString())),
+    'the staging file outside the destination contains no source bytes');
   end('x4', moved);
   await until(() => done('x4'));
   assert.equal(done('x4').ok, false);
   assert.equal(fs.existsSync(path.join(outside, 'Moved/in/new.txt')), false, 'nothing is published outside the destination');
   fs.unlinkSync(path.join(dest, 'Moved'));
+
+  // The fx2 engine started writing while the directory was inside the destination.
+  const first = Buffer.alloc(1024 * 1024, 0x61);
+  const rest = Buffer.from('must not follow the moved folder');
+  const fx2Data = Buffer.concat([first, rest]);
+  offer(g, 'x4-fx2', 'MovedFx2/in/new.txt', fx2Data);
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'x4-fx2'));
+  const fx2Transfer = drop.active.get('x4-fx2');
+  const fx2Body = put2('x4-fx2', fx2Data.length);
+  fx2Body.write(first);
+  await until(() => fs.statSync(fx2Transfer.tmp).size === first.length);
+  fs.renameSync(path.join(dest, 'MovedFx2'), path.join(outside, 'MovedFx2'));
+  fx2Body.end(rest);
+  assert.equal(server.fx.incoming({ t: P.T.FILE_END, id: 'x4-fx2', fx2: [sha(fx2Data)] }), true);
+  await until(() => done('x4-fx2'));
+  assert.equal(done('x4-fx2').ok, false);
+  const movedFx2Dir = path.join(outside, 'MovedFx2/in');
+  assert.equal(fs.existsSync(path.join(movedFx2Dir, 'new.txt')), false);
+  assert.equal(fs.statSync(path.join(movedFx2Dir, path.basename(fx2Transfer.tmp))).size, 0,
+    'the moved stage keeps neither the earlier partial upload nor the rest');
 
   // ---- a new source selection ----
   // A replaced socket's announce changes nothing on the current socket.
@@ -281,6 +324,7 @@ function end(id, data) {
   assert.equal(sent.length, 0);
   assert.ok(drop.fs.grant && drop.fs.grant.token === g, 'the current grant survives');
   // The Galaxy chose another folder: no grant until the Mac approves that selection.
+  const shown = drop.folderSyncView();
   sent.length = 0;
   emit({ t: P.T.FOLDER_SYNC, sel: 'tree-2', on: true });
   const asked = sent.find((m) => m.t === P.T.FOLDER_SYNC);
@@ -293,17 +337,34 @@ function end(id, data) {
   offer(g, 'x5', 'Early.txt', early);
   await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'x5'));
   assert.equal(fs.existsSync(path.join(dest, 'Early.txt')), false);
-  // The Mac approves the announced selection (mac/ipc.js): a fresh grant at once.
+  // A click from the view of the old selection cannot approve the new one.
   sent.length = 0;
-  settings.folderSync.peers.galaxy = { pair, on: true, sel: drop.folderSyncSelection() };
-  drop.folderSyncChanged();
+  await actions.folderSync({ do: 'on', on: true, pair: shown.pair, sel: shown.selected });
+  assert.equal(sent.length, 0, 'a stale approval issues no grant');
+  assert.equal(settings.folderSync.peers.galaxy.sel, 'tree-1', 'a stale approval saves nothing');
+  // The Mac approves the announced selection through IPC: a fresh grant at once.
+  const current = drop.folderSyncView();
+  await actions.folderSync({ do: 'on', on: true, pair: current.pair, sel: current.selected });
   const approved = sent.find((m) => m.t === P.T.FOLDER_SYNC);
   assert.equal(approved.on, true);
   assert.equal(approved.sel, 'tree-2');
   assert.ok(approved.grant && approved.grant !== g);
 
+  // Re-pairing with the same device id and selection also expires the displayed approval.
+  ctx = connect(true, sha('replacement pairing'));
+  sent.length = 0;
+  emit({ t: P.T.FOLDER_SYNC, sel: 'tree-2', on: true });
+  assert.equal(sent.find((m) => m.t === P.T.FOLDER_SYNC).why, 'not_approved');
+  sent.length = 0;
+  await actions.folderSync({ do: 'on', on: true, pair: current.pair, sel: current.selected });
+  assert.equal(sent.length, 0, 'an approval for the previous pairing issues no grant');
+  assert.equal(settings.folderSync.peers.galaxy.pair, pair);
+
   console.log('folder-sync: ok');
 })().catch((e) => {
   console.error(e);
   process.exitCode = 1;
-}).finally(() => fs.rmSync(root, { recursive: true, force: true }));
+}).finally(() => {
+  engine.handle({ op: 'reset' });
+  fs.rmSync(root, { recursive: true, force: true });
+});

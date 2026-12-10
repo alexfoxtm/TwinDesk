@@ -229,7 +229,7 @@ class FastFiles {
     this.pressures.push(fn);
   }
 
-  // A receiver's hook for fx2 files: {target(id, size) -> tmp path | Promise | null (not ours, not
+  // A receiver's hook for fx2 files: {target(id, size) -> tmp path | guarded stage | Promise | null (not ours, not
   // the size it accepted, or bytes already came), untarget(id) (it goes the old way after all), adopt(id) (every byte is in
   // tmp and checked: finish as file.end would), fail(id, why), progress?(id, n)}.
   receiver(hook) {
@@ -784,7 +784,7 @@ function receiverHook(o) {
       if (f.out && !(await streamReady(f.out))) return null; // its own open goes first: the engine's doesn't truncate
       if (!live() || find(id) !== f || f.got || f.seq) return null;
       f.fx2 = true;
-      return o.path ? o.path(f) : f.tmp; // path: somewhere else while it lands (windows/dragrecv.js)
+      return o.path ? o.path(f) : f.tmp; // an alternate path or a guarded stage for a host PUT
     },
     untarget(id) {
       const f = find(id);

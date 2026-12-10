@@ -22,6 +22,7 @@ const { shell, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const { receiverHook } = require('../shared/fastfile.js');
+const { checkStagedFile, writeStagedFile } = require('../shared/staged-file.js');
 const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.js');
 const photoSave = require('./photo-save-as.js');
 const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
@@ -49,8 +50,8 @@ function releasePath(key) {
 const MAX_NUMBERED_NAMES = 10000;
 const RANDOM_NAME_ATTEMPTS = 16;
 const NAME_MAX_BYTES = 255;
-// Received bytes are written in order but off the main thread's way (a write chain per file);
-// fast files (shared/fastfile.js) pause the transfer while more than this waits for the disk.
+// Each file has an ordered write queue. Ordinary writes are asynchronous, and fast files
+// (shared/fastfile.js) pause the transfer while more than this waits for the disk.
 const HIGH_WATER = 8 * 1024 * 1024;
 const writes = () => ({ q: Promise.resolve(), pending: 0, err: null, wake: null });
 
@@ -297,9 +298,14 @@ class Drop extends EventEmitter {
       server.fx.receiver(receiverHook({
         find: (id) => {
           const t = this.active.get(id);
-          return t && !t.ending && !t.discarded && !t.photo && (!t.attempt || this._batchLive(t.attempt)) &&
-            (!t.folderSync || this._folderSyncHolds(t)) ? t : null;
+          if (!t || t.ending || t.discarded || t.photo || (t.attempt && !this._batchLive(t.attempt))) return null;
+          if (t.folderSync && !this._folderSyncHolds(t)) {
+            this._abort(t.id, 'The folder sync stopped', this._batchRoute()?.conn === this.fs.grant?.conn);
+            return null;
+          }
+          return t;
         },
+        path: (t) => t.fsStage || t.tmp,
         progress: (t) => {
           if (t.got - (t.shown || 0) < 4 * 1024 * 1024) return;
           t.shown = t.got;
@@ -609,8 +615,10 @@ class Drop extends EventEmitter {
   _folderSyncLive(t, ctx, ws) {
     const g = this.fs.grant;
     const source = connectionOf(ctx, ws ?? undefined);
-    return !!g && !!source && source.conn === g.conn && source.deviceId === g.deviceId &&
-      this._folderSyncHolds(t) && this._folderSyncApproved(ctx);
+    if (!g || !source || source.conn !== g.conn || source.deviceId !== g.deviceId) return false;
+    if (this._folderSyncHolds(t) && this._folderSyncApproved(ctx)) return true;
+    this._abort(t.id, 'The folder sync stopped', this._batchRoute()?.conn === g.conn);
+    return false;
   }
 
   // The Galaxy says which readable tree it holds and whether copying is on. The Mac
@@ -642,10 +650,13 @@ class Drop extends EventEmitter {
     reply({ sel, on: true, grant: grant.token });
   }
 
-  // The selection the current socket announced, for the Mac's approval (mac/ipc.js).
-  folderSyncSelection() {
+  // Identify the pairing in the control window without passing its stored consent key.
+  folderSyncApproval() {
+    const ctx = this.server.current;
     const route = this._batchRoute();
-    return route && route.conn === this.fs.conn && this.fs.sel ? this.fs.sel : null;
+    if (!route || route.conn !== this.fs.conn || route.deviceId !== ctx?.deviceId ||
+        ctx.folderSync !== true || typeof ctx.folderSyncPair !== 'string' || !ctx.folderSyncPair) return null;
+    return { pair: P.sha256Hex(JSON.stringify([ctx.deviceId, ctx.folderSyncPair])), sel: this.fs.sel };
   }
 
   async _offerFolderSync(m, ctx, ws, refuse) {
@@ -688,16 +699,18 @@ class Drop extends EventEmitter {
       return refuse('not_allowed');
     }
     let stage;
-    try { stage = fs.fstatSync(fd, { bigint: true }); }
-    catch (e) {
+    try {
+      const { dev, ino } = fs.fstatSync(fd, { bigint: true });
+      stage = { path: tmp, root: g.dest, dev: String(dev), ino: String(ino) };
+      checkStagedFile(stage);
+    } catch {
       try { fs.closeSync(fd); } catch { /* already closed */ }
-      photoSave.discard(tmp);
       return refuse('not_allowed');
     }
     // A second offer with this id arrived while the existing file was hashed.
     if (this.active.has(m.id) || !this._folderSyncCurrent(g, ctx, ws)) {
       try { fs.closeSync(fd); } catch { /* already closed */ }
-      photoSave.discard(tmp);
+      try { checkStagedFile(stage); photoSave.discard(tmp); } catch { /* the stage moved */ }
       return this.active.has(m.id) ? undefined : refuse('not_allowed');
     }
     const reservation = photoSave.pathKey(target.final);
@@ -719,8 +732,7 @@ class Drop extends EventEmitter {
   // is published with Save As's no-clobber link or guarded atomic replacement.
   async _finishFolderSync(t, digest) {
     const staged = () => {
-      const now = fs.lstatSync(t.tmp, { bigint: true });
-      if (!now.isFile() || now.isSymbolicLink() || now.dev !== t.fsStage.dev || now.ino !== t.fsStage.ino) throw new Error('The staged file changed');
+      const now = checkStagedFile(t.fsStage);
       if (now.size !== BigInt(t.size)) throw new Error('size mismatch');
       return now;
     };
@@ -739,17 +751,18 @@ class Drop extends EventEmitter {
     try {
       if (error) throw new Error(error);
       if (onDisk !== t.sha256 || (!t.verified && String(digest).toLowerCase() !== t.sha256)) throw new Error('checksum mismatch');
-      if (!same(hashed, staged())) throw new Error('The staged file changed');
       if (!this._folderSyncHolds(t)) throw new Error('The folder sync stopped');
       folderSync.checkInside(t.fsDest, t.dir);
       const target = { dir: t.dir, final: t.final, previous: t.fsPrevious, directory: t.fsDirectory };
-      photoSave.checkDirectory(target);
+      if (!same(hashed, staged())) throw new Error('The staged file changed');
       photoSave.publish(target, t.tmp);
       photoSave.discard(t.tmp);
     } catch (e) {
       return this._abort(t.id, e.message, true);
     }
     this.active.delete(t.id);
+    try { fs.closeSync(t.fd); } catch { /* the file was published */ }
+    t.fd = null;
     if (t.reservation) { releasePath(t.reservation); t.reservation = null; }
     this.server.sendToClient({ t: P.T.FILE_DONE, id: t.id, ok: true });
     this._changed();
@@ -779,14 +792,16 @@ class Drop extends EventEmitter {
   folderSyncView() {
     const ctx = this.server.current;
     const s = this._folderSyncSettings();
-    const p = ctx?.deviceId && s.peers ? s.peers[ctx.deviceId] : null;
-    const selected = this.folderSyncSelection();
+    const stored = ctx?.deviceId && s.peers ? s.peers[ctx.deviceId] : null;
+    const p = stored && stored.pair === ctx?.folderSyncPair ? stored : null;
+    const approval = this.folderSyncApproval();
+    const selected = approval?.sel ?? null;
     return {
       // Approved for an earlier selection: off here until the Mac approves the new one.
       on: p?.on === true && (!selected || p.sel === selected), changed: p?.on === true && !!selected && p.sel !== selected,
       folder: typeof s.folder === 'string' ? s.folder : '',
       peer: ctx?.folderSync === true, approved: this._folderSyncApproved(ctx),
-      name: ctx?.name || '', selected, receiving: !!this.fs.grant && this.fs.on === true,
+      name: ctx?.name || '', pair: approval?.pair ?? null, selected, receiving: !!this.fs.grant && this.fs.on === true,
     };
   }
 
@@ -1237,10 +1252,16 @@ class Drop extends EventEmitter {
     }
   }
 
-  // Queued after the writes before it; a failed write fails the file at its end.
+  // Queue writes in order. Folder sync aborts as soon as its staging check fails.
   _write(t, buf) {
     t.pending += buf.length;
-    t.q = t.q.then(() => (t.err || t.fd === null ? null : writeAll(t.fd, buf).catch((e) => { t.err = e; }))).then(() => {
+    t.q = t.q.then(() => {
+      if (t.err || t.fd === null) return;
+      if (!t.folderSync) return writeAll(t.fd, buf).catch((e) => { t.err = e; });
+      if (t.discarded) return;
+      try { writeStagedFile(t.fsStage, t.fd, buf); }
+      catch (e) { this._abort(t.id, e.message, true); }
+    }).then(() => {
       t.pending -= buf.length;
       if (t.pending <= HIGH_WATER / 2) this._wake(t);
     });
@@ -1280,8 +1301,11 @@ class Drop extends EventEmitter {
     if (batch) {
       try { t.completedIdentity = statIdentity(fs.fstatSync(t.fd)); } catch (e) { t.err = t.err || e; }
     }
-    try { fs.closeSync(t.fd); } catch (e) { t.err = t.err || e; }
-    t.fd = null;
+    // Folder sync keeps its fd until publish so a moved inode can still be cleared.
+    if (!t.folderSync) {
+      try { fs.closeSync(t.fd); } catch (e) { t.err = t.err || e; }
+      t.fd = null;
+    }
     if (t.err) return this._abort(t.id, t.err.message, true);
     if (t.got !== t.size || (!t.verified && String(m.sha256).toLowerCase() !== digest)) {
       return this._abort(t.id, t.got !== t.size ? 'size mismatch' : 'checksum mismatch', true);
@@ -1436,6 +1460,17 @@ class Drop extends EventEmitter {
     this._wake(t);
     // After the writes in flight: closing the fd under them could hand its number to another file.
     t.q.then(() => {
+      if (t.folderSync) {
+        if (t.fd !== null) {
+          try { fs.ftruncateSync(t.fd, 0); } catch { /* the staging file may be gone */ }
+          try { fs.closeSync(t.fd); } catch { /* already closed */ }
+          t.fd = null;
+        }
+        // A moved or replaced path is no longer ours to remove.
+        try { checkStagedFile(t.fsStage); photoSave.discard(t.tmp); } catch { /* no staged file at that path */ }
+        releasePath(t.reservation);
+        return;
+      }
       if (t.fd !== null) try { fs.closeSync(t.fd); } catch { /* already closed */ }
       t.fd = null;
       if (t.placing) return; // the placement continuation owns cleanup
