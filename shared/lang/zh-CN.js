@@ -263,6 +263,7 @@
   "Clipboard": "剪贴板",
   "Clipboard & Sound": "剪贴板与声音",
   "Clipboard and Sound": "剪贴板与声音",
+  "Clipboard sharing is turned off for {name}": "已对 {name} 关闭剪贴板共享",
   "Clipboard sync": "剪贴板同步",
   "Close": "关闭",
   "Closed": "已关闭",

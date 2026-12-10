@@ -504,7 +504,7 @@
           }) : [el('div', { class: 'hint web-ov-none', text: tr('No messages yet') })]));
         }
         const c = w.clip || {};
-        clipText.textContent = al.clipOut === false ? tr('Clipboard sharing is turned off for this device') : c.text ? c.text.slice(0, 400) : tr('Nothing copied yet');
+        clipText.textContent = al.clipOut === false ? tr('Clipboard sharing is turned off for {name}', { name: d.name }) : c.text ? c.text.slice(0, 400) : tr('Nothing copied yet');
         clipText.classList.toggle('hint', al.clipOut === false || !c.text);
         if (document.activeElement !== nameIn) nameIn.value = d.name;
         const alt = d.alerts || {};

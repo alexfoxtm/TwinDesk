@@ -264,6 +264,7 @@
   "Clipboard": "Pano",
   "Clipboard & Sound": "Pano ve Ses",
   "Clipboard and Sound": "Pano ve Ses",
+  "Clipboard sharing is turned off for {name}": "{name} için pano paylaşımı kapalı",
   "Clipboard sync": "Pano eşitleme",
   "Close": "Kapat",
   "Closed": "Kapatıldı",

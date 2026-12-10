@@ -264,6 +264,7 @@
   "Clipboard": "Буфер обмена",
   "Clipboard & Sound": "Буфер обмена и звук",
   "Clipboard and Sound": "Буфер обмена и звук",
+  "Clipboard sharing is turned off for {name}": "Общий доступ к буферу обмена отключён для {name}",
   "Clipboard sync": "Синхронизация буфера обмена",
   "Close": "Закрыть",
   "Closed": "Закрыто",

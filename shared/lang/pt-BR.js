@@ -262,6 +262,7 @@
   "Clipboard": "Área de transferência",
   "Clipboard & Sound": "Área de transferência e som",
   "Clipboard and Sound": "Área de transferência e som",
+  "Clipboard sharing is turned off for {name}": "O compartilhamento da área de transferência está desativado para {name}",
   "Clipboard sync": "Sincronização da área de transferência",
   "Close": "Fechar",
   "Closed": "Fechado",
