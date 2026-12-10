@@ -42,7 +42,7 @@ class Clipboard extends EventEmitter {
     this.concealed = false; // last helper report for the current item
     this.remote = false; // … and whether it came from another Apple device (Universal Clipboard, #211)
     this.peerAccepts = true; // the PC's last clip.policy
-    this.history = []; // newest first: {dir: 'out'|'in', at, text, size} or a picture (clipimage.js)
+    this.history = []; // newest first: {dir: 'out'|'in', at, text, size, to} or a picture (clipimage.js)
     this.lastSkip = '';
     this.queue = new ClipQueue();
     this.paired = paired;
@@ -66,7 +66,7 @@ class Clipboard extends EventEmitter {
         if (written) ++this.readSequence;
         this._endReceive();
       },
-      remember: (dir, item) => this._remember(dir, item),
+      remember: (dir, item, from, to) => this._remember(dir, item, undefined, to),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
       onChange: () => this.emit('change'),
       pasteKeys: '⌘V',
@@ -178,14 +178,14 @@ class Clipboard extends EventEmitter {
     this.server.sendToClient({ t: P.T.CLIP_POLICY, accept: !!(c.enabled && c.receive), images: this.images.accept, queue: true }); // queue: clip.queue understood here
   }
 
-  _remember(dir, item, at = Date.now()) {
+  _remember(dir, item, at = Date.now(), to) {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSent = null; else this.lastReceived = null;
     if (typeof item === 'string') {
       item = { text: item, size: Buffer.byteLength(item, 'utf8') };
     }
-    this.history = rememberHistory(this.history, this.cfg.historySize, { dir, at, ...item });
+    this.history = rememberHistory(this.history, this.cfg.historySize, { dir, at, ...item, ...(Array.isArray(to) && to.length ? { to } : {}) });
     trimPictures(this.history);
   }
 
@@ -329,11 +329,11 @@ class Clipboard extends EventEmitter {
       this.lastSent = text;
       return this._skip(`skipped ${Math.round(Buffer.byteLength(text, 'utf8') / 1024)} KB (over ${c.maxKB} KB)`);
     }
+    this.images.text();
+    if (!this.server.send(ctx, { t: P.T.CLIP, text })) return this._skip('the copy didn’t reach the device');
     this.lastSent = text;
     this.lastReceived = null;
-    this.images.text();
-    this.server.send(ctx, { t: P.T.CLIP, text });
-    this._remember('out', text);
+    this._remember('out', text, undefined, [ctx.name]);
     this.lastSkip = '';
     this.emit('change');
   }
@@ -451,8 +451,8 @@ class Clipboard extends EventEmitter {
     if (!this._queueEnabled() || !this._outboundIs(ctx, ws) || this.queueOwner?.ctx !== ctx) return;
     const m = this.queue.take();
     if (!m) return;
-    this.server.send(ctx, m);
-    for (const x of m.items) this._remember('out', x.text, x.at);
+    if (!this.server.send(ctx, m)) return;
+    for (const x of m.items) this._remember('out', x.text, x.at, [ctx.name]);
     this.emit('change');
   }
 

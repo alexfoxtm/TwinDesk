@@ -647,3 +647,43 @@ test('a receive-only mesh Mac compares live and queued text only with explicit l
     assert.equal(reads, status === 'local' ? 2 : 0, status);
   }
 });
+
+test('an out item names every device that took the copy', async () => {
+  const { clip, clipboard, mesh, bus } = setup();
+  mesh.addPeer({ id: 'pc', name: 'PC', mesh: true, send: () => true });
+  bus.setIds(['peer', 'pc']);
+  clipboard.text = 'to both';
+  await clip.sendIfChanged('instant');
+  assert.equal(clip.history[0].dir, 'out');
+  assert.deepEqual(clip.history[0].to, ['Phone', 'PC']);
+  assert.deepEqual(clip.view.history[0].to, ['Phone', 'PC']);
+});
+
+test('a device whose send returns false is not named, and a copy nobody took adds no row', async () => {
+  const only = setup();
+  only.mesh.get('peer').send = () => false;
+  only.clipboard.text = 'nobody took it';
+  await only.clip.sendIfChanged('instant');
+  assert.deepEqual(only.clip.history, []);
+
+  const one = setup();
+  one.mesh.addPeer({ id: 'pc', name: 'PC', mesh: true, send: () => true });
+  one.mesh.get('peer').send = () => false;
+  one.bus.setIds(['peer', 'pc']);
+  one.clipboard.text = 'one took it';
+  await one.clip.sendIfChanged('instant');
+  assert.deepEqual(one.clip.history[0].to, ['PC']);
+});
+
+test('a picture names only the devices whose pieces went', async () => {
+  const { clip, clipboard, mesh, bus, settings } = setup();
+  mesh.addPeer({ id: 'pc', name: 'PC', mesh: true, send: () => true });
+  bus.setIds(['peer', 'pc']);
+  settings.clipboard.images = true;
+  clip.images.policy({ images: true }, 'peer');
+  clipboard.readText = async () => '';
+  clipboard.readImage = async () => picture();
+  await clip.sendIfChanged('instant');
+  assert.equal(clip.history[0].dir, 'out');
+  assert.deepEqual(clip.history[0].to, ['Phone']);
+});

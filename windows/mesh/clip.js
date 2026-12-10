@@ -53,7 +53,7 @@ class Clip {
     this.pool = new Pool({ name: 'clip', selfId: this.mesh.selfId, peers: () => clipPeers(this.mesh, this) });
     this.latest = new Latest({ selfId: this.mesh.selfId }); // the latest copy wins (shared/clipsync.js)
     this.lastSync = { sent: null, received: null };
-    this.history = []; // newest first: {dir: 'out'|'in', at, text, size, from}
+    this.history = []; // newest first: {dir: 'out'|'in', at, text, size, from, to}
     this.lastSkip = '';
     this.poll = null;
     this.seen = null; // last clipboard text the instant poll saw
@@ -70,7 +70,7 @@ class Clip {
       backlog: (id) => { const x = sess(id); return (x && x.bufferedAmount) || 0; },
       ble: (id) => { const x = sess(id); return !!x && x.transport === 'ble'; },
       peerName: (id) => { const e = this.mesh.get(id); return (e && e.name) || ''; },
-      remember: (dir, item, from) => this._remember(dir, item, from),
+      remember: (dir, item, from, to) => this._remember(dir, item, from, undefined, to),
       popup: (kind, text, presentation) => opts.popup && opts.popup(kind, presentation || text),
       log: (line) => console.log(line),
       copied: () => this.latest.copied('image'), // a picture is a copy as text is: the latest wins
@@ -232,7 +232,7 @@ class Clip {
   }
 
   // item: the text, or a picture (shared/clipimage.js).
-  _remember(dir, item, from, at = Date.now()) {
+  _remember(dir, item, from, at = Date.now(), to) {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSync.sent = null; else this.lastSync.received = null;
@@ -242,7 +242,7 @@ class Clip {
       this.history = this.history.filter((h) => h.text !== item || h.dir !== dir);
       item = { text: item, size: Buffer.byteLength(item, 'utf8') };
     }
-    this.history.unshift({ dir, at, ...item, from: from || '' });
+    this.history.unshift({ dir, at, ...item, from: from || '', ...(Array.isArray(to) && to.length ? { to } : {}) });
     if (this.history.length > n) this.history.length = n;
     trimPictures(this.history);
   }
@@ -304,7 +304,7 @@ class Clip {
     console.log(`[clip] text copied here (${text.length} characters, ${why}): ${sent.length ? 'to ' + sent.map((id) => this._name(id)).join(', ') : 'nobody took it'}`);
     if (!sent.length) return;
     this.lastSync.sent = text;
-    this._remember('out', text);
+    this._remember('out', text, undefined, undefined, [...new Set(sent.map((id) => this._name(id)))]);
     this.lastSkip = '';
     this.onChange();
   }

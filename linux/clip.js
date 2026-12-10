@@ -26,7 +26,7 @@ class Clip {
     this.onChange = onChange;
     this.lastSync = { sent: null, received: null };
     this.peerAccepts = true; // the Mac's last clip.policy
-    this.history = []; // newest first: {dir: 'out'|'in', at, text, size} or a picture (clipimage.js)
+    this.history = []; // newest first: {dir: 'out'|'in', at, text, size, to} or a picture (clipimage.js)
     this.lastSkip = '';
     this.queue = new ClipQueue(); // copies made while the other device was away
     // No helper word on copies here: while nobody is connected, a look every 2 s finds new ones for
@@ -40,6 +40,7 @@ class Clip {
     this.formats = ''; // … and the formats on it, for a new picture
     this.copied = false; // the helper saw a copy since the last look
 
+    this.peerName = () => (opts.peerName ? opts.peerName() : 'the other device');
     this.images = new ClipImages({
       clipboard,
       cfg: () => this.cfg,
@@ -47,8 +48,8 @@ class Clip {
       backlog: () => this.link.bufferedAmount || 0,
       connected: () => this.link.status.state === 'connected',
       ble: () => !!(this.link.current && this.link.current.transport === 'ble'),
-      peerName: () => (opts.peerName ? opts.peerName() : 'the other device'),
-      remember: (dir, item) => this._remember(dir, item),
+      peerName: () => this.peerName(),
+      remember: (dir, item, from, to) => this._remember(dir, item, undefined, to),
       popup: (kind, text) => opts.popup && opts.popup(kind, text),
       onChange: () => this.onChange(),
       pasteKeys: process.platform === 'darwin' ? '⌘V' : 'Ctrl+V',
@@ -133,7 +134,7 @@ class Clip {
     this.poll = null;
   }
 
-  _remember(dir, item, at = Date.now()) {
+  _remember(dir, item, at = Date.now(), to) {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSync.sent = null; else this.lastSync.received = null;
@@ -143,7 +144,7 @@ class Clip {
       this.history = this.history.filter((h) => h.text !== item || h.dir !== dir);
       item = { text: item, size: Buffer.byteLength(item, 'utf8') };
     }
-    this.history.unshift({ dir, at, ...item });
+    this.history.unshift({ dir, at, ...item, ...(Array.isArray(to) && to.length ? { to } : {}) });
     if (this.history.length > n) this.history.length = n;
     trimPictures(this.history);
   }
@@ -181,7 +182,7 @@ class Clip {
     this.images.text();
     if (!this.link.send({ t: P.T.CLIP, text })) return;
     this.lastSync.sent = text;
-    this._remember('out', text);
+    this._remember('out', text, undefined, [this.peerName()]);
     this.lastSkip = '';
     this.onChange();
   }
@@ -256,7 +257,7 @@ class Clip {
     if (!c.enabled || !c.send || !this.queue.size || !this.link.status.state === 'connected') return;
     const m = this.queue.take();
     if (!this.link.send(m)) { for (const x of m.items) this.queue.add(x.text, c.maxKB); return; }
-    for (const x of m.items) this._remember('out', x.text, x.at);
+    for (const x of m.items) this._remember('out', x.text, x.at, [this.peerName()]);
     this.onChange();
   }
 
