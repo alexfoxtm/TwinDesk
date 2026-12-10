@@ -168,3 +168,11 @@ Upstream main was [`ab4473a5e51ee0c843a9b685e0854ff28e488329`](https://github.co
 | [ab4473a5e51ee0c843a9b685e0854ff28e488329](https://github.com/InukaAsith/TwinDesk/commit/ab4473a5e51ee0c843a9b685e0854ff28e488329), [@InukaAsith](https://github.com/InukaAsith), [#437](https://github.com/InukaAsith/TwinDesk/issues/437) | Ported. Windows Phone › App size opens an Android app window at Default, 85%, 75% or 66% density, Direct and Multi-device. |
 
 The 3.3.2 marketing version and build 121 in `ios/ForkBuild.xcconfig` are unchanged. The [upstream 3.3.3 version change](https://github.com/InukaAsith/TwinDesk/commit/f7481c94) was not applied. Product names, driver names, the Android application id `io.github.alexfoxtm.twindesk.android`, signing and the release feed are unchanged.
+
+December 10, 2026. Fork base `db0f77a81ef1bcc7ec79d4e9088e5e9b4832d173`.
+Upstream tag `v3.3.4` was [`d3843549af2e07544d804f8d6e0d0b0346278aee`](https://github.com/InukaAsith/TwinDesk/commit/d3843549af2e07544d804f8d6e0d0b0346278aee). These two commits were `+` from `git cherry origin/main v3.3.4 v3.3.3`. The fork already had cursor portals. This port adds the direction labels and the keyboard actions.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [f2179ce73b3b035cb49fdcd59c799424510e3646](https://github.com/InukaAsith/TwinDesk/commit/f2179ce73b3b035cb49fdcd59c799424510e3646), [@Pengusto](https://github.com/Pengusto) | Ported as `85c76a57`. The card labels Source and Destination. A local rule can be reversed or deleted from the keyboard. A remote rule cannot be reversed, and the menu says why. Standalone local portals, per-peer Multi-device rules, and the Remove button are unchanged. No backend file changed. |
+| [46a64e7f6d0845eb1e9a9c7a2f1cc42ab539df44](https://github.com/InukaAsith/TwinDesk/commit/46a64e7f6d0845eb1e9a9c7a2f1cc42ab539df44), [@InukaAsith](https://github.com/InukaAsith), [#454](https://github.com/InukaAsith/TwinDesk/issues/454) | Ported in the same commit. The seven portal-direction strings are Hebrew, including "Choose a different display for the destination." |
