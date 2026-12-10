@@ -928,8 +928,10 @@
         const d = UI.webDevOf(s);
         if (!d) return;
         sndRow.label.textContent = tr('Allow {name} to play this computer’s audio', { name: d.name });
+        sndRow.label.setAttribute('data-literal', ''); // the device's own name: a {me} in it stays text
         sndRow.setHint(tr('With the screen, or on its own from {name}’s Audio page.', { name: d.name }));
         micUseRow.label.textContent = tr('Use {name}’s microphone on this computer', { name: d.name });
+        micUseRow.label.setAttribute('data-literal', '');
         setAll(d, [snd, mic]);
         const m = (W(s).cam || {}).mic;
         const mine = m && m.dev === d.id;
