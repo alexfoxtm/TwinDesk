@@ -883,6 +883,7 @@
   "Open TwinDesk on the other computer.": "Open TwinDesk on the other computer.",
   "Open TwinDesk on {name}.": "Open TwinDesk on {name}.",
   "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Its speed, tap to click and the gamepad’s keys are set there": "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Speed, tap to click and gamepad keys are configured there",
+  "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there": "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there",
   "Open TwinDesk…": "Open TwinDesk…",
   "Open a shell on the other computer. No passwords needed.": "Open a shell on the other computer. No password required.",
   "Open a terminal on the other computer from this one. No passwords needed.": "Open a terminal on the other computer. No password required.",

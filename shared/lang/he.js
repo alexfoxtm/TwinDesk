@@ -872,6 +872,7 @@
   "Open TwinDesk on the other computer.": "פתח את TwinDesk במחשב השני.",
   "Open TwinDesk on {name}.": "פתח את TwinDesk ב-{name}.",
   "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Its speed, tap to click and the gamepad’s keys are set there": "פתח שם את TwinDesk › שלט רחוק, ואז משטח מגע ומקלדת או בקר משחק. המהירות, הקשה ללחיצה ומקשי הבקר מוגדרים שם",
+  "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there": "פתח שם את TwinDesk › שלט רחוק, ואז משטח מגע ומקלדת או בקר משחק. המהירות של {name}, הקשה ללחיצה ומקשי הבקר מוגדרים שם",
   "Open TwinDesk…": "פתח את TwinDesk…",
   "Open a shell on the other computer. No passwords needed.": "פתח Shell במחשב השני. אין צורך בסיסמה.",
   "Open a terminal on the other computer from this one. No passwords needed.": "פתח מסוף במחשב השני. אין צורך בסיסמה.",

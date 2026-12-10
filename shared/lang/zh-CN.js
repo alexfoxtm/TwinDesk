@@ -883,6 +883,7 @@
   "Open TwinDesk on the other computer.": "在另一台电脑上打开 TwinDesk。",
   "Open TwinDesk on {name}.": "在{name}上打开 TwinDesk。",
   "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Its speed, tap to click and the gamepad’s keys are set there": "在对方设备打开 TwinDesk › 遥控，然后选择“触控板和键盘”或“手柄”。速度、轻点点击和手柄按键也在该页面设置",
+  "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there": "在对方设备打开 TwinDesk › 遥控，然后选择“触控板和键盘”或“手柄”。{name} 的速度、轻点点击和手柄按键也在该页面设置",
   "Open TwinDesk…": "打开 TwinDesk…",
   "Open a shell on the other computer. No passwords needed.": "打开对方电脑的终端，无需密码。",
   "Open a terminal on the other computer from this one. No passwords needed.": "从本机打开另一台电脑的终端，无需输入密码。",

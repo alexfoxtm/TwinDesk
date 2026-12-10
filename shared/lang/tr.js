@@ -883,6 +883,7 @@
   "Open TwinDesk on the other computer.": "Diğer bilgisayarda TwinDesk'i açın.",
   "Open TwinDesk on {name}.": "{name} üzerinde TwinDesk'i açın.",
   "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. Its speed, tap to click and the gamepad’s keys are set there": "Orada TwinDesk › Uzaktan'ı açın, ardından Dokunmatik yüzey ve klavye veya Oyun kumandası'nı seçin. Hızı, dokunarak tıklamayı ve kumandanın tuşlarını orada ayarlayın",
+  "Open TwinDesk › Remote there, then Touchpad and keyboard or Gamepad. {name}’s speed, tap to click and the gamepad’s keys are set there": "Orada TwinDesk › Uzaktan'ı açın, ardından Dokunmatik yüzey ve klavye veya Oyun kumandası'nı seçin. {name} için hızı, dokunarak tıklamayı ve kumandanın tuşlarını orada ayarlayın",
   "Open TwinDesk…": "TwinDesk'i Aç…",
   "Open a shell on the other computer. No passwords needed.": "Diğer bilgisayarda bir kabuk açın. Parola gerekmez.",
   "Open a terminal on the other computer from this one. No passwords needed.": "Bu bilgisayardan diğer bilgisayarda bir terminal açın. Parola gerekmez.",
