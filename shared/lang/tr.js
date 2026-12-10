@@ -14,7 +14,7 @@
   "Available paired devices": "Kullanılabilir eşlenmiş aygıtlar",
   "No managed devices": "Yönetilen aygıt yok",
   "Add a paired iPhone or iPad to manage it here.": "Buradan yönetmek için eşlenmiş bir iPhone veya iPad ekleyin.",
-  "TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk yükleme kaydını siler ve bu aygıtı yenilemeyi durdurur. Uygulamalar, eşleme ve paylaşılan imzalama profilleri korunur.",
+  "TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk yükleme kaydını siler ve {name} için yenilemeyi durdurur. Uygulamalar, eşleme ve paylaşılan imzalama profilleri korunur.",
   "Remove {name}?": "{name} kaldırılsın mı?",
   "App status unknown": "Uygulama durumu bilinmiyor",
   "Last installed: {version}": "Son yüklenen: {version}",

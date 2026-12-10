@@ -14,7 +14,7 @@
   "Available paired devices": "Verfügbare gekoppelte Geräte",
   "No managed devices": "Keine verwalteten Geräte",
   "Add a paired iPhone or iPad to manage it here.": "Füge ein gekoppeltes iPhone oder iPad hinzu, um es hier zu verwalten.",
-  "TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk löscht den Installationsnachweis und aktualisiert dieses Gerät nicht mehr. Apps, Kopplung und gemeinsame Signierungsprofile bleiben erhalten.",
+  "TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk löscht den Installationsnachweis und aktualisiert {name} nicht mehr. Apps, Kopplung und gemeinsame Signierungsprofile bleiben erhalten.",
   "Remove {name}?": "{name} entfernen?",
   "App status unknown": "App-Status unbekannt",
   "Last installed: {version}": "Zuletzt installiert: {version}",

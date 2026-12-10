@@ -14,7 +14,7 @@
   "Available paired devices": "可用的已配对设备",
   "No managed devices": "暂无管理的设备",
   "Add a paired iPhone or iPad to manage it here.": "添加已配对的 iPhone 或 iPad，即可在此管理。",
-  "TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk 将删除安装记录并停止刷新此设备。其 App、配对关系和共用的签名描述文件都会保留。",
+  "TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk 将删除安装记录并停止刷新“{name}”。其 App、配对关系和共用的签名描述文件都会保留。",
   "Remove {name}?": "移除“{name}”？",
   "App status unknown": "App 状态未知",
   "Last installed: {version}": "上次安装：{version}",

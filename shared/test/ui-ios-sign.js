@@ -216,6 +216,9 @@ const trigger = button('Remove');
 trigger.focus(); trigger.click();
 const confirmDialog = find(body, (n) => n.attrs.role === 'alertdialog')[0];
 assert.ok(confirmDialog.open && confirmDialog.text.includes('Tablet'));
+// The detail names the device being removed, the same one the title names.
+const removeDetail = find(confirmDialog, (n) => n.id === confirmDialog.attrs['aria-describedby'])[0];
+assert.equal(removeDetail.textContent, 'TwinDesk will forget its install record and stop refreshing Tablet. Its apps, pairing, and shared signing profiles stay in place.');
 assert.equal(document.activeElement.textContent, 'Cancel');
 document.activeElement.click();
 assert.equal(document.activeElement, trigger);

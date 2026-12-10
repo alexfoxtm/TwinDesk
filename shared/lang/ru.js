@@ -14,7 +14,7 @@
   "Available paired devices": "Доступные сопряжённые устройства",
   "No managed devices": "Нет управляемых устройств",
   "Add a paired iPhone or iPad to manage it here.": "Добавьте сопряжённый iPhone или iPad, чтобы управлять им здесь.",
-  "TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk удалит запись об установке и перестанет обновлять это устройство. Приложения, сопряжение и общие профили подписи сохранятся.",
+  "TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk удалит запись об установке и перестанет обновлять «{name}». Приложения, сопряжение и общие профили подписи сохранятся.",
   "Remove {name}?": "Удалить «{name}»?",
   "App status unknown": "Состояние приложения неизвестно",
   "Last installed: {version}": "Последняя установленная версия: {version}",

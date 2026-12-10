@@ -119,7 +119,7 @@
     let removing;
     let adding;
     const title = el('h2', { id: 'ios-remove-title' });
-    const detail = el('p', { id: 'ios-remove-detail', text: tr('TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.') });
+    const detail = el('p', { id: 'ios-remove-detail' });
     const cancel = UI.button(tr('Cancel'), () => dialog.close());
     const confirm = UI.button(tr('Remove'), () => {
       if (!removing) return;
@@ -151,6 +151,7 @@
       const remove = UI.button(tr('Remove'), () => {
         removing = rows.get(d.udid).d;
         title.textContent = tr('Remove {name}?', { name: removing.name });
+        detail.textContent = tr('TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.', { name: removing.name });
         dialog.showModal();
         cancel.focus();
       }, 'small danger');
