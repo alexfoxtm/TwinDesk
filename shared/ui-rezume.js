@@ -145,6 +145,8 @@
       // The shortcut for Send to, registered by the main process only while the device is connected
       // (shared/jumpkeys.js GlobalJumps). One shortcut: it can't be a jump or the cursor lock key.
       let last = null;
+      let refuse = '';
+      let seenKey = '';
       const parts = (acc) => (acc ? acc.split('+').length : 0);
       const takenBy = (acc) => {
         const jumps = (last && last.kvm && last.kvm.jumps) || {};
@@ -152,9 +154,17 @@
         if (last && last.keys && acc === last.keys.lockKeys) return tr('It is the cursor lock key');
         return '';
       };
-      const rec = UI.keyRecorder((acc) => api.setReZume({ key: acc }), {
-        // The recorder makes canonical keys, so 2 to 4 parts is shared/jumpkeys.js valid(); main checks it too.
-        valid: (acc) => parts(acc) >= 2 && parts(acc) <= 4 && !takenBy(acc),
+      const rec = UI.keyRecorder((acc) => { refuse = ''; api.setReZume({ key: acc }); }, {
+        // The recorder emits a canonical accelerator. normalize() is what keeps it.
+        // A jump or the cursor lock key is refused here, and the hint names it.
+        valid: (acc) => {
+          if (parts(acc) < 2 || parts(acc) > 4) return false;
+          const why = takenBy(acc);
+          if (!why) return true;
+          refuse = why;
+          shortcutRow.setHint(why);
+          return false;
+        },
       });
       const clearKey = UI.button(tr('Clear'), () => api.setReZume({ key: '' }), 'small');
       const shortcutRow = UI.row(tr('Shortcut'), '', [rec.el, clearKey], { literal: true });
@@ -266,17 +276,23 @@
           if (mw.with && !(mw.devices || []).some((d) => d.id === mw.with)) opts.push({ value: mw.with, label: tr('{name} (not connected)', { name: mw.withName || mw.with }) });
           withPick.options(opts);
           withPick.set(mw.with || '');
-          // Shown only when both sides can do it; otherwise dimmed with the reason.
-          const ready = !!(h.connected && h.peerOn && h.peerPush && mw.with);
-          const why = !h.connected ? tr('Connect a device first')
-            : !mw.with ? tr('Pick a device first')
-              : !h.peerOn ? tr('ReZume is off on {name}', { name: p.name })
-                : !h.peerPush ? tr('{name} doesn’t take what you send', { name: p.name }) : '';
+          // Dim the recorder when Send to cannot run. Clear stays on while a key is saved,
+          // because the shortcut can still be registered (a lone phone, or the partner's push off).
+          if ((h.key || '') !== seenKey) { seenKey = h.key || ''; refuse = ''; }
+          const why = !h.on ? tr('Turn ReZume on to use this shortcut')
+            : !h.connected ? tr('Connect a device first')
+              : h.mesh === 'pick' ? tr('Pick a device first')
+                : !h.peerOn ? tr('ReZume is off on {name}', { name: p.name })
+                  : !h.peerPush ? tr('{name} doesn’t take what you send', { name: p.name }) : '';
+          const ready = !why;
+          const clash = h.key ? takenBy(h.key) : '';
           rec.set(h.key || '');
           rec.el.disabled = !ready;
-          clearKey.disabled = !ready || !h.key;
-          shortcutRow.setHint(h.keyError ? tr(h.keyError) + ' ' + tr('Pick other keys.')
-            : ready ? tr('Press it anywhere to send what was in front here to {name}.', { name: p.name }) : why);
+          clearKey.disabled = !h.key;
+          shortcutRow.setHint(refuse ? refuse
+            : clash ? clash
+              : h.keyError ? tr(h.keyError) + ' ' + tr('Pick other keys.')
+                : ready ? tr('Press it anywhere to send what was in front here to {name}.', { name: p.name }) : why);
         }
         shortcutRow.hidden = !mw;
         out.label.textContent = fill(tr('Offered to {name}'));

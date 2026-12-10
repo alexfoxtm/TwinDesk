@@ -29,10 +29,22 @@
       } else delete next[keyOf(picked)];
       UI.api.setKvm({ jumps: next });
     };
-    const rec = UI.keyRecorder((acc) => save(acc), { valid: (acc) => parts(acc) >= 2 && parts(acc) <= 4 });
+    const hint = UI.el('div', { class: 'hint jump-hint' });
+    let refuse = '';
+    const rezumeKey = () => (last && last.rezume && last.rezume.key) || '';
+    const rec = UI.keyRecorder((acc) => { refuse = ''; save(acc); }, {
+      valid: (acc) => {
+        if (parts(acc) < 2 || parts(acc) > 4) return false;
+        if (rezumeKey() && acc === rezumeKey()) {
+          refuse = t('That shortcut is ReZume’s. Pick other keys.');
+          hint.textContent = refuse;
+          return false;
+        }
+        return true;
+      },
+    });
     const clear = UI.button(t('Clear'), () => save(''), 'small');
     const editRow = UI.row('', '', [rec.el, clear], { literal: true });
-    const hint = UI.el('div', { class: 'hint jump-hint' });
     const card = UI.card(t('Jump to a device'), [map ? map.el : null, hint, editRow].filter(Boolean), { cls: 'keep-on' });
 
     function people(s) {
@@ -57,8 +69,12 @@
       }
       const errs = (s.kvmState && s.kvmState.jumpErrors) || {};
       const bad = Object.keys(errs).map((k) => (ppl.get(k === 'self' ? selfId : k) || {}).name).filter(Boolean);
-      hint.textContent = bad.length ? t('Another app uses the shortcut for {devices}. Pick other keys.', { devices: bad.join(', ') })
-        : t('Click a device to give it a shortcut of 2 to 4 keys. Press it anywhere, on any device, to move the pointer there.');
+      const rz = rezumeKey();
+      const usedByRezume = rz && Object.values(jumpsOf(s)).includes(rz);
+      hint.textContent = refuse ? refuse
+        : usedByRezume ? t('That shortcut is ReZume’s. Pick other keys.')
+          : bad.length ? t('Another app uses the shortcut for {devices}. Pick other keys.', { devices: bad.join(', ') })
+            : t('Click a device to give it a shortcut of 2 to 4 keys. Press it anywhere, on any device, to move the pointer there.');
       if (map && s.layout && s.layout.map) map.draw(s.layout.map, ppl, selfId);
     }
 

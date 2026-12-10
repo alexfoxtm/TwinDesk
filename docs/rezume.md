@@ -88,8 +88,9 @@ in the share sheet (there only while ReZume is on). Something sent with Send to 
 TwinDesk may show over other apps; otherwise its notification rings once.
 
 In Multi-device, a 2–4 key shortcut on the ReZume tab runs Send to for the device ReZume is with. It is
-registered only while that device is connected and ReZume is on, and it does nothing when the other
-side can't take it.
+registered only while that device is connected and ReZume is on. Clear stays available while a shortcut
+is saved, including when the row is dimmed. A jump shortcut or the cursor lock key is refused, and the
+row names it. A press sends nothing when there is no fresh item, or when ReZume is off on the other side.
 
 ## Protocol
 

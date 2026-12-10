@@ -105,5 +105,16 @@ const offers = (r) => r.sent.filter((m) => m.t === P.T.RZ_OFFER);
   assert.strictEqual(solo.id(), 'b');
   assert.deepStrictEqual(syncMap(), { rezume: 'Control+Alt+R' });
 
+  // The row keeps Clear while a key is saved, names a taken key, and the jump card refuses this key.
+  const fs = require('fs');
+  const path = require('path');
+  const ui = fs.readFileSync(path.join(__dirname, '../ui-rezume.js'), 'utf8');
+  const jump = fs.readFileSync(path.join(__dirname, '../ui-jump.js'), 'utf8');
+  assert.ok(ui.includes('clearKey.disabled = !h.key'), 'Clear stays enabled while a key is saved');
+  assert.ok(!ui.includes('clearKey.disabled = !ready'), 'Clear is not tied to the dimmed row');
+  assert.ok(ui.includes("h.mesh === 'pick'"), 'the pick reason is mesh pick');
+  assert.ok(ui.includes('shortcutRow.setHint(why)'), 'a taken key is named in the hint');
+  assert.ok(jump.includes("That shortcut is ReZume"), 'the jump card refuses the ReZume key');
+
   console.log('rezume key: ok');
 })();
