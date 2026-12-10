@@ -1673,7 +1673,7 @@ private fun CursorPage(core: Core, v: Int) {
             viaPhone && !core.input.supported -> tr("This version of TwinDesk can’t use Accessibility, as Play Protect restricts downloaded apps. ") +
                 tr("Use wireless debugging instead, or install the full version of TwinDesk from the Phone page on {name}.", "name" to name)
             viaPhone && !core.input.on -> tr("Allow TwinDesk in Accessibility settings so {name} can tap and type on this device.", "name" to name)
-            adbMissing -> tr("{name} controls this device through wireless debugging, which is off. You can also choose Limited below.", "name" to name)
+            adbMissing -> tr("{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.", "name" to name, "device" to "phone")
             !core.pointer.allowed -> tr("Allow “Show the pointer” in General to see the pointer from {name}.", "name" to name)
             !core.kvm.linked -> tr("Cursor sharing is off. Double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
             paused -> tr("Cursor sharing is paused over Bluetooth. It resumes on Wi-Fi, or double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)

@@ -1176,7 +1176,7 @@
   "{name} can continue what you’re using": "{name} kullandığınız şeye devam edebilir",
   "{name} can’t do this.": "{name} bunu yapamaz.",
   "{name} can’t host Wi-Fi": "{name} Wi-Fi yayını yapamıyor",
-  "{name} controls this device through wireless debugging, which is off. You can also choose Limited below.": "{name} bu cihazı kapalı olan kablosuz hata ayıklama ile kontrol eder. Aşağıdan Sınırlı’yı da seçebilirsiniz.",
+  "{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.": "Bu {device}, kapalı olan kablosuz hata ayıklama ile {name} tarafından kontrol edilir. Aşağıdan Sınırlı’yı da seçebilirsiniz.",
   "{name} didn’t answer over Bluetooth. Open TwinDesk on it, or put both on the same Wi-Fi, then Pair again.": "{name} Bluetooth üzerinden yanıt vermedi. Onda TwinDesk’i açın ya da ikisini aynı Wi-Fi ağına bağlayın, sonra yeniden eşleştirin.",
   "{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.": "{name} yanıt vermedi. Onda TwinDesk’i açın ya da orada Diğer telefonlara ev sahipliği yap’ı açın.",
   "{name} didn’t arrive": "{name} ulaşmadı",

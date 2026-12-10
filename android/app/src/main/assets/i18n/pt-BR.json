@@ -1176,7 +1176,7 @@
   "{name} can continue what you’re using": "{name} pode continuar o que você está usando",
   "{name} can’t do this.": "{name} não consegue fazer isso.",
   "{name} can’t host Wi-Fi": "{name} não consegue criar uma rede Wi-Fi",
-  "{name} controls this device through wireless debugging, which is off. You can also choose Limited below.": "{name} controla este dispositivo pela depuração por Wi-Fi, que está desativada. Você também pode escolher Limitado abaixo.",
+  "{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.": "{name} controla este {device} pela depuração por Wi-Fi, que está desativada. Você também pode escolher Limitado abaixo.",
   "{name} didn’t answer over Bluetooth. Open TwinDesk on it, or put both on the same Wi-Fi, then Pair again.": "{name} não respondeu por Bluetooth. Abra o TwinDesk nele ou coloque os dois no mesmo Wi-Fi e depois pareie novamente.",
   "{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.": "{name} não respondeu. Abra o TwinDesk nele ou ative Receber outros celulares lá.",
   "{name} didn’t arrive": "{name} não chegou",

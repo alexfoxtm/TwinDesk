@@ -1176,7 +1176,7 @@
   "{name} can continue what you’re using": "{name} может продолжить то, что вы используете",
   "{name} can’t do this.": "{name} так не умеет.",
   "{name} can’t host Wi-Fi": "{name} не может раздавать Wi-Fi",
-  "{name} controls this device through wireless debugging, which is off. You can also choose Limited below.": "{name} управляет этим устройством через отладку по Wi-Fi, а она выключена. Можно также выбрать «Ограниченный» ниже.",
+  "{name} controls this {device} through wireless debugging, which is off. You can also choose Limited below.": "{name} управляет этим {device} через отладку по Wi-Fi, а она выключена. Можно также выбрать «Ограниченный» ниже.",
   "{name} didn’t answer over Bluetooth. Open TwinDesk on it, or put both on the same Wi-Fi, then Pair again.": "{name} не ответил по Bluetooth. Откройте на нём TwinDesk или подключите оба к одной сети Wi-Fi, затем повторите сопряжение.",
   "{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.": "{name} не ответил. Откройте на нём TwinDesk или включите там «Принимать другие телефоны».",
   "{name} didn’t arrive": "{name} не пришёл",
