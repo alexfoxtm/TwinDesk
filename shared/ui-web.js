@@ -871,8 +871,9 @@
       const mic = allowSw('mic');
       const micRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopCam({ id: UI.webDev, kind: 'mic' }), 'small')], { literalHint: true });
       const cap = UI.audioCaptureCard();
+      const sndRow = UI.row(tr('Allow this device to play this computer’s audio'), tr('With the screen, or on its own from the device’s Audio page.'), [snd]);
       body.append(
-        UI.card(tr('Computer audio'), [UI.row(tr('Allow this device to play this computer’s audio'), tr('With the screen, or on its own from the device’s Audio page.'), [snd])]),
+        UI.card(tr('Computer audio'), [sndRow]),
         cap.el,
         UI.card(tr('Microphone'), [UI.row(tr('Use the device’s microphone on this computer'), tr('Routed to a virtual audio device when one is installed (BlackHole, VB-CABLE); otherwise played through the speakers.'), [mic]), micRow]),
       );
@@ -880,6 +881,7 @@
         cap.update(s);
         const d = UI.webDevOf(s);
         if (!d) return;
+        sndRow.label.textContent = tr('Allow {name} to play this computer’s audio', { name: d.name });
         setAll(d, [snd, mic]);
         const m = (W(s).cam || {}).mic;
         const mine = m && m.dev === d.id;

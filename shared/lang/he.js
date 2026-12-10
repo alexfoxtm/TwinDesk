@@ -2915,6 +2915,7 @@
   "Allow SSH into this computer from": "אפשר חיבור SSH למחשב זה מ:",
   "Allow this device to control this computer": "אפשר למכשיר זה לשלוט במחשב זה",
   "Allow this device to play this computer’s audio": "אפשר למכשיר זה להשמיע את השמע של מחשב זה",
+  "Allow {name} to play this computer’s audio": "אפשר ל-{name} להשמיע את השמע של מחשב זה",
   "Allow this device to view this screen": "אפשר למכשיר זה לצפות במסך זה",
   "Allows refreshes when the iOS app is closed, locked or expired. Encrypted with {store}. {scope} The session can manage this Apple ID’s certificates, app IDs and devices for up to a year; it cannot access iCloud and does not include your password. Turning this off deletes the copy.": "מאפשר רענונים כשאפליקציית ה-iOS סגורה, נעולה או שפג תוקפה. מוצפן באמצעות {store}. {scope} ההפעלה יכולה לנהל את האישורים, מזהי האפליקציות והמכשירים של Apple ID זה למשך עד שנה; אין לה גישה ל-iCloud והיא אינה כוללת את הסיסמה שלך. כיבוי האפשרות מוחק את העותק.",
   "Also the login screen, after a restart or sign-out: the service keeps this computer in the mesh with a copy of its pairings, so the others can sign in on it": "גם במסך הכניסה, לאחר הפעלה מחדש או התנתקות: השירות שומר את המחשב הזה ברשת ה-Mesh עם עותק של הקישורים שלו, כדי שהאחרים יוכלו להיכנס אליו",
