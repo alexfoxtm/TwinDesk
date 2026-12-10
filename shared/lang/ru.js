@@ -3160,5 +3160,20 @@
   "Pause Recent": "Приостановить «Недавние»",
   "Copies still go across, they aren’t listed meanwhile": "Скопированное по-прежнему передаётся, но пока не попадает в список",
   "Move a copied item to the top": "Перемещать повторно скопированное наверх",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда",
+  "Edit portal": "Изменить портал",
+  "Choose new target": "Выбрать новую цель",
+  "Make room": "Освободить место",
+  "Split edge": "Разделить край",
+  "Undo": "Отменить",
+  "Portal removed.": "Портал удалён.",
+  "Return path is ambiguous: two portals share this destination edge.": "Обратный путь неоднозначен: два портала используют один и тот же целевой край.",
+  "top half": "верхняя половина",
+  "bottom half": "нижняя половина",
+  "left half": "левая половина",
+  "right half": "правая половина",
+  "Editing: {portal}": "Изменение: {portal}",
+  "Keys for this portal": "Клавиши для этого портала",
+  "Changes apply immediately to this portal.": "Изменения сразу применяются к этому порталу.",
+  "Built-in": "Встроенный"
 });

@@ -3160,5 +3160,20 @@
   "Pause Recent": "Son kullanılanları duraklat",
   "Copies still go across, they aren’t listed meanwhile": "Kopyalananlar yine aktarılır ama bu sırada listelenmez",
   "Move a copied item to the top": "Yeniden kopyalananı en üste taşı",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır",
+  "Edit portal": "Portalı düzenle",
+  "Choose new target": "Yeni hedef seç",
+  "Make room": "Yer aç",
+  "Split edge": "Kenarı böl",
+  "Undo": "Geri al",
+  "Portal removed.": "Portal kaldırıldı.",
+  "Return path is ambiguous: two portals share this destination edge.": "Dönüş yolu belirsiz: İki portal bu hedef kenarı paylaşıyor.",
+  "top half": "üst yarı",
+  "bottom half": "alt yarı",
+  "left half": "sol yarı",
+  "right half": "sağ yarı",
+  "Editing: {portal}": "Düzenleniyor: {portal}",
+  "Keys for this portal": "Bu portal için tuşlar",
+  "Changes apply immediately to this portal.": "Değişiklikler bu portala hemen uygulanır.",
+  "Built-in": "Yerleşik"
 });

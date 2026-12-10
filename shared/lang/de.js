@@ -3160,5 +3160,20 @@
   "Pause Recent": "Zuletzt pausieren",
   "Copies still go across, they aren’t listed meanwhile": "Kopiertes wird weiter übertragen, aber in der Zeit nicht aufgelistet",
   "Move a copied item to the top": "Erneut Kopiertes nach oben verschieben",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Aus: Dasselbe erneut Kopierte bleibt, wo es war. Angeheftetes bleibt immer"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Aus: Dasselbe erneut Kopierte bleibt, wo es war. Angeheftetes bleibt immer",
+  "Edit portal": "Portal bearbeiten",
+  "Choose new target": "Ziel neu wählen",
+  "Make room": "Platz machen",
+  "Split edge": "Kante aufteilen",
+  "Undo": "Rückgängig",
+  "Portal removed.": "Portal entfernt.",
+  "Return path is ambiguous: two portals share this destination edge.": "Rückweg unklar: Zwei Portale teilen sich diese Zielkante.",
+  "top half": "obere Hälfte",
+  "bottom half": "untere Hälfte",
+  "left half": "linke Hälfte",
+  "right half": "rechte Hälfte",
+  "Editing: {portal}": "Bearbeitet: {portal}",
+  "Keys for this portal": "Tasten für dieses Portal",
+  "Changes apply immediately to this portal.": "Änderungen gelten sofort für dieses Portal.",
+  "Built-in": "Intern"
 });
