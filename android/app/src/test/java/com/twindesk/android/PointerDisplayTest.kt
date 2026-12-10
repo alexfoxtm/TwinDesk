@@ -88,12 +88,24 @@ class PointerDisplayTest {
     }
 
     @Test fun theDeXMonitorWinsOverAnAppWindowDisplay() {
-        val tablet = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false)
-        val app = PointerScreen(1, 800, 600, 0, 160, isDefault = false, presentation = false)
-        val dex = PointerScreen(2, 1920, 1080, 0, 320, isDefault = false, presentation = true)
+        val tablet = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false, appWindow = false)
+        // A Mac app window is scrcpy's virtual display, created with these virtual-display flags:
+        // PUBLIC | PRESENTATION | OWN_CONTENT_ONLY | SUPPORTS_TOUCH | ROTATES_WITH_CONTENT |
+        // DESTROY_CONTENT_ON_REMOVAL = 0x1CB. So it is public and a presentation display too, and
+        // Android numbers it before a monitor started later.
+        val appWindowFlags = 0x1CB
+        val app = PointerScreen(
+            1, 800, 600, 0, 160, isDefault = false,
+            presentation = appWindowFlags and DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION != 0,
+            appWindow = true,
+        )
+        val dex = PointerScreen(2, 1920, 1080, 0, 320, isDefault = false, presentation = true, appWindow = false)
         assertEquals(dex, pointerDisplay(listOf(tablet, app, dex), deskMode = true))
-        // No presentation display: the first external one is still better than the tablet.
-        assertEquals(app, pointerDisplay(listOf(tablet, app), deskMode = true))
+        // DeX on the tablet's own screen, no monitor: the app window does not take the pointer.
+        assertEquals(tablet, pointerDisplay(listOf(tablet, app), deskMode = true))
+        // A real external display that is not presentation is still better than the tablet.
+        val plain = PointerScreen(1, 800, 600, 0, 160, isDefault = false, presentation = false, appWindow = false)
+        assertEquals(plain, pointerDisplay(listOf(tablet, plain), deskMode = true))
         // Without DeX, nothing moves.
         assertEquals(tablet, pointerDisplay(listOf(tablet, app, dex), deskMode = false))
         assertNull(pointerDisplay(emptyList(), deskMode = true))

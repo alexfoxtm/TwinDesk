@@ -2,7 +2,7 @@
 // The display the shared pointer belongs on. In Samsung DeX the desktop and the apps on it live
 // on an external display, while the tablet's own display stays Display.DEFAULT_DISPLAY. A pointer
 // kept on the tablet stops at its edge (known limitation #127), so in DeX it follows the external
-// display. Without DeX nothing changes: the default display.
+// display. Without DeX it stays on the default display.
 package com.twindesk.android
 
 import android.app.UiModeManager
@@ -20,16 +20,22 @@ internal data class PointerScreen(
     val dpi: Int,
     val isDefault: Boolean,
     val presentation: Boolean,
+    val appWindow: Boolean,
 )
 
-// The DeX monitor is a presentation display; an app window's virtual display is not one, so it
-// is only a fallback. A tablet showing DeX on its own screen has no other display, so it keeps
-// the default. More than one external display: the first that DisplayManager lists.
+// The name scrcpy gives the virtual display behind a Mac app window (mac/vendor/scrcpy-server).
+private const val APP_WINDOW_DISPLAY = "scrcpy"
+
+// The DeX monitor is a real presentation display. A Mac app window is scrcpy's virtual display:
+// it is created public and for presentation too (virtual-display flags 0x1CB), so presentation
+// alone cannot tell them apart, but it is an app window and never a monitor. With DeX on the
+// tablet's own screen there is no other real display, so the tablet keeps the pointer. More than
+// one external display: the first that DisplayManager lists.
 internal fun pointerDisplay(screens: List<PointerScreen>, deskMode: Boolean): PointerScreen? {
     val def = screens.firstOrNull { it.isDefault }
     if (!deskMode) return def ?: screens.firstOrNull()
-    return screens.firstOrNull { !it.isDefault && it.presentation }
-        ?: screens.firstOrNull { !it.isDefault }
+    return screens.firstOrNull { !it.isDefault && it.presentation && !it.appWindow }
+        ?: screens.firstOrNull { !it.isDefault && !it.appWindow }
         ?: def ?: screens.firstOrNull()
 }
 
@@ -41,15 +47,26 @@ internal fun Display.pointerScreen(): PointerScreen {
     val metrics = DisplayMetrics()
     @Suppress("DEPRECATION")
     getRealMetrics(metrics)
+    // The tablet keeps the panel's own pixels, as it always reported. An external display is
+    // addressed in the logical pixels its WindowManager uses.
+    val (width, height) =
+        if (displayId == Display.DEFAULT_DISPLAY) panelSize() else metrics.widthPixels to metrics.heightPixels
     return PointerScreen(
         id = displayId,
-        width = metrics.widthPixels,
-        height = metrics.heightPixels,
+        width = width,
+        height = height,
         rotation = rotation,
         dpi = metrics.densityDpi,
         isDefault = displayId == Display.DEFAULT_DISPLAY,
         presentation = flags and Display.FLAG_PRESENTATION != 0,
+        appWindow = name == APP_WINDOW_DISPLAY,
     )
+}
+
+private fun Display.panelSize(): Pair<Int, Int> {
+    val mode = mode
+    return if (rotation % 2 == 0) mode.physicalWidth to mode.physicalHeight
+    else mode.physicalHeight to mode.physicalWidth
 }
 
 internal fun pointerDisplay(context: Context): PointerScreen? {
