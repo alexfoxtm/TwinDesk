@@ -208,10 +208,13 @@ const offline = find(body, (n) => n.label?.textContent === 'Refresh My iPhone au
 assert.equal(offline.firstChild.checked, false);
 offline.firstChild.change(true);
 assert.deepStrictEqual(sent.pop(), { a: 'set', udid: 'U2', deviceAuto: true });
-// The update hint and the bind label name the selected device, and go back once it is cleared.
+// The update hint, the bind label and the automatic-refresh label name the selected device, and go
+// back once it is cleared.
 {
   const updRow = find(body, (n) => n.textContent === 'Update TwinDesk automatically')[0];
   const bindRow = find(body, (n) => n.textContent === 'Refresh from the device')[0];
+  const autoDevRow = find(body, (n) => n.textContent === 'Refresh this device automatically')[0];
+  const autoDevSwitch = autoDevRow.firstChild;
   const picked = { ...localView, mode: 'apple', devices: [{ ...localDevice, name: 'Pad {me}', muxUdid: 'U1' }], udid: 'U1', session: { id: 'Peer', name: 'My iPhone', udid: 'U2' } };
   update({ iosSign: picked });
   assert.strictEqual(updRow.hintText, 'When a new release is out, This Mac signs and installs it on Pad {me} the same way as a refresh. The app and its data stay.');
@@ -221,7 +224,20 @@ assert.deepStrictEqual(sent.pop(), { a: 'set', udid: 'U2', deviceAuto: true });
   assert.strictEqual(bindRow.label.dataset.peer, undefined);
   assert.strictEqual(bindRow.dataset.literal, undefined, 'only the label is literal');
   assert.strictEqual(bindRow.hintText, 'Use the selected device for refresh requests from My iPhone.');
+  // Apple ID mode (local false) names the selected device too; the label and the switch that
+  // repeats it are literal, the row is not.
+  assert.ok(visible(autoDevRow));
+  assert.strictEqual(autoDevRow.label.textContent, 'Refresh Pad {me} automatically');
+  assert.strictEqual(autoDevSwitch.attrs['aria-label'], 'Refresh Pad {me} automatically');
+  assert.strictEqual(autoDevRow.label.dataset.literal, '');
+  assert.strictEqual(autoDevSwitch.dataset.literal, '');
+  assert.strictEqual(autoDevRow.label.dataset.peer, undefined);
+  assert.strictEqual(autoDevRow.dataset.literal, undefined, 'only the label and the switch are literal');
   update({ iosSign: { ...picked, udid: '' } });
+  assert.strictEqual(autoDevRow.label.textContent, 'Refresh this device automatically');
+  assert.strictEqual(autoDevSwitch.attrs['aria-label'], 'Refresh this device automatically');
+  assert.strictEqual(autoDevRow.label.dataset.literal, undefined);
+  assert.strictEqual(autoDevSwitch.dataset.literal, undefined);
   assert.strictEqual(updRow.hintText, 'When a new release is out, This Mac signs and installs it on the device the same way as a refresh. The app and its data stay.');
   assert.strictEqual(bindRow.label.textContent, 'Refresh from the device');
   assert.strictEqual(bindRow.label.dataset.literal, undefined);
