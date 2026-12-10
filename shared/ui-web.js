@@ -606,7 +606,7 @@
       const stRow = UI.row(tr('Status'), '', [showBtn, stopBtn], { literalHint: true });
       const howRow = UI.row(tr('How to start'), '', [], { literalHint: true });
       const shareRow = UI.row(tr('Allow screen sharing'), tr('Its screen opens in a window here. Closing the window ends the session.'), [sw]);
-      const audioRow = UI.row(tr('Play audio'), tr('Plays the shared tab or screen audio when the device includes it.'), [soundSw]);
+      const audioRow = UI.row(tr('Play audio'), tr('Plays the shared tab or screen audio when the device includes it.'), [soundSw], { literalHint: true });
       body.append(
         UI.card(tr('Receive screen'), [shareRow, stRow]),
         UI.card(tr('Window'), [
