@@ -3086,5 +3086,6 @@
   "Reverse is only available for local portals on this computer.": "反转仅适用于此电脑上的本地传送门。",
   "Allow {name} to control this computer": "允许 {name} 控制此电脑",
   "Files appear on {name}’s Files page until they are saved.": "文件会显示在 {name} 的“文件”页面，直到保存为止。",
-  "Includes this computer’s audio when {name} requests it.": "当 {name} 请求时，包含此电脑的音频。"
+  "Includes this computer’s audio when {name} requests it.": "当 {name} 请求时，包含此电脑的音频。",
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "结束连接。{name} 仍保持配对，在其上点击“连接”后会重新连接。"
 });

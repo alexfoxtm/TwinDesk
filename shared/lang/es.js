@@ -3086,5 +3086,6 @@
   "Reverse is only available for local portals on this computer.": "Invertir solo está disponible para portales locales en este equipo.",
   "Allow {name} to control this computer": "Permitir que {name} controle este equipo",
   "Files appear on {name}’s Files page until they are saved.": "Los archivos aparecen en la página Archivos de {name} hasta que se guardan.",
-  "Includes this computer’s audio when {name} requests it.": "Incluye el audio de este equipo cuando {name} lo solicita."
+  "Includes this computer’s audio when {name} requests it.": "Incluye el audio de este equipo cuando {name} lo solicita.",
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Finaliza la conexión. {name} conserva la vinculación y se vuelve a conectar cuando se pulsa Conectar allí."
 });
