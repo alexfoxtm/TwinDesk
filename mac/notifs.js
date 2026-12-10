@@ -312,6 +312,7 @@ class Notifs extends EventEmitter {
 
   _show(m, from, socket) {
     if (!this.cfg.receive || hidden(this, m)) return; // an app set to Hide: not kept either
+    if (m.sounded === true) this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
     const peer = this.server.current ? this.server.current.name : '';
     const appName = str(m.appName, 100);
     // The recent ones, for Overview and Messages' chat apps (as the PC keeps them).

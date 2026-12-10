@@ -1120,6 +1120,7 @@ function loadHub() {
   // Calls › Pause what plays here: what plays on this computer pauses for a call (shared/callpause.js, #293).
   const callPause = new (require('../../shared/callpause.js').CallPause)({ media: () => pcNowRef && pcNowRef.media, on: () => settings.hub.callPause === true });
   phoneHub.on('call', (c) => callPause.onCall(c));
+  if (notifs) notifs.on('sound', () => callPause.onNotifSound());
   phoneHub.on('change', popup);
   phoneHub.on('call', () => hubLink.refresh()); // a call that ended lets it go to the active phone
   hub.on('change', () => hubLink.refresh()); // a phone selected

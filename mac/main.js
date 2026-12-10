@@ -1917,6 +1917,13 @@ function loadHub() {
     callwin.update(hub, { corner: 'top', open: goTab, getLanguage: () => i18n.locale });
   };
   hub.on('call', popup);
+  // Calls › Pause what plays here: in Direct mode CallMedia answers a call (it resumes only what it
+  // paused, checked against Now Playing), so CallPause here only holds the pause a notification's
+  // sound needs. While a call is ringing or under way it neither takes that pause nor plays over
+  // the call's own: the sound's end releases only the pause the sound took.
+  const callHolds = () => settings.hub.calls && settings.hub.callPause === true && !!(hub.call && (hub.call.state === 'ringing' || hub.call.state === 'offhook'));
+  const callPause = new (require('../shared/callpause.js').CallPause)({ media: () => svc.pcNow && svc.pcNow.media, on: () => settings.hub.callPause === true, blocked: callHolds });
+  if (svc.notifs) svc.notifs.on('sound', () => callPause.onNotifSound());
   const callMedia = new (require('../shared/callmedia.js').CallMedia)(hub);
   app.on('before-quit', () => callMedia.reset());
   hub.on('change', popup);

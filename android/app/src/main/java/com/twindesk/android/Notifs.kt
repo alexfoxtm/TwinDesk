@@ -9,12 +9,15 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import android.util.Base64
 import java.io.ByteArrayOutputStream
-import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -600,6 +603,7 @@ class Notifs(core: Core) : Feature(core) {
                 }
             }
             if (icon != null) put("icon", icon)
+            if (sounded(sbn, live)) put("sounded", true) // it made a sound here: the computer pauses its media a moment
             if (reply != null && !out.redacted) put("reply", true) // the computer may answer it (notif.reply)
             if (replyVersion.isNotEmpty()) put("replyVersion", replyVersion)
             if (actionTitles.isNotEmpty()) put("actions", jsonArray(actionTitles))
@@ -846,6 +850,30 @@ class Notifs(core: Core) : Feature(core) {
     }
 
     // A notification's progress bar: {v, max, ind, done}, or null without one.
+    // Whether this post made a sound the person could hear (Android 10 and later): a sound on its
+    // channel, a fresh audible alert, and a ringer that is neither silent nor on vibrate, with the
+    // notification stream unmuted. Do Not Disturb, a progress update and an only-alert-once
+    // notification never sound. The computer then pauses what plays there for a moment
+    // (shared/callpause.js).
+    private fun sounded(sbn: StatusBarNotification, live: JSONObject?): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || live != null) return false
+        val n = sbn.notification
+        if (n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) return false
+        val listener = NotifListener.running ?: return false
+        val rank = NotificationListenerService.Ranking()
+        val ranking = listener.currentRanking ?: return false
+        if (!ranking.getRanking(sbn.key, rank)) return false
+        if (!rank.matchesInterruptionFilter()) return false
+        val sound = rank.channel?.sound ?: return false
+        if (sound == Uri.EMPTY) return false
+        val alertedAt = rank.lastAudiblyAlertedMillis
+        if (alertedAt < sbn.postTime || System.currentTimeMillis() - alertedAt !in 0L..2_000L) return false
+        val audio = core.ctx.getSystemService(AudioManager::class.java) ?: return false
+        return audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+            !audio.isStreamMute(AudioManager.STREAM_NOTIFICATION) &&
+            audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) > 0
+    }
+
     private fun liveOf(n: Notification): JSONObject? {
         val x = n.extras ?: return null
         val max = x.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
