@@ -1051,7 +1051,7 @@
   "Sign in": "Войти",
   "Sign in required": "Требуется вход",
   "Sign out of Tailscale?": "Выйти из Tailscale?",
-  "Signed out here. Tailscale could not confirm removal of this device.": "Вы вышли на этом устройстве. Tailscale не подтвердил его удаление.",
+  "Signed out here. Tailscale could not confirm removal of this {device}.": "Вы вышли на этом {device}. Tailscale не подтвердил его удаление.",
   "Starting Tailscale…": "Запуск Tailscale…",
   "Tailscale is connected": "Tailscale подключён",
   "Tailscale is unavailable": "Tailscale недоступен",

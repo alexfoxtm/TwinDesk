@@ -1051,7 +1051,7 @@
   "Sign in": "Oturum aç",
   "Sign in required": "Oturum açmanız gerekiyor",
   "Sign out of Tailscale?": "Tailscale oturumu kapatılsın mı?",
-  "Signed out here. Tailscale could not confirm removal of this device.": "Bu cihazda oturum kapatıldı. Tailscale bu cihazın kaldırıldığını doğrulayamadı.",
+  "Signed out here. Tailscale could not confirm removal of this {device}.": "Bu {device} üzerinde oturum kapatıldı. Tailscale kaldırıldığını doğrulayamadı.",
   "Starting Tailscale…": "Tailscale başlatılıyor…",
   "Tailscale is connected": "Tailscale bağlı",
   "Tailscale is unavailable": "Tailscale kullanılamıyor",
