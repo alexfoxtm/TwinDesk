@@ -479,6 +479,7 @@
         name.textContent = d.name;
         const forgetLabel = tr('Forget {name}', { name: d.name });
         if (forgetRow.label.textContent !== forgetLabel) forgetRow.label.textContent = forgetLabel;
+        forgetRow.label.dataset.literal = ''; // fillTree leaves {me} in a device's name alone
         nameRow.setHint(tr('How {name} appears on this computer', { name: d.name }));
         if (disconnectRow.setHint) disconnectRow.setHint(tr('Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.', { name: d.name }));
         sub.textContent = [kind(d), status(d), d.online && d.rtt != null ? tr('{value} ms', { value: d.rtt }) : ''].filter(Boolean).join(', ');
