@@ -487,7 +487,7 @@
   "For the phone screen and app windows": "Telefon ekranı ve uygulama pencereleri için",
   "For the screen window and app windows": "Ekran penceresi ve uygulama pencereleri için",
   "Forget": "Unut",
-  "Forget {name}": "{name} cihazını unut",
+  "Forget {name}": "Unut: {name}",
   "Forget?": "Unutulsun mu?",
   "Found nearby": "Yakında bulundu",
   "Frame generation": "Kare oluşturma",
