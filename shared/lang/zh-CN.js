@@ -488,6 +488,7 @@
   "For the screen window and app windows": "用于手机屏幕和应用窗口",
   "Forget": "取消配对",
   "Forget {name}": "忘记 {name}",
+  "How {name} appears on this computer": "{name} 在这台电脑上的显示方式",
   "Forget?": "确定取消配对？",
   "Found nearby": "附近的设备",
   "Frame generation": "补帧",

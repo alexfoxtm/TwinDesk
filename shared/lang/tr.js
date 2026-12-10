@@ -488,6 +488,7 @@
   "For the screen window and app windows": "Ekran penceresi ve uygulama pencereleri için",
   "Forget": "Unut",
   "Forget {name}": "Unut: {name}",
+  "How {name} appears on this computer": "{name} bu bilgisayarda nasıl görünür",
   "Forget?": "Unutulsun mu?",
   "Found nearby": "Yakında bulundu",
   "Frame generation": "Kare oluşturma",

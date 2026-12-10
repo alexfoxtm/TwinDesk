@@ -488,6 +488,7 @@
   "For the screen window and app windows": "Для окна экрана и окон приложений",
   "Forget": "Забыть",
   "Forget {name}": "Забыть {name}",
+  "How {name} appears on this computer": "Как {name} отображается на этом компьютере",
   "Forget?": "Забыть?",
   "Found nearby": "Найдено поблизости",
   "Frame generation": "Генерация кадров",
