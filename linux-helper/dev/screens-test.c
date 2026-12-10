@@ -49,6 +49,15 @@ int main(void) {
   screens_walk(2100, 700, 1919, 700, right, 1, &ox, &oy);
   check("offset monitor: a point inside it is reached", ox == 2100 && oy == 700);
 
+  // A taller monitor beyond the edge reaches only part of it. Past that stretch nothing of ours is
+  // beyond the point, so it is an outer edge: shared/layout-world.js decides from the point, and a
+  // Multi-device peer can sit on a stretch of the edge with no monitor of ours behind it (#183).
+  // The walk must still cross where the two monitors do share the edge.
+  screens_set("0,0,1920,1080,1;1920,0,2560,1440,0");
+  check("a taller monitor beyond: the point past its stretch is outer", screens_on_outer_edge(1920, 1200, SIDE_LEFT));
+  screens_walk(2500, 800, 1800, 800, right, 1, &ox, &oy);
+  check("a taller monitor beyond: the walk still crosses", ox == 2500 && oy == 800);
+
   // A real outer edge still stops a return move there.
   screens_set("0,0,1920,1080,1;1920,0,1920,1080,0");
   screens_walk(4000, 500, 3800, 500, right, 1, &ox, &oy);

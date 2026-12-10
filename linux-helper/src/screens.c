@@ -91,37 +91,21 @@ void screens_box(int *x, int *y, int *w, int *h) {
   *x = l; *y = t; *w = r - l; *h = b - t;
 }
 
-// Is there a monitor on the far side of `m`'s `side`, over a stretch shared with `m`? Not just at
-// the exact point: two monitors of different heights (or a few px apart) still make one desktop, and
-// an edge they share is not an outer edge (#183). The compositor reaches the far monitor there by
-// clamping into it, so we must too.
-static int edge_shared(const Rect *m, int side) {
-  for (int i = 0; i < nmon; i++) {
-    const Rect *r = &mons[i];
-    if (r == m) continue;
-    int far = side == SIDE_LEFT ? r->x + r->w <= m->x + 1
-            : side == SIDE_RIGHT ? r->x >= m->x + m->w - 1
-            : side == SIDE_TOP ? r->y + r->h <= m->y + 1
-            : r->y >= m->y + m->h - 1;
-    if (!far) continue;
-    int a0, a1, b0, b1;
-    if (side == SIDE_LEFT || side == SIDE_RIGHT) { a0 = m->y; a1 = m->y + m->h; b0 = r->y; b1 = r->y + r->h; }
-    else { a0 = m->x; a1 = m->x + m->w; b0 = r->x; b1 = r->x + r->w; }
-    if ((a1 < b1 ? a1 : b1) - (a0 > b0 ? a0 : b0) > 1) return 1;
-  }
-  return 0;
-}
-
-// On the outer edge of `side` (within 1 px) with no other monitor continuing beyond it.
+// On the outer edge of `side` (within 1 px) with no other monitor continuing beyond it. Decided at
+// the point, as shared/layout-world.js does: a monitor beyond the edge elsewhere along it does not
+// make this point inner, or a Multi-device peer on a stretch with nothing of ours behind it could
+// not be crossed to (#183).
 int screens_on_outer_edge(int x, int y, int side) {
   const Rect *m = monitor_at(x, y);
   if (!m) return 0;
   int right = m->x + m->w, bottom = m->y + m->h;
-  int at = side == SIDE_LEFT ? x <= m->x + 1
-         : side == SIDE_RIGHT ? x >= right - 2
-         : side == SIDE_TOP ? y <= m->y + 1
-         : y >= bottom - 2;
-  return at && !edge_shared(m, side);
+  switch (side) {
+    case SIDE_LEFT: return x <= m->x + 1 && !screens_contains(m->x - 1, y);
+    case SIDE_RIGHT: return x >= right - 2 && !screens_contains(right, y);
+    case SIDE_TOP: return y <= m->y + 1 && !screens_contains(x, m->y - 1);
+    case SIDE_BOTTOM: return y >= bottom - 2 && !screens_contains(x, bottom);
+  }
+  return 0;
 }
 
 // Outward component of a motion for `side` (positive = pushing through it).
