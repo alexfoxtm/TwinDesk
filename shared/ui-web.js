@@ -799,6 +799,9 @@
         if (!d) return;
         setAll(d, [sw]);
         recvRow.label.textContent = tr('Receive files from {name}', { name: d.name });
+        // literal: the label carries the device's own name, so Windows and Linux UI.fillTree leaves a {me} in it as text.
+        // On the label only: the row's hint and switch keep their own marks.
+        recvRow.label.dataset.literal = '';
         canSend = !!d.online;
         zone.classList.toggle('off', !canSend);
         zoneHint.textContent = d.online ? tr('or click to choose. They wait on {name}’s Files page until it saves them.', { name: d.name }) : tr('{name} is not connected', { name: d.name });
