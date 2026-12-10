@@ -3732,7 +3732,7 @@
   "Available paired devices": "Available paired devices",
   "No managed devices": "No managed devices",
   "Add a paired iPhone or iPad to manage it here.": "Add a paired iPhone or iPad to manage it here.",
-  "TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.",
+  "TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.": "TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.",
   "Remove {name}?": "Remove {name}?",
   "App status unknown": "App status unknown",
   "Last installed: {version}": "Last installed: {version}",

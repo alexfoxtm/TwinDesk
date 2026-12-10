@@ -134,7 +134,7 @@ function act(sign, dialog, o, win, t = (text, vars) => text.replace('{name}', va
     if (!d || (o.epoch != null && o.epoch !== d.epoch)) return;
     if (o.confirmed === true) return sign.removeDeveloper(d.udid, d.epoch);
     const options = { type: 'warning', message: t('Remove {name}?', { name: d.name }),
-      detail: t('TwinDesk will forget its install record and stop refreshing this device. Its apps, pairing, and shared signing profiles stay in place.'),
+      detail: t('TwinDesk will forget its install record and stop refreshing {name}. Its apps, pairing, and shared signing profiles stay in place.', { name: d.name }),
       buttons: [t('Cancel'), t('Remove')], defaultId: 0, cancelId: 0 };
     return (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).then(({ response }) => {
       if (response === 1) sign.removeDeveloper(d.udid, d.epoch);
