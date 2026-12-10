@@ -669,6 +669,11 @@
     // Constant-time check of a token against a stored sha256 hex hash.
     P.tokenMatches = (token, hashHex) => {
       if (typeof token !== 'string' || typeof hashHex !== 'string') return false;
+      // An empty token is never a pairing token, and only a plain 64-digit hex
+      // digest is a stored sha256. Buffer.from stops at the first non-hex
+      // character, so without this a hash with a trailing space or colon would
+      // decode to the same 32 bytes and match.
+      if (token.length === 0 || !/^[0-9a-f]{64}$/i.test(hashHex)) return false;
       const a = Buffer.from(P.sha256Hex(token), 'hex');
       const b = Buffer.from(hashHex, 'hex');
       return a.length === b.length && nodeCrypto.timingSafeEqual(a, b);
