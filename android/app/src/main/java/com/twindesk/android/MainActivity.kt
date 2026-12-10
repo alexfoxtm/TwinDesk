@@ -2052,7 +2052,7 @@ private fun NotificationsPage(core: Core, v: Int) {
     else if (!access) Note(tr("Allow Notification access to show this device’s notifications on {name}.", "name" to name), "warn")
     MacCard {
         DirHead(me, true, name, false)
-        SwitchRow(tr("Show this device’s notifications on {name}", "name" to name), tr("{count} sent", "count" to sent), outOn, first = true) { core.sync.set("notifs", "out", it) }
+        SwitchRow(tr("Show this {device}’s notifications on {name}", "name" to name, "device" to "phone"), tr("{count} sent", "count" to sent), outOn, first = true) { core.sync.set("notifs", "out", it) }
         SwitchRow(tr("Hide the message text"), tr("Only the app name and title are shown on {name}", "name" to name), hideText) { core.store.setFlag("notifs.hideText", it); core.notifs.messagePrefsChanged(); core.changed() }
         if (supported && !access) MacRow(tr("Notification access"), tr("Required to read notifications")) { Primary(tr("Allow")) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
         if (companion.supported) {
@@ -2495,7 +2495,7 @@ private fun GeneralPage(core: Core, v: Int) {
             if (perm == "none") MacRow(Hub.label(what), if (what == "files") tr("Requires Android 11 or later") else tr("Requires the full version of TwinDesk (install it from {name})", "name" to name))
             else Setup(Hub.label(what), if (perm == "partial") tr("Partially allowed · {hint}", "hint" to hint) else hint, perm == "ok", tr("Allow")) { core.hub.askHere(what) }
         }
-        if (core.notifs.supported) Setup(tr("Notification access"), tr("Show this device’s notifications on {name}", "name" to name), core.notifs.hasAccess, tr("Allow")) {
+        if (core.notifs.supported) Setup(tr("Notification access"), tr("Show this {device}’s notifications on {name}", "name" to name, "device" to "phone"), core.notifs.hasAccess, tr("Allow")) {
             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         } else MacRow(tr("Notification access"), tr("Requires the full version of TwinDesk (install it from {name})", "name" to name))
         Setup(tr("Battery optimization"), tr("Exempts TwinDesk so {name} can connect at any time", "name" to name), pm.isIgnoringBatteryOptimizations(ctx.packageName), tr("Allow")) {

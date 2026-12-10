@@ -1129,7 +1129,7 @@
   "Show screen": "Show screen",
   "Show the pointer": "הצג את הסמן",
   "Show this device’s notifications on your computer": "הצג את ההתראות של המכשיר הזה במחשב שלך",
-  "Show this device’s notifications on {name}": "הצג את ההתראות של המכשיר הזה ב-{name}",
+  "Show this {device}’s notifications on {name}": "הצג את ההתראות של {device} זה ב-{name}",
   "Show this phone’s screen on {name}": "הצג את המסך של הטלפון הזה ב-{name}",
   "Show this screen": "הצג מסך זה",
   "Show this screen on your computer and control it with a mouse and keyboard. Pairing is required only once.": "הצג מסך זה במחשב שלך ושלוט בו עם עכבר ומקלדת. הקישור נדרש פעם אחת בלבד.",
