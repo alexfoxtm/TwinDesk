@@ -8,20 +8,21 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../ui-connection-doctor.js'), 'utf8');
 
-function mount(platform) {
+function mount(platform, options) {
   const byLabel = new Map();
-  let show;
+  const buttons = new Map();
   let opened;
   const UI = {
     el: (_tag, props, children) => ({ ...props, children }),
-    row(label, hint, controls) {
+    row(label, hint, controls = []) {
       const row = { hint: '', controls, hidden: false, setHint(hint) { this.hint = hint; } };
       byLabel.set(label, row);
       return row;
     },
     button(textContent, onClick) {
-      show = { textContent, click: onClick, setAttribute() {} };
-      return show;
+      const button = { textContent, click: onClick, disabled: false, setAttribute() {} };
+      buttons.set(textContent, button);
+      return button;
     },
     card: (title, children) => ({ title, children }),
     onBle: s => s.net?.transport === 'ble',
@@ -30,10 +31,12 @@ function mount(platform) {
   };
   vm.runInNewContext(script, { UI, window: { I18n: { t: (key, vars) => key.replace(/\{(\w+)\}/g, (m, k) => vars?.[k] ?? m) } } });
   return {
-    card: UI.connectionDoctor(platform),
+    card: UI.connectionDoctor(platform, options),
     hint: label => byLabel.get(label).hint,
     visible: label => !byLabel.get(label).hidden,
-    toggle: () => show.click(),
+    toggle: () => buttons.get('Show').click(),
+    run: () => buttons.get('Run test').click(),
+    runDisabled: () => buttons.get('Run test').disabled,
     open: label => { byLabel.get(label).controls[0].click(); return opened; },
   };
 }
@@ -126,6 +129,45 @@ function refusesUnobservedAndUnselectedFacts() {
   assert.equal(mac.hint('Messages'), 'Off', 'the current application sharing policy wins over connection state');
 }
 
-showsObservedPlatformState();
-refusesUnobservedAndUnselectedFacts();
-console.log('connection doctor: observed desktop state and selected-peer scoping passed');
+async function testsTheSuppliedTransportOnly() {
+  const sent = [];
+  let clock = 100;
+  const stub = mount('windows', {
+    transport: async (payload) => { sent.push(payload); clock += 12; return 'pong'; },
+    now: () => clock,
+  });
+  stub.toggle();
+  assert.equal(stub.runDisabled(), true, 'Run test stays off while nothing is connected');
+  await stub.run();
+  assert.deepEqual(sent, [], 'a disconnected doctor does not send');
+  stub.card.update({ link, session: peer, mesh: {}, firewall: { ok: true } });
+  assert.equal(stub.runDisabled(), false);
+  assert.equal(stub.hint('Connection test'), '', 'no result is claimed before the test runs');
+  await stub.run();
+  assert.deepEqual(sent, ['ping'], 'the test sends exactly one small payload');
+  assert.equal(stub.hint('Connection test'), 'Sent 4 B, received 4 B in 12 ms');
+  stub.card.update({ link, session: { ...peer, id: 'other' }, mesh: {}, firewall: { ok: true } });
+  assert.equal(stub.hint('Connection test'), '', 'a different peer does not keep the previous result');
+  stub.card.update({ link: { state: 'closed' }, mesh: {}, firewall: { ok: true } });
+  assert.equal(stub.runDisabled(), true, 'Run test turns off when the peer disconnects');
+  assert.equal(stub.hint('Connection test'), '');
+
+  const failing = mount('windows', {
+    transport: async () => { throw new Error('stub refused'); },
+    now: () => 0,
+  });
+  failing.toggle();
+  failing.card.update({ link, session: peer, mesh: {}, firewall: { ok: true } });
+  await failing.run();
+  assert.equal(failing.hint('Connection test'), 'Problem: stub refused');
+}
+
+(async () => {
+  showsObservedPlatformState();
+  refusesUnobservedAndUnselectedFacts();
+  await testsTheSuppliedTransportOnly();
+  console.log('connection doctor: observed desktop state, selected-peer scoping and the stub connection test passed');
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

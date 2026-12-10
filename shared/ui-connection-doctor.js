@@ -1,13 +1,46 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The Connection troubleshooter (PR #289's Connection Doctor) reads the selected link's existing state. It never starts checks or changes settings.
+// The Connection troubleshooter (PR #289's Connection Doctor) reads the selected link's existing state. When the page supplies a transport, its Connection test sends one small payload through that transport and reports bytes sent, bytes received and elapsed time. It opens no connection of its own and changes no settings.
 'use strict';
 
-UI.connectionDoctor = (platform) => {
+UI.connectionDoctor = (platform, options = {}) => {
   const { el } = UI;
   const t = window.I18n.t;
   const mac = platform === 'mac', linux = platform === 'linux';
+  const transport = typeof options?.transport === 'function' ? options.transport : null;
+  const clock = typeof options?.now === 'function' ? options.now : () => Date.now();
+  const payload = 'ping';
+  const size = (value) => value == null ? 0
+    : typeof value === 'string' ? value.length
+      : typeof value.byteLength === 'number' ? value.byteLength
+        : typeof value.length === 'number' ? value.length : 0;
+  let testing = false;
+  let testButton = null;
+  let shownPeer = null;
+  let lastConnected = false;
+  async function runTest() {
+    if (!transport || testing || !lastConnected) return;
+    const forPeer = shownPeer;
+    testing = true;
+    testButton.disabled = true;
+    testRow.setHint(t('Testing…'));
+    const started = clock();
+    try {
+      const answer = await transport(payload);
+      if (forPeer !== shownPeer) return;
+      const elapsed = Math.max(0, Math.round(clock() - started));
+      testRow.setHint(t('Sent {out} B, received {in} B in {ms} ms', { out: size(payload), in: size(answer), ms: elapsed }));
+    } catch (error) {
+      if (forPeer !== shownPeer) return;
+      testRow.setHint(`${t('Problem')}: ${error?.message || String(error)}`);
+    } finally {
+      testing = false;
+      testButton.disabled = !lastConnected;
+    }
+  }
   const row = (label, page) => UI.row(label, '', page ? [UI.button(t('Open'), () => UI.go(page), 'small')] : []);
   const linkRow = row(t('Transport'));
+  const testRow = UI.row(t('Connection test'), '', transport ? [testButton = UI.button(t('Run test'), runTest, 'small')] : []);
+  if (testButton) testButton.disabled = true;
   const discoveryRow = row(t('Discovery'));
   const networkRow = mac ? row(t('Local Network')) : row(t('Firewall'));
   const platformRow = mac ? row(t('Screen Recording'), 'general') : linux ? row(t('Desktop session')) : null;
@@ -18,7 +51,7 @@ UI.connectionDoctor = (platform) => {
   const filesRow = row(t('File Sharing'), 'files');
   const messagesRow = row(t('Messages'), 'messages');
   const rows = el('div', { attrs: { id: 'connection-doctor-rows' }, hidden: true },
-    [linkRow, discoveryRow, networkRow, platformRow, accessRow, adbRow, streamRow, mirrorRow, filesRow, messagesRow]);
+    [linkRow, ...(transport ? [testRow] : []), discoveryRow, networkRow, platformRow, accessRow, adbRow, streamRow, mirrorRow, filesRow, messagesRow]);
   const toggle = UI.button(t('Show'), () => {
     rows.hidden = !rows.hidden;
     toggle.textContent = rows.hidden ? t('Show') : t('Hide');
@@ -35,6 +68,13 @@ UI.connectionDoctor = (platform) => {
     const link = mac ? s.guest?.status : s.link;
     const peer = mac ? s.client : linux ? s.peerSession : s.session;
     const connected = !!peer && (mac || link?.state === 'connected');
+    const peerId = connected && peer.id ? peer.id : null;
+    lastConnected = connected;
+    if (peerId !== shownPeer) {
+      shownPeer = peerId;
+      testRow.setHint('');
+    }
+    if (testButton && !testing) testButton.disabled = !connected;
     const phone = s.phone?.connected;
     const phoneSelected = connected && !!peer.id && peer.id === phone?.id;
     if (connected) {
