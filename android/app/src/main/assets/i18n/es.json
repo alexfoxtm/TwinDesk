@@ -1090,7 +1090,7 @@
   "Show each phone’s notifications on the other": "Mostrar las notificaciones de cada teléfono en el otro",
   "Show in the notification shade": "Mostrar en el panel de notificaciones",
   "Show the pointer": "Mostrar el puntero",
-  "Show this device’s notifications on your computer": "Mostrar las notificaciones de este dispositivo en tu equipo",
+  "Show this {device}’s notifications on your computer": "Mostrar las notificaciones de este {device} en tu equipo",
   "Show this {device}’s notifications on {name}": "Mostrar las notificaciones de este {device} en {name}",
   "Show this phone’s screen on {name}": "Mostrar la pantalla de este teléfono en {name}",
   "Show this screen": "Mostrar esta pantalla",

@@ -873,7 +873,7 @@
   "Show each phone’s notifications on the other": "在一台手机上显示另一台手机的通知",
   "Show in the notification shade": "在通知栏中显示",
   "Show the pointer": "显示指针",
-  "Show this device’s notifications on your computer": "在电脑上显示此设备的通知",
+  "Show this {device}’s notifications on your computer": "在电脑上显示{device}的通知",
   "Show this {device}’s notifications on {name}": "在 {name} 上显示此 {device} 的通知",
   "Show this phone’s screen on {name}": "在 {name} 上显示此手机的屏幕",
   "Show this screen": "显示此屏幕",
