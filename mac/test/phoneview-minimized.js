@@ -13,7 +13,7 @@ const { TYPE } = require('../scrcpy.js');
 
 const code = fs.readFileSync(path.join(__dirname, '../phoneview-renderer.js'), 'utf8');
 
-function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false } = {}) {
+function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false, windowControls } = {}) {
   const events = new Map(), handlers = new Map(), decoders = [], sent = [], painted = [], blanks = [], pushed = [], statusKeys = [];
   const controls = new Map(), previewDraws = [], pointers = new Map();
   const timers = [];
@@ -33,13 +33,30 @@ function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false } = 
   const element = (hidden = true) => ({
     hidden, style: {}, dataset: {}, children: [], classList: { add() {}, toggle() {} },
     setAttribute() {}, addEventListener(_name, fn) { this.click = fn; },
-    append(...children) { this.children.push(...children); },
-    appendChild(child) { this.children.push(child); return child; },
+    append(...children) { this.moveChildren(children, false); },
+    prepend(...children) { this.moveChildren(children, true); },
+    appendChild(child) { this.append(child); return child; },
+    moveChildren(children, prepend) {
+      for (const child of children) {
+        if (child.parent) child.parent.children = child.parent.children.filter((node) => node !== child);
+        child.parent = this;
+      }
+      if (prepend) this.children.unshift(...children);
+      else this.children.push(...children);
+    },
     focus() {}, blur() {},
   });
   const nodes = { screen: canvas, stage: { clientWidth: 400, clientHeight: 800 }, status: element(), title: element() };
   const toolbar = element();
   const body = element();
+  if (windowControls) {
+    nodes['bottom-nav'] = element();
+    for (const k of ['back', 'home', 'recents', 'notifs', 'pin']) {
+      const id = `b-${k}`;
+      nodes[id] = Object.assign(element(false), { id });
+      toolbar.append(nodes[id]);
+    }
+  }
   if (actualRail) {
     for (const k of ['back', 'home', 'recents', 'notifs', 'rotate', 'pin']) nodes[`b-${k}`] = element(false);
     const retryButton = element();
@@ -104,7 +121,8 @@ function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false } = 
         getContext: () => ({ drawImage: (frame, _x, _y, w, h) => previewDraws.push([frame.id, w, h]) }),
         toDataURL: () => 'data:image/jpeg;base64,/9j/2Q==',
       }) },
-    location: { search: '?kind=' + kind + (screenOS ? '&screenOS=' + screenOS : '') + (ipad ? '&ipad=1' : '') }, URLSearchParams, devicePixelRatio: 2, VideoDecoder: Decoder,
+    location: { search: new URLSearchParams({ kind, ...(screenOS && { screenOS }), ...(ipad && { ipad: '1' }), ...(windowControls && { controls: windowControls }) }).toString() },
+    URLSearchParams, devicePixelRatio: 2, VideoDecoder: Decoder,
     EncodedVideoChunk: class { constructor(data) { Object.assign(this, data); } },
     ResizeObserver: class { observe() {} }, performance: { now: () => now }, console,
     setTimeout: later, clearTimeout: cancel,
@@ -114,9 +132,27 @@ function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false } = 
   const recv = (name, value) => { for (const fn of handlers.get(name) || []) fn(value); };
   const config = () => recv('video', { config: true, data: Uint8Array.from([0, 0, 1, 0x67, 0x42, 0, 0x1f]) });
   const frame = (id, timestamp) => ({ id, timestamp, displayWidth: 300, displayHeight: 600, closed: 0, close() { this.closed++; } });
-  return { recv, config, frame, canvas, decoders, sent, painted, blanks, pushed, statusKeys, previewDraws, pointers, nodes, body, status: nodes.status, events, controls, rail, advance,
+  return { recv, config, frame, canvas, decoders, sent, painted, blanks, pushed, statusKeys, previewDraws, pointers, nodes, body, toolbar, status: nodes.status, events, controls, rail, advance,
     record(on) { recording = on; }, output(f) { decoders.at(-1).callbacks.output(f); } };
 }
+
+test('moving the navigation buttons leaves the closed-frame guard active', () => {
+  const f = fixture('screen', { windowControls: 'bottom' });
+  const bottom = f.nodes['bottom-nav'];
+  const ids = (element) => element.children.map((button) => button.id);
+  assert.deepEqual(ids(bottom), ['b-back', 'b-home', 'b-recents']);
+  assert.deepEqual(ids(f.toolbar), ['b-notifs', 'b-pin']);
+  f.config();
+  f.output(f.frame(1));
+  f.recv('status', { closed: 'stopped' });
+  f.recv('opts', { controls: 'top' });
+  assert.deepEqual(ids(bottom), []);
+  assert.deepEqual(ids(f.toolbar), ['b-back', 'b-home', 'b-recents', 'b-notifs', 'b-pin']);
+  const late = f.frame(2);
+  f.output(late);
+  assert.equal(late.closed, 1);
+  assert.deepEqual(f.painted, [1]);
+});
 
 test('minimized app retains one latest frame, restores static content and keeps recording current', () => {
   const f = fixture();

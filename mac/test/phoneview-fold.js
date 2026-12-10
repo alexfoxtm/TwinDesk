@@ -13,7 +13,26 @@ const screen = {
   getPrimaryDisplay: () => ({ workAreaSize: work, scaleFactor: 2 }),
   getDisplayMatching: () => ({ workArea: work }),
 };
-const electron = { app, screen, ipcMain: new EventEmitter() };
+class BrowserWindow extends EventEmitter {
+  constructor(options) {
+    super();
+    this.bounds = { x: 10, y: 20, width: options.width, height: options.height };
+    this.minimum = [options.minWidth, options.minHeight];
+    this.normal = true;
+    this.webContents = Object.assign(new EventEmitter(), { send() {}, setWindowOpenHandler() {} });
+  }
+  loadFile(_file, { query }) { this.query = query; }
+  isDestroyed() { return false; }
+  isAlwaysOnTop() { return false; }
+  isMinimized() { return !this.normal; }
+  isNormal() { return this.normal; }
+  getBounds() { return { ...this.bounds }; }
+  getContentBounds() { return this.getBounds(); }
+  getMinimumSize() { return this.minimum; }
+  setBounds(bounds) { this.bounds = bounds; }
+  setAspectRatio(aspect, extra) { this.aspect = { aspect, extra }; }
+}
+const electron = { app, screen, BrowserWindow, ipcMain: new EventEmitter() };
 const realLoad = Module._load;
 Module._load = function (name, ...args) {
   return name === 'electron' ? electron : realLoad.call(this, name, ...args);
@@ -47,6 +66,38 @@ function fixture() {
   const info = (display, context = peer) => server.emit(`t:${T.PHONE_INFO}`, { display }, context);
   return { views, peer, bridge, phone, settings, bounds, session, view, resizes, info };
 }
+
+test('bottom navigation adds 36 points on open and when selected in a live window', () => {
+  const { views, settings } = fixture();
+  views._start = async () => {};
+  views._stubs = () => {};
+  settings.phone.controls = 'bottom';
+  const opened = [{ kind: 'screen' }, { kind: 'app' }, { kind: 'camera' }, { kind: 'screen', ios: {} }]
+    .map((options) => views._open({ ...options, title: 'Fixture', width: 400, height: 832 }));
+  assert.deepEqual(opened.map(({ win }) => [win.query.controls, win.bounds.height]), [
+    ['bottom', 868], ['bottom', 868], ['top', 832], ['top', 832],
+  ]);
+  const [view] = opened;
+  view.size = { width: 400, height: 800 };
+  views._fitScreen(view, view.size);
+  assert.deepEqual(view.win.getBounds(), { x: 10, y: 20, width: 400, height: 868 });
+  assert.deepEqual(view.win.aspect.extra, { width: 0, height: 68 });
+  views._input(view, { t: 'toolbarHeight', height: 40 });
+  assert.equal(view.win.bounds.height, 908);
+  assert.deepEqual(view.win.aspect.extra, { width: 0, height: 108 });
+  settings.phone.controls = 'top';
+  views.applyControls();
+  assert.deepEqual(opened.map(({ win }) => win.bounds.height), [872, 832, 832, 832]);
+  const app = opened[1];
+  app.win.normal = false;
+  settings.phone.controls = 'bottom';
+  views.applyControls();
+  assert.deepEqual(opened.map(({ win }) => win.bounds.height), [908, 832, 832, 832]);
+  assert.equal(view.queue.at(-1)[1].controls, 'bottom');
+  app.win.normal = true;
+  app.win.emit('restore');
+  assert.equal(app.win.bounds.height, 868);
+});
 
 test('the current Galaxy app follows unfolding with app auto-rotation off', () => {
   const f = fixture();

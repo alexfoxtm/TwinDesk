@@ -20,7 +20,15 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--text); font
 .tools button.active { background: rgba(48, 209, 88, 0.25); }
 .tools button.active svg { stroke: #30d158; }
 .tools svg { width: 15px; height: 15px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-#stage { position: absolute; top: 32px; left: 0; right: 0; bottom: 0; display: grid; place-items: center; }
+body { --bottom-nav-height: 0px; }
+body[data-controls="bottom"] { --bottom-nav-height: 36px; }
+#stage { position: absolute; top: 32px; left: 0; right: 0; bottom: var(--bottom-nav-height); display: grid; place-items: center; }
+#bottom-nav {
+  display: none; position: absolute; inset: auto 0 0; height: var(--bottom-nav-height);
+  align-items: center; justify-content: center; gap: 12px; background: var(--bar);
+}
+body[data-controls="bottom"] #bottom-nav { display: flex; }
+#bottom-nav button { width: 40px; height: 28px; }
 #screen { max-width: 100%; max-height: 100%; outline: none; cursor: default; touch-action: none; }
 #screen-status { position: absolute; color: var(--muted); text-align: center; padding: 0 24px; pointer-events: none; }
 #status { color: var(--muted); }
@@ -54,11 +62,11 @@ body[data-toolbar="below"] #toolbar-dock {
   background: var(--bar); padding: 4px 8px; box-sizing: border-box;
 }
 body[data-toolbar="above"] #toolbar-dock { top: 32px; }
-body[data-toolbar="below"] #toolbar-dock { bottom: 0; }
+body[data-toolbar="below"] #toolbar-dock { bottom: var(--bottom-nav-height); }
 #toolbar-dock .tools { overflow-x: auto; scrollbar-width: thin; gap: 4px; }
 #toolbar-dock .tools button { flex: none; width: 32px; height: 28px; }
 body[data-toolbar="above"] #stage { top: calc(32px + var(--toolbar-height, 0px)); }
-body[data-toolbar="below"] #stage { bottom: var(--toolbar-height, 0px); }
+body[data-toolbar="below"] #stage { bottom: calc(var(--toolbar-height, 0px) + var(--bottom-nav-height)); }
 body.rail[data-toolbar="above"] #stage,
 body.rail[data-toolbar="below"] #stage { right: 0; }
 body[data-toolbar="above"] #toolbar-dock #rail,

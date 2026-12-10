@@ -35,6 +35,7 @@ const { runnerTemplate } = require('./iosctl-xctest');
 
 const T = P.T;
 const PHONEVIEW_BAR = 32; // #stage inset in phoneview.css
+const BOTTOM_NAV = 36; // #bottom-nav height in phoneview.css
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
@@ -516,7 +517,7 @@ class PhoneViews extends EventEmitter {
     // At least 2 pixels per point (sharp at 100% scaling); the dpi keeps 1 dp = 1 point, so the
     // app's text is as big as this computer's. The window's resizes use the same rule.
     const scale = Math.max(2, screen.getPrimaryDisplay().scaleFactor || 1);
-    const [dw, dh] = require('../shared/appsize.js').appSize(w * scale, (h - 32) * scale); // a phone-like size (shared/appsize.js)
+    const [dw, dh] = require('../shared/appsize.js').appSize(w * scale, (h - PHONEVIEW_BAR) * scale); // a phone-like size (shared/appsize.js)
     const newDisplay = `${dw}x${dh}/${Math.round(160 * scale)}`;
     const view = this._open({ kind: 'app', app: pkg, title: name || pkg, width: w, height: h, opts: this.bridge.sessionOpts('app', { newDisplay }) });
     if (view) view.phoneAspect = aspect;
@@ -599,19 +600,25 @@ class PhoneViews extends EventEmitter {
       return this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first');
     }
     const id = nextId++;
+    const iosScreen = ios || (usb && !opts?.control);
+    // View-only captures and windows without phone navigation have no bar to move.
+    const hasNavigation = (kind === 'screen' || kind === 'app') && !iosScreen;
+    const controls = this._controls(hasNavigation);
+    const bottomNav = controls === 'bottom' ? BOTTOM_NAV : 0;
     // backgroundThrottling stays off: a window that is only unfocused still decodes and plays
     // sound.
     const win = new BrowserWindow({
-      width, height, minWidth: 220, minHeight: 300, title, show: false,
+      width, height: height + bottomNav, minWidth: 220, minHeight: 300, title, show: false,
       titleBarStyle: 'hiddenInset', backgroundColor: '#000000',
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
-    const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
+    const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, hasNavigation, bottomNav,
+      session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
     this._send(v, 'phoneview:opts', this._opts(v));
     this.views.set(id, v);
     if (kind === 'app') setImmediate(() => this._stubs());
     const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
-    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, deviceId: this.server.current?.deviceId || '', ...(ios || (usb && !opts?.control) ? { screenOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
+    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, deviceId: this.server.current?.deviceId || '', ...(iosScreen ? { screenOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => win.show());
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
@@ -621,6 +628,9 @@ class PhoneViews extends EventEmitter {
     win.on('minimize', tellMinimized);
     win.on('restore', tellMinimized);
     win.on('show', tellMinimized);
+    if (hasNavigation) {
+      for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitControls(v));
+    }
     if (kind === 'app') {
       for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitAppPhone(v));
     }
@@ -706,7 +716,11 @@ class PhoneViews extends EventEmitter {
       const auto = require('../shared/appturn.js').autoRotate(this.getSettings());
       if (v.kind === 'app') require('../shared/appturn.js').appSized(v, size, auto); // the app turned its display round (#258)
       else if (v.kind === 'screen' && (v.ios || v.usb || auto)) this._fitScreen(v, size);
-      else if ((v.kind === 'camera' || !v.shaped) && v.win && !v.win.isDestroyed()) v.win.setAspectRatio(size.width / size.height); // Auto-rotate off: the window keeps its shape
+      else if ((v.kind === 'camera' || !v.shaped) && v.win && !v.win.isDestroyed()) {
+        const aspect = size.width / size.height;
+        if (v.kind === 'screen' && v.bottomNav) v.win.setAspectRatio(aspect, { width: 0, height: this._chromeHeight(v) });
+        else v.win.setAspectRatio(aspect); // Auto-rotate off: the window keeps its shape
+      }
       v.shaped = true;
     });
     s.on('video', (p) => {
@@ -786,7 +800,7 @@ class PhoneViews extends EventEmitter {
     const content = win.getContentBounds();
     const work = screen.getDisplayMatching(bounds).workArea;
     const extraW = bounds.width - content.width;
-    const chromeHeight = PHONEVIEW_BAR + (v.toolbarHeight || 0);
+    const chromeHeight = this._chromeHeight(v);
     const extraH = bounds.height - content.height + chromeHeight;
     const [minW, minH] = win.getMinimumSize();
     const long = Math.max(content.width, content.height - chromeHeight);
@@ -880,6 +894,46 @@ class PhoneViews extends EventEmitter {
     if (this.appPanel?.release()) this._sendOpts();
   }
 
+  _controls(hasNavigation) {
+    return hasNavigation && this.getSettings().phone?.controls === 'bottom' ? 'bottom' : 'top';
+  }
+
+  _chromeHeight(v) {
+    return PHONEVIEW_BAR + (v.bottomNav || 0) + (v.toolbarHeight || 0);
+  }
+
+  applyControls() {
+    for (const v of this.views.values()) {
+      if (!v.hasNavigation || v.ending || v.win.isDestroyed()) continue;
+      this._fitControls(v);
+      this._send(v, 'phoneview:opts', { controls: this._controls(v.hasNavigation) });
+    }
+  }
+
+  _fitControls(v) {
+    if (v.ending || v.win.isDestroyed() || !v.win.isNormal()) return;
+    const height = this._controls(v.hasNavigation) === 'bottom' ? BOTTOM_NAV : 0;
+    const delta = height - v.bottomNav;
+    if (!delta) return;
+    v.bottomNav = height;
+    this._resizeChrome(v, delta);
+  }
+
+  _resizeChrome(v, delta) {
+    const win = v.win;
+    if (v.kind === 'screen' && v.size) {
+      const aspect = v.videoAspect || v.size.width / v.size.height;
+      win.setAspectRatio(aspect, { width: 0, height: this._chromeHeight(v) });
+    }
+    if (!delta || !win.isNormal()) return;
+    const bounds = win.getBounds();
+    const work = screen.getDisplayMatching(bounds).workArea;
+    const [, minHeight] = win.getMinimumSize();
+    const height = Math.min(work.height, Math.max(minHeight, bounds.height + delta));
+    const y = Math.max(work.y, Math.min(bounds.y, work.y + work.height - height));
+    if (height !== bounds.height || y !== bounds.y) win.setBounds({ ...bounds, y, height });
+  }
+
   // The window's switches as they are now (its buttons light up).
   _opts(v) {
     const ph = this.getSettings().phone || {};
@@ -956,18 +1010,7 @@ class PhoneViews extends EventEmitter {
       if ((v.kind !== 'screen' && v.kind !== 'app') || v.ios || !Number.isInteger(m.height) || m.height < 0 || m.height > 200) return;
       const delta = m.height - (v.toolbarHeight || 0);
       v.toolbarHeight = m.height;
-      const win = v.win;
-      if (v.kind === 'screen' && v.size && !win.isDestroyed()) {
-        win.setAspectRatio(v.size.width / v.size.height, { width: 0, height: PHONEVIEW_BAR + m.height });
-        if (delta && win.isNormal()) {
-          const bounds = win.getBounds();
-          const work = screen.getDisplayMatching(bounds).workArea;
-          const [, minHeight] = win.getMinimumSize();
-          const height = Math.min(work.height, Math.max(minHeight, bounds.height + delta));
-          const y = Math.max(work.y, Math.min(bounds.y, work.y + work.height - height));
-          if (height !== bounds.height || y !== bounds.y) win.setBounds({ ...bounds, y, height });
-        }
-      }
+      if (v.kind === 'screen' && v.size && !v.win.isDestroyed()) this._resizeChrome(v, delta);
       return;
     }
     if (handleIPad(this, v, m)) return;
