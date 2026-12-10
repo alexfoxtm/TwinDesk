@@ -147,6 +147,41 @@ test('a relayed iPhone fits an 880 px work area, with or without the Bottom bar'
   assert.deepEqual(await relayWindowHeight('side'), { window: 800, picture: 800 });
 });
 
+test('a cabled iPhone from the device picker fits an 880 px work area', async () => {
+  const pickerSize = (cable, controls) => {
+    const { views, settings } = fixture();
+    views._start = async () => {};
+    settings.phone.controls = controls;
+    views.cableFor = () => cable;
+    const workHeight = work.height;
+    work.height = 880;
+    try {
+      views.openCable('fixture', 'iPhone');
+    } finally {
+      work.height = workHeight;
+    }
+    const view = [...views.views.values()].at(-1);
+    return { window: view.win.bounds.height, picture: view.win.bounds.height - view.bottomNav };
+  };
+  // The picker opens a cabled iPhone: the picture is min(860, 880 - 80) = 800, less the 36 px
+  // Bottom bar that _open adds under it.
+  assert.deepEqual(pickerSize({ relay: { id: 'relay-picker', host: 'fixture' } }, 'bottom'), { window: 800, picture: 764 });
+  assert.deepEqual(pickerSize({ udid: 'usb-control', control: true }, 'bottom'), { window: 800, picture: 764 });
+  // No control: no navigation, so no bar, and the picture keeps all 800.
+  assert.deepEqual(pickerSize({ udid: 'usb-view-only', control: false }, 'bottom'), { window: 800, picture: 800 });
+  assert.deepEqual(pickerSize({ relay: { id: 'relay-picker-top', host: 'fixture' } }, 'top'), { window: 800, picture: 800 });
+  // An explicit size from a caller still wins over the work-area budget.
+  const { views, peer, settings } = fixture();
+  views._start = async () => {};
+  settings.phone.controls = 'bottom';
+  peer.os = 'ios';
+  views.cableFor = () => ({ relay: { id: 'relay-explicit', host: 'fixture' }, name: 'iPhone' });
+  await views.openIosScreen({ width: 500, height: 700 });
+  const view = [...views.views.values()].at(-1);
+  assert.deepEqual({ width: view.win.bounds.width, window: view.win.bounds.height, picture: view.win.bounds.height - view.bottomNav },
+    { width: 500, window: 736, picture: 700 });
+});
+
 test('stale sockets, other phones and stopped streams cannot reshape the app', () => {
   const f = fixture();
   const inner = { w: 2076, h: 2152 };
