@@ -3101,5 +3101,6 @@
   "Plays the shared tab or screen audio when {name} includes it.": "Plays the shared tab or screen audio when {name} includes it.",
   "Turned off on {name} (Notifications page)": "Turned off on {name} (Notifications page)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.",
-  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share."
+  "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.",
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "The highest resolution {name} sends. Applies the next time it starts sharing."
 });
