@@ -103,6 +103,8 @@ object SearchIndex {
         Entry("Without ADB", { tr("Without ADB") }, "On {name}", "FileAccess", ""),
         Entry("Shared folders", { tr("Shared folders") }, "", "FileAccess", ""),
         Entry("Folder", { tr("Folder") }, "Shared folders", "FileAccess", ""),
+        Entry("Folder sync", { tr("Folder sync") }, "", "FileAccess", ""),
+        Entry("Progress", { tr("Progress") }, "Folder sync", "FileAccess", ""),
         Entry("Mode", { tr("Mode") }, "", "Screen", ""),
         Entry("Display", { tr("Display") }, "", "Screen", ""),
         Entry("Sharing", { tr("Sharing") }, "", "Screen", ""),
