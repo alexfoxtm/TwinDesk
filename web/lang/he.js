@@ -551,7 +551,7 @@ window.TwinDeskWeb = { lang: 'he', messages: {
   "Up": "למעלה",
   "Up arrow": "חץ למעלה",
   "Use Chrome for Android, or AirPlay or screen casting if the computer has it turned on.": "השתמש ב-Chrome עבור Android, או ב-AirPlay או שידור מסך אם הם מופעלים במחשב.",
-  "Use Chrome, Edge or Firefox, or AirPlay if this device has it.": "השתמש ב-Chrome, Edge או Firefox, או ב-AirPlay אם מכשיר זה תומך בכך.",
+  "Use Chrome, Edge or Firefox, or AirPlay if this {device} has it.": "השתמש ב-Chrome, Edge או Firefox, או ב-AirPlay אם {device} תומך בכך.",
   "Use TwinDesk from the share menu, the app icon and scripts.": "השתמש ב-TwinDesk מתפריט השיתוף, סמל האפליקציה וסקריפטים.",
   "Use TwinDesk from the share sheet, Back Tap and Siri.": "השתמש ב-TwinDesk מתפריט השיתוף, הקשה בגב המכשיר ו-Siri.",
   "Use a photo instead": "השתמש בתמונה במקום",
