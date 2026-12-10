@@ -128,6 +128,8 @@ class Hub(core: Core) : Feature(core) {
                 msg(Proto.T.SMS_PART, "id" to id, "data" to s.part(id))
             }
             Proto.T.SMS_SEND -> messages?.takeIf { messagesOn }?.send(m, route) ?: core.link.sendFor(route, msg(Proto.T.SMS_SENT, "ref" to m.str("ref", 60), "ok" to false, "error" to "off"))
+            Proto.T.SMS_READ_STATE -> messages?.takeIf { messagesOn }?.readState(m, route)
+                ?: core.link.sendFor(route, msg(Proto.T.SMS_READ_STATE_DONE, "ref" to m.str("ref", 60), "op" to m.str("op", 20), "ok" to false, "error" to "off"))
             // Pictures never go through Bluetooth (they held up everything else): USB, Wi-Fi, Wi-Fi Direct.
             Proto.T.MEDIA_ALBUMS -> if (mediaOn && !core.link.ble) media().let { md -> run { core.send(md.albums()) } }
             Proto.T.MEDIA_LIST -> if (mediaOn && !core.link.ble) media().let { md -> run { core.send(md.list(m)) } }
@@ -251,7 +253,8 @@ class Hub(core: Core) : Feature(core) {
             "calls" to JSONObject().put("perm", perm("calls")).put("missing", jsonArray(missing("calls")))
                 .put("sims", calls?.sims() ?: JSONArray()).put("companion", CallCompanion.allowed(core.ctx)),
             "messages" to JSONObject().put("perm", perm("messages")).put("missing", jsonArray(missing("messages"))).put("sims", messages?.sims() ?: JSONArray())
-                .put("mms", true), // pictures and group texts (sms.send image, addrs)
+                .put("mms", true) // pictures and group texts (sms.send image, addrs)
+                .put("readState", Messages.smsRoleHeld(core.ctx)), // the default texting app may write the provider (sms.readstate)
             "media" to JSONObject().put("perm", perm("media")).put("remove", true).put("trash", Build.VERSION.SDK_INT >= 30).put("alerts", true).put("saveAs", true),
             "files" to JSONObject().put("perm", perm("files")),
             "bt" to if (callsOn) bt() else JSONObject(),

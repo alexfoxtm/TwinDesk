@@ -10,6 +10,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,7 +31,12 @@ import java.io.ByteArrayOutputStream
 
 // route: the authenticated route whose hub.policy turned Messages on. Observer output and carrier
 // send results go only to it (a replacement link gets none of this instance's provider output).
-class Messages(private val hub: Hub, private val core: Core, internal val route: Link.TrustedRoute? = null) {
+class Messages(
+    private val hub: Hub,
+    private val core: Core,
+    internal val route: Link.TrustedRoute? = null,
+    private val smsRole: () -> Boolean = { smsRoleHeld(core.ctx) },
+) {
     private val ctx = core.ctx
     private val cr = ctx.contentResolver
     private val main = Handler(Looper.getMainLooper())
@@ -545,6 +551,34 @@ class Messages(private val hub: Hub, private val core: Core, internal val route:
         sm.sendMultimediaMessage(ctx, uri, null, null, sent)
     }
 
+    // A read-state change from the computer: archive a conversation, mark a text read or unread,
+    // or mark everything read. Android lets only the default texting app write the SMS provider,
+    // so nothing is written (and the reply says so) unless this app already holds that role.
+    // TwinDesk never asks for the role here.
+    fun readState(m: JSONObject, route: Link.TrustedRoute?) {
+        val ref = m.str("ref", 60)
+        val asked = m.str("op", 20)
+        val op = ReadStateOp.of(asked)
+        val thread = m.str("thread", 20).toLongOrNull()
+        val id = m.str("id", 40)
+        fun reply(ok: Boolean, error: String?) {
+            val out = msg(Proto.T.SMS_READ_STATE_DONE, "ref" to ref, "op" to (op?.wire ?: asked),
+                "thread" to m.str("thread", 20), "id" to id, "ok" to ok)
+            if (error != null) out.put("error", error)
+            core.link.sendFor(route, out)
+        }
+        if (!dispatchable(route)) return
+        if (!hub.granted(Manifest.permission.READ_SMS)) return reply(false, "Allow reading messages on the phone")
+        val held = smsRole()
+        val writes = readStateWrites(held, op, thread, id)
+        if (writes.isEmpty()) return reply(false, if (held) "Nothing to change" else ROLE_REQUIRED)
+        for (w in writes) {
+            val changed = runCatching { cr.update(Uri.parse(w.uri), w.values, w.selection, w.args) }
+            if (changed.isFailure) return reply(false, changed.exceptionOrNull()?.message ?: "Not changed")
+        }
+        reply(true, null)
+    }
+
     // The SIMs a text can go out on, when there's more than one: [{id (subscription), label}].
     @android.annotation.SuppressLint("MissingPermission")
     fun sims(): JSONArray {
@@ -571,9 +605,44 @@ class Messages(private val hub: Hub, private val core: Core, internal val route:
         return n
     }
 
+    internal enum class ReadStateOp(val wire: String) {
+        ARCHIVE("archive"), READ("read"), UNREAD("unread"), ALL_READ("allRead");
+        companion object { fun of(value: String) = entries.firstOrNull { it.wire == value } }
+    }
+
+    internal class ProviderWrite(val uri: String, val values: ContentValues, val selection: String? = null, val args: Array<String>? = null)
+
     companion object {
         internal const val MAX_GROUP = 20
         internal const val GROUP_REFUSED = "Answer group conversations on the phone."
+        internal const val ROLE_REQUIRED = "Only the phone's texting app can change read state"
+
+        // The default texting app is the one Android grants SMS-provider writes to.
+        internal fun smsRoleHeld(ctx: Context): Boolean = runCatching {
+            android.provider.Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
+        }.getOrDefault(false)
+
+        // The provider writes one action needs, in order. No role (or an action that cannot be
+        // aimed at a row) means no write at all: the caller never falls back to a narrower update.
+        internal fun readStateWrites(roleHeld: Boolean, op: ReadStateOp?, threadId: Long?, messageId: String?): List<ProviderWrite> {
+            if (!roleHeld || op == null) return emptyList()
+            return when (op) {
+                ReadStateOp.ARCHIVE -> threadId?.takeIf { it > 0 }?.let {
+                    listOf(ProviderWrite("content://mms-sms/conversations/$it", ContentValues().apply { put("archived", 1) }))
+                }.orEmpty()
+                ReadStateOp.READ, ReadStateOp.UNREAD -> messageWrite(messageId, op == ReadStateOp.READ)
+                ReadStateOp.ALL_READ -> listOf(ProviderWrite("content://sms",
+                    ContentValues().apply { put("read", 1) }, "read = 0", null))
+            }
+        }
+
+        // One message ("s12" from content://sms, "m12" from content://mms): its read flag only.
+        private fun messageWrite(id: String?, read: Boolean): List<ProviderWrite> {
+            val value = id?.takeIf { it.length in 2..20 } ?: return emptyList()
+            val uri = when (value[0]) { 's' -> "content://sms"; 'm' -> "content://mms"; else -> return emptyList() }
+            val row = value.substring(1).toLongOrNull()?.takeIf { it > 0 } ?: return emptyList()
+            return listOf(ProviderWrite(uri, ContentValues().apply { put("read", if (read) 1 else 0) }, "_id = ?", arrayOf(row.toString())))
+        }
 
         internal fun smsAddress(v: String) = v.filter { it.isDigit() || it in "+*#" }
 
