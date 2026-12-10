@@ -69,13 +69,21 @@ const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve()
     clock.advance(1000);
     assert.deepStrictEqual(heard, ['pause', 'play']);
 
-    // Not allowed to sound: never touched.
+    // Calls › Pause off (soundOn false): the sound never pauses, and its end plays nothing.
     allowed = false; heard.length = 0; plays = true;
     np.onNotifSound();
     await settle();
     clock.advance(3000);
-    assert.deepStrictEqual(heard, []);
-    allowed = true;
+    assert.deepStrictEqual(heard, [], 'a sound with Calls › Pause off never pauses');
+    // On again: the next sound pauses and releases as before.
+    allowed = true; heard.length = 0;
+    np.onNotifSound();
+    await settle();
+    assert.deepStrictEqual(heard, ['pause']);
+    clock.advance(1500);
+    await settle();
+    clock.advance(1000);
+    assert.deepStrictEqual(heard, ['pause', 'play']);
 
     // A call already holds the pause: the notification ending must not play early.
     heard.length = 0; plays = true;
