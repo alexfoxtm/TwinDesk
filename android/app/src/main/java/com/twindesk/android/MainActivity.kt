@@ -2283,7 +2283,7 @@ private fun SoundPage(core: Core, v: Int) {
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(me, true, name, false)
-        SwitchRow(tr("Play this device’s sound on {name}", "name" to name), soundHint(core), core.sync.get("audio", "out"), first = true) { core.sync.set("audio", "out", it) }
+        SwitchRow(tr("Play {device}’s sound on {name}", "name" to name, "device" to "phone"), soundHint(core), core.sync.get("audio", "out"), first = true) { core.sync.set("audio", "out", it) }
         SwitchRow(tr("Only on {name}", "name" to name), tr("Without wireless debugging, this phone turns its media volume down while its sound plays there, and back up after."), Quiet.on(core)) { Quiet.setOn(core, it) }
         SoundStart(core)
     }

@@ -709,6 +709,7 @@
   "Play the computer’s sound on the phone": "Tocar o som do computador no celular",
   "Play the phone’s sound on the computer": "Tocar o som do celular no computador",
   "Play this device’s sound on {name}": "Tocar o som deste dispositivo em {name}",
+  "Play {device}’s sound on {name}": "Tocar o som deste dispositivo em {name}",
   "Play this phone’s sound on {name}": "Tocar o som deste celular em {name}",
   "Play {name}’s sound on this {device}": "Tocar o som de {name} neste {device}",
   "Play/Pause": "Reproduzir/Pausar",
