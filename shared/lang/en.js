@@ -3094,6 +3094,7 @@
   "Delete portal": "Delete portal",
   "Reverse is only available for local portals on this computer.": "Reverse is only available for local portals on this computer.",
   "Allow {name} to control this computer": "Allow {name} to control this computer",
+  "Mouse, keyboard and pen from {name}’s screen viewer, and the Remote page.": "Mouse, keyboard and pen from {name}’s screen viewer, and the Remote page.",
   "Files appear on {name}’s Files page until they are saved.": "Files appear on {name}’s Files page until they are saved.",
   "Includes this computer’s audio when {name} requests it.": "Includes this computer’s audio when {name} requests it.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.",

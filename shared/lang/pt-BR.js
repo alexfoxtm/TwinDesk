@@ -3671,6 +3671,7 @@
   "Delete portal": "Excluir portal",
   "Reverse is only available for local portals on this computer.": "A inversão está disponível apenas para portais locais neste computador.",
   "Allow {name} to control this computer": "Permitir que {name} controle este computador",
+  "Mouse, keyboard and pen from {name}’s screen viewer, and the Remote page.": "Mouse, teclado e caneta do visualizador de tela de {name}, e a página Remoto.",
   "Files appear on {name}’s Files page until they are saved.": "Os arquivos aparecem na página Arquivos de {name} até serem salvos.",
   "Includes this computer’s audio when {name} requests it.": "Inclui o áudio deste computador quando {name} solicita.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Encerra a conexão. {name} mantém o pareamento e se reconecta quando Conectar é pressionado por lá.",

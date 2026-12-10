@@ -3094,6 +3094,7 @@
   "Delete portal": "Удалить портал",
   "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере.",
   "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером",
+  "Mouse, keyboard and pen from {name}’s screen viewer, and the Remote page.": "Мышь, клавиатура и перо из средства просмотра экрана {name}, а также страница «Удалённо».",
   "Files appear on {name}’s Files page until they are saved.": "Файлы отображаются на странице «Файлы» на {name}, пока их не сохранят.",
   "Includes this computer’s audio when {name} requests it.": "Включает звук этого компьютера, когда {name} запрашивает его.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Завершает соединение. Сопряжение с {name} сохраняется, а соединение восстанавливается после нажатия «Подключить» там.",
