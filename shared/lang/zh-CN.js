@@ -3080,5 +3080,6 @@
   "Swap source and destination": "交换源和目标",
   "Delete portal": "删除传送门",
   "Reverse is only available for local portals on this computer.": "反转仅适用于此电脑上的本地传送门。",
-  "Allow {name} to control this computer": "允许 {name} 控制此电脑"
+  "Allow {name} to control this computer": "允许 {name} 控制此电脑",
+  "Files appear on {name}’s Files page until they are saved.": "文件会显示在 {name} 的“文件”页面，直到保存为止。"
 });
