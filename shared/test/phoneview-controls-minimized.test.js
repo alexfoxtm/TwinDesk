@@ -269,6 +269,26 @@ function testWindowControls() {
     pv.openApp('com.example.app', 'Example');
     assert.strictEqual(pv.views.get(1).win.isMinimized(), false, 'reopening a minimized app restores the window');
 
+    // openCable and openRelay size the picture from the window, not from the whole height: the
+    // title bar and, in Bottom mode, the Bottom bar sit inside it. On an 880 px work area a
+    // controlled cable keeps the 800 px window, and its 9/19.5 picture is 800 - 32 - 36 = 732,
+    // so 338 wide, not round(800 * 9 / 19.5) = 369.
+    workHeight = 880;
+    pv._start = async () => {};
+    pv.cableFor = () => ({ udid: 'usb-controlled', control: true });
+    pv.openCable('iPhone', 'iPhone');
+    const cableView = [...pv.views.values()].find((v) => v.usb === 'usb-controlled');
+    assert.deepStrictEqual([cableView.win.opts.width, cableView.win.opts.height], [338, 800], 'a controlled cable keeps the Bottom bar inside the 800 px window');
+    pv.cableFor = () => ({ udid: 'usb-view-only', control: false });
+    pv.openCable('iPhone', 'iPhone');
+    const viewOnly = [...pv.views.values()].find((v) => v.usb === 'usb-view-only');
+    assert.deepStrictEqual([viewOnly.win.opts.width, viewOnly.win.opts.height], [354, 800], 'a view-only cable has only the title bar inside the window');
+    pv.makeRelay = () => new FakeSession();
+    pv.openRelay({ host: 'fixture', id: 'relay-one', name: 'Phone' });
+    const relayView = [...pv.views.values()].find((v) => v.relay && v.relay.id === 'relay-one');
+    assert.deepStrictEqual([relayView.win.opts.width, relayView.win.opts.height], [338, 800], 'a relayed phone keeps the Bottom bar inside the 800 px window');
+    workHeight = 912;
+
     const { PhoneViews: LinuxPhoneViews } = require('../../linux/phoneview.js');
     const phone = require('../../linux/settings.js').normalize({ phone: { controls: 'bottom' } }).phone;
     // A short work area: the picture, both bars and the desktop's title bar must still fit.
