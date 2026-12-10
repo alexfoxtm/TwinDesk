@@ -546,7 +546,7 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Waiting": "Bekleyenler",
   "Waiting for the computer…": "Bilgisayar bekleniyor…",
   "Waiting for {name}…": "{name} bekleniyor…",
-  "Watches this device’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "Etkin kalmanın ikinci yolu olarak bu cihazın yaklaşık konumunu izler. Konum hiçbir yere gönderilmez. Daha fazla pil kullanır.",
+  "Watches this {device}’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "Etkin kalmanın ikinci yolu olarak yaklaşık konumu bu {device} üzerinden izler. Konum hiçbir yere gönderilmez. Daha fazla pil kullanır.",
   "What each control presses on the computer. The left stick is four keys; the right stick moves the mouse.": "Her kontrolün bilgisayarda neye bastığı. Sol çubuk dört tuştur; sağ çubuk fareyi hareket ettirir.",
   "When text is copied on the computer": "Bilgisayarda metin kopyalandığında",
   "Where Android allows it (Android 10 and later, for apps that let it).": "Android’in izin verdiği yerde (Android 10 ve sonrası, izin veren uygulamalar için).",

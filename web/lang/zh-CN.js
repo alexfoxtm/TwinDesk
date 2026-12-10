@@ -546,7 +546,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Waiting": "等待中",
   "Waiting for the computer…": "正在等待电脑…",
   "Waiting for {name}…": "正在等待 {name}…",
-  "Watches this device’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "监测此设备的大致位置，作为保持活跃的第二种方式。位置不会发送到任何地方。耗电更多。",
+  "Watches this {device}’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "监测此 {device} 的大致位置，作为保持活跃的第二种方式。位置不会发送到任何地方。耗电更多。",
   "What each control presses on the computer. The left stick is four keys; the right stick moves the mouse.": "每个控件在电脑上按下的键。左摇杆是四个键；右摇杆移动鼠标。",
   "When text is copied on the computer": "电脑上复制文本时",
   "Where Android allows it (Android 10 and later, for apps that let it).": "在 Android 允许的地方（Android 10 及更高版本，以及允许的应用）。",

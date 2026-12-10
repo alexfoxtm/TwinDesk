@@ -546,7 +546,7 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Waiting": "Ожидают",
   "Waiting for the computer…": "Ожидание компьютера…",
   "Waiting for {name}…": "Ожидание {name}…",
-  "Watches this device’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "Следит за приблизительным местоположением устройства как второй способ оставаться активным. Местоположение никуда не отправляется. Расходует больше заряда.",
+  "Watches this {device}’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "Следит за приблизительным местоположением этого {device} как второй способ оставаться активным. Местоположение никуда не отправляется. Расходует больше заряда.",
   "What each control presses on the computer. The left stick is four keys; the right stick moves the mouse.": "Что каждый элемент нажимает на компьютере. Левый стик — четыре клавиши; правый стик двигает мышь.",
   "When text is copied on the computer": "Когда на компьютере скопирован текст",
   "Where Android allows it (Android 10 and later, for apps that let it).": "Там, где позволяет Android (Android 10 и новее, для приложений, которые это разрешают).",
