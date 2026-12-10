@@ -380,6 +380,7 @@ function setupIpc(ctx) {
     if (partial && 'input' in partial && ctx.phone) ctx.phone.bridge.tellVia();
     if (partial && ('input' in partial || 'mirror' in partial || 'soundVia' in partial) && ctx.phone) ctx.phone.bridge.modesChanged(); // ADB or Native (shared/phonemodes.js)
     if (partial && ('enterSends' in partial || 'arrowSwipe' in partial) && ctx.phoneViews) ctx.phoneViews.applyOpts();
+    if (partial && 'controls' in partial) ctx.phoneViews?.applyControls();
   }));
   // The phone as a drive (phonedrive.js). The Mount page's switch: off unmounts and stops
   // everything (nothing runs until Mount anyway).

@@ -24,6 +24,7 @@ function runRendererFixture(relPath, kind = 'app', searchExtra = '') {
     },
     replaceChildren(...kids) { this.children = kids; },
     append(...kids) { this.children.push(...kids); },
+    prepend(...kids) { this.children.unshift(...kids); },
     appendChild(kid) { this.children.push(kid); return kid; },
     setAttribute() {},
     addEventListener() {},
@@ -48,6 +49,10 @@ function runRendererFixture(relPath, kind = 'app', searchExtra = '') {
     'b-pin': Object.assign(makeEl(), { parentNode: { insertBefore() {} } }),
     'panelBtn': makeEl(),
   };
+  if (relPath.startsWith('linux/')) {
+    nodes['bottom-nav'] = makeEl();
+    for (const key of ['back', 'home', 'recents', 'notifs']) nodes[`b-${key}`] = makeEl();
+  }
   class Decoder {
     constructor(callbacks) { this.callbacks = callbacks; this.state = 'unconfigured'; this.decodeQueueSize = 0; decoders.push(this); }
     configure() { this.state = 'configured'; }
@@ -128,7 +133,7 @@ function testRendererMinimized(relPath) {
   assert.strictEqual(recFrame.closed, 1);
 }
 
-function testWindowsBottomBar() {
+function testWindowControls() {
   const f = runRendererFixture('windows/phoneview-renderer.js', 'screen', '&controls=bottom');
   assert.strictEqual(f.body.dataset.controls, 'bottom', 'sets data-controls=bottom on body');
   assert.deepStrictEqual(f.nodes.panel.children.map((c) => c.dataset.k), ['back', 'home', 'recents'], 'places nav controls in bottom #panel');
@@ -146,6 +151,7 @@ function testWindowsBottomBar() {
       super();
       this.opts = opts;
       this._min = false;
+      this.contentSize = [opts.width, opts.height];
       this.webContents = Object.assign(new EventEmitter(), {
         sent: [],
         send(ch, m) { this.sent.push([ch, m]); },
@@ -153,9 +159,12 @@ function testWindowsBottomBar() {
       });
       fakeWindows.push(this);
     }
-    loadFile() {}
+    loadFile(_file, { query } = {}) { this.query = query; }
+    getContentSize() { return this.contentSize; }
+    setContentSize(width, height) { this.contentSize = [width, height]; }
     isDestroyed() { return false; }
     isMinimized() { return this._min; }
+    isNormal() { return !this._min; }
     restore() { this._min = false; this.emit('restore'); }
     show() { this.emit('show'); }
     focus() {}
@@ -166,7 +175,7 @@ function testWindowsBottomBar() {
   Module._load = function (request, parent, isMain) {
     if (request === 'electron') {
       return {
-        app: { on() {}, getPath: () => '.', isPackaged: true },
+        app: { on() {}, getPath: () => '.', getLocale: () => 'en', isPackaged: true },
         BrowserWindow: FakeBrowserWindow,
         screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1 }) },
         clipboard: {},
@@ -197,6 +206,54 @@ function testWindowsBottomBar() {
     pv.views.get(1).win._min = true;
     pv.openApp('com.example.app', 'Example');
     assert.strictEqual(pv.views.get(1).win.isMinimized(), false, 'reopening a minimized app restores the window');
+
+    const { PhoneViews: LinuxPhoneViews } = require('../../linux/phoneview.js');
+    const phone = require('../../linux/settings.js').normalize({ phone: { controls: 'bottom' } }).phone;
+    const linux = new LinuxPhoneViews({
+      server: new EventEmitter(),
+      bridge: Object.assign(new EventEmitter(), { serial: 'fixture', _tellPhone() {}, _sound() {} }),
+      getSettings: () => ({ phone }),
+    });
+    linux._start = async () => {}; // no capture or device input
+    const open = (kind) => linux._open({ kind, title: 'Phone', width: 400, height: 800, opts: {} }).win;
+    const mirror = open('screen');
+    const app = open('app');
+    const camera = open('camera');
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 836], 'Linux adds 36px below the phone picture');
+    assert.deepStrictEqual(app.getContentSize(), [400, 836], 'Linux app windows get the same 36px');
+    assert.deepStrictEqual(camera.getContentSize(), [400, 800], 'Linux camera has no bottom navigation');
+
+    const f = runRendererFixture('linux/phoneview-renderer.js', mirror.query.kind, `&controls=${mirror.query.controls}`);
+    const navigation = ['back', 'home', 'recents'].map((key) => f.nodes[`b-${key}`]);
+    assert.strictEqual(f.body.dataset.controls, 'bottom');
+    assert.deepStrictEqual(f.nodes['bottom-nav'].children, navigation, 'Linux moves the three existing navigation buttons');
+    assert.strictEqual(f.nodes['bottom-nav'].children.includes(f.nodes['b-notifs']), false);
+
+    mirror.webContents.emit('did-finish-load');
+    phone.controls = 'top';
+    linux.applyControls();
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 800], 'Linux restores the toolbar height');
+    const [channel, message] = mirror.webContents.sent.at(-1);
+    assert.strictEqual(channel, 'phoneview:opts');
+    f.recv('opts', message);
+    assert.strictEqual(f.body.dataset.controls, 'top');
+    assert.deepStrictEqual(f.nodes.tools.children, navigation, 'Linux returns navigation to the toolbar');
+
+    mirror._min = true;
+    phone.controls = 'bottom';
+    linux.applyControls();
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 800], 'Linux waits to resize a minimized window');
+    mirror.restore();
+    assert.deepStrictEqual(mirror.getContentSize(), [400, 836], 'Linux adds the pending bottom bar on restore');
+
+    f.recv('opts', { controls: 'bottom' });
+    f.config();
+    f.recv('status', { closed: 'stopped' });
+    const lateFrame = f.frame(1);
+    f.output(lateFrame);
+    assert.deepStrictEqual(f.painted, [], 'Linux still drops late frames in Bottom mode');
+    assert.strictEqual(lateFrame.closed, 1);
+    assert.strictEqual(f.nodes.status.hidden, false);
   } finally {
     Module._load = realLoad;
   }
@@ -204,5 +261,5 @@ function testWindowsBottomBar() {
 
 testRendererMinimized('windows/phoneview-renderer.js');
 testRendererMinimized('linux/phoneview-renderer.js');
-testWindowsBottomBar();
+testWindowControls();
 console.log('phoneview minimized + bottom bar tests ok');

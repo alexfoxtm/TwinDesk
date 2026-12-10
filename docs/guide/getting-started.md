@@ -75,9 +75,9 @@ or the screen shows but taps are refused.
 The **full app** (notification access, texts and Accessibility) is installed by the computer over
 wireless debugging (Phone › Notifications from the phone). Your settings and pairing stay.
 
-On the Mac, open **Mirroring › Phone windows › Window controls** and choose **Bottom bar**
+On macOS and Linux, open **Mirroring › Phone windows › Window controls** and choose **Bottom bar**
 to place Back, Home and Recents below the phone picture. App windows put Back and Home there.
-Choose **Window toolbar** to return navigation to the movable toolbar.
+Choose **Window toolbar** to return navigation to the toolbar.
 
 ## iPhone or iPad without an app
 

@@ -511,6 +511,19 @@
     if (el) el.onclick = () => api.send({ t: 'nav', key: k === 'notifs' ? 'notifications' : k });
   }
 
+  const toolbar = document.querySelector('#bar .tools');
+  const bottomNav = document.getElementById('bottom-nav');
+  const navigation = ['back', 'home', 'recents'].map((k) => document.getElementById(`b-${k}`));
+  function layoutControls(mode) {
+    if (kind !== 'screen' && kind !== 'app') return;
+    const position = mode === 'bottom' ? 'bottom' : 'top';
+    if ((document.body.dataset.controls || 'top') === position) return;
+    document.body.dataset.controls = position;
+    if (position === 'bottom') bottomNav.append(...navigation);
+    else toolbar.prepend(...navigation);
+  }
+  layoutControls(q.get('controls'));
+
   // The phone's screen off (its picture stays here; right click: the power key), Enter sends in
   // chat apps, the arrows swipe: lit while on (phoneview.js says, 'opts').
   const powerBtn = document.getElementById('b-power');
@@ -527,6 +540,7 @@
   if (swipeBtn) swipeBtn.onclick = () => api.send({ t: 'toggle', what: 'arrowSwipe' });
   api.on('opts', (m) => {
     if (!m) return;
+    if (m.controls) layoutControls(m.controls);
     if (typeof m.minimized === 'boolean') {
       const was = minimized;
       minimized = m.minimized;
