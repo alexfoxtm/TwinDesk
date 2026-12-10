@@ -945,7 +945,7 @@
   "Take over": "Devral",
   "Take {name}’s": "{name} cihazınınkini al",
   "Tap": "Dokun",
-  "Tap Pair to pair this device with {name}. You’ll confirm that both devices show the same code.": "Bu cihazı {name} ile eşleştirmek için Eşleştir’e dokunun. İki cihazın aynı kodu gösterdiğini onaylayacaksınız.",
+  "Tap Pair to pair this {device} with {name}. You’ll confirm that both devices show the same code.": "Bu {device} ile {name} arasında eşleştirme yapmak için Eşleştir’e dokunun. İki cihazın aynı kodu gösterdiğini onaylayacaksınız.",
   "Tap a shortcut to move or resize it, or − to remove it.": "Taşımak veya boyutlandırmak için bir kısayola, kaldırmak için − işaretine dokunun.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Ayarlamak için bir kutucuğa, eklemek için boş bir yere dokunun. Kutucukları {name} cihazının Deck sayfasında sürükleyerek taşıyın ve boyutlandırın.",
   "Tap to click": "Tıklamak için dokun",

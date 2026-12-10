@@ -945,7 +945,7 @@
   "Take over": "Перехватить",
   "Take {name}’s": "Взять у {name}",
   "Tap": "Нажатие",
-  "Tap Pair to pair this device with {name}. You’ll confirm that both devices show the same code.": "Нажмите «Сопряжение», чтобы связать это устройство с {name}. Вы подтвердите, что на обоих устройствах один код.",
+  "Tap Pair to pair this {device} with {name}. You’ll confirm that both devices show the same code.": "Нажмите «Сопряжение», чтобы связать этот {device} с {name}. Вы подтвердите, что на обоих устройствах один код.",
   "Tap a shortcut to move or resize it, or − to remove it.": "Нажмите на ярлык, чтобы переместить его или изменить размер, или на −, чтобы удалить.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Нажмите на плитку, чтобы настроить её, или на пустое место, чтобы добавить. Перемещайте плитки и меняйте их размер перетаскиванием на странице Deck на {name}.",
   "Tap to click": "Нажатие = щелчок",

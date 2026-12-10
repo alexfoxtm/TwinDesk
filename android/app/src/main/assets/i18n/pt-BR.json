@@ -945,7 +945,7 @@
   "Take over": "Assumir",
   "Take {name}’s": "Pegar os de {name}",
   "Tap": "Tocar",
-  "Tap Pair to pair this device with {name}. You’ll confirm that both devices show the same code.": "Toque em Parear para parear este dispositivo com {name}. Você vai confirmar que os dois dispositivos mostram o mesmo código.",
+  "Tap Pair to pair this {device} with {name}. You’ll confirm that both devices show the same code.": "Toque em Parear para parear este {device} com {name}. Você vai confirmar que os dois dispositivos mostram o mesmo código.",
   "Tap a shortcut to move or resize it, or − to remove it.": "Toque em um atalho para mover ou redimensionar, ou em − para remover.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Toque em um bloco para configurá-lo ou em um espaço vazio para adicionar um. Mova e redimensione blocos arrastando na página Deck de {name}.",
   "Tap to click": "Tocar para clicar",
