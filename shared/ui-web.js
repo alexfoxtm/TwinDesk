@@ -569,6 +569,9 @@
         const controlLabel = tr('Allow {name} to control this computer', { name: d.name });
         if (controlRow.setLabel) controlRow.setLabel(controlLabel);
         else controlRow.label.textContent = controlLabel;
+        // literal: the label carries the device's own name, so Windows and Linux UI.fillTree leaves a {me} in it as text.
+        // On the label only: the row's hint names no device and keeps its own fill.
+        controlRow.label.dataset.literal = '';
         setAll(d, [screenSw, extendSw, controlSw]);
         screenRow.label.textContent = tr('Allow {name} to view this screen', { name: d.name });
         screenRow.setHint(tr('Includes this computer’s audio when {name} requests it.', { name: d.name }));
