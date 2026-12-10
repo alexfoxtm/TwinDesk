@@ -12,7 +12,7 @@
   "30 days": "30 天",
   "6-digit pairing code": "6 位配对码",
   "A day": "一天",
-  "A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.": "连接到此设备的键盘会在 {name} 上输入。点按“键盘”打开屏幕键盘。",
+  "A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.": "连接到此 {device} 的键盘会在 {name} 上输入。点按“键盘”打开屏幕键盘。",
   "A microphone on {name}": "作为 {name} 的麦克风",
   "A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.": "关闭的模块完全不会加载：没有页面、没有菜单项、不运行任何内容。通用、关于、连接和概览始终开启。",
   "A new version of TwinDesk on GitHub": "GitHub 上有新版 TwinDesk",

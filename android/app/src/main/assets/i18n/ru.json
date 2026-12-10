@@ -12,7 +12,7 @@
   "30 days": "30 дней",
   "6-digit pairing code": "6-значный код сопряжения",
   "A day": "День",
-  "A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.": "Клавиатура, подключённая к этому устройству, печатает на {name}. Нажмите «Клавиатура», чтобы открыть экранную клавиатуру.",
+  "A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.": "Клавиатура, подключённая к этому {device}, печатает на {name}. Нажмите «Клавиатура», чтобы открыть экранную клавиатуру.",
   "A microphone on {name}": "Микрофон на {name}",
   "A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.": "Выключенный модуль вообще не загружается: нет страницы, нет пунктов меню, ничего не работает. Основные, «О программе», «Подключение» и «Обзор» включены всегда.",
   "A new version of TwinDesk on GitHub": "Новая версия TwinDesk на GitHub",

@@ -12,7 +12,7 @@
   "30 days": "30 dias",
   "6-digit pairing code": "Código de pareamento de 6 dígitos",
   "A day": "Um dia",
-  "A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.": "Um teclado conectado a este dispositivo digita em {name}. Toque em Teclado para abrir o teclado na tela.",
+  "A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.": "Um teclado conectado a este {device} digita em {name}. Toque em Teclado para abrir o teclado na tela.",
   "A microphone on {name}": "Um microfone em {name}",
   "A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.": "Um módulo desligado não é carregado: sem página, sem itens de menu, nada em execução. Geral, Sobre, Conexão e Visão geral estão sempre ligados.",
   "A new version of TwinDesk on GitHub": "Uma nova versão do TwinDesk no GitHub",

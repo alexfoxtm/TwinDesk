@@ -22,7 +22,7 @@
   "A day": "Ein Tag",
   "A file arrived changed: the transfer was stopped": "Eine Datei kam verändert an. Die Übertragung wurde gestoppt.",
   "A file couldn’t be read": "Eine Datei konnte nicht gelesen werden",
-  "A keyboard connected to this device types on {name}. Tap Keyboard to open the on-screen keyboard.": "Eine mit diesem Gerät verbundene Tastatur tippt auf {name}. Tippe auf „Tastatur“, um die Bildschirmtastatur zu öffnen.",
+  "A keyboard connected to this {device} types on {name}. Tap Keyboard to open the on-screen keyboard.": "Eine mit diesem {device} verbundene Tastatur tippt auf {name}. Tippe auf „Tastatur“, um die Bildschirmtastatur zu öffnen.",
   "A microphone on {name}": "Ein Mikrofon auf {name}",
   "A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.": "Ein ausgeschaltetes Modul wird gar nicht geladen: keine Seite, keine Menüeinträge, nichts läuft. Allgemein, Über, Verbindung und Übersicht sind immer an.",
   "A new version of TwinDesk on GitHub": "Eine neue Version von TwinDesk auf GitHub",
