@@ -36,9 +36,10 @@ class MirrorDragTest {
         val opened = ArrayList<Uri>()
         var declaredSize: Long? = null
 
-        fun add(name: String, bytes: String): Uri {
+        fun add(name: String, bytes: String): Uri = add(name, bytes.toByteArray())
+        fun add(name: String, bytes: ByteArray): Uri {
             val uri = Uri.parse("content://held/${entries.size}")
-            entries[uri] = Entry(name, bytes.toByteArray())
+            entries[uri] = Entry(name, bytes)
             return uri
         }
 
@@ -101,6 +102,44 @@ class MirrorDragTest {
         assertTrue(provider.opened.isEmpty())
         val sent = socket.frames.map(::JSONObject).filter { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
         assertEquals(3, sent.size)
+        assertTrue(sent.all { !it.has("name") && !it.has("data") })
+    }
+
+    @Test fun theRawCapFitsOneMessageOnceBase64AndJsonAreAdded() {
+        // data is base64: four bytes for every three. The name and the JSON around it come on top.
+        val encoded = 4L * ((MirrorDrag.MAX_DATA + 2) / 3)
+        assertTrue("$encoded plus the envelope must fit ${Proto.MAX_PAYLOAD}", encoded + 4096 <= Proto.MAX_PAYLOAD)
+    }
+
+    @Test fun aFileAtTheRawCapIsSentUnderTheSocketLimit() = withCore { core, provider ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val atCap = provider.add("at-cap.bin", ByteArray(MirrorDrag.MAX_DATA))
+
+        core.mirrorDrag.hold(atCap)
+
+        val sent = socket.frames.map(::JSONObject).single { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
+        assertTrue(sent.has("data"))
+        assertEquals(listOf(atCap), provider.opened)
+        assertTrue(sent.toString().toByteArray(Charsets.UTF_8).size <= Proto.MAX_PAYLOAD)
+    }
+
+    @Test fun aFileOverTheRawCapHoldsNothingAndIsNotQueued() = withCore { core, provider ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+
+        // One byte over the cap: refused before the URI is opened.
+        provider.declaredSize = MirrorDrag.MAX_DATA + 1L
+        core.mirrorDrag.hold(provider.add("over.bin", "small really"))
+        assertTrue(provider.opened.isEmpty())
+
+        // The old 16 MB raw cap fits the socket only before base64: still refused, never sent.
+        provider.declaredSize = Proto.MAX_PAYLOAD - 1L
+        core.mirrorDrag.hold(provider.add("old-cap.bin", "small really"))
+        assertTrue(provider.opened.isEmpty())
+
+        val sent = socket.frames.map(::JSONObject).filter { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
+        assertEquals(2, sent.size)
         assertTrue(sent.all { !it.has("name") && !it.has("data") })
     }
 
