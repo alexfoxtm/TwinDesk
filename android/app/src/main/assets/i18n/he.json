@@ -60,7 +60,7 @@
   "Allow": "אפשר",
   "Allow All files access so {name} can browse this phone’s storage. ADB isn’t required.": "אפשר גישה לכל הקבצים כדי ש-{name} יוכל לעיין באחסון של הטלפון הזה. אין צורך ב-ADB.",
   "Allow Messages access in Android settings": "Allow Messages access in Android settings",
-  "Allow Microphone in General › Permissions to share this device’s sound": "Allow Microphone in General › Permissions to share this device’s sound",
+  "Allow Microphone in General › Permissions to share this {device}’s sound": "אפשר גישה למיקרופון בכללי › הרשאות כדי לשתף את השמע של ה-{device} הזה",
   "Allow Nearby devices for TwinDesk first": "אפשר תחילה \"מכשירים בקרבת מקום\" עבור TwinDesk",
   "Allow Nearby devices permission in General": "אפשר את הרשאת \"מכשירים בקרבת מקום\" תחת כללי",
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "אפשר את הרשאת \"מכשירים בקרבת מקום\" כדי לבדוק את קישור ה-Bluetooth עם {name}",

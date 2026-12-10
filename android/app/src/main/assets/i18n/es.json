@@ -56,7 +56,7 @@
   "Allow": "Permitir",
   "Allow All files access so {name} can browse this phone’s storage. ADB isn’t required.": "Permite Acceso a todos los archivos para que {name} pueda explorar el almacenamiento de este teléfono. No requiere ADB.",
   "Allow Messages access in Android settings": "Permite el acceso a Mensajes en los ajustes de Android",
-  "Allow Microphone in General › Permissions to share this device’s sound": "Permite el acceso al micrófono en General › Permisos para compartir el sonido de este dispositivo",
+  "Allow Microphone in General › Permissions to share this {device}’s sound": "Permite el acceso al micrófono en General › Permisos para compartir el sonido de este {device}",
   "Allow Nearby devices for TwinDesk first": "Permite primero Dispositivos cercanos para TwinDesk",
   "Allow Nearby devices permission in General": "Permite el permiso Dispositivos cercanos en General",
   "Allow Nearby devices permission to check the Bluetooth pairing with {name}": "Permite Dispositivos cercanos para comprobar la vinculación Bluetooth con {name}",

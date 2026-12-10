@@ -1559,7 +1559,7 @@
   "Verified on this network": "Verificado nesta rede",
   "Checking availability…": "Verificando disponibilidade…",
   "Record voice notes and share this device’s sound": "Gravar notas de voz e compartilhar o som deste dispositivo",
-  "Allow Microphone in General › Permissions to share this device’s sound": "Permita o microfone em Geral › Permissões para compartilhar o som deste dispositivo",
+  "Allow Microphone in General › Permissions to share this {device}’s sound": "Permita o microfone em Geral › Permissões para compartilhar o som deste {device}",
   "Microphone": "Microfone",
   "Can’t pair over TwinDesk Network. Check that both devices are signed in and scan a fresh code.": "Não foi possível parear pela rede TwinDesk. Verifique se as duas sessões estão abertas e escaneie um novo código.",
   "Network account": "Conta da rede",
