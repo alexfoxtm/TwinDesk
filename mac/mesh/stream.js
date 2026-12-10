@@ -86,6 +86,7 @@ class Stream extends EventEmitter {
     this.hub = hub; // shared system-audio capture (audiohub.js)
     this.audio = { on: false, error: null }; // sound travelling with the screen
     this.win = null;
+    this.windowReady = null;
     this.session = 0;
     this.active = null; // {session, displayId, width, height} while a session runs
     this.retryTimer = null;
@@ -444,7 +445,7 @@ class Stream extends EventEmitter {
   }
 
   _ensureWindow() {
-    if (this.win && !this.win.isDestroyed()) return Promise.resolve();
+    if (this.win && !this.win.isDestroyed()) return this.windowReady;
     this.win = new BrowserWindow({
       show: false,
       webPreferences: {
@@ -457,10 +458,15 @@ class Stream extends EventEmitter {
     const win = this.win;
     const captureId = win.webContents.id;
     byCapture.set(captureId, this);
-    const lost = () => {
+    const forget = () => {
       byCapture.delete(captureId);
-      if (this.win !== win) return;
+      if (this.win !== win) return false;
       this.win = null;
+      this.windowReady = null;
+      return true;
+    };
+    const lost = () => {
+      if (!forget()) return;
       this._stopWindow('error: capture unavailable', true);
       if (this.server.current && this._sharing()) this._scheduleRetry();
     };
@@ -471,9 +477,11 @@ class Stream extends EventEmitter {
       if (!win.isDestroyed()) win.destroy();
     });
     this.win.webContents.on('console-message', (e) => console.log(`[capture] ${e.message}`));
-    return win.loadFile(path.join(__dirname, '..', 'capture.html')).catch((error) => {
-      if (this.win === win) throw error;
+    this.windowReady = win.loadFile(path.join(__dirname, '..', 'capture.html')).catch((error) => {
+      if (forget() && !win.isDestroyed()) win.destroy();
+      throw error;
     });
+    return this.windowReady;
   }
 
   _toWindow(channel, msg) {
@@ -525,45 +533,45 @@ class Stream extends EventEmitter {
     const s = ++this.session;
     if (this.active) this.emit('change'); // Revoke the old input grant before waiting for audio.
     const { width, height } = this._outSize(target);
-    // Sound goes with the screen only when "Share sound with the screen" is on (else: none, for latency):
-    // 'loopback' (Chromium captures it; the helper's if it can't), else the helper's capture.
-    let audio = false;
-    if (this.getSettings().sharing.audio && this.audioOk() && loopback()) {
-      screenAudioOwner.set(this.hub, this);
-      this.hub.release('screen');
-      this.hub.loopback('screen', true);
-      this.audio.error = null;
-      audio = 'loopback';
-    } else if (this.getSettings().sharing.audio && this.audioOk()) {
-      await this._ensureWindow();
-      if (this.session !== s || !this._sharing() || !this.server.current) return;
-      if (this.audioOk()) {
-        screenAudioOwner.set(this.hub, this);
-        this.hub.loopback('screen', false);
-        audio = await this.hub.acquire('screen', this.win.webContents);
-        if (this.session !== s) return;
-        if (!this.audioOk()) this._releaseAudio();
-        audio = audio && screenAudioOwner.get(this.hub) === this;
-        this.audio.error = audio ? null : this.hub.error;
-      }
-    } else {
-      this._releaseAudio();
-    }
-    this.audio.on = !!audio;
-    if (this.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
-    if (target.extra) {
-      const current = this._target();
-      if (current?.extraInstance !== target.extraInstance || current.pixelWidth !== target.pixelWidth ||
-          current.pixelHeight !== target.pixelHeight) return this.restart('display changed');
-    }
-    const detailOwner = this.server.current.os === P.OS.ANDROID ? this.server.current.conn : null;
-    this.active = { session: s, displayId: target.id, extraInstance: target.extraInstance, width: target.pixelWidth, height: target.pixelHeight, transport: this.server.current.transport, detailOwner, socket };
-    Object.assign(this.view, { display: target.label, width, height, fps: 0, mbps: 0 });
-    this._setStatus('starting');
-    console.log(`[stream] session ${s} (${reason}): ${target.label} ${target.pixelWidth}x${target.pixelHeight} -> ${width}x${height}`);
-    this.server.sendToClient({ t: P.T.STREAM_INFO, name: target.label, width, height, audio: !!audio });
-    this._syncPointer();
     try {
+      // Sound goes with the screen only when "Share sound with the screen" is on (else: none, for latency):
+      // 'loopback' (Chromium captures it; the helper's if it can't), else the helper's capture.
+      let audio = false;
+      if (this.getSettings().sharing.audio && this.audioOk() && loopback()) {
+        screenAudioOwner.set(this.hub, this);
+        this.hub.release('screen');
+        this.hub.loopback('screen', true);
+        this.audio.error = null;
+        audio = 'loopback';
+      } else if (this.getSettings().sharing.audio && this.audioOk()) {
+        await this._ensureWindow();
+        if (this.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
+        if (this.audioOk()) {
+          screenAudioOwner.set(this.hub, this);
+          this.hub.loopback('screen', false);
+          audio = await this.hub.acquire('screen', this.win.webContents);
+          if (this.session !== s) return;
+          if (!this.audioOk()) this._releaseAudio();
+          audio = audio && screenAudioOwner.get(this.hub) === this;
+          this.audio.error = audio ? null : this.hub.error;
+        }
+      } else {
+        this._releaseAudio();
+      }
+      this.audio.on = !!audio;
+      if (this.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
+      if (target.extra) {
+        const current = this._target();
+        if (current?.extraInstance !== target.extraInstance || current.pixelWidth !== target.pixelWidth ||
+            current.pixelHeight !== target.pixelHeight) return this.restart('display changed');
+      }
+      const detailOwner = this.server.current.os === P.OS.ANDROID ? this.server.current.conn : null;
+      this.active = { session: s, displayId: target.id, extraInstance: target.extraInstance, width: target.pixelWidth, height: target.pixelHeight, transport: this.server.current.transport, detailOwner, socket };
+      Object.assign(this.view, { display: target.label, width, height, fps: 0, mbps: 0 });
+      this._setStatus('starting');
+      console.log(`[stream] session ${s} (${reason}): ${target.label} ${target.pixelWidth}x${target.pixelHeight} -> ${width}x${height}`);
+      this.server.sendToClient({ t: P.T.STREAM_INFO, name: target.label, width, height, audio: !!audio });
+      this._syncPointer();
       await this._ensureWindow();
       if (this.session !== s || this.active?.session !== s) return;
       const src = await this._source(target);
@@ -579,11 +587,16 @@ class Stream extends EventEmitter {
         steady: !!(set.sharing && set.sharing.pace === 'steady'), // Playback › Steady (shared/screencodec.js)
       });
     } catch (e) {
-      if (this.session !== s || this.active?.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
-      if (!this._captures(this._target())) return this.restart('display changed');
-      if (e.code === 'NO_DISPLAY') { this.displays.uncapturable?.(target.id); return this._waitDisplay(); }
-      console.error(`[stream] start failed: ${e.message}`);
-      this._setStatus(`error: ${e.message}`);
+      if (this.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
+      if (e?.code === 'NO_DISPLAY') {
+        if (!this._captures(this._target())) return this.restart('display changed');
+        this.displays.uncapturable?.(target.id);
+        return this._waitDisplay();
+      }
+      const why = e?.message || String(e);
+      console.error(`[stream] start failed: ${why}`);
+      if (this.win) this._setStatus(`error: ${why}`);
+      else this._stopWindow(`error: ${why}`, true);
       this._scheduleRetry();
     }
   }

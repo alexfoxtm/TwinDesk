@@ -13,34 +13,118 @@ const originalLoad = Module._load;
 const ipcMain = new EventEmitter();
 ipcMain.handle = () => {};
 let captureSources = [{ id: 'screen:2:0', display_id: '2' }];
+let captureLoad = null;
+let useLoopback = true;
+const windows = [];
 Module._load = function (request, parent, isMain) {
   if (request === 'electron') return {
-    BrowserWindow: class {
+    BrowserWindow: class extends EventEmitter {
       constructor() {
+        super();
         this.destroyed = false;
         this.sent = [];
-        const handlers = {};
-        this.webContents = {
-          send: (ch, msg) => { this.sent.push({ ch, msg }); },
-          on: (name, fn) => { (handlers[name] ||= []).push(fn); },
-          emit: (name, ...args) => { for (const fn of handlers[name] || []) fn(...args); },
-        };
-        this.loadFile = async () => {};
-        this.isDestroyed = () => this.destroyed;
-        this.destroy = () => { this.destroyed = true; };
+        this.webContents = new EventEmitter();
+        this.webContents.id = windows.push(this);
+        this.webContents.send = (ch, msg) => { this.sent.push({ ch, msg }); };
       }
+      async loadFile(file) { this.file = file; await captureLoad?.(); }
+      isDestroyed() { return this.destroyed; }
+      destroy() { this.destroyed = true; this.emit('closed'); }
     }, ipcMain,
     session: { defaultSession: { setDisplayMediaRequestHandler() {} } },
     desktopCapturer: { getSources: async () => captureSources },
     systemPreferences: { getMediaAccessStatus: () => 'granted' },
   };
-  if (request === './audiohub.js' || request === '../audiohub.js') return { loopback: () => true };
+  if (request === './audiohub.js' || request === '../audiohub.js') return { loopback: () => useLoopback };
   return originalLoad.apply(this, arguments);
 };
 const { Stream } = require('../stream.js');
 const { Stream: MeshStream } = require('../mesh/stream.js');
 
 Module._load = originalLoad;
+
+function captureFixture(Class, audio = false) {
+  const server = new EventEmitter();
+  server.current = { os: 'android', transport: 'ip', conn: {} };
+  server.sendToClient = () => {};
+  const displays = new EventEmitter();
+  let target = { id: 2, label: 'TwinDesk virtual display', pixelWidth: 2160, pixelHeight: 1600, hz: 60 };
+  displays.target = () => target;
+  const stream = new Class(server, displays, () => ({ bitrateMbps: 12, sharing: { on: true, audio } }),
+    { release() {}, loopback() {}, acquire: async () => true });
+  return { stream, reshape(width, height) {
+    target = { ...target, pixelWidth: width, pixelHeight: height };
+    displays.emit('change');
+  } };
+}
+
+const starts = (win) => win.sent.filter(({ ch }) => ch === 'start').map(({ msg }) => [msg.width, msg.height]);
+
+test('reshaping the same display waits for the pending page and reuses the loaded window', async () => {
+  for (const Class of [Stream, MeshStream]) {
+    const { stream, reshape } = captureFixture(Class);
+    let loaded;
+    captureLoad = () => new Promise((resolve) => { loaded = resolve; });
+    const initial = stream.restart('sharing on');
+    const win = stream.win;
+    try {
+      reshape(2256, 2504);
+      await new Promise(setImmediate);
+      assert.deepEqual(starts(win), [], 'no start IPC before capture.html has loaded');
+      loaded();
+      await initial;
+      await new Promise(setImmediate);
+      assert.deepEqual(starts(win), [[2256, 2504]], 'the first start uses the current size');
+      reshape(2504, 2256);
+      await new Promise(setImmediate);
+      assert.equal(stream.win, win);
+      assert.equal(win.isDestroyed(), false);
+      assert.deepEqual(starts(win), [[2256, 2504], [2504, 2256]]);
+    } finally {
+      loaded();
+      captureLoad = null;
+    }
+  }
+});
+
+test('a killed capture and a failed reload are discarded, then sharing starts on a clean page', async () => {
+  try {
+    for (const Class of [Stream, MeshStream]) {
+      captureLoad = null;
+      const { stream } = captureFixture(Class, true);
+      useLoopback = false; // The helper-audio load must reach the same retry path.
+      await stream.restart('sharing on');
+      const original = stream.win;
+      const n = windows.length;
+      let failed;
+      captureLoad = () => {
+        if (failed) return Promise.resolve();
+        failed = stream.win;
+        return Promise.reject(Object.assign(new Error('ERR_FAILED (-2)'), { code: 'ERR_FAILED' }));
+      };
+      original.webContents.emit('render-process-gone', {}, { reason: 'killed' });
+      try {
+        assert.equal(original.isDestroyed(), true);
+        assert.ok(stream.retryTimer, 'the killed renderer schedules a retry');
+        // Drive each scheduled retry directly so the test also covers Direct's backoff.
+        await stream.restart('retry');
+        assert.equal(failed.isDestroyed(), true);
+        assert.ok(stream.retryTimer, 'ERR_FAILED schedules another attempt');
+        await stream.restart('retry');
+        assert.equal(windows.length, n + 2);
+        assert.equal(path.basename(stream.win.file), 'capture.html');
+        assert.deepEqual(starts(stream.win), [[2160, 1600]]);
+        assert.deepEqual(starts(failed), []);
+      } finally {
+        stream.stop();
+        clearTimeout(stream.dropTimer);
+      }
+    }
+  } finally {
+    captureLoad = null;
+    useLoopback = true;
+  }
+});
 
 test('passes selected display, bounded dimensions and audio to the capture window', async () => {
   for (const Class of [Stream, MeshStream]) {

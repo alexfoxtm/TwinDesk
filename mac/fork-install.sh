@@ -639,6 +639,7 @@ restore_installed_app() {
       n=$((n + 1))
       [ "$n" -le 100 ] || fail "${why}; too many partial copies in ${archived}; previous app is at ${previous}"
     done
+    require_main_stopped
     if ! mv "$installed_path" "$partial"; then
       fail "${why}; could not move the partial copy; it is at ${installed_path}; previous app is at ${previous}"
     fi
@@ -646,6 +647,7 @@ restore_installed_app() {
   if [ ! -e "$previous" ]; then
     fail "${why}; previous app is not in the archive at ${previous}"
   fi
+  require_main_stopped
   if ! mv "$previous" "$installed_path"; then
     fail "${why}; could not put the previous app back; it is at ${previous}"
   fi
@@ -682,9 +684,38 @@ wait_for_main() {
   done
 }
 
+require_main_stopped() {
+  collect_main_pids
+  [ "${#MAIN_PIDS[@]}" -eq 0 ] || fail "mac: main process is running (pid ${MAIN_PIDS[*]}); refusing to replace the app"
+}
+
+verify_mac_launch() {
+  local old_pids="$1" started pid build
+  started=$(date +%s)
+  while :; do
+    collect_main_pids
+    if [ "${#MAIN_PIDS[@]}" -eq 1 ]; then
+      pid=${MAIN_PIDS[0]}
+      case " $old_pids " in
+        *" $pid "*) fail "mac: launch still shows the previous pid $pid" ;;
+      esac
+      # collect_main_pids matches the main executable of this exact bundle.
+      build=$(plutil -extract CFBundleVersion raw "${main_bin%/MacOS/*}/Info.plist") ||
+        fail "mac: could not read CFBundleVersion for pid $pid"
+      [ "$build" = "$fork_build" ] || fail "mac: pid $pid is running build $build, expected $fork_build"
+      if pid_still_main "$pid"; then
+        step "mac: confirmed new main process (pid $pid, CFBundleVersion $build)"
+        return 0
+      fi
+    fi
+    [ "$(( $(date +%s) - started ))" -lt "$QUIT_TIMEOUT" ] || fail "mac: could not confirm the new main process after ${QUIT_TIMEOUT}s"
+    sleep "$POLL_INTERVAL"
+  done
+}
+
 install_mac() {
   local built installed dest quit_apple
-  local quit_attempts archived_dir moved_aside waiting pid
+  local quit_attempts archived_dir moved_aside waiting pid old_pids=""
   built="$ROOT/mac/dist/${app_name}"
   installed="${APPLICATIONS%/}/${app_name}"
   # "is running" does not launch the app. A bare "tell application id … to quit" does.
@@ -706,6 +737,7 @@ install_mac() {
     would ditto "$built" "$installed"
     would codesign --verify --deep --strict "$installed"
     would open "$installed"
+    step "mac: would confirm the new main process and read its CFBundleVersion"
     return 0
   fi
   [ -e "$built" ] || fail "built app not found at ${built}"
@@ -723,6 +755,7 @@ install_mac() {
     if [ "$quit_attempts" -ge 2 ]; then
       fail "app ${bundle_id} is still running after two quits (${QUIT_TIMEOUT}s each); left it in place"
     fi
+    old_pids="$old_pids ${MAIN_PIDS[*]}"
     quit_attempts=$((quit_attempts + 1))
     CURRENT_STEP="mac: quit ${bundle_id}"
     if [ "$quit_attempts" -eq 1 ]; then
@@ -750,12 +783,13 @@ install_mac() {
     CURRENT_STEP="mac: move installed app aside"
     step "mac: moving installed app to ${dest}"
     mkdir -p "$dest"
+    require_main_stopped
     mv "$installed" "${dest}/"
     moved_aside=1
   fi
   CURRENT_STEP="mac: ditto to ${APPLICATIONS}"
-  # Nothing here may stop the script before ditto: the previous app is already moved aside.
   step "mac: installing into ${APPLICATIONS}" || true
+  require_main_stopped
   # ditto copies the contents of a source folder, so the destination is the app itself.
   if ! ditto "$built" "$installed" >>"$LOG" 2>&1; then
     if [ "$moved_aside" -eq 1 ]; then
@@ -775,8 +809,10 @@ install_mac() {
   fi
   step "mac: installed signature ok"
   CURRENT_STEP="mac: open"
+  require_main_stopped
   open "$installed" >>"$LOG" 2>&1
-  step "mac: opened ${installed}"
+  CURRENT_STEP="mac: confirm launch"
+  verify_mac_launch "$old_pids"
 }
 
 resolve_adb() {

@@ -123,6 +123,11 @@ gives it an app display).
   the configuration, whatever mode macOS then shows), macOS shows another mode, or the new size does not
   fit, the helper makes the display again as before and logs why. Every slot 0 reply carries `modeApplied`; the Mac keeps the size as done only when it is
   true, so the next apply asks for it again.
+- **Capture recovery** (`mac/stream.js`, `mac/mesh/stream.js`): a reshape restarts the stream at the new
+  size using the same healthy capture window. If its page is loading, the newest session waits for it
+  before sending the start message. A killed renderer or failed page load retires that window. While the
+  share is still requested, the retry loads `capture.html` in a fresh window. The Mac popup likewise
+  retries a failed `hud.html` load in a fresh window and replays a killed visible popup once.
 - **Capability**: the Mac sends `extendFill: true` in `screen.state`. A viewer that sees it may send its
   new pane while sharing (rotation, fold, Split View). An older Mac does not send it, and the viewer
   keeps holding its size during a fold, as before.

@@ -44,7 +44,8 @@ class BrowserWindow {
     this.destroyed = false;
     this.visible = false;
     this.messages = [];
-    this.webContents = { send: (_ch, msg) => this.messages.push(msg) };
+    this.webContents = new EventEmitter();
+    this.webContents.send = (_ch, msg) => this.messages.push(msg);
     windows.push(this);
   }
   loadFile() {
@@ -143,6 +144,23 @@ test('a popup whose page fails to load does not leave its window behind', async 
   } finally {
     loadGate = null;
   }
+});
+
+test('a killed popup is replayed once in a new window', async () => {
+  const hud = new Hud(() => ({ app: { hud: true } }));
+  await hud.show('home', 'back');
+  const first = hud.win;
+  first.webContents.emit('render-process-gone', {}, { reason: 'killed' });
+  await new Promise(setImmediate);
+  const second = hud.win;
+  assert.equal(first.destroyed, true);
+  assert.notEqual(second, first);
+  assert.equal(second.visible, true);
+  assert.deepEqual(second.messages, [{ kind: 'home', text: 'back', sub: '' }]);
+  second.webContents.emit('render-process-gone', {}, { reason: 'killed' });
+  await new Promise(setImmediate);
+  assert.equal(second.destroyed, true);
+  assert.equal(hud.win, null, 'the same popup can only be replayed once');
 });
 
 test('closing the session does not destroy a popup whose page is still loading', async () => {

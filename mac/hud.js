@@ -58,8 +58,14 @@ class Hud {
     this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     this.win.setContentProtection(true); // never in a screen share or Monitor 2
     const win = this.win;
+    win.webContents.on('render-process-gone', (_event, details) => {
+      if (this.win !== win) return;
+      console.log(`[hud] window gone: ${details.reason}`);
+      const replay = this.replay;
+      this._forget();
+      if (replay && !this._showChain) replay();
+    });
     this.ready = win.loadFile(path.join(__dirname, 'hud.html'), { query: { language: I18n.resolveLanguage((this.getSettings().ui || {}).language, app.getLocale()) } })
-      // The files replaced under a running app (a package upgrade): no card rather than a crash report.
       .catch((e) => {
         if (this.win === win) this._forget();
         console.log('[hud] ' + (e && e.message));
@@ -71,6 +77,9 @@ class Hud {
     // A page that failed to load leaves a live window behind: close it with the reference.
     const w = this.win;
     this.win = null;
+    this.replay = null;
+    clearTimeout(this.timer);
+    this.timer = null;
     try { if (w && !w.isDestroyed()) w.destroy(); } catch (_) { /* already gone */ }
     this.ready = null;
   }
@@ -81,27 +90,32 @@ class Hud {
   show(kind, text, sub = '') {
     const big = kind === 'linkOn' || kind === 'linkOff';
     if (this.getSettings().app.hud === false && !big && kind !== 'lock') return Promise.resolve(); // the on/off card and the lock always show
+    return this._queueShow(kind, text, sub, false);
+  }
+
+  _queueShow(kind, text, sub, replayed) {
     // A popup asked while the idle timer is pending must not be destroyed by it, including
     // one that is still queued behind a popup whose page is loading.
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
     // The first of a burst starts now, so its window exists before this returns. A later one
     // waits until that show has finished, which keeps them in order.
-    const run = () => this._show(kind, text, sub);
+    const run = () => this._show(kind, text, sub, replayed);
     const next = this._showChain ? this._showChain.then(run, run) : run();
-    const settled = next.then(() => {}, () => {});
-    this._showChain = settled;
-    settled.then(() => { if (this._showChain === settled) this._showChain = null; });
+    this._showChain = next;
+    const clear = () => { if (this._showChain === next) this._showChain = null; };
+    next.then(clear, clear);
     return next;
   }
 
-  async _show(kind, text, sub = '') {
+  async _show(kind, text, sub = '', replayed = false) {
     const big = kind === 'linkOn' || kind === 'linkOff';
     if (this.getSettings().app.hud === false && !big && kind !== 'lock') return;
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
     clearTimeout(this.timer);
     this.timer = null;
+    this.replay = null;
     try {
       await this._ensure();
     } catch {
@@ -119,8 +133,10 @@ class Hud {
     this.win.setBounds({ x: Math.round(d.x + (d.width - w) / 2), y: Math.round(y), width: w, height: h });
     this.win.webContents.send('hud', { kind, text, sub });
     this.win.showInactive();
+    this.replay = replayed ? null : () => this._queueShow(kind, text, sub, true);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
+      this.replay = null;
       if (this.win && !this.win.isDestroyed()) this.win.webContents.send('hud', { kind: 'hide' });
       this.timer = setTimeout(() => {
         if (this.win && !this.win.isDestroyed()) this.win.hide();

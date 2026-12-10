@@ -73,6 +73,9 @@ exit 1
   // A wrong destination shows up in the tree; a bare "exit 0" would hide it.
   write(path.join(bin, 'ditto'), `${header}
 if [ "$#" -lt 2 ]; then echo 'ditto: need src and dest' >&2; exit 1; fi
+mainbin=$(cat "$STUB_DIR/main-bin")
+listing=$(ps -axo pid=,command=) || exit 1
+if [[ "$listing" == *" $mainbin"* ]]; then echo 'ditto: main process is running' >&2; exit 1; fi
 mkdir -p "$2"
 cp -R "$1"/. "$2"/
 if [ -n "\${STUB_DITTO_FAIL:-}" ]; then exit 1; fi
@@ -86,7 +89,9 @@ sed -n "s/^$2=//p" "$4"
 [ "$1" = dump ] && [ "$2" = badging ] && [ -f "$3" ] || exit 1
 printf "package: name='io.github.alexfoxtm.twindesk.android' versionCode='%s' versionName='3.2.1'\\n" "\${STUB_APK_VERSION_CODE:-100074}"
 `, 0o755);
-  write(path.join(bin, 'open'), `${header}exit 0\n`, 0o755);
+  write(path.join(bin, 'open'), `${header}
+printf '%s\\n' "\${STUB_LAUNCH_PID-6262}" > "$STUB_DIR/launched"
+`, 0o755);
   write(path.join(bin, 'codesign'), `${header}
 if [ -n "\${STUB_CODESIGN_INSTALL_FAIL:-}" ]; then
   last=""
@@ -147,6 +152,11 @@ approot=\${mainbin%/Contents/MacOS/*}
 helper="\$approot/Contents/Frameworks/TwinDesk Helper (Renderer).app/Contents/MacOS/TwinDesk Helper (Renderer)"
 print_helper() { printf '  5151 %s\\n' "\$helper"; }
 print_main() { printf '  %s %s\\n' "\$1" "\$mainbin"; }
+if [ -s "$STUB_DIR/launched" ]; then
+  print_main "$(cat "$STUB_DIR/launched")"
+  print_helper
+  exit 0
+fi
 next_n() {
   n=0
   if [ -f ${shellQuote(path.join(stubDir, 'ps.count'))} ]; then n=$(cat ${shellQuote(path.join(stubDir, 'ps.count'))}); fi
@@ -176,6 +186,11 @@ case "\$mode" in
     if [ "\$n" -eq 1 ]; then print_main 4242
     elif [ "\$n" -ge 3 ]; then print_main 7777
     fi
+    print_helper
+    exit 0
+    ;;
+  before-copy)
+    if [ ! -e "$approot" ]; then print_main 7777; fi
     print_helper
     exit 0
     ;;
@@ -406,6 +421,7 @@ function main() {
     assert.equal(fs.existsSync(path.join(waited.applications, 'Contents')), false);
     assert.equal(fs.existsSync(path.join(waited.applications, 'TwinDesk Fork.app/MARKER')), false);
     assert.match(result.stdout, /main process exited/);
+    assert.match(result.stdout, /confirmed new main process \(pid 6262, CFBundleVersion 74\)/);
   } finally {
     fs.rmSync(waited.tmp, { recursive: true, force: true });
   }
@@ -429,6 +445,23 @@ function main() {
     assert.equal(fs.existsSync(path.join(stuck.root, 'mac/dist/TwinDesk Fork.app/Contents/MacOS/TwinDesk')), true);
   } finally {
     fs.rmSync(stuck.tmp, { recursive: true, force: true });
+  }
+
+  const relaunched = makeCheckout();
+  try {
+    placeBuiltApp(relaunched);
+    placeInstalled(relaunched);
+    commitApk(relaunched);
+    write(path.join(relaunched.stubDir, 'ps.mode'), 'before-copy');
+    const result = run(relaunched, ['--skip-android', '--skip-mac']);
+    assert.notEqual(result.status, 0);
+    assert.equal(called(callsOf(relaunched.calls), 'ditto').length, 0, 'a main process appeared before the copy');
+    assert.match(result.stderr, /main process is running \(pid 7777\)/);
+    assert.equal(called(callsOf(relaunched.calls), 'open').length, 0);
+    const archived = path.join(relaunched.root, 'mac/dist/previous-before-aaaaaaaa/installed/TwinDesk Fork.app/MARKER');
+    assert.equal(fs.readFileSync(archived, 'utf8'), 'installed');
+  } finally {
+    fs.rmSync(relaunched.tmp, { recursive: true, force: true });
   }
 
   const emulator = makeCheckout();

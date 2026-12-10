@@ -49,9 +49,8 @@ class SelfUpdate {
     this.kind = this._kind();
   }
 
-  // Quit for the new version. Something can hold the app open (a window that cancels its close, a
-  // system dialog in front): the Mac's swap went ahead after two minutes, the new version couldn't start
-  // beside this one, and was put back. So, if it's still running a while after being asked, it exits.
+  // A window or system dialog can hold the app open. Exit after a grace period so the updater
+  // can finish waiting for this process before it swaps the bundle.
   _quit() {
     setTimeout(() => this.app.quit(), this.quitMs);
     const t = setTimeout(() => {
@@ -209,20 +208,31 @@ class SelfUpdate {
     const marker = this.markerFile();
     const note = this.failedFile();
     const script = [
-      'pid="$1"; app="$2"; new="$3"; marker="$4"; note="$5"; ver="$6"; old="$app.old-$$"',
+      'pid="$1"; app="$2"; new="$3"; marker="$4"; note="$5"; ver="$6"; bin="$7"; old="$app.old-$$"',
+      'main_pids() {',
+      '  listing=$(ps -axww -o pid=,command=) || return 1',
+      '  printf "%s\\n" "$listing" | TD_UPDATE_BIN="$bin" awk \'',
+      '    { pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); bin = ENVIRON["TD_UPDATE_BIN"] }',
+      '    $0 == bin || index($0, bin " ") == 1 { print pid }',
+      "  '",
+      '}',
+      'main_stopped() { pids=$(main_pids) && [ -z "$pids" ]; }',
       'i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done',
+      'if kill -0 "$pid" 2>/dev/null || ! main_stopped; then exit 1; fi',
       'if ! mv "$app" "$old"; then rm -rf "$new"; open "$app"; exit 0; fi',
-      'if ! mv "$new" "$app"; then mv "$old" "$app"; rm -rf "$new"; open "$app"; exit 0; fi',
+      'main_stopped || exit 1',
+      'if ! mv "$new" "$app"; then main_stopped || exit 1; mv "$old" "$app"; rm -rf "$new"; open "$app"; exit 0; fi',
       'rm -f "$marker"',
       'open "$app"',
       `i=0; while [ ! -f "$marker" ] && [ $i -lt ${Math.round(STARTED_MS / 200)} ]; do sleep 0.2; i=$((i+1)); done`,
       'if [ -f "$marker" ]; then rm -rf "$old"; exit 0; fi',
-      'pkill -f "$app/Contents/MacOS/" 2>/dev/null; sleep 2',
-      'rm -rf "$app.failed"; mv "$app" "$app.failed" && mv "$old" "$app" && rm -rf "$app.failed"',
+      'pids=$(main_pids) || exit 1; if [ -n "$pids" ]; then kill $pids 2>/dev/null; fi',
+      'i=0; until main_stopped; do [ $i -lt 50 ] || exit 1; sleep 0.2; i=$((i+1)); done',
+      'rm -rf "$app.failed"; main_stopped && mv "$app" "$app.failed" && main_stopped && mv "$old" "$app" && rm -rf "$app.failed" || exit 1',
       'echo "$ver" > "$note"',
       'open "$app"',
     ].join('\n');
-    const p = spawn('/bin/sh', ['-c', script, 'twindesk-update', String(process.pid), app, staged, marker, note, String(version || '')], { detached: true, stdio: 'ignore' });
+    const p = spawn('/bin/sh', ['-c', script, 'twindesk-update', String(process.pid), app, staged, marker, note, String(version || ''), process.execPath], { detached: true, stdio: 'ignore' });
     p.unref();
     this.log(`swapping in ${version} at ${app} after quitting`);
     this._quit();
