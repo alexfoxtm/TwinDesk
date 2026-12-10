@@ -266,6 +266,24 @@ async function arrived(to, id, p) {
     }
   }
 
+  // A proposed resume waits for file.resume: data arriving first must not shorten the file.
+  {
+    const f = { id: 'wait', tmp: path.join(dir, 'wait.part'), size: 4096, got: 0, seq: 0, proposed: ['a'.repeat(64)], resumeOk: false };
+    fs.writeFileSync(f.tmp, Buffer.alloc(1024));
+    const restarts = [];
+    const hook = receiverHook({ find: (id) => (id === 'wait' ? f : null), open: () => true, end() {}, fail() {}, restart: (x) => restarts.push(x) });
+    let settled = null;
+    const p = hook.target('wait', 4096, () => true).then((v) => { settled = v; return v; });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(settled, null, 'the target waits for the control message');
+    f.resumeOk = true;
+    f.have = f.proposed;
+    for (const wake of f.resumeWaiters.splice(0)) wake(true);
+    const where = await p;
+    assert.deepStrictEqual(where.have, f.have, 'the verified ranges reach the engine');
+    assert.deepStrictEqual(restarts, []);
+  }
+
   // An app without fx2 (an older one): welcome has no fx2, everything goes the fx way.
   for (const opts of [{ guestFx2: false }, { hostFx2: false }]) {
     const { host, guest, close } = await pair(opts);
@@ -273,6 +291,8 @@ async function arrived(to, id, p) {
       assert.ok(!guest.fx.usable2() && !host.fx.usable2(), 'no fx2');
       const k = Object.keys(opts)[0];
       const p = file(`old-${k}.bin`, 1024 * 1024);
+      // An announced offset never reaches the fx path, which starts at byte 0.
+      await assert.rejects(guest.fx.send(`${k}0`, p, fs.statSync(p).size, () => {}, ['h']), (e) => e.early);
       await send(guest, host, `${k}1`, p);
       assert.strictEqual((await arrived(host, `${k}1`, p)).verified, false);
       await send(host, guest, `${k}2`, p);

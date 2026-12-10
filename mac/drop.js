@@ -304,6 +304,7 @@ class Drop extends EventEmitter {
         },
         end: (t) => this._end({ id: t.id, sha256: '' }),
         fail: (t, why) => this._abort(t.id, why, true),
+        restart: (t) => this._restart(t),
       }));
     }
     this.expected = new Map(); // batch (fclip id) -> dir chosen when this Mac pasted
@@ -351,7 +352,7 @@ class Drop extends EventEmitter {
     };
     on(P.T.FILE_CHUNK, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._chunk(m); });
     on(P.T.FILE_END, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._end(m); });
-    on(P.T.FILE_RESUME, (m) => this._resume(m));
+    on(P.T.FILE_RESUME, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._resume(m); });
     on(P.T.FILE_CANCEL, (m, ctx, ws) => {
       const batch = typeof m.batch === 'string' && m.batch ? m.batch : undefined;
       if (batch !== undefined) {
@@ -997,9 +998,9 @@ class Drop extends EventEmitter {
     if (m.seq !== t.seq || (typeof m.data !== 'string' && !Buffer.isBuffer(m.data))) return this._abort(m.id, 'chunks out of order', true);
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
     if (t.got + buf.length > t.size) return this._abort(m.id, 'more data than offered', true);
-    if (t.proposed && !t.checked) { // the first byte repeats where it starts: not ours = start over
+    if (t.proposed && !t.checked) { // the first byte repeats where it starts: no file.resume, or not ours = start over
       t.checked = true;
-      if (Number(m.off) !== t.expectedOff) this._restart(t);
+      if (!t.resumeOk || Number(m.off) !== t.expectedOff) this._restart(t);
     }
     this._write(t, buf);
     t.hash.update(buf);
@@ -1059,7 +1060,9 @@ class Drop extends EventEmitter {
     try { fs.closeSync(t.fd); } catch (e) { t.err = t.err || e; }
     t.fd = null;
     if (t.err) return this._abort(t.id, t.err.message, true);
-    const got = t.got + (t.resumeOk ? t.resume.off : 0);
+    // fx2 adopts the file with got already at its full size; the resume offset is only missing on
+    // the chunk path, where got counts the bytes after it.
+    const got = t.got + (t.resumeOk && !t.fx2 ? t.resume.off : 0);
     if (got !== t.size || (!t.verified && String(m.sha256).toLowerCase() !== digest)) {
       return this._abort(t.id, got !== t.size ? 'size mismatch' : 'checksum mismatch', true);
     }
@@ -1212,7 +1215,11 @@ class Drop extends EventEmitter {
   // The files of a batch that got bytes but did not finish: complete leading ranges, hashed from
   // the staged bytes on disk, with their stage kept for the continuation.
   _partialRecord(t, b) {
-    if (!t || t.settled || t.discarded || !t.stage || !t.tmp || t.fd === null || !(t.got > 0)) return null;
+    if (!t || t.settled || t.discarded || !t.stage || !t.tmp || t.fd === null) return null;
+    // fx2 truncates the tmp to its full size up front: its length says nothing. The engine's
+    // per-range hashes are what actually arrived.
+    const fx2Hashes = t.fx2 && Array.isArray(t.rangeHashes) ? t.rangeHashes : null;
+    if (!(t.got > 0) && !(fx2Hashes && fx2Hashes.some((h) => typeof h === 'string'))) return null;
     const ranges = plan(t.size);
     let len = 0;
     try { len = fs.fstatSync(t.fd).size; } catch (_) { return null; }
@@ -1220,7 +1227,7 @@ class Drop extends EventEmitter {
     const whole = crypto.createHash('sha256');
     const buf = Buffer.allocUnsafe(1024 * 1024);
     let k = 0;
-    while (k < ranges.length && ranges[k].off + ranges[k].len <= len) {
+    while (k < ranges.length && (fx2Hashes ? typeof fx2Hashes[k] === 'string' : ranges[k].off + ranges[k].len <= len)) {
       const r = ranges[k];
       const h = crypto.createHash('sha256');
       let left = r.len;
@@ -1235,7 +1242,7 @@ class Drop extends EventEmitter {
         left -= n;
       }
       if (left) break;
-      hashes.push(h.digest('hex'));
+      hashes.push(fx2Hashes ? fx2Hashes[k] : h.digest('hex'));
       k++;
     }
     if (!k || k >= ranges.length) return null;
@@ -1262,13 +1269,15 @@ class Drop extends EventEmitter {
   // offset, or no message before the first byte) restarts the file from 0.
   _resume(m) {
     const t = this.active.get(m.id);
-    if (!t || !t.proposed) return;
-    if (Number(m.off) === t.expectedOff) {
+    if (!t || !t.proposed || t.checked) return; // the first byte already decided
+    const ok = Number(m.off) === t.expectedOff;
+    if (ok) {
       t.have = t.proposed;
       t.resumeOk = true;
-      return;
+    } else {
+      this._restart(t);
     }
-    this._restart(t);
+    for (const wake of t.resumeWaiters?.splice(0) || []) wake(ok);
   }
 
   _restart(t) {

@@ -376,6 +376,9 @@ class Engine {
         if (this.incoming.get(id) !== f && this.pulls.get(id) !== f) return;
         f.reqs.delete(src);
         f.hashes[r.i] = hex;
+        // What actually arrived, per range: a partial's record is made from these, not from the
+        // file's length (it was truncated to its full size up front).
+        this.post({ ev: 'range', id, i: r.i, hash: hex });
         if (ok) ok();
         if (--f.left === 0) this._received(id, f);
       }, (e) => this._failed(id, 'recv', e));

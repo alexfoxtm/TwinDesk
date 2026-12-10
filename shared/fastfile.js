@@ -90,6 +90,10 @@ class FastFiles {
       this.fx2.doneRecv = (id, hashes) => this._got2(id, hashes);
       this.fx2.failedRecv = (id, isEarly, message) => this._recvFailed2(id, isEarly, message);
       this.fx2.bytesRecv = (id, n) => this._progress2(id, n);
+      this.fx2.rangeRecv = (id, i, hash) => {
+        const r = this.in2.get(id);
+        if (r?.hook?.range) try { r.hook.range(id, i, hash); } catch (_) { /* the receiver's */ }
+      };
     }
     this.arriving = new Map(); // id -> {seq, parts, size, held, stream}
     this.outgoing = new Map(); // id -> host: {path, size, onBytes, resolve, reject, timer, res?}; guest: {req}
@@ -313,15 +317,21 @@ class FastFiles {
     if (this.outgoing.has(id) || this.out2.has(id)) return Promise.reject(new Error('file is already transferring'));
     const s = this.o.session();
     if (!s || !s.token) return Promise.reject(early('no fast files'));
+    const resumed = Array.isArray(have) && have.length > 0;
     if (this.usable2()) {
       return this._send2(s, id, path, size, onBytes, have).catch((e) => {
         if (!e.early) throw e;
         this.broken2 = true;
         this.why2 = e.message;
-        this._fellBack('fx2', 'fx', e.message);
+        this._fellBack('fx2', resumed ? 'file.chunk' : 'fx', e.message);
+        // The fx path starts at byte 0: a receiver told an offset would keep its partial and
+        // append from the start. The chunk path honours the offset, so let the caller use it.
+        if (resumed) throw e;
         return this.send(id, path, size, onBytes, have);
       });
     }
+    // The fx path cannot resume: never let it follow an announced offset.
+    if (resumed) return Promise.reject(early('the fx path cannot resume'));
     return s.host ? this._offerPull(id, path, size, onBytes) : this._put(s, id, path, size, onBytes);
   }
 
@@ -777,7 +787,22 @@ function streamReady(out) {
 // {tmp, size, got, seq, out?} while it waits for bytes, else null; o.open?(f) -> false when it
 // can't create the file (one opened only with its first chunk); o.end(f) -> as file.end with a
 // checksum that matches (f.verified is set: the hashes were checked by fastfile.js); o.fail(f, why);
-// o.progress?(f, n).
+// o.progress?(f, n); o.restart?(f) -> drop a partial the sender did not resume.
+// The control message and the data connection are separate sockets: a proposed resume waits here
+// for file.resume (or its restart) instead of shortening the file to the ranges that came later.
+const RESUME_WAIT_MS = 3000;
+function waitForResume(f) {
+  return new Promise((resolve) => {
+    const done = (ok) => { clearTimeout(timer); resolve(ok); };
+    const timer = setTimeout(() => {
+      const i = f.resumeWaiters.indexOf(done);
+      if (i >= 0) f.resumeWaiters.splice(i, 1);
+      resolve(false);
+    }, RESUME_WAIT_MS);
+    if (timer.unref) timer.unref();
+    (f.resumeWaiters || (f.resumeWaiters = [])).push(done);
+  });
+}
 function receiverHook(o) {
   const find = (id) => { try { return o.find(id) || null; } catch (_) { return null; } };
   return {
@@ -787,13 +812,23 @@ function receiverHook(o) {
       if (o.open && !o.open(f)) return null;
       if (f.out && !(await streamReady(f.out))) return null; // its own open goes first: the engine's doesn't truncate
       if (!live() || find(id) !== f || f.got || f.seq) return null;
+      if (f.proposed && !f.resumeOk) {
+        const ok = await waitForResume(f);
+        if (!live() || find(id) !== f) return null;
+        if (!ok && !f.resumeOk && o.restart) o.restart(f);
+      }
       f.fx2 = true;
+      if (f.have && f.have.length && !f.rangeHashes) f.rangeHashes = f.have.slice();
       const where = o.path ? o.path(f) : f.tmp; // path: somewhere else while it lands (windows/dragrecv.js)
       return f.have && f.have.length ? { path: where, have: f.have } : where;
     },
     untarget(id) {
       const f = find(id);
       if (f) f.fx2 = false;
+    },
+    range(id, i, hash) {
+      const f = find(id);
+      if (f && Number.isInteger(i) && i >= 0) (f.rangeHashes || (f.rangeHashes = []))[i] = hash;
     },
     progress(id, n) {
       const f = find(id);

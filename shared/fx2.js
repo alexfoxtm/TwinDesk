@@ -42,6 +42,7 @@ class Fx2 extends EventEmitter {
     this.failedRecv = null; // (id, early, message) for a file we receive that we didn't ask the engine for
     this.doneRecv = null; // (id, hashes)
     this.bytesRecv = null; // (id, n)
+    this.rangeRecv = null; // (id, i, hash) a range that actually arrived
     this.tokens = { list: [], plain: [] };
     this.needs = new Set();
     this.running = false; // the engine started (or starting)
@@ -335,6 +336,9 @@ class Fx2 extends EventEmitter {
       case 'bytes':
         if (j && j.onBytes) j.onBytes(m.n);
         else if (m.dir === 'recv' && this.bytesRecv) this.bytesRecv(m.id, m.n);
+        return;
+      case 'range':
+        if (this.rangeRecv) this.rangeRecv(m.id, m.i, m.hash);
         return;
       case 'done':
         if (j) {
