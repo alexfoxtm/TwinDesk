@@ -1067,7 +1067,7 @@
   "Use the stylus as a drawing tablet on {name}, with pressure, tilt, eraser and side button. Touch is ignored while the pen is near. When off, the stylus acts as a mouse.": "Kalemi {name} için basınç, eğim, silgi ve yan düğmeyle çizim tableti olarak kullanın. Kalem yakınken dokunma yok sayılır. Kapalıyken kalem fare gibi davranır.",
   "Use this device as a display for {name}, either mirroring its screen or extending it.": "Bu cihazı {name} için ekranını yansıtarak ya da genişleterek ekran olarak kullanın.",
   "Use this device as {name}’s touchpad and keyboard, an air mouse, a presentation remote, a gamepad, or to type by voice.": "Bu cihazı {name} için dokunmatik yüzey ve klavye, hava faresi, sunum kumandası, oyun kumandası olarak veya sesle yazmak için kullanın.",
-  "Use this {device}’s camera on {name}, in TwinDesk or in any app.": "Bu cihazın kamerasını {name} üzerinde, TwinDesk’te veya herhangi bir uygulamada kullanın.",
+  "Use this {device}’s camera on {name}, in TwinDesk or in any app.": "{device} kamerasını {name} üzerinde, TwinDesk’te veya herhangi bir uygulamada kullanın.",
   "Use this phone as a Bluetooth game controller for any computer, without drivers or TwinDesk. ": "Bu telefonu sürücü veya TwinDesk olmadan herhangi bir bilgisayar için Bluetooth oyun kumandası olarak kullanın.",
   "Use wireless debugging instead, or install the full version of TwinDesk from the Phone page on {name}.": "Bunun yerine kablosuz hata ayıklamayı kullanın ya da TwinDesk’in tam sürümünü {name} üzerindeki Telefon sayfasından yükleyin.",
   "Use your computer and phone together as one workspace.": "Bilgisayarınızı ve telefonunuzu tek bir çalışma alanı olarak birlikte kullanın.",
