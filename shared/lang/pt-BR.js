@@ -1199,6 +1199,7 @@
   "Send files": "Enviar arquivos",
   "Send files and folders between your devices, or share a folder.": "Envie arquivos e pastas entre seus dispositivos ou compartilhe uma pasta.",
   "Send files from {me} to {name}": "Enviar arquivos de {me} para {name}",
+  "Send from this computer": "Enviar deste computador",
   "Send from this device": "Enviar deste dispositivo",
   "Send notifications": "Enviar notificações",
   "Send sound": "Enviar som",

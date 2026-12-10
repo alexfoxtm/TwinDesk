@@ -1207,6 +1207,7 @@
   "Send files": "Dateien senden",
   "Send files and folders between your devices, or share a folder.": "Sende Dateien zwischen Geräten und teile Ordner.",
   "Send files from {me} to {name}": "Dateien von {me} an {name} senden",
+  "Send from this computer": "Von diesem Computer senden",
   "Send from this device": "Von diesem Gerät senden",
   "Send notifications": "Mitteilungen senden",
   "Send sound": "Ton senden",
