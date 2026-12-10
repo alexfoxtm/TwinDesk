@@ -606,7 +606,7 @@ window.TwinDeskWeb = { lang: 'tr', messages: {
   "Black screen": "Siyah ekran",
   "End": "Bitir",
   "Hold here and point": "Burayı basılı tutup işaret edin",
-  "Hold the screen and point the {device}: the pointer follows as you turn it · Tap to click · Slide the strip to scroll": "Ekranı basılı tutup {device} cihazını doğrultun: çevirdikçe işaretçi onu izler · Tıklamak için dokunun · Kaydırmak için şeritte kaydırın",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Ekranı basılı tutup {device} cihazını doğrultun: çevirdikçe işaretçi onu izler. Tıklamak için dokunun, sürüklemek için Sol tıkı basılı tutun ve kaydırmak için şeritte kaydırın.",
   "Hold to point": "Basılı tutup işaret et",
   "Next": "Sonraki",
   "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "Sonraki ve Önceki; PowerPoint, Keynote, Google Slaytlar ve PDF'lerde slayt değiştirir · Basılı tutup işaret et, {device} cihazını çevirdikçe işaretçiyi hareket ettirir",

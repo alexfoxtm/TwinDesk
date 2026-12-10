@@ -169,7 +169,7 @@ window.TwinDeskWeb = { lang: 'es', messages: {
   "Hides the browser interface while viewing": "Oculta la interfaz del navegador al ver",
   "History": "Historial",
   "Hold here and point": "Mantén aquí y apunta",
-  "Hold the screen and point the {device}: the pointer follows as you turn it · Tap to click · Slide the strip to scroll": "Mantén pulsada la pantalla y apunta con el {device}: el puntero lo sigue al girarlo · Toca para hacer clic · Desliza la franja para desplazarte",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Mantén pulsada la pantalla y apunta con el {device}: el puntero lo sigue al girarlo. Toca para hacer clic, mantén Clic izquierdo para arrastrar y desliza la franja para desplazarte.",
   "Hold the {device} in landscape. Buttons are mapped to keys on the computer and can be changed under Keys.": "Sujeta el {device} en horizontal. Los botones están asignados a teclas del equipo y se pueden cambiar en Teclas.",
   "Hold to point": "Mantener para señalar",
   "Hold to point the laser": "Mantén para apuntar con el láser",

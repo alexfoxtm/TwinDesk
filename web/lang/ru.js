@@ -606,7 +606,7 @@ window.TwinDeskWeb = { lang: 'ru', messages: {
   "Black screen": "Чёрный экран",
   "End": "Завершить",
   "Hold here and point": "Удерживайте здесь и наводите",
-  "Hold the screen and point the {device}: the pointer follows as you turn it · Tap to click · Slide the strip to scroll": "Удерживайте экран и наводите {device}: указатель следует за его поворотом · Коснитесь, чтобы щёлкнуть · Проведите по полосе для прокрутки",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Удерживайте экран и наводите {device}: указатель следует за его поворотом. Коснитесь, чтобы щёлкнуть, удерживайте «Левый щелчок», чтобы перетащить, и проведите по полосе, чтобы прокрутить.",
   "Hold to point": "Удерживайте для указки",
   "Next": "Далее",
   "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "«Далее» и «Назад» переключают слайды в PowerPoint, Keynote, Google Презентациях и PDF · «Удерживайте для указки» двигает указатель, когда вы поворачиваете {device}",

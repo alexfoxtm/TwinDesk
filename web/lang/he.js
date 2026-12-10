@@ -172,7 +172,7 @@ window.TwinDeskWeb = { lang: 'he', messages: {
   "Hides the browser interface while viewing": "מסתיר את ממשק הדפדפן בזמן הצפייה",
   "History": "היסטוריה",
   "Hold here and point": "החזק כאן והצבע",
-  "Hold the screen and point the {device}: the pointer follows as you turn it · Tap to click · Slide the strip to scroll": "גע והחזק במסך וכוון את {device} זה: הסמן עוקב אחר התנועה · הקש ללחיצה · החלק על הפס לגלילה",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "החזק את המסך וכוון את ה-{device}: הסמן עוקב אחרי הסיבוב. הקש ללחיצה, החזק את הלחיצה השמאלית לגרירה והחלק על הפס לגלילה.",
   "Hold the {device} in landscape. Buttons are mapped to keys on the computer and can be changed under Keys.": "החזק את {device} זה לרוחב. הכפתורים ממופים למקשים במחשב וניתן לשנות אותם תחת מקשים.",
   "Hold to point": "החזק להצבעה",
   "Hold to point the laser": "החזק להצבעת לייזר",

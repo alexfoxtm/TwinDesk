@@ -1965,7 +1965,7 @@
       ]),
       card(tr('Gestures'), [
         row(tr('Trackpad'), tr('Slide to move · Tap to click · Touch and hold to right-click · Two fingers to scroll')),
-        row(tr('Air mouse'), tr('Hold the screen and point the {device}: the pointer follows as you turn it · Tap to click · Slide the strip to scroll', { device: ME.kind })),
+        row(tr('Air mouse'), tr('Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.', { device: ME.kind })),
         row(tr('Presentation'), tr('Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}', { device: ME.kind })),
         row(tr('Gamepad'), tr('Hold the {device} in landscape. Buttons are mapped to keys on the computer and can be changed under Keys.', { device: ME.kind })),
       ]),
