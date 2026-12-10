@@ -60,6 +60,10 @@ const same = (a, b) => {
 
 const normFp = (fp) => String(fp || '').replace(/:/g, '').toLowerCase();
 
+// The hashes a resumed file already has: complete leading ranges, at most all but the last (a whole
+// file is not a transfer). Anything else means none.
+const haveOf = (have, n) => (Array.isArray(have) ? have.slice(0, Math.max(0, n - 1)).filter((h) => typeof h === 'string') : []);
+
 function early(message) {
   const e = new Error(message);
   e.early = true;
@@ -159,7 +163,7 @@ class Engine {
         case 'serve': return this._serve(m);
         case 'put': return this._put(m);
         case 'pull': return this._pull(m);
-        case 'target': return this._target(m.id, m.path);
+        case 'target': return this._target(m.id, m.path, m.have);
         case 'cancel': return this._cancel(m.id, 'Cancelled');
         case 'reset': return this._reset();
       }
@@ -280,7 +284,10 @@ class Engine {
 
   _serve(m) {
     const ranges = plan(m.size);
-    this.serving.set(m.id, { path: m.path, size: Number(m.size), hashes: new Array(ranges.length), left: ranges.length, busy: new Set(), reqs: new Set(), sent: 0, touched: Date.now() });
+    const have = haveOf(m.have, ranges.length);
+    const hashes = new Array(ranges.length);
+    for (let i = 0; i < have.length; i++) hashes[i] = have[i];
+    this.serving.set(m.id, { path: m.path, size: Number(m.size), hashes, left: ranges.length - have.length, busy: new Set(), reqs: new Set(), sent: 0, touched: Date.now() });
     this._arm();
   }
 
@@ -323,7 +330,7 @@ class Engine {
     else go();
   }
 
-  _target(id, path) {
+  _target(id, path, have) {
     const f = this.incoming.get(id);
     if (!f || f.path !== undefined) return;
     if (!path) {
@@ -331,12 +338,19 @@ class Engine {
       for (const req of f.reqs) req.destroy();
       return;
     }
+    const kept = haveOf(have, f.hashes.length);
     try {
       f.fd = fs.openSync(path, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o644);
-      fs.ftruncateSync(f.fd, f.size);
+      // A resumed file keeps the bytes already there; the skipped ranges are not asked for again.
+      if (!kept.length) {
+        fs.ftruncateSync(f.fd, 0); // a partial from a proposal we did not honour goes
+        fs.ftruncateSync(f.fd, f.size);
+      }
     } catch (e) {
       return this._failed(id, 'recv', e, true);
     }
+    for (let i = 0; i < kept.length; i++) f.hashes[i] = kept[i];
+    f.left -= kept.length;
     f.path = path;
     for (const go of f.queue.splice(0)) go();
   }
@@ -405,9 +419,11 @@ class Engine {
 
   _put(m) {
     const ranges = plan(m.size);
-    const o = { reqs: new Set(), hashes: new Array(ranges.length), left: ranges.length, sent: 0 };
+    const have = haveOf(m.have, ranges.length);
+    const o = { reqs: new Set(), hashes: new Array(ranges.length), left: ranges.length - have.length, sent: 0 };
+    for (let i = 0; i < have.length; i++) o.hashes[i] = have[i];
     this.outgoing.set(m.id, o);
-    for (const r of ranges) {
+    for (const r of ranges.slice(have.length)) {
       const req = this._req(m.to, 'PUT', m.id, r, m.size);
       o.reqs.add(req);
       const hash = crypto.createHash('sha256');
@@ -441,16 +457,18 @@ class Engine {
 
   _pull(m) {
     const ranges = plan(m.size);
+    const have = haveOf(m.have, ranges.length);
     let fd;
     try {
       fd = fs.openSync(m.path, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o644);
-      fs.ftruncateSync(fd, Number(m.size));
+      if (!have.length) fs.ftruncateSync(fd, Number(m.size));
     } catch (e) {
       return this._failed(m.id, 'recv', early(e.message), true);
     }
-    const f = { size: Number(m.size), path: m.path, fd, hashes: new Array(ranges.length), left: ranges.length, reqs: new Set(), got: 0 };
+    const f = { size: Number(m.size), path: m.path, fd, hashes: new Array(ranges.length), left: ranges.length - have.length, reqs: new Set(), got: 0 };
+    for (let i = 0; i < have.length; i++) f.hashes[i] = have[i];
     this.pulls.set(m.id, f);
-    for (const r of ranges) {
+    for (const r of ranges.slice(have.length)) {
       const req = this._req(m.to, 'GET', m.id, r, m.size);
       f.reqs.add(req);
       req.setTimeout(IDLE_MS, () => req.destroy(new Error('stalled')));

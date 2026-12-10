@@ -263,22 +263,23 @@ class Fx2 extends EventEmitter {
   }
 
   // Host: the guest GETs it. Guest: PUT it to `to` {host, port, fp, token}. Resolves with the hashes.
-  serve(id, file, size, onBytes) {
+  // have: the leading range hashes it already holds (a resumed transfer): those ranges are not sent.
+  serve(id, file, size, onBytes, have) {
     const p = this._job('send', id, onBytes);
-    this.post({ op: 'serve', id, path: file, size });
+    this.post({ op: 'serve', id, path: file, size, have });
     return p;
   }
 
-  put(id, file, size, to, onBytes) {
+  put(id, file, size, to, onBytes, have) {
     const p = this._job('send', id, onBytes);
-    this.post({ op: 'put', id, path: file, size, to });
+    this.post({ op: 'put', id, path: file, size, to, have });
     return p;
   }
 
   // Guest: GET it from `to` into `file`. Resolves with the hashes.
-  pull(id, file, size, to, onBytes) {
+  pull(id, file, size, to, onBytes, have) {
     const p = this._job('recv', id, onBytes);
-    this.post({ op: 'pull', id, path: file, size, to });
+    this.post({ op: 'pull', id, path: file, size, to, have });
     return p;
   }
 
@@ -326,7 +327,7 @@ class Fx2 extends EventEmitter {
         if (this.port || !this.tls) this._settleWaiters();
         return;
       case 'want': {
-        const submit = (file) => this.post({ op: 'target', id: m.id, path: file || null });
+        const submit = (file, have) => this.post({ op: 'target', id: m.id, path: file || null, have });
         if (this.want) this.want(m.id, m.size, submit);
         else submit(null);
         return;

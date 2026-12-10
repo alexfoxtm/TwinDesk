@@ -22,6 +22,8 @@ const { shell, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const { receiverHook } = require('../shared/fastfile.js');
+const { plan } = require('../shared/fx2-engine.js');
+const { propose } = require('../shared/file-resume.js');
 const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.js');
 const photoSave = require('./photo-save-as.js');
 const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
@@ -54,9 +56,9 @@ const HIGH_WATER = 8 * 1024 * 1024;
 const writes = () => ({ q: Promise.resolve(), pending: 0, err: null, wake: null });
 
 // All of buf at the file's current end.
-function writeAll(fd, buf) {
+function writeAll(fd, buf, position = null) {
   return new Promise((resolve, reject) => {
-    const go = (off) => fs.write(fd, buf, off, buf.length - off, null, (err, n) => {
+    const go = (off) => fs.write(fd, buf, off, buf.length - off, position === null ? null : position + off, (err, n) => {
       if (err) return reject(err);
       if (off + n < buf.length) return go(off + n);
       resolve();
@@ -349,6 +351,7 @@ class Drop extends EventEmitter {
     };
     on(P.T.FILE_CHUNK, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._chunk(m); });
     on(P.T.FILE_END, (m, ctx, ws) => { if (receive(m, ctx, ws)) this._end(m); });
+    on(P.T.FILE_RESUME, (m) => this._resume(m));
     on(P.T.FILE_CANCEL, (m, ctx, ws) => {
       const batch = typeof m.batch === 'string' && m.batch ? m.batch : undefined;
       if (batch !== undefined) {
@@ -677,6 +680,7 @@ class Drop extends EventEmitter {
     if (!segs.length) segs.push(cleanName(m.name));
     const folder = segs.length > 1 ? segs[0] : '';
     let top, topKey, key, staged;
+    let rec = null, resume = null;
     try {
       checkReservedDirectory(b.dir, b.reserved);
       if (!b.dirReady) {
@@ -701,18 +705,43 @@ class Drop extends EventEmitter {
         fs.mkdirSync(parent, { recursive: true });
       }
       const name = segs.at(-1);
-      staged = stageFile(parent, name, false, b.reserved);
-      key = photoSave.pathKey(staged.final);
-      this._reservePath(b, key);
+      // The rest of an interrupted batch: what this rel already has, if it is the same file.
+      rec = b.previous?.files?.get(rel) || null;
+      resume = rec ? propose(rec, { from: source.deviceId, rel, size }) : null;
+      if (resume) {
+        try {
+          const fd = fs.openSync(rec.tmp, 'r+');
+          fs.ftruncateSync(fd, rec.off); // a half range after the boundary goes
+          staged = { final: rec.final, tmp: rec.tmp, stage: rec.stage, fd };
+        } catch (e) { resume = null; }
+      }
+      if (resume) {
+        b.previous.files.delete(rel);
+        key = rec.key;
+        b.reserved.add(key); // its claim is this transfer's now
+      } else {
+        if (rec) { b.previous.files.delete(rel); this._dropRecord(rec); rec = null; }
+        staged = stageFile(parent, name, false, b.reserved);
+        key = photoSave.pathKey(staged.final);
+        this._reservePath(b, key);
+      }
     } catch (e) {
       console.error(`[drop] ${top || b.dir}: ${e.message}`);
       this._batchStep(m.batch, b, false, rel, folder);
       return refuse('not_allowed');
     }
-    const t = { id: m.id, name: segs.at(-1), size, ...staged, key, topKey: topKey || key, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() };
+    const t = { id: m.id, name: segs.at(-1), size, ...staged, key, topKey: topKey || key, top: top || staged.final, rel, folder, batch: m.batch, attempt: b, got: 0, seq: 0, hash: (resume && rec.hash) || crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() };
+    if (resume) {
+      t.resume = { off: rec.off, hashes: resume };
+      t.proposed = resume;
+      t.expectedOff = rec.off;
+      t.pos = rec.off;
+      t.reservation = rec.reservation;
+      rec.used = true;
+    }
     this.active.set(m.id, t);
     b.transfers.add(t);
-    this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
+    this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id, ...(resume ? { resume } : {}) });
     this._changed();
   }
 
@@ -786,16 +815,17 @@ class Drop extends EventEmitter {
 
   _interruptBatch(batch, b, { route = this._batchRoute(), cancelled = false } = {}) {
     if (this.batches.get(batch) !== b) return;
+    const records = cancelled ? null : this._collectPartials(b);
     this._retireBatch(batch, b);
     this._releaseBatchPaths(b);
     let retired = this.retired.get(b.owner);
     if (!retired) this.retired.set(b.owner, retired = new Map());
     receiveHistory.retire(retired, batch, b.kind, b.seen);
-    if (!cancelled) this._keep(batch, b);
+    if (!cancelled) this._keep(batch, b, records);
     else {
       const key = b.cont || batch;
       const previous = this.kept.get(key);
-      if (previous === b.saved || previous === b.previous) this.kept.delete(key);
+      if (previous === b.saved || previous === b.previous) this._dropKept(key);
     }
     if (b.askedGrant && this.asked.open === b.askedGrant) this.asked.clear();
     // A regular Send survives transport promotion on the same authenticated session.
@@ -890,8 +920,9 @@ class Drop extends EventEmitter {
     if (paused) {
       const leaves = new Set([...b.placed.values()].map(({ key }) => key));
       this._releaseBatchPaths(b, leaves);
+      const records = this._collectPartials(b, true);
       for (const t of b.transfers) if (!t.settled) this._discard(t);
-      this._keep(batch, b); // available before a continuation can arrive
+      this._keep(batch, b, records); // available before a continuation can arrive
       if (b.saved) b.saved.pausedPaths = b.reserved;
     }
     const ms = b.askedGrant ? Math.min(VERIFY_MS, Math.max(0, b.askedGrant.until - this.asked.now())) : VERIFY_MS;
@@ -918,7 +949,7 @@ class Drop extends EventEmitter {
         return this._changed();
       }
       if (b.ok < b.count) this._keep(batch, b);
-      else if (b.cont && this.kept.get(b.cont) === b.previous) this.kept.delete(b.cont);
+      else if (b.cont && this.kept.get(b.cont) === b.previous) this._dropKept(b.cont);
       const name = placed.length === 1 ? path.basename(placed[0]) : `${placed.length} items`;
       const where = b.dir.replace(os.homedir(), '~');
       const ok = b.ok === b.count;
@@ -966,6 +997,10 @@ class Drop extends EventEmitter {
     if (m.seq !== t.seq || (typeof m.data !== 'string' && !Buffer.isBuffer(m.data))) return this._abort(m.id, 'chunks out of order', true);
     const buf = (typeof m.data === 'string' ? Buffer.from(m.data, 'base64') : m.data); // a Buffer from fast files (shared/fastfile.js)
     if (t.got + buf.length > t.size) return this._abort(m.id, 'more data than offered', true);
+    if (t.proposed && !t.checked) { // the first byte repeats where it starts: not ours = start over
+      t.checked = true;
+      if (Number(m.off) !== t.expectedOff) this._restart(t);
+    }
     this._write(t, buf);
     t.hash.update(buf);
     t.got += buf.length;
@@ -978,8 +1013,10 @@ class Drop extends EventEmitter {
 
   // Queued after the writes before it; a failed write fails the file at its end.
   _write(t, buf) {
+    const pos = t.proposed ? t.pos : null;
+    if (t.proposed) t.pos += buf.length;
     t.pending += buf.length;
-    t.q = t.q.then(() => (t.err || t.fd === null ? null : writeAll(t.fd, buf).catch((e) => { t.err = e; }))).then(() => {
+    t.q = t.q.then(() => (t.err || t.fd === null ? null : writeAll(t.fd, buf, pos).catch((e) => { t.err = e; }))).then(() => {
       t.pending -= buf.length;
       if (t.pending <= HIGH_WATER / 2) this._wake(t);
     });
@@ -1022,8 +1059,9 @@ class Drop extends EventEmitter {
     try { fs.closeSync(t.fd); } catch (e) { t.err = t.err || e; }
     t.fd = null;
     if (t.err) return this._abort(t.id, t.err.message, true);
-    if (t.got !== t.size || (!t.verified && String(m.sha256).toLowerCase() !== digest)) {
-      return this._abort(t.id, t.got !== t.size ? 'size mismatch' : 'checksum mismatch', true);
+    const got = t.got + (t.resumeOk ? t.resume.off : 0);
+    if (got !== t.size || (!t.verified && String(m.sha256).toLowerCase() !== digest)) {
+      return this._abort(t.id, got !== t.size ? 'size mismatch' : 'checksum mismatch', true);
     }
     if (!t.batch) this.active.delete(t.id);
     if (t.photo) {
@@ -1145,12 +1183,100 @@ class Drop extends EventEmitter {
   }
 
   // A Send files batch not finished: its folders, for the rest.
-  _keep(batch, b) {
+  _keep(batch, b, records = null) {
     if (b.kind !== 'send' || b.saved) return;
     if (b.cont && this.kept.has(b.cont) && this.kept.get(b.cont) !== b.previous) return;
-    b.saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, at: Date.now() };
+    const files = new Map(b.previous?.files || []);
+    for (const [rel, rec] of records || []) files.set(rel, rec);
+    b.saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, files, at: Date.now() };
     this.kept.set(b.cont || batch, b.saved);
-    for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this.kept.delete(k);
+    for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this._dropKept(k);
+  }
+
+  // Forget a kept batch: its kept files' partials go too (they are in memory only).
+  _dropKept(key) {
+    const v = this.kept.get(key);
+    if (!v) return;
+    this.kept.delete(key);
+    for (const rec of v.files?.values() || []) this._dropRecord(rec);
+  }
+
+  _dropRecord(rec) {
+    if (!rec || rec.used) return;
+    rec.used = true;
+    try { fs.rmSync(rec.tmp, { force: true }); } catch (_) { /* gone */ }
+    if (rec.reservation) releasePath(rec.reservation);
+    if (rec.stage) releaseStage(rec.stage);
+  }
+
+  // The files of a batch that got bytes but did not finish: complete leading ranges, hashed from
+  // the staged bytes on disk, with their stage kept for the continuation.
+  _partialRecord(t, b) {
+    if (!t || t.settled || t.discarded || !t.stage || !t.tmp || t.fd === null || !(t.got > 0)) return null;
+    const ranges = plan(t.size);
+    let len = 0;
+    try { len = fs.fstatSync(t.fd).size; } catch (_) { return null; }
+    const hashes = [];
+    const whole = crypto.createHash('sha256');
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let k = 0;
+    while (k < ranges.length && ranges[k].off + ranges[k].len <= len) {
+      const r = ranges[k];
+      const h = crypto.createHash('sha256');
+      let left = r.len;
+      let pos = r.off;
+      while (left > 0) {
+        let n = 0;
+        try { n = fs.readSync(t.fd, buf, 0, Math.min(buf.length, left), pos); } catch (_) { n = 0; }
+        if (!n) break;
+        h.update(buf.subarray(0, n));
+        whole.update(buf.subarray(0, n));
+        pos += n;
+        left -= n;
+      }
+      if (left) break;
+      hashes.push(h.digest('hex'));
+      k++;
+    }
+    if (!k || k >= ranges.length) return null;
+    return {
+      rel: t.rel, from: b.from, size: t.size, k, hashes, off: ranges[k].off,
+      tmp: t.tmp, stage: t.stage, final: t.final, top: t.top, topKey: t.topKey, folder: t.folder,
+      key: t.key, reservation: t.reservation, hash: whole, at: Date.now(),
+    };
+  }
+
+  _collectPartials(b, keepClaim = false) {
+    const records = new Map();
+    for (const t of b.transfers) {
+      if (!keepClaim && t.stage && b.reserved.delete(t.key)) t.reservation = t.key; // the record keeps it
+      const rec = this._partialRecord(t, b);
+      if (!rec) continue;
+      t.keepStage = true;
+      records.set(rec.rel, rec);
+    }
+    return records;
+  }
+
+  // file.resume: the sender checked what we proposed and starts at off. Anything else (another
+  // offset, or no message before the first byte) restarts the file from 0.
+  _resume(m) {
+    const t = this.active.get(m.id);
+    if (!t || !t.proposed) return;
+    if (Number(m.off) === t.expectedOff) {
+      t.have = t.proposed;
+      t.resumeOk = true;
+      return;
+    }
+    this._restart(t);
+  }
+
+  _restart(t) {
+    t.have = null;
+    t.resumeOk = false;
+    t.pos = 0;
+    t.hash = crypto.createHash('sha256');
+    try { fs.ftruncateSync(t.fd, 0); } catch (_) { /* closed */ }
   }
 
   _clearStage(t) {
@@ -1177,6 +1303,7 @@ class Drop extends EventEmitter {
       if (t.fd !== null) try { fs.closeSync(t.fd); } catch { /* already closed */ }
       t.fd = null;
       if (t.placing) return; // the placement continuation owns cleanup
+      if (t.keepStage) return; // a kept record owns the stage until its continuation or expiry
       if (t.stage) this._clearStage(t);
       else if (!t.attempt) {
         try { fs.rmSync(t.tmp, { force: true }); }

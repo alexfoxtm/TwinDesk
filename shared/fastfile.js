@@ -302,8 +302,9 @@ class FastFiles {
   // ---- sending ----
 
   // Sends an accepted file; resolves with its SHA-256 (send file.end then). Rejects with e.early
-  // when nothing went. onBytes(n) as bytes go.
-  send(id, path, size, onBytes) {
+  // when nothing went. onBytes(n) as bytes go. have: the leading range hashes the receiver verified
+  // (file.resume), so a resumed transfer skips them.
+  send(id, path, size, onBytes, have) {
     if (!onBytes.awake) { // the computer stays awake while the bytes go (shared/awake.js)
       const tell = onBytes;
       onBytes = (n) => { this._active(); tell(n); };
@@ -313,12 +314,12 @@ class FastFiles {
     const s = this.o.session();
     if (!s || !s.token) return Promise.reject(early('no fast files'));
     if (this.usable2()) {
-      return this._send2(s, id, path, size, onBytes).catch((e) => {
+      return this._send2(s, id, path, size, onBytes, have).catch((e) => {
         if (!e.early) throw e;
         this.broken2 = true;
         this.why2 = e.message;
         this._fellBack('fx2', 'fx', e.message);
-        return this.send(id, path, size, onBytes);
+        return this.send(id, path, size, onBytes, have);
       });
     }
     return s.host ? this._offerPull(id, path, size, onBytes) : this._put(s, id, path, size, onBytes);
@@ -337,14 +338,14 @@ class FastFiles {
   // ---- fx2: sending ----
 
   // Resolves with a SHA-256 for file.end's sha256 (over the ranges' hashes); endFields() adds them.
-  _send2(s, id, path, size, onBytes) {
+  _send2(s, id, path, size, onBytes, have) {
     const done = (hashes) => {
       this.ends.set(id, hashes);
       this._note('fx2', 'send');
       return crypto.createHash('sha256').update(hashes.join(',')).digest('hex');
     };
     if (!s.host) {
-      return this.fx2.put(id, path, size, this._to2(s), onBytes).then(done);
+      return this.fx2.put(id, path, size, this._to2(s), onBytes, have).then(done);
     }
     this._syncTokens();
     return new Promise((resolve, reject) => {
@@ -355,7 +356,7 @@ class FastFiles {
         clearTimeout(w.timer);
         w.sent += n;
         onBytes(n);
-      }).then((hashes) => {
+      }, have).then((hashes) => {
         if (this.out2.get(id) !== w) return;
         this.out2.delete(id);
         clearTimeout(w.timer);
@@ -395,7 +396,10 @@ class FastFiles {
       if (!live()) return;
       if (p) {
         receive.hook = hook;
-        return submit(p, receive);
+        // A resumed file brings the ranges it already has: the engine skips them too.
+        const file = typeof p === 'object' ? p.path : p;
+        const have = typeof p === 'object' ? (p.have || null) : null;
+        return submit(file, have, receive);
       }
     }
     this.in2.delete(id);
@@ -409,10 +413,10 @@ class FastFiles {
     const failed = () => this.o.send({ t: T.FILE_PULL, id, failed: true, fx2: 1 });
     if (!s || s.host || !s.token || !this.fx2 || !this.fx2.client || !Number.isInteger(s.fx2Port)) return failed();
     if (this.arriving.has(id) || !Number.isSafeInteger(size) || size < 0) return failed();
-    return this._target(id, size, (file, receive) => {
+    return this._target(id, size, (file, have, receive) => {
       if (!file) return failed();
       const live = () => this.in2.get(id) === receive;
-      this.fx2.pull(id, file, size, this._to2(s), (n) => live() && this._progress2(id, n)).then(
+      this.fx2.pull(id, file, size, this._to2(s), (n) => live() && this._progress2(id, n), have).then(
         (hashes) => live() && this._got2(id, hashes),
         (e) => live() && this._recvFailed2(id, !!e.early, e.message),
       );
@@ -784,7 +788,8 @@ function receiverHook(o) {
       if (f.out && !(await streamReady(f.out))) return null; // its own open goes first: the engine's doesn't truncate
       if (!live() || find(id) !== f || f.got || f.seq) return null;
       f.fx2 = true;
-      return o.path ? o.path(f) : f.tmp; // path: somewhere else while it lands (windows/dragrecv.js)
+      const where = o.path ? o.path(f) : f.tmp; // path: somewhere else while it lands (windows/dragrecv.js)
+      return f.have && f.have.length ? { path: where, have: f.have } : where;
     },
     untarget(id) {
       const f = find(id);

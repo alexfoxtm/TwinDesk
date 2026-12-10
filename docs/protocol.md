@@ -322,7 +322,9 @@ looked at when a device connects.
 - **`file.offer {…, cont}`:** a batch that carries on an earlier one. `cont` is the first batch's id.
   A receiver that remembers it puts the files into the same folders (no "Photos 2"), and a receiver
   that doesn't simply ignores it. Only files that didn't arrive (no `file.done ok`) are offered again.
-  A file is sent from its start.
+  A file that started arriving goes on from the ranges the receiver names in `file.accept`'s
+  `resume`, once the sender has checked them against its own file and said `file.resume {id, off}`;
+  a sender or receiver that does not know them sends the file from its start.
 
 Both fields are optional: an older app ignores them, so no capability is needed.
 

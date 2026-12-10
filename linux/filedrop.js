@@ -13,6 +13,7 @@ const path = require('path');
 const P = require('../shared/protocol.js');
 const awake = require('../shared/awake.js');
 const { Outbox } = require('../shared/outbox.js');
+const { verify } = require('../shared/file-resume.js');
 
 const T = P.T;
 const HIGH_WATER = 1024 * 1024;
@@ -275,6 +276,16 @@ class FileDrop {
       e.refused = a.t === T.FILE_REFUSE ? a.why : '';
       throw e;
     }
+    if (Array.isArray(a.resume)) { // it kept some ranges: skip them only once they check out
+      const d = await verify(job.path, job.size, a.resume);
+      this._check(cur);
+      if (d.off > 0) {
+        cur.off = d.off;
+        cur.have = d.have;
+        cur.hash = d.hash;
+        this.link.send({ t: T.FILE_RESUME, id, off: d.off });
+      }
+    }
 
     this._check(cur);
     const sha256 = (await this._fast(job, cur)) || (await this._chunks(job, cur));
@@ -308,7 +319,7 @@ class FileDrop {
         const now = Date.now();
         this._sent(job, cur, n, now - shown >= 100);
         if (now - shown >= 100) shown = now;
-      });
+      }, cur.have);
     } catch (e) {
       if (this.active.get(cur.id) !== cur) throw localError('Cancelled');
       if (!e.early) {
@@ -324,9 +335,10 @@ class FileDrop {
   async _chunks(job, cur) {
     this._check(cur);
     const id = cur.id;
-    const hash = crypto.createHash('sha256');
+    const hash = cur.hash || crypto.createHash('sha256');
     let seq = 0;
-    const stream = fs.createReadStream(job.path, { highWaterMark: P.FILE_CHUNK_BYTES });
+    let first = true;
+    const stream = fs.createReadStream(job.path, { highWaterMark: P.FILE_CHUNK_BYTES, ...(cur.off ? { start: cur.off } : {}) });
     cur.stream = stream;
     try {
       for await (const chunk of stream) {
@@ -336,7 +348,8 @@ class FileDrop {
           this._check(cur);
         }
         hash.update(chunk);
-        this.link.send({ t: T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64') });
+        this.link.send({ t: T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64'), ...(first && cur.off ? { off: cur.off } : {}) });
+        first = false;
         awake.touch(); // stay awake while the bytes go (shared/awake.js)
         this._sent(job, cur, chunk.length, true);
       }

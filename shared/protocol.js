@@ -177,7 +177,8 @@
       SSH_INFO: 'ssh.info', // M->W {enabled, user, port, hostKeys, why?}
       SSH_FORGET: 'ssh.forget', // W->M
       FILE_OFFER: 'file.offer', // W->M {id, name, size, x?, y?, index, count, cont?, to?} (to: a selected desktop in files.targets) (cont: the first batch's id, the rest of a paused or cut-off Send files batch, shared/outbox.js)
-      FILE_ACCEPT: 'file.accept', // M->W {id}
+      FILE_ACCEPT: 'file.accept', // M->W {id, resume?}: resume is a hex SHA-256 per complete leading range the receiver already has (shared/file-resume.js)
+      FILE_RESUME: 'file.resume', // W->M {id, off}: the sender checked every proposed range and starts there (absent: from 0)
       FILE_REFUSE: 'file.refuse', // M->W {id, why}
       FILE_CHUNK: 'file.chunk', // W->M {id, seq, data (base64)}
       FILE_END: 'file.end', // W->M {id, sha256}
