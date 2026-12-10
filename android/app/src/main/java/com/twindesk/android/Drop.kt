@@ -528,7 +528,7 @@ class Drop(core: Core) : Feature(core) {
         return b
     }
 
-    private fun uriOf(x: Item): Uri? = fileOf(x)?.takeIf { it.exists() }?.let { runCatching { FileProvider.getUriForFile(core.ctx, "${core.ctx.packageName}.files", it) }.getOrNull() }
+    fun uriOf(x: Item): Uri? = fileOf(x)?.takeIf { it.exists() }?.let { runCatching { FileProvider.getUriForFile(core.ctx, "${core.ctx.packageName}.files", it) }.getOrNull() }
 
     fun open(x: Item) {
         val u = uriOf(x) ?: return

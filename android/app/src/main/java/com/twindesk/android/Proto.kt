@@ -134,6 +134,7 @@ object Proto {
         const val RZ_TAKE = "rz.take"
         const val RZ_DONE = "rz.done"
         const val PHONE_SEND = "phone.send"
+        const val PHONE_DRAG_FILE = "phone.drag.file" // the one file a mirror gesture holds (MirrorDrag.kt)
         const val PHONE_ACTIVE_APP = "phone.activeApp"
         const val ADB_STATE = "adb.state"
         const val ADB_ENABLE = "adb.enable"

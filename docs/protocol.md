@@ -269,7 +269,8 @@ screen: `{name, data?}`. `name` is the file's name and `data` is the file's byte
 computer writes `data` under its own temp directory and starts a native drag only for that file,
 when the pointer leaves the picture with the button held. No `name`, or no `data`: nothing is
 held, so no drag starts. An older phone sends nothing, so the window
-behaves as before. It never uses a `file.offer` from the same phone for this: an offer is an
+behaves as before; an older computer ignores the message, so the phone's other work goes on. The
+phone reads only the file the gesture holds, never another one. It never uses a `file.offer` from the same phone for this: an offer is an
 independent transfer. Dropping files onto the mirror (computer → phone) is unchanged.
 
 ### Fast files on a link made for them
