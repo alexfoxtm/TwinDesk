@@ -625,7 +625,7 @@
   "Move here": "Hierher verschieben",
   "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "Bewege den Zeiger auf {name} über den Rand seines Bildschirms hinaus, um dieses Gerät zu steuern. Tippe zweimal auf {hotkey}, um zurückzukehren.",
   "Move the pointer past the edge of the screen": "Bewege den Zeiger über den Bildschirmrand hinaus",
-  "Move the pointer past the edge of the screen on {name} to control this device.": "Bewege den Zeiger auf {name} über den Bildschirmrand hinaus, um dieses Gerät zu steuern.",
+  "Move the pointer past the edge of the screen on {name} to control this {device}.": "Bewege den Zeiger auf {name} über den Bildschirmrand hinaus, um dieses {device} zu steuern.",
   "Move {what} to Trash?": "{what} in den Papierkorb verschieben?",
   "Moves the pointer": "Bewegt den Zeiger",
   "Moves the view": "Verschiebt die Ansicht",
