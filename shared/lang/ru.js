@@ -1616,6 +1616,7 @@
   "Use {me}’s mouse and keyboard on {name}": "Использовать мышь и клавиатуру {me} на {name}",
   "Use {name}’s mouse and keyboard on {me}": "Использовать мышь и клавиатуру {name} на {me}",
   "Use {name}’s microphone on this computer": "Использовать микрофон {name} на этом компьютере",
+  "Use {name}’s camera on this computer": "Использовать камеру {name} на этом компьютере",
   "Using {name}": "Используется {name}",
   "Version": "Версия",
   "Version {version}": "Версия {version}",

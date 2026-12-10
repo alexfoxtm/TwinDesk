@@ -1600,6 +1600,7 @@
   "Use {me}’s mouse and keyboard on {name}": "השתמש בעכבר ובמקלדת של {me} ב-{name}",
   "Use {name}’s mouse and keyboard on {me}": "השתמש בעכבר ובמקלדת של {name} ב-{me}",
   "Use {name}’s microphone on this computer": "השתמש במיקרופון של {name} במחשב זה",
+  "Use {name}’s camera on this computer": "השתמש במצלמת {name} במחשב זה",
   "Using {name}": "משתמש ב-{name}",
   "Version": "גרסה",
   "Version {version}": "גרסה {version}",

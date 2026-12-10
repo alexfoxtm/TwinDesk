@@ -1616,6 +1616,7 @@
   "Use {me}’s mouse and keyboard on {name}": "{me} faresini ve klavyesini {name} üzerinde kullan",
   "Use {name}’s mouse and keyboard on {me}": "{name} faresini ve klavyesini {me} üzerinde kullan",
   "Use {name}’s microphone on this computer": "{name} mikrofonunu bu bilgisayarda kullan",
+  "Use {name}’s camera on this computer": "{name} kamerasını bu bilgisayarda kullan",
   "Using {name}": "{name} kullanılıyor",
   "Version": "Sürüm",
   "Version {version}": "Sürüm {version}",
