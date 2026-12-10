@@ -317,7 +317,7 @@ window.TwinDeskWeb = { lang: 'zh-CN', messages: {
   "Pairing code": "配对码",
   "Password": "密码",
   "Paste": "粘贴",
-  "Paste from this device": "从此设备粘贴",
+  "Paste from this {device}": "从此 {device} 粘贴",
   "Paste into the text box, then tap Send": "粘贴到文本框中，然后轻点“发送”",
   "Photos and videos": "照片与视频",
   "Play the computer’s audio with the video": "随视频播放电脑的音频",

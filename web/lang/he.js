@@ -326,7 +326,7 @@ window.TwinDeskWeb = { lang: 'he', messages: {
   "Pairing code": "קוד קישור",
   "Password": "סיסמה",
   "Paste": "הדבק",
-  "Paste from this device": "הדבק ממכשיר זה",
+  "Paste from this {device}": "הדבק מ-{device} זה",
   "Paste into the text box, then tap Send": "הדבק בתיבת הטקסט ואז הקש על שלח",
   "Photos and videos": "תמונות וסרטונים",
   "Play the computer’s audio with the video": "נגן את שמע המחשב יחד עם הווידאו",

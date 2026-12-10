@@ -317,7 +317,7 @@ window.TwinDeskWeb = { lang: 'pt-BR', messages: {
   "Pairing code": "Código de pareamento",
   "Password": "Senha",
   "Paste": "Colar",
-  "Paste from this device": "Colar deste aparelho",
+  "Paste from this {device}": "Colar deste {device}",
   "Paste into the text box, then tap Send": "Cole na caixa de texto e toque em Enviar",
   "Photos and videos": "Fotos e vídeos",
   "Play the computer’s audio with the video": "Tocar o áudio do computador com o vídeo",
