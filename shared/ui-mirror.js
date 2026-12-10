@@ -63,10 +63,15 @@
         UI.row(tr('Skip adbd'), tr('Over Wi-Fi, the picture, sound and input go straight to this computer, encrypted, instead of through wireless debugging. Falls back on its own if the phone can’t be reached'), [direct]),
         UI.row(tr('Low latency'), tr('The phone’s encoder sends each frame as soon as it’s ready. Some phones ignore it'), [lowLatency]),
       ];
-      // Windows: Back, Home, Recents and Notifications in the title bar, as on the Mac; Side panel
-      // (off) puts all the buttons down the right of each phone window instead (settings.phone.controls).
       let controls = null;
-      if (!mac && !linux) {
+      if (mac) {
+        controls = UI.select([
+          { value: 'top', label: tr('Window toolbar') },
+          { value: 'bottom', label: tr('Bottom bar') },
+        ], (v) => api.setPhone({ controls: v }));
+        rows.push(UI.row(tr('Window controls'), '', [controls]));
+      } else if (!linux) {
+        // Windows keeps its title bar and side panel switch.
         controls = UI.switch((v) => api.setPhone({ controls: v ? 'side' : 'top' }), { label: tr('Side panel') });
         rows.push(UI.row(tr('Side panel'), tr('All the buttons down the right of each phone window: volume, rotate, screenshot and more. Off: Back, Home, Recents and Notifications in the title bar.'), [controls]));
       }
@@ -131,7 +136,8 @@
         quality.set(String(st.bitrateMbps || 8));
         direct.set(!!st.direct);
         lowLatency.set(!!st.lowLatency);
-        if (controls) controls.set(st.controls === 'side');
+        if (mac) controls.set(st.controls === 'bottom' ? 'bottom' : 'top');
+        else if (controls) controls.set(st.controls === 'side');
         if (enterSends) enterSends.set(st.enterSends !== false);
         if (enterAll) { enterAll.set(st.enterAll === true); enterAllRow.hidden = st.enterSends === false; }
         if (arrowSwipe) arrowSwipe.set(st.arrowSwipe === true);
