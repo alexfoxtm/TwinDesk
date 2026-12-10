@@ -384,7 +384,7 @@
   "Install automatically": "自动安装",
   "Install now": "立即安装",
   "Installing…": "正在安装…",
-  "Invert the scroll direction on this device": "反转此设备的滚动方向",
+  "Invert the scroll direction on this {device}": "反转此 {device} 的滚动方向",
   "It couldn’t be sent": "无法发送该内容",
   "Items from {name}": "来自 {name} 的项目",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "从 {name} 发送来的项目会直接打开。需要“显示在其他应用上层”，否则会显示通知。",

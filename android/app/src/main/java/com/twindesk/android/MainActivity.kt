@@ -1722,7 +1722,7 @@ private fun CursorPage(core: Core, v: Int) {
                 core.sync.setValue("speed", if (snapped % 1f == 0f) snapped.toInt() else snapped)
             }
         }
-        SwitchRow(tr("Reverse scrolling"), tr("Invert the scroll direction on this device"), core.sync.value("reverseScroll") == "true") { core.sync.setValue("reverseScroll", it) }
+        SwitchRow(tr("Reverse scrolling"), tr("Invert the scroll direction on this {device}", "device" to "phone"), core.sync.value("reverseScroll") == "true") { core.sync.setValue("reverseScroll", it) }
         MacRow(tr("Right-click"), tr("Back"))
         MacRow(tr("Middle click"), tr("Home"))
         // Without the Accessibility service the arrow is an app's overlay: Android draws it under the

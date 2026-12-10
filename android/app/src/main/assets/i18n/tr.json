@@ -384,7 +384,7 @@
   "Install automatically": "Otomatik yükle",
   "Install now": "Şimdi yükle",
   "Installing…": "Yükleniyor…",
-  "Invert the scroll direction on this device": "Bu cihazda kaydırma yönünü ters çevir",
+  "Invert the scroll direction on this {device}": "Bu {device} üzerinde kaydırma yönünü ters çevir",
   "It couldn’t be sent": "Gönderilemedi",
   "Items from {name}": "{name} cihazından gelen öğeler",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "{name} cihazından gönderilen öğeler sormadan açılır. Diğer uygulamaların üzerinde göster izni gerekir, aksi halde bildirim gösterilir.",

@@ -531,7 +531,7 @@
   "Installing…": "מתקין…",
   "Internet over USB": "אינטרנט דרך USB",
   "InukaAsith/TwinDesk builds are a different app. They are not installed as updates.": "InukaAsith/TwinDesk builds are a different app. They are not installed as updates.",
-  "Invert the scroll direction on this device": "הפוך את כיוון הגלילה במכשיר הזה",
+  "Invert the scroll direction on this {device}": "הפוך את כיוון הגלילה ב-{device} הזה",
   "It couldn’t be sent": "לא ניתן היה לשלוח",
   "Items from {name}": "פריטים מ-{name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "פריטים שנשלחים מ-{name} נפתחים בלי לשאול. דורש \"תצוגה מעל אפליקציות אחרות\", אחרת תוצג התראה.",

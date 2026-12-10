@@ -384,7 +384,7 @@
   "Install automatically": "Instalar automaticamente",
   "Install now": "Instalar agora",
   "Installing…": "Instalando…",
-  "Invert the scroll direction on this device": "Inverter a direção da rolagem neste dispositivo",
+  "Invert the scroll direction on this {device}": "Inverter a direção da rolagem neste {device}",
   "It couldn’t be sent": "Não foi possível enviar",
   "Items from {name}": "Itens de {name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "Itens enviados de {name} abrem sem perguntar. Requer Sobrepor a outros apps; caso contrário, uma notificação é mostrada.",

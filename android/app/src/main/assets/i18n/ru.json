@@ -384,7 +384,7 @@
   "Install automatically": "Устанавливать автоматически",
   "Install now": "Установить",
   "Installing…": "Установка…",
-  "Invert the scroll direction on this device": "Обратное направление прокрутки на этом устройстве",
+  "Invert the scroll direction on this {device}": "Обратное направление прокрутки на этом {device}",
   "It couldn’t be sent": "Не удалось отправить",
   "Items from {name}": "Элементы с {name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "Элементы с {name} открываются без вопросов. Нужно разрешение «Поверх других приложений», иначе показывается уведомление.",

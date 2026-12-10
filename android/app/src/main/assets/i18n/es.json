@@ -511,7 +511,7 @@
   "Installing…": "Instalando…",
   "Internet over USB": "Internet por USB",
   "InukaAsith/TwinDesk builds are a different app. They are not installed as updates.": "Las versiones de InukaAsith/TwinDesk corresponden a otra app y no se instalan como actualizaciones.",
-  "Invert the scroll direction on this device": "Invertir la dirección de desplazamiento en este dispositivo",
+  "Invert the scroll direction on this {device}": "Invertir la dirección de desplazamiento en este {device}",
   "It couldn’t be sent": "No se pudo enviar",
   "Items from {name}": "Elementos de {name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "Los elementos enviados desde {name} se abren sin preguntar. Requiere Mostrar sobre otras apps; si no, se muestra una notificación.",
