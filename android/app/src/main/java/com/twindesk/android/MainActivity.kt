@@ -1608,7 +1608,7 @@ private fun ScreenPage(core: Core, v: Int) {
             MacRow(tr("Two fingers"), if (core.host?.os == "mac") tr("Pinch to zoom, slide to scroll") else tr("Scrolls"))
             if (core.host?.os == "mac") MacRow(tr("Three fingers"), tr("Moves the view"))
         }
-        if (!s.inputOn) MacRow(tr("Input is off"), tr("{name} doesn’t accept input from this device. Turn on Receive input in Share screen on {name}.", "name" to name))
+        if (!s.inputOn) MacRow(tr("Input is off"), tr("{name} doesn’t accept input from this {device}. Turn on Receive input in Share screen on {name}.", "name" to name, "device" to "phone"))
     }
     MacCard(tr("Stylus")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
