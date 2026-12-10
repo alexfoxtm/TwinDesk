@@ -182,3 +182,10 @@ Upstream tag `v3.3.4` was [`d3843549af2e07544d804f8d6e0d0b0346278aee`](https://g
 | --- | --- |
 | [f2179ce73b3b035cb49fdcd59c799424510e3646](https://github.com/InukaAsith/TwinDesk/commit/f2179ce73b3b035cb49fdcd59c799424510e3646), [@Pengusto](https://github.com/Pengusto) | Ported as `1ac4f116`. The card labels Source and Destination. A local rule can be reversed or deleted from the keyboard. A remote rule cannot be reversed, and the menu says why. Standalone local portals, per-peer Multi-device rules, and the Remove button are unchanged. No backend file changed. |
 | [46a64e7f6d0845eb1e9a9c7a2f1cc42ab539df44](https://github.com/InukaAsith/TwinDesk/commit/46a64e7f6d0845eb1e9a9c7a2f1cc42ab539df44), [@InukaAsith](https://github.com/InukaAsith), [#454](https://github.com/InukaAsith/TwinDesk/issues/454) | Ported in the same commit. The seven portal-direction strings are Hebrew, including "Choose a different display for the destination." |
+
+December 10, 2026. Fork base `db0f77a81ef1bcc7ec79d4e9088e5e9b4832d173`.
+Upstream tag `v3.3.4` was [`d3843549af2e07544d804f8d6e0d0b0346278aee`](https://github.com/InukaAsith/TwinDesk/commit/d3843549af2e07544d804f8d6e0d0b0346278aee). `git cherry origin/main v3.3.4 v3.3.3` still marked this commit `+` because the earlier port of the pipe test did not include the key-file override.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [6fd0f6864f3162857edb968ea18887bb0eb536cb](https://github.com/InukaAsith/TwinDesk/commit/6fd0f6864f3162857edb968ea18887bb0eb536cb), [@InukaAsith](https://github.com/InukaAsith), [#450](https://github.com/InukaAsith/TwinDesk/issues/450) | Ported as `90ab0adb`. A Windows pipe client uses `TWINDESK_KVM_KEY` when it is set, and `%ProgramData%\TwinDesk\kvm.key` when it is not. The fork's named-pipe hello and `TWINDESK_KVM_SOCK` are unchanged. A Unix socket still has no key file. |
