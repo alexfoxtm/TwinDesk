@@ -42,7 +42,7 @@ struct HistoryView: View {
                     .listRowBackground(TDColor.card)
                 }
             } footer: {
-                Text(core.history.save ? tr("Kept encrypted on this device for {count} days", ["count": core.history.keepDays])
+                Text(core.history.save ? tr("Kept encrypted on this {device} for {count} days", ["count": core.history.keepDays, "device": Device.word])
                                        : tr("Since TwinDesk opened. Keep history on its page to keep it longer"))
             }
         }
@@ -84,7 +84,7 @@ struct HistoryCard: View {
                 Button(tr("Open")) { ui.history = what }.secondaryButton()
             }
             Divider()
-            ToggleRow(title: tr("Keep history"), detail: h.save ? tr("Encrypted on this device, with a key only TwinDesk can use") : tr("Off: forgotten when TwinDesk quits"),
+            ToggleRow(title: tr("Keep history"), detail: h.save ? tr("Encrypted on this {device}, with a key only TwinDesk can use", ["device": Device.word]) : tr("Off: forgotten when TwinDesk quits"),
                       on: Binding(get: { _ = core.tick; return h.save }, set: { h.setSave($0) }))
             if h.save {
                 Picker(tr("Keep for"), selection: Binding(get: { _ = core.tick; return h.keepDays }, set: { h.setDays($0) })) {
