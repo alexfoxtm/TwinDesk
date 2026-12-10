@@ -1677,7 +1677,7 @@ private fun CursorPage(core: Core, v: Int) {
             !core.pointer.allowed -> tr("Allow “Show the pointer” in General to see the pointer from {name}.", "name" to name)
             !core.kvm.linked -> tr("Cursor sharing is off. Double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
             paused -> tr("Cursor sharing is paused over Bluetooth. It resumes on Wi-Fi, or double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
-            else -> tr("Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.", "name" to name, "hotkey" to core.kvm.hotkey)
+            else -> tr("Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.", "name" to name, "device" to "phone", "hotkey" to core.kvm.hotkey)
         },
         if (adbMissing || viaPhone && !core.input.on || !core.pointer.allowed) "warn" else "info",
     )
