@@ -945,7 +945,7 @@
   "Tap a shortcut to move or resize it, or − to remove it.": "Нажмите на ярлык, чтобы переместить его или изменить размер, или на −, чтобы удалить.",
   "Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.": "Нажмите на плитку, чтобы настроить её, или на пустое место, чтобы добавить. Перемещайте плитки и меняйте их размер перетаскиванием на странице Deck на {name}.",
   "Tap to click": "Нажатие = щелчок",
-  "Tap to click. When off, use the click buttons.": "Нажатие = щелчок. Если выключено, используйте кнопки щелчка.",
+  "A quick tap performs a left click": "Короткое касание — левый щелчок",
   "Tap to set up": "Нажмите, чтобы настроить",
   "Tap to share sound with {name}.": "Нажмите, чтобы передавать звук на {name}.",
   "Tap to share this screen with {name}.": "Нажмите, чтобы показать этот экран на {name}.",
