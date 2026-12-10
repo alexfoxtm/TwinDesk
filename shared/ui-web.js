@@ -723,8 +723,9 @@
     build(body) {
       const sw = allowSw('notifs');
       const devRow = UI.row(tr('On the device'), '', [], { literalHint: true });
-      // literal: the hint carries the selected device's own name, so braces in it stay text.
-      const sendRow = UI.row(tr('Send this computer’s notifications'), tr('Notifications appear on the device’s Notifications page, and as alerts when TwinDesk Web is in the background. The device chooses which kinds it is alerted for.'), [sw], { literal: true });
+      // literalHint: the hint carries the selected device's own name, so braces in it stay text.
+      // On the hint only: the row's label has no device name, and a row-wide mark would hide the rest of the row from filling.
+      const sendRow = UI.row(tr('Send this computer’s notifications'), tr('Notifications appear on the device’s Notifications page, and as alerts when TwinDesk Web is in the background. The device chooses which kinds it is alerted for.'), [sw], { literalHint: true });
       body.append(UI.card(tr('Notifications'), [sendRow, devRow]));
       return (s) => {
         const d = UI.webDevOf(s);
