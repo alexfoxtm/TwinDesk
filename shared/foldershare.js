@@ -297,7 +297,7 @@ class FolderShare extends EventEmitter {
   _proxy(to) {
     if (this.proxy) { this.proxy.server.close(); this.proxy.agent.destroy(); this.proxy = null; }
     if (!to) return Promise.resolve(0);
-    const agent = new https.Agent({ keepAlive: true, maxSockets: 8, ca: to.cert, checkServerIdentity: () => undefined });
+    const agent = new https.Agent(withPq({ keepAlive: true, maxSockets: 8, ca: to.cert, checkServerIdentity: () => undefined }));
     if (to.open) {
       agent.maxSockets = 2;
       agent.createConnection = (opts, callback) => {

@@ -145,7 +145,7 @@ class Engine {
   }
 
   _agent() {
-    return new https.Agent({ keepAlive: true, maxSockets: 32, rejectUnauthorized: false, maxCachedSessions: 0 });
+    return new https.Agent(withPq({ keepAlive: true, maxSockets: 32, rejectUnauthorized: false, maxCachedSessions: 0 }));
   }
 
   handle(m) {

@@ -15,7 +15,9 @@ import javax.net.ssl.SSLSocketFactory
 // (shared/test/localsend-android.js), and the group list is reached by reflection.
 object PqTls {
     const val HYBRID = "X25519MLKEM768"
-    private val GROUPS = arrayOf(HYBRID, "X25519", "P-256", "P-384")
+    // The JSSE names for the classical curves: Conscrypt's setNamedGroups does not take OpenSSL's
+    // "P-256"/"P-384" spellings. The hybrid and X25519 keep their names.
+    private val GROUPS = arrayOf(HYBRID, "X25519", "secp256r1", "secp384r1")
 
     // SSLParameters.setNamedGroups arrived in Android API 37. On an older platform the method is
     // absent and this does nothing: Conscrypt's default list stands, which has X25519 and already
@@ -35,6 +37,7 @@ object PqTls {
     fun factory(base: SSLSocketFactory): SSLSocketFactory = object : SSLSocketFactory() {
         override fun getDefaultCipherSuites(): Array<String> = base.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
+        override fun createSocket() = grouped(base.createSocket())
         override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean) = grouped(base.createSocket(s, host, port, autoClose))
         override fun createSocket(host: String, port: Int) = grouped(base.createSocket(host, port))
         override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int) = grouped(base.createSocket(host, port, localHost, localPort))

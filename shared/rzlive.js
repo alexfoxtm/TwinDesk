@@ -323,7 +323,7 @@ class LiveShare {
 
   // Plain http on 127.0.0.1 here, to the other computer over TLS with its certificate pinned.
   _proxy(m, to) {
-    const agent = new https.Agent({ keepAlive: true, maxSockets: 8, ca: to.cert, checkServerIdentity: () => undefined });
+    const agent = new https.Agent(withPq({ keepAlive: true, maxSockets: 8, ca: to.cert, checkServerIdentity: () => undefined }));
     const srv = http.createServer((req, res) => {
       const headers = { ...req.headers, host: `${to.host}:${to.port}` };
       delete headers.authorization; // Finder's (the token in the path is what counts)

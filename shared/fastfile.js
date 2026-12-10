@@ -37,6 +37,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const P = require('./protocol.js');
 const awake = require('./awake.js');
+const { withPq } = require('./pqtls.js');
 
 const T = P.T;
 const PATH = '/twindesk/fx/';
@@ -51,7 +52,7 @@ const IDLE_MS = 30000; // no bytes this long: the transfer failed
 const RETRY2_MS = 60000; // fx2 failed before a byte went: the fx way this long, then fx2 is tried again (#143)
 
 // No TLS session resumption: a resumed connection has no peer certificate to pin.
-const agent = () => new https.Agent({ keepAlive: true, maxSockets: PARALLEL_SMALL + 2, rejectUnauthorized: false, maxCachedSessions: 0 });
+const agent = () => new https.Agent(withPq({ keepAlive: true, maxSockets: PARALLEL_SMALL + 2, rejectUnauthorized: false, maxCachedSessions: 0 }));
 const plainAgent = () => new http.Agent({ keepAlive: true, maxSockets: PARALLEL_SMALL + 2 });
 const TOKEN = /^[0-9a-f]{32}$/;
 const okPort = (n) => Number.isInteger(n) && n > 0 && n < 65536;

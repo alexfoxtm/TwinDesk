@@ -26,6 +26,7 @@
 const https = require('https');
 const crypto = require('crypto');
 const P = require('./protocol.js');
+const { withPq } = require('./pqtls.js');
 const { NativeScreen, HEADER, live } = require('./nativescreen.js');
 
 const T = P.T;
@@ -55,7 +56,7 @@ function sizePacket(w, h) {
 
 // A request to the session's host, its certificate pinned as the session's (fastfile.js _pinned).
 function pinned(fx, opts, onResponse, onError) {
-  const req = https.request({ host: fx.address, port: fx.port, rejectUnauthorized: false, agent: false, ...opts }, onResponse);
+  const req = https.request(withPq({ host: fx.address, port: fx.port, rejectUnauthorized: false, agent: false, ...opts }), onResponse);
   req.on('error', onError);
   req.on('socket', (sock) => {
     const check = () => {
