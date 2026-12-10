@@ -647,7 +647,7 @@
   "Move here": "העבר לכאן",
   "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "הזז את הסמן ב-{name} מעבר לקצה המסך שלו כדי לשלוט במכשיר הזה. הקש פעמיים על {hotkey} כדי לחזור.",
   "Move the pointer past the edge of the screen": "הזז את הסמן מעבר לקצה המסך",
-  "Move the pointer past the edge of the screen on {name} to control this device.": "הזז את הסמן מעבר לקצה המסך ב-{name} כדי לשלוט במכשיר הזה.",
+  "Move the pointer past the edge of the screen on {name} to control this {device}.": "הזז את הסמן מעבר לקצה המסך ב-{name} כדי לשלוט ב-{device} הזה.",
   "Move {what} to Trash?": "Move {what} to Trash?",
   "Moves the pointer": "מזיז את הסמן",
   "Moves the view": "Moves the view",

@@ -1653,7 +1653,7 @@ private fun CursorPage(core: Core, v: Int) {
     val paused = core.link.ble && core.sync.value("ble") == "false"
     val shared = core.kvm.linked && core.sync.get("cursor", "in") && !paused
     val via = core.input.via
-    PageHead(tr("Cursor"), tr("Move the pointer past the edge of the screen on {name} to control this device.", "name" to name), if (host != null) shared else null) {
+    PageHead(tr("Cursor"), tr("Move the pointer past the edge of the screen on {name} to control this {device}.", "name" to name, "device" to "phone"), if (host != null) shared else null) {
         // Through Bluetooth, with cursor sharing on, the switch is Over Bluetooth: off there leaves it on for Wi-Fi.
         if (core.link.ble && core.kvm.linked && core.sync.get("cursor", "in")) core.sync.setValue("ble", it)
         else {

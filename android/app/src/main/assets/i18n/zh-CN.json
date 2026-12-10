@@ -511,7 +511,7 @@
   "Move here": "移到这里",
   "Move the pointer on {name} past the edge of its screen to control this device. Double-tap {hotkey} to return.": "将 {name} 上的指针移过其屏幕边缘即可控制此设备。双击 {hotkey} 返回。",
   "Move the pointer past the edge of the screen": "将指针移过屏幕边缘",
-  "Move the pointer past the edge of the screen on {name} to control this device.": "将 {name} 上的指针移过屏幕边缘即可控制此设备。",
+  "Move the pointer past the edge of the screen on {name} to control this {device}.": "将 {name} 上的指针移过屏幕边缘即可控制此 {device}。",
   "Moves the pointer": "移动指针",
   "Muted": "已静音",
   "Nearby": "附近设备",
