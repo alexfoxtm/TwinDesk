@@ -1778,9 +1778,10 @@ function loadHub() {
     callwin.update(hub, { corner: 'top', open: goTab, getLanguage: () => i18n.locale });
   };
   hub.on('call', popup);
-  // Calls › Pause what plays here: what plays on this computer pauses for a call (shared/callpause.js, #293).
-  const callPause = new (require('../../shared/callpause.js').CallPause)({ media: () => pcNowRef && pcNowRef.media, on: () => settings.hub.callPause === true });
-  hub.on('call', (c) => callPause.onCall(c));
+  // CallMedia is the only call pause here. It checks who paused the music.
+  // A notification sound pauses only while Calls › Pause is on, and it does not play over a call.
+  const callHolds = () => settings.hub.calls && settings.hub.callPause === true && !!(hub.call && (hub.call.state === 'ringing' || hub.call.state === 'offhook'));
+  const callPause = new (require('../../shared/callpause.js').CallPause)({ media: () => pcNowRef && pcNowRef.media, soundOn: () => settings.hub.callPause === true, blocked: callHolds });
   if (svc.notifs) svc.notifs.on('sound', () => callPause.onNotifSound());
   const callMedia = new (require('../../shared/callmedia.js').CallMedia)(hub);
   peer.route.onState(() => callMedia.refresh()); // also sees socket changes on the same route
