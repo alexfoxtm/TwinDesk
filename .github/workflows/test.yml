@@ -40,7 +40,8 @@ jobs:
           done
           exit $fail
 
-      # A node source scan (node:fs, node:assert); it does not start Electron. The Go tailnet test
+      # A node source scan. It requires shared/test/fork-scheme.js, which needs the acorn
+      # installed above, and it does not start Electron. The Go tailnet test
       # (network/engine/integration_test.go) is darwin-only and stays outside this ubuntu job.
       - name: Mac fork identity
         run: node mac/test/fork-identity.js
