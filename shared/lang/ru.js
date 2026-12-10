@@ -3083,5 +3083,6 @@
   "Swap source and destination": "Поменять источник и назначение местами",
   "Delete portal": "Удалить портал",
   "Reverse is only available for local portals on this computer.": "Смена направления доступна только для локальных порталов на этом компьютере.",
-  "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером"
+  "Allow {name} to control this computer": "Разрешить {name} управлять этим компьютером",
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Завершает соединение. Сопряжение с {name} сохраняется, а соединение восстанавливается после нажатия «Подключить» там."
 });

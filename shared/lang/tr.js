@@ -3083,5 +3083,6 @@
   "Swap source and destination": "Kaynak ve hedefi değiştir",
   "Delete portal": "Portalı sil",
   "Reverse is only available for local portals on this computer.": "Ters çevirme yalnızca bu bilgisayardaki yerel portallar için kullanılabilir.",
-  "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin"
+  "Allow {name} to control this computer": "{name} bu bilgisayarı kontrol edebilsin",
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Bağlantıyı sonlandırır. {name} eşlenmiş kalır ve üzerinde Bağla'ya basıldığında yeniden bağlanır."
 });

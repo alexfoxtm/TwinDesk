@@ -3083,5 +3083,6 @@
   "Swap source and destination": "Intercambiar origen y destino",
   "Delete portal": "Eliminar portal",
   "Reverse is only available for local portals on this computer.": "Invertir solo está disponible para portales locales en este equipo.",
-  "Allow {name} to control this computer": "Permitir que {name} controle este equipo"
+  "Allow {name} to control this computer": "Permitir que {name} controle este equipo",
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Finaliza la conexión. {name} conserva la vinculación y se vuelve a conectar cuando se pulsa Conectar allí."
 });

@@ -3968,4 +3968,5 @@
   "Delete portal": "מחק שער",
   "Reverse is only available for local portals on this computer.": "היפוך זמין רק לשערים מקומיים במחשב זה.",
   "Allow {name} to control this computer": "אפשר ל-{name} לשלוט במחשב זה",
+  "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "מסיים את החיבור. {name} נשאר מקושר ומתחבר מחדש בלחיצה על התחבר בו.",
 });

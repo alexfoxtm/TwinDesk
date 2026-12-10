@@ -460,9 +460,10 @@
       const nameIn = el('input', { class: 'web-name', type: 'text', maxLength: 60, attrs: { 'aria-label': tr('Name') } });
       nameIn.onchange = () => UI.webDev && nameIn.value.trim() && api().webRename({ id: UI.webDev, name: nameIn.value });
       let forgetRow = null; // its label names the selected device once the page has it
+      let disconnectRow = null; // its hint names the selected device once the page has it
       const pairCard = UI.card(tr('This device'), [
         UI.row(tr('Name'), tr('How this device appears on this computer'), [nameIn]),
-        UI.row(tr('Disconnect'), tr('Ends the connection. The device stays paired and reconnects when Connect is pressed on it.'), [UI.button(tr('Disconnect'), () => UI.webDev && api().webDisconnect(UI.webDev), 'small')]),
+        disconnectRow = UI.row(tr('Disconnect'), tr('Ends the connection. The device stays paired and reconnects when Connect is pressed on it.'), [UI.button(tr('Disconnect'), () => UI.webDev && api().webDisconnect(UI.webDev), 'small')]),
         forgetRow = UI.row(tr('Forget this device'), tr('Removes the pairing on both devices, with its messages and file list. Connecting again requires a new pairing code.'), [UI.button(tr('Forget'), () => UI.webDev && api().webForget(UI.webDev), 'small')]),
       ]);
       const airplay = UI.airplayPlaying ? UI.airplayPlaying() : null; // music this device plays here (AirPlay)
@@ -477,6 +478,7 @@
         name.textContent = d.name;
         const forgetLabel = tr('Forget {name}', { name: d.name });
         if (forgetRow.label.textContent !== forgetLabel) forgetRow.label.textContent = forgetLabel;
+        if (disconnectRow.setHint) disconnectRow.setHint(tr('Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.', { name: d.name }));
         sub.textContent = [kind(d), status(d), d.online && d.rtt != null ? tr('{value} ms', { value: d.rtt }) : ''].filter(Boolean).join(', ');
         pic.className = `device big ${['mac', 'win', 'linux'].includes(d.os) ? (d.os === 'mac' ? 'mac' : 'pc') : 'phone'}${tablet(d) ? ' tablet' : ''}`;
         const al = d.allow || {};
