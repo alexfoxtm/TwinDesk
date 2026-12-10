@@ -557,7 +557,7 @@
   "Left stick up": "Stick izquierdo arriba",
   "Let {name} be unlocked from this phone?": "¿Permitir desbloquear {name} desde este teléfono?",
   "Let {name} control this phone": "Permitir que {name} controle este teléfono",
-  "Lets your computer connect to this device at any time": "Permite que tu equipo se conecte a este dispositivo en cualquier momento",
+  "Lets your computer connect to this {device} at any time": "Permite que tu equipo se conecte a este {device} en cualquier momento",
   "Level": "Nivel",
   "License": "Licencia",
   "Light": "Claro",

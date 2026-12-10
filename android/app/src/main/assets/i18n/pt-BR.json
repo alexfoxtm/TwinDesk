@@ -467,7 +467,7 @@
   "Left stick right": "Analógico esquerdo para a direita",
   "Left stick up": "Analógico esquerdo para cima",
   "Let {name} control this phone": "Permitir que {name} controle este celular",
-  "Lets your computer connect to this device at any time": "Permite que o seu computador se conecte a este dispositivo a qualquer momento",
+  "Lets your computer connect to this {device} at any time": "Permite que o seu computador se conecte a este {device} a qualquer momento",
   "Level": "Nível",
   "License": "Licença",
   "Light": "Claro",
