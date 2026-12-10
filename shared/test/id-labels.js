@@ -52,6 +52,8 @@ assert.strictEqual(nested[0].w, L.PREFERRED, 'a nested label does not shrink the
 const tiny = check([monitor(0, 0, 20, 20, 1), monitor(0, 0, 20, 20, 2)], { inside: false });
 assert.ok(tiny[0].w >= L.MIN && tiny[1].w >= L.MIN);
 assert.ok(!L.overlaps(tiny[0], tiny[1]));
+assert.strictEqual(tiny[0].y, 0, 'the last-resort row stays on the first monitor');
+assert.strictEqual(tiny[1].y, 0);
 
 // Many monitors on one spot: the search or its fallback still separates every pair.
 check(Array.from({ length: 8 }, (_, i) => monitor(0, 0, 1920, 1080, i + 1)));
