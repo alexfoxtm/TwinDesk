@@ -1569,7 +1569,7 @@
   "Sign in to Tailscale": "Tailscale’de oturum aç",
   "Sign out": "Oturumu kapat",
   "Signed in": "Oturum açıldı",
-  "Signed out on this device. Tailscale couldn’t confirm removal.": "Bu cihazda oturum kapatıldı. Tailscale kaldırmayı doğrulayamadı.",
+  "Signed out on this {device}. Tailscale couldn’t confirm removal.": "Bu {device} üzerinde oturum kapatıldı. Tailscale kaldırmayı doğrulayamadı.",
   "Stopped": "Durduruldu",
   "Stopping…": "Durduruluyor…",
   "The Mac didn’t accept this TwinDesk Network pairing. Scan a fresh pairing code.": "Mac bu TwinDesk Ağı eşleştirmesini kabul etmedi. Yeni bir kod tarayın.",
