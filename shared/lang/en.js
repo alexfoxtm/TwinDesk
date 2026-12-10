@@ -3102,5 +3102,6 @@
   "Turned off on {name} (Notifications page)": "Turned off on {name} (Notifications page)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.",
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.",
-  "With the screen, or on its own from {name}’s Audio page.": "With the screen, or on its own from {name}’s Audio page."
+  "With the screen, or on its own from {name}’s Audio page.": "With the screen, or on its own from {name}’s Audio page.",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}."
 });

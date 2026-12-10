@@ -616,7 +616,7 @@
         allBtn.hidden = !(v.anyIpa && apps.length > 1);
         allBtn.disabled = refreshBtn.disabled;
         refreshRow.setHint(td ? [leftText(td.expires), phone && phone.signedIn ? tr('Apple ID: {account}', { account: phone.email }) : kept ? tr('Session stored on {computer} for {account}', { computer: here, account: v.kept.email }) : ''].filter(Boolean).join(', ')
-          : !sess && near.length ? tr('Nearby over Bluetooth. Refresh now wakes TwinDesk on the device.')
+          : !sess && near.length ? (near.length === 1 ? tr('Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.', { name: near[0].name }) : tr('Nearby over Bluetooth. Refresh now wakes TwinDesk on the device.'))
             : sess && !(phone && phone.signedIn) ? tr('Not signed in. Sign in on the iPhone under TwinDesk › App refresh.') : v.udid ? tr('Not installed') : '');
         const up = v.update;
         updateRow.hidden = !up;

@@ -3679,5 +3679,6 @@
   "Turned off on {name} (Notifications page)": "Desativado em {name} (página Notificações)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone e iPad compartilham a tela por AirPlay: em {name}, abra a Central de Controle › Espelhar Tela e escolha este computador.",
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "Em {name}, abra Enviar tela no TwinDesk Web e escolha Começar a apresentar. O navegador pergunta qual tela, janela ou aba compartilhar.",
-  "With the screen, or on its own from {name}’s Audio page.": "Com a tela, ou separadamente pela página Áudio de {name}."
+  "With the screen, or on its own from {name}’s Audio page.": "Com a tela, ou separadamente pela página Áudio de {name}.",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Por perto via Bluetooth. Atualizar agora desperta o TwinDesk em {name}."
 });
