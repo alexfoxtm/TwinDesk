@@ -22,13 +22,22 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--text); font
 #panelBtn:hover, #fullBtn:hover, #b-pin:hover, #b-rail:hover { background: var(--hover); }
 #panelBtn svg, #fullBtn svg, #b-pin svg, #b-rail svg { width: 15px; height: 15px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #panelBtn.on svg, #b-pin.on svg { stroke: #0a84ff; }
-/* The panel button off: only the title, like a clean window. Fullscreen: only the picture. */
-body.nopanel .tools { display: none; }
+/* The panel button hides the toolbar's tools. Fullscreen shows only the picture. */
+body.nopanel #bar .tools { display: none; }
 body.nopanel #via { margin-right: auto; }
 body.full #bar { display: none; }
 body.full #stage { top: 0; }
 .tools svg { width: 15px; height: 15px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-#stage { position: absolute; top: 32px; left: 0; right: 0; bottom: 0; display: grid; place-items: center; }
+body { --bottom-nav-height: 0px; }
+body[data-controls="bottom"]:not(.full) { --bottom-nav-height: 36px; }
+#stage { position: absolute; top: 32px; left: 0; right: 0; bottom: var(--bottom-nav-height); display: grid; place-items: center; }
+body.rail #rail { bottom: var(--bottom-nav-height); }
+#bottom-nav {
+  display: none; position: absolute; inset: auto 0 0; height: var(--bottom-nav-height);
+  align-items: center; justify-content: center; background: var(--bar);
+}
+body[data-controls="bottom"]:not(.full) #bottom-nav { display: flex; }
+#bottom-nav button { width: 40px; height: 28px; }
 #screen { max-width: 100%; max-height: 100%; outline: none; cursor: default; touch-action: none; }
 #status { position: absolute; color: var(--muted); text-align: center; padding: 0 24px; }
 body.app #b-recents, body.app #b-notifs, body.app #b-rotate { display: none; }

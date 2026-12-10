@@ -64,13 +64,13 @@
         UI.row(tr('Low latency'), tr('The phone’s encoder sends each frame as soon as it’s ready. Some phones ignore it'), [lowLatency]),
       ];
       let controls = null;
-      if (mac) {
+      if (mac || linux) {
         controls = UI.select([
           { value: 'top', label: tr('Window toolbar') },
           { value: 'bottom', label: tr('Bottom bar') },
         ], (v) => api.setPhone({ controls: v }));
         rows.push(UI.row(tr('Window controls'), '', [controls]));
-      } else if (!linux) {
+      } else {
         // Windows keeps its title bar and side panel switch.
         controls = UI.switch((v) => api.setPhone({ controls: v ? 'side' : 'top' }), { label: tr('Side panel') });
         rows.push(UI.row(tr('Side panel'), tr('All the buttons down the right of each phone window: volume, rotate, screenshot and more. Off: Back, Home, Recents and Notifications in the title bar.'), [controls]));
@@ -136,8 +136,8 @@
         quality.set(String(st.bitrateMbps || 8));
         direct.set(!!st.direct);
         lowLatency.set(!!st.lowLatency);
-        if (mac) controls.set(st.controls === 'bottom' ? 'bottom' : 'top');
-        else if (controls) controls.set(st.controls === 'side');
+        if (mac || linux) controls.set(st.controls === 'bottom' ? 'bottom' : 'top');
+        else controls.set(st.controls === 'side');
         if (enterSends) enterSends.set(st.enterSends !== false);
         if (enterAll) { enterAll.set(st.enterAll === true); enterAllRow.hidden = st.enterSends === false; }
         if (arrowSwipe) arrowSwipe.set(st.arrowSwipe === true);

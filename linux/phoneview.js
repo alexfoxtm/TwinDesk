@@ -24,6 +24,7 @@ const { KeyState, ANDROID } = require('./android-keys');
 const { MirrorSave } = require('../shared/mirror-save.js');
 
 const T = P.T;
+const BOTTOM_NAV = 36; // #bottom-nav height in phoneview.css
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
@@ -423,16 +424,22 @@ class PhoneViews extends EventEmitter {
       return this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first');
     }
     const id = nextId++;
+    const nativeIos = native && kind === 'screen' && this.server.current?.os === P.OS.IOS;
+    // Only phone screen and app windows with navigation need the extra row.
+    const hasNavigation = (kind === 'screen' || kind === 'app') && !nativeIos && relay?.os !== P.OS.IOS && !(usb && !opts?.control);
+    const controls = this._controls(hasNavigation);
+    const bottomNav = controls === 'bottom' ? BOTTOM_NAV : 0;
     const win = new BrowserWindow({
-      width, height, useContentSize: true, minWidth: 220, minHeight: 300, title, show: false, backgroundColor: '#000000',
+      width, height: height + bottomNav, useContentSize: true, minWidth: 220, minHeight: 300, title, show: false, backgroundColor: '#000000',
       icon: path.join(__dirname, 'assets', 'icon.png'), autoHideMenuBar: true,
       // autoplayPolicy: the phone's sound plays without a click (its sound window is hidden, so a
       // click never comes: without this its AudioContext stays suspended and silent).
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
     });
-    const v = { id, kind, app, title, win, sink, native, nativeIos: native && kind === 'screen' && this.server.current?.os === P.OS.IOS, net, relay, usb, session: null, keys: new KeyState(), eaten: new Set(), size: null, ready: false, queue: [] };
+    const v = { id, kind, app, title, win, sink, native, nativeIos, net, relay, usb, hasNavigation, bottomNav,
+      session: null, keys: new KeyState(), eaten: new Set(), size: null, ready: false, queue: [] };
     this.views.set(id, v);
-    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
+    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => win.show());
     const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
     win.webContents.once('did-finish-load', () => {
@@ -444,6 +451,9 @@ class PhoneViews extends EventEmitter {
     win.on('minimize', tellMinimized);
     win.on('restore', tellMinimized);
     win.on('show', tellMinimized);
+    if (hasNavigation) {
+      for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitControls(v));
+    }
     win.on('focus', () => this.emit('focus'));
     win.on('blur', () => this.emit('focus'));
     win.on('move', () => this.emit('focus')); // moved to or off the crossing side (#356)
@@ -540,6 +550,28 @@ class PhoneViews extends EventEmitter {
   // Enter sends / Arrow keys swipe changed (here, or on the Phone page): every window shows it.
   applyOpts() {
     for (const v of this.views.values()) if (v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic') this._send(v, 'phoneview:opts', this._opts(v));
+  }
+
+  _controls(hasNavigation) {
+    return hasNavigation && this.getSettings().phone?.controls === 'bottom' ? 'bottom' : 'top';
+  }
+
+  applyControls() {
+    for (const v of this.views.values()) {
+      if (!v.hasNavigation || v.ending || v.win.isDestroyed()) continue;
+      this._fitControls(v);
+      this._send(v, 'phoneview:opts', { controls: this._controls(v.hasNavigation) });
+    }
+  }
+
+  _fitControls(v) {
+    if (v.ending || v.win.isDestroyed() || !v.win.isNormal()) return;
+    const bottomNav = this._controls(v.hasNavigation) === 'bottom' ? BOTTOM_NAV : 0;
+    const delta = bottomNav - v.bottomNav;
+    if (!delta) return;
+    const [width, height] = v.win.getContentSize();
+    v.bottomNav = bottomNav;
+    v.win.setContentSize(width, height + delta);
   }
 
   // Enter in a chat app, an arrow that swipes (shared/phonechat.js): done here, the key (and its

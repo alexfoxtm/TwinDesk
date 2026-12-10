@@ -236,6 +236,7 @@ function normalize(s) {
       // The screen and the sound: through wireless debugging or the phone itself (shared/phonemodes.js)
       mirror: ['adb', 'native'].includes(ph.mirror) ? ph.mirror : 'auto',
       soundVia: ['adb', 'native'].includes(ph.soundVia) ? ph.soundVia : 'auto',
+      controls: ph.controls === 'bottom' ? 'bottom' : 'top',
       panel: bool(ph.panel, true), // the phone windows' controls in the title bar (its panel button hides them)
       // Keys in a phone window and on the phone (shared/phonechat.js): Enter sends in WhatsApp,
       // Instagram and Telegram (Shift+Enter a new line); the arrow keys swipe the screen.
