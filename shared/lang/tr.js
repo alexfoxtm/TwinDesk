@@ -3102,5 +3102,5 @@
   "Turned off on {name} (Notifications page)": "{name} üzerinde kapatıldı (Bildirimler sayfası)",
   "iPhone and iPad share their screens with AirPlay: on {name}, open Control Center › Screen Mirroring and choose this computer.": "iPhone ve iPad ekranlarını AirPlay ile paylaşır: {name} üzerinde Denetim Merkezi › Ekran Yansıtma’yı açın ve bu bilgisayarı seçin.",
   "On {name}, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "{name} üzerinde TwinDesk Web’de Ekran gönder’i açın ve Sunmaya başla’yı seçin. Tarayıcı hangi ekranın, pencerenin veya sekmenin paylaşılacağını sorar.",
-  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} öğesinin gönderdiği en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır."
+  "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} tarafından gönderilen en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır."
 });
