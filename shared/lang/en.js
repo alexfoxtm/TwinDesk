@@ -1093,6 +1093,7 @@
   "Receive": "Receive",
   "Receive Screen": "Receive Screen",
   "Receive from {name}": "Receive from {name}",
+  "Receive files from {name}": "Receive files from {name}",
   "Receive input": "Receive input",
   "Receive input from {device}": "Receive input from {device}",
   "Receive screen": "Receive screen",

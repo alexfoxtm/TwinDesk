@@ -3374,7 +3374,7 @@
   "Receive AirPlay is off, so the Mac doesn’t list this computer yet.": "קבלת AirPlay כבויה, ולכן ה-Mac עדיין לא מציג מחשב זה ברשימה.",
   "Receive AirPlay is on: the Mac lists {name}.": "קבלת AirPlay פעילה: ה-Mac מציג את {name}.",
   "Receive files from": "קבל קבצים מ-",
-  "Receive files from this device": "קבל קבצים ממכשיר זה",
+  "Receive files from {name}": "קבל קבצים מ-{name}",
   "Receive from": "קבל מ-",
   "Receive from every device": "קבל מכל מכשיר",
   "Receive the clipboard from": "קבל את לוח ההעתקה מ-",

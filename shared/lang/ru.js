@@ -1093,6 +1093,7 @@
   "Receive": "Принимать",
   "Receive Screen": "Принимать экран",
   "Receive from {name}": "Принимать от {name}",
+  "Receive files from {name}": "Получать файлы от {name}",
   "Receive input": "Принимать ввод",
   "Receive input from {device}": "Принимать ввод от {device}",
   "Receive screen": "Принимать экран",

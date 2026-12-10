@@ -700,6 +700,8 @@
     build(body) {
       const sw = allowSw('files');
       const folderRow = UI.row(tr('Save them in'), '', [UI.button(tr('Choose…'), () => UI.webDev && api().webChooseFolder(UI.webDev), 'small'), UI.button(tr('Default'), () => UI.webDev && api().webAllow({ id: UI.webDev, folder: '' }), 'small')], { literalHint: true });
+      // Its label names the device, once the state says which one it is (below).
+      const recvRow = UI.row('', tr('Each file is also available to the Paste Files shortcut: press it in a folder or app to paste it there. Photos are placed on the clipboard too.'), [sw]);
       // At the top, as on a phone's or a computer's Files page: drop files here to send them.
       const zoneHint = el('div', { class: 'hint' });
       const zone = el('div', { class: 'dropzone dv-drop web-files-zone' }, [el('div', {}, [el('div', { class: 'big', text: tr('Drop files here to send') }), zoneHint])]);
@@ -716,7 +718,7 @@
       body.append(
         UI.card(tr('Send files'), [zone], { actions: [UI.button(tr('Choose…'), () => UI.webDev && api().webChooseFiles({ id: UI.webDev, kind: 'files' }), 'small link')] }),
         UI.card(tr('Files'), [
-          UI.row(tr('Receive files from this device'), tr('Each file is also available to the Paste Files shortcut: press it in a folder or app to paste it there. Photos are placed on the clipboard too.'), [sw]),
+          recvRow,
           folderRow,
         ]),
       );
@@ -754,6 +756,7 @@
         const d = UI.webDevOf(s);
         if (!d) return;
         setAll(d, [sw]);
+        recvRow.label.textContent = tr('Receive files from {name}', { name: d.name });
         canSend = !!d.online;
         zone.classList.toggle('off', !canSend);
         zoneHint.textContent = d.online ? tr('or click to choose. They wait on {name}’s Files page until it saves them.', { name: d.name }) : tr('{name} is not connected', { name: d.name });

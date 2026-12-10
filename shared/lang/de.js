@@ -1093,6 +1093,7 @@
   "Receive": "Empfangen",
   "Receive Screen": "Bildschirm empfangen",
   "Receive from {name}": "Von {name} empfangen",
+  "Receive files from {name}": "Dateien von {name} empfangen",
   "Receive input": "Eingaben empfangen",
   "Receive input from {device}": "Eingaben von {device} empfangen",
   "Receive screen": "Bildschirm empfangen",

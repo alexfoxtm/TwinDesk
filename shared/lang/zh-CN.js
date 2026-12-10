@@ -1093,6 +1093,7 @@
   "Receive": "接收",
   "Receive Screen": "接收屏幕",
   "Receive from {name}": "接收来自 {name} 的内容",
+  "Receive files from {name}": "从 {name} 接收文件",
   "Receive input": "接收输入",
   "Receive input from {device}": "接收来自 {device} 的输入",
   "Receive screen": "接收屏幕",

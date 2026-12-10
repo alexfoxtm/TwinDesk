@@ -1085,6 +1085,7 @@
   "Receive": "Receber",
   "Receive Screen": "Receber tela",
   "Receive from {name}": "Receber de {name}",
+  "Receive files from {name}": "Receber arquivos de {name}",
   "Receive input": "Receber entrada",
   "Receive input from {device}": "Receber entrada de {device}",
   "Receive screen": "Receber tela",
