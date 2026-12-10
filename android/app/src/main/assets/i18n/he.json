@@ -168,7 +168,7 @@
   "Bluetooth": "Bluetooth",
   "Bluetooth and Wi-Fi Direct, when {name} isn’t on this network": "Bluetooth ו-Wi-Fi Direct, כאשר {name} אינו ברשת הזו",
   "Bluetooth gamepad · {name}": "בקר משחק Bluetooth · {name}",
-  "Bluetooth is off on this device": "Bluetooth כבוי במכשיר הזה",
+  "Bluetooth is off on this {device}": "Bluetooth כבוי ב-{device} הזה",
   "Bluetooth is off on this phone": "Bluetooth כבוי בטלפון הזה",
   "Bluetooth stays on as a fallback if Wi-Fi drops": "Bluetooth נשאר פעיל כגיבוי אם ה-Wi-Fi מתנתק",
   "Bluetooth stopped: turn it on again": "Bluetooth נעצר: הפעל אותו שוב",

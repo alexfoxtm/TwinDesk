@@ -110,7 +110,7 @@
   "Bluetooth": "Bluetooth",
   "Bluetooth and Wi-Fi Direct, when {name} isn’t on this network": "Bluetooth и Wi-Fi Direct, когда {name} не в этой сети",
   "Bluetooth gamepad · {name}": "Bluetooth-геймпад · {name}",
-  "Bluetooth is off on this device": "Bluetooth на этом устройстве выключен",
+  "Bluetooth is off on this {device}": "Bluetooth на этом {device} выключен",
   "Bluetooth is off on this phone": "Bluetooth на этом телефоне выключен",
   "Bluetooth stays on as a fallback if Wi-Fi drops": "Bluetooth остаётся включённым на случай пропадания Wi-Fi",
   "Bluetooth stopped: turn it on again": "Bluetooth остановлен: включите его снова",

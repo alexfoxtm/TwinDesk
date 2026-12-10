@@ -110,7 +110,7 @@
   "Bluetooth": "蓝牙",
   "Bluetooth and Wi-Fi Direct, when {name} isn’t on this network": "蓝牙和 WLAN 直连，用于 {name} 不在此网络时",
   "Bluetooth gamepad · {name}": "蓝牙游戏手柄 · {name}",
-  "Bluetooth is off on this device": "此设备的蓝牙已关闭",
+  "Bluetooth is off on this {device}": "此 {device} 的蓝牙已关闭",
   "Bluetooth is off on this phone": "此手机的蓝牙已关闭",
   "Bluetooth stays on as a fallback if Wi-Fi drops": "Wi-Fi 断开时蓝牙作为备用保持开启",
   "Bluetooth stopped: turn it on again": "蓝牙已停止：请重新打开",
