@@ -631,8 +631,11 @@ class Messages(
                     listOf(ProviderWrite("content://mms-sms/conversations/$it", ContentValues().apply { put("archived", 1) }))
                 }.orEmpty()
                 ReadStateOp.READ, ReadStateOp.UNREAD -> messageWrite(messageId, op == ReadStateOp.READ)
-                ReadStateOp.ALL_READ -> listOf(ProviderWrite("content://sms",
-                    ContentValues().apply { put("read", 1) }, "read = 0", null))
+                // Both stores: a picture message stays unread if only content://sms is written.
+                ReadStateOp.ALL_READ -> listOf(
+                    ProviderWrite("content://sms", ContentValues().apply { put("read", 1) }, "read = 0", null),
+                    ProviderWrite("content://mms", ContentValues().apply { put("read", 1) }, "read = 0", null),
+                )
             }
         }
 
