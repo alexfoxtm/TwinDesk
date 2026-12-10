@@ -857,6 +857,8 @@
   "On: ready when {name} is connected": "Готово, когда {name} подключён",
   "On: {name}’s gamepad page is a game controller here": "Геймпад {name} работает как игровой контроллер на этом компьютере",
   "On: {name}’s gamepad page is a game controller here ({controller})": "Геймпад {name} работает как игровой контроллер на этом компьютере ({controller})",
+  "On. {name}’s gamepad appears to games as a controller ({controller}).": "Включено. Игры видят геймпад {name} как контроллер ({controller}).",
+  "On. Ready when {name} opens its gamepad.": "Включено. Готово к работе, как только {name} откроет геймпад.",
   "Online": "В сети",
   "Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.": "Требуется Wi-Fi Direct или та же сеть Wi-Fi. Вы подключены по Bluetooth.",
   "Only available over Wi-Fi Direct. Connecting…": "Доступно только через Wi-Fi Direct. Подключение…",

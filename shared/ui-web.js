@@ -648,7 +648,7 @@
       const allowRow = UI.row(tr('Allow this device to control this computer'), tr('Touchpad, keyboard and gamepad on the device’s Remote page, and the pointer and keyboard in its screen viewer.'), [sw]);
       const stRow = UI.row(tr('Status'), '', [], { literalHint: true });
       const padSw = UI.switch((v) => api().webRemotePad && api().webRemotePad(v));
-      const padRow = UI.row(tr('Real gamepad'), '', [padSw]);
+      const padRow = UI.row(tr('Real gamepad'), '', [padSw], { literalHint: true });
       const padNote = UI.note ? UI.note('info', '') : null;
       body.append(
         UI.card(tr('Remote'), [allowRow, stRow]),
@@ -666,8 +666,8 @@
         padRow.setHint(!p.supported ? tr('Not available on this computer. The gamepad’s buttons send keys instead.')
           : p.busy ? tr(p.busy)
             : !p.on ? tr('Off. The gamepad’s sticks and buttons send keys and mouse input.')
-              : p.live ? tr('On. The device’s gamepad appears to games as a controller ({controller}).', { controller: p.name || tr('Xbox 360 Controller') })
-                : tr('On. Ready when the device opens its gamepad.'));
+              : p.live ? tr('On. {name}’s gamepad appears to games as a controller ({controller}).', { name: d.name, controller: p.name || tr('Xbox 360 Controller') })
+                : tr('On. Ready when {name} opens its gamepad.', { name: d.name }));
         if (padNote) { padNote.set(p.message ? tr(p.message) : ''); }
         stRow.setHint(d.remote ? (r.why ? tr(r.why) : r.using ? tr('In use') : tr('Open on {name}', { name: d.name })) : tr('Not open on {name}', { name: d.name }));
       };

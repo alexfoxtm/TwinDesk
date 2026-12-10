@@ -849,6 +849,8 @@
   "On: ready when {name} is connected": "Pronto quando {name} estiver conectado",
   "On: {name}’s gamepad page is a game controller here": "O controle de {name} funciona como controle de jogo neste computador",
   "On: {name}’s gamepad page is a game controller here ({controller})": "O controle de {name} funciona como controle de jogo neste computador ({controller})",
+  "On. {name}’s gamepad appears to games as a controller ({controller}).": "Ativado. O controle de {name} aparece nos jogos como controle de jogo ({controller}).",
+  "On. Ready when {name} opens its gamepad.": "Ativado. Pronto quando {name} abrir o controle.",
   "Online": "On-line",
   "Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.": "Requer Wi-Fi Direct ou a mesma rede Wi-Fi. Você está conectado por Bluetooth.",
   "Only available over Wi-Fi Direct. Connecting…": "Disponível somente por Wi-Fi Direct. Conectando…",
