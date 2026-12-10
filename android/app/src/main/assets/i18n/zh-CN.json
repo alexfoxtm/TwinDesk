@@ -467,7 +467,7 @@
   "Left stick right": "左摇杆向右",
   "Left stick up": "左摇杆向上",
   "Let {name} control this phone": "允许 {name} 控制这台手机",
-  "Lets your computer connect to this device at any time": "让电脑随时可以连接到此设备",
+  "Lets your computer connect to this {device} at any time": "让电脑随时可以连接到此 {device}",
   "Level": "级别",
   "License": "许可证",
   "Light": "补光灯",

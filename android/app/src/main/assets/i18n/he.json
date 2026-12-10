@@ -578,7 +578,7 @@
   "Left stick up": "סטיק שמאלי למעלה",
   "Let {name} be unlocked from this phone?": "לאפשר ביטול נעילה של {name} מהטלפון הזה?",
   "Let {name} control this phone": "אפשר ל-{name} לשלוט בטלפון הזה",
-  "Lets your computer connect to this device at any time": "מאפשר למחשב שלך להתחבר למכשיר הזה בכל עת",
+  "Lets your computer connect to this {device} at any time": "מאפשר למחשב שלך להתחבר ל-{device} הזה בכל עת",
   "Level": "רמה",
   "License": "רישיון",
   "Light": "בהיר",

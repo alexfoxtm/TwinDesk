@@ -467,7 +467,7 @@
   "Left stick right": "Левый стик вправо",
   "Left stick up": "Левый стик вверх",
   "Let {name} control this phone": "Разрешить {name} управлять этим телефоном",
-  "Lets your computer connect to this device at any time": "Позволяет компьютеру подключаться к этому устройству в любое время",
+  "Lets your computer connect to this {device} at any time": "Позволяет компьютеру подключаться к этому {device} в любое время",
   "Level": "Уровень",
   "License": "Лицензия",
   "Light": "Светлая",

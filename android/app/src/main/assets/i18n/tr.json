@@ -467,7 +467,7 @@
   "Left stick right": "Sol çubuk sağa",
   "Left stick up": "Sol çubuk yukarı",
   "Let {name} control this phone": "{name} bu telefonu kontrol edebilsin",
-  "Lets your computer connect to this device at any time": "Bilgisayarınızın bu cihaza her zaman bağlanmasını sağlar",
+  "Lets your computer connect to this {device} at any time": "Bilgisayarınızın bu {device} ile her zaman bağlantı kurmasını sağlar",
   "Level": "Seviye",
   "License": "Lisans",
   "Light": "Açık",
