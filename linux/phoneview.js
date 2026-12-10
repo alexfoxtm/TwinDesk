@@ -439,7 +439,7 @@ class PhoneViews extends EventEmitter {
       // click never comes: without this its AudioContext stays suspended and silent).
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
     });
-    const v = { id, kind, app, title, win, sink, native, nativeIos, net, relay, usb, hasNavigation, bottomNav,
+    const v = { id, kind, app, title, win, sink, native, nativeIos, net, relay, usb, hasNavigation, bottomNav, toolbar,
       session: null, keys: new KeyState(), eaten: new Set(), size: null, ready: false, queue: [] };
     this.views.set(id, v);
     win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
@@ -582,9 +582,13 @@ class PhoneViews extends EventEmitter {
   _fitControls(v) {
     if (v.ending || v.win.isDestroyed() || !v.win.isNormal()) return;
     const bottomNav = this._controls(v.hasNavigation) === 'bottom' ? BOTTOM_NAV : 0;
-    const delta = bottomNav - v.bottomNav;
+    // The toolbar above the picture comes with the bottom bar (a screen window only): leaving Bottom
+    // mode drops both, so the window ends at the height a Window toolbar window opens with.
+    const toolbar = v.kind === 'screen' && bottomNav ? TOOLBAR_HEIGHT : 0;
+    const delta = (bottomNav + toolbar) - (v.bottomNav + v.toolbar);
     const [width, height] = v.win.getContentSize();
     v.bottomNav = bottomNav;
+    v.toolbar = toolbar;
     this._lockScreenAspect(v, height + delta);
     if (delta) v.win.setContentSize(width, height + delta);
   }
@@ -594,7 +598,7 @@ class PhoneViews extends EventEmitter {
     if (!v.bottomNav) return v.win.setAspectRatio(v.pictureAspect);
     // On Linux the aspect hint covers the whole content, so include both bars at this height.
     height ??= v.win.getContentSize()[1];
-    const pictureHeight = height - TOOLBAR_HEIGHT - v.bottomNav;
+    const pictureHeight = height - v.toolbar - v.bottomNav;
     if (pictureHeight > 0) v.win.setAspectRatio(v.pictureAspect * pictureHeight / height);
   }
 
