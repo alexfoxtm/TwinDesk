@@ -228,11 +228,14 @@ class PhoneViews extends EventEmitter {
     // screen through that Mac's cable (shared/phone-relay.js), not its Share Screen.
     const cur = this.server.current;
     const cable = cur && cur.os === 'ios' && this.cableFor ? this.cableFor(cur.deviceId) : null;
-    const native = this.bridge.mirrorVia === 'native';
+    // The local USB cable is a route of its own: its control, not the mesh bridge's mirrorVia,
+    // decides its navigation, and the open below takes that same route (native false).
+    const usb = (cable && cable.udid) || '';
+    const native = !usb && this.bridge.mirrorVia === 'native';
     // Fit the picture under the desktop's title bar and, in Bottom mode, above our toolbar and
     // bar: the bars are added to this height, so they must come out of it first. A window without
     // navigation (an iPhone's Native screen, or a USB cable without control) shows neither.
-    const hasNavigation = this._hasNavigation({ kind: 'screen', native, relay: cable && cable.relay, usb: (cable && cable.udid) || '', opts: { control: cable && cable.control } });
+    const hasNavigation = this._hasNavigation({ kind: 'screen', native, relay: cable && cable.relay, usb, opts: { control: cable && cable.control } });
     const bars = this._controls(hasNavigation) === 'bottom' ? TOOLBAR_HEIGHT + BOTTOM_NAV : 0;
     const h = Math.min(860, work.height - 80, work.height - TITLE_ROOM - bars);
     const w = Math.round(h * Math.min(d.w, d.h) / Math.max(d.w, d.h));
