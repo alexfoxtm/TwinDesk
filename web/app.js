@@ -2111,7 +2111,7 @@
     const kaRow = row(tr('Stay connected in the background'), '', [kaSw]);
     const mediaRow = row(tr('Lock screen controls'), '');
     const locSw = sw((v) => { prefs.keepLoc = v; savePrefs(); keepLocation(v && prefs.keepAlive); renderPage(); });
-    const locRow = row(tr('Also use location'), tr('Watches this device’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.'), [locSw]);
+    const locRow = row(tr('Also use location'), tr('Watches this {device}’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.', { device: ME.kind }), [locSw]);
     const nBtn = btn(tr('Allow'), () => enablePush(), 'small primary');
     const nRow = row(tr('Notifications'), '', [nBtn]);
     const testRow = row(tr('Test notification'), tr('Sends a test alert from the computer'), [btn(tr('Send test'), () => { if (needOnline()) send({ t: 'push.test' }); }, 'small')]);

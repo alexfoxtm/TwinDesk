@@ -568,7 +568,7 @@ window.TwinDeskWeb = { lang: 'es', messages: {
   "Waiting": "En espera",
   "Waiting for the computer…": "Esperando al equipo…",
   "Waiting for {name}…": "Esperando a {name}…",
-  "Watches this device’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "Vigila la ubicación aproximada de este dispositivo como segunda forma de mantenerse activo. La ubicación no se envía a ningún sitio. Usa más batería.",
+  "Watches this {device}’s approximate location as a second way to stay active. The location is not sent anywhere. Uses more battery.": "Vigila la ubicación aproximada de este {device} como segunda forma de mantenerse activo. La ubicación no se envía a ningún sitio. Usa más batería.",
   "What each control presses on the computer. The left stick is four keys; the right stick moves the mouse.": "Lo que pulsa cada control en el equipo. El stick izquierdo son cuatro teclas; el derecho mueve el ratón.",
   "When text is copied on the computer": "Cuando se copie texto en el equipo",
   "Where Android allows it (Android 10 and later, for apps that let it).": "Donde Android lo permita (Android 10 y posterior, en las apps que lo permitan).",
