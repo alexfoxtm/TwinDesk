@@ -198,7 +198,7 @@ fun PeerPage(core: Core, v: Int, tab: String) {
                 SwitchRow(tr("{name}’s sound with the screen", "name" to name), if (peer.isPlayingAudio) tr("Playing") else tr("Play audio while viewing {name}’s screen", "name" to name), peer.screenSound, first = true) { peer.setScreenSound(it) }
             }
             if (peer.can("sound")) MacCard(tr("Audio sharing")) {
-                SwitchRow(tr("Share sound with this screen"), tr("Allow {name} to hear audio from this device during screen share", "name" to name), peer.shareSound, first = true) { peer.setShareSound(it) }
+                SwitchRow(tr("Share sound with this screen"), tr("Allow {name} to hear audio from this {device} during screen share", "name" to name, "device" to "phone"), peer.shareSound, first = true) { peer.setShareSound(it) }
             }
         }
         "Sound" -> {
