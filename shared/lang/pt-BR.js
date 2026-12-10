@@ -3673,5 +3673,6 @@
   "Includes this computer’s audio when {name} requests it.": "Inclui o áudio deste computador quando {name} solicita.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Encerra a conexão. {name} mantém o pareamento e se reconecta quando Conectar é pressionado por lá.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "As notificações aparecem na página Notificações de {name} e como alertas quando o TwinDesk Web está em segundo plano. {name} escolhe para quais tipos recebe alertas.",
-  "Plays the shared tab or screen audio when {name} includes it.": "Reproduz o áudio da aba ou tela compartilhada quando {name} o inclui."
+  "Plays the shared tab or screen audio when {name} includes it.": "Reproduz o áudio da aba ou tela compartilhada quando {name} o inclui.",
+  "Turned off on {name} (Notifications page)": "Desativado em {name} (página Notificações)"
 });

@@ -3096,5 +3096,6 @@
   "Includes this computer’s audio when {name} requests it.": "Includes this computer’s audio when {name} requests it.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.",
   "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.",
-  "Plays the shared tab or screen audio when {name} includes it.": "Plays the shared tab or screen audio when {name} includes it."
+  "Plays the shared tab or screen audio when {name} includes it.": "Plays the shared tab or screen audio when {name} includes it.",
+  "Turned off on {name} (Notifications page)": "Turned off on {name} (Notifications page)"
 });
