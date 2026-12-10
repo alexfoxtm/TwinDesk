@@ -126,6 +126,9 @@ class InputService : AccessibilityService() {
         if (!down) return
         when (code) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { performGlobalAction(GLOBAL_ACTION_BACK); return }
+            // All apps stays Home here. Android TV has no phone app drawer: the apps list is the
+            // home screen. The phone's Launcher button never reaches this service (it sends key 284
+            // to the phone). The phone path is GameKeys.allAppsAction.
             KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_ALL_APPS -> { performGlobalAction(GLOBAL_ACTION_HOME); return }
             KeyEvent.KEYCODE_APP_SWITCH -> { performGlobalAction(GLOBAL_ACTION_RECENTS); return }
         }

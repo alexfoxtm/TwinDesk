@@ -10,6 +10,7 @@
 package com.twindesk.android
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.os.Build
 import android.view.KeyEvent
 import kotlin.math.abs
@@ -46,6 +47,9 @@ internal object GameKeys {
 
     // The global action for All apps: the app drawer on Android 12 (API 31) and newer. Older
     // versions have no drawer action, so none (Home would be the wrong screen).
+    // InlinedApi: the constant is API 31 and minSdk is 29. It is returned only when sdk >= 31,
+    // and Input.kt only then passes it to performGlobalAction.
+    @SuppressLint("InlinedApi")
     fun allAppsAction(sdk: Int): Int? =
         if (sdk >= Build.VERSION_CODES.S) AccessibilityService.GLOBAL_ACTION_ACCESSIBILITY_ALL_APPS else null
 
