@@ -161,7 +161,7 @@
   "Copies go both ways while TwinDesk is open here": "Las copias van en ambos sentidos mientras TwinDesk está abierto aquí",
   "Copies on the computer are available on this {device}": "Lo que se copia en el equipo está disponible en este {device}",
   "Copies on this {device} are available on the computer": "Lo que se copia en este {device} está disponible en el equipo",
-  "Copies this device’s clipboard to the computer": "Copia el portapapeles de este dispositivo al equipo",
+  "Copies this {device}’s clipboard to the computer": "Copia el portapapeles de este {device} al equipo",
   "Copy": "Copiar",
   "Copy to the clipboard immediately": "Copiar al portapapeles al instante",
   "Couldn’t check: {error}": "No se pudo comprobar: {error}",

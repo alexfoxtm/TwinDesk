@@ -176,7 +176,7 @@
   "Copies on the computer are available on this {device}": "העתקות במחשב זמינות ב-{device} זה",
   "Copies on this {device} are available on the computer": "העתקות ב-{device} זה זמינות במחשב",
   "Copies the albums you pick into a folder on {name}. Turn it on in Photos on {name}, with the settings button.": "מעתיק את האלבומים שתבחר לתיקייה ב-{name}. הפעל זאת בתמונות ב-{name}, באמצעות כפתור ההגדרות.",
-  "Copies this device’s clipboard to the computer": "מעתיק את לוח ההעתקה של מכשיר זה למחשב",
+  "Copies this {device}’s clipboard to the computer": "מעתיק את לוח ההעתקה של {device} זה למחשב",
   "Copy": "העתק",
   "Copy to the clipboard immediately": "העתק מיד ללוח ההעתקה",
   "Couldn’t change the desktop": "Couldn’t change the desktop",

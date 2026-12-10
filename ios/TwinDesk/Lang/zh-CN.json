@@ -144,7 +144,7 @@
   "Copies go both ways while TwinDesk is open here": "此处打开 TwinDesk 时双向复制",
   "Copies on the computer are available on this {device}": "电脑上的复制内容可在此 {device} 上使用",
   "Copies on this {device} are available on the computer": "此 {device} 上的复制内容可在电脑上使用",
-  "Copies this device’s clipboard to the computer": "将此设备的剪贴板复制到电脑",
+  "Copies this {device}’s clipboard to the computer": "将此 {device} 的剪贴板复制到电脑",
   "Copy": "复制",
   "Copy to the clipboard immediately": "立即复制到剪贴板",
   "Couldn’t check: {error}": "无法检查：{error}",
