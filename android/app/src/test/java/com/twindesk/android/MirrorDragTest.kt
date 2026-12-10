@@ -13,9 +13,13 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import java.io.File
+import java.util.Random
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import okhttp3.Request
 import okhttp3.WebSocket
+import okio.ByteString
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,6 +66,27 @@ class MirrorDragTest {
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
         override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+    }
+
+    // A socket that already queues `queued` bytes and refuses (as OkHttp closes the socket) any text
+    // that would take it over 16 MiB.
+    private class QueuedSocket(var queued: Long) : WebSocket {
+        val frames = CopyOnWriteArrayList<String>()
+        @Volatile var overflowed = false
+        override fun request() = Request.Builder().url("wss://127.0.0.1").build()
+        override fun queueSize() = queued
+        // OkHttp's RealWebSocket.send: queueSize + size > 16 MiB closes the socket (1001).
+        override fun send(text: String): Boolean {
+            if (queued + text.toByteArray(Charsets.UTF_8).size > Proto.MAX_PAYLOAD) {
+                overflowed = true
+                return false
+            }
+            frames.add(text)
+            return true
+        }
+        override fun send(bytes: ByteString) = false
+        override fun close(code: Int, reason: String?) = true
+        override fun cancel() {}
     }
 
     @Test fun oneFileIsReadAndSentAsItsNameAndBytes() = withCore { core, provider ->
@@ -111,8 +136,11 @@ class MirrorDragTest {
     @Test fun theRawCapIsTheMostThatFitsBeforeEscaping() {
         // A bigger file cannot fit even if no '/' needs escaping: that is all the pre-read cap claims.
         val encoded = base64Len(MirrorDrag.MAX_DATA)
-        assertTrue("$encoded plus the envelope must fit ${Proto.MAX_PAYLOAD}", encoded + 4096 <= Proto.MAX_PAYLOAD)
-        // At the cap, an all-0xFF file is all '/' and doubling it overflows: hold() must measure.
+        assertTrue(
+            "$encoded plus the envelope and room must fit ${Proto.MAX_PAYLOAD}",
+            encoded + 4096 + MirrorDrag.QUEUE_ROOM <= Proto.MAX_PAYLOAD,
+        )
+        // At the cap, an all-0xFF file is all '/' and doubling it overflows: Link.sendOn must refuse it.
         assertTrue(2 * encoded >= Proto.MAX_PAYLOAD)
     }
 
@@ -127,7 +155,7 @@ class MirrorDragTest {
         val sent = socket.frames.map(::JSONObject).single { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
         assertTrue(sent.has("data"))
         assertEquals(listOf(atCap), provider.opened)
-        assertTrue(sent.toString().toByteArray(Charsets.UTF_8).size < Proto.MAX_PAYLOAD)
+        assertTrue(sent.toString().toByteArray(Charsets.UTF_8).size + MirrorDrag.QUEUE_ROOM <= Proto.MAX_PAYLOAD)
     }
 
     @Test fun anAllOnesFileAtTheRawCapClearsInsteadOfSendingTheBody() = withCore { core, provider ->
@@ -187,7 +215,77 @@ class MirrorDragTest {
         assertTrue(sent.all { !it.has("name") && !it.has("data") })
     }
 
-    private fun connect(core: Core, socket: RecordingSocket) {
+    private fun dragBody(name: String, bytes: ByteArray): Int =
+        msg(Proto.T.PHONE_DRAG_FILE, "name" to name, "data" to Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .toString().toByteArray(Charsets.UTF_8).size
+
+    private fun dragFrames(frames: List<String>): List<JSONObject> =
+        frames.map(::JSONObject).filter { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
+
+    @Test fun aFileThatFitsAloneIsClearedWhenTheQueueIsAlreadyFull() = withCore { core, provider ->
+        // 1 MiB is what Files.kt keeps queued during a phone -> computer file send.
+        val socket = QueuedSocket(1024L * 1024)
+        connect(core, socket)
+        val zeros = ByteArray(MirrorDrag.MAX_DATA)
+        val atCap = provider.add("at-cap.bin", zeros)
+        val body = dragBody("at-cap.bin", zeros)
+        // Alone it fits, so a message-only check would send it; behind the queued send it does not.
+        assertTrue("$body alone must fit", body < Proto.MAX_PAYLOAD)
+        assertTrue("$body behind 1 MiB must not", body + 1024L * 1024 > Proto.MAX_PAYLOAD)
+
+        core.mirrorDrag.hold(atCap)
+
+        assertFalse("no send may overflow OkHttp's queue", socket.overflowed)
+        val cleared = dragFrames(socket.frames).single()
+        assertFalse(cleared.has("name"))
+        assertFalse(cleared.has("data"))
+        // It was read and judged at send time, not refused by size.
+        assertEquals(listOf(atCap), provider.opened)
+    }
+
+    @Test fun aRandomTwelveMegabyteFileIsClearedBehindAQueuedFileSend() = withCore { core, provider ->
+        val socket = QueuedSocket(1024L * 1024)
+        connect(core, socket)
+        val bytes = ByteArray(12_000_000).also { Random(1209).nextBytes(it) }
+        val held = provider.add("random.bin", bytes)
+        val body = dragBody("random.bin", bytes)
+        assertTrue("$body alone must fit", body < Proto.MAX_PAYLOAD)
+        assertTrue("$body behind 1 MiB must not", body + 1024L * 1024 > Proto.MAX_PAYLOAD)
+
+        core.mirrorDrag.hold(held)
+
+        assertFalse("no send may overflow OkHttp's queue", socket.overflowed)
+        val cleared = dragFrames(socket.frames).single()
+        assertFalse(cleared.has("name"))
+        assertFalse(cleared.has("data"))
+        assertEquals(listOf(held), provider.opened)
+    }
+
+    @Test fun theDragMessageIsJudgedAgainstTheQueueAtTheBoundary() = withCore { core, provider ->
+        val zeros = ByteArray(MirrorDrag.MAX_DATA)
+        val atCap = provider.add("at-cap.bin", zeros)
+        val body = dragBody("at-cap.bin", zeros)
+        val edge = Proto.MAX_PAYLOAD - MirrorDrag.QUEUE_ROOM - body
+        assertTrue(MirrorDrag.fitsSocket(body, edge.toLong()))
+        assertFalse(MirrorDrag.fitsSocket(body, edge + 1L))
+
+        val fits = QueuedSocket(edge.toLong())
+        connect(core, fits)
+        core.mirrorDrag.hold(atCap)
+        assertFalse(fits.overflowed)
+        val sent = dragFrames(fits.frames).single()
+        assertEquals(setOf("t", "name", "data"), sent.keys().asSequence().toSet())
+
+        val over = QueuedSocket(edge + 1L)
+        connect(core, over)
+        core.mirrorDrag.hold(atCap)
+        assertFalse(over.overflowed)
+        val cleared = dragFrames(over.frames).single()
+        assertFalse(cleared.has("name"))
+        assertFalse(cleared.has("data"))
+    }
+
+    private fun connect(core: Core, socket: WebSocket) {
         val host = Host("mac-a", "Mac", "mac", "192.0.2.1", 4321, "fp-a", "token", 0)
         Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(core.link, host)
         Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(core.link, socket)

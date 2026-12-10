@@ -31,15 +31,10 @@ class MirrorDrag(private val core: Core) {
             "name" to held.first,
             "data" to Base64.encodeToString(held.second, Base64.NO_WRAP),
         )
-        // The socket counts the string actually written, after JSON escaping: org.json writes every
-        // '/' in base64 as '\/', so an all-0xFF file doubles. A message at or over the limit closes
-        // the phone's socket (OkHttp's queue overflows), so send the empty clear message instead and
-        // hold nothing back.
-        if (m.toString().toByteArray(Charsets.UTF_8).size >= Proto.MAX_PAYLOAD) {
-            clear()
-            return
-        }
-        core.send(m)
+        // Link.sendOn measures the string it writes against what this socket already queues
+        // (MirrorDrag.fitsSocket) and refuses a message that would overflow it. Refused, or not
+        // connected: clear, so the computer drops any older held file.
+        if (!core.send(m)) clear()
     }
 
     fun clear() {
@@ -47,13 +42,22 @@ class MirrorDrag(private val core: Core) {
     }
 
     companion object {
-        // The most raw bytes that can fit in one message even before JSON escaping: data is base64,
-        // four bytes for every three of the file, and the name and envelope ride along. A larger file
-        // is refused before it is read (its size alone proves it cannot fit). A file at or below this
-        // may still not fit once org.json escapes '/' as '\/', so hold() measures the finished message
-        // and clears instead of sending it.
+        // The most raw bytes that fit an empty queue with QUEUE_ROOM to spare, before JSON escaping:
+        // data is base64, four bytes for every three of the file, and the name and envelope ride
+        // along. A larger file is refused before it is read (its size alone proves it cannot fit).
+        // Whether the finished message fits the socket, escaped and behind whatever it already
+        // queues, is judged in Link.sendOn (fitsSocket); hold() clears when that refuses it.
         private const val ENVELOPE_ROOM = 64 * 1024
-        const val MAX_DATA = (Proto.MAX_PAYLOAD - ENVELOPE_ROOM) / 4 * 3 // one held file
+        // Room for what other senders on this socket may add after the drag message is queued:
+        // Files.kt and PhotoBackup.kt each pass their own ~1 MiB gate and may then send one chunk
+        // (<= 174,768 + 87,384 bytes once org.json escapes '/'). 512 KiB covers both plus control traffic.
+        const val QUEUE_ROOM = 512 * 1024
+        const val MAX_DATA = (Proto.MAX_PAYLOAD - ENVELOPE_ROOM - QUEUE_ROOM) / 4 * 3 // 12,140,544
+
+        // Whether a phone.drag.file message of `bytes` (UTF-8, as written) can join a socket that
+        // already queues `queued` bytes without OkHttp closing it (queue + message > 16 MiB closes).
+        fun fitsSocket(bytes: Int, queued: Long): Boolean =
+            bytes.toLong() + queued + QUEUE_ROOM <= Proto.MAX_PAYLOAD
     }
 }
 
