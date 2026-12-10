@@ -254,8 +254,11 @@ UI.tab({
       fsCard.hidden = !fss;
       if (fss) {
         fsSw.set(fss.on);
-        fsSw.disable(!fss.peer || !fss.folder);
-        fsRow.setHint(fss.folder ? tilde(fss.folder) : I18n.t('Choose a folder on this Mac'));
+        // Approval is for the folder the Galaxy announced; nothing to approve until it does.
+        fsSw.disable(!fss.peer || !fss.folder || (!fss.on && !fss.selected));
+        fsRow.setHint(!fss.folder ? I18n.t('Choose a folder on this Mac')
+          : fss.changed ? I18n.t('The Galaxy chose another folder. Turn this on to allow it.')
+            : !fss.on && !fss.selected ? I18n.t('Turn on Folder sync on the Galaxy first.') : tilde(fss.folder));
         fsRow.hint.classList.toggle('bad', fss.on && !fss.approved);
         fsNote.hidden = !fss.peer;
       }

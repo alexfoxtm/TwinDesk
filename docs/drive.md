@@ -144,7 +144,9 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   removed, or the permission was reset), the page asks the person to pick it again. The page shows
   the exact paired Mac by name.
 - **Destination.** On the Mac, one folder is chosen or made with the native chooser, then receiving
-  is turned on for that Galaxy. The phone's contents land directly inside it at their relative
+  is turned on for that Galaxy and the folder it announced. If the Galaxy later picks another
+  folder, the Mac's switch reads off and nothing is copied until the Mac turns it on again for that
+  folder. The phone's contents land directly inside it at their relative
   paths. Before it is turned on, the page says that changes on the Galaxy replace the Mac files and
   that deletions on the Galaxy leave the Mac copies.
 - **Update rules.** Existing and new readable regular files are copied, zero-byte files included.
@@ -153,8 +155,9 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   (`shared/drive.js` `IGNORE`), unsafe names, and case or Unicode-normalization collisions are
   skipped. A file that changes while it is read is deferred to the next pass.
 - **Retry rules.** One file is offered at a time with its relative path, size and SHA-256. The Mac
-  stages it beside the destination under its own name, checks the byte count and digest, then
-  publishes it with the Save As no-clobber or guarded replacement. If the Mac already has the same
+  stages it beside the destination under its own name, checks the byte count and the digest of the
+  staged bytes (on every upload route), checks again that every parent is still a real folder
+  inside the destination, then publishes it with the Save As no-clobber or guarded replacement. If the Mac already has the same
   bytes, it acknowledges without an upload. On a disconnect the partial file is discarded and kept
   files stay. On the next eligible connection the phone rescans: a completed file with a lost
   acknowledgment is recognized, an incomplete one starts again at byte zero with a new id.

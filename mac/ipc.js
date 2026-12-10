@@ -525,7 +525,8 @@ function setupIpc(ctx) {
       save();
     },
     // File Sharing › Folder sync: one Galaxy folder into one Mac folder (mac/drop.js).
-    // {do: 'folder'} picks the destination, {do: 'on', on} approves this Galaxy, {do: 'forget'}.
+    // {do: 'folder'} picks the destination, {do: 'on', on} approves this Galaxy's announced
+    // source selection (a different folder there asks again), {do: 'forget'}.
     async folderSync(arg) {
       const d = ctx.drop;
       if (!d || typeof d.folderSyncChanged !== 'function') return;
@@ -541,8 +542,9 @@ function setupIpc(ctx) {
         save();
         d.folderSyncChanged();
       } else if (a.do === 'on' && c && c.deviceId && typeof c.folderSyncPair === 'string') {
-        if (typeof a.on !== 'boolean' || (a.on && !cur.folder)) return;
-        cur.peers[c.deviceId] = { pair: c.folderSyncPair, on: a.on };
+        const sel = d.folderSyncSelection();
+        if (typeof a.on !== 'boolean' || (a.on && (!cur.folder || !sel))) return;
+        cur.peers[c.deviceId] = { pair: c.folderSyncPair, on: a.on, sel: a.on ? sel : null };
         save();
         d.folderSyncChanged();
       } else if (a.do === 'forget' && c && c.deviceId) {

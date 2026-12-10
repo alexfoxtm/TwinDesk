@@ -45,8 +45,9 @@ old behaviour.
 
 `folderSync: 1` is negotiated between Android and the direct Mac app; a missing field leaves
 ordinary transfers exactly as they are. It is not a permission by itself. The Mac must also have a
-destination folder and must have turned receiving on for that exact pairing, and the person on the
-phone picks one readable folder. The Galaxy announces `folder.sync {sel, on}` with an opaque
+destination folder and must have turned receiving on for that exact pairing and the selection the
+phone announced (another folder there asks the Mac again), and the person on the phone picks one
+readable folder. The Galaxy announces `folder.sync {sel, on}` with an opaque
 selection id, and the Mac answers `folder.sync {sel, on, grant}` only on the socket that announced
 it. A route change, Stop, Forget, grant loss, folder change or a late message from the replaced
 socket grants nothing. Files then come as `file.offer drop: 'folder-sync'` with that grant, the

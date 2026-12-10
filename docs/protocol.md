@@ -336,17 +336,23 @@ the encrypted `fx` upload; it is not a Send and never appears in Received Files.
   `.`, `_`, `:`, `-`) for the picked tree, and `on` is whether copying is on. The Mac answers on that
   socket with `{sel, on, grant}` or `{sel?, on: false, why}`. `grant` is a fresh opaque receive grant
   for this socket, this selection and this destination. `why` is `unsupported`, `not_approved`,
-  `folder`, `route` or `off`. A Mac with no destination folder, no approval for the exact pairing,
-  or another current socket grants nothing. The grant dies on a route change, Stop, Forget, a
-  changed grant, a changed folder or a changed selection.
+  `folder`, `route` or `off`. A Mac with no destination folder, or no approval for the exact pairing
+  and that `sel`, grants nothing; a new `sel` needs the Mac's approval again. A `folder.sync` from a
+  replaced socket is ignored and gets no answer. When the Mac approves the selection the current
+  socket asked for, it sends `{sel, on: true, grant}` unasked. The grant dies on a route change,
+  Stop, Forget, a changed grant, a changed folder or a changed selection.
 - **`file.offer drop: 'folder-sync'`:** `{id, grant, rel, size, sha256}`, one file at a time. `rel`
   is the path under the picked tree, `/`-separated, and `sha256` is the source digest. The Mac
   refuses an offer whose grant is not current, whose path has a segment it cannot represent, or
   whose size is over `FILE_MAX_BYTES`. A file already there with the same bytes gets
   `file.done {ok: true, same: true}` and no `file.accept`: nothing is uploaded.
-- **Then as any file:** `file.accept`, the fx PUT or `file.chunk`, and `file.end {sha256}`. The Mac
-  stages beside the destination under a name it makes, requires the offered byte count and both
-  digests, checks the grant and the destination once more, and publishes with the Save As pattern
+- **Then as any file:** `file.accept`, the fx2 or fx PUT or `file.chunk`, and `file.end {sha256}`.
+  fx PUT bytes reach the Mac for the current peer with no socket; they count only while the grant's
+  socket is the current one, and a chunk on any other socket is ignored. The Mac stages beside the
+  destination under a name it makes, requires the offered byte count and the offered digest of the
+  staged bytes as they are on disk (an fx2 file is written by the files engine, so the running hash
+  never sees it), checks the grant, the destination and every parent folder once more, and
+  publishes with the Save As pattern
   (no-clobber link, or a guarded atomic replacement of the approved entry). `file.done {ok: true}`
   follows publication.
 - **Reconnect:** a partial file is discarded. The next eligible connection gets a new grant and

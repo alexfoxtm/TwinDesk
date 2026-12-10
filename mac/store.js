@@ -144,7 +144,7 @@ const DEFAULT_SETTINGS = {
   // this Mac and that phone each turn it on. peers: {deviceId: {on, since, rev, folder}}.
   photoBackup: { peers: {} },
   // One Galaxy folder copied one way into a Mac folder (mac/drop.js). folder: where it lands;
-  // peers: {deviceId: {pair, on}} the exact pairing approved to send it.
+  // peers: {deviceId: {pair, on, sel}} the exact pairing and source selection approved to send it.
   folderSync: { folder: '', peers: {} },
 };
 
@@ -166,15 +166,17 @@ function cleanPhotoPeers(raw) {
   return peers;
 }
 
-// Folder sync consent: the exact pairing value of this Galaxy and the switch. No folder here:
-// the one destination belongs to the Mac.
+// Folder sync consent: the exact pairing value of this Galaxy, the switch, and the Galaxy's
+// source selection it was given for (another folder there needs approval again). No folder
+// here: the one destination belongs to the Mac.
 function cleanFolderSyncPeers(raw) {
   const peers = Object.create(null);
   if (!raw || typeof raw !== 'object') return peers;
   for (const [id, p] of Object.entries(raw)) {
     if (!/^[0-9A-Za-z._-]{1,64}$/.test(id) || !p || typeof p !== 'object') continue;
     if (typeof p.pair !== 'string' || !/^[0-9a-f]{64}$/.test(p.pair)) continue;
-    peers[id] = { pair: p.pair, on: p.on === true };
+    const sel = require('./folder-sync.js').validSel(p.sel) ? p.sel : null;
+    peers[id] = { pair: p.pair, on: p.on === true && !!sel, sel };
   }
   return peers;
 }
