@@ -1845,7 +1845,7 @@ private fun RemotePage(core: Core, v: Int) {
     else if (r.allowed == false) Note(r.why.ifEmpty { tr("{name} doesn’t accept input from this device. Turn on Remote in TwinDesk on {name}.", "name" to name) }, "warn")
     val open = { mode: String -> ctx.startActivity(Intent(ctx, RemoteActivity::class.java).putExtra("mode", mode)) }
     MacCard {
-        MacRow(tr("Touchpad and keyboard"), tr("Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers. Includes a keyboard and media keys."), first = true) {
+        MacRow(tr("Touchpad and keyboard"), tr("Control the pointer, click, scroll and type on {name}", "name" to name), first = true) {
             Primary(tr("Open")) { open("pad") }
         }
         MacRow(tr("Gamepad"), tr("Hold the phone sideways like a controller. The left stick acts as WASD and the right stick as the mouse. Customise buttons with Keys.")) {
