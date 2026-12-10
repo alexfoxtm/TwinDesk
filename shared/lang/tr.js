@@ -3105,5 +3105,6 @@
   "With the screen, or on its own from {name}’s Audio page.": "Ekranla birlikte veya {name} üzerindeki Ses sayfasından ayrı olarak.",
   "Adds a separate display that matches {name}’s screen": "{name} ekranıyla eşleşen ayrı bir ekran ekler",
   "The picture never goes above this, whatever {name} picks.": "Görüntü bunun üzerine çıkmaz, {name} ne seçerse seçsin.",
-  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "{name} üzerindeki Uzaktan sayfasında dokunmatik yüzey, klavye ve oyun kumandası; oradaki ekran görüntüleyicide işaretçi ve klavye."
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "{name} üzerindeki Uzaktan sayfasında dokunmatik yüzey, klavye ve oyun kumandası; oradaki ekran görüntüleyicide işaretçi ve klavye.",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Bluetooth ile yakında. Şimdi yenile, {name} üzerinde TwinDesk’i uyandırır."
 });

@@ -3105,5 +3105,6 @@
   "With the screen, or on its own from {name}’s Audio page.": "Mit dem Bildschirm oder separat über die Seite „Audio“ von {name}.",
   "Adds a separate display that matches {name}’s screen": "Fügt einen separaten Bildschirm hinzu, der zum Bildschirm von {name} passt",
   "The picture never goes above this, whatever {name} picks.": "Das Bild geht nie darüber hinaus, egal was {name} wählt.",
-  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, Tastatur und Gamepad auf der Fernbedienungsseite von {name} sowie Zeiger und Tastatur in der Bildschirmansicht dort."
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Touchpad, Tastatur und Gamepad auf der Fernbedienungsseite von {name} sowie Zeiger und Tastatur in der Bildschirmansicht dort.",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "In der Nähe über Bluetooth. „Jetzt aktualisieren“ weckt TwinDesk auf {name}."
 });

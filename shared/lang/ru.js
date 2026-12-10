@@ -3105,5 +3105,6 @@
   "With the screen, or on its own from {name}’s Audio page.": "Вместе с экраном или отдельно со страницы «Звук» на {name}.",
   "Adds a separate display that matches {name}’s screen": "Добавляет отдельный экран, соответствующий экрану {name}",
   "The picture never goes above this, whatever {name} picks.": "Изображение не превысит это значение, что бы ни выбрал {name}.",
-  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Тачпад, клавиатура и геймпад на странице «Пульт» на {name}, а также указатель и клавиатура в окне просмотра экрана там."
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "Тачпад, клавиатура и геймпад на странице «Пульт» на {name}, а также указатель и клавиатура в окне просмотра экрана там.",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "Рядом по Bluetooth. «Обновить сейчас» пробуждает TwinDesk на {name}."
 });

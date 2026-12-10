@@ -3105,5 +3105,6 @@
   "With the screen, or on its own from {name}’s Audio page.": "随屏幕一起播放，或从 {name} 的“音频”页面单独播放。",
   "Adds a separate display that matches {name}’s screen": "添加一个与 {name} 的屏幕匹配的独立显示器",
   "The picture never goes above this, whatever {name} picks.": "画面不会超过此分辨率，无论 {name} 选择什么。",
-  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "{name} 的遥控页面上的触控板、键盘和手柄，以及其屏幕查看器中的指针和键盘。"
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "{name} 的遥控页面上的触控板、键盘和手柄，以及其屏幕查看器中的指针和键盘。",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "已通过蓝牙在附近发现。“立即刷新”会唤醒 {name} 上的 TwinDesk。"
 });

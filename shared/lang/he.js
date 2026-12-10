@@ -3988,5 +3988,6 @@
   "With the screen, or on its own from {name}’s Audio page.": "יחד עם המסך, או בנפרד מתוך עמוד השמע של {name}.",
   "Adds a separate display that matches {name}’s screen": "מוסיף תצוגה נפרדת שתואמת למסך של {name}",
   "The picture never goes above this, whatever {name} picks.": "התמונה לעולם לא חורגת ממגבלה זו, ללא קשר למה ש-{name} בוחר.",
-  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "משטח מגע, מקלדת ובקר משחק בעמוד שלט רחוק של {name}, וכן הסמן והמקלדת במציג המסך שלו."
+  "Touchpad, keyboard and gamepad on {name}’s Remote page, and the pointer and keyboard in its screen viewer.": "משטח מגע, מקלדת ובקר משחק בעמוד שלט רחוק של {name}, וכן הסמן והמקלדת במציג המסך שלו.",
+  "Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.": "בקרבת מקום דרך Bluetooth. \"רענן עכשיו\" מעיר את TwinDesk ב-{name}."
 });
