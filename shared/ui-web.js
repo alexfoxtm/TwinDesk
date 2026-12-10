@@ -719,6 +719,9 @@
         const d = UI.webDevOf(s);
         if (!d) return;
         setAll(d, [sw]);
+        const devLabel = tr('On {name}', { name: d.name });
+        if (devRow.setLabel) devRow.setLabel(devLabel);
+        else devRow.label.textContent = devLabel;
         sendRow.setHint(tr('Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.', { name: d.name }));
         devRow.setHint(!d.notifs ? tr('Turned off on {name} (Notifications page)', { name: d.name }) : d.push && (d.alerts || {}).notifs ? tr('On, with alerts in the background') : tr('On. Shown while TwinDesk Web is open'));
       };
