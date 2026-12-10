@@ -901,7 +901,7 @@ struct ShortcutsView: View {
     }
 
     static let actions: [(String, String, String)] = [
-        (tr("Send Clipboard to Computer"), tr("Copies this device’s clipboard to the computer"), "doc.on.clipboard"),
+        (tr("Send Clipboard to Computer"), tr("Copies this {device}’s clipboard to the computer", ["device": Device.word]), "doc.on.clipboard"),
         (tr("Send Files to Computer"), tr("Sends photos or files to the computer’s Downloads folder"), "square.and.arrow.up"),
         (tr("Save Files Copied on Computer"), tr("Saves files copied on the computer (⌃⌥C) to Files › TwinDesk"), "square.and.arrow.down"),
         (tr("Show Computer’s Screen"), tr("Opens the computer’s screen in full screen"), "display"),

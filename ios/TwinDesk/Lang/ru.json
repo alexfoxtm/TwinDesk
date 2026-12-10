@@ -144,7 +144,7 @@
   "Copies go both ways while TwinDesk is open here": "Копирование в обе стороны, пока TwinDesk открыт здесь",
   "Copies on the computer are available on this {device}": "Скопированное на компьютере доступно на этом {device}",
   "Copies on this {device} are available on the computer": "Скопированное на этом {device} доступно на компьютере",
-  "Copies this device’s clipboard to the computer": "Копирует буфер обмена этого устройства на компьютер",
+  "Copies this {device}’s clipboard to the computer": "Копирует буфер обмена этого {device} на компьютер",
   "Copy": "Копировать",
   "Copy to the clipboard immediately": "Сразу копировать в буфер обмена",
   "Couldn’t check: {error}": "Не удалось проверить: {error}",

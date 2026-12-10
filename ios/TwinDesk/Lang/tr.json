@@ -144,7 +144,7 @@
   "Copies go both ways while TwinDesk is open here": "TwinDesk burada açıkken kopyalar iki yönde gider",
   "Copies on the computer are available on this {device}": "Bilgisayarda kopyalananlar bu {device} cihazında kullanılabilir",
   "Copies on this {device} are available on the computer": "Bu {device} cihazında kopyalananlar bilgisayarda kullanılabilir",
-  "Copies this device’s clipboard to the computer": "Bu cihazın panosunu bilgisayara kopyalar",
+  "Copies this {device}’s clipboard to the computer": "{device} üzerindeki panoyu bilgisayara kopyalar",
   "Copy": "Kopyala",
   "Copy to the clipboard immediately": "Hemen panoya kopyala",
   "Couldn’t check: {error}": "Kontrol edilemedi: {error}",
