@@ -9,7 +9,7 @@ const { defaultMaxListeners, EventEmitter } = require('node:events');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const Module = require('node:module');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const P = require('../../../shared/protocol.js');
 const { Phone } = require('../../phone.js');
@@ -36,36 +36,79 @@ function fakeStack(log) {
 
 test('the Mac phone stack starts with all its close listeners within the route cap', async () => {
   const A = await node('A');
-  const userData = mkdtempSync(join(tmpdir(), 'twindesk-phone-route-'));
-  const app = Object.assign(new EventEmitter(), { getPath: () => userData });
-  const electron = { app, clipboard: {}, ipcMain: new EventEmitter() };
+  const userData = mkdtempSync(path.join(tmpdir(), 'twindesk-phone-route-'));
+  let finishStartup;
+  const app = Object.assign(new EventEmitter(), {
+    getPath: () => userData, getVersion: () => '0.0.0-test',
+    whenReady: () => ({ then: (fn) => { finishStartup = fn; } }),
+  });
+  const emitter = () => new EventEmitter();
+  const noop = () => {};
+  const electron = {
+    app, clipboard: {}, ipcMain: emitter(), nativeTheme: emitter(),
+    session: { fromPartition: () => ({ setDisplayMediaRequestHandler: noop }) },
+  };
   const load = Module._load;
-  const svc = { kvm: new EventEmitter() };
+  const phoneDir = new PhoneDir(A.hub, A.server);
+  const svc = {
+    phoneDir,
+    kvm: Object.assign(emitter(), { attachLocal: require('../kvm.js').Kvm.prototype.attachLocal }),
+    helper: Object.assign(emitter(), { request: async () => ({}) }),
+    clipboard: emitter(), notifs: emitter(), pcView: emitter(), pcApps: Object.assign(emitter(), { open: noop }),
+    drop: emitter(), fileClip: emitter(), filesRelay: {}, smb: {}, apps: {},
+    displays: {}, spaceLook: {}, sshClient: { byId: new Map() }, setSshAlias: noop,
+  };
   const warnings = [];
   const onWarning = (w) => {
     if (w.name === 'MaxListenersExceededWarning' && w.emitter === svc.phone?.first.link.route) warnings.push(w.message);
   };
   process.on('warning', onWarning);
-  Module._load = function (name, ...args) {
-    return name === 'electron' ? electron : load.call(this, name, ...args);
+  Module._load = function (name, parent, isMain) {
+    if (name === 'electron') return electron;
+    const mod = load.call(this, name, parent, isMain);
+    return name === './iosusb.js' && parent.filename === require.resolve('../../../shared/ios-mesh.js')
+      ? { ...mod, watch: noop }
+      : mod;
   };
   try {
     const mainPath = require.resolve('../main.js');
     const main = readFileSync(mainPath, 'utf8');
-    const start = main.indexOf('  svc.nowPlaying =');
-    const end = main.indexOf("  svc.phone.on('change'", start);
-    assert.ok(start >= 0 && end > start, 'the per-phone startup wiring is present');
-    // Run the real stack wiring with Electron stubbed and the system signer disabled.
-    // The signing link still installs its per-phone listener.
-    runInNewContext(main.slice(start, end), {
-      require: Module.createRequire(mainPath),
-      svc, P, app, modulesAtStart: ['iossign'], settings: { audio: {}, remote: {}, kvm: {} },
-      hub: A.hub, server: A.server, pairing: A.pairing,
-      discovery: {}, adb: {}, phoneDir: new PhoneDir(A.hub, A.server),
+    const first = main.indexOf('  svc.nowPlaying =');
+    assert.ok(first >= 0, 'the per-phone startup wiring is present');
+    const mainRequire = Module.createRequire(mainPath);
+    const { FEATURES: PAIR_FEATURES, VALUES: PAIR_VALUES } = require('../../pairsync');
+    const { BleHost, BleLook } = require('../../../shared/blepipe.js');
+    const { wifiQuiet } = require('../../../shared/blepolicy.js');
+    const { NetLink } = require('../../../shared/netlink.js');
+    const settings = {
+      audio: { phoneMedia: true }, remote: { allow: true }, kvm: {},
+      camera: { on: false }, rezume: { on: false }, web: { on: false },
+      files: {}, keys: {}, net: {}, ui: {},
+    };
+    // Finish the real whenReady callback and keep its helpers in scope. Use the loopback
+    // mesh in place of early boot, and stub native UI, USB discovery and update polling.
+    // The per-phone signing listener registers even with the system signer off.
+    const prelude = 'let actions, autoJoin, dbg, edges, lockKey, jumpKeys, rzKey, login, localsend, ' +
+      'meshLayoutApi, meshView, mgr, padShare, pairSync, peer, termNames, tray, unlocker, updates, web, quitting, proximityLock; ' +
+      'app.whenReady().then(() => {\n';
+    runInNewContext(prelude + main.slice(first), {
+      require: mainRequire, __dirname: path.dirname(mainPath), path, process: { env: {} },
+      svc, P, app, settings, modulesAtStart: ['iossign'], BleHost, BleLook, wifiQuiet, NetLink,
+      hub: A.hub, mesh: A.hub.mesh, server: A.server, pairing: A.pairing, links: A.links,
+      id: { macId: A.id, macName: A.name }, discovery: {}, adb: {}, phoneDir,
       PhoneSet, Phone, PhoneBridge: require('../phone-bridge.js').PhoneBridge,
-      PhoneViews: require('../../phoneview.js').PhoneViews, pushState() {},
-      layoutSync: null, pcNowRef: null,
-    }, { filename: mainPath, lineOffset: main.slice(0, start).split('\n').length - 1 });
+      PhoneViews: require('../../phoneview.js').PhoneViews, PhoneDrive: require('../../phonedrive.js').PhoneDrive,
+      PAIR_FEATURES, PAIR_VALUES, consent: {}, devctl: { local: {} }, store: { saveSettings: noop },
+      CL: require('../../../shared/cursorlock.js'), Look: require('../../../shared/look.js'),
+      Updates: class { start() {} }, Tray: class {}, Hud: class {}, nativeImage: { createFromPath: noop },
+      nativeTheme: electron.nativeTheme, ipcMain: electron.ipcMain, globalShortcut: {},
+      setInterval: () => ({ unref: noop }), setupIpc: noop,
+      pushState: noop, showWindow: noop, createWindow: noop, showUpdateWindow: noop, showFileShelf: noop,
+      refreshPermissions: noop, readDefaultIf: noop, applyLocalApi: noop, changeLanguage: noop, applyLook: noop,
+      t: (key) => key, win: null, layoutSync: null, pcNowRef: null, chats: null, phoneHub: null,
+      localApi: null, fileShelf: null, linkQueue: [], state: {}, hud: null,
+    }, { filename: mainPath, lineOffset: main.slice(0, first).split('\n').length - 2 });
+    finishStartup();
     const route = svc.phone.first.link.route;
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepStrictEqual(warnings, [], 'startup emits no warning for this route');
