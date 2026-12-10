@@ -1206,7 +1206,6 @@
   "Send files and folders between your devices, or share a folder.": "Send files between devices and share folders.",
   "Send files from {me} to {name}": "Send files from {me} to {name}",
   "Send from this computer": "Send from this computer",
-  "Send from this device": "Send from this device",
   "Send notifications": "Send notifications",
   "Send sound": "Send sound",
   "Send to": "Send to",

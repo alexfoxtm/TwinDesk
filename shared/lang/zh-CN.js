@@ -1206,7 +1206,6 @@
   "Send files and folders between your devices, or share a folder.": "在设备之间发送文件和文件夹，或共享文件夹。",
   "Send files from {me} to {name}": "从 {me} 向 {name} 发送文件",
   "Send from this computer": "从这台电脑发送",
-  "Send from this device": "从这台设备发送",
   "Send notifications": "发送通知",
   "Send sound": "发送声音",
   "Send to": "输出到",
