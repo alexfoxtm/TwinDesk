@@ -3095,5 +3095,6 @@
   "Files appear on {name}’s Files page until they are saved.": "Файлы отображаются на странице «Файлы» на {name}, пока их не сохранят.",
   "Includes this computer’s audio when {name} requests it.": "Включает звук этого компьютера, когда {name} запрашивает его.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Завершает соединение. Сопряжение с {name} сохраняется, а соединение восстанавливается после нажатия «Подключить» там.",
-  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Уведомления отображаются на странице «Уведомления» на {name}, а когда TwinDesk Web работает в фоне — как оповещения. {name} выбирает, о каких видах оповещать."
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Уведомления отображаются на странице «Уведомления» на {name}, а когда TwinDesk Web работает в фоне — как оповещения. {name} выбирает, о каких видах оповещать.",
+  "Plays the shared tab or screen audio when {name} includes it.": "Воспроизводит звук общей вкладки или экрана, когда {name} его передаёт."
 });

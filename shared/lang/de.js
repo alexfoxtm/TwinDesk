@@ -3095,5 +3095,6 @@
   "Files appear on {name}’s Files page until they are saved.": "Dateien erscheinen auf der Seite „Dateien“ von {name}, bis sie gespeichert werden.",
   "Includes this computer’s audio when {name} requests it.": "Enthält den Ton dieses Computers, wenn {name} ihn anfordert.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Beendet die Verbindung. {name} bleibt gekoppelt und verbindet sich wieder, wenn dort „Verbinden“ gedrückt wird.",
-  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Mitteilungen erscheinen auf der Seite „Mitteilungen“ von {name} und als Hinweise, wenn TwinDesk Web im Hintergrund ist. {name} legt fest, für welche Arten es Hinweise gibt."
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Mitteilungen erscheinen auf der Seite „Mitteilungen“ von {name} und als Hinweise, wenn TwinDesk Web im Hintergrund ist. {name} legt fest, für welche Arten es Hinweise gibt.",
+  "Plays the shared tab or screen audio when {name} includes it.": "Gibt den Ton des geteilten Tabs oder Bildschirms wieder, wenn {name} ihn überträgt."
 });
