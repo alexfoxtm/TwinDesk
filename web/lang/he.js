@@ -475,7 +475,7 @@ window.TwinDeskWeb = { lang: 'he', messages: {
   "Switch to the secure address": "עבור לכתובת המאובטחת",
   "System": "מערכת",
   "Tab": "Tab",
-  "Tap <b>Add to Shortcuts</b>. TwinDesk copies a link for this device.": "הקש על <b>הוסף לקיצורים</b>. TwinDesk מעתיק קישור עבור מכשיר זה.",
+  "Tap <b>Add to Shortcuts</b>. TwinDesk copies a link for this {device}.": "הקש על <b>הוסף לקיצורים</b>. TwinDesk מעתיק קישור עבור {device} זה.",
   "Tap <b>Screen Mirroring</b>.": "הקש על <b>שיקוף מסך</b>.",
   "Tap <b>Share</b> (the square with an arrow) in Safari.": "הקש על <b>שתף</b> (הריבוע עם החץ) ב-Safari.",
   "Tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>. It opens connected, with alerts on the Lock Screen.": "הקש על <b>שתף</b> ב-Safari, ולאחר מכן על <b>הוסף למסך הבית</b>. היא נפתחת מחוברת, עם התראות במסך הנעילה.",
