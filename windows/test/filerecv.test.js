@@ -33,12 +33,14 @@ function fixture(t, Receiver = FileRecv) {
   activeDir = dir;
   const sent = [], batches = [];
   const link = Object.assign(new EventEmitter(), { id: 'pc', send: (m) => sent.push(m) });
+  let fx2;
+  link.fx = { pressure() {}, receiver: (hook) => { fx2 = hook; } };
   const recv = new Receiver({ link, settings: { files: { acceptFromMac: true } }, helper: { request: async () => ({ path: dir }) }, onChange() {}, onBatch: (b) => batches.push(b) });
   t.after(async () => { link.emit('closed'); await tick(); fs.rmSync(dir, { recursive: true, force: true }); });
   const offer = (id, name, size, extra = {}) => link.emit(P.T.FILE_OFFER, { id, name, size, ...extra });
   const chunk = (id, data, seq = 0) => link.emit(P.T.FILE_CHUNK, { id, data, seq });
   const end = (id, data) => link.emit(P.T.FILE_END, { id, sha256: digest(data) });
-  return { dir, sent, batches, recv, link, offer, chunk, end };
+  return { dir, sent, batches, recv, link, offer, chunk, end, fx2 };
 }
 
 test('a transfer id cannot choose a path outside incoming', async (t) => {
@@ -443,6 +445,47 @@ for (const [label, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]
     assert.equal(g.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next').resume, undefined, 'no device id on either side');
   });
 
+  test(`${label}: a Direct guest continues a paused batch in the same folder`, async (t) => {
+    const f = fixture(t, Receiver);
+    f.link.id = undefined;
+    const batch = { drop: 'send', batch: 'old', count: 2 };
+    f.offer('first', 'a.txt', 1, { ...batch, rel: 'Photos/a.txt' });
+    f.offer('second', 'b.txt', 1, { ...batch, rel: 'Photos/b.txt' });
+    f.chunk('first', Buffer.from('a'));
+    f.end('first', Buffer.from('a'));
+    await until(() => f.sent.some((m) => m.t === P.T.FILE_DONE && m.id === 'first'));
+    f.link.emit(P.T.FILE_CANCEL, { id: 'second', pause: true });
+    offerCont(f, { rel: 'Photos/b.txt', size: 1 });
+    f.chunk('next', Buffer.from('b'));
+    f.end('next', Buffer.from('b'));
+    await until(() => f.sent.some((m) => m.t === P.T.FILES_DONE && m.batch === 'b2'));
+    assert.deepEqual(fs.readdirSync(path.join(f.dir, 'Photos')).sort(), ['a.txt', 'b.txt']);
+    assert.equal(fs.existsSync(path.join(f.dir, 'Photos 2')), false);
+  });
+
+  test(`${label}: chunk fallback after fx2 targets a resumed file writes at the agreed offset`, async (t) => {
+    const f = fixture(t, Receiver);
+    const off = plan(SIZE4)[1].off;
+    const source = Buffer.alloc(SIZE4, 42);
+    source.fill(7, 0, off);
+    const prefix = source.subarray(0, off);
+    const { rec, tmp } = keepPartial(f, { hashes: [digest(prefix)] });
+    rec.hash.update(prefix);
+    offerCont(f);
+    const target = f.fx2.target('next', SIZE4);
+    const kept = f.recv.bfiles.get('next');
+    await until(() => kept.resumeWaiters?.length);
+    assert.equal(kept.resumeWaiters?.length, 1);
+    f.link.emit(P.T.FILE_RESUME, { id: 'next', off });
+    assert.deepEqual(await target, { path: tmp, have: [digest(prefix)] });
+    f.fx2.untarget('next'); // fx2 ended before the first range made progress
+    f.link.emit(P.T.FILE_CHUNK, { id: 'next', seq: 0, off, data: source.subarray(off) });
+    f.end('next', source);
+    await until(() => f.sent.some((m) => m.t === P.T.FILE_DONE && m.id === 'next'));
+    assert.equal(f.sent.find((m) => m.t === P.T.FILE_DONE && m.id === 'next')?.ok, true);
+    assert.equal(Buffer.compare(fs.readFileSync(rec.final), source), 0, 'placed bytes match the source');
+  });
+
   test(`${label}: a proposed file that finishes over fx2 is not failed`, async (t) => {
     const f = fixture(t, Receiver);
     keepPartial(f);
@@ -454,6 +497,19 @@ for (const [label, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]
     await until(() => f.sent.some((m) => m.t === P.T.FILE_DONE && m.id === 'next'));
     assert.equal(f.sent.find((m) => m.t === P.T.FILE_DONE && m.id === 'next').ok, true);
     assert.equal(fs.statSync(path.join(f.dir, 'a.bin')).size, SIZE4);
+  });
+
+  test(`${label}: a resumed batch file that finishes over fx2 counts its size once`, async (t) => {
+    const f = fixture(t, Receiver);
+    const { rec, tmp } = keepPartial(f);
+    offerCont(f);
+    f.link.emit(P.T.FILE_RESUME, { id: 'next', off: rec.off });
+    assert.deepEqual(await f.fx2.target('next', SIZE4), { path: tmp, have: rec.hashes });
+    fs.truncateSync(tmp, SIZE4); // stand in for the engine writing the remaining ranges
+    f.fx2.adopt('next');
+    await until(() => f.sent.some((m) => m.t === P.T.FILE_DONE && m.id === 'next'));
+    assert.equal(f.sent.find((m) => m.t === P.T.FILE_DONE && m.id === 'next')?.ok, true);
+    assert.equal(fs.statSync(rec.final).size, SIZE4);
   });
 
   test(`${label}: an fx2 partial records the ranges the engine wrote`, async (t) => {
