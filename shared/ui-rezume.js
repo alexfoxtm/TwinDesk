@@ -142,7 +142,23 @@
       // Multi-device: which device ReZume is with (the same on both: picking here picks this one there).
       const withPick = UI.select([], (id) => api.rezumeDo({ a: 'with', id }));
       const withRow = UI.row(tr('ReZume with'), tr('A computer you select also selects this one.'), [withPick.el], { literal: true });
-      const withCard = UI.card(tr('Multi-device'), [withRow]);
+      // The shortcut for Send to, registered by the main process only while the device is connected
+      // (shared/jumpkeys.js GlobalJumps). One shortcut: it can't be a jump or the cursor lock key.
+      let last = null;
+      const parts = (acc) => (acc ? acc.split('+').length : 0);
+      const takenBy = (acc) => {
+        const jumps = (last && last.kvm && last.kvm.jumps) || {};
+        if (Object.values(jumps).includes(acc)) return tr('It is used to jump to a device');
+        if (last && last.keys && acc === last.keys.lockKeys) return tr('It is the cursor lock key');
+        return '';
+      };
+      const rec = UI.keyRecorder((acc) => api.setReZume({ key: acc }), {
+        // The recorder makes canonical keys, so 2 to 4 parts is shared/jumpkeys.js valid(); main checks it too.
+        valid: (acc) => parts(acc) >= 2 && parts(acc) <= 4 && !takenBy(acc),
+      });
+      const clearKey = UI.button(tr('Clear'), () => api.setReZume({ key: '' }), 'small');
+      const shortcutRow = UI.row(tr('Shortcut'), '', [rec.el, clearKey], { literal: true });
+      const withCard = UI.card(tr('Multi-device'), [withRow, shortcutRow]);
       withCard.hidden = true;
       // Turned on with no device picked (askWith): the choice, at the top of the tab.
       const askList = UI.el('div');
@@ -228,6 +244,7 @@
       body.append(askCard, videoCard, withCard, note, offer.el, now, info, what, ways, winList.el, fileList.el, where);
 
       return (s) => {
+        last = s;
         const selected = s.client || s.peer || s.session;
         const nextVideoTarget = selected && ['android', 'ios'].includes(selected.os) ? selected.deviceId || selected.id || '' : '';
         if (videoTarget !== nextVideoTarget) {
@@ -249,7 +266,19 @@
           if (mw.with && !(mw.devices || []).some((d) => d.id === mw.with)) opts.push({ value: mw.with, label: tr('{name} (not connected)', { name: mw.withName || mw.with }) });
           withPick.options(opts);
           withPick.set(mw.with || '');
+          // Shown only when both sides can do it; otherwise dimmed with the reason.
+          const ready = !!(h.connected && h.peerOn && h.peerPush && mw.with);
+          const why = !h.connected ? tr('Connect a device first')
+            : !mw.with ? tr('Pick a device first')
+              : !h.peerOn ? tr('ReZume is off on {name}', { name: p.name })
+                : !h.peerPush ? tr('{name} doesn’t take what you send', { name: p.name }) : '';
+          rec.set(h.key || '');
+          rec.el.disabled = !ready;
+          clearKey.disabled = !ready || !h.key;
+          shortcutRow.setHint(h.keyError ? tr(h.keyError) + ' ' + tr('Pick other keys.')
+            : ready ? tr('Press it anywhere to send what was in front here to {name}.', { name: p.name }) : why);
         }
+        shortcutRow.hidden = !mw;
         out.label.textContent = fill(tr('Offered to {name}'));
         outRow.label.textContent = fill(tr('Send to {name}'));
         push.textContent = tr('Send');

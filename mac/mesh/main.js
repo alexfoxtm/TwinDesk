@@ -101,6 +101,7 @@ let sharedFolderSettings = null;
 let tray = null;
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
 let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
+let rzKey = null; // the ReZume shortcut at home: a second GlobalJumps, for Send to
 let hud = null;
 let modulesAtStart = []; // General › Modules: the ones off at start aren't loaded
 let quitting = false;
@@ -294,6 +295,8 @@ function publishState() {
     // The device the pointer is with, for the Overview's sentence (not the selected one; docs/mesh-graph.md).
     if (kvm && state.input) { const ps = kvm.partner ? hub.sessions.get(kvm.partner) : null; state.input = { ...state.input, partnerName: ps ? ps.displayName() : '' }; }
     if (kvm && jumpKeys) jumpKeys.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.kvm.jumps : null); // jump shortcuts at home
+    // The ReZume shortcut: only while ReZume is on and its device is connected (the tray's Send to).
+    if (rzKey && svc && svc.rzSolo) rzKey.sync(settings.rezume.on && svc.rzSolo.id() && settings.rezume.key ? { rezume: settings.rezume.key } : null);
     if (kvm && lockKey) {
       lockKey.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.keys.lockKeys : '');
       state.input.lockError = lockKey.error;
@@ -317,7 +320,7 @@ function publishState() {
     state.camera = svc && svc.camShare ? { ...svc.camShare.state, on: settings.camera.on !== false } : svc ? { on: false } : null; // Camera tab
     state.vcam = svc && svc.vcam ? svc.vcam.view() : svc ? { checked: true, supported: true, on: false } : null;
     // ReZume tab; mesh: why it isn't here (only with one phone, shared/rezume-solo.js)
-    state.rezume = svc ? { ...(svc.rz ? svc.rz.view : { ...settings.rezume, connected: false }), mesh: svc.rzSolo ? svc.rzSolo.blocked() : '', meshWith: svc.rzSolo ? svc.rzSolo.view() : null } : null;
+    state.rezume = svc ? { ...(svc.rz ? svc.rz.view : { ...settings.rezume, connected: false }), mesh: svc.rzSolo ? svc.rzSolo.blocked() : '', meshWith: svc.rzSolo ? svc.rzSolo.view() : null, keyError: rzKey ? rzKey.errors.rezume || '' : '' } : null;
     state.web = web ? web.view() : { cfg: { ...settings.web }, devices: [] }; // TwinDesk Web
     state.localsend = localsend ? localsend.view() : { cfg: { on: !!(settings.localsend && settings.localsend.on) }, peers: [], offers: [], transfers: [] }; // Files › LocalSend-compatible devices
     state.googleMessages = googleMessages?.view() || null;
@@ -1477,6 +1480,11 @@ app.whenReady().then(() => {
   // The lock key at home: a global shortcut, held while connected (pushState syncs it).
   lockKey = new CL.GlobalLockKey(globalShortcut, () => svc.kvm.toggleLock());
   jumpKeys = new (require('../../shared/jumpkeys.js').GlobalJumps)(globalShortcut, (id) => svc.kvm.jumpTo(id));
+  // The ReZume shortcut is its own GlobalJumps (not in the jump map): the tray's Send to, exactly.
+  rzKey = new (require('../../shared/jumpkeys.js').GlobalJumps)(globalShortcut, () => {
+    const r = svc.rezume();
+    if (r) r.push().catch((e) => console.error('[rezume] shortcut: ' + e.message));
+  });
 
   svc.fileClip.on('popup', (kind, text) => hud.show(kind, text));
   svc.pcApps.on('popup', (kind, text) => hud.show(kind, text));

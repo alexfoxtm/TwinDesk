@@ -153,6 +153,7 @@ let mic = null; // Audio › Microphone (shared/mic.js), loaded only while one o
 let rezume = null; // ReZume (shared/rezume.js), only once it's turned on, and only with one phone (shared/rezume-solo.js)
 let rezumeShelf = null; // … its notification and taskbar button (shared/rezume-shelf.js)
 let rzSolo = null; // shared/rezume-solo.js: the device ReZume is with (picked on its page; a phone alone without a pick)
+let rzKey = null; // the ReZume shortcut at home: a second GlobalJumps, for Send to
 let camShare = null; // Camera tab: a camera picked at the top here, this one's to every computer picked (shared/cam-multi.js)
 let vcam = null; // Camera: the running camera's picture, to the tab and the virtual camera (shared/vcam.js, ../vcam.js)
 let fileDrop = null;
@@ -1524,6 +1525,10 @@ function pushState() {
         if (!jumpKeys) jumpKeys = new (require('../../shared/jumpkeys.js').GlobalJumps)(require('electron').globalShortcut, (id) => kvm.jumpTo(id));
         jumpKeys.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.kvm.jumps : null);
         if (s.kvmState) s.kvmState.jumpErrors = jumpKeys.errors;
+        // The ReZume shortcut is its own GlobalJumps (not in the jump map): the tray's Send to, exactly.
+        if (!rzKey) rzKey = new (require('../../shared/jumpkeys.js').GlobalJumps)(require('electron').globalShortcut, () => { if (rezume) rezume.push().catch((e) => console.error('[rezume] shortcut: ' + e.message)); });
+        rzKey.sync(settings.rezume.on && rzSolo && rzSolo.id() && settings.rezume.key ? { rezume: settings.rezume.key } : null);
+        if (s.rezume) s.rezume.keyError = rzKey.errors.rezume || '';
       }
       if (pcScreen) pcScreen.sendState(); // the viewer learns what we share
       if (sendTo) sendTo.sync(hub.peers().filter((x) => !P.isPhoneOs(x.os))); // one Send to entry per paired computer
