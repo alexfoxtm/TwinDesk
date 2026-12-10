@@ -655,11 +655,17 @@
 
     // 6-digit code both sides show:
     // sha256(SAS_LABEL || fp bytes || nw bytes || nm bytes), first 4 bytes as uint32 BE, mod 1e6.
+    // A missing, empty, odd-length or non-hex input returns '' instead of a code: Buffer.from
+    // would silently drop the last nibble or read no bytes, and the result would be a code
+    // another caller could reuse for a different value.
     P.sasCode = (fp, nwHex, nmHex) => {
+      const fpHex = P.normFingerprint(fp);
+      const evenHex = (s) => typeof s === 'string' && s.length > 0 && s.length % 2 === 0 && /^[0-9a-f]+$/i.test(s);
+      if (!evenHex(fpHex) || !evenHex(nwHex) || !evenHex(nmHex)) return '';
       const h = nodeCrypto
         .createHash('sha256')
         .update(Buffer.from(P.SAS_LABEL, 'utf8'))
-        .update(Buffer.from(P.normFingerprint(fp), 'hex'))
+        .update(Buffer.from(fpHex, 'hex'))
         .update(Buffer.from(nwHex, 'hex'))
         .update(Buffer.from(nmHex, 'hex'))
         .digest();
