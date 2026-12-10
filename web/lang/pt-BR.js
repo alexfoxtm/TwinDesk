@@ -606,7 +606,7 @@ window.TwinDeskWeb = { lang: 'pt-BR', messages: {
   "Black screen": "Tela preta",
   "End": "Encerrar",
   "Hold here and point": "Segure aqui e aponte",
-  "Hold the screen and point the {device}: the pointer follows as you turn it · Tap to click · Slide the strip to scroll": "Segure a tela e aponte o {device}: o ponteiro acompanha conforme você o gira · Toque para clicar · Deslize a faixa para rolar",
+  "Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.": "Segure a tela e aponte o {device}: o ponteiro acompanha conforme você o gira. Toque para clicar, segure Clique esquerdo para arrastar e deslize a faixa para rolar.",
   "Hold to point": "Segure para apontar",
   "Next": "Próximo",
   "Next and Previous change slides in PowerPoint, Keynote, Google Slides and PDFs · Hold to point moves the pointer as you turn the {device}": "Próximo e Anterior mudam os slides no PowerPoint, Keynote, Google Apresentações e PDFs · Segure para apontar move o ponteiro conforme você gira o {device}",
