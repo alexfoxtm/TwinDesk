@@ -8,9 +8,10 @@
 // installed, or isn't this user's (another person is at the computer), costs a failed connect now and then.
 // Windows: another account can make a pipe of that name while the service's isn't there (between two
 // clients, at a change of user), so the service proves it is the service before anything goes or is
-// believed. It writes a new key to %ProgramData%\TwinDesk\kvm.key each time it opens the pipe, which
-// only SYSTEM and the pipe's person (or the machine node's LOCAL SERVICE) may read, and answers our
-// hello's nonce with its HMAC. Linux's socket is in /run/twindesk, root's: nobody else can make it.
+// believed. It writes a new key to %ProgramData%\TwinDesk\kvm.key each time it opens the pipe.
+// Tests set TWINDESK_KVM_KEY to another file; when that variable is unset, the path above is used.
+// Only SYSTEM and the pipe's person (or the machine node's LOCAL SERVICE) may read that file, and the
+// service answers our hello's nonce with its HMAC. Linux's socket is in /run/twindesk, root's: nobody else can make it.
 //   const s = new SvcLink(path); s.start(); s.on('ready', …); s.connected
 'use strict';
 

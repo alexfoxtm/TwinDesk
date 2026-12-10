@@ -168,3 +168,10 @@ Upstream main was [`ab4473a5e51ee0c843a9b685e0854ff28e488329`](https://github.co
 | [ab4473a5e51ee0c843a9b685e0854ff28e488329](https://github.com/InukaAsith/TwinDesk/commit/ab4473a5e51ee0c843a9b685e0854ff28e488329), [@InukaAsith](https://github.com/InukaAsith), [#437](https://github.com/InukaAsith/TwinDesk/issues/437) | Ported. Windows Phone › App size opens an Android app window at Default, 85%, 75% or 66% density, Direct and Multi-device. |
 
 The 3.3.2 marketing version and build 121 in `ios/ForkBuild.xcconfig` are unchanged. The [upstream 3.3.3 version change](https://github.com/InukaAsith/TwinDesk/commit/f7481c94) was not applied. Product names, driver names, the Android application id `io.github.alexfoxtm.twindesk.android`, signing and the release feed are unchanged.
+
+December 10, 2026. Fork base `db0f77a81ef1bcc7ec79d4e9088e5e9b4832d173`.
+Upstream tag `v3.3.4` was [`d3843549af2e07544d804f8d6e0d0b0346278aee`](https://github.com/InukaAsith/TwinDesk/commit/d3843549af2e07544d804f8d6e0d0b0346278aee). `git cherry origin/main v3.3.4 v3.3.3` still marked this commit `+` because the earlier port of the pipe test did not include the key-file override.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [6fd0f6864f3162857edb968ea18887bb0eb536cb](https://github.com/InukaAsith/TwinDesk/commit/6fd0f6864f3162857edb968ea18887bb0eb536cb), [@InukaAsith](https://github.com/InukaAsith), [#450](https://github.com/InukaAsith/TwinDesk/issues/450) | Ported as `574003d2`. A Windows pipe client uses `TWINDESK_KVM_KEY` when it is set, and `%ProgramData%\TwinDesk\kvm.key` when it is not. The fork's named-pipe hello and `TWINDESK_KVM_SOCK` are unchanged. A Unix socket still has no key file. |
