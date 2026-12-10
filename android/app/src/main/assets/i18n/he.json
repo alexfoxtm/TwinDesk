@@ -536,7 +536,7 @@
   "Items from {name}": "פריטים מ-{name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "פריטים שנשלחים מ-{name} נפתחים בלי לשאול. דורש \"תצוגה מעל אפליקציות אחרות\", אחרת תוצג התראה.",
   "Its screen": "המסך שלו",
-  "Its screen, mouse, keyboard and sound work with this device now.": "המסך, העכבר, המקלדת והשמע שלו עובדים כעת עם המכשיר הזה.",
+  "Its screen, mouse, keyboard and sound work with this {device} now.": "המסך, העכבר, המקלדת והשמע שלו עובדים כעת עם ה-{device} הזה.",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "זהו בקר משחק אמיתי כעת: אלה המקשים שהוא לוחץ עליהם כשהוא אינו כזה (כש\"בקר משחק אמיתי\" כבוי במחשב, לא כבקר משחק Bluetooth).",
   "Joining {name}’s Wi-Fi Direct link…": "מצטרף לקישור ה-Wi-Fi Direct של {name}…",
   "Just now": "הרגע",

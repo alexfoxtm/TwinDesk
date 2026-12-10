@@ -389,7 +389,7 @@
   "Items from {name}": "Itens de {name}",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "Itens enviados de {name} abrem sem perguntar. Requer Sobrepor a outros apps; caso contrário, uma notificação é mostrada.",
   "Its screen": "A tela dele",
-  "Its screen, mouse, keyboard and sound work with this device now.": "A tela, o mouse, o teclado e o som dele já funcionam com este dispositivo.",
+  "Its screen, mouse, keyboard and sound work with this {device} now.": "A tela, o mouse, o teclado e o som dele já funcionam com este {device}.",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "Agora é um controle real: estas teclas são o que ele pressiona quando não é (Controle de jogo real desativado no computador, não como controle Bluetooth).",
   "Joining {name}’s Wi-Fi Direct link…": "Entrando no link Wi-Fi Direct de {name}…",
   "Just now": "Agora mesmo",

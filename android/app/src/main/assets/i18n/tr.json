@@ -389,7 +389,7 @@
   "Items from {name}": "{name} cihazından gelen öğeler",
   "Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.": "{name} cihazından gönderilen öğeler sormadan açılır. Diğer uygulamaların üzerinde göster izni gerekir, aksi halde bildirim gösterilir.",
   "Its screen": "Ekranı",
-  "Its screen, mouse, keyboard and sound work with this device now.": "Ekranı, faresi, klavyesi ve sesi artık bu cihazla çalışıyor.",
+  "Its screen, mouse, keyboard and sound work with this {device} now.": "Ekranı, faresi, klavyesi ve sesi artık bu {device} ile çalışıyor.",
   "It’s a real controller now: these keys are what it presses when it isn’t (Real gamepad off on the computer, not as a Bluetooth gamepad).": "Artık gerçek bir kumanda: bu tuşlar, gerçek kumanda olmadığında bastığı tuşlardır (bilgisayarda Gerçek oyun kumandası kapalıyken, Bluetooth oyun kumandası olarak değil).",
   "Joining {name}’s Wi-Fi Direct link…": "{name} cihazının Wi-Fi Direct bağlantısına katılınıyor…",
   "Just now": "Az önce",
