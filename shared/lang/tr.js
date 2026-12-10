@@ -3091,5 +3091,6 @@
   "Files appear on {name}’s Files page until they are saved.": "Dosyalar, kaydedilene kadar {name} üzerindeki Dosyalar sayfasında görünür.",
   "Includes this computer’s audio when {name} requests it.": "{name} istediğinde bu bilgisayarın sesini dahil eder.",
   "Ends the connection. {name} stays paired and reconnects when Connect is pressed on it.": "Bağlantıyı sonlandırır. {name} eşlenmiş kalır ve üzerinde Bağla'ya basıldığında yeniden bağlanır.",
-  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Bildirimler {name} üzerindeki Bildirimler sayfasında, TwinDesk Web arka plandayken de uyarı olarak görünür. Hangi türler için uyarı alacağını {name} seçer."
+  "Notifications appear on {name}’s Notifications page, and as alerts when TwinDesk Web is in the background. {name} chooses which kinds it is alerted for.": "Bildirimler {name} üzerindeki Bildirimler sayfasında, TwinDesk Web arka plandayken de uyarı olarak görünür. Hangi türler için uyarı alacağını {name} seçer.",
+  "Turned off on {name} (Notifications page)": "{name} üzerinde kapatıldı (Bildirimler sayfası)"
 });
