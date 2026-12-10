@@ -873,7 +873,7 @@
   "Show each phone’s notifications on the other": "Показывать уведомления каждого телефона на другом",
   "Show in the notification shade": "Показывать в шторке уведомлений",
   "Show the pointer": "Показывать указатель",
-  "Show this device’s notifications on your computer": "Показывать уведомления этого устройства на компьютере",
+  "Show this {device}’s notifications on your computer": "Показывать уведомления этого {device} на компьютере",
   "Show this {device}’s notifications on {name}": "Показывать уведомления этого {device} на {name}",
   "Show this phone’s screen on {name}": "Показывать экран этого телефона на {name}",
   "Show this screen": "Показать этот экран",

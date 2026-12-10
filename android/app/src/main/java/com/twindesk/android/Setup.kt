@@ -87,7 +87,7 @@ object SetupCheck {
         )
         list += Item("microphone", tr("Microphone"), tr("Record voice notes and share this {device}’s sound", "device" to "phone"),
             Ico.mic, c(0xFF5AC8FA, 0xFF0A84FF), false, RuntimeGrant.granted(ctx, Manifest.permission.RECORD_AUDIO))
-        if (core.notifs.supported) list += Item("listener", tr("Notification access"), tr("Show this device’s notifications on your computer"), Ico.bell, c(0xFFFFB340, 0xFFFF9500), true, core.notifs.hasAccess)
+        if (core.notifs.supported) list += Item("listener", tr("Notification access"), tr("Show this {device}’s notifications on your computer", "device" to "phone"), Ico.bell, c(0xFFFFB340, 0xFFFF9500), true, core.notifs.hasAccess)
         list += Item("battery", tr("Run in the background"), tr("Lets your computer connect to this device at any time"), Ico.general, c(0xFFAEAEB2, 0xFF636366), true, pm.isIgnoringBatteryOptimizations(ctx.packageName))
         list += Item("overlay", tr("Show the pointer"), tr("Shows your computer’s pointer over other apps"), Ico.cursor, c(0xFFFFB340, 0xFFFF9500), true, core.pointer.allowed)
         list += Item("adb", tr("Wireless debugging"), tr("Show this screen on your computer and control it with a mouse and keyboard. Pairing is required only once."), Ico.display, c(0xFF5AC8FA, 0xFF0A84FF), false, core.adb.wifiDebugging)

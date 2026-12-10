@@ -873,7 +873,7 @@
   "Show each phone’s notifications on the other": "Her telefonun bildirimlerini diğerinde göster",
   "Show in the notification shade": "Bildirim panelinde göster",
   "Show the pointer": "İşaretçiyi göster",
-  "Show this device’s notifications on your computer": "Bu cihazın bildirimlerini bilgisayarınızda göster",
+  "Show this {device}’s notifications on your computer": "{device} bildirimlerini bilgisayarınızda göster",
   "Show this {device}’s notifications on {name}": "Bu {device} bildirimlerini {name} üzerinde göster",
   "Show this phone’s screen on {name}": "Bu telefonun ekranını {name} üzerinde göster",
   "Show this screen": "Bu ekranı göster",

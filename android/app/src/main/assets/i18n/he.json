@@ -1128,7 +1128,7 @@
   "Show in the notification shade": "הצג בווילון ההתראות",
   "Show screen": "Show screen",
   "Show the pointer": "הצג את הסמן",
-  "Show this device’s notifications on your computer": "הצג את ההתראות של המכשיר הזה במחשב שלך",
+  "Show this {device}’s notifications on your computer": "הצג את ההתראות של {device} במחשב שלך",
   "Show this {device}’s notifications on {name}": "הצג את ההתראות של {device} זה ב-{name}",
   "Show this phone’s screen on {name}": "הצג את המסך של הטלפון הזה ב-{name}",
   "Show this screen": "הצג מסך זה",
