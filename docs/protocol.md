@@ -191,6 +191,40 @@ Node lane on the other is fine. Mesh uses the Node lane, one per device session.
 
 ## Files
 
+### Direct Photos Move
+
+Mac Direct advertises `hub.policy.photoMove: true` with Photos enabled. Android 11+ can reply
+with `hub.state.media.move: true`. The Mac also requires Android's Trash and Save As capabilities
+and a current Photos route. Missing fields keep the existing Photos actions. Move uses the
+authenticated, non-Bluetooth socket and the chunked file path.
+
+1. `media.move {a: 'get', op, ids, id, batch}` requests one image. The UUID `op` and the same
+   ordered set of 1–300 unique image IDs (`i` followed by digits) identify the operation. Each
+   attempt has a fresh UUID `batch`. Android binds that set and its transfers to the socket,
+   the current Photos instance and its read grant.
+2. `file.offer {drop: 'photo-move', op, photoId, id, batch, size, sha256, name, count: 1, index: 0}`
+   carries the whole original's SHA-256 and size. Android requires the original MediaStore
+   stream so a metadata-redacted copy cannot qualify for Trash. `photoId` identifies the selected
+   image, and `id` identifies the transfer. An unavailable image can reply with `media.move {a: 'get', op, batch, ok: false, why}`.
+   The Mac checks `file.end`, reads the staged bytes, publishes under a free name, syncs the
+   file and destination directory, and reads the final path back for size, hash and identity.
+   Sync and read-back can use operating-system caching and do not guarantee a drive-cache flush.
+   Only then does it send `files.done {batch, ok: true, files: 1}`. Android requires a completed
+   send and this reply on the exact batch's socket before it marks an item delivered.
+3. After every image verifies and the person confirms on the Mac, the Mac checks the copies
+   again and sends `media.move {a: 'trash', op, items: [{id, size, sha256}]}` once. Android
+   requires the exact delivered set and re-reads each original to check its size, modification
+   metadata and hash. It posts a notification for Android's own Trash consent.
+   `media.move {a: 'trash', op, ok: true, confirm}` means the request was posted. A refusal
+   carries `ok: false, why`. Confirmed MediaStore Trash rows use the existing
+   `media.delete {ids, action: 'trash'}` gallery update, and a final `media.move` reply with
+   `trashed` gives the confirmed total.
+4. `media.move {a: 'end', op}`, permission loss, expiry, Stop, Forget or a route replacement retires the
+   operation and withdraws any unopened Move prompt. An observed source edit also withdraws the
+   unopened notification. If Android already opened the system prompt,
+   Android owns its outcome. A reconnect starts with a new selection and operation.
+
+
 ### Before 2.5: file.chunk and fx
 
 `file.offer`, `accept`, `end`, `done` and `cancel` are control messages on the session. `phone.drag.file`

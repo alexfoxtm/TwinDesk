@@ -343,7 +343,9 @@ class MediaTrashTest {
     @Test @Config(sdk = [29])
     fun android10DoesNotAdvertiseTrashAndRefusesTrashWithoutFallback() {
         val app = RuntimeEnvironment.getApplication()
-        shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        // API 29's AndroidX receiver shim checks this permission. Config.NONE skips the manifest grant.
+        shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE,
+            "${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         val provider = registerMediaProvider(app)
         provider.items[10L] = FakeMediaProvider.Item(10L, false, "IMG_10.jpg")
 
@@ -359,10 +361,11 @@ class MediaTrashTest {
         }
         try {
             val route = core.link.currentTrustedRoute()
-            core.onMessage(msg(Proto.T.HUB_POLICY, "media" to true), route, ws)
+            core.onMessage(msg(Proto.T.HUB_POLICY, "media" to true, "photoMove" to true), route, ws)
             drain()
             val state = out.last { it.optString("t") == Proto.T.HUB_STATE }
             assertFalse("Android 10 must not advertise media.trash", state.getJSONObject("media").optBoolean("trash"))
+            assertFalse("Android 10 must not advertise media.move", state.getJSONObject("media").optBoolean("move"))
 
             core.onMessage(msg(Proto.T.MEDIA_DELETE, "ids" to JSONArray(listOf("i10")), "action" to "trash"), route, ws)
             drain()

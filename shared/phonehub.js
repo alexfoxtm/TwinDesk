@@ -73,7 +73,7 @@ const PAIR_POLL_MS = 3000;
 class PhoneHub extends EventEmitter {
   // audioLimit: what this computer can't do with the calls' sound, said under its switch (Windows).
   // audioStore: the Microsoft Store's build, which has no calls' sound (Calls says so instead).
-  constructor({ server, getSettings, save, audio, audioLimit, audioStore, btSettings, send, choose, share, shareSheet, savePhotoAs, photoTempName = 'TwinDesk Photos', mediaAlert, tether, phoneNet, backup }) {
+  constructor({ server, getSettings, save, audio, audioLimit, audioStore, btSettings, send, choose, share, shareSheet, savePhotoAs, movePhotos, photoTempName = 'TwinDesk Photos', mediaAlert, tether, phoneNet, backup }) {
     super();
     Object.assign(this, { server, getSettings, save, makeAudio: audio || null, audioLimit: audioLimit || '', audioStore: !!audioStore, btSettings: btSettings || null, sendFiles: send || null, choose: choose || null, shareSheet: shareSheet || null, mediaAlert: mediaAlert || null });
     this.backupOpts = backup && backup.file ? backup : null;
@@ -98,6 +98,8 @@ class PhoneHub extends EventEmitter {
     }
     this.state = null; // hub.state: the phone's permissions (null: no phone, or one too old to know these)
     this.savePhotoAs = savePhotoAs;
+    this.photoMove = movePhotos ? new (require('./photo-move.js').PhotoMove)(movePhotos, (m) => this.emit('data', m)) : null;
+    this.photoMovePeer = null;
     this.photoPolicyRoute = null;
     this.photoSavePeer = null;
     this.call = null; // {state: 'ringing'|'offhook', number, name, photo, dir, since}
@@ -128,6 +130,13 @@ class PhoneHub extends EventEmitter {
         if (m.media?.saveAs !== true || !['ok', 'partial'].includes(perm(m.media))) this.photoSavePeer = null;
         else if (!sameConnection(route, this.photoSavePeer)) this.photoSavePeer = { ...route, key: crypto.randomUUID() };
       }
+      if (this.photoMove && route && sameConnection(route, source)) {
+        const allowed = m.media?.move === true && m.media.trash === true && m.media.saveAs === true &&
+          ['ok', 'partial'].includes(perm(m.media)) && this.settings.media;
+        if (!allowed) this.photoMovePeer = null;
+        else if (!sameConnection(route, this.photoMovePeer)) this.photoMovePeer = { ...route, key: crypto.randomUUID() };
+        this.photoMove.check();
+      }
       // The phone couldn't drop its old pairing and asks its person to forget this computer: this
       // computer forgets the phone too, or it keeps keys the phone no longer has and TwinDesk's own
       // Bluetooth LE link to it fails on them.
@@ -148,6 +157,7 @@ class PhoneHub extends EventEmitter {
         },
         media: {
           perm: perm(m.media),
+          ...(this.photoMove ? { move: !!this.photoMoveRoute } : {}),
           remove: !!(m.media && m.media.remove),
           trash: !!(currentRoute && ctx.os === P.OS.ANDROID && m.media && m.media.remove && m.media.trash === true),
           alerts: !!(m.media && m.media.alerts),
@@ -167,12 +177,17 @@ class PhoneHub extends EventEmitter {
     on(T.HUB_SET, (m) => {
       if (!WHAT.includes(m.what)) return;
       this.settings[m.what] = !!m.on;
+      if (m.what === 'media' && !m.on) this.revokePhotoMove();
       this.save();
       this.applyAudio();
       this.emit('change');
     });
     // Forget on the phone: it forgot this computer, and this computer forgets it too.
     on(T.HUB_BT, (m) => m.unpair && this.forget(true));
+    if (this.photoMove) on(T.MEDIA_MOVE, (m, ctx, ws) => {
+      const peer = this.photoMoveRoute;
+      if (peer && sameConnection(peer, connectionOf(ctx, ws))) this.photoMove.answer(m);
+    });
     on(T.CALL_STATE, (m) => this.onCall(m));
     on(T.SHARE_OFFER, (m) => { if (this.share) { this.share.onOffer(m); this.share.host(); } });
     on(T.SHARE_SET, (m) => this.share && this.share.act('serve', { on: !!m.serve })); // switched on the phone
@@ -207,6 +222,7 @@ class PhoneHub extends EventEmitter {
 
   // A phone's session started (or this was loaded while one is connected).
   started() {
+    this.revokePhotoMove();
     this.emit('unasked'); // a new connection does not keep the previous Save
     ++this.phoneSession;
     this.state = null;
@@ -227,6 +243,7 @@ class PhoneHub extends EventEmitter {
   }
 
   stopped() {
+    this.revokePhotoMove();
     this.emit('unasked'); // Stop: the Save's files may no longer arrive on this session
     ++this.phoneSession;
     if (this.share) this.share.stopped();
@@ -250,6 +267,7 @@ class PhoneHub extends EventEmitter {
     const s = this.settings;
     this.server.sendToClient({
       t: T.HUB_POLICY, calls: !!s.calls, messages: !!s.messages, media: !!s.media, files: !!s.files, bt: !!(this.makeAudio && s.calls && s.callAudio), // bt: be this computer's hands-free (none on a Mac)
+      ...(this.photoMove && s.media ? { photoMove: true } : {}), // only the Mac Direct hub opts in
       ...(this.mediaAlert && s.media && s.mediaAlerts ? { mediaAlerts: true } : {}), // new camera photos and videos (media.new): only when switched on here
     });
   }
@@ -258,6 +276,7 @@ class PhoneHub extends EventEmitter {
     const route = this.photoConnection;
     if (sameConnection(route, this.photoPolicyRoute)) return;
     this.photoSavePeer = null;
+    this.revokePhotoMove();
     this.photoPolicyRoute = route;
     // A resumed session may move sockets without a new client event or a transport change.
     if (route) this.policy();
@@ -277,6 +296,7 @@ class PhoneHub extends EventEmitter {
       case 'set':
         if (!WHAT.includes(r.what)) return;
         s[r.what] = !!r.on;
+        if (r.what === 'media' && !r.on) this.revokePhotoMove();
         this.save();
         if (this.phone) this.policy();
         this.applyAudio();
@@ -329,6 +349,8 @@ class PhoneHub extends EventEmitter {
         return this.copyImage(r.data);
       case 'shareImage':
         return this.shareImage(r.data, r.name);
+      case 'move':
+        return this.actPhotoMove(r);
       case 'savePhotoAs': {
         const peer = this.photoSaveRoute;
         if (peer && peer.key === r.key && typeof r.id === 'string' && /^i\d{1,18}$/.test(r.id)) {
@@ -359,6 +381,28 @@ class PhoneHub extends EventEmitter {
     const peer = this.photoSavePeer;
     if (!peer || this.phone?.transport === 'ble' || !this.settings.media) return null;
     return sameConnection(this.photoConnection, peer) ? peer : null;
+  }
+
+  get photoMoveRoute() {
+    const peer = this.photoMovePeer;
+    return peer && this.photoSaveRoute && sameConnection(this.photoSaveRoute, peer) ? peer : null;
+  }
+
+  revokePhotoMove() {
+    this.photoMovePeer = null;
+    this.photoMove?.end();
+  }
+
+  actPhotoMove(r) {
+    const peer = this.photoMoveRoute;
+    if (!peer || r.key !== peer.key || r.phone?.deviceId !== peer.deviceId ||
+        r.phone.session !== this.phoneSession) return false;
+    if (r.a !== 'start') return this.photoMove.act(r.a, r.op);
+    const phone = { deviceId: peer.deviceId, session: this.phoneSession };
+    const live = () => this.phoneSession === phone.session && this.photoMoveRoute === peer;
+    const send = (m) => this.phoneSession === phone.session && sameConnection(this.photoConnection, peer) &&
+      (m.a === 'end' || live()) && this.server.sendNow(m);
+    return this.photoMove.start(r.ids, phone, peer, live, send);
   }
 
   // Photos: the picture on this computer's clipboard.
@@ -631,6 +675,10 @@ class PhoneHub extends EventEmitter {
       const peer = this.photoSaveRoute;
       const source = connectionOf(ctx, ws);
       m = { ...m, saveKey: peer && sameConnection(peer, source) ? peer.key : '' };
+      if (this.photoMove) {
+        const move = this.photoMoveRoute;
+        m.moveKey = move && sameConnection(move, source) ? move.key : '';
+      }
     }
     if ('data' in m) m = { ...m, data: picture(m.data, 12e6) }; // pictures only (thumbnails, previews, MMS)
     if (m.t === T.SMS_NEW && m.msg && !m.msg.out) {
@@ -713,6 +761,7 @@ class PhoneHub extends EventEmitter {
   // dropped (TwinDesk's own LE link fails on those), and this computer's Bluetooth settings open to
   // pair them again. The phone hears first: over Bluetooth LE the session may go with the pairing.
   forget(fromPhone) {
+    this.revokePhotoMove();
     this.emit('unasked'); // Forget: drop the Save exception even when this computer has no call audio
     if (this.photoSavePeer) {
       this.photoSavePeer = null;
@@ -758,6 +807,7 @@ class PhoneHub extends EventEmitter {
       phoneNet: this.phoneNet ? this.phoneNet.view : null, // the phone's internet here (null: not on this computer)
       shareSheet: !!this.shareSheet, // Photos' Share (none on Linux)
       mediaAlerts: !!s.mediaAlerts, canMediaAlerts: !!this.mediaAlert, // new camera photos and videos as a notification here (computers that have it)
+      ...(this.photoMove ? { photoMoveKey: this.photoMoveRoute?.key || '' } : {}),
       ...(this.savePhotoAs ? { photoSaveKey: this.photoSaveRoute?.key || '' } : {}),
     };
   }

@@ -938,6 +938,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         runCatching { share.linkChanged() } // the session moved (Bluetooth <-> Wi-Fi): shared folders follow
         lockView.linkChanged()
         tether.linkChanged()
+        hub.photoMoveRouteChanged()
         files.photoRouteChanged()
         files.destinationRouteChanged()
         drop.linkChanged()
@@ -1026,6 +1027,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
             if (t == "notif.reply" && !link.accepts(route)) return@post
             if (t == Proto.T.MEDIA_SAVE_AS) {
                 if (link.photoRoute(source)) hub.savePhotoAs(m, source)
+                return@post
+            }
+            if (t == Proto.T.MEDIA_MOVE) {
+                if (link.photoRoute(source)) hub.onPhotoMove(m, source, route)
                 return@post
             }
             if (files.onPhotoReply(t, m, source)) return@post

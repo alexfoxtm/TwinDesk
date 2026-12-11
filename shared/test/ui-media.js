@@ -20,6 +20,7 @@ const { PhoneHub } = require('../phonehub.js');
 function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0 } = {}) {
   const received = new Map();
   const asked = [];
+  const acted = [];
   const deviceListeners = [];
   const stateListeners = [];
   const docListeners = new Map();
@@ -181,7 +182,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const UI = {
     el,
     state,
-    api: { hub() {}, photoBackup() {}, onState: (fn) => stateListeners.push(fn) },
+    api: { hub: (msg) => acted.push(JSON.parse(JSON.stringify(msg))), photoBackup() {}, onState: (fn) => stateListeners.push(fn) },
     tab(def) { tab = def; },
     hubTop: () => ({ el: el('div'), render() {} }),
     segmented(options, onChange) {
@@ -268,8 +269,9 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const [prevBtn, bigImg, nextBtn] = viewerStage.children;
   const [, bigRemove] = viewerBar.children;
   const [albumList, main] = wrap.children;
-  const [bar, grid] = main.children;
-  const [filterEl, , status, dayWrap, , removeBtn, saveBtn, selectBtn, selectionLimit] = bar.children;
+  const [bar, moveBar, grid] = main.children;
+  const [moveNote, moveTrash, moveKeep, moveRetry] = moveBar.children;
+  const [filterEl, , status, dayWrap, , removeBtn, saveBtn, selectBtn, selectionLimit, startMove] = bar.children;
   const [daySelect, dayBtn] = dayWrap.children;
 
   const tiles = () => grid.children.filter((n) => n.classList.contains('hub-tile'));
@@ -294,7 +296,8 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const changeDevice = () => { page.hidden = true; for (const fn of deviceListeners) fn(); };
 
   return {
-    state, asked, wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
+    state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry,
+    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
@@ -897,4 +900,52 @@ test('Select mode drag-box handles pointercancel and enforces 300-item cap witho
   f.grid.dispatch('pointerup', { button: 0, pointerId: 5 });
   assert.deepEqual(f.chosenIds(), ['i1'], 'never silently truncates over-limit drag selection');
   assert.equal(f.selectionLimit.textContent, 'Can’t select more than 300 items at once');
+});
+
+test('Photo Move starts from gallery selection and shows Trash only for an all-verified operation', () => {
+  const s = mountMedia();
+  s.state.hub.photoMoveKey = 'current-key';
+  s.pushState();
+  const photo = { id: 'i1', name: 'Fixture.jpg', at: Date.now(), w: 100, h: 100, size: 12 };
+  s.deliverList([photo], { moveKey: 'current-key' });
+  s.selectBtn.onclick();
+  s.tileById('i1').onclick({});
+  assert.equal(s.startMove.hidden, false);
+  s.startMove.onclick();
+  const phone = { deviceId: s.state.hub.deviceId, session: s.state.hub.session };
+  assert.deepEqual(s.acted[0], { do: 'move', a: 'start', key: 'current-key', phone, ids: ['i1'] });
+  s.deliverMove({ op: 'op', state: 'copying', done: 0, total: 1 });
+  assert.equal(s.moveTrash.hidden, true);
+  assert.equal(s.moveKeep.textContent, 'Stop');
+  s.deliverMove({ op: 'op', state: 'verified', done: 1, total: 1, folder: '/fixture/{me}' });
+  assert.equal(s.moveTrash.hidden, false);
+  assert.ok(s.moveNote.textContent.includes('/fixture/{me}'));
+  s.moveTrash.onclick();
+  assert.deepEqual(s.acted[1], { do: 'move', a: 'trash', op: 'op', key: 'current-key', phone });
+  s.deliverMove({ op: 'op', state: 'armed', done: 1, total: 1, folder: '/fixture' });
+  assert.equal(s.moveTrash.textContent, 'Move 1 original to Trash on the phone?');
+});
+
+test('Photo Move hides for mixed selections, stale listings and partial verification', () => {
+  const s = mountMedia();
+  s.state.hub.photoMoveKey = 'current-key';
+  s.pushState();
+  const item = { name: 'Fixture', at: Date.now(), w: 100, h: 100, size: 12 };
+  s.deliverList([{ ...item, id: 'i1' }, { ...item, id: 'v2', video: true }], { moveKey: 'current-key' });
+  s.selectBtn.onclick();
+  s.tileById('i1').onclick({});
+  s.tileById('v2').onclick({});
+  assert.equal(s.startMove.hidden, true);
+  s.startMove.onclick();
+  assert.deepEqual(s.acted, []);
+  s.deliverMove({ op: 'op', state: 'partial', done: 1, total: 2 });
+  assert.equal(s.moveTrash.hidden, true);
+  assert.equal(s.moveRetry.hidden, false);
+  s.state.hub.photoMoveKey = 'next-key';
+  s.pushState();
+  assert.equal(s.moveRetry.hidden, true);
+  s.deliverList([{ ...item, id: 'i1' }], { moveKey: 'next-key' });
+  s.tileById('i1').onclick({});
+  assert.equal(s.startMove.hidden, false);
+  assert.equal(s.startMove.disabled, false);
 });

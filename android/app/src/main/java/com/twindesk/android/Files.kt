@@ -104,10 +104,14 @@ class Files(core: Core) : Feature(core) {
         @Volatile var acknowledged = 0
         val canPause: Boolean get() = kind == "send" && route == null && cancelId != null && acknowledged < files
         var sent = 0L
+        var move: MoveOffer? = null
+        var photoEndSent = false
         val key = (id.hashCode() and 0x7fff) or 0x8000 // its notification (apart from the incoming ones')
         var shown = false // big enough for one (the progress bar while it goes)
         var lastNote = 0L
     }
+
+    class MoveOffer(val op: String, val photoId: String, val sha256: String, val delivered: (Boolean) -> Unit)
 
     // A folder-sync offer: the Mac's grant and the source file's digest.
     class SyncOffer(val grant: String, val sha256: String)
@@ -891,9 +895,9 @@ class Files(core: Core) : Feature(core) {
         items: List<Item>, kind: String, batch: String = UUID.randomUUID().toString(), cont: String = "",
         photoSocket: okhttp3.WebSocket? = null, photoGrant: Any? = null,
         destination: Destination? = null,
-        sync: SyncOffer? = null, onSyncId: ((String) -> Unit)? = null,
+        move: MoveOffer? = null, sync: SyncOffer? = null, onSyncId: ((String) -> Unit)? = null,
     ): Boolean {
-        if (items.isEmpty()) return false
+        if (items.isEmpty() || (move != null && (kind != "photo-move" || photoSocket == null))) return false
         if (destination != null && (kind != "send" || photoSocket != null || cont.isNotEmpty() || !destinationCurrent(destination))) return false
         if (photoSocket != null && (!core.link.photoRoute(photoSocket) || items.size != 1)) return false
         if (!core.link.connected) {
@@ -910,6 +914,7 @@ class Files(core: Core) : Feature(core) {
         val bytes = unique.sumOf { it.size }
         val tops = unique.map { it.rel.ifEmpty { it.name }.substringBefore('/') }.toSet()
         val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket, destination?.route, destination?.name)
+        out.move = move
         if (photoSocket == null) outBatches[batch] = out
         if (kind == "send" && destination == null) {
             outItems[batch] = unique
@@ -931,6 +936,11 @@ class Files(core: Core) : Feature(core) {
             if (sync != null) {
                 offer.put("grant", sync.grant)
                 offer.put("sha256", sync.sha256)
+            }
+            if (move != null) {
+                offer.put("op", move.op)
+                offer.put("photoId", move.photoId)
+                offer.put("sha256", move.sha256)
             }
             if (photoSocket == null) {
                 val sent = synchronized(out) {
@@ -963,7 +973,9 @@ class Files(core: Core) : Feature(core) {
         file.route?.let { return core.link.sendFor(it, m) }
         val socket = file.photoSocket ?: return core.send(m)
         return synchronized(photoOut) {
-            core.hub.photoSaveGrant != null && outgoing.contains(file) && core.link.sendPhoto(m, socket)
+            val sent = core.hub.photoSaveGrant != null && outgoing.contains(file) && core.link.sendPhoto(m, socket)
+            if (sent && file.photoBatch?.move != null && m.optString("t") == Proto.T.FILE_END) file.photoBatch.photoEndSent = true
+            sent
         }
     }
 
@@ -979,11 +991,26 @@ class Files(core: Core) : Feature(core) {
                     file.state = "accepted"
                     pump.execute { pumpNext() }
                 }
-                Proto.T.FILE_REFUSE, Proto.T.FILE_CANCEL -> abortPhoto(b, tell = false)
-                Proto.T.FILES_DONE -> if (removePhoto(b, tell = false)) outDone(m, b)
+                Proto.T.FILE_REFUSE, Proto.T.FILE_CANCEL -> {
+                    if (abortPhoto(b, tell = false)) b.move?.delivered?.invoke(false)
+                }
+                Proto.T.FILES_DONE -> if (removePhoto(b, tell = false)) {
+                    val move = b.move
+                    if (move == null) outDone(m, b)
+                    else {
+                        move.delivered(b.photoEndSent && m.opt("ok") == true && m.opt("files") == 1)
+                        if (b.shown) Notify.cancelFiles(core.ctx, b.key)
+                        core.changed()
+                    }
+                }
             }
             true
         }
+    }
+
+    fun cancelPhotoMove(batch: String, source: okhttp3.WebSocket) = synchronized(photoOut) {
+        val b = outBatches[batch]
+        if (b?.move != null && b.photoSocket === source) abortPhoto(b, tell = true)
     }
 
     fun photoRouteChanged() = synchronized(photoOut) {
@@ -1043,7 +1070,8 @@ class Files(core: Core) : Feature(core) {
                     fx2Broken = true
                     null
                 } catch (e: Exception) {
-                    Log.w("TwinDesk", "send ${f.name}: ${e.message}")
+                    if (f.photoBatch?.move != null) Log.w("TwinDesk", "Photo Move transfer interrupted")
+                else Log.w("TwinDesk", "send ${f.name}: ${e.message}")
                     failOutgoingFile(f)
                     continue
                 }
@@ -1101,7 +1129,9 @@ class Files(core: Core) : Feature(core) {
                 Log.w("TwinDesk", "send ${f.name}: ${e.message}")
                 if (f.route != null) failRouted(f.batch)
                 else if (f.photoSocket == null) failOutgoingFile(f)
-                else f.photoBatch?.let { abortPhoto(it, tell = true) }
+                else f.photoBatch?.let { batch ->
+                    if (abortPhoto(batch, tell = true)) batch.move?.let { move -> android.os.Handler(android.os.Looper.getMainLooper()).post { move.delivered(false) } }
+                }
             }
             if (f.photoSocket == null) sentEnd(f)
         }

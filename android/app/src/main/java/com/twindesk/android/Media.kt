@@ -31,6 +31,7 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
     private val main = Handler(Looper.getMainLooper())
     private val want = ArrayDeque<String>() // pictures still to send, the computer's order
     private val pendingTrash = LinkedHashMap<String, Uri>() // awaiting on-phone MediaStore Trash consent
+    @Volatile private var photoMove: MediaMove? = null
     private var trashObserver: ContentObserver? = null
     private var pumping = false
     @Volatile private var stopped = false
@@ -38,6 +39,8 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
 
     fun stop() {
         stopped = true
+        photoMove?.stop()
+        photoMove = null
         synchronized(want) { want.clear() }
         stopTrashWatch(clearPending = true)
         Notify.cancelMediaTrash(core.ctx)
@@ -195,6 +198,16 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
         return core.files.send(listOf(item), "photo-save-as", batch, photoSocket = source, photoGrant = grant)
     }
 
+    fun onPhotoMove(m: JSONObject, source: okhttp3.WebSocket, grant: Any) {
+        if (stopped || !hub.photoMoveCurrent(this, source, grant)) return
+        val move = photoMove ?: MediaMove(core) { socket, owner ->
+            !stopped && hub.photoMoveCurrent(this, socket, owner)
+        }.also { photoMove = it }
+        move.onMessage(m, source, grant)
+    }
+
+    fun photoMoveRouteChanged() { photoMove?.routeChanged() }
+
     // Remove or move to Trash from the phone. Answers media.delete {ids: the ones gone, failed,
     // confirm: how many wait for on-phone consent, action?: "trash"}.
     fun delete(m: JSONObject, route: Link.TrustedRoute?): JSONObject {
@@ -251,7 +264,7 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
         if (valid.isEmpty()) {
             return msg(Proto.T.MEDIA_DELETE, "ids" to JSONArray(), "failed" to rawCount, "confirm" to 0, "action" to "trash")
         }
-        val pi = runCatching { MediaStore.createTrashRequest(cr, valid.values.toList(), true) }.getOrNull()
+        val pi = requestMediaTrash(cr, valid.values.toList())
         if (pi == null) {
             return msg(Proto.T.MEDIA_DELETE, "ids" to JSONArray(), "failed" to valid.size + invalid, "confirm" to 0, "action" to "trash")
         }
@@ -348,3 +361,6 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
         return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 }
+
+internal fun requestMediaTrash(cr: android.content.ContentResolver, uris: List<Uri>): android.app.PendingIntent? =
+    runCatching { MediaStore.createTrashRequest(cr, uris, true) }.getOrNull()

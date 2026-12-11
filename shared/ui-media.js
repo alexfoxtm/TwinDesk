@@ -46,6 +46,28 @@ UI.tab({
       paint();
     }, 'small');
     const saveBtn = UI.button(tr('Save'), () => save([...chosen]), 'primary small');
+    let moveStatus = null;
+    const moveKey = () => UI.state?.hub?.photoMoveKey || '';
+    const moveUnfinished = () => ['copying', 'partial', 'verified', 'armed', 'rechecking', 'checking', 'waiting'].includes(moveStatus?.state);
+    const canActOnMove = () => !!moveKey() && moveStatus?.key === moveKey() && samePhone(phoneOf(), moveStatus.phone);
+    const moveActive = () => canActOnMove() && moveUnfinished();
+    const canStartMove = () => {
+      const key = moveKey();
+      return key && mediaReady() && selecting && chosen.size && samePhone(phoneOf(), galleryPhone) &&
+        [...chosen].every((id) => items.some((item) => item.id === id && !item.video && item.moveKey === key));
+    };
+    const startMove = UI.button(tr('Save and move to Trash'), () => {
+      if (canStartMove() && !moveActive()) UI.api.hub({ do: 'move', a: 'start', key: moveKey(), phone: galleryPhone, ids: [...chosen] });
+    }, 'small');
+    function moveAct(a) {
+      if (!moveStatus?.op || !canActOnMove()) return;
+      UI.api.hub({ do: 'move', a, op: moveStatus.op, key: moveStatus.key, phone: moveStatus.phone });
+    }
+    const moveTrash = UI.button(tr('Move to Trash'), () => moveAct('trash'), 'small');
+    const moveKeep = UI.button(tr('Keep originals'), () => moveAct('end'), 'small');
+    const moveRetry = UI.button(tr('Try again'), () => moveAct('retry'), 'small');
+    const moveNote = el('span', { class: 'hint', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
+    const moveBar = el('div', { class: 'hub-media-bar', hidden: true }, [moveNote, moveTrash, moveKeep, moveRetry]);
     // Remove asks once more (its label turns into the question), as Files' Delete does.
     let confirmRemove = null;
     const removeBtn = UI.button(tr('Remove'), () => {
@@ -65,7 +87,7 @@ UI.tab({
     const selectionLimit = el('span', { class: 'hint hub-media-limit', attrs: { id: 'hub-media-limit', 'data-literal': '', role: 'status' } });
     const dayWrap = el('span', { class: 'hub-media-day', hidden: true }, [daySelect, dayBtn]);
     const folderBtn = UI.saveFolderButton();
-    const bar = el('div', { class: 'hub-media-bar' }, [filter.el, el('span', { class: 'hub-grow' }), status, dayWrap, folderBtn, removeBtn, saveBtn, selectBtn, selectionLimit]);
+    const bar = el('div', { class: 'hub-media-bar' }, [filter.el, el('span', { class: 'hub-grow' }), status, dayWrap, folderBtn, removeBtn, saveBtn, selectBtn, selectionLimit, startMove]);
     const grid = el('div', { class: 'hub-grid' });
     const dragBox = el('div', { class: 'hub-drag-box', hidden: true, attrs: { 'aria-hidden': 'true' } });
     const sentinel = el('div', { class: 'hub-sentinel' });
@@ -75,7 +97,7 @@ UI.tab({
     let albums = []; // {id, name, n, cover}
     const covers = new Set(); // cover ids still to get
     const albumList = el('div', { class: 'hub-albums', hidden: true, attrs: { role: 'listbox', 'aria-label': tr('Albums') } });
-    const main = el('div', { class: 'hub-media-main' }, [bar, grid, sentinel]);
+    const main = el('div', { class: 'hub-media-main' }, [bar, moveBar, grid, sentinel]);
     const wrap = el('div', { class: 'hub-media' }, [albumList, main]);
     function paintAlbums() {
       albumList.hidden = !albums.length;
@@ -103,7 +125,7 @@ UI.tab({
     const next = UI.button('›', () => step(1));
     const bigSave = UI.button(tr('Save'), () => viewing && save([viewing.id]), 'primary');
     const bigSaveAs = UI.button(tr('Save As…'), () => {
-      if (viewing && !viewing.video && viewing.saveKey) {
+      if (viewing && !viewing.video && viewing.saveKey && !moveActive()) {
         UI.api.hub({ do: 'savePhotoAs', id: viewing.id, name: viewing.name, key: viewing.saveKey });
       }
     });
@@ -540,6 +562,47 @@ UI.tab({
       removeBtn.classList.toggle('danger', !!confirmRemove);
     }
 
+    function paintMove() {
+      startMove.hidden = !canStartMove();
+      startMove.disabled = moveActive();
+      moveBar.hidden = !moveStatus || !samePhone(phoneOf(), moveStatus.phone) || (moveUnfinished() && !canActOnMove());
+      if (moveBar.hidden) {
+        moveTrash.hidden = moveKeep.hidden = moveRetry.hidden = true;
+        return;
+      }
+      const { state, done, total: count, folder } = moveStatus;
+      const verified = state === 'verified' || state === 'armed';
+      const canAct = canActOnMove();
+      moveTrash.hidden = !canAct || !verified;
+      const trashLabel = count === 1
+        ? (state === 'armed' ? 'Move 1 original to Trash on the phone?' : 'Move 1 original to Trash')
+        : (state === 'armed' ? 'Move {count} originals to Trash on the phone?' : 'Move {count} originals to Trash');
+      moveTrash.textContent = tr(trashLabel, { count });
+      moveTrash.classList.toggle('danger', state === 'armed');
+      moveKeep.hidden = !canAct || !moveActive();
+      moveKeep.textContent = tr(state === 'checking' || state === 'waiting' ? 'Cancel request' : state === 'copying' ? 'Stop' : 'Keep originals');
+      moveRetry.hidden = !canAct || state !== 'partial';
+      const message = {
+        copying: 'Saving and checking {done} of {count}…',
+        partial: 'Saved and checked {done} of {count}. Originals kept.',
+        verified: '{count} saved and checked in {folder}.',
+        armed: '{count} saved and checked in {folder}.',
+        rechecking: 'Checking the saved photos again…',
+        checking: 'Checking the originals on the phone…',
+        waiting: 'Tap the notification on the phone to move {count} to Trash',
+        kept: 'Stopped. Originals kept.',
+        stale: 'Photo Move stopped. Originals kept.',
+        changedCopy: 'A saved copy changed. Originals kept.',
+        changedOriginal: 'A photo on the phone changed. Originals kept.',
+        refused: 'The phone couldn’t request Trash. Originals kept.',
+        unconfirmed: 'Trash couldn’t be confirmed. Check Photos on the phone.',
+        done: count === 1 ? '1 original moved to Trash on the phone.' : '{count} originals moved to Trash on the phone.',
+        busy: 'Wait for the current photo transfer to finish.',
+        destination: 'Couldn’t open the folder for saved photos.',
+      }[state];
+      moveNote.textContent = message ? tr(message, { done, count, folder }) : '';
+    }
+
     function paint() {
       wrap.classList.toggle('selecting', selecting);
       if (!selecting || !chosen.size) confirmRemove = null;
@@ -562,6 +625,7 @@ UI.tab({
       dayBtn.disabled = !sel || !sel.add.length || exceeds;
       warnSelectionLimit(exceeds || selectionLimitNote);
       paintRemoveBtn();
+      paintMove();
       selectBtn.textContent = selecting ? tr('Done') : tr('Select');
       saveBtn.hidden = !selecting;
       saveBtn.disabled = !chosen.size;
@@ -735,6 +799,7 @@ UI.tab({
         ? (confirmBig.trash ? 'Move to Trash?' : 'Remove from the phone?')
         : (canTrash() ? 'Move to Trash' : 'Remove'));
       bigRemove.classList.toggle('danger', !!confirmBig);
+      bigSaveAs.disabled = moveActive();
       bigSaveAs.hidden = !photo || !viewing.saveKey || viewing.saveKey !== UI.state?.hub?.photoSaveKey;
       bigCopy.hidden = bigOpen.hidden = !photo;
       bigOpenWith.hidden = !photo || !winPc;
@@ -822,7 +887,7 @@ UI.tab({
       galleryPhone = m.phone;
       asking = false;
       let fresh = (m.items || []).filter((x) => x && x.id && !tiles.has(x.id));
-      if (m.saveKey) fresh = fresh.map((it) => ({ ...it, saveKey: m.saveKey }));
+      if (m.saveKey || m.moveKey) fresh = fresh.map((it) => ({ ...it, saveKey: m.saveKey, moveKey: m.moveKey }));
       items = items.concat(fresh);
       more = !!m.more;
       nextKey = m.next || nextKey;
@@ -848,6 +913,12 @@ UI.tab({
       paintAlbums();
       askCovers();
     });
+    UI.hubOn('media.move', (m) => {
+      if (!samePhone(m.phone, phoneOf())) return;
+      moveStatus = m;
+      paintMove();
+      paintBig();
+    });
     UI.hubOn('media.delete', (m) => {
       if (!currentMediaReply(m)) return;
       const ids = Array.isArray(m.ids) ? m.ids.filter((x) => typeof x === 'string') : [];
@@ -871,6 +942,7 @@ UI.tab({
 
     let loaded = false;
     let saveKey = '';
+    let lastMoveKey = '';
     function clearGallery(request = false) {
       view(null);
       clearThumbs();
@@ -895,6 +967,7 @@ UI.tab({
     paint();
     UI.onDeviceChange(() => { // another device: its photos, not the previous one's
       album = '';
+      moveStatus = null;
       selecting = false;
       loaded = !page.hidden && mediaReady();
       clearGallery(loaded);
@@ -933,16 +1006,19 @@ UI.tab({
         folderRow.setHint(b.folder || tr('Choose a folder on this Mac.'));
       }
       const key = s.hub?.photoSaveKey || '';
+      const nextMoveKey = s.hub?.photoMoveKey || '';
       const owner = galleryPhone || thumbsPhone;
       const ready = mediaReady(s); // over Bluetooth: the Wi-Fi Direct note only
       wrap.hidden = !ready;
-      if (!ready || saveKey !== key || (owner && !samePhone(phoneOf(), owner))) {
+      if (!ready || saveKey !== key || lastMoveKey !== nextMoveKey || (owner && !samePhone(phoneOf(), owner))) {
         saveKey = key;
+        lastMoveKey = nextMoveKey;
         loaded = false;
         clearGallery();
       }
       if (!ready) { cancelDrag(); return; }
       paintRemoveBtn();
+      paintMove();
       paintBig();
       if (!loaded) { loaded = true; reset(); UI.hubAsk({ t: 'media.albums' }); }
     };

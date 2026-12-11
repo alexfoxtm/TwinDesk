@@ -44,6 +44,7 @@ object Notify {
     const val ID_MEDIA_DEL = 17 // Remove on the computer's Photos page, without All files access: tap for Android's confirmation
     const val ID_PEER = 18 // Connect with Android (Peer.kt): a phone asks to connect, to pair, to see the screen
     const val ID_TETHER = 19 // Internet over USB (Tether.kt): Allow, then while it runs, Stop
+    private const val ID_PHOTO_MOVE_TRASH = 33 // verified Direct Move has its own pending request
     const val ID_MEDIA_TRASH = 21 // Move to Trash on the computer's Photos page (Android 11+): tap for Android's Trash confirmation (20 is PcMedia)
     internal const val ID_CHARGE_LIMIT = 23 // General › Charging limit alert (22 is Drop's NOTE_ID)
     private const val ID_APP_INFO = 24
@@ -286,23 +287,27 @@ object Notify {
 
     // Photos moved to Trash on the computer (Android 11+): Android's own Trash confirmation,
     // opened by tapping (distinct ID from ID_MEDIA_DEL and PcMedia's ID 20).
-    fun mediaTrash(ctx: Context, name: String, count: Int, confirm: PendingIntent) {
-        val what = if (count == 1) tr("1 photo or video") else tr("{count} photos and videos", "count" to count)
-        runCatching {
-            nm(ctx).createNotificationChannel(NotificationChannel(CH_ASK, tr("Requests from your computer"), NotificationManager.IMPORTANCE_HIGH).apply {
+    fun mediaTrash(ctx: Context, name: String, count: Int, confirm: PendingIntent, move: Boolean = false): Boolean {
+        val what = if (move) trCount(count, "item")
+            else if (count == 1) tr("1 photo or video") else tr("{count} photos and videos", "count" to count)
+        return runCatching {
+            val notifications = nm(ctx)
+            if (move && !notifications.areNotificationsEnabled()) return false
+            notifications.createNotificationChannel(NotificationChannel(CH_ASK, tr("Requests from your computer"), NotificationManager.IMPORTANCE_HIGH).apply {
                 description = tr("Access requested by your computer (Calls, Messages, Photos)")
             })
-            nm(ctx).notify(ID_MEDIA_TRASH, Notification.Builder(ctx, CH_ASK)
+            if (move && notifications.getNotificationChannel(CH_ASK)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+            notifications.notify(if (move) ID_PHOTO_MOVE_TRASH else ID_MEDIA_TRASH, Notification.Builder(ctx, CH_ASK)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(tr("Move {what} to Trash?", "what" to what))
                 .setContentText(tr("{name} asks to move them to Trash on this phone. Tap to confirm.", "name" to name))
                 .setContentIntent(confirm)
                 .setAutoCancel(true)
                 .build())
-        }
+        }.isSuccess
     }
 
-    fun cancelMediaTrash(ctx: Context) = runCatching { nm(ctx).cancel(ID_MEDIA_TRASH) }.let { }
+    fun cancelMediaTrash(ctx: Context, move: Boolean = false) = runCatching { nm(ctx).cancel(if (move) ID_PHOTO_MOVE_TRASH else ID_MEDIA_TRASH) }.let { }
 
     // The computer's Allow for Calls, Messages or Photos, when the prompt can't open by itself
     // (no "Display over other apps"): tap for Android's prompt. Its channel is made the first time.
