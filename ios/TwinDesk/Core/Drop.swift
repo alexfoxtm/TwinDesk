@@ -409,15 +409,15 @@ final class Drop: Feature {
 
     // Files picked here (security-scoped URLs from the file picker). A picture over maxFile, up to
     // maxPicture, goes as a JPEG that fits (Drop.jpeg, as the Photos picker does); anything else over
-    // maxFile is too large. Reads are capped (cap + 1), never the whole file.
+    // maxFile is too large. Admission is what the encoder accepts (any image type, e.g. TIFF), not the
+    // FileInfo.image preview allowlist, which stays as it is. Reads are capped (cap + 1), never the whole file.
     func postFiles(to: String, urls: [URL]) {
         guard on, chosen(to) else { return }
         var picked: [(String, Data?, Bool)] = [] // name, bytes, too big
         for u in urls.prefix(20) {
             let scoped = u.startAccessingSecurityScopedResource()
             let name = u.lastPathComponent
-            let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            let picture = FileInfo(name: name, size: 0, mime: mime).image
+            let picture = UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true
             let cap = picture ? Self.maxPicture : Self.maxFile
             let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
             if size > cap {
