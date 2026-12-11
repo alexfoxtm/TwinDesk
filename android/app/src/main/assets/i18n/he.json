@@ -1349,6 +1349,7 @@
   "To use {name}’s mouse and keyboard without wireless debugging, turn on TwinDesk in Accessibility (Installed apps). Tap to open settings.": "כדי להשתמש בעכבר ובמקלדת של {name} ללא ניפוי שגיאות אלחוטי, הפעל את TwinDesk תחת נגישות (אפליקציות מותקנות). הקש לפתיחת ההגדרות.",
   "To {name}": "אל {name}",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "גדול מדי עבור Drop (עד 5 MB): {names}. שלח זאת מדף קבצים במקום זאת.",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "גדול מדי עבור Drop (עד 64 MB): {names}. שלח זאת מדף קבצים במקום זאת.",
   "Top bar: rotation and screenshot": "סרגל עליון: סיבוב וצילום מסך",
   "Touch": "מגע",
   "Touch and hold": "גע והחזק",

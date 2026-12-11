@@ -1382,6 +1382,7 @@
   "Saved to Download/TwinDesk": "Сохранено в Download/TwinDesk",
   "To": "Кому",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "Слишком большой для Drop (не более 5 МБ): {names}. Отправьте через «Файлы».",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "Слишком большой для Drop (не более 64 МБ): {names}. Отправьте через «Файлы».",
   "Unblock": "Разблокировать",
   "one device": "одно устройство",
   "{name}, only to you": "{name}, только вам",

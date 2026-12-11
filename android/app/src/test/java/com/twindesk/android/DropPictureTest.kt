@@ -237,6 +237,36 @@ class DropPictureTest {
         assertTrue(core.drop.view().none { it.file != null })
     }
 
+    // A picture is read up to 64 MB; over that it is refused with the picture cap's own sentence, not the
+    // 5 MB one that a text file or an unconvertible TIFF keeps.
+    @Test fun pictureOverThePictureCapIsNamedWithThe64MbSentence() = withCore { core ->
+        val authority = "com.twindesk.test.hugepicture"
+        val huge = 64L * 1024 * 1024 + 1
+        val opened = mutableListOf<String>()
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?) =
+                MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                    addRow(arrayOf<Any?>("huge.png", huge))
+                }
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                opened.add(uri.lastPathSegment!!)
+                throw FileNotFoundException(uri.toString())
+            }
+            override fun getType(uri: Uri): String = "image/png"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+        }
+        provider.attachInfo(core.ctx, ProviderInfo().apply { this.authority = authority })
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        core.drop.postFiles("*", listOf(Uri.parse("content://$authority/docs/huge.png")))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals("a picture over its cap is refused on size, not read", emptyList<String>(), opened)
+        assertEquals(tr("Too large for Drop (64 MB at most): {names}. Send it from Files instead.", "names" to "huge.png"), core.drop.note)
+        assertTrue(core.drop.view().none { it.file != null })
+    }
+
     private fun noisePng(w: Int, h: Int): ByteArray {
         val rnd = Random(1)
         val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }

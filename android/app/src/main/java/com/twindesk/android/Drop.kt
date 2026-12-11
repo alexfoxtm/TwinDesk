@@ -503,6 +503,7 @@ class Drop(core: Core) : Feature(core) {
         val epoch = generation
         core.bg.execute {
             val big = ArrayList<String>()
+            val pictureBig = ArrayList<String>()
             val bad = ArrayList<String>()
             for (u in uris.take(20)) {
                 if (!on || generation != epoch || !destination(to) || owner != null && !current(owner)) return@execute
@@ -519,7 +520,7 @@ class Drop(core: Core) : Feature(core) {
                 // Over MAX_FILE only a picture goes on (as a JPEG that fits); anything else is too large.
                 val picture = FileInfo(name, 0, mime).image
                 val cap = if (picture) MAX_PICTURE else MAX_FILE
-                if (size > cap) { big.add(name); continue }
+                if (size > cap) { if (picture) pictureBig.add(name) else big.add(name); continue }
                 // A read that throws, or no stream, is a file that can't be read: named, not posted.
                 val read = runCatching { cr.openInputStream(u)?.use { java.io.ByteArrayOutputStream().also { out ->
                     val buffer = ByteArray(64 * 1024)
@@ -531,7 +532,7 @@ class Drop(core: Core) : Feature(core) {
                     }
                 }.toByteArray() } }.getOrNull()
                 if (read == null) { bad.add(name); continue }
-                if (read.size > cap) { big.add(name); continue }
+                if (read.size > cap) { if (picture) pictureBig.add(name) else big.add(name); continue }
                 val overLimit = read.size > MAX_FILE
                 // JPEG, PNG and GIF already work as-is when they fit. Try other image types even
                 // if they lack a Drop preview, and keep the original if conversion fails and it fits.
@@ -569,6 +570,7 @@ class Drop(core: Core) : Feature(core) {
                 sendItem(it, owner)
             }
             note = listOf(
+                if (pictureBig.isEmpty()) "" else tr("Too large for Drop (64 MB at most): {names}. Send it from Files instead.", "names" to pictureBig.joinToString(", ")),
                 if (big.isEmpty()) "" else tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", "names" to big.joinToString(", ")),
                 if (bad.isEmpty()) "" else tr("Couldn’t read {names}.", "names" to bad.joinToString(", ")),
             ).filter { it.isNotEmpty() }.joinToString(" ")
