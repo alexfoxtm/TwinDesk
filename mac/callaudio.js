@@ -137,12 +137,10 @@ class CallAudio extends EventEmitter {
     }
     if (m.ev === 'sco') {
       if (m.open) { this.here = true; return this.emit('change'); }
-      if (this.parked) { this.here = false; return this.emit('change'); }
-      if (!this.here) return this.emit('change'); // nothing held: not our drop
-      // The phone let go of the voice link first (some phones flip it back on their own):
-      // ask for it again instead of leaving the call on the phone.
+      // A phone-side route choice (the handset/speaker picker) closes the voice link with
+      // the same { ev: 'sco', open: false } as a dropped link, without a transfer(false):
+      // a close is never a failure signal, so mark the sound away and wait for the person.
       this.here = false;
-      this._send({ cmd: 'here' });
       return this.emit('change');
     }
   }
