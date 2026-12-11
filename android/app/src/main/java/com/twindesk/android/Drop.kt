@@ -504,7 +504,8 @@ class Drop(core: Core) : Feature(core) {
             for (u in uris.take(20)) {
                 if (!on || generation != epoch || !destination(to) || owner != null && !current(owner)) return@execute
                 val cr = core.ctx.contentResolver
-                var name = u.takeIf { it.scheme == "file" }?.lastPathSegment ?: "file"; var size = -1L
+                // The provider's display name; with none, the filename the URI ends in.
+                var name = u.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"; var size = -1L
                 runCatching { cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                     if (c.moveToFirst()) { name = c.getString(0) ?: name; size = c.getLong(1) }
                 } }
@@ -529,7 +530,8 @@ class Drop(core: Core) : Feature(core) {
                 if (read.size > MAX_FILE) {
                     // A picture over the limit, as the iPhone does: a JPEG that fits, else it can't be read.
                     bytes = jpeg(read) ?: run { bad.add(name); null } ?: continue
-                    name = name.substringBeforeLast('.', name) + ".jpg"; mime = "image/jpeg"
+                    // The stem is cut so ".jpg" still ends the name inside the 200 characters safeName keeps.
+                    name = safeName(name.substringBeforeLast('.', name).take(196)) + ".jpg"; mime = "image/jpeg"
                 }
                 val data = bytes
                 val info = FileInfo(safeName(name), data.size.toLong(), mime)

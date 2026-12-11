@@ -72,6 +72,25 @@ class DropPictureTest {
         assertTrue(core.drop.view().none { it.file != null })
     }
 
+    @Test fun anUnreadableUriWithNoDisplayNameIsNamedByItsFilename() = withCore { core ->
+        core.drop.postFiles("*", listOf(Uri.parse("content://com.twindesk.test.absent/docs/gone.jpg")))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals(tr("Couldn’t read {names}.", "names" to "gone.jpg"), core.drop.note)
+        assertTrue(core.drop.view().none { it.file != null })
+    }
+
+    @Test fun aLongPictureNameKeepsItsJpgEnding() = withCore { core ->
+        val stem = "a".repeat(198)
+        val source = File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(noisePng(1500, 1500)) }
+        assertTrue(source.length() > Drop.MAX_FILE)
+        core.drop.postFiles("*", listOf(Uri.fromFile(source)))
+        waitUntil { core.drop.view().any { it.file != null } }
+        val name = core.drop.view().single { it.file != null }.file!!.name
+        assertTrue(name.length <= 200)
+        assertTrue(name, name.endsWith(".jpg"))
+        assertTrue(name.startsWith("a".repeat(196)))
+    }
+
     private fun noisePng(w: Int, h: Int): ByteArray {
         val rnd = Random(1)
         val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }
