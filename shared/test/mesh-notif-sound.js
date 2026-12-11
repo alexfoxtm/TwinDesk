@@ -65,6 +65,11 @@ try {
     got.length = 0;
     bus.emit(P.T.NOTIF, { id: 'q1', app: 'mail', title: 'Quiet', body: 'no sound' }, 'phone');
     assert.deepStrictEqual(got, [], `${name} Mesh never emits sound for a silent one`);
+    for (const sounded of ['true', 1]) {
+      got.length = 0;
+      bus.emit(P.T.NOTIF, { id: `q-${String(sounded)}`, app: 'mail', title: 'Quiet', body: 'no sound', sounded }, 'phone');
+      assert.deepStrictEqual(got, [], `${name} Mesh never emits sound when sounded is ${JSON.stringify(sounded)}`);
+    }
   }
   console.log('mesh-notif-sound ok');
 } finally {
