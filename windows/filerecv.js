@@ -37,8 +37,8 @@ class FileRecv {
           const b = f.batch && this.batches.get(f.batch);
           if (!b) return;
           b.got += n;
-          if (this.onBatchProgress) this.onBatchProgress(b);
-          if (b.kind === 'backup' && this.onBackupProgress) this.onBackupProgress(b); // Photo backup's own slot
+          if (b.kind === 'backup') this._backupProgress(b); // Photo backup's own slot, never the popup's
+          else if (this.onBatchProgress) this.onBatchProgress(b);
         },
         end: (f) => this._end({ t: T.FILE_END, id: f.id, sha256: '' }),
         fail: (f, why) => (f.batch ? this._batchFail(f, why) : this._fileFail(f, why)),
@@ -163,8 +163,8 @@ class FileRecv {
     const b = f.batch && this.batches.get(f.batch);
     if (b) { // Copy/paste and Send files show progress like a drag
       b.got += buf.length;
-      if (this.onBatchProgress) this.onBatchProgress(b);
-      if (b.kind === 'backup' && this.onBackupProgress) this.onBackupProgress(b); // Photo backup's own slot
+      if (b.kind === 'backup') this._backupProgress(b); // Photo backup's own slot, never the popup's
+      else if (this.onBatchProgress) this.onBatchProgress(b);
     }
   }
 
@@ -277,10 +277,20 @@ class FileRecv {
   // clipboard): no Explorer window to select them in.
   // Photo backup asked the phone for one file (shared/photo-backup.js): it goes straight into `dir`,
   // without a window, Recent or a notification, and onBackup({batch, ok, placed}) tells it.
-  expectBackup(batch, dir) {
-    const e = { dir, bytes: 0, backup: true };
+  // route {deviceId, conn} is the asking phone's authenticated connection: an offer is taken only
+  // over it, and its bytes go only to onBackupProgress while it is still the live one.
+  expectBackup(batch, dir, route) {
+    const e = { dir, bytes: 0, backup: true, deviceId: (route && route.deviceId) || '', conn: (route && route.conn) || null };
     this.expected.set(batch, e);
     setTimeout(() => { if (this.expected.get(batch) === e) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
+  }
+
+  // Photo backup's bytes: only its live batch, over the connection it was accepted on. Its own
+  // slot keeps the receiving popup and its notice out of it.
+  _backupProgress(b) {
+    if (!this.onBackupProgress || this.batches.get(b.batch) !== b) return;
+    if (!b.route || !this.link.outbound || this.link.outbound() !== b.route) return; // the route changed
+    this.onBackupProgress(b);
   }
 
   // Files of the person's own moving now (Photo backup waits for them).
@@ -308,7 +318,12 @@ class FileRecv {
       const pasted = (m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') && this.expected.get(m.batch);
       if (retired && retired.kind !== m.drop) return refuse('not_allowed');
       if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
-      if (m.drop === 'backup' && !(pasted && pasted.backup)) return refuse('not_allowed'); // only the file Photo backup asked for
+      if (m.drop === 'backup') {
+        // Only the file Photo backup asked for, on the owner route it asked over. The shared
+        // caller does not pass one yet, so no backup offer is taken at this SHA.
+        if (!(pasted && pasted.backup && pasted.conn) || !this.link.outbound || this.link.outbound() !== pasted.conn) return refuse('not_allowed');
+        if (pasted.deviceId && this.link.id !== pasted.deviceId) return refuse('not_allowed');
+      }
       if (m.drop !== 'backup' && pasted && pasted.backup) return refuse('not_allowed');
       if (m.drop === 'send' && !this._accepts() && !(Date.now() < this.askedUntil)) return refuse('not_allowed');
       // total: the whole batch's bytes (file.offer `bytes`, or what fclip.offer said); 0 = unknown.
@@ -321,6 +336,7 @@ class FileRecv {
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
       b = { batch: m.batch, ids: new Set(), conn: ws || null, from, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: was ? was.tops : new Map(), paths: new Set(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), cont: was ? m.cont : '', previous: was, total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
+      if (m.drop === 'backup') b.route = pasted.conn; // the connection it was accepted on
       if (pasted) this.expected.delete(m.batch);
     }
     if (b.count !== count || b.kind !== m.drop || b.offered >= b.count) return refuse('bad_message');

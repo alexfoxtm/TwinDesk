@@ -12,8 +12,9 @@ function fakeHub(ids) {
   const hub = new EventEmitter();
   hub.connected = ids;
   hub.selectedId = ids[0] || null;
+  hub.sockets = new Map(ids.map((id) => [id, { id }]));
   hub._connectedIds = () => hub.connected;
-  hub.scoped = (id) => ({ id });
+  hub.scoped = (id) => ({ id, outbound: () => hub.sockets.get(id) || null });
   return hub;
 }
 
@@ -26,6 +27,7 @@ function unit(link) {
     onRelease: async () => calls.push('release'),
     askedSends: (ms) => calls.push('asked ' + ms),
     expectBatch: (...a) => calls.push('expect ' + a.join(',')),
+    expectBackup: (batch, dir, route) => calls.push('expectBackup ' + batch + ',' + dir + ',' + (route && route.deviceId)),
     view() { return { receiving: this.receiving, last: this.last }; },
   };
   const dragRecv = {
@@ -64,13 +66,13 @@ function unit(link) {
   const got = [];
   set.fileRecv.onBatch = (b) => got.push(['batch', b.from, b.files]);
   set.fileRecv.onBatchProgress = (b) => got.push(['progress', b.from]);
-  set.fileRecv.onBackupProgress = (b) => got.push(['backup-progress', b.got]);
+  set.fileRecv.onBackupProgress = (b) => got.push(['backup-progress', b.from, b.got]);
+  set.fileRecv.onBackup = (b) => got.push(['backup', b.batch]);
   set.dragRecv.onPasted = (b) => got.push(['pasted', b.from]);
   B.fileRecv.onBatch({ files: 2 });
   C.fileRecv.onBatchProgress({ got: 1 });
-  B.fileRecv.onBackupProgress({ got: 2 }); // its own slot, beside the popup's
   A.dragRecv.onPasted({ batch: 'x' });
-  assert.deepStrictEqual(got, [['batch', 'B', 2], ['progress', 'C'], ['backup-progress', 2], ['pasted', 'A']]);
+  assert.deepStrictEqual(got, [['batch', 'B', 2], ['progress', 'C'], ['pasted', 'A']]);
 
   // The pointer: the device driving us (B, not the selected A); nobody driving: every device.
   partner = 'B';
@@ -129,6 +131,32 @@ function unit(link) {
   set.fileRecv.reveal(receipt.revealId);
   assert.equal(A.calls.length, calls);
 
+  // Photo backup's file: registered only on the phone that asked, over the connection it asked on.
+  const sockA = hub.sockets.get('A');
+  assert.strictEqual(set.fileRecv.expectBackup('bp', '/album'), false, 'no route: nothing registered');
+  assert.ok(![A, B, C].some((u) => u.calls.some((c) => typeof c === 'string' && c.startsWith('expectBackup'))), 'never broadcast');
+  assert.strictEqual(set.fileRecv.expectBackup('bp', '/album', { deviceId: 'A', conn: sockA }), true);
+  assert.deepStrictEqual(A.calls.filter((c) => typeof c === 'string' && c.startsWith('expectBackup')), ['expectBackup bp,/album,A']);
+  assert.ok(!B.calls.some((c) => typeof c === 'string' && c.startsWith('expectBackup')));
+  A.fileRecv.onBackupProgress({ batch: 'bp', got: 1 });
+  B.fileRecv.onBackupProgress({ batch: 'bp', got: 9 }); // another unit's
+  assert.deepStrictEqual(got.slice(-1), [['backup-progress', 'A', 1]]);
+  hub.sockets.set('A', { id: 'other' });
+  A.fileRecv.onBackupProgress({ batch: 'bp', got: 2 });
+  assert.deepStrictEqual(got.slice(-1), [['backup-progress', 'A', 1]], 'not over another connection');
+  hub.sockets.set('A', sockA);
+  A.fileRecv.onBackup({ batch: 'bp' });
+  A.fileRecv.onBackup({ batch: 'bp' }); // one completion only
+  assert.deepStrictEqual(got.slice(-1), [['backup', 'bp']]);
+  let n = got.length;
+  assert.strictEqual(set.fileRecv.expectBackup('bp2', '/album', { deviceId: 'A', conn: sockA }), true);
+  A.fileRecv.onBatchStopped({ batch: 'bp2' });
+  A.fileRecv.onBackupProgress({ batch: 'bp2', got: 3 });
+  assert.strictEqual(got.length, n, 'a stopped batch retires');
+  assert.strictEqual(set.fileRecv.expectBackup('bp3', '/album', { deviceId: 'A', conn: sockA }), true);
+  hub.emit('peerRemoved', 'A');
+  A.fileRecv.onBackupProgress({ batch: 'bp3', got: 4 });
+  assert.strictEqual(got.length, n, 'a phone that left retires');
 
   console.log('files-mesh: ok');
 })().catch((e) => {

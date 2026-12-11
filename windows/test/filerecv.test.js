@@ -445,23 +445,53 @@ for (const [label, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]
     assert.equal(g.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next').resume, undefined, 'no device id on either side');
   });
 
-  test(`${label}: backup progress has its own slot beside the popup's`, async (t) => {
+  test(`${label}: backup progress has its own slot and regular batches keep the popup`, async (t) => {
     const f = fixture(t, Receiver);
     const popup = [], backup = [];
+    const route = {};
+    f.link.outbound = () => route;
     f.recv.onBatchProgress = (b) => popup.push(b.got);
     f.recv.onBackupProgress = (b) => backup.push(b.got);
-    f.recv.expectBackup('bk', path.join(f.dir, 'album'));
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
     f.offer('f1', 'one.jpg', 3, { drop: 'backup', batch: 'bk', count: 1, bytes: 3 });
     f.chunk('f1', Buffer.from('a'));
     f.chunk('f1', Buffer.from('bc'), 1);
     await tick();
-    assert.deepEqual(popup, [1, 3], 'the popup handler is not replaced');
-    assert.deepEqual(backup, [1, 3], 'the same bytes reach the backup slot');
+    assert.deepEqual(popup, [], 'the receiving popup never sees a backup batch');
+    assert.deepEqual(backup, [1, 3], 'the backup slot gets its bytes');
     f.offer('f2', 'two.txt', 2, { drop: 'send', batch: 'send1', count: 1 });
     f.chunk('f2', Buffer.from('de'));
     await tick();
-    assert.deepEqual(popup, [1, 3, 2], 'a regular batch still reports');
+    assert.deepEqual(popup, [2], 'a regular batch still reports to the popup');
     assert.deepEqual(backup, [1, 3], 'and never reaches the backup slot');
+  });
+
+  test(`${label}: a backup offer without an owner route is refused`, async (t) => {
+    const f = fixture(t, Receiver);
+    f.link.outbound = () => ({});
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'));
+    f.offer('f1', 'one.jpg', 3, { drop: 'backup', batch: 'bk', count: 1, bytes: 3 });
+    await tick();
+    assert.ok(f.sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'f1' && m.why === 'not_allowed'));
+    assert.equal(f.recv.batches.size, 0);
+  });
+
+  test(`${label}: backup progress stops when its route is no longer the live one`, async (t) => {
+    const f = fixture(t, Receiver);
+    const backup = [];
+    const route = {}, other = {};
+    let live = route;
+    f.link.outbound = () => live;
+    f.recv.onBackupProgress = (b) => backup.push(b.got);
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.offer('f1', 'one.jpg', 4, { drop: 'backup', batch: 'bk', count: 1, bytes: 4 });
+    f.chunk('f1', Buffer.from('a'));
+    live = other;
+    f.chunk('f1', Buffer.from('b'), 1);
+    live = route;
+    f.chunk('f1', Buffer.from('c'), 2);
+    await tick();
+    assert.deepEqual(backup, [1, 3], 'the bytes over another route are not Photo backup\'s');
   });
 
   test(`${label}: a Direct guest continues a paused batch in the same folder`, async (t) => {
