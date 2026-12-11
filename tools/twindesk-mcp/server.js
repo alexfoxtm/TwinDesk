@@ -100,7 +100,7 @@ const TOOLS = [
   },
   {
     name: 'device_status',
-    description: 'A device\'s live status: every session (transport, address, round trip, how long since anything was heard and sent, queued bytes, quiet-link state), input lanes, the KVM mode and partner, a Full KVM service where the device runs one, the last wake, uptime, the routing graph. JSON.',
+    description: 'A computer\'s live status: every session (transport, address, round trip, how long since anything was heard and sent, queued bytes, quiet-link state), input lanes, the KVM mode and partner, a Full KVM service where the device runs one, the last wake, uptime, the routing graph. JSON.',
     inputSchema: { type: 'object', properties: { device: DEVICE }, required: ['device'] },
     run: async ({ device }) => text(JSON.stringify((await ask(device, 'status')).data, null, 1)),
   },
@@ -116,7 +116,7 @@ const TOOLS = [
   },
   {
     name: 'device_files',
-    description: 'The logs a device has, with their sizes: TwinDesk.log (.1, .2: older), crash.log, link-stats.log, and a Full KVM service\'s where one runs (service, service-node).',
+    description: 'List the available logs and sizes on a computer or Android phone. Use the returned filenames with device_log.',
     inputSchema: { type: 'object', properties: { device: DEVICE }, required: ['device'] },
     run: async ({ device }) => text((await ask(device, 'files')).data.map((f) => `${f.name}  ${f.size} bytes`).join('\n')),
   },
@@ -127,7 +127,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         device: DEVICE,
-        file: { type: 'string', description: 'TwinDesk.log (default), TwinDesk.1.log, TwinDesk.2.log, crash.log, link-stats.log, service, service-node (the last two: a Full KVM peer)' },
+        file: { type: 'string', description: 'Exact filename returned by device_files (default: TwinDesk.log). Android uses TwinDesk.log.1 and TwinDesk.log.2 for rotated logs.' },
         tail: { type: 'number', description: 'the last this many bytes' },
         from: { type: 'number' }, len: { type: 'number' },
         grep: { type: 'string', description: 'only the lines holding this text (from the file\'s last 16 MB)' },
@@ -192,7 +192,7 @@ const TOOLS = [
   },
   {
     name: 'device_update',
-    description: 'Update TwinDesk on a device of the mesh with an installer on this computer: the file goes there through the mesh (in 128 KB pieces, its SHA-256 checked), it installs as TwinDesk\'s own updater would (the Mac: TwinDesk-<v>-<arch>.dmg, swapped in place, the same signer kept; an older Windows peer: the Setup .exe run silently, its administrator prompt shows there; an older Linux peer: an .AppImage replaced), then TwinDesk restarts as the new build. Only while that device has Allow any command on. An installer of the other edition (Full KVM or standard, told by "FullKVM" in its name) needs force. Waits up to `wait` seconds (default 300) for it to come back; device_update_status follows a longer one.',
+    description: 'Update TwinDesk on a device of the mesh with an installer on this computer: the file goes there through the mesh (in 128 KB pieces, its SHA-256 checked), it installs as TwinDesk\'s own updater would (the Mac: TwinDesk-Fork-<version>-<arch>.dmg, swapped in place, the same signer kept; an older Windows peer: the Setup .exe run silently, its administrator prompt shows there; an older Linux peer: an .AppImage replaced), then TwinDesk restarts as the new build. Only while that device has Allow any command on. An installer of the other edition (Full KVM or standard, told by "FullKVM" in its name) needs force. Waits up to `wait` seconds (default 300) for it to come back; device_update_status follows a longer one.',
     inputSchema: {
       type: 'object',
       properties: {
