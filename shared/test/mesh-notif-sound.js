@@ -71,6 +71,14 @@ try {
       bus.emit(P.T.NOTIF, { id: `q-${String(sounded)}`, app: 'mail', title: `Malformed ${JSON.stringify(sounded)}`, body: 'no sound', sounded }, 'phone');
       assert.deepStrictEqual(got, [], `${name} Mesh never emits sound when sounded is ${JSON.stringify(sounded)}`);
     }
+    // An app set to Hide emits no sound even when it sounded on the phone (hide check is before emit).
+    notifs.settings.notifs.phoneApps = { 'hidden-app': { mode: 'hide', name: 'Hidden' } };
+    got.length = 0;
+    bus.emit(P.T.NOTIF, { id: 'h1', app: 'hidden-app', title: 'Hidden hello', body: 'hidden world', sounded: true }, 'phone');
+    assert.deepStrictEqual(got, [], `${name} Mesh never emits sound for a hidden app even when sounded`);
+    got.length = 0;
+    bus.emit(P.T.NOTIF, { id: 's2', app: 'mail', title: 'Hello again', body: 'world again', sounded: true }, 'phone');
+    assert.deepStrictEqual(got, ['sound'], `${name} Mesh still emits sound for a shown sounded notification`);
   }
   console.log('mesh-notif-sound ok');
 } finally {
