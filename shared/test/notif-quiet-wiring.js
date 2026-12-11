@@ -29,12 +29,13 @@ class DirectNotification extends EventEmitter {
   show() {}
   close() { this.emit('close'); }
 }
+const ipc = { on: new Map(), handle: new Map() }; // the pop-up's own handlers (shared/notifpop.js _wire)
 const electronStub = {
   Notification: DirectNotification,
   nativeImage: {},
   globalShortcut: { register: () => true, unregister: () => {} },
   app: { getLocale: () => 'en' },
-  ipcMain: { handle() {}, on() {} },
+  ipcMain: { handle(ch, fn) { ipc.handle.set(ch, fn); }, on(ch, fn) { ipc.on.set(ch, fn); } },
   screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
   nativeTheme: {},
 };
@@ -109,7 +110,32 @@ function meshFixture() {
   return { notifs, bus, shownMesh, P };
 }
 
-try {
+// Timers armed since `mark` and still armed, and one fired by the fake clock.
+const armed = (mark) => timers.slice(mark).filter((t) => !t.cleared && !t.fired);
+const fire = (t) => { t.fired = true; t.fn(); };
+const inLive = (notifs, n) => (notifs.live instanceof Set ? notifs.live.has(n) : notifs.live.includes(n));
+// A Direct or Mesh Notifs showing TwinDesk's own pop-ups, and how a phone posts to it.
+function popupFixture(kind) {
+  const got = [];
+  let notifs;
+  let post;
+  if (kind === 'direct') {
+    const f = directFixture();
+    const T = require('../../shared/protocol.js').T;
+    notifs = f.notifs;
+    post = (m) => f.server.emit(`t:${T.NOTIF}`, m, f.server.current, {});
+  } else {
+    const f = meshFixture();
+    notifs = f.notifs;
+    post = (m) => f.bus.emit(f.P.T.NOTIF, m, 'phone');
+  }
+  notifs.getSettings().notifs.style = 'twindesk';
+  notifs.on('sound-shown', (id) => got.push(['shown', id]));
+  notifs.on('sound-gone', (id) => got.push(['gone', id]));
+  return { notifs, post, got };
+}
+
+async function main() {
   // Direct: sounding emits sound-shown, silent emits neither sound-shown nor sound.
   {
     const { notifs, server } = directFixture();
@@ -223,6 +249,7 @@ try {
     const n = shownDirect[shownDirect.length - 1];
     n.emit('failed');
     assert.deepStrictEqual(got, [['shown', 'f1'], ['gone', 'f1']], 'direct failed delivery releases the hold');
+    assert.ok(!inLive(notifs, n), 'direct failed toast leaves live with no close after it');
     n.emit('close');
     assert.deepStrictEqual(got, [['shown', 'f1'], ['gone', 'f1']], 'direct failed close does not release twice');
   }
@@ -236,13 +263,87 @@ try {
     const n = shownMesh[shownMesh.length - 1];
     n.emit('failed');
     assert.deepStrictEqual(got, [['shown', 'mf1'], ['gone', 'mf1']], 'mesh failed delivery releases the hold');
+    assert.ok(!inLive(notifs, n), 'mesh failed toast leaves live with no close after it');
     n.emit('close');
     assert.deepStrictEqual(got, [['shown', 'mf1'], ['gone', 'mf1']], 'mesh failed close does not release twice');
   }
 
+  for (const kind of ['direct', 'mesh']) {
+    // The pointer on a sounding pop-up: its hold lasts as long as its window, past every timer.
+    {
+      const { notifs, post, got } = popupFixture(kind);
+      const mark = timers.length;
+      post({ id: 'h1', app: 'mail', title: 'Hello', body: 'world', sounded: true });
+      const w = notifs.pop.wins.find((x) => x.id === 'h1');
+      const e = { sender: w.win.webContents };
+      ipc.on.get('notifpop:hover')(e, true);
+      for (const t of armed(mark)) fire(t); // whatever is still armed, however long its delay
+      assert.ok(notifs.pop.wins.includes(w), `${kind} hovered pop-up is still up`);
+      assert.deepStrictEqual(got, [['shown', 'h1']], `${kind} hovered pop-up keeps its hold while it is up`);
+      ipc.on.get('notifpop:hover')(e, false);
+      for (const t of armed(mark)) fire(t); // its display timer, armed again
+      assert.ok(!notifs.pop.wins.includes(w), `${kind} pop-up closes once the pointer has left`);
+      assert.deepStrictEqual(got, [['shown', 'h1'], ['gone', 'h1']], `${kind} pop-up releases when its window goes`);
+    }
+
+    // Use code, close, and the same id posted again inside the 450 ms close delay: the late
+    // close of the old window never takes the new window's hold.
+    {
+      const { notifs, post, got } = popupFixture(kind);
+      post({ id: 'c1', app: 'bank', title: 'Bank', body: 'Sign in', sounded: true });
+      const a = notifs.pop.wins.find((x) => x.id === 'c1');
+      const e = { sender: a.win.webContents };
+      a.extra.code = '482913';
+      a.extra.otpId = 'offer-1';
+      notifs.pop.opts.useCode = () => ({ ok: true, mode: 'filled' }); // the fill itself is stubbed
+      const mark = timers.length;
+      const res = await ipc.handle.get('notifpop:useCode')(e);
+      assert.strictEqual(res.mode, 'filled', `${kind} code filled`);
+      const late = armed(mark).filter((t) => t.ms === 450);
+      assert.strictEqual(late.length, 1, `${kind} a filled code arms one delayed close`);
+      ipc.on.get('notifpop:close')(e);
+      assert.deepStrictEqual(got, [['shown', 'c1'], ['gone', 'c1']], `${kind} closing the code pop-up releases it`);
+      post({ id: 'c1', app: 'bank', title: 'Bank again', body: 'Sign in again', sounded: true });
+      const b = notifs.pop.wins.find((x) => x.id === 'c1');
+      assert.ok(b && b !== a, `${kind} the re-post has its own window`);
+      assert.deepStrictEqual(got, [['shown', 'c1'], ['gone', 'c1'], ['shown', 'c1']], `${kind} the re-post holds`);
+      fire(late[0]);
+      assert.ok(notifs.pop.wins.includes(b), `${kind} the replacement is still up after the late close`);
+      assert.deepStrictEqual(got, [['shown', 'c1'], ['gone', 'c1'], ['shown', 'c1']], `${kind} the late close of the old window leaves the replacement's hold`);
+      notifs.pop.gone('c1');
+      assert.deepStrictEqual(got, [['shown', 'c1'], ['gone', 'c1'], ['shown', 'c1'], ['gone', 'c1']], `${kind} the replacement releases its own hold`);
+    }
+
+    // A window that goes without NotifPop._close (Cmd+W with Reply open) releases too: with
+    // no timer behind it, this is what keeps a missed close from leaving media paused.
+    {
+      const { notifs, post, got } = popupFixture(kind);
+      post({ id: 'x1', app: 'mail', title: 'Hello', body: 'world', sounded: true });
+      const w = notifs.pop.wins.find((x) => x.id === 'x1');
+      w.win.close();
+      assert.ok(!notifs.pop.wins.includes(w), `${kind} the window is gone`);
+      assert.deepStrictEqual(got, [['shown', 'x1'], ['gone', 'x1']], `${kind} a window closed outside _close releases its hold`);
+    }
+
+    // The same window changed in place takes no second hold, and its one close releases.
+    {
+      const { notifs, post, got } = popupFixture(kind);
+      post({ id: 'u1', app: 'mail', title: 'Hello', body: 'world', sounded: true });
+      post({ id: 'u1', app: 'mail', title: 'Hello again', body: 'world again', sounded: true });
+      assert.strictEqual(notifs.pop.wins.filter((x) => x.id === 'u1').length, 1, `${kind} one window for the update`);
+      notifs.pop.gone('u1');
+      assert.deepStrictEqual(got, [['shown', 'u1'], ['gone', 'u1']], `${kind} an update in place adds no hold`);
+    }
+  }
+
   console.log('notif-quiet-wiring ok');
-} finally {
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+}).finally(() => {
   Module._load = load;
   global.setTimeout = origSetTimeout;
   global.clearTimeout = origClearTimeout;
-}
+});
