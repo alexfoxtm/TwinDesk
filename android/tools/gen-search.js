@@ -32,13 +32,101 @@ const NOT_OVERVIEW_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Ne
 // PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
 const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
 
+// The index of the / that ends the block comment at i (the / of /*), counting nested comments
+// (`/* a /* b */ c */` is one comment), or code.length when it never ends.
+function skipBlockComment(code, i) {
+  let depth = 0;
+  for (; i < code.length - 1; i++) {
+    if (code[i] === '/' && code[i + 1] === '*') { depth++; i++; }
+    else if (code[i] === '*' && code[i + 1] === '/') { depth--; i++; if (!depth) return i; }
+  }
+  return code.length;
+}
+
+// The index of the } that closes the ${...} expression at i (code[i] is {). Inside it Kotlin is
+// code again, so strings, char literals and comments are skipped until the matching brace.
+function skipTemplate(code, i) {
+  let depth = 0;
+  for (; i < code.length; i++) {
+    const c = code[i];
+    if (c === '"') i = skipString(code, i);
+    else if (c === "'") {
+      for (i++; i < code.length; i++) {
+        if (code[i] === '\\') i++;
+        else if (code[i] === "'") break;
+      }
+    } else if (c === '/' && code[i + 1] === '/') {
+      i = code.indexOf('\n', i);
+      if (i < 0) return code.length;
+    } else if (c === '/' && code[i + 1] === '*') {
+      i = skipBlockComment(code, i);
+    } else if (c === '{') depth++;
+    else if (c === '}' && !--depth) return i;
+  }
+  return code.length;
+}
+
+// The index of the { that opens a template at the run of dollars at i, or -1 when the run is
+// literal text: a string opened with n dollars ($$"…", Kotlin 2.2+) needs at least n before {.
+function templateAt(code, i, n) {
+  let j = i;
+  while (code[j] === '$') j++;
+  return j - i >= n && code[j] === '{' ? j : -1;
+}
+
 function skipString(code, i) {
-  if (code.startsWith('"""', i)) return code.indexOf('"""', i + 3) + 2;
+  // The dollars just before the opening quote; outside a string they can only be its prefix.
+  let n = 0;
+  while (code[i - 1 - n] === '$') n++;
+  n = Math.max(n, 1);
+  if (code.startsWith('"""', i)) {
+    // A raw string ends at its own """; a ${...} inside it is code, and may hold another raw string.
+    for (i += 3; i < code.length; i++) {
+      if (code[i] === '$') {
+        const open = templateAt(code, i, n);
+        if (open >= 0) i = skipTemplate(code, open);
+        else while (code[i + 1] === '$') i++;
+      } else if (code.startsWith('"""', i)) return i + 2;
+    }
+    return i;
+  }
   for (i++; i < code.length; i++) {
     if (code[i] === '\\') i++;
-    else if (code[i] === '"') return i;
+    else if (code[i] === '$') {
+      const open = templateAt(code, i, n);
+      if (open >= 0) i = skipTemplate(code, open);
+      else while (code[i + 1] === '$') i++;
+    } else if (code[i] === '"') return i;
   }
   return i;
+}
+
+// Kotlin code without its comments. Strings stay as they are, and a comment becomes spaces of the
+// same length, so every index still points at the same character as in the original.
+function stripComments(code) {
+  let out = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (c === '"') {
+      const end = skipString(code, i);
+      out += code.slice(i, end + 1);
+      i = end;
+    } else if (c === '/' && code[i + 1] === '/') {
+      let end = code.indexOf('\n', i);
+      if (end < 0) end = code.length;
+      out += ' '.repeat(end - i);
+      i = end - 1;
+    } else if (c === '/' && code[i + 1] === '*') {
+      let depth = 1, j = i + 2;
+      for (; j < code.length && depth; j++) {
+        if (code[j] === '/' && code[j + 1] === '*') { depth++; j++; }
+        else if (code[j] === '*' && code[j + 1] === '/') { depth--; j++; }
+      }
+      out += code.slice(i, j).replace(/[^\n]/g, ' ');
+      i = j - 1;
+    } else out += c;
+  }
+  return out;
 }
 
 // Kotlin's functions and their bodies (braces matched outside strings and comments).
@@ -67,7 +155,7 @@ function functions(code) {
       if (c === '{') depth++;
       else if (c === '}' && !--depth) break;
     }
-    if (!out[m[1]]) out[m[1]] = code.slice(start, i + 1);
+    if (!out[m[1]]) out[m[1]] = stripComments(code.slice(start, i + 1));
   }
   return out;
 }
@@ -123,9 +211,12 @@ function trArg(body, i, at) {
   return null;
 }
 
-function settings(already) {
+function source() {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
-  const code = files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+  return files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+}
+
+function settings(already, code = source()) {
   for (const name of [...CONNECTION_ONLY, ...NOT_OVERVIEW_LABELS, ...ALSO_ON.map((p) => p[0])]) {
     const ok = CONNECTION_ONLY.has(name) ? new RegExp('\\bfun\\s+' + name + '\\s*\\(').test(code) : code.includes('tr(' + JSON.stringify(name) + ')');
     if (!ok) throw new Error(`gen-search: ${name} is not in the Android sources`);
@@ -213,4 +304,4 @@ function make() {
 }
 
 if (require.main === module) fs.writeFileSync(OUT, make());
-module.exports = { make, OUT };
+module.exports = { make, OUT, settings, source };
