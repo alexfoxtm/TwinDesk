@@ -37,6 +37,7 @@ class Notifs extends EventEmitter {
     this.sent = 0;
     this.shown = 0;
     this.live = []; // keep shown Notification objects alive until closed
+    this._sounding = new Map(); // sounding toasts shown here, id -> times shown
     this.otpToasts = new Map(); // offer id -> synthetic native Notification
     this.otp = new OtpOfferTracker({
       copy: (code) => this.copyOtp(code),
@@ -349,6 +350,8 @@ class Notifs extends EventEmitter {
     const how = present(this, item, m, { from: peer, code, icon: m.icon || this.historyIcons.get(item.app), otpId: otpOffer ? otpOffer.id : '', autoCopy: !isPhoneSource });
     if (how === 'popup') this.shown++;
     if (how !== 'native' || !Notification.isSupported()) return void this.emit('change');
+    // A sounding toast shown here holds media quiet until it clears (shared/callpause.js).
+    if (m.sounded === true) this._noteSoundShown(item.id);
     const otpActions = [
       ...(otpOffer ? [this._tr('Use code')] : []),
       ...(code ? [this._tr('Copy {code}', { code })] : []),
@@ -378,7 +381,7 @@ class Notifs extends EventEmitter {
       this.act(item.id, i - otpActions.length);
     });
     this.live.push(n);
-    const drop = () => { this.live = this.live.filter((x) => x !== n); };
+    const drop = () => { this.live = this.live.filter((x) => x !== n); this._noteSoundGone(item.id); };
     n.on('close', drop);
     n.on('show', () => { this.nativeFailure = false; this.shown++; this.emit('change'); });
     n.on('failed', () => { this.nativeFailure = true; void this.nativePermission.refresh(); this.emit('change'); });
@@ -397,6 +400,25 @@ class Notifs extends EventEmitter {
 
   send(m) { if (this.server.current) this.server.sendToClient(m); }
   changed() { this.emit('change'); }
+
+  // A sounding toast shown here: held until it clears, one count per show, so a re-post never
+  // resumes early. Silent toasts never reach here, so they never hold. Emits 'sound-shown' with
+  // the id on its first show and 'sound-gone' when its last one clears (shared/callpause.js).
+  _noteSoundShown(id) {
+    id = str(id, 200);
+    if (!id || !this._sounding) return;
+    this._sounding.set(id, (this._sounding.get(id) || 0) + 1);
+    if (this._sounding.get(id) === 1) this.emit('sound-shown', id);
+  }
+
+  _noteSoundGone(id) {
+    id = str(id, 200);
+    if (!id || !this._sounding) return;
+    const left = (this._sounding.get(id) || 0) - 1;
+    if (left > 0) { this._sounding.set(id, left); return; }
+    if (!this._sounding.delete(id)) return;
+    this.emit('sound-gone', id);
+  }
 
   get view() {
     return {
@@ -417,5 +439,12 @@ class Notifs extends EventEmitter {
 }
 
 withPhoneActions(Notifs);
+
+// Gone from the phone (or dismissed here): its sounding toast no longer holds media quiet.
+const prevGone = Notifs.prototype.gone;
+Notifs.prototype.gone = function (id) {
+  try { this._noteSoundGone(id); } catch (_) { /* never block clearing */ }
+  return prevGone.call(this, id);
+};
 
 module.exports = { Notifs };

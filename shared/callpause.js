@@ -9,9 +9,14 @@
 // Where another owner (Mac Direct mode's CallMedia) handles a call's pause, it is passed as
 // blocked: the sound never takes that pause, and its end never plays while the call still holds it.
 // soundOn is the Calls › Pause switch: while it is off, a notification's sound takes no pause.
+// A sounding phone notification shown here holds a longer pause by id: onNotifShown(id) when its
+// toast or window shows, onNotifGone(id) when that one clears. Silent notifications never call
+// either, so they never pause. Two shown at once keep the pause until both are gone.
 //   const cp = new CallPause({ media: () => PcMedia | null, on: () => boolean, soundOn: () => boolean, blocked: () => boolean })
 //   hub.on('call', (call, was) => cp.onCall(call))
 //   notifs.on('sound', () => cp.onNotifSound())
+//   notifs.on('sound-shown', (id) => cp.onNotifShown(id))
+//   notifs.on('sound-gone', (id) => cp.onNotifGone(id))
 'use strict';
 
 const RESUME_MS = 1000; // after the call's sound has left the speakers
@@ -27,7 +32,8 @@ class CallPause {
     this.resumeMs = resumeMs;
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
-    this.holds = new Set(); // why it is paused: 'call', 'sound'
+    this.holds = new Set(); // why it is paused: 'call', 'sound', 'notif'
+    this.notifs = new Map(); // sounding notifications shown here, id -> times shown
     this.paused = false; // this paused it, and owes a play
     this.busy = false;
     this.again = false;
@@ -59,6 +65,32 @@ class CallPause {
       void this._sync();
     }, this.soundMs);
     if (this.soundTimer && this.soundTimer.unref) this.soundTimer.unref();
+    void this._sync();
+  }
+
+  // A sounding phone notification shown here (its toast or window): media stays paused while
+  // at least one is shown, and clearing the last one plays it again after resumeMs. A silent
+  // notification never calls this, so it never pauses. A re-post of the same id counts again,
+  // so one close of two never resumes early. Ignored while Calls › Pause is off, and never past
+  // a call: the call's end is what plays then.
+  onNotifShown(id) {
+    id = typeof id === 'string' ? id : '';
+    if (!id) return;
+    if (this.soundOn && !this.soundOn()) return;
+    this.notifs.set(id, (this.notifs.get(id) || 0) + 1);
+    this.holds.add('notif');
+    void this._sync();
+  }
+
+  // That shown notification cleared here (swiped, opened, answered, or its toast closed):
+  // media stays quiet while another shown one remains.
+  onNotifGone(id) {
+    id = typeof id === 'string' ? id : '';
+    if (!id) return;
+    const left = (this.notifs.get(id) || 0) - 1;
+    if (left > 0) { this.notifs.set(id, left); return; }
+    if (!this.notifs.delete(id)) return;
+    if (!this.notifs.size) this.holds.delete('notif');
     void this._sync();
   }
 
