@@ -212,6 +212,9 @@ function kinds(list) {
   assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }))), ['limit'], 'plugged alerts even when Android says not charging');
   assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }))), [], 'and the held level does not repeat');
   assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, plugged: false, chargeLimit: 80 }))), [], 'off the charger is not plugged');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 79, charging: false, plugged: false, chargeLimit: 80 }))), [], 'below the limit re-arms after the hold');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, plugged: false, chargeLimit: 80 }))), [], 'at the limit but off the charger does not alert');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }))), ['limit'], 'plugged in at the limit alerts once');
 }
 
 // An older phone sends no plugged: its charging still decides the limit alert.
