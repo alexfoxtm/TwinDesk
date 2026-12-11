@@ -4,7 +4,8 @@
 // charging), one per charge cycle when it reaches 100% while charging, and one per charge when it
 // reaches the phone's saved charging limit (chargeLimit, absent or 0 is off). Each cycle re-arms
 // only after the level has left that zone. State belongs to one authenticated session
-// (device id + session). A phone that connects already full and plugged in does not alert.
+// (device id + session). A phone that connects already full, or already at its charging limit,
+// and plugged in does not alert.
 'use strict';
 
 const LOW_AT = 15;
@@ -43,7 +44,7 @@ function limitOf(sample) {
 }
 
 function fresh() {
-  return { lowLatched: false, fullLatched: false, fullReady: false, limitLatched: false };
+  return { lowLatched: false, fullLatched: false, fullReady: false, limitLatched: false, limitReady: false };
 }
 
 class BatteryAlerts {
@@ -120,12 +121,16 @@ class BatteryAlerts {
       if (!st.fullLatched && battery < FULL_AT) st.fullReady = true;
     }
     // The phone's own saved limit: one alert per charge while plugged, re-armed only after the
-    // level drops below the limit. A limit of 0, or none, never alerts.
+    // level drops below the limit. A limit of 0, or none, never alerts. A phone that connects
+    // already at or above its limit has not crossed it here, so the first sample is quiet.
     const limit = limitOf(sample);
     if (limit != null) {
-      if (battery < limit) st.limitLatched = false;
-      else if (charging === true && !st.limitLatched) {
+      if (battery < limit) {
+        st.limitLatched = false;
+        st.limitReady = true;
+      } else if (charging === true && st.limitReady && !st.limitLatched) {
         st.limitLatched = true;
+        st.limitReady = false;
         alerts.push(this._alert('limit', sample, battery, charging));
       }
     }
