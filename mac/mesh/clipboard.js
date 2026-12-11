@@ -231,10 +231,11 @@ class Clip extends EventEmitter {
     this._changed();
   }
 
-  // The helper reports copies only while something would be sent.
+  // The helper reports copies only while something would be sent. With a skip list it stays on
+  // even with nobody connected: the away poll needs the front app of each copy it may queue.
   _applyWatch() {
     if (!this.helper || !this.helper.running) return;
-    this.helper.send('clipboardWatch', { on: this._anySend() });
+    this.helper.send('clipboardWatch', { on: this._anySend() || this._watchedApps() });
   }
 
   // Our clip.policy to every connected device.
@@ -255,9 +256,11 @@ class Clip extends EventEmitter {
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
     if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
     // The app in front when the copy was seen: the first observation of a change count wins,
-    // and an excluded (or unattributed) one is neither sent nor queued.
-    if (ev && Number.isInteger(ev.changeCount) && ev.changeCount !== this.frontChangeCount) {
-      this.frontApp = typeof ev.front === 'string' ? ev.front : '';
+    // and an excluded (or unattributed) one is neither sent nor queued. An initial event (the
+    // item already there when watching started) and an empty id never attribute a copy.
+    const front = ev && typeof ev.front === 'string' ? ev.front : '';
+    if (ev && Number.isInteger(ev.changeCount) && !ev.initial && front && ev.changeCount !== this.frontChangeCount) {
+      this.frontApp = front;
       this.frontChangeCount = ev.changeCount;
     }
     if (ev && !ev.initial && this._refused(ev.changeCount)) return;
@@ -280,7 +283,7 @@ class Clip extends EventEmitter {
     if (!valid()) return;
     const info = await clipboardInfo(this.helper);
     if (this._refused(info?.changeCount)) return;
-    const sample = bindSample(this, revision, info);
+    const sample = bindSample(this, revision, info, undefined, (changeCount) => this._refused(changeCount));
     if (!valid() || !sample?.sameItem()) return;
     // A marker disappearing on the same generation doesn't make it a new local copy.
     if (info.remote || info.changeCount === this.awayRemoteChangeCount ||
@@ -291,6 +294,7 @@ class Clip extends EventEmitter {
     if (this.remote && !Number.isInteger(this.watchedChangeCount)) return;
     const text = await this._readText();
     if (!await sample.confirm(valid)) return;
+    if (this._refused(info.changeCount)) return;
     return { text, concealed: sample.concealed !== false };
   }
 
@@ -428,10 +432,12 @@ class Clip extends EventEmitter {
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
     const { sample, item } = read;
     const { info, sameItem } = sample;
+    if (this._refused(info.changeCount)) return; // the skip list may have been saved during the read
     if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
     const text = item ? String(item.text || '') : await this._readText();
     if (!valid()) return;
     if (!item && !await sample.confirm(valid)) return;
+    if (this._refused(info.changeCount)) return;
     if (item?.textBytes > 0) {
       if (this.cfg.skipConcealed && sample.concealed === true) return this._skip('skipped a password (concealed item)');
       return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
@@ -456,6 +462,7 @@ class Clip extends EventEmitter {
       return this._skip('skipped a password (concealed item)');
     }
     if (!valid()) return;
+    if (this._refused(info.changeCount)) return;
     const size = Buffer.byteLength(text, 'utf8');
     if (size > c.maxKB * 1024 || !P.clipAllowed(text)) {
       this.lastSync.sent = text;
@@ -500,7 +507,7 @@ class Clip extends EventEmitter {
   // front app is on the list. An empty list keeps the old behavior for unattributed copies.
   _refused(changeCount) {
     if (!this._watchedApps()) return false;
-    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return true;
+    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount || !this.frontApp) return true;
     return isSkippedApp(this.cfg.skipApps, this.frontApp);
   }
 

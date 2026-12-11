@@ -127,9 +127,11 @@ class Clipboard extends EventEmitter {
       this.concealed = !!ev.concealed;
       this.remote = !!ev.remote;
       // The app in front when the copy was seen: the first observation of a change count wins,
-      // and an excluded (or unattributed) one is neither sent nor queued.
-      if (Number.isInteger(ev.changeCount) && ev.changeCount !== this.frontChangeCount) {
-        this.frontApp = typeof ev.front === 'string' ? ev.front : '';
+      // and an excluded (or unattributed) one is neither sent nor queued. An initial event (the
+      // item already there when watching started) and an empty id never attribute a copy.
+      const front = typeof ev.front === 'string' ? ev.front : '';
+      if (Number.isInteger(ev.changeCount) && !ev.initial && front && ev.changeCount !== this.frontChangeCount) {
+        this.frontApp = front;
         this.frontChangeCount = ev.changeCount;
       }
       if (!ev.initial && this._refused(ev.changeCount)) return;
@@ -297,10 +299,12 @@ class Clipboard extends EventEmitter {
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
     const { sample, item } = read;
     const { info, sameItem } = sample;
+    if (this._refused(info.changeCount)) return; // the skip list may have been saved during the read
     if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
     const text = item ? String(item.text || '') : await readText();
     if (!valid()) return;
     if (!item && !await sample.confirm(valid)) return;
+    if (this._refused(info.changeCount)) return;
     const otp = require('../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     if (text) otp.noteClipboardText(text);
@@ -309,6 +313,7 @@ class Clipboard extends EventEmitter {
     const src = item || await this.helper.request('fileSource', { changeCount: info.changeCount }).catch(() => null);
     if (!src || src.changed || !valid()) return;
     if (!item && !await sample.confirm(valid)) return;
+    if (this._refused(info.changeCount)) return;
     if (src.hasFiles || src.files?.length) {
       this.lastSent = text;
       const f = this.getSettings().files;
@@ -340,6 +345,7 @@ class Clipboard extends EventEmitter {
       this.lastSent = text;
       return this._skip(`skipped ${Math.round(Buffer.byteLength(text, 'utf8') / 1024)} KB (over ${c.maxKB} KB)`);
     }
+    if (this._refused(info.changeCount)) return;
     this.images.text();
     return this._keepSentText(ctx, text);
   }
@@ -383,7 +389,7 @@ class Clipboard extends EventEmitter {
   // front app is on the list. An empty list keeps the old behavior for unattributed copies.
   _refused(changeCount) {
     if (!this._watchedApps()) return false;
-    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return true;
+    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount || !this.frontApp) return true;
     return isSkippedApp(this.cfg.skipApps, this.frontApp);
   }
 
@@ -464,11 +470,11 @@ class Clipboard extends EventEmitter {
     // The watcher can lag a replacement. Check the actual item before asking Electron for text
     // (which can fetch Universal Clipboard data), then check it again before keeping the copy.
     const before = await this.helper.request('clipboardInfo').catch(() => null);
-    if (!valid() || !allowedItem(before)) return;
+    if (!valid() || !allowedItem(before) || this._refused(changeCount)) return;
     const text = await readText().catch(() => '');
-    if (!valid() || !text) return;
+    if (!valid() || !text || this._refused(changeCount)) return;
     const after = await this.helper.request('clipboardInfo').catch(() => null);
-    if (!valid() || !allowedItem(after)) return;
+    if (!valid() || !allowedItem(after) || this._refused(changeCount)) return;
     const otp = require('../shared/otp.js');
     if (otp.isQuiet(text)) return;
     otp.noteClipboardText(text);

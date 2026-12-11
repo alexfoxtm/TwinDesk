@@ -10,7 +10,7 @@ function clipboardInfo(helper, timeout) {
 
 // Metadata requests can get ahead of the watcher. Its next event may describe the item
 // already read. A different observation (including one without usable metadata) revokes it.
-function bindSample(clip, revision, info, remaining) {
+function bindSample(clip, revision, info, remaining, refused) {
   if (!Number.isInteger(info?.changeCount) || typeof info.remote !== 'boolean') return null;
   let current = true;
   const watcherMarksPrivate = () => clip.watchedConcealedChangeCount === info.changeCount;
@@ -22,6 +22,8 @@ function bindSample(clip, revision, info, remaining) {
     const timeout = budget?.();
     if (timeout <= 0) return false;
     const now = await clipboardInfo(clip.helper, timeout);
+    // The skip list can be saved while this reply is in flight: check it again before admitting.
+    if (refused && refused(now?.changeCount ?? info.changeCount)) return false;
     if (budget?.() <= 0 || now?.changeCount !== info.changeCount || now.remote !== info.remote) current = false;
     // Once a helper reply marks this generation private, a later reply cannot clear it.
     else if (concealed !== true) concealed = now.concealed;
@@ -47,7 +49,7 @@ async function readSample(clip, why, allowed, options) {
     const info = await clipboardInfo(clip.helper, remaining());
     if (!allowed()) return;
     if (options.refused && options.refused(info?.changeCount)) return;
-    const sample = bindSample(clip, revision, info);
+    const sample = bindSample(clip, revision, info, undefined, options.refused);
     if (!sample?.sameItem()) return;
     if (!info.remote) return { sample };
   }
@@ -67,7 +69,7 @@ async function readSample(clip, why, allowed, options) {
   if (!allowed()) return;
   if (options.refused && options.refused(info?.changeCount)) return;
   if (remaining() <= 0) return { timedOut: true };
-  const sample = bindSample(clip, revision, info, remaining);
+  const sample = bindSample(clip, revision, info, remaining, options.refused);
   if (!sample?.sameItem() || item.changeCount !== info.changeCount) return;
   return { sample, item };
 }
