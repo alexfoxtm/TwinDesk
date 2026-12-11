@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // A wheel's small steps add up before the phone swipes. InputService.scroll turns a notch into
 // density * 60 px, so a slow trackpad's 1/64 notch is 1.875 px on a density-2 screen. Android
-// treats a touch shorter than the touch slop (8 dp, 16 px at density 2) as a tap, so the service
-// passes that slop in as the floor and each axis keeps whole slop steps: the rest waits.
+// treats a touch no longer than the touch slop (8 dp, 16 px at density 2) as a tap: a list starts
+// dragging only past it. The service passes one pixel more than that slop as the floor, and each
+// axis keeps whole floor steps: the rest waits.
 package com.twindesk.android
 
 object ScrollSteps {
