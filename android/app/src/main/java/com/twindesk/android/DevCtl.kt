@@ -177,6 +177,12 @@ class DevCtl(core: Core) : Feature(core) {
         return sent
     }
 
+    // The computer's output may have moved on its own since its last dev.state (it only polls while
+    // recently asked). Ask for a fresh one before stepping from it; the waiter steps on its reply.
+    fun refreshComputer() {
+        main.post { sendState(ask = true) }
+    }
+
     // ---- what the computer asks ----
 
     private fun act(m: JSONObject) {
