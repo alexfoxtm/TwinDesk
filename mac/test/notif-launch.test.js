@@ -123,7 +123,7 @@ function rig({ mesh, serial = 's1', transport = 'wifi', adbFn = null } = {}) {
   sess.ctx = { authed: true, pairId: PAIR, deviceId: 'phone-1', os: P.OS.ANDROID, transport, ws };
   Object.defineProperty(sess, 'transport', { get: () => transport });
   const hub = { sessions: new Map([['phone-1', sess]]) };
-  const direct = { deviceId: 'phone-1', authed: true, pairId: PAIR, os: P.OS.ANDROID, transport };
+  const direct = { deviceId: 'phone-1', authed: true, pairId: PAIR, os: P.OS.ANDROID, transport, ws };
   const server = new EventEmitter();
   Object.defineProperty(server, 'current', { get: () => (mesh ? (sess.connected ? viewOf(sess) : null) : direct) });
   const sent = [];
@@ -158,7 +158,7 @@ function rig({ mesh, serial = 's1', transport = 'wifi', adbFn = null } = {}) {
   bridge.on('popup', (...a) => notes.push((a[1] && a[1].key) || a[1]));
   const forget = () => { store.paired = []; if (mesh) ws.readyState = 2; views.recheckNotified(); };
   return {
-    store, sess, ws, server, sent, shell, bridge, views, opened, notes, settings, forget, pairLive,
+    store, sess, ws, direct, server, sent, shell, bridge, views, opened, notes, settings, forget, pairLive,
     awake: (u) => views._awake({ unlocked: u }, server.current),
   };
 }
@@ -169,6 +169,7 @@ const boundWindow = (r, extra = {}) => {
   const v = {
     id: 900 + Math.floor(Math.random() * 1000), kind: 'app', app: 'com.example.chat', title: 'Chat', win,
     appUser: 0, appDeviceId: 'phone-1', appPairId: PAIR, appSerial: 's1',
+    appPhoneOwner: { id: 'phone-1', socket: r.ws, serial: 's1' },
     keys: { reset() {} }, queue: [], ready: true, eaten: new Set(), ...extra,
   };
   r.views.views.set(v.id, v);
@@ -239,13 +240,93 @@ test('a window whose recorded serial differs from the bridge at start closes wit
   assert.equal(v.win.isDestroyed(), true, 'the stale window is closed');
 });
 
-test('the panel preference retry keeps the bound user and pairing', () => {
-  const r = rig({});
-  r.settings.phone.keepPanelOff = true;
-  boundWindow(r, { keepPanelOff: false, session: { closed: true } });
-  r.views.panelPreferenceChanged();
-  assert.deepStrictEqual(r.opened.map((o) => ({ appUser: o.appUser, appPairId: o.appPairId ? 'set' : '' })),
-    [{ appUser: 0, appPairId: 'set' }], 'the retry reopens the same identity, never the unbound copy');
+test('the panel preference retry reads the original serial before reopening the same identity', async (t) => {
+  for (const mesh of [false, true]) await t.test(mesh ? 'Mesh' : 'Direct', async (sub) => {
+    const proof = deferred();
+    const currentUser = { code: 0, out: '10\n' };
+    const r = rig({ mesh, adbFn: async (_serial, cmd) => {
+      if (cmd === 'am get-current-user') return r.settings.phone.keepPanelOff ? proof.p : currentUser;
+      if (cmd.startsWith('cmd package resolve-activity ')) return { code: 0, out: 'com.example.chat/.Main\n' };
+      return { code: 0, out: 'Starting: Intent { cmp=com.example.chat/.Main }\n' };
+    } });
+    sub.after(() => { r.views._notifDrop(); r.views._retireIpc(); });
+    click(r, 10);
+    await ticks();
+    const pending = r.views.notified;
+    assert.ok(pending?.timer, 'a real click is waiting for the phone');
+    const deadline = pending.timer;
+    r.shell.length = 0;
+    r.sent.length = 0;
+    const v = boundWindow(r, { appUser: 10, keepPanelOff: false, session: { closed: true } });
+    r.settings.phone.keepPanelOff = true;
+    r.views.panelPreferenceChanged();
+    r.views.panelPreferenceChanged();
+    assert.deepStrictEqual(r.opened, [], 'the retry waits for a current-user answer');
+    assert.deepStrictEqual(r.shell, ['s1: am get-current-user'], 'only one proof is in flight');
+    proof.resolve(currentUser);
+    await ticks();
+    assert.deepStrictEqual(r.opened, [{
+      app: v.app, appUser: 10, appDeviceId: 'phone-1', appPairId: PAIR, appSerial: 's1',
+    }]);
+    assert.equal(v.win.isDestroyed(), true);
+    const reopened = boundWindow(r, r.opened[0]);
+    r.views.appPanel.begin = () => ({});
+    r.views.appPanel.waitUnlocked = async () => true;
+    r.views.appPanel.waitForApp = async () => false;
+    await r.views._start(reopened, { newDisplay: '1080x2400/320' });
+    assert.deepStrictEqual(r.shell, [
+      's1: am get-current-user',
+      's1: cmd package resolve-activity --brief --user 10 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.example.chat',
+      's1: am start --user 10 --display 12 -n com.example.chat/.Main',
+    ]);
+    assert.equal(reopened.session.unbound, 0);
+    assert.deepStrictEqual(r.sent, []);
+    assert.deepStrictEqual(r.notes, []);
+    assert.equal(r.views.notified, pending);
+    assert.equal(pending.timer, deadline);
+    assert.equal(deadline.cleared, false);
+  });
+});
+
+test('the panel preference retry stops when its binding or eligibility changes', async (t) => {
+  const replaceSocket = (r, mesh) => { (mesh ? r.sess.ctx : r.direct).ws = { readyState: 1 }; };
+  const replacePhone = (r, mesh) => { if (mesh) r.sess.id = 'phone-2'; else r.direct.deviceId = 'phone-2'; };
+  const cases = [
+    { name: 'another phone before the read', before: replacePhone, silent: true },
+    { name: 'same pairing reconnected before the read', before: replaceSocket },
+    { name: 'serial changed before the read', before: (r) => { r.bridge.serial = 's2'; } },
+    { name: 'originally verified serial missing', before: (_r, _mesh, v) => { v.appSerial = ''; } },
+    { name: 'Bluetooth without ADB', before: (r) => { r.bridge.state = 'idle'; r.bridge.serial = ''; } },
+    { name: 'same pairing reconnected during the read', during: replaceSocket },
+    { name: 'Forget during the read', during: (r) => { r.store.paired = []; }, silent: true },
+    { name: 'serial changed during the read', during: (r) => { r.bridge.serial = 's2'; } },
+    { name: 'ADB went away during the read', during: (r) => { r.bridge.state = 'idle'; } },
+    { name: 'setting switched off during the read', during: (r) => { r.settings.phone.keepPanelOff = false; r.views.panelPreferenceChanged(); }, cancelled: true },
+    { name: 'another Android user is current', reply: { code: 0, out: '0\n' } },
+    { name: 'current user is unreadable', reply: { code: 1, out: '10\n' } },
+  ];
+  for (const mesh of [false, true]) for (const { name, before, during, reply, silent, cancelled } of cases) {
+    await t.test(`${mesh ? 'Mesh' : 'Direct'}: ${name}`, async (sub) => {
+      const proof = deferred();
+      const r = rig({ mesh, transport: 'ble', adbFn: () => proof.p });
+      sub.after(() => r.views._retireIpc());
+      const v = boundWindow(r, { appUser: 10, keepPanelOff: false, session: { closed: true } });
+      let handoffs = 0;
+      r.views.onNoAdb = () => { handoffs++; };
+      before?.(r, mesh, v);
+      r.settings.phone.keepPanelOff = true;
+      r.views.panelPreferenceChanged();
+      during?.(r, mesh);
+      proof.resolve(reply || { code: 0, out: '10\n' });
+      await ticks();
+      assert.deepStrictEqual(r.opened, []);
+      assert.deepStrictEqual(r.shell, before ? [] : ['s1: am get-current-user']);
+      assert.equal(v.win.isDestroyed(), !cancelled);
+      assert.deepStrictEqual(r.sent, []);
+      assert.equal(handoffs, 0);
+      assert.deepStrictEqual(r.notes, silent || cancelled ? [] : ['Couldn’t confirm the Android user for this app. Open it on the phone.']);
+    });
+  }
 });
 
 test('the production Mesh predicate retires a click at Forget and at release, and keeps a guest link', async () => {

@@ -536,7 +536,7 @@ class PhoneViews extends EventEmitter {
     require('../shared/appturn.js').appPhoneSized(v, display, work);
   }
 
-  // ident: {deviceId, pairId, posterUser} for a notification's app, or null for an ordinary open.
+  // ident: {deviceId, pairId, posterUser, serial} for a notification's app, or null for an ordinary open.
   // A bound open may reuse or replace only a window bound to the same device and Android user: a
   // package name alone is not the identity of a window (a work and a personal copy share it).
   openApp(pkg, name, ident = null) {
@@ -1162,12 +1162,42 @@ class PhoneViews extends EventEmitter {
   panelPreferenceChanged() {
     this.applyOpts();
     if (this.getSettings().phone?.keepPanelOff !== true) return;
-    // A black window has no app session to preserve. Retry it with the newly enabled wake path.
+    // A black window has no app session to preserve. Retry it with Keep panel off enabled.
     for (const v of [...this.views.values()]) {
       if (v.kind === 'app' && !v.keepPanelOff && (v.session?.closed || (v.started && !v.session?.videoStarted))) {
-        this.openApp(v.app, v.title, v.appUser != null ? { deviceId: v.appDeviceId, pairId: v.appPairId, posterUser: v.appUser } : null);
+        if (v.appUser == null) this.openApp(v.app, v.title, null);
+        else this._retryBound(v);
       }
     }
+  }
+
+  // A settings retry has no fresh click. Keep the original socket and verified ADB serial, and
+  // confirm the user again without starting the notification wake or handoff or touching its wait.
+  async _retryBound(v) {
+    if (v.retrying || v.ending || v.win.isDestroyed()) return;
+    const s = v.session;
+    const owner = v.appPhoneOwner;
+    const serial = v.appSerial;
+    const n = { deviceId: v.appDeviceId, pairId: v.appPairId, posterUser: v.appUser };
+    const bindingCurrent = () => {
+      const phone = this.server.current;
+      return owner?.socket?.readyState === 1 && owner.id === n.deviceId
+        && owner.socket === (phone?.conn || phone?.ws) && serial && owner.serial === serial
+        && this.bridge.state === 'ready' && this.bridge.serial === serial;
+    };
+    const refuse = () => { this.close(v.id); this._refuseNotif(null, 'user'); };
+    if (!this._notifOwnerCurrent(n)) return this.close(v.id);
+    if (!bindingCurrent()) return refuse();
+
+    v.retrying = true;
+    let state = 'unreadable';
+    try { state = await this._notifUserCurrent(n); } catch {} // an ADB error cannot prove the user
+    v.retrying = false;
+    if (this.views.get(v.id) !== v || v.session !== s || v.ending || v.win.isDestroyed()
+        || this.getSettings().phone?.keepPanelOff !== true || !(s?.closed || (v.started && !s?.videoStarted))) return;
+    if (!this._notifOwnerCurrent(n)) return this.close(v.id);
+    if (!bindingCurrent() || state !== 'ok') return refuse();
+    this.openApp(v.app, v.title, this._notifIdent(n, serial));
   }
 
   _sendOpts() {
