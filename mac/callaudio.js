@@ -33,6 +33,7 @@ class CallAudio extends EventEmitter {
     this.state = 'starting';
     this.error = '';
     this.here = false;
+    this.parked = false; // moved to the phone for this call on purpose (transfer(false)): a voice link close then stays there
     this.muted = false;
     this.tries = 0;
     this.timer = null;
@@ -53,8 +54,18 @@ class CallAudio extends EventEmitter {
     if (this.proc && ['needs-pair', 'choose'].includes(this.state)) this._send({ cmd: 'info' });
   }
 
+  // Here: the hands-free asks the phone for the call's sound again. Phone: let go of it,
+  // as when a headset goes away; the call stays on the phone. A call ending brings it back
+  // for the next one (idle()).
   transfer(here) {
-    this._send({ cmd: here ? 'here' : 'phone' });
+    if (here) {
+      this.parked = false;
+      return this._send({ cmd: 'here' });
+    }
+    this.parked = true;
+    this.here = false;
+    this._send({ cmd: 'phone' });
+    this.emit('change');
   }
 
   mute(on) {
@@ -62,9 +73,11 @@ class CallAudio extends EventEmitter {
     this._send({ cmd: 'mute', on: !!on });
   }
 
-  // The call ended: the next one starts with the microphone on.
+  // The call ended: the next one starts with the microphone on, and here again when it was
+  // parked on the phone for this call.
   idle() {
     if (this.muted) this.mute(false);
+    if (this.parked) this.transfer(true);
   }
 
   stop() {
@@ -122,7 +135,16 @@ class CallAudio extends EventEmitter {
       this.error = m.error || '';
       return this._retry();
     }
-    if (m.ev === 'sco') { this.here = !!m.open; this.emit('change'); }
+    if (m.ev === 'sco') {
+      if (m.open) { this.here = true; return this.emit('change'); }
+      if (this.parked) { this.here = false; return this.emit('change'); }
+      if (!this.here) return this.emit('change'); // nothing held: not our drop
+      // The phone let go of the voice link first (some phones flip it back on their own):
+      // ask for it again instead of leaving the call on the phone.
+      this.here = false;
+      this._send({ cmd: 'here' });
+      return this.emit('change');
+    }
   }
 
   // Which paired device is the phone: the one picked for it before (each phone its own), else the
