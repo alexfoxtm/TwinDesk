@@ -1,10 +1,11 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// A clicked phone notification opens the posting app in its own window: the
+// A clicked phone notification calls openApp for the posting package: the
 // native click carries that notification's app package (mac/notifs.js), and
-// mac/main.js passes it to phoneViews.openNotified, which wakes the phone
-// (phone.wake) and opens the package via the existing scrcpy app-window path.
-// A missing or empty app opens nothing. With the screen-off setting on
-// (phone.keepPanelOff), it opens directly without the wake. Run with:
+// mac/main.js passes it to phoneViews.openNotified, which sends phone.wake
+// and calls openApp with the package once the phone answers unlocked.
+// A missing or empty app on the click path sends no wake and calls no openApp.
+// A locked answer calls no openApp. With the screen-off setting on
+// (phone.keepPanelOff), it calls openApp at once without the wake. Run with:
 // node --test mac/test/notif-open-app.test.js
 'use strict';
 
@@ -118,11 +119,32 @@ function phoneViewsFixture(phoneSettings = {}) {
   return { views, server, bridge, sent, opened, settings, peer };
 }
 
-// The production wiring in mac/main.js: only an Android peer's click reaches
-// openNotified, with that notification's own package.
-function wireClickToOpenNotified(notifs, server, phoneViews) {
-  notifs.on('click', (m) => server.current && server.current.os === P.OS.ANDROID
-    && phoneViews.openNotified(m.app, m.appName));
+// The live wiring in mac/main.js, evaluated — not a copy. Commenting the
+// registration out leaves no live line; a false && in its predicate stops the
+// call below. Both fail the tests that run it.
+function productionClickFn() {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const live = src.split('\n').filter((l) => l.includes("notifs.on('click'")
+    && !l.trimStart().startsWith('//')
+    && !l.trimStart().startsWith('/*')
+    && !l.trimStart().startsWith('*'));
+  assert.equal(live.length, 1, 'exactly one live notifs click wiring in mac/main.js');
+  const line = live[0];
+  const arrow = line.indexOf('=>');
+  assert.notEqual(arrow, -1, 'the click wiring is an arrow handler');
+  let expr = line.slice(arrow + 2).trim();
+  assert.match(expr, /openNotified\(m\.app,\s*m\.appName\)/,
+    'the click passes that notification’s own package to openNotified');
+  expr = expr.replace(/;\s*$/, '');
+  assert.ok(expr.endsWith(')'), 'the click wiring ends with the on() closer');
+  expr = expr.slice(0, -1).trim();
+  return new Function('m', 'peer', 'svc', 'P', `return (${expr});`);
+}
+
+// Wire a Notifs click to a PhoneViews through the production expression.
+function wireProductionClick(notifs, peerServer, phoneViews) {
+  const run = productionClickFn();
+  notifs.on('click', (m) => run(m, peerServer, { phoneViews }, P));
 }
 
 test('a clicked phone notification carries the posting app', () => {
@@ -145,52 +167,79 @@ test('each notification click chooses its own posting app', () => {
   assert.deepStrictEqual(f.clicks, [
     { app: 'com.example.calls', appName: 'Example Calls' },
     { app: 'com.example.mail', appName: 'Example Mail' },
-  ], 'every click opens the app that posted it');
+  ], 'every click names the app that posted it');
 });
 
 test('mac main wires a notification click to openNotified', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  assert.match(src, /notifs\.on\('click'/, 'the click handler lives in mac/main.js');
-  assert.match(src, /openNotified\(m\.app,\s*m\.appName\)/,
-    'the click passes that notification’s own package to openNotified');
+  const run = productionClickFn();
+  const calls = [];
+  const peer = { current: { deviceId: 'phone-1', os: P.OS.ANDROID } };
+  const svc = { phoneViews: { openNotified: (pkg, name) => calls.push({ pkg, name }) } };
+  run({ app: 'com.example.calls', appName: 'Example Calls' }, peer, svc, P);
+  assert.deepStrictEqual(calls, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
+    'the live wiring passes the clicked package to openNotified');
+  calls.length = 0;
+  run({ app: 'com.example.calls', appName: 'Example Calls' }, { current: { os: P.OS.MAC } }, svc, P);
+  assert.equal(calls.length, 0, 'a non-Android peer never reaches openNotified');
+  run({ app: 'com.example.calls', appName: 'Example Calls' }, { current: null }, svc, P);
+  assert.equal(calls.length, 0, 'no peer never reaches openNotified');
 });
 
 test('a click with a posting package reaches openNotified for that package', () => {
   const f = fixture();
   const calls = [];
   const phoneViews = { openNotified: (pkg, name) => calls.push({ pkg, name }) };
-  wireClickToOpenNotified(f.notifs, f.server, phoneViews);
+  wireProductionClick(f.notifs, f.server, phoneViews);
   f.post('n-calls', 'com.example.calls', 'Example Calls');
   f.clickLatest();
   assert.deepStrictEqual(calls, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'the click opens the app that posted it');
+    'the click calls openNotified with the app that posted it');
 });
 
-test('openNotified wakes the phone, then opens the package once unlocked', () => {
+test('openNotified wakes the phone, then calls openApp once unlocked', () => {
   const f = phoneViewsFixture();
   f.views.openNotified('com.example.calls', 'Example Calls');
   assert.equal(f.sent.length, 1, 'the phone is woken once');
   assert.equal(f.sent[0].t, T.PHONE_WAKE, 'the wake uses phone.wake');
-  assert.equal(f.opened.length, 0, 'nothing opens before the phone answers');
+  assert.equal(f.opened.length, 0, 'no openApp call before the phone answers');
   f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
   assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'the unlocked answer opens the clicked package');
+    'the unlocked answer calls openApp with the clicked package');
 });
 
-test('a click without a posting package never opens an app', () => {
-  for (const bad of [undefined, '', null]) {
+test('a locked answer never calls openApp', () => {
+  for (const answer of [{ unlocked: false }, { unlocked: false, waiting: true }, {}]) {
     const f = phoneViewsFixture();
-    f.views.openNotified(bad, 'Unknown');
-    assert.equal(f.sent.length, 0, `no wake for ${String(bad)}`);
-    assert.equal(f.opened.length, 0, `no window for ${String(bad)}`);
-    assert.equal(f.views.notified, null, `nothing waits for ${String(bad)}`);
+    f.views.openNotified('com.example.calls', 'Example Calls');
+    assert.equal(f.sent.length, 1, 'the phone is woken once');
+    f.server.emit(`t:${T.PHONE_AWAKE}`, answer);
+    assert.equal(f.opened.length, 0, `no openApp call for ${JSON.stringify(answer)}`);
   }
 });
 
-test('screen-off opens the app without the wake', () => {
+test('a click without a posting package never calls openApp', () => {
+  for (const bad of [undefined, '', null]) {
+    const direct = phoneViewsFixture();
+    direct.views.openNotified(bad, 'Unknown');
+    assert.equal(direct.sent.length, 0, `no wake for ${String(bad)}`);
+    assert.equal(direct.opened.length, 0, `no openApp call for ${String(bad)}`);
+    assert.equal(direct.views.notified, null, `nothing waits for ${String(bad)}`);
+    // Production click path: a native click with no app sends no wake and calls no openApp.
+    const f = fixture();
+    const pv = phoneViewsFixture();
+    wireProductionClick(f.notifs, f.server, pv.views);
+    f.post('n-missing', bad, 'Unknown');
+    f.clickLatest();
+    assert.equal(pv.sent.length, 0, `no wake on the click path for ${String(bad)}`);
+    assert.equal(pv.opened.length, 0, `no openApp call on the click path for ${String(bad)}`);
+    assert.equal(pv.views.notified, null, `nothing waits on the click path for ${String(bad)}`);
+  }
+});
+
+test('screen-off calls openApp without the wake', () => {
   const f = phoneViewsFixture({ keepPanelOff: true });
   f.views.openNotified('com.example.calls', 'Example Calls');
   assert.equal(f.sent.length, 0, 'screen-off skips phone.wake');
   assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'screen-off opens the clicked package at once');
+    'screen-off calls openApp with the clicked package at once');
 });
