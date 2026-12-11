@@ -1054,6 +1054,7 @@
   "Sign out of Tailscale?": "Sair do Tailscale?",
   "Signed out here. Tailscale could not confirm removal of this {device}.": "Sessão encerrada neste {device}. O Tailscale não pôde confirmar sua remoção.",
   "Starting Tailscale…": "Iniciando o Tailscale…",
+  "Tailscale": "Tailscale",
   "Tailscale is connected": "O Tailscale está conectado",
   "Tailscale is unavailable": "O Tailscale está indisponível",
   "The Mac does not match the QR code.": "O Mac não corresponde ao código QR.",

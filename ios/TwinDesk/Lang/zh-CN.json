@@ -1054,6 +1054,7 @@
   "Sign out of Tailscale?": "要退出 Tailscale 吗？",
   "Signed out here. Tailscale could not confirm removal of this {device}.": "已在此处退出登录。Tailscale 无法确认是否已移除此 {device}。",
   "Starting Tailscale…": "正在启动 Tailscale…",
+  "Tailscale": "Tailscale",
   "Tailscale is connected": "Tailscale 已连接",
   "Tailscale is unavailable": "Tailscale 不可用",
   "The Mac does not match the QR code.": "Mac 与二维码不匹配。",

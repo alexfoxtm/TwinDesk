@@ -1054,6 +1054,7 @@
   "Sign out of Tailscale?": "Tailscale oturumu kapatılsın mı?",
   "Signed out here. Tailscale could not confirm removal of this {device}.": "Bu {device} üzerinde oturum kapatıldı. Tailscale kaldırıldığını doğrulayamadı.",
   "Starting Tailscale…": "Tailscale başlatılıyor…",
+  "Tailscale": "Tailscale",
   "Tailscale is connected": "Tailscale bağlı",
   "Tailscale is unavailable": "Tailscale kullanılamıyor",
   "The Mac does not match the QR code.": "Mac, QR koduyla eşleşmiyor.",
