@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Windows and Linux Direct mode emit 'sound' for a phone notification whose sounded
-// field is true, and emit nothing when that field is absent (shared/callpause.js pauses
-// what plays here for it). Run with: node shared/test/direct-notif-sound.js
+// Windows and Linux Direct mode emit 'sound' for a phone notification only when its sounded
+// field is the boolean true; an absent field, the string 'true' or the number 1 emits nothing.
+// An app set to Hide, or receive off, emits nothing and keeps no history even when sounded is
+// true (shared/callpause.js pauses what plays here for it). Run with: node shared/test/direct-notif-sound.js
 'use strict';
 const assert = require('assert');
 const path = require('path');
