@@ -27,6 +27,8 @@ class PcMedia(core: Core) : Feature(core) {
         private const val ID = 20
         private const val VOLUME_DOWN = "volumeDown"
         private const val VOLUME_UP = "volumeUp"
+        internal const val TARGET_MS = 5_000L
+        internal const val PENDING_MS = 8_000L
     }
 
     data class Now(
@@ -61,13 +63,22 @@ class PcMedia(core: Core) : Feature(core) {
     private var session: MediaSession? = null
     private var notificationId: String? = null
     private var nowConnection: Any? = null
-    private var volumeTarget: Double? = null
-    // The last level sent (volumeTarget) stays the baseline while a report behind it arrives. A first
-    // step with no target never steps from the cached report: its age does not prove the level, since
-    // the computer can change locally right after any report and stops reporting unless recently
-    // asked. The tap asks for a fresh report and applies its waiting steps when that report arrives.
+    // The levels sent by the phone's taps, in order (not the baseline they stepped from). The
+    // target is the last one while the chain is live, five seconds from the last send. A frame
+    // without ask:true was read from the output in every desktop version (an ask:true frame is a
+    // replay or the session's first reply, never a reading), so only a read frame reconciles it.
+    // A hand-set level can match one of our own earlier levels inside the five-second window while
+    // the phone is tapped; that costs one step, and raising the computer then needs a hand change
+    // to one of our levels two or more steps below the target in the same window.
+    private var chainSent: MutableList<Int> = mutableListOf()
+    private var chainEchoed = -1
+    private var chainSentAt = 0L
+    // A tap with no sent level to step from asks for a fresh report instead: its age proves
+    // nothing, since the computer can change locally right after any report and stops reporting
+    // unless recently asked. The tap applies its waiting steps when that report arrives.
     private var pendingVolume: Int? = null
     private var pendingConnection: Any? = null
+    private var pendingAt = 0L
     private var volumeActionsShown = false
     private var asked = false
     @Volatile var pageOpen = false; private set
@@ -135,18 +146,33 @@ class PcMedia(core: Core) : Feature(core) {
             val direction = if (a == VOLUME_UP) 1 else -1
             val connection = nowConnection ?: return
             if (connection !== core.link.sessionMarker()) return
+            val now = SystemClock.elapsedRealtime()
+            if (chainSent.isNotEmpty() && now - chainSentAt > TARGET_MS) {
+                chainSent.clear()
+                chainEchoed = -1
+            }
             // A quick second tap steps from what was just sent, even before its report arrives.
-            val target = volumeTarget
+            val target = if (chainSent.isNotEmpty() && now - chainSentAt <= TARGET_MS) chainSent.last() / 100.0 else null
             if (target != null) {
                 val next = nextComputerVolume(target, direction) ?: return
-                if (next != target && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
+                if (next != target && core.dev.ask("volume", "level" to next, connection = connection)) {
+                    chainSent.add(next.percent())
+                    chainSentAt = SystemClock.elapsedRealtime()
+                }
                 return
             }
             rawReportedVolume() ?: return
             // No sent level to chain from, and a report's age proves nothing: the desktop can be
             // lowered locally after any report, including one from three seconds ago. Ask for a fresh
             // report and send nothing until it arrives; a second tap while waiting adds to the steps.
-            val waiting = pendingVolume
+            // An expired waiting tap counts as none: the new tap asks again. Later taps while one
+            // waits add steps without extending the deadline, which runs from the first press.
+            var waiting = pendingVolume
+            if (waiting != null && now - pendingAt > PENDING_MS) {
+                waiting = null
+                pendingVolume = null
+                pendingConnection = null
+            }
             if (waiting != null) {
                 val steps = waiting + direction
                 pendingVolume = steps.takeIf { it != 0 }
@@ -155,6 +181,7 @@ class PcMedia(core: Core) : Feature(core) {
             }
             pendingVolume = direction
             pendingConnection = connection
+            pendingAt = now
             core.dev.refreshComputer()
             return
         }
@@ -171,12 +198,14 @@ class PcMedia(core: Core) : Feature(core) {
         }
     }
 
-    private fun rawReportedVolume(): Double? {
+    private fun reportedVolumeOf(state: JSONObject?): Double? {
         if (now == null || !notifOn || nowConnection !== core.link.sessionMarker()) return null
-        val state = core.dev.computer ?: return null
-        val level = state.optDouble("volume", -1.0)
-        return reportedComputerVolume(core.link.connected, level, state.optJSONObject("can")?.optBoolean("volume", level >= 0))
+        val s = state ?: return null
+        val level = s.optDouble("volume", -1.0)
+        return reportedComputerVolume(core.link.connected, level, s.optJSONObject("can")?.optBoolean("volume", level >= 0))
     }
+
+    private fun rawReportedVolume(): Double? = reportedVolumeOf(core.dev.computer)
 
     // Apply the waiting taps, one five-point step at a time, to the fresh report.
     private fun steppedComputerVolume(level: Double, steps: Int): Double? {
@@ -190,31 +219,74 @@ class PcMedia(core: Core) : Feature(core) {
         return at
     }
 
-    internal fun computerVolumeChanged() {
-        val reported = rawReportedVolume()
-        val pending = pendingVolume
-        val pendingConn = pendingConnection
-        if (pending != null && reported != null && pendingConn != null &&
-            pendingConn === core.link.sessionMarker() && nowConnection === pendingConn
-        ) {
-            val next = steppedComputerVolume(reported, pending)
+    internal fun computerVolumeChanged(state: JSONObject?, read: Boolean) {
+        val reported = reportedVolumeOf(state)
+        val now = SystemClock.elapsedRealtime()
+        if (reported == null) {
+            // Losing the level clears the chain and the waiting tap; the next tap asks again.
+            // A replay with no level is still the desktop's last real state, so clearing on it
+            // is safe.
+            chainSent.clear()
+            chainEchoed = -1
             pendingVolume = null
             pendingConnection = null
-            if (next != null && next != reported &&
-                core.dev.ask("volume", "level" to next, connection = pendingConn)
-            ) volumeTarget = next
+        } else if (!read) {
+            // A replay is neither a baseline for a waiting tap nor an echo of a target.
         } else {
-            // A report behind what was last sent is not the next baseline (ComputerVolume.report).
-            // Only its echo, or losing the level, clears the target.
-            if (reported == null || volumeTarget?.percent() == reported.percent()) volumeTarget = null
-            if (reported == null || pendingConn !== core.link.sessionMarker()) {
-                pendingVolume = null
-                pendingConnection = null
+            val pending = pendingVolume
+            val pendingConn = pendingConnection
+            val waiting = pending != null && pendingConn != null &&
+                pendingConn === core.link.sessionMarker() && nowConnection === pendingConn
+            if (waiting) {
+                if (now - pendingAt > PENDING_MS) {
+                    // The answer came too late to step from: drop it and send nothing. The frame
+                    // then reconciles as if nothing had been waiting.
+                    pendingVolume = null
+                    pendingConnection = null
+                    reconcileChain(reported, now)
+                } else {
+                    // Apply the waiting taps, one five-point step at a time, to the fresh report.
+                    val next = steppedComputerVolume(reported, pending)
+                    pendingVolume = null
+                    pendingConnection = null
+                    if (next != null && next != reported &&
+                        core.dev.ask("volume", "level" to next, connection = pendingConn)
+                    ) {
+                        chainSent.clear()
+                        chainEchoed = -1
+                        chainSent.add(next.percent())
+                        chainSentAt = SystemClock.elapsedRealtime()
+                    }
+                }
+            } else {
+                reconcileChain(reported, now)
             }
         }
         // The buttons stay while the computer can do volume: an old report still asks for a fresh
         // one when tapped, so its age is no reason to remove them.
         if (session != null && volumeActionsShown != (rawReportedVolume() != null)) show()
+    }
+
+    private fun reconcileChain(reported: Double, now: Long) {
+        if (chainSent.isEmpty()) return
+        val p = reported.percent()
+        if (p == chainSent.last()) {
+            // The desktop reached what was sent: the chain's echo.
+            chainSent.clear()
+            chainEchoed = -1
+            return
+        }
+        val k = chainSent.lastIndexOf(p)
+        if (k >= 0 && k < chainSent.size - 1 && k >= chainEchoed) {
+            // The late echo of an earlier step of this chain, while the desktop has not reached
+            // the later one yet: keep the target.
+            chainEchoed = k
+            return
+        }
+        // Anything else clears the chain: a level this chain never sent, the baseline it stepped
+        // from, or an echo that runs backwards. The next tap then asks for a fresh reading.
+        chainSent.clear()
+        chainEchoed = -1
     }
 
     internal fun notificationVolume(id: String?, action: String) {
@@ -224,7 +296,8 @@ class PcMedia(core: Core) : Feature(core) {
 
     private fun releaseSession() {
         notificationId = null
-        volumeTarget = null
+        chainSent.clear()
+        chainEchoed = -1
         pendingVolume = null
         pendingConnection = null
         volumeActionsShown = false
