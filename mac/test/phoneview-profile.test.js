@@ -241,6 +241,66 @@ for (const scope of ['Android', 'Mac']) {
   });
 }
 
+test('Mac Close retires an older concurrent open of the same profile, not a fresh one', async (t) => {
+  const f = fixture(t);
+  const gate = Promise.withResolvers();
+  let held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const older = f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(held));
+  const newer = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(newer.profileReady));
+  const starts = f.commands.filter(({ command }) => command.startsWith('am start ')).length;
+  assert.equal(starts, 1);
+  newer.win.close();
+  assert.equal(newer.win.closed, true);
+  gate.resolve();
+  assert.equal(await older, false, 'the open that started before the Close was retired');
+  assert.equal(f.phoneViews.views.size, 0);
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, starts);
+  const fresh = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(fresh.profileReady));
+  assert.equal(f.phoneViews.views.size, 1);
+});
+
+test('Android Close from the fallback socket cancels a profile open; an unrelated socket does not', async (t) => {
+  const f = fixture(t);
+  const alt = { readyState: 1 };
+  f.current.alt = alt;
+  let gate = Promise.withResolvers();
+  let held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const first = f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(held));
+  f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, { readyState: 1 });
+  gate.resolve();
+  const firstView = await first;
+  await eventually(() => assert.ok(firstView?.profileReady));
+
+  gate = Promise.withResolvers();
+  held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const pending = f.actions.phoneOpenApp(f.selection('95'));
+  await eventually(() => assert.ok(held));
+  f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, alt);
+  gate.resolve();
+  assert.equal(await pending, false);
+  assert.equal(f.phoneViews.views.size, 0);
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, 1);
+});
+
 test('profile open and menu IPC require the current control window and its control page', async (t) => {
   const f = fixture(t);
   const { webContents } = f.control;

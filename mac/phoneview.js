@@ -61,6 +61,9 @@ class PhoneViews extends EventEmitter {
     this.views = new Map(); // id -> {id, kind, app, title, win, session, keys, size}
     this.stubs = new Map(); // app identity -> DockStub, while that app has a window here
     this.profileEpoch = 0;
+    // Identity key -> generation. A profile window's Close retires every request that started
+    // before it for that exact identity, including concurrent opens that had no window yet.
+    this.profileFences = new Map();
     this._shuttingDown = false; // terminal: only a recording's last parts may still arrive
     this._ipcRetired = false;
     bridge.views = this;
@@ -121,8 +124,10 @@ class PhoneViews extends EventEmitter {
       if (ctx?.os === P.OS.IOS && !this._currentIosMessage(ctx)) return;
       if (m && m.open === false) {
         // Direct has one phone. Its Close also retires profile preflights with no window yet.
+        // Either authenticated socket of that context counts, including the fallback kept after a
+        // resume; a stale or unrelated socket does not.
         if (!server.route && ctx === server.current && ctx?.os === P.OS.ANDROID && ctx.authed === true && ws &&
-            ws === (server.outbound ? server.outbound(ctx) : ctx.ws)) this.profileEpoch++;
+            (ws === (server.outbound ? server.outbound(ctx) : ctx.ws) || ws === ctx.alt)) this.profileEpoch++;
         this.openingIos = null;
         // ReplayKit sends a keyed state before this legacy close message.
         for (const v of this.views.values()) {
@@ -563,6 +568,18 @@ class PhoneViews extends EventEmitter {
     }
   }
 
+  _profileFence(ident) {
+    return this.profileFences.get(identKey(ident)) || 0;
+  }
+
+  // A closed profile window retires older pending opens for that exact identity. A request that
+  // starts after the Close reads the new generation and still works.
+  _retireProfileFence(ident) {
+    if (!ident) return;
+    const key = identKey(ident);
+    this.profileFences.set(key, (this.profileFences.get(key) || 0) + 1);
+  }
+
   profileRow({ id, profile, profileSnapshot }) {
     const inventory = this.phone.profileApps;
     if (!this.profileWindows || typeof profileSnapshot !== 'string' || inventory?.requestId !== profileSnapshot) return null;
@@ -583,11 +600,12 @@ class PhoneViews extends EventEmitter {
     const route = originalRoute || this.bridge.captureProfileRoute(peer);
     if (!route?.live()) return this._profileResult(originalRoute ? 'stale' : 'unsupported');
     const epoch = this.profileEpoch;
+    const fence = this._profileFence(ident);
     const findOpen = () => [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
     const existing = findOpen();
     // Once preflight is checking a window for reuse, closing it ends that request.
     const reuse = existing?.profileLaunch.live() && !existing.session?.closed ? existing : null;
-    const live = () => this.profileWindows && !this._shuttingDown && epoch === this.profileEpoch && paired() && route.live() &&
+    const live = () => this.profileWindows && !this._shuttingDown && epoch === this.profileEpoch && fence === this._profileFence(ident) && paired() && route.live() &&
       (!reuse || (this.views.get(reuse.id) === reuse && !reuse.ending && !reuse.session?.closed && reuse.profileLaunch.live())) &&
       !!this.phone.profileApp(inventory, ident, request);
     const preflight = await checkProfile({ ident, kind, comp, posterUser, live, allowKinds: PROFILE_KINDS,
@@ -931,7 +949,7 @@ class PhoneViews extends EventEmitter {
       win.on('show', () => this.emit('change'));
     }
     win.on('closed', () => {
-      if (profileLaunch) v.ending = true;
+      if (profileLaunch) { v.ending = true; this._retireProfileFence(v.appIdent); }
       if (v.swipeTimer) clearInterval(v.swipeTimer);
       if (this.appPanel.remove(v)) this._sendOpts();
       if (v.screenOff && v.session && !v.session.closed) {
