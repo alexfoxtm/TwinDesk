@@ -76,6 +76,10 @@ See `shared/test/photobackup.js` for the local storage and connection tests.
 `queue: true` when it understands `clip.queue {items: [{text, at}]}`, the copies made while it was
 away (shared/clipqueue.js). Without `queue` nothing is queued for it.
 
+On the Mac, Clipboard › Skip these apps (`settings.clipboard.skipApps`, bundle ids) drops a local
+copy before it is kept in Recent or sent, in Direct and Multi-device mode. The list starts empty.
+Password-manager items marked concealed stay dropped by Skip passwords as before.
+
 ## Features in dev.state
 
 Each side lists the features that need TwinDesk on both sides in `dev.state` as `app.f`

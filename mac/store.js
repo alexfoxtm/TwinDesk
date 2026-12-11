@@ -89,6 +89,7 @@ const DEFAULT_SETTINGS = {
     receive: true, // PC -> this Mac
     mode: 'instant', // 'instant' (whenever you copy, the default) | 'switch' (Monitor 2 focus, crossing)
     skipConcealed: true, // passwords from password managers
+    skipApps: [], // bundle ids whose copies stay on this Mac (mac/skip-apps.js)
     maxKB: 256,
     historySize: 20, // memory only
     images: false, // pictures too, up to 10 MB (shared/clipimage.js); screenshots put on the clipboard among them

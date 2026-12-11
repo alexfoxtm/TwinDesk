@@ -1319,6 +1319,7 @@
   "Skip This Version": "דלג על גרסה זו",
   "Skip for now": "דלג לעת עתה",
   "Skip passwords": "דלג על סיסמאות",
+  "Skip these apps": "דלג על האפליקציות האלה",
   "Sleep": "מצב שינה",
   "Smooth": "חלק",
   "Smoothness": "חלקות",

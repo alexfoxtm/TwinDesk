@@ -16,6 +16,7 @@ const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
 const Quiet = require('../shared/quiet.js');
 const { readSample } = require('./clipboard-sample.js');
+const { isSkippedApp } = require('./skip-apps.js');
 
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
 const readText = async () => String((await clipboard.readText()) || '');
@@ -41,6 +42,8 @@ class Clipboard extends EventEmitter {
     this.outboundOwner = null;
     this.concealed = false; // last helper report for the current item
     this.remote = false; // … and whether it came from another Apple device (Universal Clipboard, #211)
+    this.frontApp = ''; // the app in front when the current local copy was seen (mac/skip-apps.js)
+    this.frontChangeCount = null; // … and that item's changeCount
     this.peerAccepts = true; // the PC's last clip.policy
     this.history = []; // newest first: {dir: 'out'|'in', at, text, size, to} or a picture (clipimage.js)
     this.lastSkip = '';
@@ -123,6 +126,12 @@ class Clipboard extends EventEmitter {
       ++this.queuePasteEpoch;
       this.concealed = !!ev.concealed;
       this.remote = !!ev.remote;
+      // The app in front when the copy was seen: an excluded one is neither sent nor queued.
+      if (!ev.initial && Number.isInteger(ev.changeCount)) {
+        this.frontApp = typeof ev.front === 'string' ? ev.front : '';
+        this.frontChangeCount = ev.changeCount;
+      }
+      if (!ev.initial && this._excluded(ev.changeCount)) return;
       if (!this.server.current && !ev.initial && !ev.remote) return this._queueNow(ev.changeCount); // nobody to send it to: queued
       // Instant mode sends new copies only, not what was already on the clipboard when it began.
       if (this.cfg.mode === 'instant' && !ev.initial) this.sendIfChanged('instant');
@@ -281,6 +290,7 @@ class Clipboard extends EventEmitter {
     const read = await readSample(this, why, valid, {
       picture: this.images.canSend, checkFiles: true,
       maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+      excluded: (changeCount) => this._excluded(changeCount),
     });
     if (!read || !valid()) return;
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
@@ -363,6 +373,13 @@ class Clipboard extends EventEmitter {
     }
   }
 
+  // The app in front at the moment this item was copied is on the person's skip list.
+  _excluded(changeCount) {
+    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return false;
+    const c = this.cfg;
+    return !!c && isSkippedApp(c.skipApps, this.frontApp);
+  }
+
   // Put a Recent item back on the clipboard (it then goes out by the normal rules).
   copyHistory(index) {
     const h = this.history[index];
@@ -434,7 +451,7 @@ class Clipboard extends EventEmitter {
       return epoch === this.queueEpoch && this.queueOwner && this._queueEnabled() && !this.server.current &&
         !this.remote && !!this.cfg.skipConcealed === skipConcealed && (!skipConcealed || !this.concealed);
     };
-    if (!Number.isSafeInteger(changeCount) || !valid()) return;
+    if (!Number.isSafeInteger(changeCount) || !valid() || this._excluded(changeCount)) return;
     const allowedItem = (info) => info?.changeCount === changeCount && info.remote === false &&
       (!skipConcealed || info.concealed === false);
     // The watcher can lag a replacement. Check the actual item before asking Electron for text

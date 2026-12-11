@@ -1330,6 +1330,7 @@
   "Skip This Version": "Diese Version überspringen",
   "Skip for now": "Vorerst überspringen",
   "Skip passwords": "Passwörter überspringen",
+  "Skip these apps": "Diese Apps überspringen",
   "Sleep": "Ruhezustand",
   "Smooth": "Flüssig",
   "Smoothness": "Flüssigkeit",

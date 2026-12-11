@@ -1330,6 +1330,7 @@
   "Skip This Version": "Bu Sürümü Atla",
   "Skip for now": "Şimdilik atla",
   "Skip passwords": "Parolaları atla",
+  "Skip these apps": "Bu uygulamaları atla",
   "Sleep": "Uyku",
   "Smooth": "Akıcı",
   "Smoothness": "Akıcılık",

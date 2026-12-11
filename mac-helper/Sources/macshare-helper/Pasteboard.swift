@@ -95,6 +95,8 @@ final class PasteboardWatch {
     guard ev["changeCount"] as? Int == count, ev["remote"] is Bool else { return }
     lastCount = count
     ev["event"] = "clipboard"
+    // The app in front at the moment of the copy: Clipboard › Skip these apps matches this id.
+    ev["front"] = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
     ev["initial"] = first // the item that was there when watching started (not a new copy)
     first = false
     emit(ev)
