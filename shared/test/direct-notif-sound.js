@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Windows and Linux Direct mode emit 'sound' for a phone notification whose sounded
 // field is true, and emit nothing when that field is absent (shared/callpause.js pauses
-// what plays here for it). Run with: node shared/test/direct-notif-sound.js
+// what plays here for it). A sounded notification from an app set to Hide, or while
+// notification receive is off, also emits (and keeps) nothing. Run with: node shared/test/direct-notif-sound.js
 'use strict';
 const assert = require('assert');
 const path = require('path');
@@ -27,7 +28,7 @@ Module._load = function (id, ...args) {
   return load.call(this, id, ...args);
 };
 
-function fixture(modulePath) {
+function fixture(modulePath, notifsCfg) {
   const P = require(path.join(root, 'shared', 'protocol.js'));
   const link = new EventEmitter();
   const socket = {};
@@ -38,7 +39,7 @@ function fixture(modulePath) {
   const helper = new EventEmitter();
   helper.running = false;
   helper.request = () => Promise.resolve({});
-  const settings = { notifs: { receive: true, style: 'none' } };
+  const settings = { notifs: { receive: true, style: 'none', ...(notifsCfg || {}) } };
   const Notifs = require(modulePath);
   const notifs = new Notifs({
     link, helper, settings,
@@ -62,6 +63,25 @@ try {
     got.length = 0;
     link.emit(P.T.NOTIF, { id: 'q1', app: 'mail', title: 'Quiet', body: 'no sound' }, socket);
     assert.deepStrictEqual(got, [], `${name} Direct never emits sound for a silent one`);
+    got.length = 0;
+    // An app set to Hide keeps nothing and sounds nothing, even when it sounded on the phone.
+    {
+      const h = fixture(modulePath, { phoneApps: { mail: { mode: 'hide', name: 'Mail' } } });
+      const hid = [];
+      h.notifs.on('sound', () => hid.push('sound'));
+      h.link.emit(h.P.T.NOTIF, { id: 'h1', app: 'mail', title: 'Hidden', body: 'world', sounded: true }, h.socket);
+      assert.deepStrictEqual(hid, [], `${name} Direct emits no sound for a sounded notification from an app set to Hide`);
+      assert.deepStrictEqual(h.notifs.history || [], [], `${name} Direct keeps no history for an app set to Hide`);
+    }
+    // Notification receive off: a sounded notification stays silent too.
+    {
+      const o = fixture(modulePath, { receive: false });
+      const off = [];
+      o.notifs.on('sound', () => off.push('sound'));
+      o.link.emit(o.P.T.NOTIF, { id: 'r1', app: 'mail', title: 'Hello', body: 'world', sounded: true }, o.socket);
+      assert.deepStrictEqual(off, [], `${name} Direct emits no sound for a sounded notification when receive is off`);
+      assert.deepStrictEqual(o.notifs.history || [], [], `${name} Direct keeps no history when receive is off`);
+    }
   }
   console.log('direct-notif-sound ok');
 } finally {
