@@ -273,6 +273,34 @@ test('Direct: with a skip list and nobody connected the watcher stays on, so a n
   assert.equal(s.clip.history.length, 1);
 });
 
+test('Direct: a front-app switch before the first watcher tick leaves the copy unattributed', async () => {
+  const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: false });
+  s.clip._watch(true);
+  clipText = 'private note';
+  // Copied in the excluded app, then switched to an allowed one before the tick that saw it.
+  s.seen(50, 'com.allowed', { frontBefore: 'com.excluded' });
+  await settle();
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
+
+  s.connect();
+  await s.clip.sendIfChanged('request');
+  assert.deepEqual(s.sentTexts(), [], 'the copy is not sent after reconnect');
+  assert.deepEqual(s.clip.history, [], 'and adds no Recent row');
+});
+
+test('Direct: a copy from an app already in front on the previous tick is still attributed', async () => {
+  const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: false });
+  s.clip._watch(true);
+  clipText = 'hello';
+  s.seen(51, 'com.allowed', { frontBefore: 'com.allowed' });
+  await settle();
+  s.connect();
+  await s.clip.sendIfChanged('request');
+  assert.deepEqual(s.sentTexts(), ['hello']);
+  assert.equal(s.clip.history.length, 1);
+});
+
 test('Direct: an empty skip list still watches only for a session or the queue', () => {
   const s = directSetup({ connected: false, queue: false });
   s.clip._watch(true);
