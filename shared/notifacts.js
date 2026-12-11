@@ -9,6 +9,7 @@
 'use strict';
 
 const { randomUUID } = require('crypto');
+const { originOf } = require('./notif-origin.js');
 
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 
@@ -260,6 +261,9 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
   const copyCode = (c) => (typeof n.copyOtp === 'function' ? n.copyOtp(c) : require('./otp.js').quietCopy(c));
   if (autoCopy && code && n.cfg.otpCopy && mode !== 'hide') { try { copyCode(code); } catch (_) { /* no clipboard (tests) */ } }
   if (mode !== 'show') return 'none';
+  // The tap identity belongs to this item, so a reused pop-up window reports its own
+  // notification's origin on every click (round 2 finding: the first message's origin was kept).
+  item.poster = originOf(m);
   const pop = require('./notifpop.js');
   let electron = null;
   try { electron = require('electron'); } catch (_) { /* plain node */ }
@@ -273,7 +277,19 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
         act: (id, i, it) => n.act(id, i, it && it.from),
         reply: (it, text) => n.reply(it.id, text, it.from, it.replySession),
         dismiss: (id, it) => n.dismiss(id, it && it.from),
-        open: (it) => { const c = { app: it.app, appName: it.appName, ...(it.from ? { originId: it.from } : {}) }; if (n.onClick) n.onClick(c); else if (n.emit) n.emit('click', c); },
+        // Every field comes from the window's current item, never from the present() call that
+        // made the pop-up: an in-place update changes the app, phone, pairing and origin together.
+        // A work or cloned app's notification never opens the personal copy (shared/notif-origin.js).
+        open: (it) => {
+          const c = {
+            app: it.app, appName: it.appName,
+            ...(it.from ? { from: it.from } : {}), ...(it.sender ? { sender: it.sender, originId: it.sender } : {}),
+            ...(it.pairId ? { pairId: it.pairId } : {}), ...(it.direct === true ? { direct: true } : {}),
+            ...(Number.isSafeInteger(it.posterUser) ? { posterUser: it.posterUser } : {}),
+            origin: it.poster || { kind: 'unknown' },
+          };
+          if (n.onClick) n.onClick(c); else if (n.emit) n.emit('click', c);
+        },
         copy: copyCode,
         useCode: typeof n.useOtp === 'function' ? (id, c) => n.useOtp(id, c) : null,
         armTarget: typeof n.armOtpTarget === 'function' ? (id) => n.armOtpTarget(id) : null,

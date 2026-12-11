@@ -1107,7 +1107,18 @@ app.whenReady().then(() => {
       bridge.wired = svc.wired;
       // A drop on this phone's window goes to this phone, not to the selected device (#313).
       const fileSend = { sendBatch: (...a) => { const f = scoped.id && svc.fileSend.unit(scoped.id); return f ? f.sendBatch(...a) : null; } };
-      const views = new PhoneViews({ bridge, phone: ph, getSettings: () => settings, server: scoped, fileSend });
+      const views = new PhoneViews({ bridge, phone: ph, getSettings: () => settings, server: scoped, fileSend,
+        // The stored pairing, so a Forget retires a waiting click at once; the session's own value
+        // when there is no stored entry.
+        pairLive: (deviceId, pairId) => {
+          const s = hub.sessions.get(deviceId);
+          if (!s || !s.connected || !pairId || s.pairId !== pairId || !s.outbound()) return false;
+          const stored = pairing && pairing.pairIdOf(deviceId);
+          // The phone dialled us: only its stored entry proves the pairing (Forget removes it before the
+          // socket closes), and a released context is not live. No session fallback here.
+          if (s.hostUp) return !!stored && stored === pairId && s.ctx.released !== true;
+          return stored ? stored === pairId : true; // a guest link we dialled: unchanged
+        } });
       return { phone: ph, bridge, views };
     },
     onUnit: (u) => {
@@ -1140,6 +1151,7 @@ app.whenReady().then(() => {
       // The phone's Keyboard page names this Mac's hotkey (double-tap = everything back here).
       u.link.on('client', () => u.link.sendToClient({ t: 'phone.mac', hotkey: P.hotkeyName(settings.keys.hotkey || P.HOTKEY_MAC) }));
       u.bridge.on('change', pushState);
+      u.bridge.on('change', () => svc.onPhoneBridge && svc.onPhoneBridge());
       u.views.on('change', pushState);
       if (svc.vcam) u.views.vcam = svc.vcam; // a phone's camera feeds the virtual camera too
       u.bridge.on('popup', (kind, text) => hud.show(kind, text));
@@ -1334,8 +1346,20 @@ app.whenReady().then(() => {
   // A phone notification clicked here: its app in a window (on the phone it came from).
   svc.clipboard.on('popup', (kind, text) => hud && hud.show(kind, text)); // a picture from another device
   svc.notifs.on('click', (m) => {
-    const u = svc.phone.unit(m.originId);
-    if (u && u.link.current) u.views.openNotified(m.app, m.appName);
+    // Only the phone that delivered this notification, never the active one: a missing sender refuses.
+    const sender = m && m.from;
+    if (!sender) return;
+    const u = svc.phone.unit(sender);
+    if (!u || !u.link.current || u.link.current.deviceId !== sender) return;
+    // The pairing lifetime it arrived under: a click from before Forget + a fresh pairing refuses.
+    if (!m.pairId || svc.notifs.pairIdOf(sender) !== m.pairId) return;
+    // A relayed notification was not authenticated on this phone: it never opens.
+    if (m.direct !== true || m.originId !== sender) return;
+    // Only the phone's own user: a work or cloned app's notification never opens its personal copy.
+    // An origin the phone couldn't name gets the truthful generic sentence, not a work-profile claim.
+    const k = (m.origin || {}).kind;
+    if (k !== 'own') return hud && hud.show('away', { key: k === 'other' || k === 'profile' ? 'This notification came from work or cloned apps on the phone. Open it on the phone.' : 'Couldn’t confirm the Android user for this app. Open it on the phone.' });
+    u.views.openNotified(m.app, m.appName, { deviceId: sender, pairId: m.pairId, posterUser: m.posterUser });
   });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb, bridge: svc.phone.bridgeProxy, phone: svc.phone });
@@ -1664,21 +1688,44 @@ function setupNet() {
   });
   svc.smb.wifi = (on) => (on ? svc.net.need('smb') : Promise.resolve(svc.net.release('smb')));
   // The phone's screen or an app window asked for while on Bluetooth: its hotspot, then the window.
+  // The request is bound to the phone whose own views asked, never to whichever phone is active.
   let pendingView = null;
+  const pendingLive = (p) => {
+    const c = p && p.owner && p.owner.link && p.owner.link.current;
+    if (!c || c.deviceId !== p.deviceId) return false;
+    if (p.v.notified && p.owner.views.notified !== p.v.notified) return false; // that click already retired
+    if (!p.pairId) return true; // an older session without a pairing value: still bound to the phone
+    return c.pairId === p.pairId && p.owner.views.pairLive(p.deviceId, p.pairId) === true; // the same proof as the click
+  };
   svc.phoneViews.onNoAdb = (v) => {
-    const c = netPeer.current;
+    const owner = v && v.deviceId ? svc.phone.unit(v.deviceId) : null;
+    const c = owner && owner.link && owner.link.current;
     if (!c || c.transport !== 'ble' || c.os !== P.OS.ANDROID) return false;
-    pendingView = v;
+    // svc.net asks netPeer's phone, so only that phone's own window may wait on it.
+    const nc = netPeer.current;
+    if (netPeer.id !== v.deviceId || !nc || nc.deviceId !== v.deviceId) return false;
+    pendingView = { v, owner, deviceId: v.deviceId, pairId: c.pairId || '' };
     svc.net.need('phone').then((ok) => !ok && (pendingView = null));
     return true;
   };
-  svc.phone.bridge.on('change', () => {
-    if (!pendingView || !svc.phone.bridge.serial) return;
-    const v = pendingView;
+  // The same click, resumed: its user check and launch binding run on its own phone's stack.
+  const resumePending = () => {
+    if (!pendingView || !pendingView.owner.bridge.serial) return;
+    const p = pendingView;
+    if (!pendingLive(p)) { pendingView = null; return; }
     pendingView = null;
-    if (v.kind === 'app') svc.phoneViews.openApp(v.app, v.title);
-    else svc.phoneViews.openScreen();
+    if (p.v.notified) p.owner.views.resumeNotified(p.v.notified);
+    else if (p.v.kind === 'app') p.owner.views.openApp(p.v.app, p.v.title,
+      p.v.appUser != null ? { deviceId: p.v.appDeviceId, pairId: p.v.appPairId, posterUser: p.v.appUser } : null);
+    else p.owner.views.openScreen();
+  };
+  // A phone leaving, a takeover or a Forget cancels the wait at once, not at the next bridge event.
+  svc.phone.on('change', () => { if (pendingView && !pendingLive(pendingView)) pendingView = null; else resumePending(); });
+  pairing.on('change', () => {
+    if (pendingView && !pendingLive(pendingView)) pendingView = null;
+    for (const u of svc.phone.all) u.views.recheckNotified();
   });
+  svc.onPhoneBridge = resumePending; // every phone's bridge (onUnit), not the one active at setup
   svc.phoneViews.on('change', () => {
     if (!svc.phoneViews.list().length && !pendingView) svc.net.release('phone');
   });

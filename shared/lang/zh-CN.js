@@ -596,6 +596,8 @@
   "Joining {ssid}…": "正在加入{ssid}…",
   "Keep on top": "窗口置顶",
   "Wake and unlock the phone to open this app.": "唤醒并解锁手机以打开此应用。",
+  "This notification came from work or cloned apps on the phone. Open it on the phone.": "这条通知来自手机上的工作资料或分身应用。请在手机上打开。",
+  "Couldn’t confirm the Android user for this app. Open it on the phone.": "无法确认此应用的 Android 用户。请在手机上打开。",
   "Keep phone screen off while using apps": "使用应用时保持手机屏幕关闭",
   "Keep the display awake": "保持屏幕常亮",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "将光标固定在一台电脑上，即使鼠标连接在另一台电脑上。",

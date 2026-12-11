@@ -553,7 +553,7 @@ class Notifs(core: Core) : Feature(core) {
         // a progress bar instead: once a second, and always its end. Claimed before the picture
         // is built, and given back when the send is dropped, so the next peer is not suppressed.
         val nowMs = System.currentTimeMillis()
-        val hash = if (MessageChat.isApp(pkg)) "${sbn.key}|${sbn.postTime}|$title|$text" else "$pkg|$title|$text"
+        val hash = if (MessageChat.isApp(pkg)) "${sbn.key}|${sbn.postTime}|$title|$text" else notifDedupeKey(pkg, sbn.user, title, text)
         if (live != null) {
             synchronized(liveAt) {
                 if (!live.optBoolean("done") && nowMs - (liveAt[sbn.key] ?: 0L) < 1000L) return
@@ -586,6 +586,9 @@ class Notifs(core: Core) : Feature(core) {
             Proto.T.NOTIF, "id" to sbn.key.take(200), "app" to pkg, "appName" to appName,
             "title" to title.take(300), "subtitle" to out.subtitle.take(200),
             "body" to text.take(1000), "at" to sbn.postTime,
+            // The Mac opens the app only for "own": a work or cloned app's notification never
+            // opens the personal copy. A Mac from before this field ignores it (docs/capabilities.md).
+            "user" to notifUser(sbn.user, android.os.Process.myUserHandle()),
         ).apply {
             if (chatsWanted && !hide && !out.redacted && plan.includeSensitive && core.hub.messagesOn &&
                 core.link.currentTrustedRoute()?.marker === captured.marker &&

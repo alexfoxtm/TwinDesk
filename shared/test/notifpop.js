@@ -53,5 +53,53 @@ assert.strictEqual(windows.length, 4);
 pop.show({ ...a });
 assert.strictEqual(windows.length, 4, 'no draft: presentation updates in place');
 pop.closeAll();
+
+// A pop-up click carries the posting device and who on the phone posted it, so a work or cloned
+// app's notification never opens the personal copy (shared/notif-origin.js).
+const { present } = require('../notifacts.js');
+const base = { app: 'com.a', appName: 'A', title: 'Fixture', from: 'phone-a' };
+
+// One manager for every case, as in production: the origin must come from the clicked item, not
+// from the present() call that made the pop-up. Reverting to originOf(m) turns this red.
+function popupSequence(cases) {
+  const origins = [];
+  const n = { cfg: { style: 'twindesk' }, emit: (name, payload) => name === 'click' && origins.push(payload.origin) };
+  for (const [m, item] of cases) {
+    assert.strictEqual(present(n, item, m, { from: item.from }), 'popup');
+    n.pop.opts.open(n.pop.wins[0].item); // the window's current item, after any in-place update
+  }
+  n.pop.closeAll(); // its own 7 s timer would outlive the stub
+  return origins;
+}
+
+assert.deepStrictEqual(popupSequence([
+  [{ id: '0|com.a|1|null|1', app: 'com.a' }, { ...base, id: '0|com.a|1|null|1' }],
+  [{ id: 'n2', app: 'com.a', user: 'own' }, { ...base, id: 'n2' }],
+  [{ id: 'n2', app: 'com.a', user: 'other' }, { ...base, id: 'n2' }], // in place, same id
+  [{ id: 'n3', app: 'com.a', user: 'other', profile: '12' }, { ...base, id: 'n3' }],
+]), [{ kind: 'unknown' }, { kind: 'own' }, { kind: 'other' }, { kind: 'profile', key: '12' }],
+'each click uses its own item: a legacy key is not own, and an update changes the answer');
+
+assert.deepStrictEqual(popupSequence([
+  [{ id: '10|com.a|1|null|1', app: 'com.a' }, { ...base, id: '10|com.a|1|null|1' }],
+  [{ id: '0|com.a|1|null|1', app: 'com.a' }, { ...base, id: '0|com.a|1|null|1' }],
+]), [{ kind: 'unknown' }, { kind: 'unknown' }], 'a legacy key never becomes own, in either order');
+
+assert.deepStrictEqual(popupSequence([
+  [{ id: 'otp:1', app: '' }, { ...base, id: 'otp:1', app: '' }], // an OTP offer first
+  [{ id: 'n4', app: 'com.a', user: 'own' }, { ...base, id: 'n4' }],
+]), [{ kind: 'unknown' }, { kind: 'own' }], 'an OTP offer first does not pin a later own click to unknown');
+
+// A Mesh item carries the delivering phone and its pairing beside the pooled origin.
+{
+  const clicks = [];
+  const n = { cfg: { style: 'twindesk' }, emit: (name, payload) => clicks.push(payload) };
+  const item = { ...base, id: 'n5', sender: 'phone-b', pairId: 'pair-b', direct: true, posterUser: 0 };
+  present(n, item, { id: 'n5', app: 'com.a', user: 'own' }, { from: 'A phone' });
+  n.pop.opts.open(n.pop.wins[0].item);
+  n.pop.closeAll();
+  assert.deepStrictEqual(clicks, [{ app: 'com.a', appName: 'A', from: 'phone-a', sender: 'phone-b', originId: 'phone-b',
+    pairId: 'pair-b', direct: true, posterUser: 0, origin: { kind: 'own' } }], 'the Mesh click keeps the sender and pairing');
+}
 Module._load = load;
 console.log('notifpop ok');

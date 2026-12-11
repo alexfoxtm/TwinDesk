@@ -200,7 +200,7 @@
       DRAG_END: 'drag.end', // receiver->owner {drag, result: 'dropped'|'cancelled'|'failed', where?}
       DRAG_POLICY: 'drag.policy', // both {accept}: this side takes drags across the edge (assume true until told)
       // Notifications, Send files, copy/paste files with shortcuts
-      NOTIF: 'notif', // either {id, app, appName, title, subtitle, body, at, sounded?}: a notification on the sender; sounded true only when it made a sound the person could hear (ringer on, channel sound, not Do Not Disturb)
+      NOTIF: 'notif', // either {id, app, appName, title, subtitle, body, at, sounded?, user?}: a notification on the sender; sounded true only when it made a sound the person could hear (ringer on, channel sound, not Do Not Disturb); user 'own' | 'other' says whether the phone's own Android user posted it, no switch; missing from an older phone, and the computer then refuses the click: the key alone is not authority
       NOTIF_POLICY: 'notif.policy', // either {accept}: this side shows the other's notifications
       TASK_ALERT_POLICY: 'task.alert.policy', // phone -> computer {on}: task alerts are allowed on this socket (shared/task-alerts.js)
       TASK_ALERT: 'task.alert', // computer -> phone {id, title, ok}: a command run through twindesk-notify ended; no command or output

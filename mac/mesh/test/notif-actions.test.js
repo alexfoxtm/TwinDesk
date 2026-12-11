@@ -2,6 +2,8 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { EventEmitter } = require('events');
 const Module = require('module');
 const { pathToFileURL } = require('node:url');
@@ -40,8 +42,10 @@ function fixture() {
     show() {}
   }
   const settings = { notifs: { receive: true, send: false } };
-  const notifs = new Notifs({ bus, mesh, helper: new EventEmitter(), getSettings: () => settings, Notification });
-  return { notifs, bus, mesh, shown, sent, connected, settings, sockets };
+  const pairIds = new Map([['phone', 'pair-phone'], ['other', 'pair-other']]);
+  const notifs = new Notifs({ bus, mesh, helper: new EventEmitter(), getSettings: () => settings, Notification,
+    pairIdOf: (id) => pairIds.get(id) || '' });
+  return { notifs, bus, mesh, shown, sent, connected, settings, sockets, pairIds };
 }
 
 function actionsStayWithOrigin() {
@@ -253,6 +257,86 @@ function consentFollowsNotificationOrigin() {
   require('../../../shared/otp.js').invalidateQuietCopy();
 }
 
+// A click opens an app only from the paired phone that posted it and only for its own user.
+// The Mesh handler in mac/mesh/main.js runs as written, not as a copy of its text.
+function meshClickHandler() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const at = source.indexOf("svc.notifs.on('click'");
+  assert.ok(at >= 0, 'mac/mesh/main.js registers the notifs click');
+  const end = source.indexOf('\n  });', at);
+  assert.ok(end > at, 'the registration is one block');
+  return source.slice(at, end + '\n  });'.length);
+}
+
+function runMeshClick(handler, payload, unitFor) {
+  const notifs = new EventEmitter();
+  notifs.pairIdOf = (id) => (id === 'phone' ? 'pair-phone' : '');
+  const opened = [];
+  const notes = [];
+  const units = new Map();
+  // The real unit(id) contract: an explicit id looks up only that phone; no id is a caller error
+  // here, because the handler must never ask for the active one.
+  const unit = (id) => {
+    if (!id) return null;
+    if (!units.has(id)) {
+      const views = { openNotified: (...args) => opened.push(args) };
+      units.set(id, unitFor ? unitFor(id, views) : null);
+    }
+    return units.get(id);
+  };
+  const svc = { notifs, phone: { unit } };
+  new Function('svc', 'hud', handler)(svc, { show: (...args) => notes.push(args) });
+  notifs.emit('click', payload);
+  return { opened, notes };
+}
+
+function clickBindingStaysWithThePostingPhone() {
+  const f = fixture();
+  const clicks = [];
+  f.notifs.on('click', (m) => clicks.push(m));
+  f.bus.emit(P.T.NOTIF, { id: '0|mail|1|null|1', app: 'mail', title: 'Own' }, 'phone');
+  f.shown[0].emit('click');
+  f.bus.emit(P.T.NOTIF, { id: '10|mail|2|null|1', app: 'mail', title: 'Work' }, 'phone');
+  f.shown[1].emit('click');
+  f.bus.emit(P.T.NOTIF, { id: 'n3', app: 'mail', title: 'Clone', user: 'other', profile: '12' }, 'phone');
+  f.shown[2].emit('click');
+  assert.deepStrictEqual(clicks.map((c) => c.origin), [{ kind: 'unknown' }, { kind: 'unknown' }, { kind: 'profile', key: '12' }],
+    'the click says who on the phone posted it; a key alone is never own');
+  assert.deepStrictEqual(clicks.map((c) => c.from), ['phone', 'phone', 'phone'], 'and which device sent it');
+  assert.deepStrictEqual(clicks.map((c) => c.pairId), ['pair-phone', 'pair-phone', 'pair-phone'], 'and its pairing');
+  assert.deepStrictEqual(clicks.map((c) => c.sender), ['phone', 'phone', 'phone'], 'and the delivering device');
+  assert.deepStrictEqual(clicks.map((c) => c.direct), [true, true, true], 'a host delivery is direct');
+
+  const handler = meshClickHandler();
+  const unit = (id, views, patch = {}) => (id === 'phone'
+    ? { link: { current: { deviceId: 'phone', pairId: 'pair-phone', ...patch } }, views } : null);
+  const own = { app: 'mail', appName: 'Mail', originId: 'phone', from: 'phone', pairId: 'pair-phone', direct: true, origin: { kind: 'own' } };
+  let run = runMeshClick(handler, own, (id, views) => unit(id, views));
+  assert.deepStrictEqual(run.opened, [['mail', 'Mail', { deviceId: 'phone', pairId: 'pair-phone', posterUser: undefined }]], 'an own click opens the app');
+  assert.deepStrictEqual(run.notes, [], 'and says nothing');
+  for (const origin of [{ kind: 'other' }, { kind: 'unknown' }, { kind: 'profile', key: '12' }, undefined]) {
+    run = runMeshClick(handler, { ...own, origin }, (id, views) => unit(id, views));
+    assert.deepStrictEqual(run.opened, [], `no open for ${JSON.stringify(origin)}`);
+    assert.strictEqual(run.notes.length, 1, `one sentence for ${JSON.stringify(origin)}`);
+    // Only a named work/clone origin may claim one; an unknown one says what is known.
+    const sentence = origin && (origin.kind === 'other' || origin.kind === 'profile') ? /work or cloned apps/ : /confirm the Android user/;
+    assert.match(run.notes[0][1].key, sentence);
+  }
+  for (const [label, payload, unitFor] of [
+    ['no sender', { ...own, from: undefined }, (id, views) => unit(id, views)],
+    ['no origin id', { ...own, originId: undefined }, (id, views) => unit(id, views)],
+    ['a relayed item', { ...own, direct: false }, (id, views) => unit(id, views)],
+    ['a stale pairing', { ...own, pairId: 'pair-old' }, (id, views) => unit(id, views)],
+    ['an unknown phone', own, () => null],
+    ['no link', own, (id, views) => unit(id, views, { pairId: 'pair-phone' })],
+  ]) {
+    if (label === 'no link') run = runMeshClick(handler, payload, (id, views) => ({ link: { current: null }, views }));
+    else run = runMeshClick(handler, payload, unitFor);
+    assert.deepStrictEqual(run.opened, [], `${label}: no open`);
+    assert.deepStrictEqual(run.notes, [], `${label}: says nothing`);
+  }
+}
+
 try {
   actionsStayWithOrigin();
   exactReplyAndPrivateRelay();
@@ -261,6 +345,7 @@ try {
   goneClosesOnlyThatSessionsPopup();
   goneClosesPopupAfterHistoryCleared();
   consentFollowsNotificationOrigin();
+  clickBindingStaysWithThePostingPhone();
   console.log('notif-actions: ok');
 } finally {
   Module._load = load;

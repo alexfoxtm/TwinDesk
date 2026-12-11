@@ -53,6 +53,9 @@ function viewOf(s) {
     os: s.peerOs,
     role: s.role,
     transport: s.transport,
+    // The pairing lifetime of the live connection (Session.pairId). A notification click carries
+    // it, so a per-phone view can authenticate it without the sender's session object.
+    pairId: s.pairId || '',
     address: c ? c.address : (s.link && s.link.pairing ? s.link.pairing.address : ''),
     rttMs: s.status.rtt != null ? s.status.rtt : (c ? c.rttMs : null),
     lastRx: s.lastRx,
