@@ -82,7 +82,13 @@ for (const lang of LANGS) {
     assert.ok(typeof v === 'string' && v.trim(), `a ${lang} translation for ${k}`);
     assert.deepStrictEqual(placeholders(v), placeholders(k), `${lang} placeholders for ${k}`);
     assert.ok(!v.includes('|'), `no context left in the ${lang} translation of ${k}`);
+    if (lang === 'he' && /\bTailscale\b/.test(k) && k !== 'Tailscale') {
+      assert.match(v, /[א-ת]/, `Hebrew translation for ${k}`);
+      assert.match(v, /\bTailscale\b/, `Tailscale product name in ${k}`);
+      assert.strictEqual((v.match(/’/g) || []).length, (k.match(/’/g) || []).length, `curly apostrophes for ${k}`);
+    }
   }
+  if (lang === 'he') assert.strictEqual(catalog.Tailscale, 'Tailscale', 'the standalone product name stays Tailscale');
 }
 
 // The picker (with flags), the iPhone's language first, and the extensions get the catalogs too.
