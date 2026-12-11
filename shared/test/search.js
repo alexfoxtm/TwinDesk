@@ -155,6 +155,8 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     ['an escaped quote before a brace char literal', "val pair = '\\'' to '}'"],
     ['a backtick identifier holding an apostrophe', "val `owner's phone` = true"],
     ['a short template over an escaped name', 'val `a"b}` = 1\n    val probeText = "$`a"b}`"'],
+    ['a literal dollar before a backtick', 'val lone = "$`"'],
+    ['a raw short template over a name holding quotes', 'val `a"""b` = 1\n    val s = """$`a"""b`"""'],
     ['an outer block comment around a nested one', '/* old card: /* MacCard { */ { */'],
     ['a block comment in a template naming a label', 'val usb = "${connection /* tr("Connected over USB") */}"'],
     ['a line comment in a raw template naming a row and a call', 'val row = """${connection // MacRow(tr("Connected over USB")) PairComputer(\n}"""'],

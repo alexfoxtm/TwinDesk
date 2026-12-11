@@ -104,7 +104,14 @@ function skipString(code, i, marks) {
       if (code[i] === '$') {
         const open = templateAt(code, i, n);
         if (open >= 0) i = skipTemplate(code, open, marks);
-        else while (code[i + 1] === '$') i++;
+        else {
+          let j = i;
+          while (code[j] === '$') j++;
+          const end = code[j] === '`' ? code.indexOf('`', j + 1) : -1;
+          const nl = code.indexOf('\n', j + 1);
+          if (j - i >= n && end > j + 1 && (nl < 0 || end < nl)) i = end;
+          else i = j - 1;
+        }
       } else if (code.startsWith('"""', i)) return i + 2;
     }
     return i;
@@ -118,12 +125,14 @@ function skipString(code, i, marks) {
         let j = i;
         while (code[j] === '$') j++;
         // A short template over a backtick-quoted name (`a"b}`) is one token: a quote or a brace
-        // inside the name belongs to the name, not to the string's end or a body. A dollar run
-        // shorter than the prefix is literal text, so its backtick stays text too.
-        if (j - i >= n && code[j] === '`') {
-          const end = code.indexOf('`', j + 1);
-          i = end < 0 ? code.length : end;
-        } else i = j - 1;
+        // inside the name belongs to the name, not to the string's end or a body. It is one only
+        // when the name is non-empty and its closing backtick is on the same line; otherwise the
+        // dollars and the backtick are plain text. A dollar run shorter than the prefix is
+        // literal text too, so its backtick stays text.
+        const end = code[j] === '`' ? code.indexOf('`', j + 1) : -1;
+        const nl = code.indexOf('\n', j + 1);
+        if (j - i >= n && end > j + 1 && (nl < 0 || end < nl)) i = end;
+        else i = j - 1;
       }
     } else if (code[i] === '"') return i;
   }
