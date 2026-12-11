@@ -191,8 +191,12 @@ test('mac main registers the click that reaches openNotified', () => {
   wireProductionClick(f.notifs, f.server, { openNotified: (pkg, name) => calls.push({ pkg, name }) });
   f.post('n-calls', 'com.example.calls', 'Example Calls');
   f.clickLatest();
-  assert.deepStrictEqual(calls, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'the registered listener passes the clicked package to openNotified');
+  f.post('n-mail', 'com.example.mail', 'Example Mail');
+  f.clickLatest();
+  assert.deepStrictEqual(calls, [
+    { pkg: 'com.example.calls', name: 'Example Calls' },
+    { pkg: 'com.example.mail', name: 'Example Mail' },
+  ], 'the registered listener forwards each clicked app, not a fixed one');
   calls.length = 0;
   f.server.current = { deviceId: 'mac-2', os: P.OS.MAC };
   f.clickLatest();
