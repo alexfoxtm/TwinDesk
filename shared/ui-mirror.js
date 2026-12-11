@@ -219,7 +219,9 @@
           const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
           b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });
           if (api.phoneAppMenu && menuWord) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ id: a.id, name: a.name }); };
-          if (!api.phoneAppInfo || !deviceId || UI.phoneAssets?.deviceId !== deviceId) return b;
+          const listed = UI.phoneAssets && Object.prototype.hasOwnProperty.call(UI.phoneAssets, 'appsDeviceId')
+            ? UI.phoneAssets.appsDeviceId : UI.phoneAssets?.deviceId;
+          if (!api.phoneAppInfo || !deviceId || listed !== deviceId) return b;
           const label = tr('Open {app}’s App info on the phone', { app: a.name });
           const info = el('button', { class: 'btn small', type: 'button', text: tr('App info'),
             title: label, attrs: { 'aria-label': label, 'data-literal': '' } });
