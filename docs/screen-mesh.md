@@ -266,8 +266,10 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
   it, and that outside tap, never reach the Mac. On Android, previous / next desktop are on the
-  toolbar's row when they fit (in More otherwise), and Mirror and Extend move into View options while the
-  Dock is in use, so the Galaxy Z Fold cover (360 dp) keeps one row. On iOS they stay in the bar.
+  toolbar's row only when they fit and `screen.bar.desktops` is on. Otherwise they wait in the same
+  menu as when they do not fit: More while the Dock is in use, even when they would fit, or Displays &
+  desktops without it. Mirror and Extend move into View options while the Dock is in use, so the Galaxy
+  Z Fold cover (360 dp) keeps one row. On iOS they stay in the bar.
 - **No pictures**: tiles are numbers and a display glyph. The desktop stills the sheet showed are gone
   on both sides: no `screen.preview.want` or `screen.preview`, no helper `displayShot`
   (`shared/test/no-desktop-pictures.js`).
