@@ -33,6 +33,13 @@ async function run(language) {
   const text = (id) => read(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const update = async (value) => { state = value; win.webContents.send('callpop:state', state); await delay(25); };
   const click = async (id) => { await read(`document.getElementById(${JSON.stringify(id)}).click()`); await delay(25); };
+  // The popup loads English and the language it opened in (shared/lang/pick.js): a live switch to
+  // another language needs that catalog in the window first.
+  const ensureCatalog = async (language) => {
+    if (await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`)) return;
+    await read(fs.readFileSync(path.join(ROOT, 'shared/lang', language + '.js'), 'utf8'));
+    assert.equal(await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`), true, language + ' catalog is loaded');
+  };
   try {
     await win.loadFile(path.join(ROOT, 'shared/callpop.html'), language ? { query: { language } } : {});
     await delay(60);
@@ -53,6 +60,7 @@ async function run(language) {
       assert.equal(await text('sub'), t('Incoming · {number}', { number }));
       if (locale === 'zh-CN') assert.match(await text('sub'), /[\u3400-\u9fff]/, 'ringing status has a Chinese translation');
       const other = locale === 'en' ? 'zh-CN' : 'en';
+      await ensureCatalog(other);
       win.webContents.send('ui-language', other); await delay(25);
       assert.equal(await text('who'), name, 'live translation retains contact name');
       assert.equal(await text('sub'), I18n.create(other).t('Incoming · {number}', { number }), 'ringing status switches without a new state event');

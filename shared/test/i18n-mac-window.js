@@ -239,7 +239,12 @@ async function testMode(mode) {
     assert.ok(await read('document.querySelector("#page-general").textContent.includes("屏幕录制")'));
     for (const locale of ['en', 'zh-CN']) {
       const loaded = new Promise((r) => win.webContents.once('did-finish-load', r));
-      await read(`(() => { const el = document.querySelector('#page-general select'); el.value = ${JSON.stringify(locale)}; el.dispatchEvent(new Event('change')); })()`);
+      // The first select on General is the font picker: the language one is the select with language values.
+      await read(`(() => {
+        const el = [...document.querySelectorAll('#page-general select')].find((s) => [...s.options].some((o) => o.value === 'zh-CN'));
+        if (!el) throw new Error('language select not found');
+        el.value = ${JSON.stringify(locale)}; el.dispatchEvent(new Event('change'));
+      })()`);
       await loaded; await delay(100);
       assert.strictEqual(await read('document.documentElement.lang'), locale);
       assert.strictEqual(store.loadSettings().ui.language, locale);

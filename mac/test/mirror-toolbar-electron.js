@@ -30,7 +30,8 @@ if (process.versions.electron) {
       assert.equal(await run("document.querySelector('#toolbar-position').matches(':open')"), true,
         'the dropdown stays open after the click');
       await click(`#toolbar-position option[value="${position}"]`, false);
-      assert.deepEqual(await run('[document.body.dataset.toolbar, document.querySelector(".tools").parentElement.id]'),
+      // The viewer has more than one .tools (the toolbar's and the rail's): read the toolbar's own.
+      assert.deepEqual(await run('[document.body.dataset.toolbar, document.getElementById("b-back").closest(".tools").parentElement.id]'),
         [position, parent]);
     };
     await win.loadFile(path.join(__dirname, '../phoneview.html'), { query: { kind: 'app', deviceId: 'test-phone' } });

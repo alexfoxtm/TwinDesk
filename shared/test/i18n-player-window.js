@@ -16,6 +16,13 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-player-i
 app.commandLine.appendSwitch('disable-gpu');
 app.on('window-all-closed', () => {});
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A player loads English and the language it opened in (shared/lang/pick.js): a live switch to
+// another language needs that catalog in the window first.
+const ensureCatalog = async (read, language) => {
+  if (await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`)) return;
+  await read(fs.readFileSync(path.join(ROOT, 'shared/lang', language + '.js'), 'utf8'));
+  assert.equal(await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`), true, language + ' catalog is loaded');
+};
 const literal = 'Mirror {name} $& <script>raw</script>';
 const cases = [
   { file: 'mac/pcview.html', preload: 'mac/preload-pcview.js', status: '#overlay', initial: 'Connecting to the PC…', button: '#b-full', label: 'Full screen', channel: 'pcview', offer: { t: 'offer', session: 7, sdp: 'test', volume: 1 } },
@@ -77,6 +84,7 @@ async function run(c, locale) {
     if (c.offer) { win.webContents.send(c.channel, c.offer); await delay(60); }
     const count = await read('window.__testPeers.length');
     const other = locale === 'en' ? 'zh-CN' : 'en';
+    await ensureCatalog(read, other);
     win.webContents.send('ui-language', other);
     await delay(60);
     assert.equal(await read('document.documentElement.lang'), other, 'live locale');
@@ -168,6 +176,7 @@ async function fallbackTitles() {
       // No language query: shared pages keep their English default.
       await win.loadFile(path.join(ROOT, c.file), { query: c.query });
       for (const language of ['en', 'zh-CN']) {
+        await ensureCatalog((code) => win.webContents.executeJavaScript(code), language);
         if (language !== 'en') win.webContents.send('ui-language', language);
         await delay(30);
         assert.equal(await win.webContents.executeJavaScript('document.title'), I18n.create(language).t(c.key, { name: literal }), c.file + ' fallback title');

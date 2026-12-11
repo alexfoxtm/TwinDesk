@@ -191,7 +191,12 @@ async function testMode(mode) {
       const startBtn = `[...document.querySelectorAll('#page-camera button')].find((b) => b.textContent === 'Start')`;
       for (const kind of ['ios', 'ipad']) {
         state = session(kind);
-        state.camera = { on: true, connected: true, peerShares: true };
+        const camPeer = state.peers[0];
+        // Mesh reads each peer's own cam.peerShares (shared/cam-multi.js), which its state surfaces as
+        // sources; Direct has one flat camera state. Both describe the selected peer sharing its camera.
+        state.camera = mode.endsWith('mesh')
+          ? { on: true, connected: true, from: camPeer.id, peerShares: true, sources: [{ id: camPeer.id, name: camPeer.name, os: camPeer.os }] }
+          : { on: true, connected: true, peerShares: true };
         state.phone.bridge = { state: 'off', windows: [] }; // no wireless debugging: it isn't needed
         push(); await delay(120); await go('camera');
         const c = await text('camera');
