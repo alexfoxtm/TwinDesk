@@ -8,6 +8,7 @@ const { EventEmitter } = require('events');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { IconsIn } = require('../shared/notificon.js');
+const { NotifGuard } = require('../shared/notif-guard.js');
 const { otpOf } = require('../shared/otp.js');
 const { actionsOf, messageIdentityOf, bindReply, replyHistory, withPhoneActions, hidden, present } = require('../shared/notifacts.js');
 const { richOf, popupOn } = require('../shared/notifpop.js');
@@ -24,6 +25,7 @@ class Notifs extends EventEmitter {
     this.iconsIn = new IconsIn(nativeImage, path.join(__dirname, 'assets', 'sidebar-icon@2x.png')); // TwinDesk's for apps without one
     Object.assign(this, opts);
     this.peerAccepts = false; // the other side's notif.policy (assume no until told)
+    this.soundGuard = new NotifGuard();
     this.readable = null; // the helper can read the database
     this.apps = new Map(); // app → {app, appName, at} seen here
     this.sent = 0;
@@ -37,6 +39,7 @@ class Notifs extends EventEmitter {
 
     const link = this.link;
     link.on('welcome', () => {
+      this.soundGuard = new NotifGuard();
       this.peerAccepts = false;
       this.sendPolicy();
       this._watch();
@@ -128,7 +131,10 @@ class Notifs extends EventEmitter {
   // Windows toasts have no subtitle: the first line is "<appName> · <peer>".
   _show(m, from, socket) {
     if (!this.cfg.receive || hidden(this, m)) return; // an app set to Hide: not kept either
-    if (m.sounded === true) this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
+    if (m.sounded === true) {
+      if (this.soundGuard.repeat(from, m.app, m.id, m.at, m.title, m.subtitle, m.body, m.replyVersion)) return;
+      this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
+    }
     const peer = this.peerName();
     const appName = str(m.appName, 100);
     const title = str(m.title, 200) || appName || peer;
