@@ -95,6 +95,49 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     const pages = generated.split('\n').filter((l) => l.startsWith(`        Entry(${JSON.stringify(en)},`)).map((l) => l.match(/, "([^"]+)", ""\),$/)[1]);
     assert.deepStrictEqual(pages, [page], `${en}: expected only page ${page}`);
   }
+  // A Kotlin comment is neither a reached call nor a shown label: naming the USB hint in a comment
+  // on OverviewPage must not move it from General to Connection, which draws no such hint.
+  {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const start = code.indexOf('fun OverviewPage(');
+    assert.ok(start >= 0, 'OverviewPage is in the Android sources');
+    const brace = code.indexOf('{', start) + 1;
+    const commented = code.slice(0, brace) + '\n    // The paired computer row uses tr("Connected over USB")\n' + code.slice(brace);
+    const pageOf = (entries) => entries.filter((e) => e.t === 'Connected over USB').map((e) => e.page);
+    assert.deepStrictEqual(pageOf(settings([])), ['General']);
+    assert.deepStrictEqual(pageOf(settings([], commented)), ['General'], 'a comment moved the USB hint off General');
+  }
+  // A quoted MIME type inside a valid Kotlin string template is string data, not a comment opener:
+  // it must not hide the rest of the page, and the file after it, from the walk.
+  {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const start = code.indexOf('fun OverviewPage(');
+    assert.ok(start >= 0, 'OverviewPage is in the Android sources');
+    const brace = code.indexOf('{', start) + 1;
+    const templated = code.slice(0, brace) + '\n    val mimeLabel = "Accept: ${if (connection) "image/*" else "text/plain"}"\n' + code.slice(brace) + '\n/* end of file */\n';
+    assert.deepStrictEqual(settings([], templated), settings([], code), 'a string template hid the code after it');
+  }
+  // Kotlin nests block comments, and a raw string's ${...} may hold another raw string: each
+  // template must end at its own brace, not at the first delimiter inside it.
+  for (const [what, line, tail] of [
+    ['a nested block comment', 'val flag = "${connection /* old expression: /* flag */ { */}"', ''],
+    ['a nested raw string', 'val mimeLabel = """Accept: ${if (connection) """image/*""" else """text/plain"""}"""', '\n/* end of file */\n'],
+    // A $$-prefixed string (Kotlin 2.2+) needs $$ before { for a template: a lone ${ is literal text,
+    // and a longer run ends in a real template whose quotes and braces are code.
+    ['a literal ${ in a $$ raw string', 'val example = $$"""curl ${URL:-https://localhost}"""', '\n/* end of file */\n'],
+    ['a literal ${ in a $$ string', 'val s = $$"Type ${ to start a template"', '\n/* end of file */\n'],
+    ['a $$$ template in a $$ string', 'val more = $$"a $$${if (connection) "}" else "{"} b"', '\n/* end of file */\n'],
+  ]) {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const start = code.indexOf('fun OverviewPage(');
+    assert.ok(start >= 0, 'OverviewPage is in the Android sources');
+    const brace = code.indexOf('{', start) + 1;
+    const templated = code.slice(0, brace) + '\n    ' + line + '\n' + code.slice(brace) + tail;
+    assert.deepStrictEqual(settings([], templated), settings([], code), `${what} hid the code after it`);
+  }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
   // A title with a device's name in it ({name}) is still not a setting to look for.
   assert.ok(generated.includes('        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),'), 'ReZume’s send switch left phone search');
