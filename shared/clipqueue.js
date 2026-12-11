@@ -86,6 +86,10 @@ class MeshClipQueue {
     this.epoch = 0;
     this.pasteEpoch = 0;
     this.seen = null;
+    // A refused item stays a baseline, even if the skip list changes. Writers: _look's refused
+    // sample (forward only), and the Mac Mesh watcher (mac/mesh/clipboard.js onLocalCopy), which
+    // pins a count it refuses and lifts the pin when it attributes that count to an allowed app.
+    this.refusedChangeCount = null;
     this.timer = setInterval(() => this._look(), 2000);
     if (this.timer.unref) this.timer.unref();
   }
@@ -141,11 +145,30 @@ class MeshClipQueue {
     let sample;
     try { sample = await this.readSample(allowed); } catch (_) { return; }
     if (!sample || !allowed()) return;
+    if (sample.refused === true) {
+      // The refused item is the baseline: the next allowed copy is new and queued. Its change
+      // count keeps it out of the queue if a later poll of the same item is no longer refused.
+      // This writer only moves the pin forward. A sample can be older than the copy the watcher
+      // has since refused (its reply read after that event, or the copy made during the read),
+      // and it is refused only for no longer being the attributed count: it must not take the
+      // pin off the newer copy. No change count is no identity, and leaves the pin. The watcher's
+      // writes (mac/mesh/clipboard.js onLocalCopy) need no such check: its events come in count
+      // order, and its lift is for the one count it has just attributed.
+      const count = sample.changeCount;
+      if (Number.isInteger(count) &&
+          (this.refusedChangeCount === null || count >= this.refusedChangeCount)) this.refusedChangeCount = count;
+      this.seen = '';
+      return;
+    }
     if (sample.remote === true) {
       this.seen ??= ''; // a baseline was observed without fetching its text
       return;
     }
     const { text } = sample;
+    if (Number.isInteger(sample.changeCount) && sample.changeCount === this.refusedChangeCount) {
+      this.seen = text; // the refused item itself, now allowed: still never queued
+      return;
+    }
     const previous = this.seen;
     this.seen = text;
     const otp = require('./otp.js');

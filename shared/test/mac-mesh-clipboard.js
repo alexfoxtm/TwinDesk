@@ -574,6 +574,223 @@ test('the Mesh away queue samples only a stable local item through helper downti
   assert.deepEqual(sent.map(item => item.text), [text]);
 });
 
+test('a refused away sample is a baseline, so the next allowed copy is queued once', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let info = { changeCount: 1, remote: false, concealed: false };
+  helper.request = async () => info;
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  clipboard.text = 'excluded note';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.excluded' });
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'the refused copy is never queued');
+
+  info = { changeCount: 2, remote: false, concealed: false };
+  clipboard.text = 'allowed one';
+  clip.onLocalCopy({ changeCount: 2, front: 'com.allowed' });
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed one'], 'the first allowed copy after a refused one is queued, not dropped');
+
+  info = { changeCount: 3, remote: false, concealed: false };
+  clipboard.text = 'allowed two';
+  clip.onLocalCopy({ changeCount: 3, front: 'com.allowed' });
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed one', 'allowed two'], 'each later allowed copy is queued once');
+});
+
+test('a refused away item stays out of the queue when the skip list changes', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  helper.request = async () => ({ changeCount: 1, remote: false, concealed: false });
+  clipboard.text = 'excluded note';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.excluded' });
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'the refused copy is never queued');
+
+  settings.clipboard.skipApps = ['com.other'];
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'the same pasteboard item is not queued after the list changes');
+
+  helper.request = async () => ({ changeCount: 2, remote: false, concealed: false });
+  clipboard.text = 'allowed note';
+  clip.onLocalCopy({ changeCount: 2, front: 'com.allowed' });
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed note'], 'the next allowed copy is still queued once');
+});
+
+test('one failed metadata read does not queue the item that was already the baseline', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let fail = false;
+  helper.request = async () => {
+    if (fail) { fail = false; throw new Error('helper: clipboardInfo timed out'); }
+    return { changeCount: 1, remote: false, concealed: false };
+  };
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  clipboard.text = 'copied before the device left';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.allowed' });
+  await clip.away._look(); // baseline
+  assert.equal(clip.away.seen, 'copied before the device left');
+
+  fail = true;
+  await clip.away._look(); // the metadata read fails once
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'a failed read marks no baseline, so the old item is not queued');
+});
+
+test('a copy the watcher refuses stays out of the queue when the skip list changes before the next look', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let info = { changeCount: 1, remote: false, concealed: false };
+  helper.request = async () => info;
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  clipboard.text = 'allowed baseline';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.allowed' });
+  await clip.away._look();
+  assert.equal(clip.away.seen, 'allowed baseline');
+
+  info = { changeCount: 2, remote: false, concealed: false };
+  clipboard.text = 'excluded note';
+  clip.onLocalCopy({ changeCount: 2, front: 'com.excluded' }); // the watcher refuses it before any look
+  settings.clipboard.skipApps = ['com.other'];
+  clip.applySettings();
+  clip.onLocalCopy({ changeCount: 2, front: 'com.allowed' }); // a repeat event for that count attributes nothing
+  await clip.away._look();
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'the copy refused while its app was listed is not queued after the list changes');
+
+  clip.onLocalCopy({ front: 'com.excluded' }); // a watcher event with no change count
+  assert.equal(clip.away.refusedChangeCount, 2, 'an event with no change count keeps the refusal it has');
+
+  info = { changeCount: 3, remote: false, concealed: false };
+  clipboard.text = 'allowed next';
+  clip.onLocalCopy({ changeCount: 3, front: 'com.allowed' });
+  await clip.away._look();
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed next'], 'the next new copy is queued once');
+  clip.away.destroy();
+});
+
+test('an allowed copy the away look reads before the watcher reports it is still queued', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let info = { changeCount: 1, remote: false, concealed: false };
+  helper.request = async () => info;
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  clipboard.text = 'baseline';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.allowed' });
+  await clip.away._look();
+
+  // clipboardInfo has the new count at once; the watcher reports it 0.25 to 0.5 s later.
+  info = { changeCount: 2, remote: false, concealed: false };
+  clipboard.text = 'allowed copy';
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'not queued before the watcher attributes it');
+  clip.onLocalCopy({ changeCount: 2, front: 'com.allowed' });
+  await clip.away._look();
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed copy'], 'queued once after an allowed app is attributed');
+
+  // The same order with a listed app stays out, also after the list changes.
+  info = { changeCount: 3, remote: false, concealed: false };
+  clipboard.text = 'excluded late';
+  await clip.away._look();
+  clip.onLocalCopy({ changeCount: 3, front: 'com.excluded' });
+  await clip.away._look();
+  settings.clipboard.skipApps = ['com.other'];
+  clip.applySettings();
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed copy'], 'a count attributed to a listed app stays pinned');
+  clip.away.destroy();
+});
+
+test('an away look that answers for an older copy does not move the refusal off the newer one', async () => {
+  for (const route of ['reply', 'read']) {
+    const { clip, clipboard, bus, helper, settings } = setup();
+    settings.clipboard.skipApps = ['com.excluded'];
+    clip.away.destroy();
+    clip.away.welcome('peer');
+    bus.setIds([]);
+    const meta = (changeCount) => ({ changeCount, remote: false, concealed: false });
+    let info = meta(1);
+    helper.request = async () => info;
+    const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+    const excludedCopy = () => {
+      info = meta(2);
+      clipboard.text = 'excluded note';
+      clip.onLocalCopy({ changeCount: 2, front: 'com.excluded' }); // the watcher pins 2
+    };
+
+    clipboard.text = 'allowed baseline';
+    clip.onLocalCopy({ changeCount: 1, front: 'com.allowed' });
+    await clip.away._look();
+    assert.equal(clip.away.seen, 'allowed baseline');
+
+    if (route === 'reply') {
+      // The reply for count 1 and the event for count 2 come in one stdout chunk: the event runs first.
+      let release;
+      helper.request = () => new Promise((resolve) => { release = () => resolve(meta(1)); });
+      const look = clip.away._look();
+      excludedCopy();
+      release();
+      await look;
+      helper.request = async () => info;
+    } else {
+      // The copy is made while the look reads the text of count 1.
+      const readText = clipboard.readText;
+      clipboard.readText = () => { clipboard.readText = readText; excludedCopy(); return clipboard.text; };
+      await clip.away._look();
+    }
+    assert.equal(clip.away.refusedChangeCount, 2, `${route}: the older count does not replace the watcher's pin`);
+
+    settings.clipboard.skipApps = ['com.other'];
+    clip.applySettings();
+    await clip.away._look();
+    await clip.away._look();
+    assert.deepEqual(queued(), [], `${route}: the excluded copy is not queued after the list changes`);
+
+    const readSample = clip.away.readSample;
+    clip.away.readSample = async () => ({ refused: true }); // a refusal with no change count
+    await clip.away._look();
+    clip.away.readSample = readSample;
+    assert.equal(clip.away.refusedChangeCount, 2, `${route}: a refusal with no change count keeps the pin`);
+
+    // A newer count the look refuses before the watcher reports it still takes the pin, and its
+    // first attribution to an app that is not listed still lifts it.
+    info = meta(3);
+    clipboard.text = 'allowed copy';
+    await clip.away._look();
+    assert.equal(clip.away.refusedChangeCount, 3, `${route}: a newer refused count replaces the pin`);
+    clip.onLocalCopy({ changeCount: 3, front: 'com.allowed' });
+    assert.equal(clip.away.refusedChangeCount, null, `${route}: an allowed attribution lifts it`);
+    await clip.away._look();
+    await clip.away._look();
+    assert.deepEqual(queued(), ['allowed copy'], `${route}: the allowed copy is queued once`);
+    clip.away.destroy();
+  }
+});
+
 test('a watcher-confirmed Handoff baseline allows the first new local copy into Mesh Recent', async () => {
   const { clip, clipboard, bus, helper } = setup();
   clip.away.destroy();
