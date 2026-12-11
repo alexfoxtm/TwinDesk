@@ -36,7 +36,8 @@ struct DropFilePictureTests {
     }
 
     // Deterministic noise: a 1500x1500 PNG is past the 5 MB limit and decodes.
-    static func noisePNG(_ w: Int, _ h: Int) -> Data {
+    // A TIFF of the same pixels is past it too (about 9 MB uncompressed).
+    static func noiseCGImage(_ w: Int, _ h: Int) -> CGImage {
         var px = [UInt32](repeating: 0, count: w * h)
         var s: UInt64 = 1
         for i in 0 ..< px.count {
@@ -51,13 +52,25 @@ struct DropFilePictureTests {
                                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
             fatalError("image")
         }
+        return cg
+    }
+
+    static func encode(_ cg: CGImage, as type: UTType) -> Data {
         let out = NSMutableData()
-        guard let dst = CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+        guard let dst = CGImageDestinationCreateWithData(out as CFMutableData, type.identifier as CFString, 1, nil) else {
             fatalError("destination")
         }
         CGImageDestinationAddImage(dst, cg, nil)
         guard CGImageDestinationFinalize(dst) else { fatalError("encode") }
         return out as Data
+    }
+
+    static func noisePNG(_ w: Int, _ h: Int) -> Data {
+        encode(noiseCGImage(w, h), as: .png)
+    }
+
+    static func noiseTIFF(_ w: Int, _ h: Int) -> Data {
+        encode(noiseCGImage(w, h), as: .tiff)
     }
 
     static func pictureOverLimitGoesAsJpeg() {
@@ -83,6 +96,35 @@ struct DropFilePictureTests {
         precondition(bytes.count < png.count, "smaller than the original")
         precondition(bytes[0] == 0xFF && bytes[1] == 0xD8, "JPEG bytes")
         print("PASS pictureOverLimitGoesAsJpeg")
+    }
+
+    static func tiffOverLimitGoesAsJpeg() {
+        testRoot = testBase.appendingPathComponent("file-tiff")
+        try? FileManager.default.removeItem(at: testRoot)
+        let core = Core()
+        let drop = prepare(core)
+        // Outside the FileInfo.image preview allowlist, but the encoder accepts it.
+        let tiff = noiseTIFF(1500, 1500)
+        precondition(tiff.count > Drop.maxFile, "fixture must exceed the limit, got \(tiff.count)")
+        precondition(tiff.count <= 64 * 1024 * 1024, "fixture must stay within the picture cap")
+        let source = testRoot.appendingPathComponent("scan.tiff")
+        try! tiff.write(to: source)
+        drop.postFiles(to: "mac-a", urls: [source])
+        precondition(waitUntil(drop, timeout: 60) { drop.view().contains { $0.file != nil } }, "a TIFF over 5 MB is sent as a JPEG that fits")
+        let item = drop.view().first { $0.file != nil }!
+        let file = item.file!
+        precondition(file.name == "scan.jpg", "renamed with a .jpg ending, got \(file.name)")
+        precondition(file.mime == "image/jpeg", "sent as JPEG, got \(file.mime)")
+        precondition(file.image, "still shows as a picture")
+        let bytes = try! Data(contentsOf: drop.fileURL(item)!)
+        precondition(Int64(bytes.count) == file.size, "stored size matches")
+        precondition(bytes.count <= Drop.maxFile, "fits the limit, got \(bytes.count)")
+        precondition(bytes.count < tiff.count, "smaller than the original")
+        precondition(bytes[0] == 0xFF && bytes[1] == 0xD8, "JPEG bytes")
+        guard let src = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(src) > 0 else {
+            preconditionFailure("posted JPEG decodes")
+        }
+        print("PASS tiffOverLimitGoesAsJpeg")
     }
 
     static func textOverLimitStaysTooLarge() {
@@ -133,6 +175,7 @@ struct DropFilePictureTests {
 
     static func main() {
         pictureOverLimitGoesAsJpeg()
+        tiffOverLimitGoesAsJpeg()
         textOverLimitStaysTooLarge()
         pictureOver64MBStaysTooLarge()
         unreadablePictureStaysCouldNotRead()
