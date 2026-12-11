@@ -8,7 +8,9 @@ const assert = require('assert');
 const { EventEmitter } = require('events');
 const P = require('../../../shared/protocol.js');
 const { DropSet } = require('../dropset.js');
-const { node, close, waitFor, pairPhone, helloPhone } = require('./lib/mesh.js');
+const { viewOf } = require('../hub.js');
+const { connectionOf } = require('../../../shared/asked-send.js');
+const { node, close, waitFor, pairPhone, helloPhone, rawConnect } = require('./lib/mesh.js');
 const { runTests } = require('../../../windows/mesh/test/lib/run.js');
 
 const T = P.T;
@@ -18,7 +20,7 @@ const test = (name, fn) => tests.push([name, fn]);
 // A Drop as ../drop.js is to the set: it takes an offer and answers on its own peer.
 function fakeDrop(peer) {
   const d = new EventEmitter();
-  Object.assign(d, { peer, recent: [], calls: [], offers: [] });
+  Object.assign(d, { peer, server: peer, recent: [], calls: [], offers: [] }); // server: the peer, as ../drop.js has it
   d.dragIn = { onDriven: () => d.calls.push('driven'), cancel: () => d.calls.push('drag cancel'), dragging: false };
   d.armDrag = () => d.calls.push('arm');
   d.release = async () => d.calls.push('release');
@@ -77,18 +79,72 @@ test('a file from the device that isn’t selected reaches its own Drop, and the
     set.expectBatch('paste-1');
     assert.ok(set.byId.get(p1.id).calls.includes('expect paste-1'));
 
-    // Photo backup: the expectation reaches every Drop (its batch id is new, so only the
-    // phone's will take it), and a child's completion is forwarded exactly, once.
-    set.expectBackup('bk1', '/Pictures/One/Camera');
+    // Photo backup: registered only on the phone that asked, on its own connection. Its
+    // completion is passed on exactly, once; another Drop's is not passed on at all.
+    const route = (id) => { const c = connectionOf(viewOf(A.hub.sessions.get(id))); return { deviceId: id, conn: c.conn }; };
+    assert.strictEqual(set.expectBackup('bk1', '/Pictures/One/Camera', route(p1.id)), true);
     assert.ok(set.byId.get(p1.id).calls.includes('expectBackup bk1 /Pictures/One/Camera'));
-    assert.ok(set.byId.get(p2.id).calls.includes('expectBackup bk1 /Pictures/One/Camera'));
+    assert.ok(!set.byId.get(p2.id).calls.some((c) => c.startsWith('expectBackup bk1')), 'only the asking phone registered');
+    assert.strictEqual(set.expectBackup('bk2', '/Pictures/Two/Camera', { deviceId: p2.id, conn: route(p1.id).conn }), false, 'another phone’s connection is not the owner');
+    assert.strictEqual(set.expectBackup('bk3', '/Pictures/One/Camera'), false, 'no unowned fallback');
+    assert.ok(!set.byId.get(p2.id).calls.some((c) => c.startsWith('expectBackup bk')), 'nothing reached the other Drop');
     const backups = [];
     set.on('backup', (b) => backups.push(b));
     const done = { batch: 'bk1', ok: true, placed: ['/Pictures/One/Camera/IMG_1.jpg'] };
-    set.byId.get(p2.id).emit('backup', done);
+    set.byId.get(p2.id).emit('backup', { ...done, batch: 'bk1' });
+    assert.deepStrictEqual(backups, [], 'another Drop’s completion is not passed on');
+    set.byId.get(p1.id).emit('backup', done);
     assert.deepStrictEqual(backups, [done], 'the completion is passed on as it was, from its own Drop');
+    set.byId.get(p1.id).emit('backup', done);
+    assert.deepStrictEqual(backups, [done], 'and only once');
     set.dragIn.isDriven = () => true;
     assert.strictEqual(set.isDriven(), true, 'kvm.js sets it on the set, every Drop asks it');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('a backup registration retires on its batch stop, the phone leaving, or a new connection', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const set = new DropSet({ hub: A.hub, server: A.server, make: fakeDrop });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a Drop for the phone');
+    const route = () => { const c = connectionOf(viewOf(A.hub.sessions.get(p1.id))); return { deviceId: p1.id, conn: c.conn }; };
+    const drop = set.byId.get(p1.id);
+    const backups = [];
+    set.on('backup', (b) => backups.push(b));
+
+    // The batch stopped (whole-batch cancel or route loss): its wait retires, and the stop still goes on.
+    const stops = [];
+    set.on('batchStopped', (b) => stops.push(b));
+    assert.strictEqual(set.expectBackup('bk1', '/Pictures/One/Camera', route()), true);
+    drop.emit('batchStopped', { batch: 'bk1', kind: 'backup' });
+    assert.deepStrictEqual(stops.map((b) => [b.batch, b.from]), [['bk1', p1.id]], 'the stop is passed on with its device');
+    drop.emit('backup', { batch: 'bk1', ok: true, placed: ['/Pictures/One/Camera/IMG_1.jpg'] });
+    assert.deepStrictEqual(backups, [], 'a stopped batch is not passed on');
+
+    // The phone leaves: its registration retires.
+    const old = route();
+    assert.strictEqual(set.expectBackup('bk2', '/Pictures/One/Camera', old), true);
+    p1.client.close();
+    await waitFor(() => !A.hub.sessions.get(p1.id)?.connected, 'the phone to leave');
+    drop.emit('backup', { batch: 'bk2', ok: true, placed: ['/Pictures/One/Camera/IMG_2.jpg'] });
+    assert.deepStrictEqual(backups, [], 'a registration is not passed on after its phone left');
+
+    // The same phone comes back on a new connection: the old one is no longer the owner.
+    const c = await rawConnect(A.port);
+    clients.push(c);
+    await helloPhone(c, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => A.hub.sessions.get(p1.id)?.connected, 'the phone back');
+    assert.strictEqual(set.expectBackup('bk3', '/Pictures/One/Camera', old), false, 'an old connection is not the owner');
+    assert.strictEqual(set.expectBackup('bk4', '/Pictures/One/Camera', route()), true);
+    drop.emit('backup', { batch: 'bk4', ok: true, placed: ['/Pictures/One/Camera/IMG_4.jpg'] });
+    assert.deepStrictEqual(backups.map((b) => b.batch), ['bk4'], 'the live connection’s batch is passed on');
   } finally {
     for (const c of clients) c.close();
     close(A);

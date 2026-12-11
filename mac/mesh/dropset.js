@@ -10,11 +10,13 @@
 // The set is also the single `drop` the rest of the app grew up with: what the pointer does (armDrag,
 // release, dragIn.onDriven) goes to the device driving us, else to all; cancelDrag and dragIn.cancel to
 // all; a paste we asked for (expectBatch) to the selected device; Recent is one list for every device;
-// view merges them. Events: 'change', 'batch' (with `from`: the device it came from), and
-// 'backup' (Photo backup's file, passed on exactly as its Drop emitted it).
+// view merges them. Events: 'change', 'batch' (with `from`: the device it came from), 'batchStopped'
+// (with `from`), and 'backup' (Photo backup's file, passed on exactly as its Drop emitted it, only from
+// the Drop it was registered on while that phone's connection is the one that asked).
 'use strict';
 
 const { EventEmitter } = require('events');
+const P = require('../../shared/protocol.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 const { connectionOf } = require('../../shared/asked-send.js');
 
@@ -25,9 +27,12 @@ class DropSet extends EventEmitter {
     Object.assign(this, { hub, server, make, partner });
     this.byId = new Map(); // device id -> Drop
     this.recent = []; // Recent: every device's, newest first (each Drop adds to this one list)
+    this.backups = new Map(); // batch -> {deviceId, conn, drop}: Photo backup's file, on the phone that asked
     this.isDriven = () => false;
     this.dragIn = this._dragFacade();
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
+    hub.bus.onPeer('closed', (id) => this._backupGone(id));
+    hub.bus.onPeer('forgotten', (id) => this._backupGone(id));
     for (const s of hub.sessions.list()) if (s.connected) this._ensure(s.id);
   }
 
@@ -41,10 +46,13 @@ class DropSet extends EventEmitter {
     d.on('change', () => this.emit('change'));
     d.on('pasteRouteChanged', () => this.emit('pasteRouteChanged'));
     d.on('batch', (b) => this.emit('batch', { ...b, from: id }));
-    d.on('batchStopped', (b) => this.emit('batchStopped', { ...b, from: id }));
-    // Photo backup's one file: the completion is forwarded as the Drop emitted it, so the
-    // receiver (shared/photo-backup.js) resolves its own batch from whichever device took it.
-    d.on('backup', (b) => this.emit('backup', b));
+    d.on('batchStopped', (b) => {
+      this._backupStopped(d, b);
+      this.emit('batchStopped', { ...b, from: id });
+    });
+    // Photo backup's one file: only the registered Drop's completion, while the phone's
+    // connection is still the one it asked over, goes on (as the Drop emitted it).
+    d.on('backup', (b) => this._backupDone(id, d, b));
     this.byId.set(id, d);
     peer.bind(id);
   }
@@ -64,8 +72,58 @@ class DropSet extends EventEmitter {
   cancelDrag() { for (const d of this.units) d.cancelDrag(); }
   // A paste or a file we asked the selected device for (the phone's Save as a document).
   expectBatch(...args) { const d = this.byId.get(this.hub.selectedId); if (d) d.expectBatch(...args); }
-  // Photo backup's one file: its batch id is new, so every device's Drop may take it (only the phone's will).
-  expectBackup(batch, dir) { for (const d of this.units) d.expectBackup(batch, dir); }
+  // Photo backup's one file, registered only on the Drop of the phone that asked, for the exact
+  // authenticated connection it asked over: route {deviceId, conn}, as connectionOf() gives.
+  // Without a live route nothing is registered (no unowned fallback), and no Drop takes it.
+  expectBackup(batch, dir, route) {
+    if (typeof batch !== 'string' || !batch) return false;
+    const d = this._backupUnit(route);
+    if (!d) return false;
+    this.backups.set(batch, { deviceId: route.deviceId, conn: route.conn, drop: d });
+    d.expectBackup(batch, dir);
+    return true;
+  }
+
+  // The Drop of the requesting phone, when that phone is connected and its current
+  // authenticated connection is the one the request names.
+  _backupUnit(route) {
+    const deviceId = route && route.deviceId;
+    const conn = route && route.conn;
+    if (typeof deviceId !== 'string' || !deviceId || !conn) return null;
+    const d = this.byId.get(deviceId);
+    const ctx = d && d.server && d.server.current;
+    if (!ctx || !P.isPhoneOs(ctx.os)) return null;
+    const current = connectionOf(ctx);
+    return current && current.conn === conn && current.deviceId === deviceId ? d : null;
+  }
+
+  _backupLive(p) {
+    const current = connectionOf(p.drop.server && p.drop.server.current);
+    return this.byId.get(p.deviceId) === p.drop && !!current
+      && current.conn === p.conn && current.deviceId === p.deviceId;
+  }
+
+  // One completion, from the registered Drop only, while its connection is still live: the
+  // batch retires either way, so a second or a late one goes nowhere.
+  _backupDone(id, d, b) {
+    const batch = b && b.batch;
+    const p = typeof batch === 'string' ? this.backups.get(batch) : null;
+    if (!p || p.deviceId !== id || p.drop !== d) return;
+    this.backups.delete(batch);
+    if (this._backupLive(p)) this.emit('backup', b);
+  }
+
+  // The batch stopped (whole-batch cancel or route loss): its wait retires.
+  _backupStopped(d, b) {
+    const p = b && typeof b.batch === 'string' ? this.backups.get(b.batch) : null;
+    if (p && p.drop === d) this.backups.delete(b.batch);
+  }
+
+  // The phone left or was forgotten: its registrations retire.
+  _backupGone(id) {
+    for (const [batch, p] of this.backups) if (p.deviceId === id) this.backups.delete(batch);
+  }
+
   busy() { return this.units.some((d) => d.busy()); }
   // Photos › Save / Files › Save (#239): each Drop takes it only from that phone's session.
   allowAsked(...args) { for (const d of this.units) d.allowAsked(...args); }
