@@ -12,6 +12,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
+const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -119,32 +120,46 @@ function phoneViewsFixture(phoneSettings = {}) {
   return { views, server, bridge, sent, opened, settings, peer };
 }
 
-// The live wiring in mac/main.js, evaluated — not a copy. Commenting the
-// registration out leaves no live line; a false && in its predicate stops the
-// call below. Both fail the tests that run it.
-function productionClickFn() {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  const live = src.split('\n').filter((l) => l.includes("notifs.on('click'")
-    && !l.trimStart().startsWith('//')
-    && !l.trimStart().startsWith('/*')
-    && !l.trimStart().startsWith('*'));
-  assert.equal(live.length, 1, 'exactly one live notifs click wiring in mac/main.js');
-  const line = live[0];
-  const arrow = line.indexOf('=>');
-  assert.notEqual(arrow, -1, 'the click wiring is an arrow handler');
-  let expr = line.slice(arrow + 2).trim();
-  assert.match(expr, /openNotified\(m\.app,\s*m\.appName\)/,
-    'the click passes that notification’s own package to openNotified');
-  expr = expr.replace(/;\s*$/, '');
-  assert.ok(expr.endsWith(')'), 'the click wiring ends with the on() closer');
-  expr = expr.slice(0, -1).trim();
-  return new Function('m', 'peer', 'svc', 'P', `return (${expr});`);
+// The click registration in mac/main.js, run as written: the whole line, not a
+// copy and not the text after its arrow. Two compile probes pin where the line
+// sits, then the line itself runs against a real Notifs. A registration that is
+// commented out, switched off by `false &&` or `if (false)`, or made on another
+// object adds no listener to Notifs, and the tests that wire it fail.
+// Not seen from one line: a statement elsewhere in main.js that stops control
+// reaching this line (an early return, an enclosing `if (false) {`), or one
+// that removes the listener afterwards. Those need main.js itself to run.
+function productionClickStatement() {
+  const file = path.join(__dirname, '..', 'main.js');
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  const hits = lines.flatMap((l, i) => (l.includes("notifs.on('click'") ? [i] : []));
+  assert.equal(hits.length, 1, 'exactly one line of mac/main.js registers the notifs click');
+  const at = hits[0];
+  // Compile only, the way node wraps a module; nothing of main.js runs here.
+  const compiles = (text) => {
+    const probe = lines.slice();
+    probe[at] = text;
+    try {
+      new vm.Script(Module.wrap(probe.join('\n')), { filename: file });
+      return true;
+    } catch (e) {
+      if (e instanceof SyntaxError) return false;
+      throw e;
+    }
+  };
+  assert.ok(compiles(lines[at]), 'mac/main.js compiles as it stands');
+  assert.ok(!compiles('@@'),
+    'the registration line is read as code: no comment or string around it');
+  assert.ok(compiles('const notifClickProbe = 0;'),
+    'the registration line is whole statements: nothing on the line above or below joins it');
+  return lines[at];
 }
 
-// Wire a Notifs click to a PhoneViews through the production expression.
-function wireProductionClick(notifs, peerServer, phoneViews) {
-  const run = productionClickFn();
-  notifs.on('click', (m) => run(m, peerServer, { phoneViews }, P));
+// Run the production registration against a Notifs and a PhoneViews.
+function wireProductionClick(notifs, peer, phoneViews) {
+  const before = notifs.listenerCount('click');
+  new Function('svc', 'peer', 'P', productionClickStatement())({ notifs, phoneViews }, peer, P);
+  assert.equal(notifs.listenerCount('click'), before + 1,
+    'the mac/main.js statement adds one click listener to Notifs');
 }
 
 test('a clicked phone notification carries the posting app', () => {
@@ -170,18 +185,20 @@ test('each notification click chooses its own posting app', () => {
   ], 'every click names the app that posted it');
 });
 
-test('mac main wires a notification click to openNotified', () => {
-  const run = productionClickFn();
+test('mac main registers the click that reaches openNotified', () => {
+  const f = fixture();
   const calls = [];
-  const peer = { current: { deviceId: 'phone-1', os: P.OS.ANDROID } };
-  const svc = { phoneViews: { openNotified: (pkg, name) => calls.push({ pkg, name }) } };
-  run({ app: 'com.example.calls', appName: 'Example Calls' }, peer, svc, P);
+  wireProductionClick(f.notifs, f.server, { openNotified: (pkg, name) => calls.push({ pkg, name }) });
+  f.post('n-calls', 'com.example.calls', 'Example Calls');
+  f.clickLatest();
   assert.deepStrictEqual(calls, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'the live wiring passes the clicked package to openNotified');
+    'the registered listener passes the clicked package to openNotified');
   calls.length = 0;
-  run({ app: 'com.example.calls', appName: 'Example Calls' }, { current: { os: P.OS.MAC } }, svc, P);
+  f.server.current = { deviceId: 'mac-2', os: P.OS.MAC };
+  f.clickLatest();
   assert.equal(calls.length, 0, 'a non-Android peer never reaches openNotified');
-  run({ app: 'com.example.calls', appName: 'Example Calls' }, { current: null }, svc, P);
+  f.server.current = null;
+  f.clickLatest();
   assert.equal(calls.length, 0, 'no peer never reaches openNotified');
 });
 
