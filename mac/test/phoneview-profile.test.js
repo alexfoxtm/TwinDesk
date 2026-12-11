@@ -39,7 +39,16 @@ class Window extends EventEmitter {
   isVisible() { return !!this.visible; }
   show() { this.visible = true; }
   focus() { this.focused = true; }
-  close() { this.closed = true; this.emit('closed'); }
+  // Electron: 'close' now, 'closed' after the page's beforeunload round trip. A prevented close
+  // leaves the window open, as a camera's does.
+  close() {
+    if (this.closing || this.closed) return;
+    this.closing = true;
+    const event = { defaultPrevented: false, preventDefault() { event.defaultPrevented = true; } };
+    this.emit('close', event);
+    if (event.defaultPrevented) { this.closing = false; return; }
+    setTimeout(() => { this.closed = true; this.emit('closed'); }, 5);
+  }
 }
 
 class Session extends EventEmitter {
@@ -191,10 +200,10 @@ test('Direct keeps personal, work and clone windows distinct through open, reuse
   await eventually(() => assert.ok(reopened.profileReady));
   oldWorkStub.fire('quit');
   assert.equal(reopened.win.closed, undefined);
-  assert.ok(workView.win.closed && workView.session.closed);
+  await eventually(() => assert.ok(workView.win.closed && workView.session.closed));
   assert.equal(reopened.appIdent, workView.appIdent);
   [...phoneViews.stubs.values()].find((stub) => stub.info.id.endsWith('#95')).fire('quit');
-  assert.equal(cloneView.win.closed, true);
+  await eventually(() => assert.equal(cloneView.win.closed, true));
   assert.equal(personal.win.closed, undefined);
   assert.deepEqual(commands.filter(({ command }) => command.startsWith('am start ')).map(({ command }) => command), [
     `am start --display ${personal.session.displayId} --windowingMode 1 -n ${comp}`,
@@ -206,7 +215,7 @@ test('Direct keeps personal, work and clone windows distinct through open, reuse
   assert.equal(f.peerMessages.some(({ t }) => t === P.T.PHONE_WAKE), false);
   assert.equal([workView, cloneView, reopened].some((v) => v.lockedAppDisplay || v.session.packageStarts), false);
   f.catalog(later);
-  assert.ok(reopened.win.closed);
+  await eventually(() => assert.ok(reopened.win.closed));
   assert.equal(personal.win.closed, undefined);
 });
 
@@ -227,9 +236,9 @@ for (const scope of ['Android', 'Mac']) {
     const sibling = scope === 'Mac' ? f.actions.phoneOpenApp(f.selection('95')) : null;
     if (scope === 'Android') f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, f.current.ws);
     else workView.win.close();
-    assert.equal(workView.win.closed, true);
     gate.resolve();
     assert.ok((await pending) === false, 'the request held across Close was cancelled');
+    await eventually(() => assert.equal(workView.win.closed, true));
     if (!sibling) assert.equal(f.phoneViews.views.size, 0);
     const fresh = await (sibling ?? f.actions.phoneOpenApp(f.selection('95')));
     await eventually(() => assert.ok(fresh.profileReady));
@@ -257,14 +266,62 @@ test('Mac Close retires an older concurrent open of the same profile, not a fres
   const starts = f.commands.filter(({ command }) => command.startsWith('am start ')).length;
   assert.equal(starts, 1);
   newer.win.close();
-  assert.equal(newer.win.closed, true);
   gate.resolve();
   assert.equal(await older, false, 'the open that started before the Close was retired');
-  assert.equal(f.phoneViews.views.size, 0);
+  await eventually(() => assert.equal(newer.win.closed, true));
+  await eventually(() => assert.equal(f.phoneViews.views.size, 0));
   assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, starts);
   const fresh = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(fresh.profileReady));
   assert.equal(f.phoneViews.views.size, 1);
+});
+
+test('A click that replaces a same-identity window whose session ended still opens a usable window', async (t) => {
+  const f = fixture(t);
+  const first = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(first.profileReady));
+  first.session.closed = true; // the session ended; its window has not finished closing
+  const second = await f.actions.phoneOpenApp(f.selection('12'));
+  assert.ok(second && typeof second === 'object' && second !== first);
+  assert.ok(second.profileLaunch.live(), 'the replacement is not retired by the window it replaces');
+  await eventually(() => assert.ok(f.phoneViews._profileUsable(second)));
+});
+
+test('reopenProfile keeps its replacement when the old window finishes closing during preflight', async (t) => {
+  const f = fixture(t);
+  const workView = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(workView.profileReady));
+  const gate = Promise.withResolvers();
+  let held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const pending = f.phoneViews.reopenProfile(workView);
+  await eventually(() => assert.ok(held));
+  await new Promise((resolve) => setTimeout(resolve, 20)); // the old window's 'closed' lands now
+  gate.resolve();
+  const reopened = await pending;
+  assert.ok(reopened && typeof reopened === 'object', 'reopen returned a view');
+  await eventually(() => assert.ok(reopened.profileReady));
+  assert.equal(f.phoneViews.views.size, 1);
+});
+
+test('Keep panel off retries a black profile window without retiring the replacement', async (t) => {
+  const f = fixture(t);
+  const workView = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(workView.profileReady));
+  workView.started = true;
+  workView.session.videoStarted = false; // started with no video: a black window
+  f.settings.phone.keepPanelOff = true;
+  f.phoneViews.panelPreferenceChanged();
+  await eventually(() => {
+    const views = [...f.phoneViews.views.values()];
+    assert.equal(views.length, 1);
+    assert.ok(views[0] !== workView && f.phoneViews._profileUsable(views[0]));
+  });
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, 2);
 });
 
 test('Android Close from the fallback socket cancels a profile open; an unrelated socket does not', async (t) => {
@@ -297,7 +354,7 @@ test('Android Close from the fallback socket cancels a profile open; an unrelate
   f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, alt);
   gate.resolve();
   assert.equal(await pending, false);
-  assert.equal(f.phoneViews.views.size, 0);
+  await eventually(() => assert.equal(f.phoneViews.views.size, 0));
   assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, 1);
 });
 
@@ -364,8 +421,7 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   await eventually(() => assert.equal(reads, 2));
   phoneViews.close(view.id);
   proceed.resolve();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.ok(view.session.closed);
+  await eventually(() => assert.ok(view.session.closed));
   assert.equal(commands.some(({ command }) => command.startsWith('am start ')), false);
 
   bridge.intercept = (command) => {
@@ -383,8 +439,8 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   await eventually(() => assert.ok(sibling.profileReady));
   f.setPair('forgotten');
   phoneViews.closeStaleProfiles(); // the pairing-store event calls this while the socket is still open
-  assert.ok(active.win.closed && sibling.win.closed);
-  assert.equal(phoneViews.views.size, 0);
+  await eventually(() => assert.ok(active.win.closed && sibling.win.closed));
+  await eventually(() => assert.equal(phoneViews.views.size, 0));
   assert.equal(phoneViews.stubs.size, 0);
   assert.equal(await actions.phoneOpenApp(f.selection('12')), false);
 

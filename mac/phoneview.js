@@ -568,6 +568,15 @@ class PhoneViews extends EventEmitter {
     }
   }
 
+  // Retire an identity once, when its window begins closing, so a pending open started before the
+  // Close cannot outlive it. Electron emits 'close' now and 'closed' after the page's beforeunload
+  // round trip; the flag makes the later event, and a programmatic close, one generation.
+  _endProfile(v) {
+    if (!v.profileLaunch || v.fenceRetired) return;
+    v.fenceRetired = true;
+    this._retireProfileFence(v.appIdent);
+  }
+
   _profileFence(ident) {
     return this.profileFences.get(identKey(ident)) || 0;
   }
@@ -600,7 +609,7 @@ class PhoneViews extends EventEmitter {
     const route = originalRoute || this.bridge.captureProfileRoute(peer);
     if (!route?.live()) return this._profileResult(originalRoute ? 'stale' : 'unsupported');
     const epoch = this.profileEpoch;
-    const fence = this._profileFence(ident);
+    let fence = this._profileFence(ident);
     const findOpen = () => [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
     const existing = findOpen();
     // Once preflight is checking a window for reuse, closing it ends that request.
@@ -616,7 +625,10 @@ class PhoneViews extends EventEmitter {
       if (this._profileUsable(open)) this._showApp(open);
       return open;
     }
-    if (open) this.close(open.id);
+    if (open) {
+      this.close(open.id);
+      fence = this._profileFence(ident); // this request's own replacement is not a newer Close
+    }
     try {
       return this._openAppWindow(ident.pkg, row.name, { appIdent: ident,
         profileLaunch: Object.freeze({ request, preflight, route, live, maker: this.phone.info?.maker }) });
@@ -855,6 +867,7 @@ class PhoneViews extends EventEmitter {
     const v = this.views.get(id);
     if (!v || !v.win || v.win.isDestroyed()) return;
     v.ending = true;
+    this._endProfile(v);
     stopIPad(v, 'off', quitting);
     v.win.close();
   }
@@ -924,7 +937,7 @@ class PhoneViews extends EventEmitter {
     if (kind === 'app') {
       for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitAppPhone(v));
     }
-    if (profileLaunch) win.on('close', () => { v.ending = true; });
+    if (profileLaunch) win.on('close', () => { v.ending = true; this._endProfile(v); });
     if (kind === 'screen') {
       const refit = () => {
         if (v.size && (v.ios || v.usb || require('../shared/appturn.js').autoRotate(this.getSettings()))) this._fitScreen(v, v.size);
@@ -949,7 +962,7 @@ class PhoneViews extends EventEmitter {
       win.on('show', () => this.emit('change'));
     }
     win.on('closed', () => {
-      if (profileLaunch) { v.ending = true; this._retireProfileFence(v.appIdent); }
+      if (profileLaunch) { v.ending = true; this._endProfile(v); }
       if (v.swipeTimer) clearInterval(v.swipeTimer);
       if (this.appPanel.remove(v)) this._sendOpts();
       if (v.screenOff && v.session && !v.session.closed) {
