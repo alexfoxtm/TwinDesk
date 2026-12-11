@@ -248,6 +248,8 @@
     const clock = (at) => (UI.clock ? UI.clock(at) : new Date(at).toLocaleDateString());
 
     function clipBubble(h, i, s) {
+      // This row's dir, the same test as clipRecipientLabel. That helper's `out` stays local to it.
+      const out = h.dir === 'out';
       const label = UI.clipRecipientLabel(h, UI.peer(s).name);
       const kids = [el('div', { class: 'hub-from', text: label })];
       if (h.image && h.image.thumb) kids.push(el('img', { class: 'hub-pic', src: h.image.thumb, alt: '' }));
