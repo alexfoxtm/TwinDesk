@@ -75,7 +75,8 @@ final class History {
         let at = postedAt > 0 && postedAt <= receivedAt ? postedAt : receivedAt
         if save { load() }
         if !id.isEmpty { notifList.removeAll { $0.nid == id } }
-        notifList.insert(Entry(at: at, text: String(body.prefix(2000)), app: app, title: title, nid: id), at: 0)
+        let index = notifList.firstIndex { $0.at <= at } ?? notifList.endIndex
+        notifList.insert(Entry(at: at, text: String(body.prefix(2000)), app: app, title: title, nid: id), at: index)
         if notifList.count > History.max { notifList.removeLast(notifList.count - History.max) }
         write()
     }
@@ -100,7 +101,7 @@ final class History {
                 var seen = Set(list.map(\.id))
                 list += kept.filter { seen.insert($0.id).inserted }
                 list.sort { $0.at > $1.at }
-                if what == "clip" { clipList = list } else { notifList = list }
+                if what == "clip" { clipList = list } else { notifList = Array(list.prefix(History.max)) }
             } catch { self.error = tr("The saved history couldn’t be opened") }
         }
         prune()

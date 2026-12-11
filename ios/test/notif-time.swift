@@ -35,6 +35,21 @@ struct NotifTimeTest {
         core.history.setDays(7)
         check(core.history.notifs().map(\.nid) == ["delayed"], "seven-day pruning uses the desktop post time")
 
+        let recentStart = (Int64(now) - 2) * 1_000
+        let recentIDs = (0..<999).map { "recent-\($0)" }
+        for (offset, id) in recentIDs.enumerated() {
+            _ = receive(id, at: recentStart + Int64(offset))
+        }
+        let newestFirst = Array(recentIDs.reversed())
+        _ = receive("late-in-window", at: recentStart - 1)
+        let capped = newestFirst + ["late-in-window"]
+        check(core.history.notifs().map(\.nid) == capped, "late post sorts behind newer posts and displaces the oldest at capacity")
+        _ = receive("late-expired", at: expiredMillis)
+        core.history.setDays(7)
+        check(core.history.notifs().map(\.nid) == capped, "expired late post leaves all 1,000 retained posts in order")
+        _ = receive("equal-time", at: recentStart + Int64(recentIDs.count - 1))
+        check(core.history.notifs().map(\.nid) == ["equal-time"] + newestFirst, "equal post times keep the latest arrival first")
+
         let invalid: [(String, Any?)] = [
             ("missing", nil), ("null", NSNull()), ("string", String(postedMillis)), ("boolean", true),
             ("zero", 0), ("negative", -1), ("NaN", Double.nan), ("infinite", Double.infinity),
@@ -47,7 +62,7 @@ struct NotifTimeTest {
             check(stored.map { before...after ~= $0 } ?? false, "\(id) falls back to receive time")
         }
         if failures > 0 { exit(1) }
-        print("PASS: notification history timestamp and receive-time fallback")
+        print("PASS: notification history timestamps, ordering, cap and receive-time fallback")
     }
 }
 
