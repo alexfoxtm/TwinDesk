@@ -10,7 +10,7 @@ const { clipboard } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const { ClipImages, trimPictures } = require('../shared/clipimage.js');
-const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory } = require('./clipboard-history.js');
+const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('./clipboard-history.js');
 const { ClipQueue } = require('../shared/clipqueue.js');
 const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
@@ -374,7 +374,7 @@ class Clipboard extends EventEmitter {
   }
 
   clearHistory() {
-    this.history = [];
+    this.history = clearUnpinned(this.history);
     this.emit('change');
   }
 
