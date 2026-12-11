@@ -18,8 +18,8 @@ struct NotifTimeTest {
             FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
         }
 
-        func receive(_ id: String, at: Any?) -> Double? {
-            var message: JSON = ["id": id]
+        func receive(_ id: String, at: Any?, title: String = "") -> Double? {
+            var message: JSON = ["id": id, "title": title]
             message["at"] = at
             check(notifs.onMessage(Proto.T.notif, message), "handle \(id)")
             return core.history.notifs().first { $0.nid == id }?.at
@@ -47,8 +47,23 @@ struct NotifTimeTest {
         _ = receive("late-expired", at: expiredMillis)
         core.history.setDays(7)
         check(core.history.notifs().map(\.nid) == capped, "expired late post leaves all 1,000 retained posts in order")
-        _ = receive("equal-time", at: recentStart + Int64(recentIDs.count - 1))
-        check(core.history.notifs().map(\.nid) == ["equal-time"] + newestFirst, "equal post times keep the latest arrival first")
+        let newestMillis = recentStart + Int64(recentIDs.count - 1)
+        _ = receive("equal-time", at: newestMillis)
+        let tiedOrder = ["equal-time"] + newestFirst
+        check(core.history.notifs().map(\.nid) == tiedOrder, "equal post times keep the latest arrival first")
+
+        let reusedID = newestFirst[0]
+        _ = receive(reusedID, at: expiredMillis, title: "expired replacement")
+        core.history.setDays(7)
+        check(core.history.notifs().map(\.nid) == tiedOrder, "an expired arrival with a reused ID leaves all 1,000 retained posts in order")
+
+        let replacementOrder = [reusedID, "equal-time"] + newestFirst.dropFirst()
+        _ = receive(reusedID, at: newestMillis, title: "equal replacement")
+        check(core.history.notifs().map(\.nid) == replacementOrder && core.history.notifs().first?.title == "equal replacement",
+              "an equal-time arrival replaces its ID and leads the tie")
+        let newerTime = receive(reusedID, at: newestMillis + 1, title: "newer replacement")
+        check(core.history.notifs().map(\.nid) == replacementOrder && core.history.notifs().first?.title == "newer replacement"
+              && newerTime == Double(newestMillis + 1) / 1_000, "a newer arrival replaces its ID with the new post time")
 
         let invalid: [(String, Any?)] = [
             ("missing", nil), ("null", NSNull()), ("string", String(postedMillis)), ("boolean", true),
@@ -62,7 +77,7 @@ struct NotifTimeTest {
             check(stored.map { before...after ~= $0 } ?? false, "\(id) falls back to receive time")
         }
         if failures > 0 { exit(1) }
-        print("PASS: notification history timestamps, ordering, cap and receive-time fallback")
+        print("PASS: notification history timestamps, ordering, cap, ID replacement and receive-time fallback")
     }
 }
 

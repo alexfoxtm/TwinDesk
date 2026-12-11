@@ -74,7 +74,10 @@ final class History {
         // Future timestamps would extend retention beyond the window measured from receipt.
         let at = postedAt > 0 && postedAt <= receivedAt ? postedAt : receivedAt
         if save { load() }
-        if !id.isEmpty { notifList.removeAll { $0.nid == id } }
+        if !id.isEmpty {
+            guard !notifList.contains(where: { $0.nid == id && $0.at > at }) else { return }
+            notifList.removeAll { $0.nid == id }
+        }
         let index = notifList.firstIndex { $0.at <= at } ?? notifList.endIndex
         notifList.insert(Entry(at: at, text: String(body.prefix(2000)), app: app, title: title, nid: id), at: index)
         if notifList.count > History.max { notifList.removeLast(notifList.count - History.max) }
