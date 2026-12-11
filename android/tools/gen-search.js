@@ -43,25 +43,38 @@ function skipBlockComment(code, i) {
   return code.length;
 }
 
+// The index of the last character of the string, char literal or comment that starts at i, or -1
+// when none starts there. Every scanner below skips non-code through this one function, so they
+// agree on where code is. With marks, each comment it skips, including one inside a string's
+// ${...}, is added as [first, last].
+function skipToken(code, i, marks) {
+  const c = code[i];
+  let end = -1;
+  if (c === '"') return skipString(code, i, marks);
+  if (c === "'") {
+    for (end = i + 1; end < code.length; end++) {
+      if (code[end] === '\\') end++;
+      else if (code[end] === "'") return end;
+    }
+    return code.length;
+  }
+  if (c === '/' && code[i + 1] === '/') {
+    end = code.indexOf('\n', i);
+    end = (end < 0 ? code.length : end) - 1;
+  } else if (c === '/' && code[i + 1] === '*') end = Math.min(skipBlockComment(code, i), code.length - 1);
+  if (end >= 0 && marks) marks.push([i, end]);
+  return end;
+}
+
 // The index of the } that closes the ${...} expression at i (code[i] is {). Inside it Kotlin is
 // code again, so strings, char literals and comments are skipped until the matching brace.
-function skipTemplate(code, i) {
+function skipTemplate(code, i, marks) {
   let depth = 0;
   for (; i < code.length; i++) {
-    const c = code[i];
-    if (c === '"') i = skipString(code, i);
-    else if (c === "'") {
-      for (i++; i < code.length; i++) {
-        if (code[i] === '\\') i++;
-        else if (code[i] === "'") break;
-      }
-    } else if (c === '/' && code[i + 1] === '/') {
-      i = code.indexOf('\n', i);
-      if (i < 0) return code.length;
-    } else if (c === '/' && code[i + 1] === '*') {
-      i = skipBlockComment(code, i);
-    } else if (c === '{') depth++;
-    else if (c === '}' && !--depth) return i;
+    const end = skipToken(code, i, marks);
+    if (end >= 0) i = end;
+    else if (code[i] === '{') depth++;
+    else if (code[i] === '}' && !--depth) return i;
   }
   return code.length;
 }
@@ -74,7 +87,7 @@ function templateAt(code, i, n) {
   return j - i >= n && code[j] === '{' ? j : -1;
 }
 
-function skipString(code, i) {
+function skipString(code, i, marks) {
   // The dollars just before the opening quote; outside a string they can only be its prefix.
   let n = 0;
   while (code[i - 1 - n] === '$') n++;
@@ -84,7 +97,7 @@ function skipString(code, i) {
     for (i += 3; i < code.length; i++) {
       if (code[i] === '$') {
         const open = templateAt(code, i, n);
-        if (open >= 0) i = skipTemplate(code, open);
+        if (open >= 0) i = skipTemplate(code, open, marks);
         else while (code[i + 1] === '$') i++;
       } else if (code.startsWith('"""', i)) return i + 2;
     }
@@ -94,39 +107,25 @@ function skipString(code, i) {
     if (code[i] === '\\') i++;
     else if (code[i] === '$') {
       const open = templateAt(code, i, n);
-      if (open >= 0) i = skipTemplate(code, open);
+      if (open >= 0) i = skipTemplate(code, open, marks);
       else while (code[i + 1] === '$') i++;
     } else if (code[i] === '"') return i;
   }
   return i;
 }
 
-// Kotlin code without its comments. Strings stay as they are, and a comment becomes spaces of the
-// same length, so every index still points at the same character as in the original.
+// Kotlin code without its comments, also those inside a string's ${...}. Strings and char literals
+// stay as they are, and a comment becomes spaces of the same length (newlines kept), so every
+// index still points at the same character as in the original.
 function stripComments(code) {
-  let out = '';
+  const marks = [];
   for (let i = 0; i < code.length; i++) {
-    const c = code[i];
-    if (c === '"') {
-      const end = skipString(code, i);
-      out += code.slice(i, end + 1);
-      i = end;
-    } else if (c === '/' && code[i + 1] === '/') {
-      let end = code.indexOf('\n', i);
-      if (end < 0) end = code.length;
-      out += ' '.repeat(end - i);
-      i = end - 1;
-    } else if (c === '/' && code[i + 1] === '*') {
-      let depth = 1, j = i + 2;
-      for (; j < code.length && depth; j++) {
-        if (code[j] === '/' && code[j + 1] === '*') { depth++; j++; }
-        else if (code[j] === '*' && code[j + 1] === '/') { depth--; j++; }
-      }
-      out += code.slice(i, j).replace(/[^\n]/g, ' ');
-      i = j - 1;
-    } else out += c;
+    const end = skipToken(code, i, marks);
+    if (end >= 0) i = end;
   }
-  return out;
+  const out = code.split('');
+  for (const [a, b] of marks) for (let k = a; k <= b && k < out.length; k++) if (out[k] !== '\n') out[k] = ' ';
+  return out.join('');
 }
 
 // Kotlin's functions and their bodies (braces matched outside strings and comments).
@@ -139,9 +138,10 @@ function functions(code) {
     let depth = 1; // the parameter list
     for (; i < code.length && depth; i++) {
       const c = code[i];
-      if (c === '(') depth++;
+      const end = skipToken(code, i);
+      if (end >= 0) i = end;
+      else if (c === '(') depth++;
       else if (c === ')') depth--;
-      else if (c === '"') i = skipString(code, i);
     }
     while (i < code.length && code[i] !== '{' && code[i] !== '=' && code[i] !== '\n') i++;
     if (code[i] !== '{') continue;
@@ -149,9 +149,8 @@ function functions(code) {
     depth = 0;
     for (; i < code.length; i++) {
       const c = code[i];
-      if (c === '"') { i = skipString(code, i); continue; }
-      if (c === '/' && code[i + 1] === '/') { i = code.indexOf('\n', i); if (i < 0) i = code.length; continue; }
-      if (c === '/' && code[i + 1] === '*') { i = code.indexOf('*/', i) + 1; continue; }
+      const end = skipToken(code, i);
+      if (end >= 0) { i = end; continue; }
       if (c === '{') depth++;
       else if (c === '}' && !--depth) break;
     }
@@ -169,9 +168,8 @@ function close(code, i) {
   let depth = 0;
   for (; i < code.length; i++) {
     const c = code[i];
-    if (c === '"') { i = skipString(code, i); continue; }
-    if (c === '/' && code[i + 1] === '/') { i = code.indexOf('\n', i); if (i < 0) return code.length; continue; }
-    if (c === '/' && code[i + 1] === '*') { i = code.indexOf('*/', i) + 1; continue; }
+    const end = skipToken(code, i);
+    if (end >= 0) { i = end; continue; }
     if (c === open) depth++;
     else if (c === shut && !--depth) return i;
   }
