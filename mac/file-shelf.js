@@ -61,6 +61,10 @@ class FileShelf {
     this.closed = false;
     this.lastSent = '';
     wire();
+    // The items, and so the edge mark, follow Recent whether or not the window is open: a file
+    // received before it ever opened still leaves the mark, and closing it does not take the mark away.
+    this.drop?.on('change', this.onChange);
+    this._publish();
   }
 
   _candidates() {
@@ -147,6 +151,7 @@ class FileShelf {
   }
 
   _publish() {
+    if (this.closed) return;
     if (!this.win || this.win.isDestroyed()) {
       this._snapshot();
       this._updateEdge();
@@ -183,22 +188,20 @@ class FileShelf {
     this.lastSent = '';
     const contentsId = win.webContents.id;
     shelves.set(contentsId, this);
-    this.drop?.on('change', this.onChange);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
     win.once('ready-to-show', () => { if (this.win === win && !win.isDestroyed()) win.show(); });
     win.once('closed', () => {
       shelves.delete(contentsId);
-      this.drop?.removeListener('change', this.onChange);
       if (this.win === win) this.win = null;
-      this.items.clear();
-      this._updateEdge();
+      this._publish();
     });
     win.loadFile(path.join(__dirname, 'file-shelf.html')).catch(() => { if (!win.isDestroyed()) win.close(); });
   }
 
   shutdown() {
     this.closed = true;
+    this.drop?.removeListener('change', this.onChange);
     this.items.clear();
     if (this.edge && !this.edge.isDestroyed()) this.edge.destroy();
     this.edge = null;

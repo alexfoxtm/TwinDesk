@@ -617,10 +617,14 @@ function applyShelfWatch() {
 
 // Menu bar: the app mark as a template icon; its menu by kind (shared/traymenu.js), only connecting
 // while nothing is connected.
+// Kept for the whole run, not just while its window is open: the edge mark follows Recent too.
+function ensureFileShelf() {
+  if (!svc || modulesAtStart.includes('files')) return null;
+  return (fileShelf ||= new (require('../file-shelf').FileShelf)({ drop: svc.drop, t }));
+}
+
 function showFileShelf() {
-  if (!svc || modulesAtStart.includes('files')) return;
-  fileShelf ||= new (require('../file-shelf').FileShelf)({ drop: svc.drop, t });
-  fileShelf.show();
+  ensureFileShelf()?.show();
 }
 
 function updateTray() {
@@ -868,6 +872,7 @@ app.whenReady().then(() => {
   hub.consent = consent; // sound and the pointer read each device's own pair from the hub (shared/sound-mesh.js, kvm.js)
   svc = startServices({ server: peer, getSettings: () => settings, pushState, onHelperReady: refreshPermissions,
     onSpaceInvalidated: () => web?.hub._refreshScreenDesktops(100), hub, mesh, layoutSync, selfName: () => id.macName, consent });
+  ensureFileShelf(); // its edge mark follows files received even before the shelf window opens
   consent.on('change', () => { // a device's pair: its policies (and its Terminal key) again
     svc.clipboard.applySettings();
     svc.notifs.applySettings();

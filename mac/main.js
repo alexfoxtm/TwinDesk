@@ -692,10 +692,14 @@ function applyShelfWatch() {
 let trayKey = '';
 let trayPct = '';
 let lastTrayTitle = '';
+// Kept for the whole run, not just while its window is open: the edge mark follows Recent too.
+function ensureFileShelf() {
+  if (!svc || modulesAtStart.includes('files')) return null;
+  return (fileShelf ||= new (require('./file-shelf').FileShelf)({ drop: svc.drop, t }));
+}
+
 function showFileShelf() {
-  if (!svc || modulesAtStart.includes('files')) return;
-  fileShelf ||= new (require('./file-shelf').FileShelf)({ drop: svc.drop, t });
-  fileShelf.show();
+  ensureFileShelf()?.show();
 }
 
 function updateTrayTitle() {
@@ -878,6 +882,7 @@ app.whenReady().then(() => {
       ? !link.stopped && link.hosts.find((it) => it.id === ctx.deviceId)
       : pairing.paired.find((it) => it.id === ctx.deviceId),
   });
+  ensureFileShelf(); // its edge mark follows files received even before the shelf window opens
   const checkClipboardPair = () => svc.clipboard.checkQueuePair();
   link.on('change', checkClipboardPair);
   pairing.on('change', checkClipboardPair);

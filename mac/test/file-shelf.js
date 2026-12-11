@@ -21,7 +21,7 @@ test('shelf presents bounded saved files and native drag or reveal only for its 
   try {
     for (let i = 0; i < 12; i++) { const file = path.join(dir, `file-${i}.txt`); fs.writeFileSync(file, 'fixture'); drop.recent.push({ path: file, ok: true }); }
     const shelf = new FileShelf({ drop });
-    assert.equal(drop.listenerCount('change'), 0);
+    assert.equal(drop.listenerCount('change'), 1, 'items follow Recent from construction, open or not');
     shelf.show();
     assert.equal(drop.listenerCount('change'), 1);
     const state = read(shelf);
@@ -87,6 +87,32 @@ test('the edge mark is shown while the shelf holds a file and gone when it is em
     drop.recent = [];
     shelf.refresh();
     assert.equal(shelf.edge.isVisible(), false, 'the mark leaves with the last file');
+  } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the edge mark follows files with the shelf window closed', () => {
+  const dir = tmp();
+  const drop = new EventEmitter();
+  drop.recent = [];
+  const file = path.join(dir, 'arrived.txt');
+  fs.writeFileSync(file, 'arrived');
+  const shelf = new FileShelf({ drop });
+  try {
+    assert.equal(shelf.edge, null, 'nothing received, no mark');
+    drop.recent = [{ path: file, ok: true }];
+    drop.emit('change');
+    assert.ok(shelf.edge, 'a file received before the window ever opened leaves a mark');
+    assert.equal(shelf.edge.isVisible(), true);
+    shelf.show();
+    shelf.win.close();
+    assert.equal(shelf.win, null);
+    shelf.refresh(); // a peer disconnect or another unrelated event while closed
+    assert.equal(shelf.edge.isVisible(), true, 'closing the shelf window keeps the mark while the file is available');
+    drop.recent = [];
+    drop.emit('change');
+    assert.equal(shelf.edge.isVisible(), false, 'the mark leaves with the last file, without another event');
+    shelf.refresh(); // the same unrelated event over an empty shelf
+    assert.equal(shelf.edge && shelf.edge.isVisible(), false, 'an unrelated event does not turn the mark on over an empty shelf');
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
