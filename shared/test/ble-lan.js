@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { BleHost } = require('../blepipe.js');
 const P = require('../protocol.js');
 
-const platforms = ['mac', 'windows', 'linux'];
+const platforms = ['mac'];
 // As in fx2-welcome.js, use ws from whichever desktop has its dependencies installed.
 process.env.NODE_PATH = [process.env.NODE_PATH, ...platforms.map((p) => path.join(__dirname, '../..', p, 'node_modules'))].filter(Boolean).join(path.delimiter);
 require('module').Module._initPaths();

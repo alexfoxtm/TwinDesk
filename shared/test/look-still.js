@@ -72,13 +72,13 @@ doc.visibilitychange();
 assert.ok(!classes.has('still'));
 assert.strictEqual(breathe.playState, 'running');
 
-for (const page of ['windows/mesh/app.html', 'windows/app.html', 'linux/mesh/app.html', 'linux/app.html', 'mac/mesh/control.html', 'mac/control.html']) {
+for (const page of ['mac/mesh/control.html', 'mac/control.html']) {
   const html = fs.readFileSync(path.join(__dirname, '..', '..', page), 'utf8');
   assert.ok(html.includes('look-early.js'), page + ' loads look-early.js');
 }
 
 // The kits: a hint or note set to the text it has doesn't touch the DOM.
-for (const kit of ['windows/ui-kit.js', 'linux/ui-kit.js', 'mac/control.js']) {
+for (const kit of ['mac/control.js']) {
   const src = fs.readFileSync(path.join(__dirname, '..', '..', kit), 'utf8');
   assert.ok(/if \(hintEl\.textContent !== text\) hintEl\.textContent = text;/.test(src), kit + ': setHint leaves the same text');
   assert.ok(/if \(n\.textContent !== v\) n\.textContent = v;/.test(src), kit + ': note.set leaves the same text');

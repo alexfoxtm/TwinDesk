@@ -23,28 +23,6 @@ test('applying a terminal key updates only the paired peer line and disables for
   const expected = 'no-agent-forwarding,no-X11-forwarding,no-port-forwarding ' + key + ' macshare:fixture-peer';
   const digest = line => crypto.createHash('sha256').update(line).digest('hex');
 
-  for (const platform of ['linux', 'windows']) {
-    const Sshd = require('../../' + platform + '/sshd.js');
-    fs.writeFileSync(keys, [unmanaged, old, otherPeer, ''].join('\n'));
-    const settings = { terminal: { allowMac: true, installedKey: digest(old) } };
-    let saves = 0;
-    const daemon = Object.assign(Object.create(Sshd.prototype), {
-      settings,
-      link: { snapshot: () => ({ session: { id: 'fixture-peer' } }) },
-      isAdmin: false, pending: new Map(), onChange() {},
-      service: 'running',
-      refresh() {},
-      _info(id, enabled) { assert.equal(id, "fixture-peer"); assert.equal(enabled, true); },
-      save() { saves++; },
-    });
-
-    await daemon._onKey({ pub: key }, "fixture-peer");
-    assert.equal(fs.readFileSync(keys, 'utf8'), [unmanaged, otherPeer, expected, ''].join('\n'), platform);
-    assert.equal(settings.terminal.installedKey, digest(expected), platform);
-    await daemon.apply();
-    assert.equal(saves, 1, platform);
-    if (process.platform !== 'win32' && platform === 'linux') assert.equal(fs.statSync(keys).mode & 0o777, 0o600);
-  }
 
   const { Terminal } = require('../../mac/terminal.js');
   const mark = ' alexfoxtm-twindesk:fixture-peer';

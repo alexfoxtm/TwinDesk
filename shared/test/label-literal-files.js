@@ -8,8 +8,7 @@ const vm = require('node:vm');
 const { create } = require('../i18n');
 
 const root = path.join(__dirname, '../..');
-const entries = ['mac/control.html', 'mac/mesh/control.html', 'windows/app.html',
-  'windows/mesh/app.html', 'linux/app.html', 'linux/mesh/app.html'];
+const entries = ['mac/control.html', 'mac/mesh/control.html'];
 const I18n = create('zh-CN');
 const t = I18n.t;
 const me = 'Studio {name} $&';
@@ -125,7 +124,7 @@ test('A device named {me} keeps its name in the Windows and Linux Files row labe
     const render = def.build(page, page);
     UI.webDev = 'w1';
     render({ web: { cfg: {}, devices: [{ id: 'w1', name: '{me}', online: true, allow: {} }] } });
-    UI.fillTree(page); // what windows/app.js and linux/app.js run after a page's render
+    UI.fillTree(page);
     const expected = t('Receive files from {name}', { name: '{me}' });
     assert.notEqual(expected, 'Receive files from {me}', entry + ' has a Chinese label');
     const [label] = page.querySelectorAll('span').filter((span) => span.className === 'label'

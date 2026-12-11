@@ -128,12 +128,10 @@ async function main() {
   policy.clear();
 
   const wiredFiles = [
-    'mac/wired.js', 'linux/wired.js', 'windows/wired.js',
-    'mac/mesh/wired.js', 'linux/mesh/wired.js', 'windows/mesh/wired.js',
+    'mac/wired.js', 'mac/mesh/wired.js',
   ];
   const bridgeFiles = [
-    'mac/phone-bridge.js', 'linux/phone-bridge.js', 'windows/phone-bridge.js',
-    'mac/mesh/phone-bridge.js', 'linux/mesh/phone-bridge.js', 'windows/mesh/phone-bridge.js',
+    'mac/phone-bridge.js', 'mac/mesh/phone-bridge.js',
   ];
   for (const rel of wiredFiles) {
     const opened = openWired(rel);

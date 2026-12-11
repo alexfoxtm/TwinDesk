@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { startDebug } = require('../../../shared/debug-start.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 const lib = require('./lib/mesh.js');
 const { close, waitFor, pair } = lib;
 

@@ -117,18 +117,20 @@ object Search {
     }
 
     // The pages shown now (Tab name to its English title) and the entries on them.
-    fun items(pages: List<Pair<String, String>>): List<Item> {
+    fun items(pages: List<Pair<String, String>>, unlockAvailable: Boolean): List<Item> {
         val names = pages.toMap()
         return pages.map { (id, en) -> Item(en, tr(en), id, id, "", "", true) } +
-            (SearchIndex.ENTRIES + SearchIndex.SETTINGS).filter { it.page in names }.map { Item(it.en, it.title(), it.k, it.page, it.dir, tr(names[it.page] ?: ""), false) }
+            (SearchIndex.ENTRIES + SearchIndex.SETTINGS)
+                .filter { it.page in names && (it.en != "Biometric unlock" || unlockAvailable) }
+                .map { Item(it.en, it.title(), it.k, it.page, it.dir, tr(names[it.page] ?: ""), false) }
     }
 }
 
 // The search page, over everything: the field (focused), then what's found; a tap opens its page.
 @Composable
-fun SearchScreen(pages: List<Pair<String, String>>, go: (String) -> Unit) {
+fun SearchScreen(pages: List<Pair<String, String>>, unlockAvailable: Boolean, go: (String) -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
-    val items = remember(pages) { Search.items(pages) }
+    val items = remember(pages, unlockAvailable) { Search.items(pages, unlockAvailable) }
     val found = remember(q, items) { Search.match(q, items).take(20) }
     val focus = remember { FocusRequester() }
     val close = { Search.open.value = false }

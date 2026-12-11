@@ -2409,4 +2409,4 @@ test('slot retirement rejects stale grants and keeps a removed assignment off wh
   }
 });
 
-require('../../../windows/mesh/test/lib/run.js').runTests(tests);
+require('./lib/run.js').runTests(tests);

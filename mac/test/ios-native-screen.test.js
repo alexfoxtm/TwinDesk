@@ -46,12 +46,12 @@ Module._load = function (name, ...args) {
   if (name === './iosusb.js') return { list: async () => [] };
   return realLoad.call(this, name, ...args);
 };
-const viewsFor = [require('../phoneview.js'), require('../../windows/phoneview.js'), require('../../linux/phoneview.js')];
+const { PhoneViews } = require('../phoneview.js');
 after(() => { Module._load = realLoad; });
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const mirror = `t:${P.T.PHONE_MIRROR}`;
-function fixture({ platform = 0, mesh = false, os = 'ios', autoRotate = true, control = false } = {}) {
+function fixture({ mesh = false, os = 'ios', autoRotate = true, control = false } = {}) {
   ipcMain.removeAllListeners();
   NativeScreen.airplay = () => ''; // no platform probes / opening System Settings
   const peer = (id) => ({ deviceId: id, os, authed: true, name: id, transport: 'ip', conn: control ? { readyState: 1 } : {} });
@@ -70,7 +70,6 @@ function fixture({ platform = 0, mesh = false, os = 'ios', autoRotate = true, co
   phone.pairing = pairing;
   pairing.previews = new PhonePreviews(pairing);
   pairing.previews.authorize(current, pairing.paired[0]);
-  const { PhoneViews } = viewsFor[platform];
   const views = new PhoneViews({ server, bridge, phone, getSettings: () => ({ phone: { autoRotate } }) });
   const open = () => server.emit(mirror, { open: true }, server.current);
   return {
@@ -91,7 +90,7 @@ function fixture({ platform = 0, mesh = false, os = 'ios', autoRotate = true, co
 }
 
 test('dead iOS screens ask again, while an active window only takes focus', async () => {
-  for (const options of [{}, { mesh: true }, { platform: 1 }, { platform: 2 }]) {
+  for (const options of [{}, { mesh: true }]) {
     const f = fixture(options);
     try {
       f.open();
@@ -109,14 +108,8 @@ test('dead iOS screens ask again, while an active window only takes focus', asyn
       assert.equal(first.win.isDestroyed(), true);
       const next = f.current();
       assert.notEqual(next.session.secret, first.session.secret);
-      if (options.platform) {
-        NativeScreen.state({ key: first.session.secret, on: false, error: 'stale' });
-        assert.equal(next.session.closed, false, 'a retired screen key cannot close the new viewer');
-      }
-      if (!options.platform) {
-        f.server.emit(mirror, { open: false }, f.server.current); // legacy tail of the previous generation
-        assert.equal(f.views.views.size, 1);
-      }
+      f.server.emit(mirror, { open: false }, f.server.current); // legacy tail of the previous generation
+      assert.equal(f.views.views.size, 1);
     } finally { f.views.closeAll(); }
   }
 });

@@ -56,18 +56,18 @@ assert.strictEqual(C.negotiated('v=0\r\n'), '');
 // Each app has one enable-features switch (Chromium keeps only the last), and every sender and viewer
 // loads the module before its renderer.
 const ROOT = path.join(__dirname, '..', '..');
-for (const f of ['mac/main.js', 'windows/main.js', 'linux/main.js']) {
+for (const f of ['mac/main.js']) {
   const n = (fs.readFileSync(path.join(ROOT, f), 'utf8').match(/appendSwitch\('enable-features'/g) || []).length;
   assert.strictEqual(n, 1, `${f}: one enable-features switch`);
 }
-for (const f of ['mac/capture.html', 'mac/appsend.html', 'mac/pcview.html', 'windows/sender.html', 'windows/appview.html', 'linux/sender.html', 'linux/appview.html']) {
+for (const f of ['mac/capture.html', 'mac/appsend.html', 'mac/pcview.html']) {
   assert.ok(/<script src="\.\.\/shared\/screencodec\.js"><\/script>/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), `${f} loads screencodec.js`);
 }
 // As the pages load it: a plain script in one global scope with the renderer after it. Its names must
 // not collide with the renderer's top-level ones (a SyntaxError there stops the share).
 const vm = require('vm');
 const codecSrc = fs.readFileSync(path.join(ROOT, 'shared', 'screencodec.js'), 'utf8');
-for (const f of ['mac/capture.js', 'mac/appsend-renderer.js', 'mac/pcview-renderer.js', 'windows/sender-renderer.js', 'windows/appview-renderer.js', 'linux/sender-renderer.js', 'linux/appview-renderer.js']) {
+for (const f of ['mac/capture.js', 'mac/appsend-renderer.js', 'mac/pcview-renderer.js']) {
   const ctx = vm.createContext({});
   ctx.window = ctx;
   vm.runInContext(codecSrc, ctx);

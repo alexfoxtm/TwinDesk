@@ -8,7 +8,7 @@ Please report security problems privately, not in a public issue:
 
 Include what you can of:
 
-- the TwinDesk version and platforms (Mac, Windows, Linux, Android, iPhone or iPad);
+- the TwinDesk version and platforms (Mac, Android, Android TV, iPhone or iPad);
 - what an attacker needs (the same network, Bluetooth range, a paired device, a local account);
 - steps to reproduce, or a proof of concept;
 - what it gives them (reading the screen or files, injecting input, running code, a crash).
@@ -51,9 +51,6 @@ Each app checks for updates itself. The Homebrew cask and the Android app follow
 - **Pairing tokens are stored as files** in the app's data folder, protected by the operating
   system's file permissions, not by its keychain. Anyone who can read your user account's files can
   copy them.
-- **Windows firewall rules cover every network profile.** Windows marks most new Wi-Fi networks as
-  Public, and TwinDesk has to work there. Pairing still requires the person at the computer to
-  allow it.
 - **Discovery** broadcasts each device's name, ID, kind, port and certificate fingerprint on the
   local network (UDP 47801), and Bluetooth LE advertising shows its name while TwinDesk is looking
   for devices. None of these lets a device in without pairing.

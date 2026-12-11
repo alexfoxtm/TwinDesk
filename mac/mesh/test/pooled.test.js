@@ -4,7 +4,7 @@
 
 const assert = require('assert');
 const P = require('../../../shared/protocol.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 const { node, close, waitFor, pair, linked } = require('./lib/mesh.js');
 const { pooled } = require('./lib/pooled.js');
 

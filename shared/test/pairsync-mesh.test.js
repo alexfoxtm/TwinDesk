@@ -7,7 +7,7 @@
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
-const { FEATURES, VALUES } = require('../../windows/pairsync.js');
+const { FEATURES, VALUES } = require('../../mac/pairsync.js');
 const { pairSyncMesh } = require('../pairsync-mesh.js');
 
 const features = { clipboard: FEATURES.clipboard, audio: FEATURES.audio, cursor: FEATURES.cursor };

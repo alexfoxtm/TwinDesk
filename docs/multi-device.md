@@ -25,9 +25,9 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 
    | | one-to-one app | mesh |
    | --- | --- | --- |
-   | hosts this computer dials | `pairing.json` (Windows), `hosts.json` (Mac) | `pairings.json`, `hosts-mesh.json` |
+   | hosts this computer dials | `hosts.json` | `hosts-mesh.json` |
    | devices that dial this computer | `paired.json` | `paired-mesh.json` |
-   | settings only the mesh has | – | `multi.json` (`layout`, `mesh`, Windows `kvm.edges`) |
+   | settings only the mesh has | – | `multi.json` (`layout`, `mesh`) |
 
    A pairing of the one-to-one app joins the mesh's list once (`multi.json` › `imported`): one forgotten
    in the mesh stays forgotten, one paired again in the one-to-one app joins again. Settings both have
@@ -36,28 +36,11 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 5. **Older devices and devices with it off** are plain one-to-one peers to a multi-device one: no
    roster, no relayed items. Their `kvm.layout` places them where they say, as the one-to-one app does;
    between mesh devices the shared layout is the one map.
-6. **Native helpers: two builds of the same sources.** What Multi-device adds (several watched sides,
-   the side in the edge and return events) is inside `#if MULTI`: `windows-helper/src/CaptureMulti.cs`,
-   `Program.cs`, `Json.cs`; `mac-helper`'s `Capture.swift` and `main.swift`, where the `#else` parts are
-   today's code as it was. `macshare-winhelper.exe`, `macshare-helper` and `macshare-linuxhelper` are
-   built without it and are today's helpers; the `-multi` builds have it, and only `mesh/helper.js`
-   starts them. `linux-helper` reads the sides as `sideList` ("left,top"), as its JSON reader skips
-   arrays. Without a `-multi` build the mesh starts the one-to-one helper,
-   which watches the first side (the mesh sends it as `side` too).
-7. **Android, first release: unchanged.** A multi-device computer sees today's phone app as a plain
-   one-to-one device. A phone with several computers at once comes later, behind its own switch.
-8. **Linux** has Multi-device too (`linux/mesh/`), with less in it, to stay clear of what Bluetooth,
-   the desktops and the GPU drivers make fragile there:
-   - with it on, other computers connect to the Linux one over the same network only, never Bluetooth
-     (no `BleGuest`; `BleHost` and the Bluetooth policy take phones only; General's *Bluetooth with
-     computers* is left as the one-to-one app has it). Phones connect as before, Bluetooth included.
-   - screen sharing goes to the selected device, as today (no screen per device, no virtual display
-     per device);
-   - several watched edges on X11 (`macshare-linuxhelper-multi`); the Wayland backend watches one;
-   - Windows and Mac keep Bluetooth with each other in Multi-device.
-   A Linux computer with Multi-device off is a plain one-to-one peer to the others, with its Bluetooth
-   as today.
-9. **Join every device automatically** is on by default, so every computer the mouse goes through ends up
+6. **Native helper builds.** Mac Multi-device uses the helper built with `MULTI` in `Capture.swift`
+   and `main.swift`. It watches several edges. The Direct-mode fallback watches the first edge.
+7. **Phone sessions.** A phone can connect alongside other devices.
+
+8. **Join every device automatically** is on by default, so every computer the mouse goes through ends up
    connected to the others (a chain needs the computer whose mouse is used to be connected to each device
    of it). With it on, a paired device can add another device to this one without a pairing code; off,
    each pair of devices is paired by hand, and the layout shows in red a device the pointer stops before
@@ -69,39 +52,14 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 
 - `shared/mesh.js`, `intro.js`, `layout.js`, `kvm-edges.js`, `screen-mesh.js`, `sidebar-model.js`,
   `notif-guard.js`: the mesh core, plain JS for every platform. Tests in `shared/test/`.
-- `windows/multi.js`, `mac/multi.js`: the switch. `ui-multi.js`: the tab with it off.
-- `windows/mesh/`: the Windows app with Multi-device on. `main.js`, `ipc.js`, `preload-app.js`; the link
-  layer (`server`, `link`, `hostpair`, `links`, `session`, `hub`); the features (`clip`, `notifs`, `kvm`,
-  `layout-sync`, `autojoin`, `phones`, `phone`, `phone-link`, `phone-bridge`, `wired`, `pcscreen`,
-  `pcscreenset`, `sender`); `settings` and `store` (its files, rule 4); the window (`app.html` with
-  `<base href="../">`, so everything it doesn't have loads from `windows/`, its `app.js`, pages and css,
-  `ui-multi.js`).
-- `mac/mesh/`: the same for the Mac (`services`, `pairing`, `clipboard`, `stream`/`streams`, `displays`,
-  `control.html`, …).
-- `linux/mesh/`: the same for Linux, made from `windows/mesh/` with `linux/`'s own parts (notifications
-  read with dbus-monitor, sleep that ends every session and invites each device back: `sleepwake.js`).
+- `mac/multi.js` reads the mode switch. `shared/ui-multi.js` provides its tab.
+- `mac/mesh/` contains the Mac mesh app, its IPC and links, pairing, clipboard, displays and renderers.
 - A file in `mesh/` named like one a folder up is its mesh version: when a fix there applies to both,
   make it in both.
 - The design: [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md).
 
-Tests: `node <file>` for each of `shared/test/*.js`, `windows/mesh/test/*.js`, `mac/mesh/test/*.js` and
-`linux/mesh/test/*.js`,
-with `NODE_PATH` set to `windows/node_modules`. `switch.test.js` checks rule 1 (off: nothing of the
-mesh is loaded) and the hand-over; `storage.test.js` checks rule 4. The installers leave `test` folders
-out.
-
-## Steps
-
-1. Import the mesh as new files, its tests passing. *(done)*
-2. Windows and Mac: the switch and the Multi-device tab, the mesh app in `mesh/`, its own storage,
-   `kvm.layout` from older peers. *(done)*
-3. Helpers: several watched sides in `-multi` builds of the same sources (rule 6); the fork's extra
-   edge logging left out. *(done; the Windows helper built without `MULTI` has the same types,
-   methods and IL as before, compared method by method; the Mac `-multi` build is still to be compiled
-   on a Mac; the Linux helper built without `MULTI` compiles to the same object files as before)*
-4. Real devices: two computers and a phone with the switch off (must match today), then on.
-5. Android: several computers at once, behind its own switch.
-6. Linux. *(done: computers over the network only, the screen to the selected device, several edges on X11)*
+See [the test commands](tests.md) for shared and Mac Mesh tests. `switch.test.js` checks mode handover and
+`storage.test.js` checks the separate stores. Mac packaging excludes test folders.
 
 ## Not part of this
 

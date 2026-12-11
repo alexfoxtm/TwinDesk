@@ -3291,7 +3291,7 @@
   "On {names}. Changes show there at once.": "ב-{names}. השינויים מוצגים שם מיד.",
   "On for {count} more min. A device you let in can run any command here, as you": "פעיל לעוד {count} דקות. מכשיר שאישרת יכול להריץ כאן כל פקודה, בהרשאות שלך",
   "On iPhone or iPad: Control Center › Screen Mirroring › {name}. The screen and its sound show in a window here.": "ב-iPhone או ב-iPad: מרכז הבקרה › שיקוף מסך › {name}. המסך והשמע שלו יוצגו כאן בחלון.",
-  "On that computer, open twin-desk.vercel.app and download TwinDesk. It’s the same app as this one.": "במחשב השני, פתח את twin-desk.vercel.app והורד את TwinDesk. זו אותה אפליקציה כמו זו.",
+  "On that computer, open the TwinDesk Releases page on GitHub and download TwinDesk. It’s the same app as this one.": "במחשב השני, פתח את עמוד הגרסאות של TwinDesk ב-GitHub והורד את TwinDesk. זו אותה אפליקציה כמו זו.",
   "On the device": "במכשיר",
   "On the device, open Send Screen in TwinDesk Web and choose Start Presenting. The browser asks which screen, window or tab to share.": "במכשיר, פתח את שליחת מסך ב-TwinDesk Web ובחר התחל הצגה. הדפדפן ישאל איזה מסך, חלון או לשונית לשתף.",
   "On the iPhone or iPad, open Files, tap ••• and choose Connect to Server.": "ב-iPhone או ב-iPad, פתח את קבצים, הקש על ••• ובחר התחבר לשרת.",

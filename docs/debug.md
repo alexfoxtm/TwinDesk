@@ -1,6 +1,6 @@
 # Debug: every device of the mesh, from any computer
 
-The Debug tab (Multi-device, on Windows, Linux and the Mac) reaches every device of the mesh, connected
+The Debug tab (Mac Multi-device) reaches every device of the mesh, connected
 here or only through another device. It shows a device's live status, turns its verbose log on for a
 while, fetches any of its logs, takes a screenshot, runs fixed diagnostics or, while allowed, any
 command, and restarts TwinDesk there. A code agent on the same computer has the same tools through the
@@ -128,7 +128,6 @@ the picked device's status every 5 s (30 s through Bluetooth).
 - **quiet**: what holds the links busy, keep pinging, the last wake;
 - **kvm**: mode, partner, paused, through Bluetooth;
 - **graph**: the routing graph's last lines (`shared/mesh-shadow.js`);
-- **fullkvm**: the service's state;
 - **peers**, **process** (uptime, memory, the system's uptime and load) and the **verbose** log's state.
 
 No keys or tokens.
@@ -136,10 +135,7 @@ No keys or tokens.
 ## Logs
 
 - `TwinDesk.log` (`.1`, `.2`), `crash.log` (`.1`), `link-stats.log`.
-- `service` (and `service-node` on Windows): the Full KVM service's log. It's for administrators only
-  on disk, so the service answers it over its pipe (`serviceLog`). On Windows that's `fullkvm.log` and
-  the machine node's `node.log`. On Linux it's what the service printed, kept in memory: the journal or
-  OpenRC's file is root's.
+
 
 What the tab fetches is kept beside that device's peer-log copies, in `peers/<name>-<id8>/`.
 
@@ -154,16 +150,15 @@ restart until its time is up.
 ## Diagnostics
 
 `shared/debuglocal.js`. They run with `execFile` and argument lists, never a shell. A tool that isn't
-installed is skipped. On Windows they're the app's own scripts (`windows/scripts/debug-*.ps1`, through
-`windows/ps.js`).
+installed is skipped.
 
-| | Windows | Linux | Mac |
-|---|---|---|---|
-| `network` | ipconfig, netsh wlan | ip, nmcli | ifconfig, networksetup |
-| `adapter-power` | each adapter's power management ("allow the computer to turn off this device"), power plan, sleep states | iw power_save, ethtool EEE | pmset |
-| `events` | System log: Kernel-Power, Power-Troubleshooter, NDIS, WLAN, drivers; last wake | the journal, or without systemd (OpenRC) the readable syslog file | pmset log: sleep and wake |
-| `reach` | ping + a TCP connect to that device's address and port | same | same |
-| `sockets`, `processes`, `firewall`, `fullkvm` | netstat, tasklist, firewall rules, the service's state | ss, ps, firewall-cmd/ufw, systemctl or rc-service | lsof, ps, socketfilterfw |
+| Diagnostic | Mac tools |
+|---|---|
+| `network` | ifconfig, networksetup |
+| `adapter-power` | pmset |
+| `events` | pmset log |
+| `reach` | ping and a TCP connection to the device's address and port |
+| `sockets`, `processes`, `firewall` | lsof, ps, socketfilterfw |
 
 ## Phones
 
@@ -184,11 +179,7 @@ it's sent through the mesh instead, from a computer that has the installer:
 2. `update` installs it as the updater would (`shared/selfupdate.js`):
    - **Mac:** the `.dmg`'s app is swapped in place. It must have the same signer as the installed app,
      so macOS keeps its permissions.
-   - **Windows:** the `Setup .exe` runs silently. Its administrator prompt shows on that PC; with Full KVM
-     it can be answered from another computer.
-   - **Linux:** an `.AppImage` the app runs from is replaced; a `.deb` installs through pkexec.
-   - A copy installed otherwise can't take it: `hello`'s `update.kind` is `''`. For example, nitro's
-     unpacked AppImage in `/opt/twindesk`.
+   - A copy that cannot be updated reports an empty `update.kind`.
 3. The sender asks `hello` every 5 s until the device answers as a new start (its uptime from 0), and
    reports its version.
 
@@ -203,9 +194,7 @@ releases.
 
 ## Screenshot
 
-Electron's `desktopCapturer` on Windows, X11 and the Mac (which needs Screen Recording). On Wayland
-the portal would ask the person every time, so the first installed tool takes it: `spectacle` (KDE),
-`grim` (wlroots), `gnome-screenshot`.
+The Mac uses Electron's `desktopCapturer`. It requires Screen Recording permission.
 
 ## For a code agent: the MCP server
 
@@ -240,7 +229,7 @@ except `device_update_status`.
   - pieces and back-pressure, Bluetooth;
   - an older app, *Allow any command*;
   - capped arguments.
-- `windows|linux|mac/mesh/test/debug.test.js`, on real sockets:
+- `mac/mesh/test/debug.test.js`, on real sockets:
   - a device two links away;
   - a 5 MB log through a relay with every link staying up;
   - an older app.

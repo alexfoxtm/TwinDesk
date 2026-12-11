@@ -314,7 +314,7 @@ function mouse(os, page) {
   assert.equal(sel.value, 'ControlRight', `${page} shows the saved hotkey while sharing is off`);
 }
 
-for (const os of ['mac', 'linux', 'windows']) {
+for (const os of ['mac']) {
   meshKeyboardRestart(os, keyboard(os));
   mouse(os, `${os}/ui-cursor.js`);
   mouse(os, `${os}/mesh/ui-cursor.js`);
@@ -323,10 +323,6 @@ for (const os of ['mac', 'linux', 'windows']) {
 // One case per guarded renderer. Mac Direct keeps its unconditional CursorPortalsUI.create().
 for (const [os, page] of [
   ['mac', 'mac/mesh/ui-cursor.js'],
-  ['windows', 'windows/ui-cursor.js'],
-  ['windows', 'windows/mesh/ui-cursor.js'],
-  ['linux', 'linux/ui-cursor.js'],
-  ['linux', 'linux/mesh/ui-cursor.js'],
 ]) {
   const kit = os === 'mac' ? 'mac/control.js' : `${os}/ui-kit.js`;
   const loaded = load(kit, page, 'lexical');

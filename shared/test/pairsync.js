@@ -1,14 +1,17 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// ReZume's switches between two computers joined back to back (windows/ and linux/pairsync.js, and
-// mac/pairsync.js as the host): one switch for the pair, whichever side flips it.
+// ReZume switches between two Macs. Either side can change the pair’s switch.
 // Run with: node shared/test/pairsync.js
 'use strict';
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
-const { PairSync: PcSync } = require('../../windows/pairsync.js');
 const { PairSync: MacSync } = require('../../mac/pairsync.js');
 const P = require('../protocol.js');
+
+const apply = (settings) => (f, dir, value) => {
+  if (f === 'value' && dir === 'rezume') settings.rezume.on = value;
+  if (f === 'rezume' || f === 'clipboard') settings[f][dir === 'out' ? 'send' : 'receive'] = value;
+};
 
 const base = (rezume) => ({
   pairSync: {},
@@ -17,26 +20,22 @@ const base = (rezume) => ({
   rezume: { on: false, send: true, receive: true, ...rezume },
 });
 
-// A PC on each end: a hosts. Each side's sends arrive at the other, its settings pushed as main.js does.
+// A hosts and sends each message to B, which delivers it to the real PairSync.
 function pcs(a, b, savedA, savedB, only) {
   const bus = { a: new EventEmitter(), b: new EventEmitter() };
   const mk = (me, other, settings, saved, hosting) => {
     if (saved) settings.pairSync.peer = saved;
-    const link = {
-      on: (t, fn) => bus[me].on(t, fn),
-      send: (m) => bus[other].emit(m.t, JSON.parse(JSON.stringify(m))),
-      snapshot: () => ({ session: { id: 'peer' } }),
-      status: { state: 'connected' },
-      peerOs: P.OS.MAC,
-      hosting,
-    };
-    const sync = new PcSync({ link, settings, save() {}, only, set: (sec, part) => { Object.assign(settings[sec], part); sync.check(); } });
+    const server = bus[me];
+    server.current = { deviceId: 'peer', os: P.OS.MAC, role: hosting ? 'guest' : 'host' };
+    server.sendToClient = m => bus[other].emit(`t:${m.t}`, JSON.parse(JSON.stringify(m)));
+    server.send = (_, m) => server.sendToClient(m);
+    const sync = new MacSync({ server, getSettings: () => settings, saveSettings() {}, only, apply: apply(settings) });
     return sync;
   };
   const x = mk('a', 'b', a, savedA, true);
   const y = mk('b', 'a', b, savedB, false);
-  bus.b.emit('welcome');
-  bus.a.emit('welcome');
+  bus.b.emit('client', bus.b.current);
+  bus.a.emit('client', bus.a.current);
   return { a, b, flip: (s, part) => { Object.assign(s, part); x.check(); y.check(); } };
 }
 
@@ -128,7 +127,7 @@ function pcs(a, b, savedA, savedB, only) {
 const meshSettings = () => ({
   pairSync: {},
   clipboard: { send: false, receive: false },
-  monitor: { pacing: 'fast' },
+  sharing: { pace: 'fast' },
   kvm: { gestures: true, ble: true, keyboard: true, speed: 1, reverseScroll: false },
 });
 
@@ -154,29 +153,24 @@ function meshNode(selected, roles) {
     },
   };
   const settings = meshSettings();
-  const link = {
-    _handlers: {},
-    on(type, fn) { link._handlers[type] = fn; },
-    send: () => {},
-    snapshot: () => ({ session: { id: selectedRef.id } }),
-    status: { state: 'connected' },
-    peerOs: P.OS.MAC,
-    hosting: false,
+  const server = new EventEmitter();
+  server.send = () => {};
+  server.sendToClient = () => {};
+  const select = (id) => {
+    selectedRef.id = id;
+    server.current = { deviceId: id, os: P.OS.MAC, role: roles[id] };
+    server.emit('client', server.current);
   };
-  const sync = new PcSync({
-    link, settings, save() {}, only: ['clipboard'],
-    set: (sec, part) => { Object.assign(settings[sec], part); sync.check(); },
+  const sync = new MacSync({
+    server, getSettings: () => settings, saveSettings() {}, only: ['clipboard'], apply: apply(settings),
     bus, peerRole: (id) => roles[id], peerOs: () => P.OS.MAC,
   });
-  link._handlers.welcome && link._handlers.welcome();
+  select(selected);
   return {
     settings,
     sync,
     bus,
-    select(id) {
-      selectedRef.id = id;
-      link._handlers.welcome && link._handlers.welcome();
-    },
+    select,
     fromBus(fromId, m) {
       const fns = typeFns.get(P.T.PAIR_SYNC) || [];
       for (const fn of fns) fn(m, fromId);
@@ -186,7 +180,7 @@ function meshNode(selected, roles) {
       for (const fn of fns) fn(id);
     },
     facadeSync(m) {
-      if (link._handlers[P.T.PAIR_SYNC]) link._handlers[P.T.PAIR_SYNC](m);
+      server.emit(`t:${P.T.PAIR_SYNC}`, m);
     },
     outbound,
   };

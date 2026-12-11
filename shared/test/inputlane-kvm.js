@@ -1,6 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The input lane end to end through two real kvm.js state machines (windows/kvm.js; mac/ and linux/
-// use the same glue): real lanes on 127.0.0.1 losing 30% of their packets, and a slow WSS (TCP, in
+// The input lane end to end through two real kvm.js Mac KVM state machines: real lanes on 127.0.0.1 losing 30% of their packets, and a slow WSS (TCP, in
 // order). Every click and key lands where the moves before it took the pointer, once, in order;
 // moves get there on the lane well before the WSS; and an app without the lane still works.
 // Run with: node shared/test/inputlane-kvm.js
@@ -13,12 +12,12 @@ const P = require('../protocol.js');
 
 const load = Module._load;
 const mock = function (id, ...args) {
-  if (id === 'electron') return {};
+  if (id === 'electron') return { app: {} };
   if (id === '../shared/kvm-map.js') return { KvmMap: class extends EventEmitter { zones() { return null; } reset() {} sendDisplays() {} toPeer(v) { return v; } } };
   return load.call(this, id, ...args);
 };
 Module._load = mock;
-const Kvm = require('../../windows/kvm.js');
+const { Kvm } = require('../../mac/kvm.js');
 Module._load = load;
 const L = require('../inputlane.js');
 
@@ -31,24 +30,31 @@ const until = async (fn, ms = 3000) => {
   }
 };
 
-// One computer: a link-shaped object (what windows/peer.js gives kvm.js), its kvm, what it injected.
+// One computer: a server-shaped object, its kvm, what it injected.
 function computer(name, withLane) {
+  const lane = withLane ? new L.InputLane() : null;
   const link = Object.assign(new EventEmitter(), {
-    status: { state: 'connected' }, authed: true, peerOs: P.OS.WIN, lastRx: Date.now(), bufferedAmount: 0, hosting: false,
-    il: withLane ? new L.InputLane() : null,
+    il: lane, wssDelay: 40,
+    current: { os: P.OS.MAC, lastRx: Date.now(), transport: 'ip', ws: { bufferedAmount: 0 }, ilLane: lane },
   });
-  link.lane = () => (link.il && link.il.started ? link.il : null);
-  link.wssDelay = 40;
-  link.send = (m) => {
+  link.keySwap = () => false;
+  link.lane = () => lane?.started ? lane : null;
+  link.sendToClient = (m) => {
     const copy = JSON.parse(JSON.stringify(m));
-    setTimeout(() => { link.other.lastRx = Date.now(); link.other.emit(copy.t, copy); }, link.wssDelay);
+    setTimeout(() => {
+      link.other.current.lastRx = Date.now();
+      link.other.emit(`t:${copy.t}`, copy);
+    }, link.wssDelay);
     return true;
   };
   const injected = [];
-  const helper = Object.assign(new EventEmitter(), { send: (cmd, args) => injected.push({ cmd, ...args }), request: async () => ({}), stop() {} });
-  const settings = { kvm: { speed: 1, linked: true, beDriven: true, driveOther: true, mouse: true, keyboard: true, pcSide: 'left', linkedBy: {} }, keys: { swapCtrlCmd: false }, files: {} };
+  const helper = Object.assign(new EventEmitter(), { send: (cmd, args) => injected.push({ cmd, ...args }), request: async () => ({}) });
+  const settings = { kvm: { speed: 1, linked: true, beDriven: true, driveOther: true, mouse: true, keyboard: true, pcSide: 'left', linkedBy: {} }, keys: { swapCtrlCmd: false } };
   Module._load = mock;
-  const kvm = new Kvm({ link, helper, settings, fileRecv: { onRelease() {} }, fileDrop: {}, clip: { sendIfChanged() {} }, onChange() {} });
+  const kvm = new Kvm({
+    server: link, helper, getSettings: () => settings, clipboard: { sendIfChanged() {} },
+    input: { releaseAll() {} }, drop: { release() {}, dragIn: { onDriven() {}, cancel() {} } }, fileSend: new EventEmitter(),
+  });
   Module._load = load;
   return { name, link, kvm, helper, injected };
 }
@@ -103,8 +109,8 @@ const keepAlive = setInterval(() => {}, 1000);
     await b.link.il.bind();
     assert.ok(b.link.il.accept(a.link.il.offer(b.link.il.helloField(), '127.0.0.1'), '127.0.0.1'));
     await until(() => a.link.il.up && b.link.il.up);
-    a.kvm._take({ side: 'left', offset: 0.5 });
-    await until(() => b.kvm.mode === 'driven' && a.kvm.acceptTimer === null);
+    a.kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
+    await until(() => b.kvm.mode === 'driven');
     a.link.il.loss = 0; // the timing without loss; then 30% for the rest
     const t0 = Date.now();
     ev(a, { t: P.T.K_MOVE, dx: 5, dy: 5 });
@@ -132,15 +138,15 @@ const keepAlive = setInterval(() => {}, 1000);
     await b.link.il.bind();
     b.link.il.accept(a.link.il.offer(b.link.il.helloField(), '127.0.0.1'), '127.0.0.1');
     await until(() => a.link.il.up);
-    a.kvm._take({ side: 'left', offset: 0.5 });
+    a.kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
     await until(() => b.kvm.mode === 'driven');
     // B stops answering pings and drops what comes on the lane (a firewall shut it).
     b.link.il.sock.removeAllListeners('message');
     await until(() => !a.link.il.up, 2000);
     b.injected.length = 0;
     const sent = [];
-    const send = a.link.send;
-    a.link.send = (m) => { sent.push(m); return send(m); };
+    const send = a.link.sendToClient;
+    a.link.sendToClient = (m) => { sent.push(m); return send(m); };
     await play(a);
     await wait(150);
     assert.ok(sent.some((m) => m.t === P.T.K_MOVE && Number.isInteger(m.mn)), 'k.mm with totals on WSS');
@@ -154,11 +160,11 @@ const keepAlive = setInterval(() => {}, 1000);
   // ---- an app without the lane (an older one): today's messages both ways ----
   for (const [aLane, bLane] of [[true, false], [false, true], [false, false]]) {
     const { a, b } = pair(aLane, bLane);
-    a.kvm._take({ side: 'left', offset: 0.5 });
+    a.kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
     await until(() => b.kvm.mode === 'driven');
     const sent = [];
-    const send = a.link.send;
-    a.link.send = (m) => { sent.push(m); return send(m); };
+    const send = a.link.sendToClient;
+    a.link.sendToClient = (m) => { sent.push(m); return send(m); };
     await play(a);
     await wait(150);
     assert.ok(!sent.some((m) => 'es' in m || 'mn' in m), 'no lane: no new fields on the wire');
@@ -174,7 +180,7 @@ const keepAlive = setInterval(() => {}, 1000);
     const { a, b } = pair(true, false);
     await a.link.il.bind();
     a.link.il.offer({ v: 1, port: 9 }, '127.0.0.1'); // nobody answers there
-    a.kvm._take({ side: 'left', offset: 0.5 });
+    a.kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
     await until(() => b.kvm.mode === 'driven');
     await play(a);
     await wait(150);

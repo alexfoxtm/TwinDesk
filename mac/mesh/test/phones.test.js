@@ -294,5 +294,5 @@ test('a phone driven through another computer: the relay is found among the sess
   assert.strictEqual(k._relayFor('phone'), null);
 });
 
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 runTests(tests);

@@ -14,15 +14,10 @@ const first = (q, app = 'mac') => (S.match(q, S.forApp(app))[0] || {}).t;
 assert.strictEqual(first('share pc audio to phone'), 'Play the computer’s sound on the phone');
 assert.strictEqual(first('phone audio on pc'), 'Play the phone’s sound on the computer');
 assert.strictEqual(first('laptop sound on my mobile', 'android'), 'Play the computer’s sound on the phone');
-assert.ok(S.match('share audio', S.forApp('windows')).slice(0, 3).every((e) => e.page === 'audio'));
 assert.strictEqual(first('phone mic'), 'Use the phone as a microphone');
 assert.strictEqual(first('webcam'), 'Use the phone as a webcam');
 assert.strictEqual(first('dark mode'), 'Dark mode');
 assert.strictEqual(first('proximity lock'), 'Lock Mac when the phone disconnects');
-for (const os of ['windows', 'linux']) {
-  assert.strictEqual(first('proximity lock', os), 'Lock this computer when the phone disconnects');
-  assert.ok(!S.forApp(os).some((e) => e.t === 'Lock Mac when the phone disconnects'));
-}
 assert.strictEqual(first('send file'), 'Send files');
 assert.strictEqual(first('mous'), 'One mouse and keyboard for both computers');
 assert.strictEqual(first('reorder tabs', 'ios'), 'Arrange the pages');
@@ -57,7 +52,7 @@ const deskIds = (os) => {
   }
   return ids;
 };
-for (const os of ['mac', 'windows', 'linux']) {
+for (const os of ['mac']) {
   const ids = deskIds(os);
   for (const e of S.forApp(os)) assert.ok(ids.has(e.id), `${os}: no page ${e.id} (${e.t})`);
 }
@@ -67,6 +62,20 @@ for (const e of S.forApp('android')) assert.ok(tabs.has(e.id), `android: no Tab 
 const sw = fs.readFileSync(path.join(ROOT, 'ios/TwinDesk/UI/RootView.swift'), 'utf8');
 const cases = new Set(sw.match(/enum Page[^{]*\{\s*case ([^\n]+)/)[1].split(',').map((x) => x.trim()));
 for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.id}`);
+assert.strictEqual(S.forApp('ios').find((e) => e.t === 'Biometric unlock').id, 'unlock',
+  'iPhone and iPad search follows the availability of Unlock, its actual destination');
+// iPhone: Search picks a tab only when the phone bar draws it, so rendering and navigation read one set.
+assert.ok(/static func phoneTabs\(_ core: Core, search: Bool\) -> \[Page\]/.test(sw), 'iOS has one phone tab set');
+assert.ok(/!core\.peerMode \|\| peerShows\(\$0, core\.peer\)/.test(sw), 'the phone tab set keeps only what the peer can do');
+assert.ok(/let tabs = Page\.phoneTabs\(core, search: search\)/.test(sw), 'the phone bar draws that set');
+assert.ok(/if Page\.phoneTabs\(core, search: NavOrder\.searchButton\)\.contains\(p\)/.test(sw), 'Search opens a tab only from that set');
+assert.ok(!/Page\.bottom\.contains\(p\)/.test(sw), 'Search does not select a tab the bar may not draw');
+// The peer filter comes before the saved count, so a page the phone cannot do does not take a slot.
+const tabsSource = sw.slice(sw.indexOf('static func phoneTabs'), sw.indexOf('var tabTitle'));
+assert.ok(tabsSource.lastIndexOf('!core.peerMode || peerShows($0, core.peer)') < tabsSource.indexOf('.prefix(min(s.bar, limit))'),
+  'the phone tab set drops what the peer cannot do before it takes a saved slot');
+assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone tab set keeps the default bar order');
+
 
 // Overview and Connection share OverviewPage. A row that renders only when connection is true is
 // indexed on Connection, an untitled MacCard does not keep the previous card's group, and Screen

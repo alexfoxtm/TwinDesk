@@ -128,8 +128,6 @@ test('App info sends only the listed package to the Android phone shown in the g
 
 test('Mesh inventory names the connected phone, so its Apps grid can send App info', () => {
   for (const [label, MeshPhone] of [
-    ['Windows', require('../../windows/mesh/phone.js').Phone],
-    ['Linux', require('../../linux/mesh/phone.js').Phone],
   ]) {
     const server = new EventEmitter();
     server.current = null;

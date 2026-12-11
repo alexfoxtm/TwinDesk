@@ -35,15 +35,15 @@ assert.strictEqual(T.remembered('100.72.0.9', '100.72.0.5', ['100.101.1.1']), '1
 
 // Every computer announces it; every client keeps it and dials it for one attempt only.
 const ROOT = path.join(__dirname, '..', '..');
-for (const f of ['mac/pairing.js', 'mac/mesh/pairing.js', 'windows/hostpair.js', 'windows/mesh/hostpair.js', 'linux/hostpair.js', 'linux/mesh/hostpair.js']) {
+for (const f of ['mac/pairing.js', 'mac/mesh/pairing.js']) {
   assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /tail: require\('[./]+\/shared\/tailnet\.js'\)\.mine\(\)/, `${f} announces`);
 }
-for (const f of ['windows/link.js', 'windows/mesh/link.js', 'linux/link.js', 'linux/mesh/link.js', 'mac/mesh/link.js', 'mac/link.js']) {
+for (const f of ['mac/mesh/link.js', 'mac/link.js']) {
   const s = fs.readFileSync(path.join(ROOT, f), 'utf8');
   assert.match(s, /Tailnet\.clean\(msg\.tail\)/, `${f} keeps it`);
   assert.match(s, /Tailnet\.pick\(/, `${f} dials it`);
 }
-for (const f of ['mac/main.js', 'mac/mesh/main.js', 'windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js']) {
+for (const f of ['mac/main.js', 'mac/mesh/main.js']) {
   assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /shared\/tailnet\.js'\)\.use\(/, `${f} wires the switch`);
 }
 assert.match(fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/Link.kt'), 'utf8'), /Tailnet\.remembered\(h\.address, saved\.address, saved\.tail \+ h\.tail\)/, 'Android welcome keeps the network address');

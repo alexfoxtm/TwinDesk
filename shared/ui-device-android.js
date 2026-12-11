@@ -71,11 +71,9 @@
 
       const rezume = D.rezume();
       const lower = D.lower(row, { withApps: true });
-      const airplay = D.airplay();
-      body.append(notConnected, hero.el, ...(airplay ? [airplay.el] : []), pair.el, media.el, ...(rezume ? [rezume.el] : []), lower.el);
+      body.append(notConnected, hero.el, pair.el, media.el, ...(rezume ? [rezume.el] : []), lower.el);
 
       return (s) => {
-        if (airplay) airplay.update(s);
         const ph = s.phone || {};
         const c = ph.connected;
         const on = D.linked(s);

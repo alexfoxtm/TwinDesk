@@ -128,7 +128,7 @@ function startDebug(opts) {
     app,
     applog,
     name: () => (settings.device && settings.device.name) || device.name || require('os').hostname(),
-    edition: () => { try { return require('./edition.js').fullKvm() ? 'fullkvm' : 'standard'; } catch (_) { return ''; } },
+    edition: () => 'standard',
     saveVerbose: (v) => { debugSettings(settings).verbose = v; save(); if (opts.onChange) opts.onChange(); },
     peers: () => hub.peers({ indirect: true }).map((p) => {
       const l = hub.links && hub.links.get ? hub.links.get(p.id) : null;

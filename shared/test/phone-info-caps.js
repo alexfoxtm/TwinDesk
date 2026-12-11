@@ -8,7 +8,7 @@ const path = require('path');
 const P = require('../protocol.js');
 const Modes = require('../phonemodes.js');
 
-for (const os of ['mac', 'windows', 'linux']) {
+for (const os of ['mac']) {
   const { Phone } = require(path.join(__dirname, '..', '..', os, 'phone.js'));
   const server = new EventEmitter();
   server.sendToClient = () => {};

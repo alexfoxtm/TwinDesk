@@ -7,12 +7,12 @@
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
-const { FEATURES } = require('../../windows/pairsync.js');
+const { FEATURES } = require('../../mac/pairsync.js');
 const { pairSyncMesh } = require('../pairsync-mesh.js');
 const { consent } = require('../consent.js');
 
-const features = { terminal: FEATURES.terminal, clipboard: FEATURES.clipboard, audio: FEATURES.audio }; // terminal: out = allowMac (a shell here)
-const settings = { terminal: { allowMac: true, enabled: false }, clipboard: { send: true, receive: true }, audio: { send: true, receive: true }, pairSync: {} };
+const features = { terminal: FEATURES.terminal, clipboard: FEATURES.clipboard, audio: FEATURES.audio }; // terminal: out = allowPc (a shell here)
+const settings = { terminal: { allowPc: true, connectPc: false }, clipboard: { send: true, receive: true }, audio: { send: true, receive: true }, pairSync: {} };
 const hub = new EventEmitter();
 hub.selectedId = 'A';
 const sent = [];
@@ -69,19 +69,19 @@ assert.strictEqual(c.get('B', 'terminal', 'out'), false, 'off is always taken');
 // The pointer crosses to D, never met: the settings (A's: on) don't become D's.
 hub.selectedId = 'D';
 hub.emit('selected', 'D');
-assert.strictEqual(settings.terminal.allowMac, false, 'D starts without a shell here');
+assert.strictEqual(settings.terminal.allowPc, false, 'D starts without a shell here');
 assert.deepStrictEqual([settings.audio.send, settings.audio.receive], [false, false], 'and without sound either way');
 // D asks while shown: a request; Allow turns the settings' switch on and tells D.
 heard({ feature: 'terminal', dir: 'in', on: true }, 'D');
-assert.strictEqual(settings.terminal.allowMac, false);
+assert.strictEqual(settings.terminal.allowPc, false);
 sent.length = 0;
 ps.answer('D', 'terminal', true);
-assert.strictEqual(settings.terminal.allowMac, true);
+assert.strictEqual(settings.terminal.allowPc, true);
 assert.deepStrictEqual(sent, [['D', { t: 'pair.sync', feature: 'terminal', dir: 'out', on: true }]]);
 // Back to A: its own pair (on) comes back.
 hub.selectedId = 'A';
 hub.emit('selected', 'A');
-assert.strictEqual(settings.terminal.allowMac, true);
+assert.strictEqual(settings.terminal.allowPc, true);
 assert.deepStrictEqual([settings.audio.send, settings.audio.receive], [true, true], 'A’s sound comes back');
 
 console.log('terminal-ask: ok');

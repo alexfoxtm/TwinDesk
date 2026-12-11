@@ -20,6 +20,8 @@ Add the second remote with `git remote add duodesk https://github.com/0xCodez/Du
 7. **Review and test like any other change.** A port gets one review, and its affected tests run before it reaches `main`. Anything that changes what the owner sees goes on the test list.
 8. **Nothing goes back without the owner's word.** Don't open a pull request or an issue on either upstream, and don't push there, unless the owner asks for that exact change.
 
+9. **Skip Windows and Linux host changes (owner decision, 2026-12-11).** The fork ships macOS, iPhone, iPad, Android phones and foldables, Android TV, and TwinDesk Web served by the Mac. Skip Windows/Linux-only commits and hunks, including the host and native helper trees, installer and release workflows, Nix, Full KVM, the AirPlay receiver, and the shared host-only modules removed with them. Record the decision as “skipped: Windows/Linux”. Never re-add those targets. Port the surviving platform hunks and shared code as usual. Keep `win` and `linux` as peer OS values and preserve existing pairings and capability negotiation.
+
 ## Adopted changes
 
 December 1, 2026. Source is [InukaAsith/TwinDesk](https://github.com/InukaAsith/TwinDesk), compared

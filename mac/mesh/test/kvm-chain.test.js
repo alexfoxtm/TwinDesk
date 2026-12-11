@@ -16,7 +16,7 @@ const P = require('../../../shared/protocol.js');
 const store = require('../store.js');
 const { Kvm } = require('../kvm.js');
 const LayoutSync = require('../layout-sync.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 const { node: baseNode, close, waitFor, pair, hello, memoryStorage } = require('./lib/mesh.js');
 
 store.init(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-chain-')));

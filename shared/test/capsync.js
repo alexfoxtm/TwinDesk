@@ -132,7 +132,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
   // every kvm.js hands it over and takes it
   const root = path.join(__dirname, '..', '..');
-  for (const f of ['windows/kvm.js', 'linux/kvm.js', 'mac/kvm.js', 'windows/mesh/kvm.js', 'linux/mesh/kvm.js', 'mac/mesh/kvm.js']) {
+  for (const f of ['mac/kvm.js', 'mac/mesh/kvm.js']) {
     const s = fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual((s.match(/caps\.handOver\(/g) || []).length, 2, f + ': on take and on home');
     assert.ok(/KVM_CAPS/.test(s) && /caps\.expect\(\)/.test(s), f + ': takes it');

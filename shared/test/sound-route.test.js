@@ -1,14 +1,13 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/sound-route.js (Audio › the mixer): the receiver keeps each sender's route and plays it, the
-// sender's pick reaches it as audio.route, what plays goes back as audio.outs, Keep speakers in sync;
-// and linux/loopback.js's sorting of the sound server's streams (no loop, no feedback).
+// sender’s pick reaches it as audio.route, what plays goes back as audio.outs, and the receiver
+// uses the requested sync delay.
 // Run: node shared/test/sound-route.test.js
 'use strict';
 
 const assert = require('assert');
 const { Routes, normOuts, normRoutes, normList, SYNC_MS } = require('../sound-route.js');
 const P = require('../protocol.js');
-const lb = require('../../linux/loopback.js')._test;
 
 const T = P.T;
 
@@ -117,20 +116,5 @@ assert.strictEqual(C.sent.length, n + 1);
 // A link that went: what the peer said is forgotten.
 A.r.reset();
 assert.strictEqual(A.r.view().remote, null);
-
-// ---- linux/loopback.js: where each stream goes while sending ----
-const list = lb.parseInputs([
-  'Sink Input #10', '\tOwner Module: n/a', '\tProperties:', '\t\tapplication.name = "Firefox"', '\t\tapplication.process.id = "500"',
-  '', 'Sink Input #11', '\tOwner Module: n/a', '\tProperties:', '\t\tapplication.name = "TwinDesk"', '\t\tapplication.process.id = "42"',
-  '', 'Sink Input #12', '\tOwner Module: 77', '\tProperties:', '\t\tmedia.name = "Loopback from TwinDesk-Capture"',
-  '', 'Sink Input #13', '\tOwner Module: n/a', '\tProperties:', '\t\tnode.name = "output.loopback-1234"', '\t\tapplication.process.id = "900"',
-  '', 'Sink Input #14', '\tOwner Module: n/a', '\tProperties:', '\t\tmedia.name = "event"',
-].join('\n'));
-assert.deepStrictEqual(list.map((i) => i.id), ['10', '11', '12', '13', '14']);
-const mods = { play: '77', remap: '78', cap: '76' };
-const pids = new Set([42]);
-const where = list.map((i) => lb.whereTo(i, mods, pids, 'alsa_output.speakers'));
-assert.deepStrictEqual(where, [lb.CAP, 'alsa_output.speakers', null, null, null],
-  'other apps into our sink, TwinDesk to the speakers, loopbacks and pid-less streams left alone');
 
 console.log('sound-route: all passed');

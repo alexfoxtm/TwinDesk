@@ -27,22 +27,7 @@ for (const v of ['Control+Alt+Command+Escape', 'Alt+Up', 'F20', 'F21', 'Shift+F1
   assert.strictEqual(C.emergency(v), mac.valid(v), v);
 }
 
-for (const os of ['windows', 'linux']) {
-  const { normalize } = require(`../../${os}/settings.js`);
-  const s = normalize({ kvm: { crossingModifier: 'Control' }, keys: { emergencyKeys: 'Control+Alt+Q' } });
-  assert.strictEqual(s.kvm.crossingModifier, 'Control', os);
-  assert.strictEqual(s.keys.emergencyKeys, 'Control+Alt+Q', os);
-  const d = normalize({ kvm: { crossingModifier: 'Hyper' }, keys: { emergencyKeys: 'K' } });
-  assert.strictEqual(d.kvm.crossingModifier, '', os);
-  assert.strictEqual(d.keys.emergencyKeys, C.DEFAULT_EMERGENCY, os);
-
-  // One-to-one: the edge and the way back; Multi-device: this computer's own edges and the emergency.
-  const one = fs.readFileSync(path.join(root, os, 'kvm.js'), 'utf8');
-  for (const s of ['crossingModifier: Crossing.modifier', 'emergencyKeys: Crossing.emergency', "'crossingWatch'", "'crossingFlags'", "'emergencyActive'", "case 'emergency':", 'crossingModifierV1: true', 'requireModifier']) {
-    assert.ok(one.includes(s), `${os}/kvm.js: ${s}`);
-  }
-}
-for (const os of ['mac', 'windows', 'linux']) {
+for (const os of ['mac']) {
   const mesh = fs.readFileSync(path.join(root, os, 'mesh', 'kvm.js'), 'utf8');
   for (const s of ['crossingModifier: Crossing.modifier', 'emergencyKeys: Crossing.emergency', "'emergencyActive'", "case 'emergency':"]) {
     assert.ok(mesh.includes(s), `${os}/mesh/kvm.js: ${s}`);

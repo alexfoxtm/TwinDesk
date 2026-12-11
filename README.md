@@ -39,6 +39,8 @@ Feature availability depends on the operating system, connection type, and permi
 
 ## Downloads
 
+This fork ships macOS, iPhone, iPad, Android and Android TV. The Mac can serve TwinDesk Web. Older paired desktops keep their saved identities.
+
 Use the **Assets** section of a release in [this fork’s releases](https://github.com/alexfoxtm/TwinDesk/releases). A release page may contain notes without an attached installer. Build from source when the package you need is absent.
 
 The published [iOS build 103 release](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.0-103) includes `TwinDesk.ipa`. Read that release’s installation notes before sideloading it. It is an older package than the current source.
@@ -54,7 +56,7 @@ The original project distributes [TwinDesk 3.3.4](https://github.com/InukaAsith/
 
 On macOS, screen sharing needs Screen Recording access. Remote pointer and keyboard features need Accessibility and may need Input Monitoring. Android screen and app access needs the phone’s own Wireless debugging approval. Files, clipboard, and notification access use their feature-specific permissions.
 
-For the broader setup instructions, start with the [user guide](docs/guide/README.md). Its installation examples include upstream distribution channels, so use the fork download guidance above when installing this repository’s builds. If a connection fails, use [troubleshooting](docs/guide/troubleshooting.md).
+For the broader setup instructions, start with the [user guide](docs/guide/README.md). If a connection fails, use [troubleshooting](docs/guide/troubleshooting.md).
 
 ## Connections and privacy
 
@@ -71,7 +73,7 @@ git clone https://github.com/alexfoxtm/TwinDesk.git
 cd TwinDesk
 ```
 
-The repository contains separate platform projects. Desktop apps use Node.js and a native helper. Use the Go version required by [`network/go.mod`](network/go.mod) for embedded-network builds. The GitHub workflows document the platform toolchains used by this source revision.
+The repository contains separate platform projects. The Mac app uses Node.js and a native helper. Use the Go version required by [`network/go.mod`](network/go.mod) for embedded-network builds. The GitHub workflows document the platform toolchains used by this source revision.
 
 ### macOS
 
@@ -108,17 +110,6 @@ bash ios/build.sh
 ```
 
 The output is `ios/dist/TwinDesk.ipa`. Sign it for the target device through your chosen Apple development or sideloading workflow. [`ios/ForkBuild.xcconfig`](ios/ForkBuild.xcconfig) supplies the fork build counter shared by the platform builds.
-
-### Windows and Linux
-
-The platform projects and build workflows are included in this fork.
-
-| Platform | Build project | Workflow |
-| --- | --- | --- |
-| Windows | [`windows/`](windows/) | [Build Windows](.github/workflows/build-windows.yml) |
-| Linux | [`linux/`](linux/) | [Build Linux](.github/workflows/build-linux.yml) |
-
-The extended [build reference](https://github.com/alexfoxtm/TwinDesk/blob/047c86b812e49ca427cf5020a13f0d1658ee0f72/README.md#build-and-run) retains the earlier cross-platform notes. Check the current build scripts when producing packages.
 
 ## Documentation and support
 

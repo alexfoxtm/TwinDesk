@@ -12,8 +12,6 @@ const { EventEmitter } = require('events');
 const { Mesh } = require('../mesh.js');
 const M = require('../sidebar-model.js');
 const { Hub: MacHub } = require('../../mac/mesh/hub.js');
-const { Hub: WinHub } = require('../../windows/mesh/hub.js');
-const { Hub: LinuxHub } = require('../../linux/mesh/hub.js');
 
 const root = path.resolve(__dirname, '..', '..');
 
@@ -114,7 +112,7 @@ function hubCases(name, Hub) {
   }
 }
 
-for (const [name, Hub] of [['mac', MacHub], ['windows', WinHub], ['linux', LinuxHub]]) hubCases(name, Hub);
+for (const [name, Hub] of [['mac', MacHub]]) hubCases(name, Hub);
 
 // The sidebar's connect click, the same helper the three windows call.
 {
@@ -173,12 +171,10 @@ for (const [name, Hub] of [['mac', MacHub], ['windows', WinHub], ['linux', Linux
   assert.strictEqual(connected, 'late');
 }
 
-// The three windows use that helper on a connect click, and a connect records the ask.
+// The Mac Mesh window uses that helper on a connect click, and a connect records the ask.
 {
   const ui = [
     ['mac/mesh/ui-start.js', 'selectPeer'],
-    ['windows/mesh/app.js', 'setActivePeer'],
-    ['linux/mesh/app.js', 'setActivePeer'],
   ];
   for (const [file, selectApi] of ui) {
     const src = fs.readFileSync(path.join(root, file), 'utf8');
@@ -188,13 +184,9 @@ for (const [name, Hub] of [['mac', MacHub], ['windows', WinHub], ['linux', Linux
     assert.ok(!/setTimeout\(\s*go\s*,/.test(branch[0]), file + ' does not open on the connect timer');
     assert.ok(src.includes('api.' + selectApi + '('), file + ' still selects a connected device');
   }
-  for (const file of ['mac/mesh/ipc.js', 'windows/mesh/ipc.js', 'linux/mesh/ipc.js']) {
+  for (const file of ['mac/mesh/ipc.js']) {
     const src = fs.readFileSync(path.join(root, file), 'utf8');
     assert.ok(/connectPhone[\s\S]{0,240}wantSelect\(/.test(src), file + ' records the click');
-  }
-  for (const file of ['windows/mesh/main.js', 'linux/mesh/main.js']) {
-    const src = fs.readFileSync(path.join(root, file), 'utf8');
-    assert.ok(/function connectPhoneDev\(d\) \{[\s\S]{0,180}wantSelect\(/.test(src), file + ' records an overview connect');
   }
 }
 

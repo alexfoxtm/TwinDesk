@@ -1,12 +1,11 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The MCP server (tools/twindesk-mcp/server.js) end to end, as a code agent uses it: the server, spawned,
 // over stdio → this computer's Local API (shared/localapi.js, its key file) → Debug (shared/debug-start.js)
-// → another device on real sockets (windows/mesh: Server, Pairing, LinkManager, Hub). The tools list, the
+// → another device on real sockets (mac/mesh: Server, Pairing, LinkManager, Hub). The tools list, the
 // devices, a status, a log, a refusal said plainly, an update sent through the mesh, and no Local API at all.
 // Run: node tools/twindesk-mcp/test.js
 'use strict';
 
-process.env.TWINDESK_NO_FULLKVM = '1'; // the standard edition (a checkout carries Full KVM's files): its installer is TwinDesk-Setup-…
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -14,36 +13,22 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
-const W = path.join(ROOT, 'windows', 'mesh');
-const { Mesh } = require(path.join(ROOT, 'shared', 'mesh.js'));
-const { Server } = require(path.join(W, 'server.js'));
-const { Pairing } = require(path.join(W, 'hostpair.js'));
-const { LinkManager } = require(path.join(W, 'links.js'));
-const { Hub } = require(path.join(W, 'hub.js'));
 const { startDebug } = require(path.join(ROOT, 'shared', 'debug-start.js'));
 const { LocalApi } = require(path.join(ROOT, 'shared', 'localapi.js'));
-const { loadTestCert } = require(path.join(W, 'test', 'lib', 'testcert.js'));
-const { close, waitFor, pair, memoryStorage } = require(path.join(W, 'test', 'lib', 'mesh.js'));
+const { node: meshNode, close, waitFor, pair } = require(path.join(ROOT, 'mac', 'mesh', 'test', 'lib', 'mesh.js'));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-mcp-'));
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 setInterval(() => {}, 1000); // meshdebug's timers are unref'd
 
 async function node(name) {
-  const cert = loadTestCert();
-  const id = crypto.randomUUID();
-  const server = new Server({ pfx: cert.pfx, passphrase: cert.passphrase, port: 0 });
-  await new Promise((r) => server.once('listening', r));
-  const storage = memoryStorage();
-  storage.write('pairings.json', []);
-  const pairing = new Pairing(server, { id, name, fp: cert.fp }, { storage });
-  const links = new LinkManager({ device: { id, name }, storage, hostPairing: pairing });
-  links.bindServer(server);
-  const mesh = new Mesh({ selfId: id });
-  const hub = new Hub({ device: { id, name }, links, server, pairing, mesh });
-  const n = { name, id, fp: cert.fp, port: server.port, server, pairing, links, storage, mesh, hub, settings: { device: { name }, mesh: {} }, version: '9.9.9', installed: [] };
+  const n = await meshNode(name);
+  const { id, hub } = n;
+  n.settings = { device: { name }, mesh: {} };
+  n.version = '9.9.9';
+  n.installed = [];
   // Its updater (shared/selfupdate.js): installing "restarts" it as 9.9.10 (Debug's uptime from 0).
-  const self = { quitMs: 300, check: async () => 'win', fits: (d) => /\.exe$/i.test(d.name),
+  const self = { quitMs: 300, check: async () => 'mac', fits: (d) => /\.dmg$/i.test(d.name),
     install: async (file) => { n.installed.push(fs.readFileSync(file)); setTimeout(() => { n.version = '9.9.10'; n.dbg.local.startedAt = Date.now(); }, 500); } };
   const app = { getVersion: () => n.version, getPath: () => path.join(tmp, name) };
   n.dbg = startDebug({ app, hub, device: { id, name }, settings: n.settings, save: () => {}, kvm: () => null, updates: () => ({ self }) });
@@ -82,7 +67,7 @@ function mcp(apiFile) {
 
 (async () => {
   const A = await node('nitro');
-  const B = await node('Ryzen9');
+  const B = await node('MacBook');
   const api = new LocalApi({ dir: tmp, actions: { status: () => ({}), send: () => null, clipboard: () => {}, debug: A.dbg.api } });
   try {
     await pair(A, B);
@@ -97,29 +82,29 @@ function mcp(apiFile) {
 
     // Not let in yet: the list says so, and a status says what to do.
     let r = await m.tool('mesh_devices', {});
-    assert.match(r.content[0].text, /Ryzen9 \(win, id .*\): connected[^;]*; doesn’t let this computer debug it; TwinDesk 9\.9\.9/);
+    assert.match(r.content[0].text, /MacBook \(mac, id .*\): connected[^;]*; doesn’t let this computer debug it; TwinDesk 9\.9\.9/);
     assert.match(r.content[0].text, /nitro .*this computer; lets this computer debug it/);
-    r = await m.tool('device_status', { device: 'Ryzen9' });
+    r = await m.tool('device_status', { device: 'MacBook' });
     assert.strictEqual(r.isError, true);
     assert.match(r.content[0].text, /Debug › Let these devices debug this computer/);
 
     B.settings.mesh.debug = { allow: [A.id], anyCommandUntil: 0, verbose: { tags: [], until: 0 } };
-    r = await m.tool('device_status', { device: 'ryzen9' }); // by name, any case
+    r = await m.tool('device_status', { device: 'macbook' }); // by name, any case
     const st = JSON.parse(r.content[0].text);
     assert.ok(st.sessions.some((s) => s.id === A.id && s.connected), 'its session with nitro');
-    r = await m.tool('device_log', { device: 'Ryzen9', grep: 'silent' });
+    r = await m.tool('device_log', { device: 'MacBook', grep: 'silent' });
     assert.match(r.content[0].text, /1 lines with "silent"[\s\S]*nitro silent for 8000 ms/);
-    r = await m.tool('device_log', { device: 'Ryzen9', from: 0, len: 6 });
-    assert.strictEqual(r.content[0].text, 'TwinDesk.log: bytes 0–6 of ' + fs.statSync(B.log).size + '\nRyzen9');
+    r = await m.tool('device_log', { device: 'MacBook', from: 0, len: 6 });
+    assert.strictEqual(r.content[0].text, 'TwinDesk.log: bytes 0–6 of ' + fs.statSync(B.log).size + '\nMacBoo');
     for (const [args, error] of [
       [{ from: 0, tail: 1 }, /Choose one log mode/],
       [{ file: '', tail: 1 }, /Log filename must be nonempty/],
     ]) {
-      r = await m.tool('device_log', { device: 'Ryzen9', ...args });
+      r = await m.tool('device_log', { device: 'MacBook', ...args });
       assert.strictEqual(r.isError, true);
       assert.match(r.content[0].text, error);
     }
-    r = await m.tool('device_run', { device: 'Ryzen9', command: 'echo hi' });
+    r = await m.tool('device_run', { device: 'MacBook', command: 'echo hi' });
     assert.strictEqual(r.isError, true);
     assert.match(r.content[0].text, /Allow any command is off/);
     r = await m.tool('device_diag', { device: 'self', name: 'nope' });
@@ -129,19 +114,19 @@ function mcp(apiFile) {
 
     // An update: refused while Allow any command is off there; then sent (in pieces, checked), installed and
     // waited for until it's back as the new version.
-    const setup = path.join(tmp, 'TwinDesk-Setup-9.9.10.exe');
+    const setup = path.join(tmp, 'TwinDesk-9.9.10-arm64.dmg');
     const bytes = crypto.randomBytes(700 * 1024 + 5);
     fs.writeFileSync(setup, bytes);
     r = await m.tool('mesh_devices', {});
-    assert.match(r.content[0].text, /Ryzen9 [^\n]*updates: through the mesh \(win\), GitHub checked/);
-    r = await m.tool('device_update', { device: 'Ryzen9', file: setup, wait: 30 });
+    assert.match(r.content[0].text, /MacBook [^\n]*updates: through the mesh \(mac\), GitHub checked/);
+    r = await m.tool('device_update', { device: 'MacBook', file: setup, wait: 30 });
     assert.match(r.content[0].text, /failed after .*Allow any command is off/);
     B.settings.mesh.debug.anyCommandUntil = Date.now() + 60000;
-    r = await m.tool('device_update', { device: 'Ryzen9', file: setup, wait: 60 });
-    assert.match(r.content[0].text, /Update of Ryzen9 with TwinDesk-Setup-9\.9\.10\.exe: done in \d+ s: Ryzen9 runs TwinDesk 9\.9\.10 \(was 9\.9\.9\)/);
+    r = await m.tool('device_update', { device: 'MacBook', file: setup, wait: 60 });
+    assert.match(r.content[0].text, /Update of MacBook with TwinDesk-9\.9\.10-arm64\.dmg: done in \d+ s: MacBook runs TwinDesk 9\.9\.10 \(was 9\.9\.9\)/);
     assert.strictEqual(B.installed.length, 1);
     assert.ok(B.installed[0].equals(bytes), 'the very file');
-    r = await m.tool('device_update', { device: 'Ryzen9', file: path.join(tmp, 'TwinDesk-FullKVM-Setup-9.9.10.exe'), wait: 0 });
+    r = await m.tool('device_update', { device: 'MacBook', file: path.join(tmp, 'TwinDesk-FullKVM-9.9.10-arm64.dmg'), wait: 0 });
     assert.strictEqual(r.isError, true, 'no such file');
     m.end();
 

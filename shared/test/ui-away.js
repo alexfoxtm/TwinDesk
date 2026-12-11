@@ -96,7 +96,7 @@ assert.ok(/@keyframes breathe \{[^}]*box-shadow:/.test(breathe), 'upstream breat
 const pagesCss = fs.readFileSync(path.join(root, 'mac/control-pages.css'), 'utf8');
 assert.ok(/@keyframes dash \{[^}]*background-position:/.test(pagesCss), 'upstream dash stays put');
 assert.ok(/@keyframes travel \{[^}]*left:/.test(pagesCss), 'upstream travel stays put');
-for (const other of ['windows/app.html', 'linux/app.html', 'mac/mesh/control.html', 'windows/mesh/app.html', 'linux/mesh/app.html']) {
+for (const other of ['mac/mesh/control.html']) {
   assert.ok(!fs.readFileSync(path.join(root, other), 'utf8').includes('ui-away.css'), `${other} does not load the Mac-only overrides`);
 }
 
