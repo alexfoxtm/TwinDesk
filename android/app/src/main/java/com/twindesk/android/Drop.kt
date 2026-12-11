@@ -44,6 +44,7 @@ class Drop(core: Core) : Feature(core) {
         // A picture is read whole even when it is over MAX_FILE (a camera photo), up to this; more is too large.
         private const val MAX_PICTURE = 64 * 1024 * 1024
         private val IMAGE = Regex("^image/(png|jpe?g|gif|webp|bmp|heic|tiff?)$")
+        private val PLAIN_IMAGE = Regex("^image/(jpe?g|png|gif)$", RegexOption.IGNORE_CASE)
         private val TIFF = Regex("^image/tiff?$")
         private val LEADING_DOTS = Regex("^\\.+")
 
@@ -531,17 +532,17 @@ class Drop(core: Core) : Feature(core) {
                 }.toByteArray() } }.getOrNull()
                 if (read == null) { bad.add(name); continue }
                 if (read.size > cap) { big.add(name); continue }
-                var bytes: ByteArray = read
-                if (read.size > MAX_FILE) {
-                    // A picture over the limit, as the iPhone does: a JPEG that fits. A TIFF that does not
-                    // convert stays too large: no phone has been shown to decode it, and that note points at
-                    // Files. Other pictures that do not convert are named as couldn't read.
-                    val small = jpeg(read)
-                    if (small == null) {
-                        if (mime.matches(TIFF)) big.add(name) else bad.add(name)
-                        continue
-                    }
-                    bytes = small
+                val overLimit = read.size > MAX_FILE
+                // JPEG, PNG and GIF already work as-is when they fit. Try other image types even
+                // if they lack a Drop preview, and keep the original if conversion fails and it fits.
+                val nonPlainImage = mime.startsWith("image/", ignoreCase = true) && !mime.matches(PLAIN_IMAGE)
+                val converted = if (overLimit || nonPlainImage) jpeg(read) else null
+                if (overLimit && converted == null) {
+                    // A TIFF that cannot convert keeps the too-large note, which points at Files.
+                    if (mime.matches(TIFF)) big.add(name) else bad.add(name)
+                    continue
+                }
+                if (converted != null) {
                     // Leave room for ".jpg" within safeName's 200 UTF-16 units and keep surrogate pairs whole.
                     // Replace any leading dots exposed by trimming before the extension separator is added.
                     val stem = safeName(name.substringBeforeLast('.', name).take(196))
@@ -554,7 +555,7 @@ class Drop(core: Core) : Feature(core) {
                     name = stem.substring(0, end).ifEmpty { "file" } + ".jpg"
                     mime = "image/jpeg"
                 }
-                val data = bytes
+                val data = converted ?: read
                 val info = FileInfo(safeName(name), data.size.toLong(), mime)
                 val it = runCatching {
                     synchronized(this) {
