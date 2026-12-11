@@ -162,6 +162,7 @@ for (const entry of entries) {
   assert.equal(UI.fill('{me}'), computer, entry + ': {me} is this computer');
 
   const expected = t('Allow {name} to control this computer', { name: device });
+  const expectedHint = t('Mouse, keyboard and pen from {name}’s screen viewer, and the Remote page.', { name: device });
   // A state push renders again and the shell fills again: the name holds each time.
   for (const pass of ['first render', 'second render']) {
     const at = `${entry}, ${pass}`;
@@ -170,13 +171,14 @@ for (const entry of entries) {
 
     const [screenRow, , controlRow] = page.querySelectorAll('.row'); // the Share screen card: view, extend, control
     const label = controlRow.label;
-    assert.equal(controlRow.hint.textContent, t('Mouse, keyboard and pen from the screen viewer, and the Remote page.'), at + ': the control row');
+    assert.equal(controlRow.hint.textContent, expectedHint, at + ': the control row');
+    assert.ok(controlRow.hint.textContent.includes(device), `${at}: the hint names ${device}, got "${controlRow.hint.textContent}"`);
     assert.ok(label.textContent.includes(device), `${at}: the label keeps ${device}, got "${label.textContent}"`);
     assert.equal(label.textContent, expected, at);
     assert.ok('literal' in label.dataset, at + ': the label carries the mark');
     assert.ok(!('literal' in controlRow.dataset), at + ': the row itself stays unmarked');
     assert.ok(!('peer' in label.dataset), at + ': no template kept for a refill');
-    assert.ok(!('literal' in controlRow.hint.dataset), at + ': the hint keeps its own fill');
+    assert.ok('literal' in controlRow.hint.dataset, at + ': the hint carries the mark');
     assert.ok(!('literal' in screenRow.dataset), at + ': the view row is unmarked too (label-literal-screen.js covers its label)');
     assert.equal(screenRow.label.textContent, t('Allow {name} to view this screen', { name: device }), at);
   }
