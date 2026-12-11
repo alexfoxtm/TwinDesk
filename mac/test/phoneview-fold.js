@@ -246,6 +246,7 @@ test('terminal shutdown keeps only a recording tail until the last window closes
     return f.views._open({ kind: 'app', app: 'fixture.app', title: 'Fixture', width: 400, height: 760 });
   };
   const retiredView = open(retired);
+  const retiredSecond = open(retired); // a phone can have two windows at once, such as a screen and an app
   const liveView = open(live);
   const count = (name) => electron.ipcMain.listenerCount(name);
   assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
@@ -257,6 +258,9 @@ test('terminal shutdown keeps only a recording tail until the last window closes
   live.views.saver.handle = () => false;
 
   const sender = { sender: retiredView.win.webContents };
+  const secondSender = { sender: retiredSecond.win.webContents };
+  const dragged = [];
+  retired.views.mirrorDrag.drag = (...args) => dragged.push(args);
   retired.views.shutdown();
   // The window is closing, not closed: its last recording parts still reach the saver, and
   // nothing else from the shutting-down instance gets through.
@@ -268,13 +272,19 @@ test('terminal shutdown keeps only a recording tail until the last window closes
   electron.ipcMain.emit('phoneview:in', sender, { t: 'dragOut' });
   electron.ipcMain.emit('phoneview:drop', sender, ['/tmp/fixture']);
   assert.deepEqual(got, []);
+  assert.deepEqual(dragged, []); // the shutdown gate is above the drag-out branch
   retired.views.shutdown(); // a second terminal call changes nothing
   assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
 
-  retiredView.win.emit('closed'); // the last window: only now do the callbacks leave
+  retiredView.win.emit('closed'); // one of two windows: the other can still deliver a part
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
+  electron.ipcMain.emit('phoneview:in', secondSender, { t: 'rec', id: 9, seq: 3, part: new Uint8Array([3]) });
+  assert.equal(saved.length, 2); // the closing second window writes its pre-close part
+
+  retiredSecond.win.emit('closed'); // the last window: only now do the callbacks leave
   assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]);
-  electron.ipcMain.emit('phoneview:in', sender, { t: 'rec', id: 9, end: true });
-  assert.equal(saved.length, 1); // a part after closed has no window left to route it
+  electron.ipcMain.emit('phoneview:in', secondSender, { t: 'rec', id: 9, end: true });
+  assert.equal(saved.length, 2); // a part after closed has no window left to route it
 
   electron.ipcMain.emit('phoneview:in', { sender: liveView.win.webContents }, { t: 'fixture' });
   assert.deepEqual(got, [['live', liveView.id, { t: 'fixture' }]]);
