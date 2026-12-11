@@ -153,7 +153,8 @@ final class AppUI: ObservableObject {
     // Open a page: iPad, in the sidebar. iPhone: a tab's own page, that tab (at its root); any
     // other, over the tab that's open, so Back returns to where it was opened from.
     func open(_ p: Page) {
-        guard Modules.isOn(p, Core.shared.store) else { return }
+        let core = Core.shared
+        guard Modules.isOn(p, core.store), p != .unlock || core.unlock.settingsAvailable else { return }
         page = p
         NewMark.see(p.rawValue)
         if Page.bottom.contains(p) { tab = .page(p); paths[tab] = [] }
@@ -213,7 +214,7 @@ struct RootView: View {
                     .environmentObject(core)
                     .environmentObject(ui)
             }
-            .sheet(isPresented: $ui.arranging) { ArrangeSheet() }
+            .sheet(isPresented: $ui.arranging) { ArrangeSheet().environmentObject(core) }
             .sheet(isPresented: Binding(get: { ui.history != nil }, set: { if !$0 { ui.history = nil } })) {
                 NavigationStack { HistoryView(what: ui.history ?? "clip") }.environmentObject(core).environmentObject(ui)
             }
@@ -647,9 +648,9 @@ struct PageView: View {
     let page: Page
     var body: some View {
         let _ = core.tick
-        if !Modules.isOn(page, core.store) {
+        if !Modules.isOn(page, core.store) || (page == .unlock && !core.unlock.settingsAvailable) {
             if core.peerMode { PeerPageView(page: .overview) } else { OverviewView() }
-        } else if core.peerMode && ![.connection, .signing, .general, .about].contains(page) { PeerPageView(page: page) }
+        } else if core.peerMode && ![.connection, .signing, .unlock, .general, .about].contains(page) { PeerPageView(page: page) }
         else { pc }
     }
 

@@ -71,8 +71,10 @@ An incomplete file is discarded on restart; a verified file that was already sav
 See `shared/test/photobackup.js` for the local storage and connection tests.
 
 Older paired Windows and Linux computers keep their peer OS values and negotiate the capabilities
-they advertise. The phone's Unlock control appears when that peer advertises it, or in settings
-when the phone has a saved opt-in.
+they advertise. On Android, General and search offer Biometric unlock when the connected computer
+advertises it or the phone has a saved opt-in. On iPhone and iPad, the same condition makes Unlock
+available in General's module list and in Arrange. Search opens the Unlock page when its module is
+on. A saved opt-in keeps the setting available offline so the owner can turn it off.
 
 ## Clipboard policy
 

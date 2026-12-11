@@ -1696,8 +1696,14 @@
             el('li', {}, trNodes('Select {name}. Casting must be enabled in TwinDesk on the computer.', { name: el('b', { text: name }) })),
           ])]),
         );
+      } else if (ME.os === 'mac') {
+        body.replaceChildren(share, card('', [row(
+          tr('Install TwinDesk on this computer'),
+          tr('TwinDesk shares this screen with {name} as an extended or mirrored display, with keyboard and mouse.', { name }),
+          [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases', target: '_blank', rel: 'noopener', text: tr('Download') })],
+        )]));
       } else {
-        body.replaceChildren(share, card('', [row(tr('Install TwinDesk on this computer'), tr('TwinDesk shares this screen with {name} as an extended or mirrored display, with keyboard and mouse.', { name }))]), downloads());
+        body.replaceChildren(share);
       }
     };
   };

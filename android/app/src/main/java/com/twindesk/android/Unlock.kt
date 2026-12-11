@@ -70,6 +70,7 @@ class Unlock(core: Core) : Feature(core) {
 
     // The connected computer's state (Overview); none from a computer without TwinDesk Professional.
     val state: State? get() = states[hostId]
+    val settingsAvailable: Boolean get() = on || state != null
     val connected: Boolean get() = hostId.isNotEmpty() && core.link.connected
     fun stateOf(id: String): State? = states[id]
 

@@ -48,6 +48,7 @@ final class Unlock: Feature {
 
     var kind: String { LAContext().biometryType == .faceID ? "face" : "touch" }
     var state: State? { states[hostId] }
+    var settingsAvailable: Bool { on || state != nil }
     var connected: Bool { !hostId.isEmpty && core.connected } // and no state from it: not TwinDesk Professional there
     func stateOf(_ id: String) -> State? { states[id] }
 

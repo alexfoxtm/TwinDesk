@@ -525,8 +525,11 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         more = m
     }
     if (Search.open.value) return FoldLayout(content = {
-        SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }) { name ->
-            Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { go(it, false) }
+        CoreUpdates(core) { revision ->
+            @Suppress("UNUSED_EXPRESSION") revision
+            SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }, core.unlock.settingsAvailable) { name ->
+                Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { go(it, false) }
+            }
         }
     })
     androidx.activity.compose.BackHandler(enabled = history.isNotEmpty()) {
@@ -2439,7 +2442,7 @@ private fun GeneralPage(core: Core, v: Int) {
         SettingsSection("unlock", tr("Unlock"), tr("Biometric unlock"), Ico.lock, listOf(Color(0xFFFFB340), Color(0xFFFF9500))),
         SettingsSection("security", tr("Security"), tr("Banking apps"), Ico.shield, listOf(Color(0xFFFF6961), Color(0xFFFF3B30))),
         SettingsSection("appearance", tr("Appearance"), tr("Theme, accent colour and language"), Ico.display, listOf(Color(0xFFBF5AF2), Color(0xFF5E5CE6))),
-    ).filter { it.id != "unlock" || core.unlock.on || core.unlock.state != null }
+    ).filter { it.id != "unlock" || core.unlock.settingsAvailable }
     if (tab.isEmpty() || sections.none { it.id == tab }) {
         PageHead(tr("General"), "")
         SettingsList(sections) { tab = it }

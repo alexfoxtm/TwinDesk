@@ -62,6 +62,9 @@ for (const e of S.forApp('android')) assert.ok(tabs.has(e.id), `android: no Tab 
 const sw = fs.readFileSync(path.join(ROOT, 'ios/TwinDesk/UI/RootView.swift'), 'utf8');
 const cases = new Set(sw.match(/enum Page[^{]*\{\s*case ([^\n]+)/)[1].split(',').map((x) => x.trim()));
 for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.id}`);
+assert.strictEqual(S.forApp('ios').find((e) => e.t === 'Biometric unlock').id, 'unlock',
+  'iPhone and iPad search follows the availability of Unlock, its actual destination');
+
 
 // Overview and Connection share OverviewPage. A row that renders only when connection is true is
 // indexed on Connection, an untitled MacCard does not keep the previous card's group, and Screen
