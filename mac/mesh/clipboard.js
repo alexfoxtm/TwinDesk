@@ -282,7 +282,7 @@ class Clip extends EventEmitter {
     const valid = () => this.helper?.running && allowed();
     if (!valid()) return;
     const info = await clipboardInfo(this.helper);
-    if (this._refused(info?.changeCount)) return { refused: true };
+    if (this._refused(info?.changeCount)) return { refused: true, changeCount: info?.changeCount };
     const sample = bindSample(this, revision, info, undefined, (changeCount) => this._refused(changeCount));
     if (!valid() || !sample?.sameItem()) return;
     // A marker disappearing on the same generation doesn't make it a new local copy.
@@ -293,9 +293,9 @@ class Clip extends EventEmitter {
     }
     if (this.remote && !Number.isInteger(this.watchedChangeCount)) return;
     const text = await this._readText();
-    if (!await sample.confirm(valid)) return this._refused(info.changeCount) ? { refused: true } : undefined;
-    if (this._refused(info.changeCount)) return { refused: true };
-    return { text, concealed: sample.concealed !== false };
+    if (!await sample.confirm(valid)) return this._refused(info.changeCount) ? { refused: true, changeCount: info.changeCount } : undefined;
+    if (this._refused(info.changeCount)) return { refused: true, changeCount: info.changeCount };
+    return { text, concealed: sample.concealed !== false, changeCount: info.changeCount };
   }
 
   // While not sending, only explicit local metadata makes a comparison safe (#364).

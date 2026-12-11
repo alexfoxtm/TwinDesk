@@ -86,6 +86,7 @@ class MeshClipQueue {
     this.epoch = 0;
     this.pasteEpoch = 0;
     this.seen = null;
+    this.refusedChangeCount = null; // the refused item stays a baseline, even if the skip list changes
     this.timer = setInterval(() => this._look(), 2000);
     if (this.timer.unref) this.timer.unref();
   }
@@ -142,7 +143,10 @@ class MeshClipQueue {
     try { sample = await this.readSample(allowed); } catch (_) { return; }
     if (!sample || !allowed()) return;
     if (sample.refused === true) {
-      this.seen = ''; // a refused item is the baseline: the next allowed copy is new and queued
+      // The refused item is the baseline: the next allowed copy is new and queued. Its change
+      // count keeps it out of the queue if a later poll of the same item is no longer refused.
+      this.refusedChangeCount = Number.isInteger(sample.changeCount) ? sample.changeCount : null;
+      this.seen = '';
       return;
     }
     if (sample.remote === true) {
@@ -150,6 +154,10 @@ class MeshClipQueue {
       return;
     }
     const { text } = sample;
+    if (Number.isInteger(sample.changeCount) && sample.changeCount === this.refusedChangeCount) {
+      this.seen = text; // the refused item itself, now allowed: still never queued
+      return;
+    }
     const previous = this.seen;
     this.seen = text;
     const otp = require('./otp.js');
