@@ -71,6 +71,7 @@ class Notifs extends EventEmitter {
     this.sent = 0;
     this.shown = 0;
     this.live = new Set(); // shown toasts, kept alive until closed
+    this._sounding = new Map(); // sounding toasts shown here, id -> times shown
     this.otpToasts = new Map(); // offer id -> synthetic native Notification
     this.otp = new OtpOfferTracker({
       copy: (code) => this.copyOtp(code),
@@ -424,11 +425,17 @@ class Notifs extends EventEmitter {
   _goneFrom(id, from) {
     const before = (this.history || []).length;
     this.history = (this.history || []).filter((item) => item.id !== id || item.from !== from);
-    for (const n of [...this.live]) {
-      if (n.tdId !== id || n.tdOrigin !== from) continue;
+    const doomed = [...this.live].filter((n) => n.tdId === id && n.tdOrigin === from);
+    for (const n of doomed) {
       n.tdActionCurrent = false;
       try { n.close(); } catch {}
       this.live.delete(n);
+    }
+    // Each sounding toast releases its own hold once (its close already did when it fired).
+    for (const n of doomed) {
+      if (!n.tdSoundHeld) continue;
+      n.tdSoundHeld = false;
+      try { this._noteSoundGone(id); } catch (_) { /* never block clearing */ }
     }
     // The popup is independent of history and of the system toast. A cleared list still closes
     // a window whose origin is this session. A missing or different origin stays up.
@@ -526,12 +533,11 @@ class Notifs extends EventEmitter {
     if (!r.fresh || !this.Notification || !this.Notification.isSupported()) return;
     const id = str(m.id, 200);
     let updated = false;
-    for (const old of this.live) {
+    const replaced = [];
+    for (const old of [...this.live]) {
       if (id && old.tdOrigin === from && old.tdId === id) {
-        old.tdActionCurrent = false;
         updated = true;
-        try { old.close(); } catch {}
-        this.live.delete(old);
+        replaced.push(old);
       }
     }
     if (this.guard.repeat('in', m.app, m.title, m.body, noticeScope(m, r.msg.o)) && !updated) return; // a repeat of what was just shown
@@ -570,11 +576,27 @@ class Notifs extends EventEmitter {
     if (!id) item.reply = false;
     // TwinDesk's window (Reply, buttons, picture, progress), the system's, or none (quiet).
     const how = present(this, item, m, { from: origin, code, icon: m.icon || (this.historyIcons && this.historyIcons.get(item.app)), otpId: otpOffer ? otpOffer.id : '', autoCopy: !directPhone });
+    const closeReplaced = () => {
+      for (const old of replaced) {
+        old.tdActionCurrent = false;
+        try { old.close(); } catch {}
+        this.live.delete(old);
+        if (old.tdSoundHeld) {
+          old.tdSoundHeld = false;
+          try { this._noteSoundGone(id); } catch (_) { /* never block showing */ }
+        }
+      }
+    };
     if (how !== 'native') {
       if (how === 'popup') this.shown++;
+      closeReplaced();
       return void this.changed();
     }
     this.echoes.push({ title, body: body.slice(0, 80), until: Date.now() + 30000 });
+    // A sounding toast shown here holds media quiet until it clears (shared/callpause.js).
+    // Acquired before the replaced toasts release, so a re-post never dips the hold.
+    if (m.sounded === true) this._noteSoundShown(id);
+    closeReplaced();
     const otpActions = [
       ...(otpOffer ? [this._tr('Use code')] : []),
       ...(code ? [this._tr('Copy {code}', { code })] : []),
@@ -601,15 +623,45 @@ class Notifs extends EventEmitter {
       this._sendCurrent(item, { t: 'notif.act', id, i: action });
     });
     this.live.add(n);
-    const drop = () => { n.tdActionCurrent = false; this.live.delete(n); };
+    // One hold per toast: close and its 60 s timer each clear at most once, so an old
+    // timer never decrements a later toast with the same id (shared/callpause.js).
+    let soundTimer = null;
+    const drop = () => {
+      n.tdActionCurrent = false;
+      this.live.delete(n);
+      if (!n.tdSoundHeld) return;
+      n.tdSoundHeld = false;
+      if (soundTimer) { try { clearTimeout(soundTimer); } catch (_) { /* already fired */ } soundTimer = null; }
+      this._noteSoundGone(id);
+    };
+    n.tdSoundHeld = m.sounded === true;
     n.on('close', drop);
     n.on('show', () => { this.nativeFailure = false; this.shown++; this.emit('change'); });
     n.on('failed', () => { this.nativeFailure = true; void this.nativePermission.refresh(); this.emit('change'); });
     n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: r.msg.o }));
-    const timer = setTimeout(drop, 60000);
-    if (timer && timer.unref) timer.unref();
+    soundTimer = setTimeout(drop, 60000);
+    if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();
     this.emit('change');
+  }
+
+  // A sounding toast shown here: held until it clears, one count per show, so a re-post never
+  // resumes early. Silent toasts never reach here, so they never hold. Emits 'sound-shown' with
+  // the id on its first show and 'sound-gone' when its last one clears (shared/callpause.js).
+  _noteSoundShown(id) {
+    id = str(id, 200);
+    if (!id || !this._sounding) return;
+    this._sounding.set(id, (this._sounding.get(id) || 0) + 1);
+    if (this._sounding.get(id) === 1) this.emit('sound-shown', id);
+  }
+
+  _noteSoundGone(id) {
+    id = str(id, 200);
+    if (!id || !this._sounding) return;
+    const left = (this._sounding.get(id) || 0) - 1;
+    if (left > 0) { this._sounding.set(id, left); return; }
+    if (!this._sounding.delete(id)) return;
+    this.emit('sound-gone', id);
   }
 
   get view() {
@@ -649,6 +701,35 @@ Notifs.prototype.dismiss = function (id) {
   if (items.length === 1) this._sendCurrent(items[0], { t: 'notif.dismiss', id });
   this._goneFrom(id, items[0].from);
   return true;
+};
+
+// Each sounding toast releases its own hold once (its close already did when it fired).
+// A later toast with the same id keeps the hold until that later toast is gone.
+const prevMeshGone = Notifs.prototype.gone;
+Notifs.prototype.gone = function (id) {
+  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id);
+  const ret = prevMeshGone.call(this, id);
+  try {
+    for (const n of doomed) {
+      if (!n.tdSoundHeld) continue;
+      n.tdSoundHeld = false;
+      this._noteSoundGone(id);
+    }
+  } catch (_) { /* never block clearing */ }
+  return ret;
+};
+const prevExpireOrigin = Notifs.prototype.expireOrigin;
+Notifs.prototype.expireOrigin = function (id, origin) {
+  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id && n.tdOrigin === origin);
+  const ret = prevExpireOrigin.call(this, id, origin);
+  try {
+    for (const n of doomed) {
+      if (!n.tdSoundHeld) continue;
+      n.tdSoundHeld = false;
+      this._noteSoundGone(id);
+    }
+  } catch (_) { /* never block clearing */ }
+  return ret;
 };
 
 module.exports = { Notifs };

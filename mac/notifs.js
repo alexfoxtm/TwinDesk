@@ -381,12 +381,23 @@ class Notifs extends EventEmitter {
       this.act(item.id, i - otpActions.length);
     });
     this.live.push(n);
-    const drop = () => { this.live = this.live.filter((x) => x !== n); this._noteSoundGone(item.id); };
+    // One hold per toast: close and its 60 s timer each clear at most once, so an old
+    // timer never decrements a later toast with the same id (shared/callpause.js).
+    let soundTimer = null;
+    const drop = () => {
+      this.live = this.live.filter((x) => x !== n);
+      if (!n.tdSoundHeld) return;
+      n.tdSoundHeld = false;
+      if (soundTimer) { try { clearTimeout(soundTimer); } catch (_) { /* already fired */ } soundTimer = null; }
+      this._noteSoundGone(item.id);
+    };
+    n.tdSoundHeld = m.sounded === true;
     n.on('close', drop);
     n.on('show', () => { this.nativeFailure = false; this.shown++; this.emit('change'); });
     n.on('failed', () => { this.nativeFailure = true; void this.nativePermission.refresh(); this.emit('change'); });
     n.on('click', () => this.emit('click', { app: str(m.app, 200), appName }));
-    setTimeout(drop, 60000);
+    soundTimer = setTimeout(drop, 60000);
+    if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();
     this.emit('change');
   }
@@ -440,11 +451,21 @@ class Notifs extends EventEmitter {
 
 withPhoneActions(Notifs);
 
-// Gone from the phone (or dismissed here): its sounding toast no longer holds media quiet.
+// Gone from the phone (or dismissed here): each sounding toast with that id releases its
+// own hold once (its close already did when it fired). A later toast with the same id keeps
+// the hold until that later toast is gone.
 const prevGone = Notifs.prototype.gone;
 Notifs.prototype.gone = function (id) {
-  try { this._noteSoundGone(id); } catch (_) { /* never block clearing */ }
-  return prevGone.call(this, id);
+  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id);
+  const ret = prevGone.call(this, id);
+  try {
+    for (const n of doomed) {
+      if (!n.tdSoundHeld) continue;
+      n.tdSoundHeld = false;
+      this._noteSoundGone(id);
+    }
+  } catch (_) { /* never block clearing */ }
+  return ret;
 };
 
 module.exports = { Notifs };

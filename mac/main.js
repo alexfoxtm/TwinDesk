@@ -1933,6 +1933,8 @@ function loadHub() {
   const callHolds = () => settings.hub.calls && settings.hub.callPause === true && !!(hub.call && (hub.call.state === 'ringing' || hub.call.state === 'offhook'));
   const callPause = new (require('../shared/callpause.js').CallPause)({ media: () => svc.pcNow && svc.pcNow.media, on: () => settings.hub.callPause === true, soundOn: () => settings.hub.callPause === true, blocked: callHolds });
   if (svc.notifs) svc.notifs.on('sound', () => callPause.onNotifSound());
+  if (svc.notifs) svc.notifs.on('sound-shown', (id) => callPause.onNotifShown(id));
+  if (svc.notifs) svc.notifs.on('sound-gone', (id) => callPause.onNotifGone(id));
   const callMedia = new (require('../shared/callmedia.js').CallMedia)(hub);
   app.on('before-quit', () => callMedia.reset());
   hub.on('change', popup);
