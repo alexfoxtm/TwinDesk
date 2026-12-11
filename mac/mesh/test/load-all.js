@@ -57,7 +57,9 @@ for (const dir of [MESH, MAC]) {
     for (const m of fs.readFileSync(path.join(dir, h), 'utf8').matchAll(/<script[^>]*src="([^"]+\.js)"/g)) pageScripts.add(path.basename(m[1]));
   }
 }
-const mainSide = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.js') && !RENDERER.test(f) && !pageScripts.has(f));
+// This standalone script is run by osascript, whose ObjC bridge is unavailable in Node.
+const mainSide = (dir) => fs.readdirSync(dir).filter((f) =>
+  f.endsWith('.js') && !RENDERER.test(f) && !pageScripts.has(f) && !(dir === MAC && f === 'xcode-account.js'));
 const meshFiles = mainSide(MESH);
 const files = [...meshFiles, ...mainSide(MAC).filter((f) => !meshFiles.includes(f) && f !== 'main.js')];
 const loaded = {};
