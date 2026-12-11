@@ -41,6 +41,9 @@ const { PhoneViews } = require('../phoneview.js');
 after(() => { Module._load = realLoad; });
 
 function fixture() {
+  // PhoneViews keeps the ipcMain it got at require time (mac/phoneview.js:18), so a new object
+  // here would not reach it: clear the one it holds, so no listener carries over between fixtures.
+  electron.ipcMain.removeAllListeners();
   const socket = { readyState: 1 };
   const peer = { os: 'android', authed: true, deviceId: 'fold', conn: socket };
   const server = Object.assign(new EventEmitter(), { current: peer });
