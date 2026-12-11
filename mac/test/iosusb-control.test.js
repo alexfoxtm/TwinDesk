@@ -110,7 +110,8 @@ function viewer(options) {
   const source = fs.readFileSync(path.join(__dirname, '../phoneview.js'), 'utf8');
   const open = source.slice(source.indexOf('  _open({'), source.indexOf('\n  _send(v,'));
   const input = source.slice(source.indexOf('  _input(v, m)'), source.indexOf('\n  _swipe(', source.indexOf('  _input(v, m)')));
-  assert.ok(open.startsWith('  _open({') && input.startsWith('  _input(v, m)'));
+  const controls = source.slice(source.indexOf('  _controls(hasNavigation) {'), source.indexOf('\n  _chromeHeight('));
+  assert.ok(open.startsWith('  _open({') && input.startsWith('  _input(v, m)') && controls.startsWith('  _controls(hasNavigation) {'));
   class Window extends EventEmitter {
     constructor() {
       super();
@@ -124,12 +125,14 @@ function viewer(options) {
     P: require('../../shared/protocol.js'), T: require('../../shared/protocol.js').T,
     TYPE, ACTION, ANDROID, nextId: 1, quitting: false,
     handleIPad: () => false, stopIPad() {}, setImmediate() {},
+    iosPhoneWindow: require('../../shared/phone-scroll.js').iosPhoneWindow,
   });
-  vm.runInContext(`class Views { ${open} ${input} }; this.Views = Views;`, context);
+  vm.runInContext(`class Views { ${open} ${input} ${controls} }; this.Views = Views;`, context);
   const sent = [];
   const views = Object.assign(new context.Views(), {
     bridge: { serial: 'phone' }, server: { current: { deviceId: 'phone' } },
     views: new Map(), _send() {}, _opts: () => ({}), emit() {},
+    mirrorDrag: { clear() {} },
     _i18n: () => ({ locale: 'en' }), _start: async () => {}, getSettings: () => ({ phone: {} }),
   });
   const v = views._open({ kind: 'screen', title: 'iPhone', width: 400, height: 800, ...options });
