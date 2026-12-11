@@ -71,6 +71,25 @@ test('shelf refuses foreign frames, removed drops and replaced or symlinked loca
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the edge mark is shown while the shelf holds a file and gone when it is empty', () => {
+  const dir = tmp();
+  const drop = new EventEmitter();
+  const file = path.join(dir, 'kept.txt');
+  fs.writeFileSync(file, 'kept');
+  drop.recent = [{ path: file, ok: true }];
+  const shelf = new FileShelf({ drop });
+  try {
+    shelf.refresh();
+    assert.ok(shelf.edge, 'a mark exists with a file');
+    assert.equal(shelf.edge.isVisible(), true);
+    assert.ok(shelf.edge.opts.y >= 25, 'the mark stays below the menu bar');
+    assert.equal(shelf.edge.opts.x + shelf.edge.opts.width, 1000, 'the mark sits on the screen edge');
+    drop.recent = [];
+    shelf.refresh();
+    assert.equal(shelf.edge.isVisible(), false, 'the mark leaves with the last file');
+  } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a received drop stops matching when its file birth time changes', (t) => {
   const dir = tmp();
   const file = path.join(dir, 'drop.txt');

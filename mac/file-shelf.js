@@ -10,6 +10,8 @@ const { BrowserWindow, ipcMain, nativeImage, nativeTheme, screen, shell } = requ
 const shelves = new Map();
 let wired = false;
 const LIMIT = 8;
+// The edge mark: a slim tab on the right edge of the work area while the shelf holds something.
+const EDGE_W = 16, EDGE_H = 72;
 
 function fileIdentity(file) {
   try {
@@ -53,6 +55,7 @@ class FileShelf {
     this.drop = drop;
     this.t = t;
     this.win = null;
+    this.edge = null;
     this.items = new Map();
     this.onChange = () => this._publish();
     this.closed = false;
@@ -108,13 +111,49 @@ class FileShelf {
 
   _read() {
     const state = this._snapshot();
+    this._updateEdge();
     this.lastSent = JSON.stringify(state);
     return state;
   }
 
+  // The mark sits inside the work area (never over the menu bar) and ignores the mouse, so a
+  // click that is not for the shelf reaches whatever is under it.
+  _updateEdge() {
+    const wanted = !this.closed && this.items.size > 0;
+    if (!wanted) {
+      if (this.edge && !this.edge.isDestroyed()) this.edge.hide();
+      return;
+    }
+    if (this.edge && !this.edge.isDestroyed()) {
+      this.edge.showInactive();
+      return;
+    }
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const win = new BrowserWindow({
+      x: Math.round(area.x + area.width - EDGE_W), y: Math.round(area.y + (area.height - EDGE_H) / 2),
+      width: EDGE_W, height: EDGE_H, show: false, frame: false, transparent: true, resizable: false, movable: false,
+      focusable: false, skipTaskbar: true, hasShadow: false, type: 'panel', alwaysOnTop: true,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    this.edge = win;
+    win.setIgnoreMouseEvents(true);
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', event => event.preventDefault());
+    win.once('ready-to-show', () => { if (this.edge === win && !win.isDestroyed() && this.items.size > 0) win.showInactive(); });
+    win.once('closed', () => { if (this.edge === win) this.edge = null; });
+    win.loadFile(path.join(__dirname, 'file-shelf-edge.html')).catch(() => { if (!win.isDestroyed()) win.close(); });
+  }
+
   _publish() {
-    if (!this.win || this.win.isDestroyed()) return;
+    if (!this.win || this.win.isDestroyed()) {
+      this._snapshot();
+      this._updateEdge();
+      return;
+    }
     const state = this._snapshot();
+    this._updateEdge();
     const key = JSON.stringify(state);
     if (key === this.lastSent) return;
     this.lastSent = key;
@@ -153,6 +192,7 @@ class FileShelf {
       this.drop?.removeListener('change', this.onChange);
       if (this.win === win) this.win = null;
       this.items.clear();
+      this._updateEdge();
     });
     win.loadFile(path.join(__dirname, 'file-shelf.html')).catch(() => { if (!win.isDestroyed()) win.close(); });
   }
@@ -160,6 +200,8 @@ class FileShelf {
   shutdown() {
     this.closed = true;
     this.items.clear();
+    if (this.edge && !this.edge.isDestroyed()) this.edge.destroy();
+    this.edge = null;
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
   }
 }

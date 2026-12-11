@@ -14,13 +14,20 @@ class Window extends EventEmitter {
     super(); this.opts = opts; this.destroyed = false;
     this.webContents = new EventEmitter();
     Object.assign(this.webContents, { id: ++windowId, mainFrame: {}, send() {}, setWindowOpenHandler() {}, startDrag(item) { dragged.push(item); } });
+    this.visible = false;
   }
-  loadFile() { return Promise.resolve(); }
+  loadFile() { this.emit('ready-to-show'); return Promise.resolve(); }
   isDestroyed() { return this.destroyed; }
-  show() { this.shown = true; }
+  isVisible() { return this.visible; }
+  show() { this.shown = true; this.visible = true; }
+  showInactive() { this.visible = true; }
+  hide() { this.visible = false; }
+  setIgnoreMouseEvents() {}
+  setAlwaysOnTop() {}
+  setVisibleOnAllWorkspaces() {}
   focus() {}
   close() { this.destroy(); }
-  destroy() { this.destroyed = true; this.emit('closed'); }
+  destroy() { this.destroyed = true; this.visible = false; this.emit('closed'); }
 }
 
 // Runs load() with require('electron') answered by the doubles above.
@@ -28,7 +35,7 @@ function withElectron(load) {
   const original = Module._load;
   Module._load = function(name) {
     if (name === 'electron') return { BrowserWindow: Window, ipcMain,
-      screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
+      screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1000, height: 775 } }) },
       nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
       shell: { showItemInFolder: p => revealed.push(p) } };
     return original.apply(this, arguments);
