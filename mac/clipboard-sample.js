@@ -46,7 +46,7 @@ async function readSample(clip, why, allowed, options) {
     const revision = clip.clipboardRevision;
     const info = await clipboardInfo(clip.helper, remaining());
     if (!allowed()) return;
-    if (options.excluded && options.excluded(info?.changeCount)) return;
+    if (options.refused && options.refused(info?.changeCount)) return;
     const sample = bindSample(clip, revision, info);
     if (!sample?.sameItem()) return;
     if (!info.remote) return { sample };
@@ -65,7 +65,7 @@ async function readSample(clip, why, allowed, options) {
   const revision = clip.clipboardRevision;
   const info = await clipboardInfo(clip.helper, remaining());
   if (!allowed()) return;
-  if (options.excluded && options.excluded(info?.changeCount)) return;
+  if (options.refused && options.refused(info?.changeCount)) return;
   if (remaining() <= 0) return { timedOut: true };
   const sample = bindSample(clip, revision, info, remaining);
   if (!sample?.sameItem() || item.changeCount !== info.changeCount) return;

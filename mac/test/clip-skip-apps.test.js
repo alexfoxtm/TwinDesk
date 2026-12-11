@@ -160,3 +160,46 @@ test('Multi-device: switch mode does not send an excluded copy when it reads it 
   await clip.sendIfChanged('request');
   assert.deepEqual(sentTexts(), ['public note']);
 });
+
+test('Direct: a sample read before the watcher event does not send while apps are skipped', async () => {
+  const { clip, sentTexts } = directSetup({ skipApps: ['com.excluded'] });
+  clipText = 'unattributed note';
+  await clip.sendIfChanged('request');
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+});
+
+test('Multi-device: a sample read before the watcher event does not send while apps are skipped', async () => {
+  const { clip, sentTexts } = meshSetup({ skipApps: ['com.excluded'] });
+  clipText = 'unattributed note';
+  await clip.sendIfChanged('request');
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+});
+
+test('Multi-device: the away poll does not queue an unattributed copy while apps are skipped', async () => {
+  const { clip } = meshSetup({ skipApps: ['com.excluded'] });
+  clip.away.known.set('gone', 'pair');
+  clip.away.seen = 'older note'; // a baseline, so a different copy would be queued
+  clipText = 'unattributed note';
+  await clip.away._look();
+  assert.equal(clip.away.size, 0);
+  clip.away.destroy();
+});
+
+test('An empty skip list still sends a sample the watcher has not reported', async () => {
+  const { clip, sentTexts } = directSetup();
+  clipText = 'no watcher';
+  await clip.sendIfChanged('request');
+  assert.deepEqual(sentTexts(), ['no watcher']);
+});
+
+test('The front app kept for a change count is the first one seen, not a later one', async () => {
+  const { clip, seen, sentTexts } = directSetup({ skipApps: ['com.excluded'] });
+  clipText = 'private note';
+  seen(12, 'com.excluded');
+  seen(12, 'com.allowed');
+  await settle();
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+});

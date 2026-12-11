@@ -254,12 +254,13 @@ class Clip extends EventEmitter {
     if (ev?.concealed === true && Number.isInteger(ev.changeCount)) this.watchedConcealedChangeCount = ev.changeCount;
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
     if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
-    // The app in front when the copy was seen: an excluded one is neither sent nor queued.
-    if (ev && !ev.initial && Number.isInteger(ev.changeCount)) {
+    // The app in front when the copy was seen: the first observation of a change count wins,
+    // and an excluded (or unattributed) one is neither sent nor queued.
+    if (ev && Number.isInteger(ev.changeCount) && ev.changeCount !== this.frontChangeCount) {
       this.frontApp = typeof ev.front === 'string' ? ev.front : '';
       this.frontChangeCount = ev.changeCount;
     }
-    if (ev && !ev.initial && this._excluded(ev.changeCount)) return;
+    if (ev && !ev.initial && this._refused(ev.changeCount)) return;
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
   }
 
@@ -278,7 +279,7 @@ class Clip extends EventEmitter {
     const valid = () => this.helper?.running && allowed();
     if (!valid()) return;
     const info = await clipboardInfo(this.helper);
-    if (this._excluded(info?.changeCount)) return;
+    if (this._refused(info?.changeCount)) return;
     const sample = bindSample(this, revision, info);
     if (!valid() || !sample?.sameItem()) return;
     // A marker disappearing on the same generation doesn't make it a new local copy.
@@ -421,7 +422,7 @@ class Clip extends EventEmitter {
     const read = await readSample(this, why, valid, {
       picture: true,
       maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
-      excluded: (changeCount) => this._excluded(changeCount),
+      refused: (changeCount) => this._refused(changeCount),
     });
     if (!read || !valid()) return;
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
@@ -490,11 +491,17 @@ class Clip extends EventEmitter {
     if (id) this.bus.send(id, { t: P.T.CLIP_REQUEST });
   }
 
-  // The app in front at the moment this item was copied is on the person's skip list.
-  _excluded(changeCount) {
-    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return false;
+  _watchedApps() {
     const c = this.cfg;
-    return !!c && isSkippedApp(c.skipApps, this.frontApp);
+    return !!(c && Array.isArray(c.skipApps) && c.skipApps.length);
+  }
+
+  // No send or Recent row while the skip list is on and this item has no front app, or its
+  // front app is on the list. An empty list keeps the old behavior for unattributed copies.
+  _refused(changeCount) {
+    if (!this._watchedApps()) return false;
+    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return true;
+    return isSkippedApp(this.cfg.skipApps, this.frontApp);
   }
 
   _skip(why) {
