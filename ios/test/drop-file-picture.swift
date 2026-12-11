@@ -291,7 +291,7 @@ struct DropFilePictureTests {
         drop.postFiles(to: "mac-a", urls: [source])
         precondition(waitUntil(drop) { !drop.note.isEmpty }, "a note names the refused picture")
         precondition(!drop.view().contains { $0.file != nil }, "nothing is posted")
-        precondition(drop.note == "Too large for Drop (5 MB at most): huge.png. Send it from Files instead.", "got: \(drop.note)")
+        precondition(drop.note == "Too large for Drop (64 MB at most): huge.png. Send it from Files instead.", "got: \(drop.note)")
         print("PASS pictureOver64MBStaysTooLarge")
     }
 

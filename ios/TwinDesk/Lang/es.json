@@ -878,6 +878,7 @@
   "To {to}": "A {to}",
   "Toggles media playback on the computer": "Alterna la reproducción multimedia en el equipo",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "Demasiado grande para Drop (5 MB como máximo): {names}. Envíalo desde Archivos.",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "Demasiado grande para Drop (64 MB como máximo): {names}. Envíalo desde Archivos.",
   "Touch": "Toque",
   "Touch screen": "Pantalla táctil",
   "Touchpad": "Touchpad",

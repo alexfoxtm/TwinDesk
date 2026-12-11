@@ -1021,6 +1021,7 @@
   "Removes every message from this {device} only. The other devices keep theirs.": "仅从这台{device}删除所有消息。其他设备保留各自的消息。",
   "To": "发给",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "对 Drop 来说太大（最多 5 MB）：{names}。请改用“文件”发送。",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "对 Drop 来说太大（最多 64 MB）：{names}。请改用“文件”发送。",
   "Unblock": "取消屏蔽",
   "one device": "一台设备",
   "{name}, only to you": "{name}，仅发给你",
