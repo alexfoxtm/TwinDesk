@@ -21,6 +21,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -155,22 +156,23 @@ class InputService : AccessibilityService() {
     }
 
     // Wheel steps (+ = up / left, like the wheel): a swipe the other way, as a finger scrolls.
-    // The leftover of an axis waits here: a slow trackpad's 1/64 notch is 1.875 px at density 2,
-    // under the 2 px floor, so one step alone swipes nothing (ScrollSteps).
+    // The leftover of each axis waits here: a slow trackpad's 1/64 notch is 1.875 px at density 2,
+    // and a stroke under the touch slop is a tap, so steps add up to a drag (ScrollSteps).
     private var scrollH = 0f
     private var scrollV = 0f
 
     fun scroll(x: Float, y: Float, h: Double, v: Double) {
         val dm = resources.displayMetrics
         val px = dm.density * 60
-        val sh = ScrollSteps.take(scrollH, (h * px).toFloat())
-        val sv = ScrollSteps.take(scrollV, (v * px).toFloat())
+        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        val sh = ScrollSteps.take(scrollH, (h * px).toFloat(), slop)
+        val sv = ScrollSteps.take(scrollV, (v * px).toFloat(), slop)
         scrollH = sh.rest
         scrollV = sv.rest
         if (sh.send == 0f && sv.send == 0f) return
         val toX = (x + sh.send).coerceIn(1f, dm.widthPixels - 1f)
         val toY = (y + sv.send).coerceIn(1f, dm.heightPixels - 1f)
-        if (abs(toX - x) < 2 && abs(toY - y) < 2) return
+        if (abs(toX - x) < slop && abs(toY - y) < slop) return
         gesture(Path().apply { moveTo(x, y); lineTo(toX, toY) }, 120)
     }
 

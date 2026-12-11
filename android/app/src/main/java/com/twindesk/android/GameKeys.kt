@@ -77,7 +77,7 @@ internal object GameKeys {
         }
         val tx = (fx + dx).coerceIn(1f, maxX)
         val ty = (fy + dy).coerceIn(1f, maxY)
-        // Already at that edge: no room to swipe (as scroll() skips a step under 2 px).
+        // Already at that edge: no room to swipe (as scroll() skips a step under the touch slop).
         if (abs(tx - fx) < 2 && abs(ty - fy) < 2) return KeyPlan.Ignore
         return KeyPlan.Swipe(fx, fy, tx, ty, SWIPE_MS)
     }
