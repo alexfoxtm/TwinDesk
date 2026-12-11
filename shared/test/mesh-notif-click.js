@@ -1,8 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Windows and Linux Multi-device: a clicked phone notification opens that phone's app, in the
 // stack of the phone that posted it. The assignment in each mesh main.js runs as written, so a
-// commented-out line or a `false &&` in front of it fails. A missing unit, a unit with no link,
-// and a notification with no app open nothing (the real PhoneViews.openNotified refuses them).
+// commented-out line or a `false &&` in front of it fails. A known origin opens the posting
+// phone, not the selected one. A missing or empty origin opens the active phone, because the
+// real unit() returns it for no id (a Windows twindesk:open link with no `from` does that). An
+// unknown nonempty origin, a unit with no link, and a notification with no app open nothing.
 // Run with: node shared/test/mesh-notif-click.js
 'use strict';
 
@@ -87,6 +89,8 @@ function click(file, phone, m) {
 }
 
 // A phone set whose units record openNotified; only phone-1 and phone-2 are known.
+// unit(id) follows the real contract (windows/mesh/phones.js, linux/mesh/phones.js): a missing
+// id returns the active phone, so a handler that looks up a missing origin reaches the active one.
 function recorder() {
   const calls = [];
   const units = new Map();
@@ -94,7 +98,8 @@ function recorder() {
     if (!units.has(id)) units.set(id, { link: { current: { deviceId: id } }, views: { openNotified: (pkg, name) => calls.push({ id, pkg, name }) } });
     return units.get(id);
   };
-  return { calls, phone: { active: unit('phone-active'), unit: (id) => (id === 'phone-1' || id === 'phone-2' ? unit(id) : null) } };
+  const active = unit('phone-active');
+  return { calls, phone: { active, unit: (id) => (id ? (id === 'phone-1' || id === 'phone-2' ? unit(id) : null) : active) } };
 }
 
 // The real PhoneViews.openNotified on a minimal `this`, so a click with no app is refused by
@@ -124,11 +129,18 @@ for (const [name, file, ViewClass] of [
     assert.deepStrictEqual(h.calls, [{ id: 'phone-2', pkg: 'com.example.calls', name: 'Example Calls' }],
       `${name}: the click opens the app on the phone that posted it`);
   }
-  // A missing unit, or a unit with no link, calls nothing.
-  for (const [label, originId] of [['a missing unit', 'phone-9'], ['no origin', undefined]]) {
+  // An unknown nonempty origin calls nothing.
+  {
+    const h = recorder();
+    click(file, h.phone, { app: 'com.example.calls', appName: 'Example Calls', originId: 'phone-9' });
+    assert.deepStrictEqual(h.calls, [], `${name}: a missing unit calls nothing`);
+  }
+  // A missing or empty origin opens the phone the real unit() returns for no id: the active one.
+  for (const [label, originId] of [['no origin', undefined], ['an empty origin', '']]) {
     const h = recorder();
     click(file, h.phone, { app: 'com.example.calls', appName: 'Example Calls', originId });
-    assert.deepStrictEqual(h.calls, [], `${name}: ${label} calls nothing`);
+    assert.deepStrictEqual(h.calls, [{ id: 'phone-active', pkg: 'com.example.calls', name: 'Example Calls' }],
+      `${name}: ${label} opens the active phone`);
   }
   {
     const h = recorder();
