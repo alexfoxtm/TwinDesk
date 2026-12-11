@@ -5,12 +5,29 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
 const { PhoneHub } = require('../phonehub.js');
 const { T, OS } = require('../protocol.js');
 
 const ids = ['i11', 'i22', 'i33'];
 const hash = 'a'.repeat(64);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// The argument of every `new PhoneHub({ … })` in a source file, braces balanced.
+function phoneHubConfigs(source) {
+  const found = [];
+  const marker = 'new PhoneHub({';
+  for (let at = source.indexOf(marker); at >= 0; at = source.indexOf(marker, at + 1)) {
+    let depth = 0, end = at + marker.length - 1;
+    for (; end < source.length; end++) {
+      if (source[end] === '{') depth++;
+      else if (source[end] === '}' && --depth === 0) break;
+    }
+    found.push(source.slice(at, end + 1));
+  }
+  return found;
+}
 
 function fixture() {
   const sent = [], events = [], waiting = [];
@@ -95,4 +112,39 @@ test('one unverified copy blocks the entire Trash request and a new route cannot
   assert.equal(s.act('trash'), false);
   assert.equal(s.moveMessages('get').length, 3);
   assert.deepEqual(s.moveMessages('trash'), []);
+});
+
+test('the production Mac hubs never enable Move while Save and Trash stay available', () => {
+  // Both Mac entry points build the hub without Move, and keep Save As.
+  const root = path.join(__dirname, '..', '..');
+  for (const file of ['mac/main.js', 'mac/mesh/main.js']) {
+    const configs = phoneHubConfigs(fs.readFileSync(path.join(root, file), 'utf8'));
+    assert.equal(configs.length, 1, `${file} builds one phone hub`);
+    assert.doesNotMatch(configs[0], /\bmovePhotos\b/, `${file} must not enable Photo Move`);
+    assert.match(configs[0], /\bsavePhotoAs\s*:/, `${file} keeps Save As`);
+  }
+
+  // A hub built that way advertises no Move, and Save and Trash still work.
+  const sent = [];
+  const ctx = { os: OS.ANDROID, name: 'Phone', authed: true, deviceId: 'phone', ws: { readyState: 1 } };
+  const server = Object.assign(new EventEmitter(), {
+    current: ctx, outbound: () => ctx.ws,
+    sendNow: (m) => { sent.push(m); return true; },
+    sendToClient: (m) => sent.push(m),
+  });
+  const hub = new PhoneHub({ server, getSettings: () => ({ hub: { media: true } }), save() {}, savePhotoAs: () => true });
+  server.emit('client', ctx);
+  server.emit('t:' + T.HUB_STATE, { t: T.HUB_STATE, media: { perm: 'ok', remove: true, trash: true, saveAs: true } }, ctx, ctx.ws);
+  const policy = sent.find((m) => m.t === T.HUB_POLICY);
+  assert.ok(policy, 'the hub says what it offers');
+  assert.equal('photoMove' in policy, false, 'the Mac never offers Move');
+  assert.equal('photoMoveKey' in hub.view, false, 'the Photos page gets no Move control');
+  assert.equal(hub.act({ do: 'move', a: 'start', key: '', phone: { deviceId: ctx.deviceId, session: hub.phoneSession }, ids: ['i1'] }), false);
+  assert.equal(sent.some((m) => m.t === T.MEDIA_MOVE), false);
+  assert.ok(hub.view.photoSaveKey, 'Save As keeps its route');
+  assert.equal(hub.view.perm.media.trash, true, 'Trash keeps its permission');
+  sent.length = 0;
+  assert.equal(hub.ask({ t: T.MEDIA_DELETE, ids: ['i1'], action: 'trash', phone: { deviceId: ctx.deviceId, session: hub.phoneSession } }), true);
+  assert.deepEqual(sent.at(-1), { t: T.MEDIA_DELETE, ids: ['i1'], action: 'trash' });
+  hub.stopped();
 });
