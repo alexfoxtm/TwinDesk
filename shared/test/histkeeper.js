@@ -77,6 +77,14 @@ k = new HistoryKeeper({ dir, clip, wrap });
 k.act({ do: 'unlock', what: 'clip' });
 assert.deepStrictEqual(clip.history.map((h) => [h.text, !!h.pinned]), [['pinned text', true]]);
 
+// Unpinned on the page: Clear trusts the page, not the saved copy that still says pinned.
+clip.history = clip.history.map((h) => ({ ...h, pinned: false }));
+clip.clearHistory();
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+assert.deepStrictEqual(clip.history, [], 'an unpinned row is not kept because its saved copy says pinned');
+
 // Off: nothing kept, the files gone.
 k.act({ do: 'set', save: false });
 assert.ok(!fs.existsSync(path.join(dir, 'clipboard.hist')) && !fs.existsSync(path.join(dir, 'clipboard.key')));
