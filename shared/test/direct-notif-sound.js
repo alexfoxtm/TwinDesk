@@ -1,0 +1,69 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Windows and Linux Direct mode emit 'sound' for a phone notification whose sounded
+// field is true, and emit nothing when that field is absent (shared/callpause.js pauses
+// what plays here for it). Run with: node shared/test/direct-notif-sound.js
+'use strict';
+const assert = require('assert');
+const path = require('path');
+const { EventEmitter } = require('events');
+const Module = require('module');
+
+const root = path.join(__dirname, '..', '..');
+
+// Stub Electron before loading the Windows and Linux Direct notifs modules.
+class FakeNotification extends EventEmitter {
+  static isSupported() { return true; }
+  constructor(opts) { super(); this.opts = opts; }
+  show() {}
+  close() { this.emit('close'); }
+}
+const electronStub = {
+  Notification: FakeNotification,
+  nativeImage: { createFromDataURL: () => ({ isEmpty: () => true }) },
+};
+const load = Module._load;
+Module._load = function (id, ...args) {
+  if (id === 'electron') return electronStub;
+  return load.call(this, id, ...args);
+};
+
+function fixture(modulePath) {
+  const P = require(path.join(root, 'shared', 'protocol.js'));
+  const link = new EventEmitter();
+  const socket = {};
+  link.status = { state: 'connected' };
+  link.current = { deviceId: 'phone' };
+  link.send = () => true;
+  link.outbound = () => null;
+  const helper = new EventEmitter();
+  helper.running = false;
+  helper.request = () => Promise.resolve({});
+  const settings = { notifs: { receive: true, style: 'none' } };
+  const Notifs = require(modulePath);
+  const notifs = new Notifs({
+    link, helper, settings,
+    peerName: () => 'Phone',
+    onChange: () => {},
+    save: () => {},
+  });
+  return { notifs, link, socket, P };
+}
+
+try {
+  for (const [name, modulePath] of [
+    ['Windows', path.join(root, 'windows', 'notifs.js')],
+    ['Linux', path.join(root, 'linux', 'notifs.js')],
+  ]) {
+    const { notifs, link, socket, P } = fixture(modulePath);
+    const got = [];
+    notifs.on('sound', () => got.push('sound'));
+    link.emit(P.T.NOTIF, { id: 's1', app: 'mail', title: 'Hello', body: 'world', sounded: true }, socket);
+    assert.deepStrictEqual(got, ['sound'], `${name} Direct emits sound for a sounded phone notification`);
+    got.length = 0;
+    link.emit(P.T.NOTIF, { id: 'q1', app: 'mail', title: 'Quiet', body: 'no sound' }, socket);
+    assert.deepStrictEqual(got, [], `${name} Direct never emits sound for a silent one`);
+  }
+  console.log('direct-notif-sound ok');
+} finally {
+  Module._load = load;
+}
