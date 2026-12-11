@@ -51,7 +51,14 @@ Each app checks for updates itself. The Homebrew cask and the Android app follow
 - **Pairing tokens are stored as files** in the app's data folder, protected by the operating
   system's file permissions, not by its keychain. Anyone who can read your user account's files can
   copy them.
-
+- **Discovery** broadcasts each device's name, ID, kind, port and certificate fingerprint on the
+  local network (UDP 47801), and Bluetooth LE advertising shows its name while TwinDesk is looking
+  for devices. None of these lets a device in without pairing.
+- **Tailscale.** TwinDesk follows your tailnet's access rules. Anyone your tailnet lets reach the
+  computer can try to pair with it, as on a local network.
+- **Remote control is the point of the app.** A paired device can see the screen and send input
+  wherever you have turned those features on. Forget a device you no longer trust (Connection ›
+  Forget) and its token stops working at once.
 
 ## Out of scope
 

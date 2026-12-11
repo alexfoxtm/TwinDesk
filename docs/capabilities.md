@@ -74,7 +74,9 @@ Older paired Windows and Linux computers keep their peer OS values and negotiate
 they advertise. On Android, General and search offer Biometric unlock when the connected computer
 advertises it or the phone has a saved opt-in. On iPhone and iPad, the same condition makes Unlock
 available in General's module list and in Arrange. Search opens the Unlock page when its module is
-on. A saved opt-in keeps the setting available offline so the owner can turn it off.
+on. A saved opt-in keeps the setting available offline and in phone-to-phone mode so the owner can
+turn it off. Search opens Unlock whether the phone bar draws it as a tab or pushes it over the open
+tab.
 
 ## Clipboard policy
 

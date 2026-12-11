@@ -106,6 +106,13 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         guard let s = NavOrder.load() else { return [Page.overview, .connection, .receive, .files].filter { Modules.isOn($0, Core.shared.store) } }
         return Array(NavOrder.ordered().filter { $0.shown(Core.shared) }.prefix(s.bar))
     }
+
+    // The tabs the phone bar draws: the first pages shown, and with a phone only what it can do.
+    // AppUI.open reads this too, so a page from Search becomes a tab only when the bar has that tab.
+    static func phoneTabs(_ core: Core, search: Bool) -> [Page] {
+        Array(bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
+    }
+
     var tabTitle: String {
         switch self {
         case .connection: return tr("Connect")
@@ -157,7 +164,7 @@ final class AppUI: ObservableObject {
         guard Modules.isOn(p, core.store), p != .unlock || core.unlock.settingsAvailable else { return }
         page = p
         NewMark.see(p.rawValue)
-        if Page.bottom.contains(p) { tab = .page(p); paths[tab] = [] }
+        if Page.phoneTabs(core, search: NavOrder.searchButton).contains(p) { tab = .page(p); paths[tab] = [] }
         else if paths[tab]?.last != p { paths[tab, default: []].append(p) }
     }
 
@@ -239,7 +246,7 @@ struct RootView: View {
         let _ = ui.navVersion
         let search = NavOrder.searchButton
         // iOS 26's bar folds anything past five (Search counted) into a More of its own: no more than fit.
-        let tabs = Array(Page.bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
+        let tabs = Page.phoneTabs(core, search: search)
         return phoneStack(tabs: tabs, search: search)
             .onChange(of: tabs) { t in if case .page(let p) = ui.tab, !t.contains(p) { ui.tab = .page(.overview) } }
     }

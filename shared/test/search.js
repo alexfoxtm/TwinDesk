@@ -64,6 +64,12 @@ const cases = new Set(sw.match(/enum Page[^{]*\{\s*case ([^\n]+)/)[1].split(',')
 for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.id}`);
 assert.strictEqual(S.forApp('ios').find((e) => e.t === 'Biometric unlock').id, 'unlock',
   'iPhone and iPad search follows the availability of Unlock, its actual destination');
+// iPhone: Search picks a tab only when the phone bar draws it, so rendering and navigation read one set.
+assert.ok(/static func phoneTabs\(_ core: Core, search: Bool\) -> \[Page\]/.test(sw), 'iOS has one phone tab set');
+assert.ok(/!core\.peerMode \|\| peerShows\(\$0, core\.peer\)/.test(sw), 'the phone tab set keeps only what the peer can do');
+assert.ok(/let tabs = Page\.phoneTabs\(core, search: search\)/.test(sw), 'the phone bar draws that set');
+assert.ok(/if Page\.phoneTabs\(core, search: NavOrder\.searchButton\)\.contains\(p\)/.test(sw), 'Search opens a tab only from that set');
+assert.ok(!/Page\.bottom\.contains\(p\)/.test(sw), 'Search does not select a tab the bar may not draw');
 
 
 // Overview and Connection share OverviewPage. A row that renders only when connection is true is
