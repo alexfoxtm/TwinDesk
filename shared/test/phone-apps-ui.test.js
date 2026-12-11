@@ -2,10 +2,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
+const P = require('../protocol.js');
 
 test('the Apps notice distinguishes inventory states and retries a rejected renderer IPC', async () => {
   let read = () => Promise.reject(new Error('fixture IPC failure'));
@@ -122,4 +124,63 @@ test('App info sends only the listed package to the Android phone shown in the g
   assets.deviceId = 'other';
   info.onclick();
   assert.equal(sent.length, 1, 'invalid, unlisted and stale or non-Android targets send nothing');
+});
+
+test('Mesh inventory names the connected phone, so its Apps grid can send App info', () => {
+  for (const [label, MeshPhone] of [
+    ['Windows', require('../../windows/mesh/phone.js').Phone],
+    ['Linux', require('../../linux/mesh/phone.js').Phone],
+  ]) {
+    const server = new EventEmitter();
+    server.current = null;
+    const sent = [];
+    server.sendToClient = (message) => sent.push(message);
+    server.send = () => true;
+    const phone = new MeshPhone({ server, raw: {}, discovery: { list: () => [] }, pairing: { list: () => [] } });
+    const ctx = { deviceId: 'fixture', name: 'Fixture phone', os: P.OS.ANDROID };
+    server.current = ctx;
+    server.emit('client', ctx);
+    server.emit(`t:${P.T.PHONE_APPS}`, { apps: [{ id: 'com.example.notes', name: 'Notes' }] }, ctx);
+    const assets = phone.assetsView();
+    assert.equal(assets.deviceId, 'fixture', `${label} Mesh inventory carries the connected phone's id`);
+    require('../phone-app-info.js').openPhoneAppInfo({ bridge: { server }, assetsView: () => phone.assetsView() },
+      { deviceId: 'fixture', package: 'com.example.notes' });
+    assert.deepEqual(sent.filter((m) => m.t === P.T.PHONE_APP_INFO), [{ t: P.T.PHONE_APP_INFO, package: 'com.example.notes' }],
+      `${label} Mesh App info goes to that phone's session`);
+  }
+});
+
+test('a reconnected Mac session sends App info only after this session lists the inventory', () => {
+  const { Phone } = require('../../mac/phone.js');
+  const server = new EventEmitter();
+  const sent = [];
+  server.current = null;
+  server.sendToClient = (message) => sent.push(message);
+  server.send = () => true;
+  const phone = new Phone({ server, raw: {}, pairing: { list: () => [] } });
+  phone.bridge = { server }; // mac/phone.js is given its bridge by services.js
+  const version = 'a'.repeat(64);
+  const apps = [{ id: 'com.example.notes', name: 'Notes' }];
+  // The same pairing returns on a new socket; its hello is a new authenticated context.
+  const open = () => ({ deviceId: 'fixture', name: 'Fixture phone', os: P.OS.ANDROID, authed: true, appsPair: 'pair-1', ws: { readyState: 1 } });
+  let ctx = open();
+  server.current = ctx;
+  server.emit('client', ctx);
+  server.emit(`t:${P.T.PHONE_APPS}`, { version, apps }, ctx, ctx.ws);
+  assert.equal(phone.assetsView().deviceId, 'fixture');
+
+  server.current = null;
+  server.emit('closed');
+  ctx = open();
+  server.current = ctx;
+  server.emit('client', ctx);
+  assert.deepEqual(phone.assetsView().apps.map((a) => a.id), ['com.example.notes'], 'the pairing cache is shown again while the session loads');
+  sent.length = 0;
+  require('../phone-app-info.js').openPhoneAppInfo(phone, { deviceId: 'fixture', package: 'com.example.notes' });
+  assert.deepEqual(sent.filter((m) => m.t === P.T.PHONE_APP_INFO), [], 'a cached package is not sent before this session lists it');
+
+  server.emit(`t:${P.T.PHONE_APPS}`, { version, apps }, ctx, ctx.ws);
+  require('../phone-app-info.js').openPhoneAppInfo(phone, { deviceId: 'fixture', package: 'com.example.notes' });
+  assert.deepEqual(sent.filter((m) => m.t === P.T.PHONE_APP_INFO), [{ t: P.T.PHONE_APP_INFO, package: 'com.example.notes' }],
+    'after the inventory arrives, a package in it may be sent');
 });

@@ -41,6 +41,7 @@ class Phone extends EventEmitter {
     this.infoId = null;
     this.adb = null; // adb.state
     this.apps = []; // phone.apps
+    this.appsDeviceId = null; // the phone whose current session listed this.apps (the grid and App info check it)
     this.appsCache = null; // shown again only after the same authenticated pairing returns
     this.appsSession = null;
     this.assets = 0; // bumps when the wallpaper or the app list changed (the window fetches them: assetsView)
@@ -124,6 +125,7 @@ class Phone extends EventEmitter {
       s.waitingForFrame = false;
       s.allowUnsolicited = false;
       s.status = 'ready';
+      this.appsDeviceId = s.id;
       if (hasApps) {
         this.apps = m.apps.slice(0, 2000).filter((a) => a && typeof a.id === 'string' && /^[\w.]{1,200}$/.test(a.id)).map((a) => ({
           id: a.id, name: str(a.name, 100) || a.id,
@@ -143,6 +145,7 @@ class Phone extends EventEmitter {
     if (s.status === 'loading') console.info(`[phone-apps] inventory cancelled reason=route-changed requestId=${logRequestId(s.requestId)} device=${logId(s.id)} epoch=${s.epoch ?? '-'}`);
     clearAppTimers(s);
     this.appsSession = null;
+    this.appsDeviceId = null;
     this.apps = [];
     this.assets++;
   }
@@ -355,10 +358,11 @@ class Phone extends EventEmitter {
   }
 
   _reset() {
-    if (!this.info && !this.adb && !this.apps.length) return this.emit('change');
+    if (!this.info && !this.adb && !this.apps.length && !this.appsDeviceId) return this.emit('change');
     this.info = null;
     this.infoId = null;
     this.adb = null;
+    this.appsDeviceId = null;
     this.apps = [];
     this.assets++;
     this.emit('change');
@@ -366,7 +370,7 @@ class Phone extends EventEmitter {
 
   // Big things the state push leaves out (it goes out every second): fetched when `assets` bumps.
   assetsView() {
-    return { deviceId: this.server.current?.deviceId || null, wallpaper: this.info?.wallpaper || '', apps: this.apps,
+    return { deviceId: this.appsDeviceId, wallpaper: this.info?.wallpaper || '', apps: this.apps,
       iosPreviews: this.pairing.previews?.list(true) || [] };
   }
 

@@ -145,7 +145,7 @@ class Phone extends EventEmitter {
 
   // Big things the state push leaves out (it goes out every second): fetched when `assets` bumps.
   assetsView() {
-    return { wallpaper: (this.info && this.info.wallpaper) || '', apps: this.apps };
+    return { deviceId: this.server.current?.deviceId || null, wallpaper: (this.info && this.info.wallpaper) || '', apps: this.apps };
   }
 
   get view() {
