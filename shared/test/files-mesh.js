@@ -64,11 +64,13 @@ function unit(link) {
   const got = [];
   set.fileRecv.onBatch = (b) => got.push(['batch', b.from, b.files]);
   set.fileRecv.onBatchProgress = (b) => got.push(['progress', b.from]);
+  set.fileRecv.onBackupProgress = (b) => got.push(['backup-progress', b.got]);
   set.dragRecv.onPasted = (b) => got.push(['pasted', b.from]);
   B.fileRecv.onBatch({ files: 2 });
   C.fileRecv.onBatchProgress({ got: 1 });
+  B.fileRecv.onBackupProgress({ got: 2 }); // its own slot, beside the popup's
   A.dragRecv.onPasted({ batch: 'x' });
-  assert.deepStrictEqual(got, [['batch', 'B', 2], ['progress', 'C'], ['pasted', 'A']]);
+  assert.deepStrictEqual(got, [['batch', 'B', 2], ['progress', 'C'], ['backup-progress', 2], ['pasted', 'A']]);
 
   // The pointer: the device driving us (B, not the selected A); nobody driving: every device.
   partner = 'B';

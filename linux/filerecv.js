@@ -38,6 +38,7 @@ class FileRecv {
           if (!b) return;
           b.got += n;
           if (this.onBatchProgress) this.onBatchProgress(b);
+          if (b.kind === 'backup' && this.onBackupProgress) this.onBackupProgress(b); // Photo backup's own slot
         },
         end: (f) => this._end({ t: T.FILE_END, id: f.id, sha256: '' }),
         fail: (f, why) => (f.batch ? this._batchFail(f, why) : this._finish(f, false, why)),
@@ -117,7 +118,7 @@ class FileRecv {
     if (typeof m.id !== 'string' || this.files.has(m.id) || this.bfiles.has(m.id) || m.drop === 'drag') return; // drags: dragrecv.js
     if (this.claims && this.claims(m)) return; // a paste Windows copies itself (dragrecv.js)
     const refuse = (why) => this.link.send({ t: T.FILE_REFUSE, id: m.id, why });
-    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ws); // rezume: a document taken here (shared/rezume.js)
+    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') return this._offerBatch(m, refuse, ws); // rezume: a document taken here (shared/rezume.js); backup: Photo backup's (shared/photo-backup.js)
     if (!this._accepts()) return refuse('not_allowed');
     if (!(m.size >= 0) || m.size > P.FILE_MAX_BYTES) return refuse('too_big');
     const name = safeName(m.name);
@@ -167,6 +168,7 @@ class FileRecv {
     if (b) { // Copy/paste and Send files show progress like a drag
       b.got += buf.length;
       if (this.onBatchProgress) this.onBatchProgress(b);
+      if (b.kind === 'backup' && this.onBackupProgress) this.onBackupProgress(b); // Photo backup's own slot
     }
   }
 
@@ -292,7 +294,7 @@ class FileRecv {
     let b = this.batches.get(m.batch);
     if (receiveHistory.refuses(retired, b, m.id)) return refuse('not_allowed');
     if (!b) {
-      const pasted = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
+      const pasted = (m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') && this.expected.get(m.batch);
       if (retired && retired.kind !== m.drop) return refuse('not_allowed');
       if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
       if (m.drop === 'backup' && !(pasted && pasted.backup)) return refuse('not_allowed'); // only the file Photo backup asked for

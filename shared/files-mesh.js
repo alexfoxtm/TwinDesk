@@ -21,7 +21,7 @@ class FilesSet {
   constructor({ hub, make, partner = () => null }) {
     Object.assign(this, { hub, make, partner });
     this.byId = new Map(); // device id -> {fileRecv, dragRecv}
-    this.cb = { onBatch: null, onBatchStopped: null, onBatchProgress: null, onPasted: null };
+    this.cb = { onBatch: null, onBatchStopped: null, onBatchProgress: null, onBackupProgress: null, onPasted: null };
     hub.on('peerAdded', (id) => this._ensure(id));
     for (const id of hub._connectedIds()) this._ensure(id);
     this.fileRecv = this._fileFacade();
@@ -40,6 +40,7 @@ class FilesSet {
     u.fileRecv.onBatchProgress = tag('onBatchProgress');
     u.dragRecv.onPasted = tag('onPasted');
     u.fileRecv.onBackup = (b) => this.cb.onBackup && this.cb.onBackup(b); // Photo backup's file (shared/photo-backup.js)
+    u.fileRecv.onBackupProgress = (b) => this.cb.onBackupProgress && this.cb.onBackupProgress(b); // its bytes, its own slot
     this.byId.set(id, u);
   }
 
@@ -78,6 +79,7 @@ class FilesSet {
       expectBackup: (batch, dir) => { for (const u of set.units) u.fileRecv.expectBackup(batch, dir); },
       busy: () => set.units.some((u) => u.fileRecv.busy()),
       set onBackup(fn) { set.cb.onBackup = fn; },
+      set onBackupProgress(fn) { set.cb.onBackupProgress = fn; },
       get last() { return set._newest((u) => u.fileRecv); },
       set last(v) { for (const u of set.units) u.fileRecv.last = v; },
       get recent() { return set._recent(); },

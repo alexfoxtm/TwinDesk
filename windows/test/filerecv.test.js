@@ -445,6 +445,25 @@ for (const [label, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]
     assert.equal(g.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next').resume, undefined, 'no device id on either side');
   });
 
+  test(`${label}: backup progress has its own slot beside the popup's`, async (t) => {
+    const f = fixture(t, Receiver);
+    const popup = [], backup = [];
+    f.recv.onBatchProgress = (b) => popup.push(b.got);
+    f.recv.onBackupProgress = (b) => backup.push(b.got);
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'));
+    f.offer('f1', 'one.jpg', 3, { drop: 'backup', batch: 'bk', count: 1, bytes: 3 });
+    f.chunk('f1', Buffer.from('a'));
+    f.chunk('f1', Buffer.from('bc'), 1);
+    await tick();
+    assert.deepEqual(popup, [1, 3], 'the popup handler is not replaced');
+    assert.deepEqual(backup, [1, 3], 'the same bytes reach the backup slot');
+    f.offer('f2', 'two.txt', 2, { drop: 'send', batch: 'send1', count: 1 });
+    f.chunk('f2', Buffer.from('de'));
+    await tick();
+    assert.deepEqual(popup, [1, 3, 2], 'a regular batch still reports');
+    assert.deepEqual(backup, [1, 3], 'and never reaches the backup slot');
+  });
+
   test(`${label}: a Direct guest continues a paused batch in the same folder`, async (t) => {
     const f = fixture(t, Receiver);
     f.link.id = undefined;
