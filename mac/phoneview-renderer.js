@@ -559,6 +559,7 @@
   // Scroll, and pinch (Chromium turns a trackpad pinch into ctrl+wheel): two fingers around the
   // pointer, moving apart or together, lifted when the pinch stops.
   let pinch = null;
+  let phoneScroll = null;
   onAndroidPointer('wheel', (e) => {
     e.preventDefault();
     const p = at(e);
@@ -580,8 +581,10 @@
       }, 160);
       return;
     }
-    const k = e.deltaMode === 1 ? 1 : 1 / 40; // lines, or pixels from a trackpad
-    api.send({ t: 'scroll', ...p, hs: -e.deltaX * k, vs: -e.deltaY * k });
+    // Pixel notches smaller than one phone step add up (shared/phone-scroll.js). A line stays one notch.
+    phoneScroll = phoneScroll || new window.PhoneScroll();
+    const moved = phoneScroll.wheel(e.deltaX, e.deltaY, e.deltaMode, 1 / 40);
+    if (moved.hs || moved.vs) api.send({ t: 'scroll', ...p, hs: moved.hs, vs: moved.vs });
   }, { passive: false });
 
   // Keys go to the phone; ⌘W closes the window like any other. Return in a chat app and the
