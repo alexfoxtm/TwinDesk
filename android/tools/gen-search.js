@@ -20,14 +20,15 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // more than one), except Screen and Messages, which PeerPage also shows on Overview. A name with a
 // {placeholder} (a device's, an app's) isn't a setting to look for; one whose only placeholder is
 // {device}, filled with the fixed word "phone", is, and its entry passes the same word. Overview
-// and Connection both render OverviewPage, and Overview is walked first, so the names below are
-// skipped there and filed on Connection. An untitled MacCard, or one whose first argument is not a
+// and Connection both render OverviewPage, and Overview is walked first, so these labels are
+// skipped there and filed on the page that shows them: Connection for most, General for the USB
+// status row, Remote for the USB note. An untitled MacCard, or one whose first argument is not a
 // tr("...") literal, clears the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
 // Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
 const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSection', 'ConnectionDoctorCard', 'ConnectionDoctorDetails', 'ConnectionFeatureRows']);
-const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers', 'Not found on Wi-Fi yet', 'Connected over USB', 'Connected by USB, the fastest connection for games.']);
+const NOT_OVERVIEW_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers', 'Not found on Wi-Fi yet', 'Connected over USB', 'Connected by USB, the fastest connection for games.']);
 // PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
 const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
 
@@ -125,7 +126,7 @@ function trArg(body, i, at) {
 function settings(already) {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
   const code = files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
-  for (const name of [...CONNECTION_ONLY, ...CONNECTION_LABELS, ...ALSO_ON.map((p) => p[0])]) {
+  for (const name of [...CONNECTION_ONLY, ...NOT_OVERVIEW_LABELS, ...ALSO_ON.map((p) => p[0])]) {
     const ok = CONNECTION_ONLY.has(name) ? new RegExp('\\bfun\\s+' + name + '\\s*\\(').test(code) : code.includes('tr(' + JSON.stringify(name) + ')');
     if (!ok) throw new Error(`gen-search: ${name} is not in the Android sources`);
   }
@@ -138,7 +139,7 @@ function settings(already) {
     // {device} alone, filled with "phone" in the call itself, is a fixed word, not a device's name.
     const phone = args === PHONE && /^[^{]*\{device\}[^{]*$/.test(t);
     if ((t.includes('{') && !phone) || t.length > 80 || seen.has(t)) return;
-    if (page === 'Overview' && CONNECTION_LABELS.has(t)) return;
+    if (page === 'Overview' && NOT_OVERVIEW_LABELS.has(t)) return;
     seen.add(t);
     out.push({ t, page, card, args: phone ? PHONE : '' });
   };
@@ -167,10 +168,10 @@ function settings(already) {
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
-  // A connection label the walk did not meet as a card or row title (a row's hint, a Note) goes on
+  // A label the walk did not meet as a card or row title (a row's hint, a Note) goes on
   // the page whose code shows it, under the card that holds it there. A label no page reaches is
   // left out: being somewhere in the sources is not the same as being on a page.
-  for (const t of CONNECTION_LABELS) {
+  for (const t of NOT_OVERVIEW_LABELS) {
     if (seen.has(t)) continue;
     const lit = 'tr(' + JSON.stringify(t) + ')';
     const hits = walked.filter(([, body]) => body.includes(lit));
