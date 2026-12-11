@@ -919,6 +919,8 @@
   "Open {app} in a window (right-click to add it to the Dock)": "{app} in einem Fenster öffnen (Rechtsklick zum Hinzufügen zum Dock)",
   "Open {app} in a window (right-click to pin it to Start)": "{app} in einem Fenster öffnen (Rechtsklick zum Anheften an Start)",
   "Open {app} on {device}": "{app} auf {device} öffnen",
+  "App info": "App-Info",
+  "Open {app}’s App info on the phone": "App-Info für {app} auf dem Smartphone öffnen",
   "Open {app} · Right-click to add it to the Dock": "{app} öffnen. Rechtsklick zum Hinzufügen zum Dock",
   "Open {app} · Right-click to pin it to Start": "{app} öffnen. Rechtsklick zum Anheften an Start",
   "Open {me}’s apps on {name}": "Apps von {me} auf {name} öffnen",

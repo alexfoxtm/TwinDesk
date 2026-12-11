@@ -919,6 +919,8 @@
   "Open {app} in a window (right-click to add it to the Dock)": "Открыть {app} в окне (правый щелчок — добавить в Dock)",
   "Open {app} in a window (right-click to pin it to Start)": "Открыть {app} в окне (правый щелчок — закрепить в «Пуске»)",
   "Open {app} on {device}": "Открыть {app} на {device}",
+  "App info": "О приложении",
+  "Open {app}’s App info on the phone": "Открыть сведения о приложении {app} на телефоне",
   "Open {app} · Right-click to add it to the Dock": "Открыть {app} · Правый щелчок — добавить в Dock",
   "Open {app} · Right-click to pin it to Start": "Открыть {app} · Правый щелчок — закрепить в «Пуске»",
   "Open {me}’s apps on {name}": "Открывать приложения {me} на {name}",

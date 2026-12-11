@@ -911,6 +911,8 @@
   "Open {app} in a window (right-click to add it to the Dock)": "Abrir {app} em uma janela (clique com o botão direito para adicioná-lo ao Dock)",
   "Open {app} in a window (right-click to pin it to Start)": "Abrir {app} em uma janela (clique com o botão direito para fixá-lo em Iniciar)",
   "Open {app} on {device}": "Abrir {app} em {device}",
+  "App info": "Info do app",
+  "Open {app}’s App info on the phone": "Abrir as informações de {app} no telefone",
   "Open {app} · Right-click to add it to the Dock": "Abrir {app} · Clique com o botão direito para adicioná-lo ao Dock",
   "Open {app} · Right-click to pin it to Start": "Abrir {app} · Clique com o botão direito para fixá-lo em Iniciar",
   "Open {me}’s apps on {name}": "Abrir os apps de {me} em {name}",

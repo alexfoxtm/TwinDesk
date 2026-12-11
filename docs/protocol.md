@@ -20,6 +20,9 @@ Bluetooth LE. Discovery uses UDP **47801**. Control messages are JSON (`shared/p
 guest sends **hello**, and the host answers with **welcome**. New capabilities are added as fields in
 those two messages, so an app that doesn't know a field ignores it.
 
+The computer can send `phone.app.info {package}` on the paired Android session to open that
+launcher app’s system App info. Older phones ignore the message.
+
 ### Connection Doctor
 
 On desktop, **Check** times an existing `ping` and `pong` on the selected paired socket with a 5 s

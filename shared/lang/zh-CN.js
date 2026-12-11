@@ -919,6 +919,8 @@
   "Open {app} in a window (right-click to add it to the Dock)": "在窗口中打开 {app}（右键添加到程序坞）",
   "Open {app} in a window (right-click to pin it to Start)": "在窗口中打开 {app}（右键点击可固定到“开始”菜单）",
   "Open {app} on {device}": "在 {device} 上打开 {app}",
+  "App info": "应用信息",
+  "Open {app}’s App info on the phone": "在手机上打开 {app} 的应用信息",
   "Open {app} · Right-click to add it to the Dock": "打开 {app} · 右键可添加到程序坞",
   "Open {app} · Right-click to pin it to Start": "打开 {app} · 右键可固定到“开始”菜单",
   "Open {me}’s apps on {name}": "在 {name} 上打开 {me} 的应用",

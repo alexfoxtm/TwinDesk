@@ -46,6 +46,7 @@ object Notify {
     const val ID_TETHER = 19 // Internet over USB (Tether.kt): Allow, then while it runs, Stop
     const val ID_MEDIA_TRASH = 21 // Move to Trash on the computer's Photos page (Android 11+): tap for Android's Trash confirmation (20 is PcMedia)
     internal const val ID_CHARGE_LIMIT = 23 // General › Charging limit alert (22 is Drop's NOTE_ID)
+    private const val ID_APP_INFO = 24
     private const val ID_TASK_BASE = 900
     const val ID_SOUND = 12 // the sound capture: asking for Start, then its service's own
     private const val ID_FILES_BASE = 1000
@@ -532,6 +533,20 @@ object Notify {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open ?: openApp(ctx))
+            .setAutoCancel(true)
+            .build())
+    }.let { }
+
+    // Android can block a background start. Let the phone owner open the same Settings activity.
+    internal fun appInfo(ctx: Context, label: CharSequence, intent: Intent) = runCatching {
+        val open = PendingIntent.getActivity(ctx, ID_APP_INFO, intent, PendingIntent.FLAG_IMMUTABLE)
+        nm(ctx).notify(ID_APP_INFO, Notification.Builder(ctx, CH_LINK)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(tr("App info"))
+            .setContentText(label)
+            .setContentIntent(open)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setTimeoutAfter(30_000)
             .setAutoCancel(true)
             .build())
     }.let { }

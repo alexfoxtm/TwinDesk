@@ -79,6 +79,8 @@ On macOS, Windows and Linux, open **Mirroring › Phone windows › Window contr
 **Bottom bar** to place Back, Home and Recents below the phone picture. App windows put Back and Home there.
 Choose **Window toolbar** to return navigation to the toolbar.
 
+In the computer’s **Apps** grid, choose **App info** under an app to open its details in Android Settings. If TwinDesk is in the background and Android requires a tap, open the notification on the phone. This works without wireless debugging.
+
 ## iPhone or iPad without an app
 
 Turn on **TwinDesk Web** on a computer, then type `twindesk.local` in Safari on the iPhone and pair

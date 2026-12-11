@@ -22,6 +22,7 @@ class Phone extends EventEmitter {
     Object.assign(this, { server, raw, discovery, pairing });
     this.info = null; // phone.info
     this.adb = null; // adb.state
+    this.appsDeviceId = null;
     this.apps = []; // phone.apps
     this.assets = 0; // bumps when the wallpaper or the app list changed (the window fetches them: assetsView)
     this.connecting = null; // {id, name, timer}
@@ -64,8 +65,9 @@ class Phone extends EventEmitter {
       this.emit('adb', this.adb);
       this.emit('change');
     });
-    on(T.PHONE_APPS, (m) => {
+    on(T.PHONE_APPS, (m, ctx) => {
       if (!Array.isArray(m.apps)) return;
+      this.appsDeviceId = ctx.deviceId;
       this.apps = m.apps.slice(0, 2000).filter((a) => a && typeof a.id === 'string' && /^[\w.]{1,200}$/.test(a.id)).map((a) => ({
         id: a.id, name: str(a.name, 100) || a.id,
         icon: typeof a.icon === 'string' && a.icon.startsWith('data:image/png;base64,') && a.icon.length < 60000 ? a.icon : '',
@@ -147,6 +149,7 @@ class Phone extends EventEmitter {
     if (!this.info && !this.adb && !this.apps.length) return this.emit('change');
     this.info = null;
     this.adb = null;
+    this.appsDeviceId = null;
     this.apps = [];
     this.assets++;
     this.emit('change');
@@ -154,7 +157,7 @@ class Phone extends EventEmitter {
 
   // Big things the state push leaves out (it goes out every second): fetched when `assets` bumps.
   assetsView() {
-    return { wallpaper: (this.info && this.info.wallpaper) || '', apps: this.apps };
+    return { deviceId: this.appsDeviceId, wallpaper: (this.info && this.info.wallpaper) || '', apps: this.apps };
   }
 
   get view() {

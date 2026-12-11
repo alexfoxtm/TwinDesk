@@ -210,7 +210,8 @@
           installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
         }
         notice.update(ph, apps, ready);
-        const k = JSON.stringify([ph.connected?.id, term, ph.assets, ready]);
+        const deviceId = ph.connected?.id;
+        const k = JSON.stringify([deviceId, term, ph.assets, ready]);
         if (k === key && renderedApps === UI.phoneAssets?.apps) return;
         key = k;
         renderedApps = UI.phoneAssets?.apps;
@@ -218,7 +219,12 @@
           const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
           b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });
           if (api.phoneAppMenu && menuWord) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ id: a.id, name: a.name }); };
-          return b;
+          if (!api.phoneAppInfo || !deviceId || UI.phoneAssets?.deviceId !== deviceId) return b;
+          const label = tr('Open {app}’s App info on the phone', { app: a.name });
+          const info = el('button', { class: 'btn small', type: 'button', text: tr('App info'),
+            title: label, attrs: { 'aria-label': label, 'data-literal': '' } });
+          info.onclick = () => api.phoneAppInfo({ deviceId, package: a.id });
+          return el('div', { class: 'phone-app-entry' }, [b, info]);
         }));
       }
       return render;

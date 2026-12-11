@@ -235,6 +235,9 @@ function setupIpc(ctx) {
     phoneOpenApp(arg) {
       if (arg && typeof arg.id === 'string') ctx.phoneViews.openApp(arg.id.slice(0, 200), String(arg.name || '').slice(0, 100));
     },
+    phoneAppInfo(arg) {
+      require('../../shared/phone-app-info.js').openPhoneAppInfo(ctx.phone, arg);
+    },
     phoneCloseView(id) {
       ctx.phoneViews.close(Number(id));
     },

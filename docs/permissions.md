@@ -46,6 +46,7 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 | Full KVM unlock | Sign in past the lock screen | A key that device enrolled, a fresh nonce, a signature that verifies (`shared/fullkvm/unlock.js`) | Other user, other nonce, other key, garbage signature, or a spent nonce (`shared/test/fullkvm-unlock.js`). Off until Biometric unlock is on ([full-kvm.md](full-kvm.md)) |
 | Mesh auto-join | Add a device | Join every device automatically is on, and the introducer is already paired | Off: each pair is paired by hand (`docs/multi-device.md`) |
 | Android phone screen from a computer | View or control | Wireless debugging or the phone's Accessibility service, as that phone allows | The phone-to-phone screen in [android-peer.md](android-peer.md) is view-only |
+| Android App info from a computer | Open system Settings for a listed Android app | The current paired computer requests one launcher package. Android opens Settings when it permits a direct launch or posts a notification the phone owner can tap | An invalid or unlisted package or a stale route has no effect |
 
 Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
 
