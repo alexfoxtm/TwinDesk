@@ -75,10 +75,11 @@ function acceptProfiles(raw) {
     .slice(0, 8).map(({ key, kind, state, apps }) => ({ key, kind, state, apps: state === 'ready' ? acceptApps(apps) : [] }));
 }
 
-function findProfileApp(inv, ident) {
+function findProfileApp(inv, ident, expected) {
   if (!ident?.profile || !ident.pair || inv?.device !== ident.device || inv.pair !== ident.pair) return null;
   const profile = inv.profiles?.find((row) => row.key === ident.profile && row.state === 'ready');
-  return profile?.apps.find((row) => row.id === ident.pkg) ?? null;
+  if (expected && profile?.kind !== expected.kind) return null;
+  return profile?.apps.find((row) => row.id === ident.pkg && (!expected || row.comp === expected.comp)) ?? null;
 }
 
 module.exports = { makeIdent, identKey, sameIdent, identLive, stubId, acceptProfiles, findProfileApp, PKG, KEY, validComponent };

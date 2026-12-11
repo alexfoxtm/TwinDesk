@@ -23,12 +23,14 @@ those two messages, so an app that doesn't know a field ignores it.
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.
 
-Mac Direct recognizes the reserved `apps.profiles` capability in Android's `phone.info`. With
-that capability, API 35 or later and request-ID support on the same Apps pairing, it can ask for
-`phone.apps.list {requestId, profiles: true}`. Profile inventory replies echo the request ID and
-carry a full snapshot in `profiles: [{key, kind, state, apps?}]`. A ready row's apps carry
+Mac Direct recognizes the reserved `apps.profiles` capability and its opaque `profileRevision`
+in Android's `phone.info`. With those fields, API 35 or later and request-ID support on the same
+Apps pairing, it can ask for `phone.apps.list {requestId, profiles: true, profileRevision}`.
+Profile inventory replies echo both the request ID and the revision and carry a full snapshot in
+`profiles: [{key, kind, state, apps?}]`. A ready row's apps carry
 `{id, name, comp}`. The key is the Android user serial. It has no place in a package string or
-the App info request. The Mac keeps this snapshot outside the personal inventory cache.
+the App info request. The Mac keeps this snapshot outside the personal inventory cache and
+retires it when its authenticated owner announces a different revision or withdraws the capability.
 Android's capability advertising is disabled pending the [native profile checks](profile-windows.md).
 
 ### Connection Doctor
