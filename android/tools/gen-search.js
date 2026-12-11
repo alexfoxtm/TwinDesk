@@ -66,19 +66,37 @@ function skipTemplate(code, i) {
   return code.length;
 }
 
+// The index of the { that opens a template at the run of dollars at i, or -1 when the run is
+// literal text: a string opened with n dollars ($$"…", Kotlin 2.2+) needs at least n before {.
+function templateAt(code, i, n) {
+  let j = i;
+  while (code[j] === '$') j++;
+  return j - i >= n && code[j] === '{' ? j : -1;
+}
+
 function skipString(code, i) {
+  // The dollars just before the opening quote; outside a string they can only be its prefix.
+  let n = 0;
+  while (code[i - 1 - n] === '$') n++;
+  n = Math.max(n, 1);
   if (code.startsWith('"""', i)) {
     // A raw string ends at its own """; a ${...} inside it is code, and may hold another raw string.
     for (i += 3; i < code.length; i++) {
-      if (code[i] === '$' && code[i + 1] === '{') i = skipTemplate(code, i + 1);
-      else if (code.startsWith('"""', i)) return i + 2;
+      if (code[i] === '$') {
+        const open = templateAt(code, i, n);
+        if (open >= 0) i = skipTemplate(code, open);
+        else while (code[i + 1] === '$') i++;
+      } else if (code.startsWith('"""', i)) return i + 2;
     }
     return i;
   }
   for (i++; i < code.length; i++) {
     if (code[i] === '\\') i++;
-    else if (code[i] === '$' && code[i + 1] === '{') i = skipTemplate(code, i + 1);
-    else if (code[i] === '"') return i;
+    else if (code[i] === '$') {
+      const open = templateAt(code, i, n);
+      if (open >= 0) i = skipTemplate(code, open);
+      else while (code[i + 1] === '$') i++;
+    } else if (code[i] === '"') return i;
   }
   return i;
 }

@@ -124,6 +124,11 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
   for (const [what, line, tail] of [
     ['a nested block comment', 'val flag = "${connection /* old expression: /* flag */ { */}"', ''],
     ['a nested raw string', 'val mimeLabel = """Accept: ${if (connection) """image/*""" else """text/plain"""}"""', '\n/* end of file */\n'],
+    // A $$-prefixed string (Kotlin 2.2+) needs $$ before { for a template: a lone ${ is literal text,
+    // and a longer run ends in a real template whose quotes and braces are code.
+    ['a literal ${ in a $$ raw string', 'val example = $$"""curl ${URL:-https://localhost}"""', '\n/* end of file */\n'],
+    ['a literal ${ in a $$ string', 'val s = $$"Type ${ to start a template"', '\n/* end of file */\n'],
+    ['a $$$ template in a $$ string', 'val more = $$"a $$${if (connection) "}" else "{"} b"', '\n/* end of file */\n'],
   ]) {
     const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
     const code = source();
