@@ -48,9 +48,9 @@ function fixture() {
   hub.applyAudio();
   assert.ok(hub.audio === fake, 'the fake helper is wired');
   return {
-    hub, fake, ctx,
-    offhook() {
-      server.emit(`t:${P.T.CALL_STATE}`, { state: 'offhook' }, ctx, ctx.ws);
+    hub, fake, ctx, server,
+    offhook(more) {
+      server.emit(`t:${P.T.CALL_STATE}`, { state: 'offhook', ...more }, ctx, ctx.ws);
     },
     idle() {
       server.emit(`t:${P.T.CALL_STATE}`, { state: 'idle' }, ctx, ctx.ws);
@@ -81,6 +81,75 @@ function fixture() {
     assert.deepStrictEqual(fake.sent, ['phone'], 'Sound on the phone sends phone once');
     await sleep(1400);
     assert.deepStrictEqual(fake.sent, ['phone'], 'no startup here after an intentional move');
+  }
+
+  // 1: a plain off-hook call gets its here after 1.2 s.
+  {
+    const { fake, offhook } = fixture();
+    offhook();
+    await sleep(1400);
+    assert.deepStrictEqual(fake.sent, ['here'], 'a new call sends here once');
+  }
+
+  // 2: a second off-hook report with the number keeps the timer (the regression).
+  {
+    const { hub, fake, offhook } = fixture();
+    offhook();
+    await sleep(100);
+    offhook({ number: '+15550100' });
+    assert.strictEqual(hub.call.number, '+15550100');
+    await sleep(1400);
+    assert.deepStrictEqual(fake.sent, ['here'], 'the number arriving does not cancel the pull');
+  }
+
+  // 3: the same refresh after the sound reached here sends nothing.
+  {
+    const { fake, offhook } = fixture();
+    offhook();
+    fake.setHere(true);
+    offhook({ number: '+15550100' });
+    fake.setHere(false);
+    await sleep(1400);
+    assert.deepStrictEqual(fake.sent, [], 'no here when the sound was already here');
+  }
+
+  // 4: the call after an ended one gets its here.
+  {
+    const { fake, offhook, idle } = fixture();
+    offhook();
+    fake.setHere(true);
+    fake.setHere(false);
+    idle();
+    offhook();
+    await sleep(1400);
+    assert.deepStrictEqual(fake.sent, ['here'], 'the next call still sends here');
+  }
+
+  // 5: a timer set for an ended call does nothing for the next one.
+  {
+    const { fake, offhook, idle } = fixture();
+    offhook();
+    idle();
+    await sleep(600);
+    offhook();
+    await sleep(900);
+    assert.deepStrictEqual(fake.sent, [], 'the ended call\'s timer is stale');
+    await sleep(600);
+    assert.deepStrictEqual(fake.sent, ['here'], 'the next call\'s own timer sends here');
+  }
+
+  // 6: a timer set before a new phone session does nothing in it.
+  {
+    const { fake, offhook, ctx, server } = fixture();
+    offhook();
+    server.emit('closed', ctx);
+    server.emit('client', ctx);
+    await sleep(600);
+    offhook();
+    await sleep(900);
+    assert.deepStrictEqual(fake.sent, [], 'the earlier session\'s timer is stale');
+    await sleep(600);
+    assert.deepStrictEqual(fake.sent, ['here'], 'the new session\'s timer sends here');
   }
 
   console.log('call-start-hold ok');
