@@ -121,8 +121,14 @@ class PcMediaVolumeTest {
         core.pcMedia.control("volumeUp")
         report(core, 0.5)
         assertEquals(listOf(0.55), volumeFrames(socket).map { it.getDouble("level") })
-        // A second 50% report is the baseline the chain stepped from, not its echo: the chain ends.
+        // A second 50% report is the baseline the chain stepped from, not its echo: the chain ends
+        // at once. An up tap with no clock advance sends nothing. The five-second expiry is not
+        // what clears it; a surviving chain would send 0.60 immediately.
         report(core, 0.5)
+        socket.frames.clear()
+        core.pcMedia.control("volumeUp")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
         // Ten quiet minutes later a real 10% arrives, then a down tap waits for a fresh report.
         ShadowSystemClock.advanceBy(Duration.ofMinutes(10))
         report(core, 0.1)

@@ -65,8 +65,9 @@ class PcMedia(core: Core) : Feature(core) {
     private var nowConnection: Any? = null
     // The levels sent by the phone's taps, in order (not the baseline they stepped from). The
     // target is the last one while the chain is live, five seconds from the last send. A frame
-    // without ask:true was read from the output in every desktop version (an ask:true frame is a
-    // replay or the session's first reply, never a reading), so only a read frame reconciles it.
+    // without ask:true. A cached resend always carries ask:true. The session's first reply can
+    // also carry ask:true and still have been read; the phone cannot tell them apart, so both are
+    // excluded. Only a frame without ask:true reconciles the chain.
     // A hand-set level can match one of our own earlier levels inside the five-second window while
     // the phone is tapped; that costs one step, and raising the computer then needs a hand change
     // to one of our levels two or more steps below the target in the same window.
