@@ -129,6 +129,12 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     ['a literal ${ in a $$ raw string', 'val example = $$"""curl ${URL:-https://localhost}"""', '\n/* end of file */\n'],
     ['a literal ${ in a $$ string', 'val s = $$"Type ${ to start a template"', '\n/* end of file */\n'],
     ['a $$$ template in a $$ string', 'val more = $$"a $$${if (connection) "}" else "{"} b"', '\n/* end of file */\n'],
+    // The exact-n run and a longer run in one raw string: both $${...} and $$${...} are templates,
+    // so a rule that demands exactly n, or more than n, ends this string in the wrong place.
+    ['a $$ and a $$$ template in a $$ raw string', 'val rawBoth = $$"""a $${if (connection) """}""" else "{"} b $$${if (connection) """}""" else "{"} c"""', '\n/* end of file */\n'],
+    // A three-dollar prefix: a run of two is shorter than the prefix, so ${ is text. A rule capped
+    // at two dollars would open a template here and hide the rest.
+    ['a $$$ prefix leaves $$ literal', 'val three = $$$"Type $${ to start a template"', '\n/* end of file */\n'],
   ]) {
     const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
     const code = source();
