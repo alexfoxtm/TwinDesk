@@ -51,7 +51,7 @@ function productionHubOptions(file) {
   const context = vm.createContext({
     require: (id) => (Object.prototype.hasOwnProperty.call(stubs, id) ? stubs[id] : realRequire(id)),
     peer, svc, phonesLink, phoneHub: null, callwin: null, pcNowRef: null, path,
-    settings: { hub: { messages: true }, drive: {} }, store: { saveSettings() {} },
+    settings: { hub: { messages: true, media: true }, drive: {} }, store: { saveSettings() {} },
     win, t: (s) => s, dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
     Notification: { isSupported: () => false }, goTab() {}, app, pushState() {},
     i18n: { locale: 'en' }, server: { tls: null }, P: require(path.join(root, 'shared', 'protocol.js')),
