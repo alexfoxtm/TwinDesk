@@ -63,6 +63,7 @@ internal fun chargeLimitReached(previous: Int?, current: Int?, plugged: Boolean,
 class PhoneInfo(core: Core) : Feature(core) {
     private var battery: Int? = null
     private var charging = false
+    private var plugged = false // on a charger, even while Android reports NOT_CHARGING (phone.info)
     private var lastChargeLevel: Int? = null // for the charging limit alert (chargeLimitReached)
     private var wallpaper: String? = null // data URL, made once per wallpaper change
     private var lastSent = ""
@@ -74,16 +75,17 @@ class PhoneInfo(core: Core) : Feature(core) {
                 val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
                 val b = if (level >= 0 && scale > 0) level * 100 / scale else null
                 val ch = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1).let { it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL }
+                val onCharger = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
                 if (b != null && b in 0..100) {
                     val limit = core.store.chargeLimit
-                    val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-                    val reached = chargeLimitReached(lastChargeLevel, b, plugged, limit)
+                    val reached = chargeLimitReached(lastChargeLevel, b, onCharger, limit)
                     lastChargeLevel = b
                     if (reached && !core.store.flag("exited", false)) Notify.chargeLimit(core.ctx, b)
                 }
-                if (b != battery || ch != charging) {
+                if (b != battery || ch != charging || onCharger != plugged) {
                     battery = b
                     charging = ch
+                    plugged = onCharger
                     sendInfo(false)
                 }
             }
@@ -162,6 +164,9 @@ class PhoneInfo(core: Core) : Feature(core) {
             val m = msg(
                 Proto.T.PHONE_INFO, "model" to Build.MODEL, "maker" to Build.MANUFACTURER.replaceFirstChar { it.uppercase() },
                 "release" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT, "battery" to battery, "charging" to charging,
+                // On a charger even while Android says NOT_CHARGING, so the computer's limit alert can
+                // match this phone's own. An older computer ignores it.
+                "plugged" to plugged,
                 // The saved charging limit, so the computer can say when it is reached. 0 is off; an
                 // older computer ignores it.
                 "chargeLimit" to core.store.chargeLimit,

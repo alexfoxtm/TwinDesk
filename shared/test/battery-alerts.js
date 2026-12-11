@@ -205,6 +205,22 @@ function kinds(list) {
   assert.deepStrictEqual(kinds(again.update(sample({ battery: 82, charging: true, chargeLimit: 80 }))), [], 'and not again while above');
 }
 
+// Held at the limit on the charger, Android may report NOT_CHARGING: plugged is what alerts.
+{
+  const alerts = new BatteryAlerts({ enabled: true });
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 79, charging: true, plugged: true, chargeLimit: 80 }))), [], 'below the limit arms');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }))), ['limit'], 'plugged alerts even when Android says not charging');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }))), [], 'and the held level does not repeat');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, plugged: false, chargeLimit: 80 }))), [], 'off the charger is not plugged');
+}
+
+// An older phone sends no plugged: its charging still decides the limit alert.
+{
+  const alerts = new BatteryAlerts({ enabled: true });
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 79, charging: true, chargeLimit: 80 }))), []);
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, chargeLimit: 80 }))), ['limit']);
+}
+
 // The watch passes the saved limit from phone.info on to the alert.
 {
   const seen = [];
@@ -215,6 +231,8 @@ function kinds(list) {
   assert.deepStrictEqual(kinds(watch.info({ battery: 79, charging: true, chargeLimit: 80 }, ctx)), [], 'below the limit re-arms');
   assert.deepStrictEqual(kinds(watch.info({ battery: 80, charging: true, chargeLimit: 80 }, ctx)), ['limit']);
   assert.strictEqual(seen[0].limit, 80);
+  assert.deepStrictEqual(kinds(watch.info({ battery: 79, charging: true, chargeLimit: 80 }, ctx)), [], 'below the limit re-arms');
+  assert.deepStrictEqual(kinds(watch.info({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }, ctx)), ['limit'], 'plugged reaches the alert through the watch');
 }
 
 // The desktop notification speaks the phone's own charging-limit sentences.
