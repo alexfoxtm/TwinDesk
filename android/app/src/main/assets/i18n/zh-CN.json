@@ -1687,5 +1687,10 @@
   "Show Dock": "显示程序坞",
   "Hide Dock": "隐藏程序坞",
   "Reverse touchpad scrolling": "触控板反向滚动",
-  "Scroll the other way: fingers down scroll down, as a mouse wheel": "反方向滚动：手指向下即向下滚动，与鼠标滚轮相同"
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "反方向滚动：手指向下即向下滚动，与鼠标滚轮相同",
+  "Fill, Fit and Actual size": "填充、适合屏幕和实际大小",
+  "One tap away when the bar has room. Off: under View options or More": "栏中有空间时一键可达。关闭：在查看选项或更多中",
+  "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "栏中有空间且 Mac 允许此手机切换桌面时一键可达。关闭：在更多或显示器和桌面中",
+  "Previous and next desktop": "上一个和下一个桌面",
+  "Viewer controls": "查看器控件"
 }

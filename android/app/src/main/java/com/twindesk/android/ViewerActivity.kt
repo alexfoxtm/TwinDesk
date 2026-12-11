@@ -465,6 +465,7 @@ internal fun BoxScope.ViewerChrome(
                 mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
                 displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
                 spaces = s.spaces && s.sharing && s.inputOn,
+                onRow = ViewerQuickTools.allowed(core.store::flag),
                 onMode = { s.pick(it) }, onDisplay = { s.pickDisplay(it) }, onSpace = { s.space(it) },
                 keyboard = keyboard,
                 onKeyboard = { toggleKeyboard(); action++ },

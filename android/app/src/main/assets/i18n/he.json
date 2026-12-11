@@ -1687,5 +1687,10 @@
   "{what} requires Wi-Fi Direct or the same Wi-Fi network. You’re connected over Bluetooth.": "{what} דורש Wi-Fi Direct או אותה רשת Wi-Fi. אתה מחובר באמצעות Bluetooth.",
   "‹ Back": "‹ חזרה",
   "‹ Up": "‹ למעלה",
-  "⌘ works as Ctrl, so ⌘C copies and ⌘V pastes": "⌘ פועל כמו Ctrl, כך ש-⌘C מעתיק ו-⌘V מדביק"
+  "⌘ works as Ctrl, so ⌘C copies and ⌘V pastes": "⌘ פועל כמו Ctrl, כך ש-⌘C מעתיק ו-⌘V מדביק",
+  "Fill, Fit and Actual size": "מילוי, התאמה וגודל אמיתי",
+  "One tap away when the bar has room. Off: under View options or More": "בהקשה אחת כשהסרגל פנוי. כבוי: תחת View options או עוד",
+  "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "בהקשה אחת כשהסרגל פנוי וה-Mac מאפשר לטלפון הזה להחליף שולחנות עבודה. כבוי: תחת עוד או Displays & desktops",
+  "Previous and next desktop": "שולחן העבודה הקודם והבא",
+  "Viewer controls": "בקרות הצפייה"
 }

@@ -1687,5 +1687,10 @@
   "Show Dock": "Dock'u göster",
   "Hide Dock": "Dock'u gizle",
   "Reverse touchpad scrolling": "Dokunmatik yüzeyde ters kaydırma",
-  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Diğer yöne kaydırın: parmaklar aşağı gidince aşağı kaydırır, fare tekerleği gibi"
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Diğer yöne kaydırın: parmaklar aşağı gidince aşağı kaydırır, fare tekerleği gibi",
+  "Fill, Fit and Actual size": "Doldur, Sığdır ve Gerçek boyut",
+  "One tap away when the bar has room. Off: under View options or More": "Çubukta yer varken tek dokunuş uzakta. Kapalı: Görünüm seçenekleri veya Diğer altında",
+  "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "Çubukta yer varken ve Mac bu telefona masaüstü değiştirme izni verdiğinde tek dokunuş uzakta. Kapalı: Diğer veya Ekranlar ve masaüstleri altında",
+  "Previous and next desktop": "Önceki ve sonraki masaüstü",
+  "Viewer controls": "Görüntüleyici denetimleri"
 }

@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Mac viewer's overlay; its size never changes the WebView or the Extend display.
 // One row, as wide as the pane allows (never wider): the host's name, the one-tap tools that fit
-// (ViewerQuickTools.kt), Displays & desktops, View options, Keyboard, More and Close.
+// (ViewerQuickTools.kt), Displays & desktops, View options, Keyboard, More and Close. A quick-tool group
+// the person switched off on the Screen page's Viewer controls card waits in its menu instead.
 package com.twindesk.android
 
 import androidx.compose.foundation.background
@@ -78,6 +79,7 @@ internal fun MacViewerToolbar(
     displays: List<MacDisplay>,
     displayId: String,
     spaces: Boolean,
+    onRow: Set<String>,
     onMode: (String) -> Unit,
     onDisplay: (String) -> Unit,
     onSpace: (String) -> Unit,
@@ -108,7 +110,7 @@ internal fun MacViewerToolbar(
                     else maxOf(ViewerQuickTools.TOOL_DP,
                         with(density) { measurer.measure(presetLabel(tool.id), style, maxLines = 1).size.width.toDp().value } + 20f)
                 },
-                gap = ViewerQuickTools.GROUP_GAP_DP)
+                gap = ViewerQuickTools.GROUP_GAP_DP, onRow = onRow)
             // What does not fit goes into a menu already on the bar, never another button: the presets into
             // View options, or More without it; previous / next desktop into More, unless the Displays &
             // desktops menu (no Dock) has them.
