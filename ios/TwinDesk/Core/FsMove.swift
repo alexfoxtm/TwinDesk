@@ -10,7 +10,20 @@ enum FsMove {
 
     enum Plan: Equatable {
         case move(from: URL, to: URL, parent: String)
-        case refuse(error: String, parent: String)
+        // name: the item's name for a localized "Couldn’t move {name}", when the message takes one.
+        case refuse(error: String, name: String?, parent: String)
+    }
+
+    // A move's destination from the wire. An explicitly empty string is the storage top; absent,
+    // not a string, or longer than the path limit is not a destination (Hub refuses it).
+    enum Destination: Equatable {
+        case path(String)
+        case invalid
+    }
+
+    static func destination(_ raw: Any?, max: Int = 1000) -> Destination {
+        guard let s = raw as? String, s.count <= max else { return .invalid }
+        return .path(s)
     }
 
     // The file at a path from the computer, inside root, or nil. A "..", a control character, or a
@@ -30,20 +43,54 @@ enum FsMove {
     // destination, or a name already there. It never overwrites.
     static func plan(root: URL, sourcePath: String, to: String, fm: FileManager = .default) -> Plan {
         let parent = (sourcePath as NSString).deletingLastPathComponent
-        guard let source = at(root: root, path: sourcePath) else { return .refuse(error: "Not in TwinDesk’s folder", parent: parent) }
-        guard let folder = at(root: root, path: to) else { return .refuse(error: "Not in TwinDesk’s folder", parent: parent) }
+        guard let source = at(root: root, path: sourcePath) else { return .refuse(error: "Not in TwinDesk’s folder", name: nil, parent: parent) }
+        guard let folder = at(root: root, path: to) else { return .refuse(error: "Not in TwinDesk’s folder", name: nil, parent: parent) }
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
-            return .refuse(error: "That folder isn’t there any more", parent: parent)
+            return .refuse(error: "That folder isn’t there any more", name: nil, parent: parent)
         }
         let name = source.lastPathComponent
         let from = source.standardizedFileURL.resolvingSymlinksInPath()
         let dest = folder.standardizedFileURL.resolvingSymlinksInPath()
         if from == root.standardizedFileURL.resolvingSymlinksInPath() || dest == from || dest.path.hasPrefix(from.path + "/") {
-            return .refuse(error: "Couldn’t move \(name)", parent: parent)
+            return .refuse(error: "Couldn’t move {name}", name: name, parent: parent)
         }
         let target = folder.appendingPathComponent(name)
-        if fm.fileExists(atPath: target.path) { return .refuse(error: "\(name) is already there", parent: parent) }
+        if fm.fileExists(atPath: target.path) { return .refuse(error: "Couldn’t move {name}", name: name, parent: parent) }
         return .move(from: source, to: target, parent: parent)
+    }
+
+    // One Files permission period. A ticket is taken when fs.do move is queued; the move runs only
+    // while that ticket is still current. Files off (and on again), or a session ending, revokes it,
+    // so work queued before either cannot mutate the folder after it.
+    final class Consent {
+        struct Ticket: Equatable {
+            let generation: Int
+            let session: UUID?
+        }
+
+        private let lock = NSLock()
+        private var generation = 0
+        private var session: UUID?
+
+        func ticket(session: UUID?) -> Ticket {
+            lock.lock(); defer { lock.unlock() }
+            self.session = session
+            return Ticket(generation: generation, session: session)
+        }
+
+        func revoke() {
+            lock.lock(); defer { lock.unlock() }
+            generation += 1
+            session = nil
+        }
+
+        // Runs one filesystem change under the same lock revoke takes: a revocation either happened
+        // before (nil, nothing runs) or waits until this change is done.
+        func run<T>(_ ticket: Ticket, _ body: () -> T) -> T? {
+            lock.lock(); defer { lock.unlock() }
+            guard ticket.generation == generation, ticket.session == session else { return nil }
+            return body()
+        }
     }
 }

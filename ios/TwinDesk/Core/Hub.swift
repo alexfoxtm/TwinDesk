@@ -23,6 +23,8 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     private(set) var filesOn = false
     private var lastState = ""
     private let work = DispatchQueue(label: "td.hub", qos: .userInitiated)
+    // A queued Move runs only while the Files permission and session it was queued under still hold.
+    private let filesConsent = FsMove.Consent()
 
     // Photos' ids on the wire are short numbers (the computer takes [a-z]?digits): ours, per session.
     private var ids: [String: String] = [:] // wire id -> PHAsset.localIdentifier
@@ -39,6 +41,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         peer = false
         mediaOn = false
         filesOn = false
+        filesConsent.revoke() // a queued Move from the ended session must not run
         backupOn = false
         watchLibrary()
         lastState = ""
@@ -50,7 +53,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     func set(_ what: String, _ on: Bool) {
         switch what {
         case "media": mediaOn = on; if on { askPhotos() }
-        case "files": filesOn = on
+        case "files": filesOn = on; filesConsent.revoke() // off, or off and on again: earlier queued work is stale
         default: return
         }
         core.send(msg("hub.set", ["what": what, "on": on]))
@@ -85,6 +88,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "hub.policy":
             peer = true
             mediaOn = m.bool("media")
+            if filesOn != m.bool("files") { filesConsent.revoke() }
             filesOn = m.bool("files")
             backupOn = m.bool("backup")
             watchLibrary()
@@ -109,7 +113,16 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "media.save": if mediaOn { save((m["ids"] as? [String]) ?? []) }
         case "media.delete": if mediaOn { delete((m["ids"] as? [String]) ?? []) }
         case "fs.list": if filesOn { work.async { self.core.send(self.fsList(m)) } }
-        case "fs.do": if filesOn { work.async { self.core.send(self.fsDo(m)) } }
+        case "fs.do":
+            if filesOn {
+                // Bound to this permission period and session: the reply goes only to the session
+                // that asked, and a Move does nothing once either has changed.
+                let session = core.link.sessionID
+                let ticket = filesConsent.ticket(session: session)
+                work.async {
+                    if let out = self.fsDo(m, ticket: ticket) { self.core.link.send(out, session: session) }
+                }
+            }
         case "fs.save": if filesOn { fsSave((m["paths"] as? [String]) ?? []) }
         case "fs.expect": if filesOn { fsExpect(m.str("batch", max: 64), m.str("path", max: 1000)) }
         default: return false
@@ -476,11 +489,13 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     }
 
     // mkdir {path (the folder), name} | rename {path (the item), name} | move {path (the item), to (the folder)} | delete {path (the folder), paths}.
-    private func fsDo(_ m: JSON) -> JSON {
+    // nil: a queued Move whose Files consent or session ended; nothing ran and nothing is replied.
+    private func fsDo(_ m: JSON, ticket: FsMove.Consent.Ticket) -> JSON? {
         let a = m.str("a", max: 20), path = m.str("path", max: 1000)
-        let done = { (ok: Bool, error: String, folder: String) -> JSON in
+        func done(_ ok: Bool, _ error: String, _ folder: String, _ name: String? = nil) -> JSON {
             var o = msg("fs.done", ["ref": m.str("ref", max: 60), "ok": ok, "path": folder])
             if !error.isEmpty { o["error"] = error }
+            if let name { o["name"] = name } // the renderer translates the template and fills this in
             return o
         }
         let fm = FileManager.default
@@ -510,14 +525,19 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             if moved && (affected || Files.affectsReceivedActivity(to)) { invalidateActivity() }
             return done(moved, "", parent)
         case "move":
-            switch FsMove.plan(root: root, sourcePath: path, to: m.str("to", max: 1000)) {
-            case .refuse(let error, let parent):
-                return done(false, error, parent)
+            guard case .path(let to) = FsMove.destination(m["to"]) else {
+                return done(false, "That folder isn’t there any more", path) // absent, not a string, or too long: never the storage top
+            }
+            switch FsMove.plan(root: root, sourcePath: path, to: to) {
+            case .refuse(let error, let name, let parent):
+                return done(false, error, parent, name)
             case .move(let from, let target, let parent):
                 let affected = Files.affectsReceivedActivity(from)
-                let moved = (try? fm.moveItem(at: from, to: target)) != nil
+                // Under the consent lock: a Files toggle or a new session either happened first
+                // (nil: no move, no reply) or waits until this rename is done.
+                guard let moved = filesConsent.run(ticket, { (try? fm.moveItem(at: from, to: target)) != nil }) else { return nil }
                 if moved && (affected || Files.affectsReceivedActivity(target)) { invalidateActivity() }
-                return done(moved, moved ? "" : "Couldn’t move \(from.lastPathComponent)", parent)
+                return done(moved, moved ? "" : "Couldn’t move {name}", parent, moved ? nil : from.lastPathComponent)
             }
         case "delete":
             let gone = ((m["paths"] as? [String]) ?? []).compactMap { at($0) }.filter { $0.standardizedFileURL != root.standardizedFileURL }

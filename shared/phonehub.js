@@ -102,6 +102,7 @@ class PhoneHub extends EventEmitter {
     this.photoMovePeer = null;
     this.photoPolicyRoute = null;
     this.photoSavePeer = null;
+    this.filesMoveSocket = null; // the outbound socket whose hub.state advertised files.move
     this.call = null; // {state: 'ringing'|'offhook', number, name, photo, dir, since}
     this.ended = null; // the call that just ended {..., missed, at}
     this.unread = 0; // texts that came in since the Messages page was last looked at
@@ -119,13 +120,20 @@ class PhoneHub extends EventEmitter {
       if (typeof server.route?.onState === 'function') server.route.onState(routeChanged);
       else server.on('transport', routeChanged);
     }
+    // Files Move belongs to the socket it was advertised on: a replaced socket keeps nothing.
+    const filesRouteChanged = () => this.filesRouteChanged();
+    if (typeof server.route?.onState === 'function') server.route.onState(filesRouteChanged);
+    else server.on('transport', filesRouteChanged);
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && fn(m, ctx, ws));
     on(T.HUB_STATE, (m, ctx, ws) => {
       const perm = (x) => (x && ['ok', 'partial', 'ask', 'none'].includes(x.perm) ? x.perm : 'ask');
       const missing = (x) => (x && Array.isArray(x.missing) ? x.missing.filter((s) => typeof s === 'string').slice(0, 8) : []);
       const bt = m.bt && typeof m.bt === 'object' ? m.bt : {};
-      const source = savePhotoAs && connectionOf(ctx, ws);
-      const route = source && this.photoConnection;
+      const source = connectionOf(ctx, ws);
+      // Only the socket the phone's pages send on now may advertise a capability. A fallback
+      // socket of the same phone is not it, and is ignored rather than allowed to withdraw one.
+      const onCurrent = this.arrivalCurrent(ctx, ws);
+      const route = savePhotoAs && source && this.photoConnection;
       if (route && sameConnection(route, source)) {
         if (m.media?.saveAs !== true || !['ok', 'partial'].includes(perm(m.media))) this.photoSavePeer = null;
         else if (!sameConnection(route, this.photoSavePeer)) this.photoSavePeer = { ...route, key: crypto.randomUUID() };
@@ -143,6 +151,7 @@ class PhoneHub extends EventEmitter {
       if (bt.forget && !(this.state && this.state.bt.forget) && this.audio && this.audio.unpair) this.audio.unpair();
       const phone = this.phone;
       const currentRoute = !!phone && (ctx === phone || (ctx.deviceId === phone.deviceId && (!phone.ws || !ctx.ws || ctx.ws === phone.ws)));
+      const prevMove = !!(this.state && this.state.files && this.state.files.move);
       this.state = {
         calls: {
           perm: perm(m.calls), missing: missing(m.calls),
@@ -162,13 +171,14 @@ class PhoneHub extends EventEmitter {
           trash: !!(currentRoute && ctx.os === P.OS.ANDROID && m.media && m.media.remove && m.media.trash === true),
           alerts: !!(m.media && m.media.alerts),
         }, // remove: takes media.delete; trash: takes media.delete action:'trash' (Android 11+); alerts: can send media.new
-        files: { perm: perm(m.files), move: !!(currentRoute && m.files && m.files.move === true) }, // move: takes fs.do move (an iPhone with FsMove)
+        files: { perm: perm(m.files), move: onCurrent ? !!(m.files && m.files.move === true) : prevMove }, // move: takes fs.do move (an iPhone with FsMove)
         bt: {
           allowed: bt.allowed !== false, radio: bt.radio !== false, name: str(bt.name, 100), bonded: bt.bonded === true ? true : bt.bonded === false ? false : null,
           le: !!bt.le, bonding: !!bt.bonding, forget: !!bt.forget, // le: paired over Bluetooth LE only (no calls' sound through it)
         },
         opens: !!m.opens,
       };
+      if (onCurrent) this.filesMoveSocket = this.state.files.move ? this.phoneSocket : null;
       if (this.audio) this.audio.phone(this.state.bt.name);
       if (this.backup) this.backup.kick(true); // the phone says what it can: a pass, if backup is on
       this.emit('change');
@@ -220,6 +230,38 @@ class PhoneHub extends EventEmitter {
     return isPhone(c) ? c : null;
   }
 
+  // The socket the phone's pages send on now, if any: the server's outbound one, else the session's
+  // own (a mesh view's source(), or the ctx's conn/ws).
+  get phoneSocket() {
+    const phone = this.phone;
+    if (!phone) return null;
+    if (typeof this.server.outbound === 'function') {
+      try { return this.server.outbound(phone) || null; } catch { return null; }
+    }
+    if (typeof phone.source === 'function') {
+      try { return phone.source() || null; } catch { return null; }
+    }
+    return phone.conn || phone.ws || null;
+  }
+
+  // This message arrived on the socket the phone's pages send on now: not a fallback one.
+  arrivalCurrent(ctx, ws) {
+    const current = this.phoneSocket;
+    if (!current) return false;
+    const arrived = ws && typeof ws === 'object' ? ws : (ctx && (ctx.conn || ctx.ws));
+    return !!arrived && arrived === current;
+  }
+
+  // The route was replaced (a resume moved the session to another socket): what the old one
+  // advertised no longer holds until the new one announces it.
+  filesRouteChanged() {
+    if (!this.state || !this.state.files || !this.state.files.move) return;
+    if (this.filesMoveSocket === this.phoneSocket) return;
+    this.state.files.move = false;
+    this.filesMoveSocket = null;
+    this.emit('change');
+  }
+
   // A phone's session started (or this was loaded while one is connected).
   started() {
     this.revokePhotoMove();
@@ -228,6 +270,7 @@ class PhoneHub extends EventEmitter {
     this.state = null;
     this.photoPolicyRoute = this.savePhotoAs ? this.photoConnection : null;
     this.photoSavePeer = null;
+    this.filesMoveSocket = null;
     this.call = null;
     this.unread = 0;
     this.pulled = false;
@@ -254,6 +297,7 @@ class PhoneHub extends EventEmitter {
     this.state = null;
     this.photoPolicyRoute = null;
     this.photoSavePeer = null;
+    this.filesMoveSocket = null;
     this.call = null;
     this.pulled = false;
     this.hadHere = false;

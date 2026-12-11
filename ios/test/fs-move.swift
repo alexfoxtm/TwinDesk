@@ -42,7 +42,7 @@ struct FsMoveTest {
 
         // A file into a folder, then back to the storage top (to empty).
         switch FsMove.plan(root: root, sourcePath: "Inbox/a.txt", to: "Docs", fm: fm) {
-        case .refuse(let error, _): check(false, "a file into a folder is planned (\(error))")
+        case .refuse(let error, _, _): check(false, "a file into a folder is planned (\(error))")
         case .move(let from, let to, let parent):
             check(parent == "Inbox", "the parent is the source folder")
             check((try? fm.moveItem(at: from, to: to)) != nil, "a file moves into a folder")
@@ -50,7 +50,7 @@ struct FsMoveTest {
             check(!fm.fileExists(atPath: url("Inbox/a.txt").path), "it left Inbox")
         }
         switch FsMove.plan(root: root, sourcePath: "Docs/a.txt", to: "", fm: fm) {
-        case .refuse(let error, _): check(false, "empty to is the top (\(error))")
+        case .refuse(let error, _, _): check(false, "empty to is the top (\(error))")
         case .move(let from, let to, _):
             check(to.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL, "empty to is the storage top")
             check((try? fm.moveItem(at: from, to: to)) != nil, "it moves back to the top")
@@ -74,6 +74,31 @@ struct FsMoveTest {
         refused("Out", "Docs", "a symlink source outside")
         refused("a.txt", "Out", "a symlink destination outside")
         check(fm.fileExists(atPath: url("a.txt").path), "a.txt is still at the top")
+
+        // The destination from the wire: an explicit empty string is the top; absent, non-string and
+        // overlong are not a destination at all (Hub refuses those; Android does too).
+        check(FsMove.destination("") == .path(""), "an explicit empty destination is the storage top")
+        check(FsMove.destination(nil) == .invalid, "an absent destination is refused")
+        check(FsMove.destination(5) == .invalid, "a non-string destination is refused")
+        check(FsMove.destination(String(repeating: "a", count: 1001)) == .invalid, "an overlong destination is refused")
+        check(FsMove.destination(String(repeating: "a", count: 1000)) == .path(String(repeating: "a", count: 1000)), "the limit itself is accepted")
+
+        // Consent: a queued Move's ticket goes stale on Files off/on or a session change, and no
+        // filesystem change runs after that.
+        let consent = FsMove.Consent()
+        let first = consent.ticket(session: nil)
+        var ran = 0
+        check(consent.run(first) { ran += 1; return ran } == 1, "current consent runs the change")
+        consent.revoke() // Files off, or off and on again
+        check(consent.run(first) { ran += 1; return ran } == nil, "after revoke nothing runs")
+        check(ran == 1, "the revoked ticket did not mutate again")
+        let second = consent.ticket(session: nil)
+        check(consent.run(second) { ran += 1; return ran } == 2, "a new permission period runs its own change")
+        let s1 = UUID(), s2 = UUID()
+        let older = consent.ticket(session: s1)
+        let newer = consent.ticket(session: s2) // another session took the work
+        check(consent.run(older) { ran += 1; return ran } == nil, "an older session's ticket is stale")
+        check(consent.run(newer) { ran += 1; return ran } == 3, "the newest session's ticket is current")
 
         if failures > 0 {
             FileHandle.standardError.write(Data("\(failures) failed\n".utf8))

@@ -258,6 +258,7 @@ function mountPfiles({ offline = false, kind = 'android', move = false } = {}) {
 
   return {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn,
+    status: browser.children[3], deliverDone: (m) => received.get('fs.done')(m),
     state, render: () => render(state), body, document, browser,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
   };
@@ -348,6 +349,44 @@ test('iPhone Move to appears only when the app advertises it, and a device witho
   f.deliverList('Inbox', [{ name: 'c.txt', dir: false }]);
   f.clickNode(f.rowByName('c.txt').label);
   assert.equal(f.moveBtn.hidden, true, 'one chosen item still hides Move without the advertisement');
+});
+
+test('A withdrawn Move capability repaints on an ordinary render, and Enter cannot submit the stale field', () => {
+  const moveInput = (f) => f.list.children.flatMap((row) => row.querySelector('.text')?.children || [])
+    .find((node) => node.getAttribute('aria-label') === 'Move to');
+
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Docs', dir: true }, { name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  const input = moveInput(f);
+  assert.ok(input);
+  input.value = 'Docs';
+  const before = f.asked.length;
+  f.state.hub.perm.files.move = false;
+  f.render(); // an ordinary hub-state render, not a device change
+  assert.equal(f.moveBtn.hidden, true, 'the withdrawn capability hides Move');
+  assert.equal(moveInput(f), undefined, 'the open move field is gone');
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.equal(f.asked.length, before, 'the stale field sends nothing');
+
+  // A move failure arrives as a template and the item's name, so a catalog can translate it.
+  f.deliverDone({ ok: false, error: 'Couldn’t move {name}', name: 'a.txt', path: 'Inbox' });
+  assert.equal(f.status.textContent, 'Couldn’t move a.txt');
+
+  // Android keeps Move without any advertisement, as before.
+  const a = mountPfiles({ kind: 'android' });
+  a.deliverList('', [{ name: 'Docs', dir: true }, { name: 'Inbox', dir: true }]);
+  a.clickNode(a.rowByName('Inbox').label);
+  a.deliverList('Inbox', [{ name: 'b.txt', dir: false }]);
+  a.clickNode(a.rowByName('b.txt').label);
+  a.clickNode(a.moveBtn);
+  const androidInput = moveInput(a);
+  androidInput.value = 'Docs';
+  androidInput._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.deepEqual(a.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/b.txt', to: 'Docs' });
 });
 
 test('Shift-click selects inclusive sorted ranges across files/directories and preserves navigation, toggles, Save and two-step Delete', () => {

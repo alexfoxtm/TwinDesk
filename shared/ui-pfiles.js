@@ -234,6 +234,8 @@ UI.tab({
           if (editing !== edit) return;
           if (ok && moving) {
             const to = input.value;
+            // The capability or the item may have changed since the field opened: check both now.
+            if (!moveAllowed() || !chosen.has(it.name)) { editing = null; paint(); return; }
             if (to.length > 1000 || to.includes('..') || /[\\\u0000-\u001f]/.test(to)
                 || (to && !to.split('/').some((part) => part.trim() && part !== '.'))) return input.focus();
             act({ a: 'move', path: join(it.name), to });
@@ -275,6 +277,10 @@ UI.tab({
       return r;
     }
 
+    // Android handles Move itself; an iPhone or iPad only while the app advertises it (hub.state files.move).
+    const moveAllowed = () => UI.deviceKind(UI.state) === 'android'
+      || !!(UI.state.hub && UI.state.hub.perm && UI.state.hub.perm.files && UI.state.hub.perm.files.move === true);
+
     function paint() {
       const parts = cwd ? cwd.split('/') : [];
       crumbs.replaceChildren(...[{ label: tr('Storage'), path: '' }].concat(parts.map((p, i) => ({ label: p, path: parts.slice(0, i + 1).join('/') })))
@@ -287,8 +293,7 @@ UI.tab({
       upBtn.disabled = !cwd;
       renameBtn.hidden = chosen.size !== 1;
       // Android handles move; the iPhone and iPad only when the app advertises it (hub.state files.move).
-      const phoneMove = UI.state.hub && UI.state.hub.perm && UI.state.hub.perm.files && UI.state.hub.perm.files.move === true;
-      moveBtn.hidden = renameBtn.hidden || (UI.deviceKind(UI.state) !== 'android' && !phoneMove);
+      moveBtn.hidden = renameBtn.hidden || !moveAllowed();
       if (editing?.a === 'move' && (moveBtn.hidden || !chosen.has(editing.name))) editing = null;
       list.replaceChildren(...items.map(row));
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
@@ -323,7 +328,8 @@ UI.tab({
       paint();
     });
     UI.hubOn('fs.done', (m) => {
-      if (!m.ok) status.textContent = tr(m.error || 'That didn’t work');
+      // A move failure comes as a template plus the item's name, so the catalog can translate it.
+      if (!m.ok) status.textContent = tr(m.error || 'That didn’t work', typeof m.name === 'string' ? { name: m.name } : undefined);
       if ((m.path || '') === cwd) UI.hubAsk({ t: 'fs.list', path: cwd, hidden });
     });
 
@@ -347,6 +353,7 @@ UI.tab({
     });
 
     let loaded = false;
+    let moveWas = null; // the Move capability the controls were last painted for
     UI.onShown(page, (shown) => {
       if (shown && UI.hubReady(UI.state, 'files') && !UI.onBle(UI.state) && !loaded) { loaded = true; open(cwd); }
     });
@@ -388,6 +395,10 @@ UI.tab({
       browser.hidden = !ready;
       for (const control of fileControls) control.hidden = !ready;
       if (!ready) { loaded = false; return; }
+      // An ordinary state render skips paint: repaint when the Move capability changed, so a
+      // withdrawn one hides the button and retires an open move field before it can be submitted.
+      const canMove = moveAllowed();
+      if (canMove !== moveWas) { moveWas = canMove; if (loaded) paint(); }
       uploadBtn.setAttribute('data-literal', '');
       uploadBtn.textContent = tr('Upload from {me}…', { me: UI.fill('{me}') });
       if (!loaded && !page.hidden) { loaded = true; open(cwd); }
