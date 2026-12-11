@@ -52,6 +52,45 @@ class DropPictureTest {
         assertNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
     }
 
+    @Test fun smallWebpIsPostedAsAJpeg() = withCore { core ->
+        shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("webp", "image/webp")
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val webp = ByteArrayOutputStream().use { out ->
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out))
+            out.toByteArray()
+        }
+        assertTrue("fixture must fit the limit", webp.size <= Drop.MAX_FILE)
+        val source = File(core.ctx.cacheDir, "camera.webp").apply { writeBytes(webp) }
+        core.drop.postFiles("*", listOf(Uri.fromFile(source)))
+        waitUntil { core.drop.view().any { it.file != null } }
+        val item = core.drop.view().single { it.file != null }
+        val file = item.file!!
+        assertEquals("camera.jpg", file.name)
+        assertEquals("image/jpeg", file.mime)
+        val bytes = core.drop.fileOf(item)!!.readBytes()
+        assertEquals(bytes.size.toLong(), file.size)
+        assertTrue(bytes.size <= Drop.MAX_FILE)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        assertEquals("image/jpeg", bounds.outMimeType)
+        assertEquals(16, bounds.outWidth)
+        assertEquals(16, bounds.outHeight)
+    }
+
+    @Test fun smallHeicThatCannotBeConvertedIsPostedAsIs() = withCore { core ->
+        shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("heic", "image/heic")
+        val broken = ByteArray(128) { 7 }
+        val source = File(core.ctx.cacheDir, "broken.heic").apply { writeBytes(broken) }
+        core.drop.postFiles("*", listOf(Uri.fromFile(source)))
+        waitUntil { core.drop.view().any { it.file != null } || core.drop.note.isNotEmpty() }
+        assertEquals("", core.drop.note)
+        val item = core.drop.view().single { it.file != null }
+        val file = item.file!!
+        assertEquals("broken.heic", file.name)
+        assertEquals("image/heic", file.mime)
+        assertArrayEquals(broken, core.drop.fileOf(item)!!.readBytes())
+    }
+
     @Test fun jpegStepsTheSideDownUntilItFits() {
         val png = noisePng(1500, 1500)
         val whole = requireNotNull(Drop.jpeg(png, Int.MAX_VALUE)).size
