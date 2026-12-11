@@ -1330,6 +1330,7 @@
   "Skip This Version": "Omitir esta versión",
   "Skip for now": "Omitir por ahora",
   "Skip passwords": "Omitir contraseñas",
+  "Skip these apps": "Omitir estas apps",
   "Sleep": "Suspender",
   "Smooth": "Fluido",
   "Smoothness": "Fluidez",

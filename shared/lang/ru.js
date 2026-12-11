@@ -1330,6 +1330,7 @@
   "Skip This Version": "Пропустить эту версию",
   "Skip for now": "Пропустить",
   "Skip passwords": "Без паролей",
+  "Skip these apps": "Без этих приложений",
   "Sleep": "Сон",
   "Smooth": "Плавно",
   "Smoothness": "Плавность",

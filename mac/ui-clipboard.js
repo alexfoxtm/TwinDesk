@@ -27,6 +27,15 @@ UI.tab({
     ], (v) => set({ mode: v }));
     const modeRow = UI.row(I18n.t('Sync'), '', [mode]);
     const concealed = UI.switch((v) => set({ skipConcealed: v }), { label: I18n.t('Skip passwords') });
+    // The apps whose copies stay here (mac/skip-apps.js): bundle ids, comma separated.
+    const skipApps = UI.el('input', { type: 'text', class: 'skip-apps', placeholder: 'com.example.app, com.example.other', spellcheck: false });
+    let skipDirty = false;
+    skipApps.oninput = () => { skipDirty = true; };
+    skipApps.onchange = () => {
+      const list = skipApps.value.split(',').map((x) => x.trim()).filter(Boolean);
+      skipDirty = false;
+      set({ skipApps: list });
+    };
     const maxKB = UI.select([
       { value: 16, label: '16 KB' }, { value: 64, label: '64 KB' }, { value: 256, label: '256 KB' },
     ], (v) => set({ maxKB: Number(v) }));
@@ -71,6 +80,7 @@ UI.tab({
           modeRow,
           picturesRow,
           UI.row(I18n.t('Skip passwords'), I18n.t('From password managers'), [concealed]),
+          UI.row(I18n.t('Skip these apps'), '', [skipApps]),
           maxKBRow,
           recentRow,
         ]),
@@ -98,6 +108,7 @@ UI.tab({
         : !c.noPictures && s.client && !c.peerImages ? I18n.t('Turn on Pictures on {device} too (TwinDesk 2.3 or later there)', { device: s.client.name })
           : I18n.t('Pictures you copy and screenshots taken with ⌃⇧⌘4, up to 10 MB, both ways. Not over Bluetooth'));
       concealed.set(c.skipConcealed);
+      if (!skipDirty) skipApps.value = (c.skipApps || []).join(', ');
       maxKB.set(c.maxKB);
       maxKBRow.setHint(c.imageSupport ? I18n.t('Longer text isn’t sent. Pictures: up to 10 MB') : I18n.t('Longer text isn’t sent'));
       historySize.set(c.historySize);

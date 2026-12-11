@@ -1330,6 +1330,7 @@
   "Skip This Version": "Skip This Version",
   "Skip for now": "Skip for now",
   "Skip passwords": "Skip passwords",
+  "Skip these apps": "Skip these apps",
   "Sleep": "Sleep",
   "Smooth": "Smooth",
   "Smoothness": "Smoothness",

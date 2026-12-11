@@ -17,6 +17,7 @@ const { MeshClipImages, trimPictures } = require('../../shared/clipimage.js');
 const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
+const { isSkippedApp } = require('../skip-apps.js');
 
 const PREVIEW = 300; // characters kept per history item for the UI
 // A Universal Clipboard item read through the helper (#364): how long a read waits for it.
@@ -70,6 +71,8 @@ class Clip extends EventEmitter {
     this.history = []; // newest first: {dir: 'out'|'in', at, text, size, from, to}
     this.lastSkip = '';
     this.seen = null; // last clipboard text seen by instant mode
+    this.frontApp = ''; // the app in front when the current local copy was seen (mac/skip-apps.js)
+    this.frontChangeCount = null; // … and that item's changeCount
     const sess = this.session;
     this.images = new MeshClipImages({
       cfg: () => this.cfg, clipboard: this.clipboard,
@@ -251,6 +254,12 @@ class Clip extends EventEmitter {
     if (ev?.concealed === true && Number.isInteger(ev.changeCount)) this.watchedConcealedChangeCount = ev.changeCount;
     this.remote = !!(ev && ev.remote); // Universal Clipboard: see ../clipboard.js (#211)
     if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
+    // The app in front when the copy was seen: an excluded one is neither sent nor queued.
+    if (ev && !ev.initial && Number.isInteger(ev.changeCount)) {
+      this.frontApp = typeof ev.front === 'string' ? ev.front : '';
+      this.frontChangeCount = ev.changeCount;
+    }
+    if (ev && !ev.initial && this._excluded(ev.changeCount)) return;
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
   }
 
@@ -269,6 +278,7 @@ class Clip extends EventEmitter {
     const valid = () => this.helper?.running && allowed();
     if (!valid()) return;
     const info = await clipboardInfo(this.helper);
+    if (this._excluded(info?.changeCount)) return;
     const sample = bindSample(this, revision, info);
     if (!valid() || !sample?.sameItem()) return;
     // A marker disappearing on the same generation doesn't make it a new local copy.
@@ -411,6 +421,7 @@ class Clip extends EventEmitter {
     const read = await readSample(this, why, valid, {
       picture: true,
       maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+      excluded: (changeCount) => this._excluded(changeCount),
     });
     if (!read || !valid()) return;
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
@@ -477,6 +488,13 @@ class Clip extends EventEmitter {
   request() {
     const id = this.bus.selectedId();
     if (id) this.bus.send(id, { t: P.T.CLIP_REQUEST });
+  }
+
+  // The app in front at the moment this item was copied is on the person's skip list.
+  _excluded(changeCount) {
+    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return false;
+    const c = this.cfg;
+    return !!c && isSkippedApp(c.skipApps, this.frontApp);
   }
 
   _skip(why) {

@@ -1330,6 +1330,7 @@
   "Skip This Version": "跳过此版本",
   "Skip for now": "暂时跳过",
   "Skip passwords": "跳过密码",
+  "Skip these apps": "跳过这些应用",
   "Sleep": "睡眠",
   "Smooth": "流畅优先",
   "Smoothness": "流畅度",

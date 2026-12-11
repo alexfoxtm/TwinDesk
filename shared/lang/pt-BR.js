@@ -1322,6 +1322,7 @@
   "Skip This Version": "Pular esta versão",
   "Skip for now": "Pular por enquanto",
   "Skip passwords": "Dispensar senhas",
+  "Skip these apps": "Dispensar estes apps",
   "Sleep": "Suspender",
   "Smooth": "Fluido",
   "Smoothness": "Fluidez",
