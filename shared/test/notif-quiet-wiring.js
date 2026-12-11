@@ -235,6 +235,11 @@ async function main() {
     assert.ok(notifs.pop && Array.isArray(notifs.pop.wins) && notifs.pop.wins.some((w) => w.id === 'mp1'), 'mesh pop-up window is up');
     notifs.pop.gone('mp1');
     assert.deepStrictEqual(got, [['shown', 'mp1'], ['gone', 'mp1']], 'mesh pop-up close releases the hold');
+    const before = got.length;
+    bus.emit(P.T.NOTIF, { id: 'mpq', app: 'mail', title: 'Quiet', body: 'no sound' }, 'phone');
+    assert.strictEqual(got.length, before, 'mesh silent pop-up never emits sound-shown');
+    if (notifs.pop) notifs.pop.gone('mpq');
+    assert.strictEqual(got.length, before, 'mesh silent pop-up close never emits sound-gone');
   }
 
   // A failed system-toast delivery never leaves media paused: Direct and Mesh clear it.
