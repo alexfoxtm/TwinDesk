@@ -373,7 +373,8 @@ class Phone extends EventEmitter {
   // deviceId owns the whole response (an iPhone preview loads with no apps session);
   // appsDeviceId carries this session's App info eligibility separately.
   assetsView() {
-    return { deviceId: this.server.current?.deviceId || null, appsDeviceId: this.appsDeviceId,
+    const c = this.server.current; // same owner rule as view.connected: a computer is not a phone
+    return { deviceId: isPhone(c) ? c.deviceId : null, appsDeviceId: this.appsDeviceId,
       wallpaper: this.info?.wallpaper || '', apps: this.apps,
       iosPreviews: this.pairing.previews?.list(true) || [] };
   }

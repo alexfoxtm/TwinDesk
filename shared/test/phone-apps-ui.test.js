@@ -273,3 +273,38 @@ test('a connected iPad preview loads through the renderer loader with no apps se
   assert.deepEqual(UI.phoneAssets.iosPreviews, [preview]);
   clearTimeout(UI.phoneAssetsLoad?.timer);
 });
+
+test('a connected computer leaves the phone owner null, so a nearby iPad preview reaches the tile', async () => {
+  const { Phone } = require('../../mac/phone.js');
+  const server = new EventEmitter();
+  server.current = null;
+  const preview = { id: 'ipad-1', revision: 7, platform: 'ipados',
+    display: { w: 820, h: 1180 }, data: 'data:image/jpeg;base64,/9j/fixture' };
+  const ipad = { id: 'ipad-1', name: 'iPad', os: P.OS.IOS };
+  const pairing = { list: () => [ipad],
+    previews: { list: (images) => images ? [preview] : [{ id: preview.id, revision: preview.revision }] } };
+  const phone = new Phone({ server, raw: { phoneHolds: () => false }, discovery: { list: () => [ipad] }, pairing });
+  const ctx = { deviceId: 'win-1', name: 'Windows', os: P.OS.WIN, authed: true };
+  server.current = ctx;
+  server.emit('client', ctx);
+  assert.equal(phone.view.connected, null, 'a computer is not the connected phone');
+  assert.equal(phone.view.nearby.find((d) => d.id === 'ipad-1')?.connected, false, 'the paired iPad is nearby');
+  assert.equal(phone.assetsView().deviceId, null, 'a computer never owns the phone assets');
+
+  const flushed = () => new Promise(setImmediate);
+  const UI = {
+    api: { phoneAssets: async () => phone.assetsView() },
+    el: (_tag, _attrs, children) => ({ children }),
+    button: () => ({}),
+    state: { phone: phone.view },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-device-parts.js'), 'utf8'),
+    { UI, window: {}, setTimeout, clearTimeout });
+  UI.deviceParts.syncPhoneAssets(UI.state.phone, () => {});
+  await flushed();
+  await flushed();
+  assert.equal(UI.phoneAssetsLoad.status, 'ready', 'a computer peer does not drop the assets response');
+  const tile = UI.deviceParts.iosPreview(phone.view, 'ipad-1');
+  assert.equal(tile?.data, preview.data, 'the nearby iPad saved preview reaches the tile');
+  clearTimeout(UI.phoneAssetsLoad?.timer);
+});
