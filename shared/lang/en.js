@@ -2120,6 +2120,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "Asks {phone} to share its screen: tap Start Broadcast there. It opens here in its own window.",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "Its screen in a window here, shared from the iPhone or iPad itself.",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.",
   "Screens need Wi-Fi: the phone is connected through Bluetooth": "Screens need Wi-Fi. The phone is connected through Bluetooth.",
   "Phone apps in windows need it. Set it up once on the Connection page.": "Phone apps in windows need it. Set it up once on the Connection page.",
   "Phone sound goes through": "Phone sound goes through",

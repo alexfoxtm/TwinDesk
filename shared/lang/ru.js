@@ -2120,6 +2120,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "Просит {phone} показать экран: нажмите там «Начать трансляцию». Он откроется здесь в отдельном окне.",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "Его экран в окне здесь — iPhone или iPad показывает его сам.",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "Его звук играет здесь через AirPlay: Пункт управления на {phone}, «Повтор экрана» или кнопка AirPlay, затем {computer}.",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "Звук {phone} играет здесь через AirPlay: Пункт управления на {phone}, «Повтор экрана» или кнопка AirPlay, затем {computer}.",
   "Screens need Wi-Fi: the phone is connected through Bluetooth": "Для экрана нужен Wi-Fi. Телефон подключён через Bluetooth.",
   "Phone apps in windows need it. Set it up once on the Connection page.": "Она нужна для приложений телефона в окнах. Настройте её один раз на странице «Подключение».",
   "Phone sound goes through": "Звук телефона идёт через",
