@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // What plays on the computer (shared/pcnow.js): on the Media page, and as a media notification here
 // (Media › Show in the notification shade) — Android puts it in the shade's media player, with
-// Play/Pause, Next and Previous, the computer's name on it. Asked for (pc.media.want) only while one
+// Play/Pause, Next, Previous and computer volume. Asked for (pc.media.want) only while one
 // of them wants it; the computer reads its player every few seconds while asked, nothing otherwise.
 package com.twindesk.android
 
@@ -13,15 +13,19 @@ import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONObject
+import java.util.UUID
 
 class PcMedia(core: Core) : Feature(core) {
     companion object {
         private const val CH = "pcmedia"
         private const val ID = 20
+        private const val VOLUME_DOWN = "volumeDown"
+        private const val VOLUME_UP = "volumeUp"
     }
 
     data class Now(
@@ -54,6 +58,10 @@ class PcMedia(core: Core) : Feature(core) {
     // The cover, when the computer sends one (a data: URL, only when it changed): the Deck's media widget.
     @Volatile var art: android.graphics.Bitmap? = null; private set
     private var session: MediaSession? = null
+    private var notificationId: String? = null
+    private var nowConnection: Any? = null
+    private var volumeTarget: Double? = null
+    private var volumeActionsShown = false
     private var asked = false
     @Volatile var pageOpen = false; private set
     private var deskOpen = false
@@ -81,6 +89,7 @@ class PcMedia(core: Core) : Feature(core) {
         main.post {
             asked = false
             now = null
+            nowConnection = null
             art = null
             show()
             core.changed()
@@ -98,12 +107,31 @@ class PcMedia(core: Core) : Feature(core) {
                 runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT).let { b -> android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size) } }.getOrNull()
             }
         }
-        main.post { now = n; art = a; show(); core.changed() }
+        val connection = core.link.sessionMarker()
+        main.post {
+            if (core.link.sessionMarker() !== connection) return@post
+            if (nowConnection !== connection) {
+                releaseSession()
+                nowConnection = connection
+            }
+            now = n
+            art = a
+            show()
+            core.changed()
+        }
         return true
     }
 
-    // Play, Pause, Next, Previous: on the computer.
+    // Transport and volume actions go to the computer.
     fun control(a: String) {
+        if (a == VOLUME_DOWN || a == VOLUME_UP) {
+            val connection = nowConnection ?: return
+            val reported = reportedVolume() ?: return
+            val level = volumeTarget ?: reported
+            val next = nextComputerVolume(level, if (a == VOLUME_UP) 1 else -1) ?: return
+            if (next != level && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
+            return
+        }
         core.send(msg(Proto.T.PC_MEDIA_CTL, "a" to a))
         // Shown at once (the computer's answer follows in a moment).
         val n = now ?: return
@@ -117,6 +145,31 @@ class PcMedia(core: Core) : Feature(core) {
         }
     }
 
+    private fun reportedVolume(): Double? {
+        if (now == null || !notifOn || nowConnection !== core.link.sessionMarker()) return null
+        val state = core.dev.computer ?: return null
+        val level = state.optDouble("volume", -1.0)
+        return reportedComputerVolume(core.link.connected, level, state.optJSONObject("can")?.optBoolean("volume", level >= 0))
+    }
+
+    internal fun computerVolumeChanged() {
+        volumeTarget = null
+        if (session != null && volumeActionsShown != (reportedVolume() != null)) show()
+    }
+
+    internal fun notificationVolume(id: String?, action: String) {
+        if (id == null || id != notificationId) return
+        if (action == VOLUME_DOWN || action == VOLUME_UP) control(action)
+    }
+
+    private fun releaseSession() {
+        notificationId = null
+        volumeTarget = null
+        volumeActionsShown = false
+        session?.run { isActive = false; release() }
+        session = null
+    }
+
     // ---- the media notification ----
 
     private fun show() {
@@ -124,19 +177,21 @@ class PcMedia(core: Core) : Feature(core) {
         val nm = Notify.nm(core.ctx)
         if (n == null || !notifOn || !core.link.connected) {
             runCatching { nm.cancel(ID) }
-            session?.run { isActive = false; release() }
-            session = null
+            releaseSession()
             return
         }
         val s = session ?: MediaSession(core.ctx, "TwinDesk computer").also { ms ->
+            val id = UUID.randomUUID().toString()
             ms.setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = control("play")
                 override fun onPause() = control("pause")
                 override fun onSkipToNext() = control("next")
                 override fun onSkipToPrevious() = control("previous")
                 override fun onStop() = control("pause")
+                override fun onCustomAction(action: String, extras: Bundle?) = notificationVolume(id, action)
             }, main)
             session = ms
+            notificationId = id
         }
         val name = core.host?.name ?: "Computer"
         s.setMetadata(
@@ -147,13 +202,9 @@ class PcMedia(core: Core) : Feature(core) {
                 .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, n.artist.ifEmpty { n.app })
                 .build(),
         )
-        s.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-                .setState(if (n.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (n.playing) 1f else 0f)
-                .build(),
-        )
-        s.isActive = true
+        val playback = PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+            .setState(if (n.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (n.playing) 1f else 0f)
         nm.createNotificationChannel(NotificationChannel(CH, tr("Computer’s media"), NotificationManager.IMPORTANCE_LOW).apply {
             description = tr("What plays on your computer, with its controls")
             setShowBadge(false)
@@ -176,6 +227,23 @@ class PcMedia(core: Core) : Feature(core) {
             .addAction(if (n.playing) act(android.R.drawable.ic_media_pause, tr("Pause"), "pause", 22) else act(android.R.drawable.ic_media_play, tr("Play"), "play", 22))
             .addAction(act(android.R.drawable.ic_media_next, tr("Next"), "next", 23))
             .setStyle(Notification.MediaStyle().setMediaSession(s.sessionToken).setShowActionsInCompactView(0, 1, 2))
+        volumeActionsShown = reportedVolume() != null
+        if (volumeActionsShown) {
+            // Android 13+ reads the session actions; older releases read the notification actions.
+            val id = checkNotNull(notificationId)
+            fun addVolumeAction(action: String, title: String, icon: Int) {
+                playback.addCustomAction(action, title, icon)
+                val intent = Intent(core.ctx, ActionReceiver::class.java)
+                    .setAction(ActionReceiver.PC_MEDIA_VOLUME).setIdentifier("$id/$action")
+                    .putExtra("notificationId", id).putExtra("arg", action)
+                val press = PendingIntent.getBroadcast(core.ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+                b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(core.ctx, icon), title, press).build())
+            }
+            addVolumeAction(VOLUME_DOWN, tr("Volume down"), R.drawable.ic_pc_volume_down)
+            addVolumeAction(VOLUME_UP, tr("Volume up"), R.drawable.ic_pc_volume_up)
+        }
+        s.setPlaybackState(playback.build())
+        s.isActive = true
         runCatching { nm.notify(ID, b.build()) }
     }
 }

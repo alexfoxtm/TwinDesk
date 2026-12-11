@@ -1093,6 +1093,8 @@
   "Voice typing": "语音输入",
   "Volume": "音量",
   "Volume control requires a newer version of TwinDesk on {name}.": "音量控制需要 {name} 上较新版本的 TwinDesk。",
+  "Volume down": "减小音量",
+  "Volume up": "增大音量",
   "Waiting for Allow on {name}…": "正在等待 {name} 点击“允许”…",
   "Waiting for the computer…": "正在等待电脑…",
   "Waiting for {name}…": "正在等待 {name}…",

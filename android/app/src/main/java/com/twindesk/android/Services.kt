@@ -129,6 +129,7 @@ class ActionReceiver : BroadcastReceiver() {
             RING_STOP -> core.dev.stopRing()
             REZUME_DISMISS -> core.rezume.dismiss() // ReZume's notification: Dismiss
             PC_MEDIA -> core.pcMedia.control(arg.ifEmpty { "toggle" }) // the computer's media notification, or Play/Pause on ours
+            PC_MEDIA_VOLUME -> core.pcMedia.notificationVolume(intent.getStringExtra("notificationId"), arg)
             RING_PC -> core.dev.ask("ring")
             FILES_CANCEL -> core.files.cancel(arg) // a transfer's notification: Cancel
             LS_ACCEPT -> core.localSend.answer(arg, true) // a LocalSend-compatible device's offer: its notification's buttons
@@ -157,6 +158,7 @@ class ActionReceiver : BroadcastReceiver() {
         const val RING_STOP = "com.twindesk.android.RING_STOP"
         const val REZUME_DISMISS = "com.twindesk.android.REZUME_DISMISS"
         const val PC_MEDIA = "com.twindesk.android.PC_MEDIA"
+        const val PC_MEDIA_VOLUME = "com.twindesk.android.PC_MEDIA_VOLUME"
         const val RING_PC = "com.twindesk.android.RING_PC"
         const val LOCK_PC = "com.twindesk.android.LOCK_PC"
         const val FILES_CANCEL = "com.twindesk.android.FILES_CANCEL"

@@ -1472,6 +1472,8 @@
   "Voice typing": "הקלדה קולית",
   "Volume": "עוצמת שמע",
   "Volume control requires a newer version of TwinDesk on {name}.": "שליטה בעוצמת הקול דורשת גרסה חדשה יותר של TwinDesk ב-{name}.",
+  "Volume down": "הנמך עוצמה",
+  "Volume up": "הגבר עוצמה",
   "Volume mixer": "מערבל עוצמת שמע",
   "Waiting for Allow on {name}…": "ממתין לאישור ב-{name}…",
   "Waiting for Tailscale device approval": "Waiting for Tailscale device approval",

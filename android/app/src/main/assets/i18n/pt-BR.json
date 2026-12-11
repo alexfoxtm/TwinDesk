@@ -1093,6 +1093,8 @@
   "Voice typing": "Digitação por voz",
   "Volume": "Volume",
   "Volume control requires a newer version of TwinDesk on {name}.": "O controle de volume requer uma versão mais nova do TwinDesk em {name}.",
+  "Volume down": "Diminuir volume",
+  "Volume up": "Aumentar volume",
   "Waiting for Allow on {name}…": "Aguardando Permitir em {name}…",
   "Waiting for the computer…": "Aguardando o computador…",
   "Waiting for {name}…": "Aguardando {name}…",
