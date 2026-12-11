@@ -180,8 +180,8 @@ class Notifs extends EventEmitter {
   // Desktop notifications have no subtitle: the first line is "<appName> · <peer>".
   _show(m, from, socket) {
     if (!this.cfg.receive || hidden(this, m)) return; // an app set to Hide: not kept either
-    if (m.sounded === true) {
-      if (this.soundGuard.repeat(from, m.app, m.id, m.at, m.title, m.subtitle, m.body, m.replyVersion)) return;
+    if (m.sounded === true
+      && !this.soundGuard.repeat(from, m.app, m.id, m.at, m.title, m.subtitle, m.body, m.replyVersion)) {
       this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
     }
     const peer = this.peerName();
