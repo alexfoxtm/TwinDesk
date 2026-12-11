@@ -24,7 +24,7 @@ Assumptions a review can check:
 | Shared protocol and UI | `shared/protocol.js`, `shared/` | Plain JS, same messages on every desktop |
 | TwinDesk Network | `network/` | Go embedded Tailscale (`tsnet`). TCP 47800 is TwinDesk's own port |
 
-Desktop `package.json` version and Android `versionName` in this tree are `3.3.2`. `CURRENT_PROJECT_VERSION` is `115`.
+Desktop versions are the `version` field in [mac/package.json](../mac/package.json), [windows/package.json](../windows/package.json), and [linux/package.json](../linux/package.json). Android's `versionName` is in [android/app/build.gradle.kts](../android/app/build.gradle.kts). The build number is `CURRENT_PROJECT_VERSION` in [ios/ForkBuild.xcconfig](../ios/ForkBuild.xcconfig); Android's `versionCode` is `100000 + forkBuild`, read from that same file.
 
 ### Mobile layout
 
@@ -88,7 +88,7 @@ Each line is what the code does now.
 - **LocalSend is a second front door.** While Files with LocalSend-compatible apps is on, a LocalSend peer is not a TwinDesk pairing ([localsend.md](localsend.md)).
 - **Debug can run a command.** *Allow any command* is a second switch, one hour, then off. Without it, only the fixed diagnostics run ([debug.md](debug.md)).
 - **Older docs disagree with this tree.** These are the owner's to correct:
-  - [SECURITY.md](../SECURITY.md) still says supported fixes are 3.1.x, and that nothing goes through a server. This tree is 3.3.2, embeds Tailscale, and documents a user-run relay.
+  - [SECURITY.md](../SECURITY.md) still says supported fixes are 3.1.x, and that nothing goes through a server. This tree embeds Tailscale and documents a user-run relay.
   - [guide/privacy-and-security.md](guide/privacy-and-security.md) and [guide/faq.md](guide/faq.md) say there is no relay. [relay.md](relay.md) and `network/README.md` describe a user-run relay and a per-session TURN relay on the embedded route.
   - [guide/known-limitations.md](guide/known-limitations.md) says the apps are not code-signed. `mac/build-app.sh` signs with a pinned Apple Development identity unless `MAC_ADHOC=1`.
   - [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md) still open as design notes. [multi-device.md](multi-device.md) describes the mesh that ships.
