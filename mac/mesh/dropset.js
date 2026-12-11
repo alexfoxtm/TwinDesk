@@ -74,13 +74,14 @@ class DropSet extends EventEmitter {
   expectBatch(...args) { const d = this.byId.get(this.hub.selectedId); if (d) d.expectBatch(...args); }
   // Photo backup's one file, registered only on the Drop of the phone that asked, for the exact
   // authenticated connection it asked over: route {deviceId, conn}, as connectionOf() gives.
-  // Without a live route nothing is registered (no unowned fallback), and no Drop takes it.
+  // Without a live route nothing is registered (no unowned fallback), and a child that refuses
+  // the batch leaves no registration here either.
   expectBackup(batch, dir, route) {
-    if (typeof batch !== 'string' || !batch) return false;
+    if (typeof batch !== 'string' || !batch || this.backups.has(batch)) return false;
     const d = this._backupUnit(route);
     if (!d) return false;
+    if (d.expectBackup(batch, dir, { deviceId: route.deviceId, conn: route.conn }) === false) return false;
     this.backups.set(batch, { deviceId: route.deviceId, conn: route.conn, drop: d });
-    d.expectBackup(batch, dir);
     return true;
   }
 
@@ -119,9 +120,27 @@ class DropSet extends EventEmitter {
     if (p && p.drop === d) this.backups.delete(b.batch);
   }
 
-  // The phone left or was forgotten: its registrations retire.
+  // Photo backup took its request back. With a batch: that registration, and the batch on every
+  // child (a UUID, so this also covers an entry already retired by a close or forget). Without:
+  // only the registrations this facade made, each on its own Drop.
+  withdrawBackup(batch) {
+    const own = batch === undefined ? [...this.backups.keys()] : [batch];
+    for (const b of own) {
+      const p = this.backups.get(b);
+      this.backups.delete(b);
+      for (const d of batch === undefined ? (p ? [p.drop] : []) : this.units) {
+        try { d.withdrawBackup?.(b); } catch (e) { console.error(`[drop] withdraw: ${e.message}`); }
+      }
+    }
+  }
+
+  // The phone left or was forgotten: its registrations retire, and its Drop's are withdrawn too.
   _backupGone(id) {
-    for (const [batch, p] of this.backups) if (p.deviceId === id) this.backups.delete(batch);
+    for (const [batch, p] of this.backups) {
+      if (p.deviceId !== id) continue;
+      this.backups.delete(batch);
+      try { p.drop.withdrawBackup?.(batch); } catch (e) { console.error(`[drop] withdraw: ${e.message}`); }
+    }
   }
 
   busy() { return this.units.some((d) => d.busy()); }

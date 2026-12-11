@@ -202,6 +202,43 @@ const until = async (fn, ms = 5000) => {
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk6'));
   emit({ t: P.T.FILE_CANCEL, id: 'bk6', batch: 'bk6' });
 
+  // Photos off through PhoneHub while a backup waits: the late offer is refused and takes nothing.
+  const { PhoneHub } = require('../phonehub.js');
+  const { PhotoBackup } = require('../photo-backup.js');
+  const phone = { deviceId: 'phone-9', os: P.OS.ANDROID, name: 'Pixel', authed: true, ws: { readyState: 1 }, transport: 'wifi' };
+  server.current = phone;
+  const hubSettings = { hub: { media: true, calls: false, messages: false, files: true } };
+  const hub = new PhoneHub({ server, getSettings: () => hubSettings, save() {} });
+  const albumPictures = path.join(dir, 'PhonePictures');
+  const backup = new PhotoBackup(hub, { file: path.join(dir, 'photo-albums.json'), pictures: albumPictures, receiver: () => drop });
+  hub.backup = backup;
+  hub.state = { media: { backup: true, perm: 'ok' } };
+  let late = '';
+  const sendHub = server.sendToClient;
+  server.sendToClient = (m) => {
+    if (m.t === P.T.MEDIA_INDEX) {
+      setImmediate(() => backup.onAnswer({ t: P.T.MEDIA_INDEX, album: m.album, before: m.before, items: [{ key: 'i1', id: 'i1', name: 'IMG_1.jpg', size: 4, video: false }], more: false, next: '' }));
+      return;
+    }
+    if (m.t === P.T.MEDIA_BACKUP) { late = m.batch; return; }
+    return sendHub(m);
+  };
+  const backupsLate = [];
+  drop.on('backup', (b) => backupsLate.push(b));
+  await backup.act({ a: 'set', albums: { 10: 'Camera' }, on: true });
+  await until(() => late);
+  assert.ok(drop.expected.has(late), 'the Drop holds the request');
+  hub.act({ do: 'set', what: 'media', on: false });
+  assert.ok(!drop.expected.has(late), 'Photos off withdrew it from the Drop');
+  const refuses = sent.filter((m) => m.t === P.T.FILE_REFUSE).length;
+  emit({ t: P.T.FILE_OFFER, id: 'bk-late', name: 'IMG_1.jpg', size: 4, drop: 'backup', batch: late, count: 1 });
+  await until(() => sent.filter((m) => m.t === P.T.FILE_REFUSE).length > refuses);
+  assert.strictEqual(sent.filter((m) => m.t === P.T.FILE_REFUSE).at(-1).why, 'not_allowed', 'the late offer is refused');
+  assert.ok(!backupsLate.some((b) => b.batch === late), 'no backup event');
+  assert.ok(!backup.data.phones['phone-9'].done.i1, 'no receipt');
+  assert.ok(!fs.existsSync(path.join(albumPictures, 'TwinDesk', 'Pixel', 'Camera', 'IMG_1.jpg')), 'no file');
+  server.sendToClient = sendHub;
+
   console.log('drop-async: ok');
 })().catch((e) => {
   console.error(e);

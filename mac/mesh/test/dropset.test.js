@@ -6,6 +6,10 @@
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Module = require('module');
 const P = require('../../../shared/protocol.js');
 const { DropSet } = require('../dropset.js');
 const { viewOf } = require('../hub.js');
@@ -26,7 +30,10 @@ function fakeDrop(peer) {
   d.release = async () => d.calls.push('release');
   d.cancelDrag = () => d.calls.push('cancel');
   d.expectBatch = (b) => d.calls.push('expect ' + b);
-  d.expectBackup = (batch, dir) => d.calls.push('expectBackup ' + batch + ' ' + dir);
+  d.backupRoutes = [];
+  d.refuseBackup = false;
+  d.expectBackup = (batch, dir, route) => { d.calls.push('expectBackup ' + batch + ' ' + dir); d.backupRoutes.push({ batch, dir, route }); return !d.refuseBackup; };
+  d.withdrawBackup = (batch) => d.calls.push('withdrawBackup ' + batch);
   d.reveal = (i) => d.calls.push('reveal ' + d.recent[i].name);
   d.view = { receiving: [], receivingMore: 0, inBatches: [], recent: d.recent, defaultFolder: '/Downloads' };
   peer.on(`t:${T.FILE_OFFER}`, (m) => {
@@ -148,6 +155,166 @@ test('a backup registration retires on its batch stop, the phone leaving, or a n
   } finally {
     for (const c of clients) c.close();
     close(A);
+  }
+});
+
+test('a child that refuses the batch leaves no registration in the facade', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const set = new DropSet({ hub: A.hub, server: A.server, make: fakeDrop });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a Drop for the phone');
+    const conn = connectionOf(viewOf(A.hub.sessions.get(p1.id)));
+    const route = { deviceId: p1.id, conn: conn.conn };
+    const drop = set.byId.get(p1.id);
+    drop.refuseBackup = true;
+    assert.strictEqual(set.expectBackup('bk1', '/Pictures/One/Camera', route), false, 'the child’s refusal is honoured');
+    assert.strictEqual(set.backups.has('bk1'), false, 'nothing is registered in the facade');
+    assert.deepStrictEqual(drop.backupRoutes.map((r) => [r.batch, r.route]), [['bk1', { deviceId: p1.id, conn: route.conn }]], 'the child receives the route');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('withdrawing a batch retires it in the facade and in its Drop', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const set = new DropSet({ hub: A.hub, server: A.server, make: fakeDrop });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a Drop for the phone');
+    const conn = connectionOf(viewOf(A.hub.sessions.get(p1.id)));
+    const route = { deviceId: p1.id, conn: conn.conn };
+    const drop = set.byId.get(p1.id);
+    const backups = [];
+    set.on('backup', (b) => backups.push(b));
+    assert.strictEqual(set.expectBackup('bk1', '/Pictures/One/Camera', route), true);
+    set.withdrawBackup('bk1');
+    assert.strictEqual(set.backups.has('bk1'), false, 'the facade registration is gone');
+    assert.ok(drop.calls.includes('withdrawBackup bk1'), 'the Drop is told too');
+    drop.emit('backup', { batch: 'bk1', ok: true, placed: ['/Pictures/One/Camera/IMG_1.jpg'] });
+    assert.deepStrictEqual(backups, [], 'a late completion is not passed on');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('the no-argument form retires only the facade’s own registrations, each on its own Drop', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const set = new DropSet({ hub: A.hub, server: A.server, make: fakeDrop });
+    const p1 = await pairPhone(A, { name: 'One' });
+    const p2 = await pairPhone(A, { name: 'Two' });
+    clients.push(p1.client, p2.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await helloPhone(p2.client, { id: p2.id, name: 'Two', token: p2.token });
+    await waitFor(() => set.byId.has(p1.id) && set.byId.has(p2.id), 'a Drop for each');
+    const route = (id) => { const c = connectionOf(viewOf(A.hub.sessions.get(id))); return { deviceId: id, conn: c.conn }; };
+    const d1 = set.byId.get(p1.id);
+    const d2 = set.byId.get(p2.id);
+    assert.strictEqual(set.expectBackup('bk1', '/Pictures/One/Camera', route(p1.id)), true);
+    assert.strictEqual(set.expectBackup('bk2', '/Pictures/Two/Camera', route(p2.id)), true);
+    d2.expectBackup('child-only', '/Pictures/Two/Camera'); // made by the child, not the facade
+    set.withdrawBackup();
+    assert.strictEqual(set.backups.size, 0, 'every facade registration is retired');
+    assert.ok(d1.calls.includes('withdrawBackup bk1'), 'the first Drop is told for its own batch');
+    assert.ok(d2.calls.includes('withdrawBackup bk2'), 'the second Drop for its own');
+    assert.ok(!d2.calls.includes('withdrawBackup child-only'), 'a child’s own registration is left alone');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('a phone leaving withdraws its Drop’s registration', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const set = new DropSet({ hub: A.hub, server: A.server, make: fakeDrop });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a Drop for the phone');
+    const conn = connectionOf(viewOf(A.hub.sessions.get(p1.id)));
+    const route = { deviceId: p1.id, conn: conn.conn };
+    const drop = set.byId.get(p1.id);
+    assert.strictEqual(set.expectBackup('bk1', '/Pictures/One/Camera', route), true);
+    p1.client.close();
+    await waitFor(() => !set.backups.has('bk1'), 'the registration retires');
+    assert.ok(drop.calls.includes('withdrawBackup bk1'), 'and its Drop is withdrawn');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('a real Drop behind the facade takes the batch and loses it on withdrawal', async () => {
+  const A = await node('A');
+  const clients = [];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dropset-real-'));
+  try {
+    const load = Module._load;
+    Module._load = function (id, ...args) {
+      if (id === 'electron') return { shell: { showItemInFolder() {} }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } };
+      return load.call(this, id, ...args);
+    };
+    const { Drop } = require('../../drop.js');
+    Module._load = load;
+    const set = new DropSet({
+      hub: A.hub, server: A.server,
+      make: (peer) => new Drop({
+        server: peer,
+        helper: Object.assign(new EventEmitter(), { request: async () => ({}), send() {} }),
+        displays: { target: () => null },
+        getSettings: () => ({ files: { acceptDrops: true, folder: tmp } }),
+      }),
+    });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a Drop for the phone');
+    const conn = connectionOf(viewOf(A.hub.sessions.get(p1.id)));
+    const route = { deviceId: p1.id, conn: conn.conn };
+    const drop = set.byId.get(p1.id);
+    const album = path.join(tmp, 'Pictures', 'One', 'Camera');
+    const done = [];
+    set.on('backup', (b) => done.push(b));
+
+    // Positive: the file lands through the real Drop, and one completion comes back.
+    assert.strictEqual(set.expectBackup('bk1', album, route), true);
+    const data = Buffer.from('mesh backup');
+    p1.client.send({ t: T.FILE_OFFER, id: 'bk1', name: 'IMG_1.jpg', size: data.length, drop: 'backup', batch: 'bk1', count: 1 });
+    await p1.client.until((m) => m.t === T.FILE_ACCEPT && m.id === 'bk1');
+    p1.client.send({ t: T.FILE_CHUNK, id: 'bk1', seq: 0, data: data.toString('base64') });
+    p1.client.send({ t: T.FILE_END, id: 'bk1', sha256: require('crypto').createHash('sha256').update(data).digest('hex') });
+    await waitFor(() => done.length, 'the completion');
+    assert.strictEqual(done[0].batch, 'bk1');
+    assert.deepStrictEqual(done[0].placed, [path.join(album, 'IMG_1.jpg')]);
+    assert.ok(fs.readFileSync(done[0].placed[0]).equals(data), 'the bytes landed');
+
+    // Withdrawn: the facade and the child both let it go, and a late offer is refused.
+    assert.strictEqual(set.expectBackup('bk2', album, route), true);
+    assert.ok(drop.expected.has('bk2'), 'the child holds it');
+    set.withdrawBackup('bk2');
+    assert.strictEqual(set.backups.has('bk2'), false, 'the facade entry is gone');
+    assert.strictEqual(drop.expected.has('bk2'), false, 'the child’s is gone too');
+    p1.client.send({ t: T.FILE_OFFER, id: 'bk2', name: 'IMG_2.jpg', size: 4, drop: 'backup', batch: 'bk2', count: 1 });
+    const refused = await p1.client.until((m) => m.t === T.FILE_REFUSE && m.id === 'bk2');
+    assert.ok(refused, 'the late offer is refused');
+    assert.strictEqual(refused.why, 'not_allowed');
+    assert.deepStrictEqual(done.map((b) => b.batch), ['bk1'], 'no second completion');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

@@ -151,7 +151,7 @@ class PhoneHub extends EventEmitter {
           remove: !!(m.media && m.media.remove),
           trash: !!(currentRoute && ctx.os === P.OS.ANDROID && m.media && m.media.remove && m.media.trash === true),
           alerts: !!(m.media && m.media.alerts),
-          backup: !!(m.media && m.media.backup), // answers media.index, media.has, media.backup (Photo backup)
+          backup: !!(m.media && m.media.backup), // answers media.index and media.backup (Photo backup)
         }, // remove: takes media.delete; trash: takes media.delete action:'trash' (Android 11+); alerts: can send media.new
         files: { perm: perm(m.files) },
         bt: {
@@ -161,6 +161,7 @@ class PhoneHub extends EventEmitter {
         opens: !!m.opens,
       };
       if (this.audio) this.audio.phone(this.state.bt.name);
+      if (this.backup) this.backup.recheck(); // the phone's access may have narrowed
       if (this.backup) this.backup.kick(true); // the phone says what it can: a pass, if backup is on
       this.emit('change');
     });
@@ -170,6 +171,7 @@ class PhoneHub extends EventEmitter {
       this.settings[m.what] = !!m.on;
       this.save();
       this.applyAudio();
+      if (this.backup) this.backup.recheck();
       this.emit('change');
     });
     // Forget on the phone: it forgot this computer, and this computer forgets it too.
@@ -282,6 +284,7 @@ class PhoneHub extends EventEmitter {
         this.save();
         if (this.phone) this.policy();
         this.applyAudio();
+        if (this.backup) this.backup.recheck();
         return this.emit('change');
       case 'opt':
         if (typeof r.callAudio === 'boolean') s.callAudio = r.callAudio;
