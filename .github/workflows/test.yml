@@ -46,6 +46,7 @@ jobs:
           node mac/test/fork-links.js
           node mac/test/fork-isolation.js
           node mac/test/fork-ssh-isolation.test.js
+          node mac/test/input-pen.js
 
       - name: Mac phone and menu bar tests
         run: |
