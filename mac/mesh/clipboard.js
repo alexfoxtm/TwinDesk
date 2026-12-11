@@ -282,7 +282,9 @@ class Clip extends EventEmitter {
     const valid = () => this.helper?.running && allowed();
     if (!valid()) return;
     const info = await clipboardInfo(this.helper);
-    if (this._refused(info?.changeCount)) return { refused: true, changeCount: info?.changeCount };
+    // A failed or partial read is not a refused item: it has no identity to keep as a baseline.
+    if (!Number.isInteger(info?.changeCount)) return;
+    if (this._refused(info.changeCount)) return { refused: true, changeCount: info.changeCount };
     const sample = bindSample(this, revision, info, undefined, (changeCount) => this._refused(changeCount));
     if (!valid() || !sample?.sameItem()) return;
     // A marker disappearing on the same generation doesn't make it a new local copy.

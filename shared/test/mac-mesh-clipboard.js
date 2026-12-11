@@ -627,6 +627,30 @@ test('a refused away item stays out of the queue when the skip list changes', as
   assert.deepEqual(queued(), ['allowed note'], 'the next allowed copy is still queued once');
 });
 
+test('one failed metadata read does not queue the item that was already the baseline', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let fail = false;
+  helper.request = async () => {
+    if (fail) { fail = false; throw new Error('helper: clipboardInfo timed out'); }
+    return { changeCount: 1, remote: false, concealed: false };
+  };
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  clipboard.text = 'copied before the device left';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.allowed' });
+  await clip.away._look(); // baseline
+  assert.equal(clip.away.seen, 'copied before the device left');
+
+  fail = true;
+  await clip.away._look(); // the metadata read fails once
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'a failed read marks no baseline, so the old item is not queued');
+});
+
 test('a watcher-confirmed Handoff baseline allows the first new local copy into Mesh Recent', async () => {
   const { clip, clipboard, bus, helper } = setup();
   clip.away.destroy();
