@@ -138,6 +138,53 @@ const until = async (fn, ms = 5000) => {
   assert.ok(fs.readFileSync(backedUp[0].placed[0]).equals(photo));
   assert.deepEqual(shown, [], 'no ordinary batch event for a backup');
 
+  // The request belongs to the owner that asked: an unrelated socket closing, or a path move on
+  // the same session, keeps it; another current sender cannot answer it.
+  const keeper = peer('keeper-0');
+  server.current = keeper;
+  drop.expectBackup('bk2', album);
+  server.emit('closed', { authed: false, ws: { readyState: 1 } });
+  emit({ t: P.T.FILE_OFFER, id: 'bk2', name: 'IMG_2.jpg', size: 4, drop: 'backup', batch: 'bk2', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk2'));
+  emit({ t: P.T.FILE_CANCEL, id: 'bk2', batch: 'bk2' });
+
+  drop.expectBackup('bk3', album);
+  server.emit('transport', server.current);
+  emit({ t: P.T.FILE_OFFER, id: 'bk3', name: 'IMG_3.jpg', size: 4, drop: 'backup', batch: 'bk3', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk3'));
+  emit({ t: P.T.FILE_CANCEL, id: 'bk3', batch: 'bk3' });
+
+  drop.expectBackup('bk4', album);
+  server.current = peer('elsewhere-1');
+  emit({ t: P.T.FILE_OFFER, id: 'bk4', name: 'IMG_4.jpg', size: 4, drop: 'backup', batch: 'bk4', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'bk4'));
+  assert.ok(!sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk4'), 'another sender cannot answer the request');
+  server.current = keeper;
+
+  // The caller's captured route is honored: a stale one is refused, the current one binds.
+  assert.strictEqual(drop.expectBackup('bk7', album, { deviceId: keeper.deviceId, conn: { readyState: 1 } }), false, 'a stale route is refused');
+  assert.strictEqual(drop.expectBackup('bk7', album, { deviceId: keeper.deviceId, conn: keeper.ws }), true, 'the captured route binds');
+  emit({ t: P.T.FILE_OFFER, id: 'bk7', name: 'IMG_7.jpg', size: 4, drop: 'backup', batch: 'bk7', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk7'));
+  emit({ t: P.T.FILE_CANCEL, id: 'bk7', batch: 'bk7' });
+
+  // A batch waiting for backup takes only the backup, and only one leaf item.
+  drop.expectBackup('bk5', album);
+  emit({ t: P.T.FILE_OFFER, id: 'bk5s', name: 'notes.txt', size: 4, drop: 'send', batch: 'bk5', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'bk5s'));
+  emit({ t: P.T.FILE_OFFER, id: 'bk5', name: 'IMG_5.jpg', size: 4, drop: 'backup', batch: 'bk5', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk5'));
+  emit({ t: P.T.FILE_CANCEL, id: 'bk5', batch: 'bk5' });
+
+  drop.expectBackup('bk6', album);
+  emit({ t: P.T.FILE_OFFER, id: 'bk6a', name: 'IMG_6.jpg', size: 4, drop: 'backup', batch: 'bk6', count: 2 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'bk6a'));
+  emit({ t: P.T.FILE_OFFER, id: 'bk6b', name: 'IMG_6.jpg', size: 4, drop: 'backup', batch: 'bk6', count: 1, rel: 'Edited/IMG_6.jpg' });
+  await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'bk6b'));
+  emit({ t: P.T.FILE_OFFER, id: 'bk6', name: 'IMG_6.jpg', size: 4, drop: 'backup', batch: 'bk6', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk6'));
+  emit({ t: P.T.FILE_CANCEL, id: 'bk6', batch: 'bk6' });
+
   console.log('drop-async: ok');
 })().catch((e) => {
   console.error(e);

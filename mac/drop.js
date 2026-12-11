@@ -391,7 +391,9 @@ class Drop extends EventEmitter {
       for (const [batch, expected] of this.expected) {
         const paste = expected.paste;
         if (!paste) {
-          if (expected.owner !== route?.owner) this.expected.delete(batch);
+          // A backup stays while its own owner is current: an unrelated socket closing, or a
+          // path move on the same session, must not discard it. Another owner makes it stale.
+          if (expected.backup ? !!route && expected.owner !== route.owner : expected.owner !== route?.owner) this.expected.delete(batch);
           continue;
         }
         const rebound = this.rebindPasteRoute(paste.route, route);
@@ -896,10 +898,19 @@ class Drop extends EventEmitter {
   }
 
   // Photo backup asked the phone for one file (shared/photo-backup.js): it goes straight into `dir`,
-  // without Finder, Recent or a notification, and 'backup' {batch, ok, placed} tells it.
-  expectBackup(batch, dir) {
-    this.expected.set(batch, { dir, app: false, backup: true });
-    setTimeout(() => { const e = this.expected.get(batch); if (e && e.backup) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
+  // without Finder, Recent or a notification, and 'backup' {batch, ok, placed} tells it. The request
+  // is bound to the authenticated owner that asked: another sender may not answer it, and an
+  // unrelated socket closing does not discard it. `route` ({deviceId, conn}) is the route the caller
+  // captured, when it has one: a stale one is refused. False when there is no such owner.
+  expectBackup(batch, dir, route = null) {
+    const current = this._batchRoute();
+    if (!current) return false;
+    if (route && (route.deviceId !== current.deviceId || route.conn !== current.conn)) return false;
+    if (this.batches.has(batch) || this.expected.has(batch)) return false;
+    const expected = { dir, app: false, backup: true, owner: current.owner };
+    this.expected.set(batch, expected);
+    setTimeout(() => { if (this.expected.get(batch) === expected) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
+    return true;
   }
 
   // Files of the person's own moving now (Photo backup waits for them).
@@ -925,15 +936,17 @@ class Drop extends EventEmitter {
       this._interruptBatch(m.batch, b, { route });
       return refuse('not_allowed');
     }
+    // Photo backup asks for one media item under a leaf name (the iPhone sends one URL per asset).
+    if (m.drop === 'backup' && (count !== 1 || String(m.rel || m.name).includes('/'))) return refuse('not_allowed');
     if (!b) {
       const expected = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
       const pending = this.expected.get(m.batch);
       // Only the file Photo backup asked for, into the album's folder; nothing else may use that batch.
       if (m.drop === 'backup' ? !pending?.backup : pending?.backup) return refuse('not_allowed');
       const pasted = m.drop === 'backup'
-        ? pending
+        ? (pending.owner === route.owner ? pending : null)
         : expected?.owner === route.owner && (!expected.paste || (m.drop === 'paste' && expected.paste.live())) ? expected : null;
-      if ((retired && retired.kind !== m.drop) || ((m.drop === 'paste' || m.drop === 'rezume') && !pasted)) {
+      if ((retired && retired.kind !== m.drop) || ((m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') && !pasted)) {
         return refuse('not_allowed');
       }
       const asked = m.drop === 'send' && this.asked.allow(ctx, m, ws ?? undefined);

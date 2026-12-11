@@ -151,6 +151,7 @@ class PhoneHub extends EventEmitter {
           remove: !!(m.media && m.media.remove),
           trash: !!(currentRoute && ctx.os === P.OS.ANDROID && m.media && m.media.remove && m.media.trash === true),
           alerts: !!(m.media && m.media.alerts),
+          backup: !!(m.media && m.media.backup), // answers media.index, media.has, media.backup (Photo backup)
         }, // remove: takes media.delete; trash: takes media.delete action:'trash' (Android 11+); alerts: can send media.new
         files: { perm: perm(m.files) },
         bt: {
@@ -250,6 +251,7 @@ class PhoneHub extends EventEmitter {
     const s = this.settings;
     this.server.sendToClient({
       t: T.HUB_POLICY, calls: !!s.calls, messages: !!s.messages, media: !!s.media, files: !!s.files, bt: !!(this.makeAudio && s.calls && s.callAudio), // bt: be this computer's hands-free (none on a Mac)
+      backup: !!(this.backup && this.backup.wanted), // watch the library only while Photo backup wants this phone
       ...(this.mediaAlert && s.media && s.mediaAlerts ? { mediaAlerts: true } : {}), // new camera photos and videos (media.new): only when switched on here
     });
   }

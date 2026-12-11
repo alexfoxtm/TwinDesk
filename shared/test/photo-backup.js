@@ -26,14 +26,15 @@ function world({ transport = 'wifi', backupCap = true } = {}) {
   };
   const receiver = new EventEmitter();
   receiver.expected = new Map();
-  receiver.expectBackup = (batch, dir) => receiver.expected.set(batch, dir);
+  receiver.routes = [];
+  receiver.expectBackup = (batch, dir, route) => { receiver.routes.push(route); receiver.expected.set(batch, dir); };
   receiver.busy = () => false;
   const sent = [];
   const trashed = [];
   const hub = {
     settings: { media: true },
     state: { media: { backup: backupCap } },
-    phone: { deviceId: 'phone1', name: 'Pixel', transport },
+    phone: { deviceId: 'phone1', name: 'Pixel', transport, authed: true, ws: { readyState: 1 } },
     policy() { sent.push({ t: 'hub.policy' }); },
     server: {
       sendToClient(m) {
@@ -84,6 +85,7 @@ const settle = (b) => new Promise((resolve) => {
   const cam = path.join(pictures, 'TwinDesk', 'Pixel', 'Camera');
   assert.ok(fs.existsSync(path.join(cam, 'IMG_1.jpg')), 'copied into the album folder');
   assert.ok(!fs.existsSync(path.join(cam, 'VID_2.mp4')), 'videos off: not copied');
+  assert.deepStrictEqual(a.backup.opts.receiver().routes[0], { deviceId: 'phone1', conn: a.hub.phone.ws }, 'the pass route goes to the receiver');
   assert.ok(!a.sent.some((m) => m.t === T.MEDIA_INDEX && m.album === '20'), 'an album not picked is never listed');
   assert.strictEqual(a.backup.view.done, 1);
   assert.strictEqual(PhotoBackup.anyOn(file), true, 'saved on');
@@ -137,6 +139,46 @@ const settle = (b) => new Promise((resolve) => {
     await settle(d.backup);
     assert.ok(!d.sent.some((m) => m.t === T.MEDIA_INDEX), `${JSON.stringify(opts)}: nothing asked`);
   }
+
+  // The phone session or the backup setting changing while the person's own files move: that
+  // item is stale, so it is not asked for and no batch is bound.
+  fs.rmSync(file);
+  const e = world();
+  e.backup.opts.busyWaitMs = 5;
+  e.hub.phoneSession = 0;
+  await e.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  let moves = 0;
+  e.backup.opts.receiver().busy = () => {
+    if (++moves === 1) setTimeout(() => { e.hub.phone = { ...e.hub.phone, ws: {} }; e.hub.phoneSession = 1; }, 1);
+    return moves < 2;
+  };
+  await e.backup.act({ a: 'set', on: true });
+  await settle(e.backup);
+  assert.ok(!e.sent.some((m) => m.t === T.MEDIA_BACKUP), 'a new phone session is not asked for the old item');
+  assert.strictEqual(e.backup.status.phone1.state, 'waiting');
+
+  fs.rmSync(file);
+  const f = world();
+  f.backup.opts.busyWaitMs = 5;
+  f.hub.phoneSession = 0;
+  await f.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  moves = 0;
+  f.backup.opts.receiver().busy = () => {
+    if (++moves === 1) setTimeout(() => { f.backup.data.phones.phone1.on = false; }, 1);
+    return moves < 2;
+  };
+  await f.backup.act({ a: 'set', on: true });
+  await settle(f.backup);
+  assert.ok(!f.sent.some((m) => m.t === T.MEDIA_BACKUP), 'backup turned off while waiting: nothing is asked');
+
+  // The receiver refusing to bind the batch (no authenticated owner) sends nothing.
+  fs.rmSync(file);
+  const g = world();
+  await g.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  g.backup.opts.receiver().expectBackup = () => false;
+  await g.backup.act({ a: 'set', on: true });
+  await settle(g.backup);
+  assert.ok(!g.sent.some((m) => m.t === T.MEDIA_BACKUP), 'a batch nobody can own is not asked for');
 
   // Folder names: nothing a system refuses.
   assert.strictEqual(folderName('a/b:c*', 'X'), 'a b c');

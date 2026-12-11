@@ -17,7 +17,7 @@
 // without showing, Recent or notifications) and media.has (which of these are still there).
 //
 // opts: file (the state, JSON), pictures (the user's Pictures folder), receiver() → the file
-// receiver (expectBackup(batch, dir), its 'backup' event {batch, ok, placed}, busy()), trash(path) →
+// receiver (expectBackup(batch, dir, route), its 'backup' event {batch, ok, placed}, busy()), trash(path) →
 // Promise, chooseFolder() → Promise<string>, reveal(path).
 'use strict';
 
@@ -26,6 +26,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const P = require('./protocol.js');
+const { connectionOf } = require('./asked-send.js');
 
 const T = P.T;
 const PAGE = 500; // items per media.index
@@ -282,6 +283,10 @@ class PhotoBackup extends EventEmitter {
 
   async _pass() {
     const id = this.phoneId;
+    const session = this.hub.phoneSession; // a reconnect is a new session even for the same device id
+    // The route this pass started on: every later step must still be that phone and socket.
+    const owner = connectionOf(this.phone);
+    const route = owner && owner.deviceId === id ? { deviceId: id, conn: owner.conn } : null;
     const c = this._cfg(id);
     if (!c || !c.on) return;
     const receiver = this._wire();
@@ -328,10 +333,20 @@ class PhotoBackup extends EventEmitter {
         continue;
       }
       // The person's own files go first: wait while any are moving.
-      while (receiver.busy && receiver.busy() && this._live(id)) await new Promise((r) => setTimeout(r, BUSY_WAIT_MS));
+      while (receiver.busy && receiver.busy() && this._live(id)) await new Promise((r) => setTimeout(r, this.opts.busyWaitMs || BUSY_WAIT_MS));
+      // That wait may have outlived the pass's phone, route or backup setting: this item is stale
+      // then, so nothing is asked for it and no batch is bound. A fresh lookup only revalidates
+      // the captured route; it never replaces it.
+      const current = route ? connectionOf(this.phone) : null;
+      if (!this._live(id) || !c.on || this.hub.phoneSession !== session ||
+          (route && (!current || current.deviceId !== route.deviceId || current.conn !== route.conn))) {
+        return this._set(id, { state: 'waiting', left: todo.length - i });
+      }
       const batch = crypto.randomUUID();
       try { fs.mkdirSync(it.dir, { recursive: true }); } catch (e) { return this._set(id, { state: 'error', error: 'folder' }); }
-      receiver.expectBackup(batch, it.dir);
+      // A receiver that cannot bind this batch to that route refuses it (false). An older one
+      // (undefined) keeps working.
+      if (receiver.expectBackup(batch, it.dir, route) === false) break;
       const wait = this._wait(`batch:${batch}`, FILE_MS + Math.ceil(it.size / 1048576) * 2000);
       this._send({ t: T.MEDIA_BACKUP, id: it.id, batch });
       const r = await wait;
