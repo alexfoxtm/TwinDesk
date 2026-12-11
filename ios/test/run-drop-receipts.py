@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # TwinDesk — GPL-3.0, see LICENSE.
-# Run the production receipt logic without an iOS device. Core/Link and image rendering are replaced
-# only at their platform boundaries, with route snapshots and disposable storage supplied here.
+# Run the production receipt logic without an iOS device. Only UIKit is replaced (UIImage is unused:
+# thumb() is stubbed to nil); ImageIO and UniformTypeIdentifiers stay real, as in run-drop-file-picture.py.
+# Route snapshots and disposable storage are supplied here.
 from pathlib import Path
 import os
 import subprocess
@@ -9,7 +10,7 @@ import tempfile
 
 repo = Path(__file__).resolve().parents[2]
 source = (repo / 'ios/TwinDesk/Core/Drop.swift').read_text()
-source = source.replace('import UIKit\n', '').replace('import ImageIO\n', '').replace('import UniformTypeIdentifiers\n', '')
+source = source.replace('import UIKit\n', '')
 start = source.index('    private let root: URL = {')
 end = source.index('    private var roomFile:', start)
 source = source[:start] + '    private let root: URL = testRoot\n' + source[end:]
@@ -19,7 +20,6 @@ proto = (repo / 'ios/TwinDesk/Core/Proto.swift').read_text()
 proto = 'import Foundation\n' + proto[proto.index('typealias JSON = '):proto.index('// "iPhone" or "iPad",')]
 stubs = r'''import Foundation
 final class UIImage: NSObject {}
-struct UTType { init?(filenameExtension: String) {} ; var preferredMIMEType: String? { "application/octet-stream" } }
 struct Computer {}
 enum Proto { static let os = "ios" }
 class Feature: NSObject {
