@@ -597,6 +597,7 @@
   "Keep on top": "Поверх других окон",
   "Wake and unlock the phone to open this app.": "Включите экран и разблокируйте телефон, чтобы открыть это приложение.",
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "Это уведомление пришло из рабочего профиля или клонированного приложения на телефоне. Откройте его на телефоне.",
+  "Couldn’t confirm the Android user for this app. Open it on the phone.": "Не удалось подтвердить пользователя Android для этого приложения. Откройте его на телефоне.",
   "Keep phone screen off while using apps": "Держать экран телефона выключенным при использовании приложений",
   "Keep the display awake": "Не выключать дисплей",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "Удерживает указатель на одном компьютере, даже если мышь подключена к другому.",

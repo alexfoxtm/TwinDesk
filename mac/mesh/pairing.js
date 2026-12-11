@@ -47,6 +47,13 @@ class Pairing extends EventEmitter {
     return this.paired.map(({ id, name, os, pairedAt, lastSeen }) => ({ id, name, os: os || P.OS.WIN, pairedAt, lastSeen }));
   }
 
+  // The pairing lifetime of a device's current credential (the same value ctx.pairId carries), or
+  // '' when it is not paired any more. Forget removes it at once, so a waiting click retires then.
+  pairIdOf(id) {
+    const e = this.paired.find((x) => x.id === id);
+    return e ? P.sha256Hex('notif pair:' + e.tokenHash) : '';
+  }
+
   // What the control window shows about an in-progress request.
   pendingView() {
     const p = this.pending;

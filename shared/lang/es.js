@@ -597,6 +597,7 @@
   "Keep on top": "Mantener encima",
   "Wake and unlock the phone to open this app.": "Activa la pantalla del teléfono y desbloquéalo para abrir esta app.",
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "Esta notificación vino de apps de trabajo o clonadas en el teléfono. Ábrela en el teléfono.",
+  "Couldn’t confirm the Android user for this app. Open it on the phone.": "No se pudo confirmar el usuario de Android para esta app. Ábrela en el teléfono.",
   "Keep phone screen off while using apps": "Mantener la pantalla del teléfono apagada al usar apps",
   "Keep the display awake": "Mantener la pantalla activa",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "Mantiene el puntero en un equipo, aunque el ratón esté conectado a otro.",

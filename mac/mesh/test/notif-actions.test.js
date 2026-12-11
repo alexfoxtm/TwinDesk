@@ -318,7 +318,9 @@ function clickBindingStaysWithThePostingPhone() {
     run = runMeshClick(handler, { ...own, origin }, (id, views) => unit(id, views));
     assert.deepStrictEqual(run.opened, [], `no open for ${JSON.stringify(origin)}`);
     assert.strictEqual(run.notes.length, 1, `one sentence for ${JSON.stringify(origin)}`);
-    assert.match(run.notes[0][1].key, /work or cloned apps/);
+    // Only a named work/clone origin may claim one; an unknown one says what is known.
+    const sentence = origin && (origin.kind === 'other' || origin.kind === 'profile') ? /work or cloned apps/ : /confirm the Android user/;
+    assert.match(run.notes[0][1].key, sentence);
   }
   for (const [label, payload, unitFor] of [
     ['no sender', { ...own, from: undefined }, (id, views) => unit(id, views)],

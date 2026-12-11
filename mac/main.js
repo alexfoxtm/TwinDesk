@@ -1183,7 +1183,11 @@ app.whenReady().then(() => {
   svc.wired.on('change', pushState);
   svc.phone.bridge.wired = svc.wired;
   svc.phone.wired = svc.wired;
-  svc.phoneViews = new PhoneViews({ bridge: svc.phone.bridge, phone: svc.phone, getSettings: () => settings, server: peer, fileSend: svc.fileSend });
+  svc.phoneViews = new PhoneViews({ bridge: svc.phone.bridge, phone: svc.phone, getSettings: () => settings, server: peer, fileSend: svc.fileSend,
+    // The pairing store, not the closing socket: Forget retires a waiting click at once, and a
+    // reconnect of the same credential keeps it.
+    pairLive: (deviceId, pairId) => pairing.pairIdOf(deviceId) === pairId });
+  pairing.on('change', () => svc.phoneViews.recheckNotified());
   // What plays on the phone, for the Overview's media controls (shared/nowplaying.js). Its sound as
   // this Mac's Bluetooth speaker isn't here: macOS can't be one.
   // Loaded only while Audio › Media controls is on: made when it's first turned on; returns it (or
@@ -1275,7 +1279,7 @@ app.whenReady().then(() => {
   // A phone notification clicked here: its app in a window, but only from the paired phone that
   // posted it and only when that phone's own user posted it. A work or cloned app's notification
   // opens nothing and sends no wake: it names the phone instead (shared/notif-origin.js).
-  svc.notifs.on('click', (m) => { const c = peer.current; if (!m || !c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || m.from !== c.deviceId || !m.pairId || m.pairId !== c.pairId || !m.app) return; if ((m.origin || {}).kind !== 'own') return hud && hud.show('away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' }); svc.phoneViews.openNotified(m.app, m.appName, { deviceId: m.from, pairId: m.pairId, posterUser: m.posterUser }); });
+  svc.notifs.on('click', (m) => { const c = peer.current; if (!m || !c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || m.from !== c.deviceId || !m.pairId || m.pairId !== c.pairId || !m.app) return; const k = (m.origin || {}).kind; if (k !== 'own') return hud && hud.show('away', { key: k === 'other' || k === 'profile' ? 'This notification came from work or cloned apps on the phone. Open it on the phone.' : 'Couldn’t confirm the Android user for this app. Open it on the phone.' }); svc.phoneViews.openNotified(m.app, m.appName, { deviceId: m.from, pairId: m.pairId, posterUser: m.posterUser }); });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb: svc.phone.bridge.adb, bridge: svc.phone.bridge, phone: svc.phone });
   svc.phoneDrive.on('change', pushState);
@@ -1829,21 +1833,34 @@ function setupNet() {
   });
   svc.smb.wifi = (on) => (on ? svc.net.need('smb') : Promise.resolve(svc.net.release('smb')));
   // The phone's screen or an app window asked for while on Bluetooth: its hotspot, then the window.
+  // The wait keeps the phone and pairing that asked, so a takeover or a Forget can retire it.
   let pendingView = null;
+  const pendingLive = (p) => {
+    const c = p && peer.current;
+    if (!c || c.deviceId !== p.deviceId) return false;
+    if (!p.pairId) return true; // an older session without a pairing value: still bound to the phone
+    return c.pairId === p.pairId && pairing.pairIdOf(p.deviceId) === p.pairId;
+  };
+  const resumePending = () => {
+    if (!pendingView || !svc.phone.bridge.serial) return;
+    const p = pendingView;
+    if (!pendingLive(p)) { pendingView = null; return; }
+    pendingView = null;
+    if (p.v.notified) svc.phoneViews.resumeNotified(p.v.notified);
+    else if (p.v.kind === 'app') svc.phoneViews.openApp(p.v.app, p.v.title,
+      p.v.appUser != null ? { deviceId: p.v.appDeviceId, pairId: p.v.appPairId, posterUser: p.v.appUser } : null);
+    else svc.phoneViews.openScreen();
+  };
   svc.phoneViews.onNoAdb = (v) => {
     const c = peer.current;
-    if (!c || c.transport !== 'ble' || c.os !== P.OS.ANDROID) return false;
-    pendingView = v;
+    if (!c || c.transport !== 'ble' || c.os !== P.OS.ANDROID || !c.deviceId) return false;
+    pendingView = { v, deviceId: c.deviceId, pairId: c.pairId || '' };
     svc.net.need('phone').then((ok) => !ok && (pendingView = null));
     return true;
   };
-  svc.phone.bridge.on('change', () => {
-    if (!pendingView || !svc.phone.bridge.serial) return;
-    const v = pendingView;
-    pendingView = null;
-    if (v.kind === 'app') svc.phoneViews.openApp(v.app, v.title);
-    else svc.phoneViews.openScreen();
-  });
+  svc.phone.bridge.on('change', resumePending);
+  peer.on('client', () => { if (pendingView && !pendingLive(pendingView)) pendingView = null; });
+  pairing.on('change', () => { if (pendingView && !pendingLive(pendingView)) pendingView = null; });
   svc.phoneViews.on('change', () => {
     if (!svc.phoneViews.list().length && !pendingView) svc.net.release('phone');
   });

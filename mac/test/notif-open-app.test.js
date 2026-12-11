@@ -69,10 +69,19 @@ Module._load = function (id, ...args) {
 };
 test.after(() => { Module._load = load; });
 
-// The 60 s liveness timer must not hold the test process open.
+// The 60 s liveness timer must not hold the test process open. It is recorded instead, so a
+// test can fire the deadline (and the 2 s older-app path) exactly when it means to.
 const realSetTimeout = global.setTimeout;
-global.setTimeout = (fn, ms, ...rest) => ({ unref() {}, ref() { return this; } });
-test.after(() => { global.setTimeout = realSetTimeout; });
+const realClearTimeout = global.clearTimeout;
+const timers = [];
+global.setTimeout = (fn, ms, ...rest) => {
+  const t = { fn: () => fn(...rest), ms, cleared: false, unref() {}, ref() { return this; } };
+  timers.push(t);
+  return t;
+};
+global.clearTimeout = (t) => { if (t) t.cleared = true; };
+test.after(() => { global.setTimeout = realSetTimeout; global.clearTimeout = realClearTimeout; });
+const runTimer = (t) => { if (t && !t.cleared) { t.cleared = true; t.fn(); } };
 
 const { Notifs } = require('../notifs.js');
 const { PhoneViews } = require('../phoneview.js');
@@ -108,7 +117,8 @@ function fixture() {
   return { clicks, post, clickLatest, notifs, server };
 }
 
-function phoneViewsFixture(phoneSettings = {}, currentUser = '0') {
+function phoneViewsFixture(phoneSettings = {}, currentUser = '0', extra = {}) {
+  timers.length = 0;
   const peer = { ...PEER };
   const server = Object.assign(new EventEmitter(), { current: peer });
   const sent = [];
@@ -118,13 +128,13 @@ function phoneViewsFixture(phoneSettings = {}, currentUser = '0') {
     serial: 'fixture-serial', state: 'ready',
     _tellPhone() {}, _sound() {},
     sessionOpts: (_kind, opts) => opts,
-    adb: { shell: (_serial, cmd) => { shell.push(cmd); return Promise.resolve({ out: `${currentUser}\n` }); } },
+    adb: { shell: (_serial, cmd) => { shell.push(cmd); return Promise.resolve({ code: 0, out: `${currentUser}\n` }); } },
   });
   const phone = Object.assign(new EventEmitter(), { infoId: peer.deviceId, info: {} });
   const settings = { phone: { ...phoneSettings }, ui: { language: 'en' } };
-  const views = new PhoneViews({ bridge, phone, server, getSettings: () => settings });
+  const views = new PhoneViews({ bridge, phone, server, getSettings: () => settings, pairLive: extra.pairLive || null });
   const opened = [];
-  views.openApp = (pkg, name) => { opened.push({ pkg, name }); };
+  if (extra.stubOpen !== false) views.openApp = (pkg, name, ident) => { opened.push({ pkg, name, ident }); };
   const notes = [];
   bridge.on('popup', (...args) => notes.push(args));
   return { views, server, bridge, sent, opened, settings, peer, shell, notes };
@@ -211,20 +221,20 @@ test('a legacy key never opens, even for user 0 or -1', () => {
     assert.equal(pv.opened.length, 0, `${id}: no open`);
     assert.ok(!pv.views.notified, `${id}: nothing waits`);
     assert.equal(notes.length, 1, `${id}: one sentence`);
-    assert.match(notes[0][1].key, /work or cloned apps/, `${id}: it says where it came from`);
+    assert.match(notes[0][1].key, /confirm the Android user/, `${id}: a legacy key proves nothing, so the sentence claims nothing`);
   }
 });
 
 test('a work, cloned or unknown notification click opens nothing and sends no wake', () => {
   const cases = [
-    ['a legacy work-profile key', '10|com.example.calls|1|null|10123', { user: undefined }],
-    ['a legacy clone key', '95|com.example.calls|1|null|10123', { user: undefined }],
-    ['another user', 'n-other', { user: 'other' }],
-    ['another user with a profile serial', 'n-profile', { user: 'other', profile: '12' }],
-    ['an unknown user value', 'n-maybe', { user: 'maybe' }],
-    ['a key with no user field', 'no-separator', { user: undefined }],
+    ['a legacy work-profile key', '10|com.example.calls|1|null|10123', { user: undefined }, /confirm the Android user/],
+    ['a legacy clone key', '95|com.example.calls|1|null|10123', { user: undefined }, /confirm the Android user/],
+    ['another user', 'n-other', { user: 'other' }, /work or cloned apps/],
+    ['another user with a profile serial', 'n-profile', { user: 'other', profile: '12' }, /work or cloned apps/],
+    ['an unknown user value', 'n-maybe', { user: 'maybe' }, /confirm the Android user/],
+    ['a key with no user field', 'no-separator', { user: undefined }, /confirm the Android user/],
   ];
-  for (const [label, id, extra] of cases) {
+  for (const [label, id, extra, sentence] of cases) {
     const f = fixture();
     const pv = phoneViewsFixture();
     const notes = [];
@@ -236,7 +246,7 @@ test('a work, cloned or unknown notification click opens nothing and sends no wa
     assert.ok(!pv.views.notified, `${label}: nothing waits`);
     assert.equal(notes.length, 1, `${label}: one sentence`);
     assert.equal(notes[0][0], 'away', `${label}: shown as a note`);
-    assert.match(notes[0][1].key, /work or cloned apps/, `${label}: it says where it came from`);
+    assert.match(notes[0][1].key, sentence, `${label}: the sentence says only what is known`);
   }
 });
 
@@ -317,8 +327,9 @@ test('openNotified wakes the phone, then calls openApp once unlocked', async () 
   assert.equal(f.opened.length, 0, 'no openApp call before the phone answers');
   f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
   await tick();
-  assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'the unlocked answer calls openApp with the clicked package');
+  assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls',
+    ident: { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 } }],
+  'the unlocked answer calls openApp with the clicked package and its bound identity');
   assert.deepStrictEqual(f.shell, ['am get-current-user', 'am get-current-user'],
     'the user is checked before the wake and again before the launch');
 });
@@ -344,15 +355,24 @@ test('a changed Android user before the launch calls no openApp', async () => {
   assert.equal(f.notes.length, 1, 'one sentence says to open it on the phone');
 });
 
-test('a missing or unreadable user answer fails closed', async () => {
-  for (const adb of [undefined, { shell: () => Promise.reject(new Error('offline')) }, { shell: () => Promise.resolve({ out: 'garbage' }) }]) {
+test('a missing or unreadable user answer stays pending, then refuses generically at the deadline', async () => {
+  for (const adb of [undefined, { shell: () => Promise.reject(new Error('offline')) }, { shell: () => Promise.resolve({ code: 0, out: 'garbage' }) },
+    { shell: () => Promise.resolve({ code: 1, out: '0' }) }]) {
     const f = phoneViewsFixture();
     if (adb) f.bridge.adb = adb;
     else delete f.bridge.adb;
     f.views.openNotified('com.example.calls', 'Example Calls', OWNER);
     await tick();
-    assert.equal(f.sent.length, 0, 'no wake without proof of the user');
-    assert.equal(f.opened.length, 0, 'no open without proof of the user');
+    assert.equal(f.sent.length, 1, 'the phone is woken so it can unlock and adb can return');
+    assert.equal(f.opened.length, 0, 'nothing opens without proof of the user');
+    assert.equal(f.notes.length, 0, 'nothing is refused while the click can still be proven');
+    const n = f.views.notified;
+    assert.ok(n, 'the click stays pending');
+    runTimer(n.timer);
+    assert.equal(f.opened.length, 0, 'the deadline opens nothing');
+    assert.equal(f.views.notified, null, 'the deadline retires the click');
+    assert.equal(f.notes.length, 1, 'one sentence');
+    assert.match(f.notes[0][1].key, /confirm the Android user/, 'the truthful generic sentence, not a work-profile claim');
   }
 });
 
@@ -404,6 +424,128 @@ test('screen-off calls openApp without the wake', async () => {
   f.views.openNotified('com.example.calls', 'Example Calls', OWNER);
   await tick();
   assert.equal(f.sent.length, 0, 'screen-off skips phone.wake');
-  assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls' }],
-    'screen-off calls openApp with the clicked package at once');
+  assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls',
+    ident: { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 } }],
+  'screen-off calls openApp with the clicked package and its bound identity at once');
+});
+
+test('a Bluetooth click wakes and waits; the Wi-Fi handoff resumes it, and only a proven user opens', async () => {
+  const f = phoneViewsFixture();
+  f.bridge.serial = null;
+  f.bridge.state = 'idle';
+  f.server.current.transport = 'ble';
+  const handoffs = [];
+  f.views.onNoAdb = (v) => { handoffs.push(v); return true; };
+  f.views.openNotified('com.example.calls', 'Example Calls', OWNER);
+  await tick();
+  assert.equal(f.sent.length, 1, 'the phone is woken without adb');
+  assert.equal(handoffs.length, 1, 'the existing Bluetooth handoff brings Wi-Fi up');
+  assert.equal(handoffs[0].notified, f.views.notified, 'it carries the same pending click');
+  assert.equal(f.opened.length, 0, 'nothing opens before the user is read');
+  // Wi-Fi and adb are back: the same click resumes.
+  f.bridge.serial = 'fixture-serial';
+  f.bridge.state = 'ready';
+  f.bridge.emit('change');
+  await tick();
+  assert.equal(f.shell.length, 1, 'the user is read once adb is back');
+  assert.equal(f.opened.length, 0, 'still no launch before the unlock answer');
+  f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
+  await tick();
+  assert.deepStrictEqual(f.opened.map((o) => o.ident), [{ deviceId: 'phone-1', pairId: PAIR, posterUser: 0 }]);
+});
+
+test('an older click cannot launch after a newer one replaced it', async () => {
+  const f = phoneViewsFixture();
+  const reads = [];
+  f.bridge.adb.shell = () => new Promise((resolve) => reads.push(resolve));
+  f.views.openNotified('com.example.first', 'First', OWNER);
+  await tick();
+  const first = f.views.notified;
+  f.views.openNotified('com.example.second', 'Second', OWNER);
+  await tick();
+  const second = f.views.notified;
+  assert.notEqual(first, second, 'the newer click owns the wait');
+  reads[0]({ code: 0, out: '0\n' });
+  await tick();
+  assert.equal(f.opened.length, 0, 'the older read finishes into nothing');
+  assert.equal(f.views.notified, second, 'and does not clear the newer wait');
+  reads[1]({ code: 0, out: '0\n' });
+  await tick();
+  f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
+  await tick();
+  reads[2]({ code: 0, out: '0\n' });
+  await tick();
+  assert.deepStrictEqual(f.opened.map((o) => o.pkg), ['com.example.second'], 'only the newest click opens');
+});
+
+test('Forget during the final read cancels it, and its answer cannot launch', async () => {
+  let pairOk = true;
+  const f = phoneViewsFixture({}, '0', { pairLive: () => pairOk });
+  const reads = [];
+  f.bridge.adb.shell = () => new Promise((resolve) => reads.push(resolve));
+  f.views.openNotified('com.example.calls', 'Example Calls', OWNER);
+  await tick();
+  reads[0]({ code: 0, out: '0\n' });
+  await tick();
+  assert.equal(f.sent.length, 1, 'the phone was woken');
+  f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
+  await tick();
+  assert.equal(reads.length, 2, 'the final read is in flight');
+  pairOk = false; // Forget
+  f.views.recheckNotified();
+  assert.equal(f.views.notified, null, 'the pending click retires at once');
+  reads[1]({ code: 0, out: '0\n' });
+  await tick();
+  assert.equal(f.opened.length, 0, 'the late answer opens nothing');
+});
+
+test('a bound app window is reused only for its exact device and user', () => {
+  const f = phoneViewsFixture({}, '0', { stubOpen: false });
+  const opened = [];
+  f.views._open = (spec) => { opened.push(spec); return spec; };
+  f.views._showApp = () => {};
+  const mk = (id, fields) => ({ id, kind: 'app', app: 'com.a', title: 'A',
+    win: { isDestroyed: () => false, close() { this.closed = true; } },
+    session: { closed: false, videoStarted: true }, keepPanelOff: false, started: true, ...fields });
+  // An ordinary window (no user) is replaced by a bound click, never focused in its place.
+  f.views.views.set(1, mk(1, { appUser: null, appPhoneOwner: { id: 'phone-1' } }));
+  f.views.openApp('com.a', 'A', { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 });
+  assert.equal(f.views.views.get(1).ending, true, 'the unbound window is closed');
+  assert.equal(opened.at(-1).appUser, 0);
+  assert.equal(opened.at(-1).appDeviceId, 'phone-1');
+  // The exact identity is reused.
+  f.views.views.set(2, mk(2, { appUser: 0, appPhoneOwner: { id: 'phone-1' } }));
+  const count = opened.length;
+  f.views.openApp('com.a', 'A', { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 });
+  assert.equal(opened.length, count, 'no second window for the same identity');
+  // Another phone replaces it.
+  f.views.openApp('com.a', 'A', { deviceId: 'phone-2', pairId: 'pair-2', posterUser: 0 });
+  assert.equal(f.views.views.get(2).ending, true, 'another phone replaces it');
+  // Another user replaces it too.
+  f.views.views.set(3, mk(3, { appUser: 10, appPhoneOwner: { id: 'phone-2' } }));
+  f.views.openApp('com.a', 'A', { deviceId: 'phone-2', pairId: 'pair-2', posterUser: 0 });
+  assert.equal(f.views.views.get(3).ending, true, 'another Android user replaces it');
+});
+
+test('a Mesh per-phone view carries the pairing, and a stale one is refused', () => {
+  const { viewOf } = require('../../shared/hub-route.js');
+  const ws = { readyState: 1 };
+  const s = { id: 'phone-1', pairId: 'pair-1', hostUp: true, linkUp: false, ctx: { authed: true, ws },
+    displayName: () => 'Pixel', peerOs: P.OS.ANDROID, role: 'guest', transport: 'ip', status: {}, lastRx: 0,
+    outbound: () => ws };
+  const view = viewOf(s);
+  assert.equal(view.pairId, 'pair-1', 'the production Mesh view projects the session pairing');
+  const f = phoneViewsFixture();
+  f.server.current = view;
+  assert.equal(f.views._notifOwnerCurrent({ deviceId: 'phone-1', pairId: 'pair-1' }), true);
+  assert.equal(f.views._notifOwnerCurrent({ deviceId: 'phone-1', pairId: 'pair-old' }), false, 'a stale pairing is refused');
+  f.views.pairLive = () => false;
+  assert.equal(f.views._notifOwnerCurrent({ deviceId: 'phone-1', pairId: 'pair-1' }), false, 'a retired pairing is refused even when the view still says it');
+});
+
+test('the window start carries the click user and keeps it out of the locked-display start', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'phoneview.js'), 'utf8');
+  assert.match(src, /startApp\(s, \{[^}]*user: v\.appUser/, 'the launch gets the window user');
+  assert.match(src, /v\.lockedAppDisplay = dark && v\.appUser == null/, 'the unbound locked-display start is never used for a click');
+  assert.match(src, /if \(v\.appUser !== null && v\.appUser !== undefined && started === false\)/, 'a refused bound launch opens nothing');
 });

@@ -83,6 +83,9 @@ test('an engine-witnessed primary mesh socket reports TwinDesk Network throughou
   assert.equal(view.transport, 'ip', 'routing retains the established transport value');
   assert.equal(view.embeddedPeer, true);
   assert.equal(view.conn, ws);
+  // A notification click's pairing lifetime reaches the per-phone view the click handler reads.
+  assert.equal(viewOf(session(ctx, { pairId: 'pair-phone' })).pairId, 'pair-phone');
+  assert.equal(view.pairId, '', 'an unpaired view carries no invented pairing');
   assert.equal(statusSerializers.length, 3, 'Direct visible/headless and Multi-device publish this status');
   for (const published of statusViews(view, ws)) {
     assert.equal(published.embedded, true);
