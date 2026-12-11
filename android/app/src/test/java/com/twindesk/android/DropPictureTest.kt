@@ -267,6 +267,46 @@ class DropPictureTest {
         assertTrue(core.drop.view().none { it.file != null })
     }
 
+    // The provider reports no size, so the picture is read up to the cap and refused there: one byte over
+    // 64 MB is not posted and keeps the 64 MB sentence, not the 5 MB one.
+    @Test fun pictureOneByteOverThePictureCapWithNoReportedSizeKeepsThe64MbSentence() = withCore { core ->
+        val authority = "com.twindesk.test.nosizepicture"
+        val cap = 64L * 1024 * 1024
+        val backing = File(core.ctx.cacheDir, "nosize.png")
+        backing.outputStream().use { out ->
+            val chunk = ByteArray(1024 * 1024)
+            var remaining = cap + 1
+            while (remaining > 0) {
+                val n = minOf(chunk.size.toLong(), remaining).toInt()
+                out.write(chunk, 0, n)
+                remaining -= n
+            }
+        }
+        val opened = mutableListOf<String>()
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?) =
+                MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply {
+                    addRow(arrayOf<Any?>("nosize.png"))
+                }
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                opened.add(uri.lastPathSegment!!)
+                return ParcelFileDescriptor.open(backing, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            override fun getType(uri: Uri): String = "image/png"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+        }
+        provider.attachInfo(core.ctx, ProviderInfo().apply { this.authority = authority })
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        core.drop.postFiles("*", listOf(Uri.parse("content://$authority/docs/nosize.png")))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals("a picture with no reported size is read up to the cap", listOf("nosize.png"), opened)
+        assertEquals(tr("Too large for Drop (64 MB at most): {names}. Send it from Files instead.", "names" to "nosize.png"), core.drop.note)
+        assertTrue(core.drop.view().none { it.file != null })
+    }
+
     private fun noisePng(w: Int, h: Int): ByteArray {
         val rnd = Random(1)
         val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }
