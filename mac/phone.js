@@ -11,7 +11,7 @@ const { EventEmitter } = require('events');
 const { randomUUID } = require('crypto');
 const P = require('../shared/protocol.js');
 const { ingressOf } = require('../shared/hub-route.js');
-const { acceptProfiles, findProfileApp, identLive } = require('../shared/app-window-ident.js');
+const { acceptProfiles, findProfileApp, identLive, makeIdent } = require('../shared/app-window-ident.js');
 
 const T = P.T;
 const CONNECT_WAIT_MS = 8000; // an invited phone that doesn't say hello by then isn't coming
@@ -156,7 +156,8 @@ class Phone extends EventEmitter {
           Object.freeze(profile.apps);
           Object.freeze(profile);
         }
-        this.profileApps = Object.freeze({ device: s.id, pair: s.pair, revision: s.profileRevision, profiles: Object.freeze(profiles) });
+        this.profileApps = Object.freeze({ device: s.id, pair: s.pair, revision: s.profileRevision,
+          requestId: s.requestId, profiles: Object.freeze(profiles) });
       }
       // A version-only confirmation of the cached catalog publishes eligibility too.
       this.assets++;
@@ -199,9 +200,26 @@ class Phone extends EventEmitter {
   // A fresh snapshot is a new authority even if it has the same rows.
   profileApp(inventory, ident, expected) {
     const s = this.appsSession;
-    if (!inventory || inventory !== this.profileApps || !s?.profileRevision || inventory.revision !== s.profileRevision || !this._liveApps(s) ||
+    if (!this.profileInventory || !inventory || inventory !== this.profileApps || !s?.profileRevision || inventory.revision !== s.profileRevision || !this._liveApps(s) ||
         !ident?.profile || !identLive(ident, s.auth)) return null;
     return findProfileApp(inventory, ident, expected);
+  }
+
+  profileRequest(inventory, pkg, profile, posterUser = null) {
+    if (!inventory || typeof profile !== 'string') return null;
+    const ident = makeIdent({ device: inventory.device, pair: inventory.pair, profile, pkg });
+    const app = this.profileApp(inventory, ident);
+    if (!app) return null;
+    const kind = inventory.profiles.find((row) => row.key === profile).kind;
+    return Object.freeze({ inventory, ident, kind, comp: app.comp, posterUser });
+  }
+
+  // A toast can use only the catalog that authorized its explicit origin at posting time.
+  profileNotification(message, origin, posterUser, ctx, ws) {
+    const s = this._appsFor(ctx, ws);
+    const inventory = this.profileApps;
+    if (origin.kind !== 'profile' || !s || s.route || !inventory || message.profileRevision !== inventory.revision) return null;
+    return this.profileRequest(inventory, message.app, origin.key, posterUser);
   }
 
   _syncApps() {
@@ -314,7 +332,9 @@ class Phone extends EventEmitter {
     const s = this.appsSession;
     if (!this._liveApps(s) || deviceId !== s.id) return false;
     if (s.status !== 'loading') {
+      const hadProfiles = this.profileApps !== null;
       this._beginApps(s, false);
+      if (hadProfiles) this.emit('change');
       this.emit('change');
     }
     return true;

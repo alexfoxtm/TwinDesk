@@ -14,7 +14,7 @@ in the same change that adds them to the code.
 
 Mac Direct recognizes `apps.profiles` in `phone.info` for a separate, pairing-scoped Android
 inventory. Android keeps the capability off until [profile windows](profile-windows.md) pass
-native acceptance. The existing Apps grid continues to use the personal inventory.
+native acceptance. Mac profile launches are also disabled. The existing Apps grid uses the personal inventory.
 
 ## Versions
 

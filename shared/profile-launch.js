@@ -153,7 +153,7 @@ async function checkApp({ shell, ident, kind, comp, live }, expected) {
   return checked;
 }
 
-async function checkProfile({ shell, ident: input, kind, comp, allowKinds, live }) {
+async function checkProfile({ shell, ident: input, kind, comp, allowKinds, live, posterUser = null }) {
   const ident = makeIdent(input);
   if (!ident?.profile || typeof shell !== 'function' || typeof live !== 'function' ||
       typeof kind !== 'string' || !Object.hasOwn(TYPES, kind) || !(allowKinds instanceof Set) ||
@@ -161,6 +161,7 @@ async function checkProfile({ shell, ident: input, kind, comp, allowKinds, live 
   const request = { shell, ident, kind, comp, live: () => allowKinds.has(kind) && live(ident, kind, comp) === true };
   const checked = await checkApp(request);
   if (checked.result !== 'ok') return checked;
+  if (posterUser !== null && posterUser !== checked.user) return { result: 'unsupported' };
   if (!request.live()) return { result: 'stale' };
   const preflight = Object.freeze({ result: 'ok', ident, kind, comp });
   pending.set(preflight, { request, expected: checked });
@@ -168,20 +169,21 @@ async function checkProfile({ shell, ident: input, kind, comp, allowKinds, live 
 }
 
 // Consume one preflight on its original route. The caller supplies the display on that route.
-async function startAppAs({ preflight, displayId, maker }) {
+async function startAppAs({ preflight, displayId, maker, live = () => true }) {
   const plan = pending.get(preflight);
   if (!plan || !validId(displayId, 1)) return 'failed';
   pending.delete(preflight);
-  const { request, expected } = plan;
+  const { expected } = plan;
+  const request = { ...plan.request, live: () => live() === true && plan.request.live() };
   const checked = await checkApp(request, expected);
   if (checked.result !== 'ok') return checked.result;
-  const { shell, comp, live } = request;
+  const { shell, comp } = request;
   const xiaomi = typeof maker === 'string' && FREEFORM_MAKERS.test(maker);
   // A launcher class can contain a literal dollar sign. Quote it to prevent shell expansion.
   const arg = comp.includes('$') ? `'${comp}'` : comp;
   const command = COMMANDS.start.replace('${N}', checked.user).replace('${D}', displayId)
     .replace('${mode}', xiaomi ? ' --windowingMode 1' : '').replace('${comp}', () => arg);
-  const read = await run(shell, live, command, 8000, 'failed');
+  const read = await run(shell, request.live, command, 8000, 'failed');
   if (read.result !== 'ok') return read.result;
   const started = /^Starting: Intent \{[^\r\n]*\bcmp=([^\s}]+)[^\r\n]*\}$/.exec(read.out.trim())?.[1];
   return started === comp ? 'ok' : 'failed';

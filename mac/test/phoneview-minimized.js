@@ -495,7 +495,7 @@ function appWithVisibleKeyguard() {
     },
   };
   bridge.control = { serial: bridge.serial, adb: bridge.adb };
-  const server = { current: { deviceId: 'locked-phone', os: 'android', authed: true, conn: { readyState: 1 } } };
+  const server = f.views.server = { current: { deviceId: 'locked-phone', os: 'android', authed: true, conn: { readyState: 1 } } };
   const panel = f.views.appPanel = new AppPanel(bridge, server);
   const waitUnlocked = panel.waitUnlocked.bind(panel);
   panel.waitUnlocked = (lease, live, waiting) => {

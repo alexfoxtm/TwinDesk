@@ -1,6 +1,6 @@
 # Profile-aware app windows
 
-The Android discovery adapter and the Mac Direct inventory receiver are wired. Android keeps discovery and capability advertising disabled while native checks are open. The profile preference defaults off and has no visible control yet. The Apps grid and notification clicks have no profile-window entry point.
+Mac Direct has identity routing for profile windows. Android keeps profile discovery and capability advertising disabled, and the Mac's local profile-window launch setting defaults off. The phone consent preference has no visible control and the Apps grid shows the personal catalog. Offline fixtures exercise the staged routes with synthetic inventory, notifications, ADB and scrcpy.
 
 ## Identity and permissions
 
@@ -14,11 +14,11 @@ Work policy can block ADB activity starts. Android defaults `DISALLOW_DEBUGGING_
 
 ## Launch validation
 
-The Phase B Mac caller must construct the identity from the authenticated phone and bind the shell to that phone's existing ADB route. Its liveness callback must hold the original snapshot, check that route, and use `phone.profileApp(snapshot, ident, { kind, comp })` to recheck the requested app. The caller must recheck liveness before allocating a window and close the window if liveness ends or the launch fails.
+Mac Direct constructs the identity from its authenticated inventory and binds the shell to the live ADB control session for that phone. The request retains the original snapshot, kind and component. The Mac checks those witnesses, the socket, the Apps pairing and the current stored pairing before allocation and around the shell calls. A manual ADB serial override cannot authorize a profile launch.
 
 `checkProfile` takes the identity, profile kind, component, consent set, bound shell and liveness callback. `am get-current-user` identifies the foreground parent. `dumpsys user` must uniquely map the serial to a nonzero user number with the same parent, allowed type, ready state and readable effective restrictions for that specific profile. `dumpsys trust` must report that user unlocked in its status fields. `cmd package resolve-activity --brief --user N` must report the original component as the only resolution, with only recognized brief metadata if present.
 
-After scrcpy creates the virtual display, the caller must pass the original preflight object and the display ID from that same route to `startAppAs`. The preflight can be consumed once. The helper repeats the user, policy, trust and component checks on the original shell and refuses a changed parent or user number. It checks the original consent set and liveness around each shell call. A new attempt requires a fresh preflight.
+After scrcpy creates the virtual display, Mac Direct passes the original preflight object and that session's display ID to `startAppAs`. The helper consumes the preflight once. It repeats the user, policy, trust and component checks on the original shell and refuses a changed parent or user number. It checks the original consent set and the window's liveness around each shell call. A new attempt requires a fresh preflight. The window and its Dock icon appear only after launch succeeds.
 
 `startAppAs` uses `am start --user N --display D -n component`. Xiaomi-family devices use the existing fullscreen `--windowingMode 1`. The serial stays out of the command. The helper quotes a literal `$` in the class name and ends the request on failure. Android enforces policy at start because the checks and launch are separate Android operations.
 
@@ -30,16 +30,15 @@ After scrcpy creates the virtual display, the caller must pass the original pref
 | Unsupported, gone, failed, or a kept profile Dock link | This phone can't open this kind of app in a window. |
 | Stale | Close quietly. |
 
-## Remaining launch integration
+## Entry points
 
 | Entry point | Rule to preserve |
 |---|---|
-| Phone consent | Connect the future switch to the revision setter and send an authenticated `phone.info` immediately on a change. Verify that the Mac closes existing windows when the snapshot retires. |
-| Apps grid | Resolve a profile row from the accepted inventory. Require a ready row for open and profile-aware name and icon lookup. |
-| Notification click | Capture the sender and Apps pairing lifetime from the authenticated posting context. Tap round two's `pairId` has a different derivation and needs its existing check alongside the captured `appsPair`. A notification key can narrow a request. Authorization comes from the explicit origin and ready inventory on the same pairing. |
-| Window creation and reuse | Preflight before creating a window. Reuse only for the entire identity. Keep the lock-screen fast path and the Bluetooth pending open personal-only. Check the original phone, pairing and route before a launch. |
-| Reopens | Panel changes and pending reconnects carry the original identity. Retire profile windows when their pairing, consent or inventory eligibility ends. Recheck state before relaunch. |
-| Dock and app context menu | Temporary Dock groups use the entire identity. Saved Dock links that reference profiles refuse with the unsupported message. Profile rows offer Open in a Window only. |
-| Direct and Mesh IPC | Open, App info and the app menu already refuse requests with a profile field. Keep Mesh profile windows unavailable when the Direct path is enabled. |
+| Phone consent | The future phone control needs to call the revision setter and immediately announce changes with an authenticated `phone.info`. Mac Direct closes existing profile windows when it retires their snapshot. |
+| Apps grid | The staged Direct IPC accepts `{id, profile, profileSnapshot}` from the control window. The snapshot request ID must match the currently accepted catalog. An eligible context menu captures the request when it opens and offers only Open in a Window. |
+| Notification click | Android can attach the explicit profile serial and consent revision only after it queued a negotiated profile inventory on that trusted Mac route. Mac Direct binds the notification to the exact ready app and catalog at receipt. A click checks its original notification pairing in addition to the Apps pairing. A concrete user in the notification key must agree with the ADB user resolved from the explicit serial. |
+| Window creation and reuse | Preflight runs before allocation or focus. Full app identity separates personal, work and clone copies. Profile opens require a ready ADB route and use the explicit-user launch. The Bluetooth pending open and locked-display fast path serve personal apps. |
+| Reopen and close | A profile retry carries its original request and ADB route. Closing the window retires its pending launch. Capability loss, a new revision, inventory refresh, route replacement and Forget close the affected profile windows. |
+| Dock and App info | Temporary Dock groups use the full app identity. Saved profile Dock links show the unavailable message in Direct. App info and permanent Dock pins refuse profile requests. Mesh refuses profile opens. |
 
-Notification clicks depend on the reviewed tap change. Before enabling availability, verify the ordinary-app inventory and actual ADB output shapes on target Android 15+ devices, confirm policy and screen-capture refusal, check virtual-display placement and verify forget, re-pair, profile lock and switch-off end to end. The offline fixtures use synthetic output.
+Profile launches currently bypass the physical-panel startup workflow. Native checks still need to establish policy and screen-capture refusal, exact placement, and behavior when lock, quiet mode or consent changes during capture. The notification tap behavior for personal apps still follows the reviewed tap path.

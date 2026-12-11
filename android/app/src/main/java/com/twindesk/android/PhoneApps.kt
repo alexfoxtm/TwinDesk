@@ -33,7 +33,7 @@ private const val PROFILE_WINDOWS_VERIFIED = false
 internal fun profileAppsAvailable(): Boolean = PROFILE_WINDOWS_VERIFIED && Build.VERSION.SDK_INT >= 35
 
 @RequiresApi(35)
-private class LauncherProfileSource(ctx: Context) : ProfileSource<UserHandle> {
+private class LauncherProfileSource(ctx: Context, private val pkg: String? = null) : ProfileSource<UserHandle> {
     private val launcher = checkNotNull(ctx.getSystemService(LauncherApps::class.java))
     private val users = checkNotNull(ctx.getSystemService(UserManager::class.java))
 
@@ -44,7 +44,7 @@ private class LauncherProfileSource(ctx: Context) : ProfileSource<UserHandle> {
         launcher.getLauncherUserInfo(handle)?.let { it.userType to it.userSerialNumber.toLong() }
     override fun quiet(handle: UserHandle): Boolean = users.isQuietModeEnabled(handle)
     override fun unlocked(handle: UserHandle): Boolean = users.isUserUnlocked(handle)
-    override fun apps(handle: UserHandle): List<ProfileAppRow> = launcher.getActivityList(null, handle).map {
+    override fun apps(handle: UserHandle): List<ProfileAppRow> = launcher.getActivityList(pkg, handle).map {
         ProfileAppRow(it.componentName.packageName, it.label.toString(), it.componentName.flattenToShortString())
     }
 }
@@ -134,6 +134,37 @@ internal fun phoneAppInfoIntent(value: Any?): Intent? {
 }
 
 class Apps(core: Core) : Feature(core) {
+    private data class ProfileGrant(val route: Link.TrustedRoute, val revision: String)
+    @Volatile private var profileGrant: ProfileGrant? = null
+
+    internal fun sendNotification(marker: Any, payload: JSONObject, poster: UserHandle?, pkg: String,
+        allowed: () -> Boolean): Boolean {
+        val grant = profileGrant
+        if (grant != null && grant.route.marker === marker && core.link.accepts(grant.route) &&
+            profileAppsAvailable() && Build.VERSION.SDK_INT >= 35 && payload.opt("user") == "other" && poster != null &&
+            core.store.withProfileAppsConsent { it == grant.revision }) {
+            val key = runCatching {
+                val source = LauncherProfileSource(core.ctx, pkg)
+                val rows = profileEntries(source, Build.VERSION.SDK_INT, true, core.ctx.packageName)
+                notifProfile(rows, source.serial(poster))?.takeIf { serial ->
+                    rows.any { it.key == serial && it.apps.any { app -> app.id == pkg } }
+                }
+            }.getOrNull()
+            if (key != null) {
+                val sent = core.store.withProfileAppsConsent { revision ->
+                    if (revision != grant.revision || profileGrant !== grant || !core.link.accepts(grant.route)) {
+                        return@withProfileAppsConsent null
+                    }
+                    if (!allowed()) return@withProfileAppsConsent false
+                    payload.put("profile", key).put("profileRevision", grant.revision)
+                    core.link.sendFor(grant.route, payload)
+                }
+                if (sent != null) return sent
+            }
+        }
+        return allowed() && core.link.sendFor(marker, payload)
+    }
+
     fun openInfo(m: JSONObject, route: Link.TrustedRoute?) {
         if (m.has("profile") || !core.link.accepts(route)) return
         val intent = phoneAppInfoIntent(m.opt("package")) ?: return
@@ -267,7 +298,11 @@ class Apps(core: Core) : Feature(core) {
         if (aborted || !working(request, "send")) return
         val sent = if (profiles == null) core.link.sendFor(request.route, response) else synchronized(this) {
             if (!working(request, "profile-send")) return
-            core.store.publishProfileApps(profiles.revision) { core.link.sendFor(request.route, response) }
+            core.store.publishProfileApps(profiles.revision) {
+                if (!core.link.sendFor(request.route, response)) return@publishProfileApps false
+                profileGrant = ProfileGrant(request.route, profiles.revision)
+                true
+            }
         }
         if (!sent) Log.w("PhoneApps", "Inventory dropped reason=publication-rejected requestId=${request.logId} routeAccepted=${core.link.accepts(request.route)}")
     }

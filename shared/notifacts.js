@@ -286,6 +286,7 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
             ...(it.from ? { from: it.from } : {}), ...(it.sender ? { sender: it.sender, originId: it.sender } : {}),
             ...(it.pairId ? { pairId: it.pairId } : {}), ...(it.direct === true ? { direct: true } : {}),
             ...(Number.isSafeInteger(it.posterUser) ? { posterUser: it.posterUser } : {}),
+            ...(it.profileOpen ? { profileOpen: it.profileOpen } : {}),
             origin: it.poster || { kind: 'unknown' },
           };
           if (n.onClick) n.onClick(c); else if (n.emit) n.emit('click', c);

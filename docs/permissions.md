@@ -29,7 +29,7 @@ Mac link paths that `handleLink` actually runs, after the prefix check:
 | `send-files?h=<hex>` | Direct: send to the connected peer. Mesh: ask who receives | Direct with no peer: claim the URL, send nothing, say not connected (`mac/test/fork-links.js`) |
 | `send?p=` | Share-extension send | A `send` URL is not a folder URL; `fromUrl` returns null |
 | `pc-app/<id>` | Open that PC app, or `phone:<package>` | Empty services: queue one URL. A `macshare://` URL never enters the queue |
-| `pc-app/phone:<package>#<serial>` | A profile app window's Dock id | Nothing opens and PC apps stay off: it is not a package, so it never starts the personal copy. A profile window has no Dock icon (`mac/test/fork-links.js`) |
+| `pc-app/phone:<package>#<serial>` | A kept link to an earlier profile app window | Direct shows the unavailable message. Both modes leave windows and the PC apps preference alone (`mac/test/fork-links.js`) |
 
 In Mesh, `share-folder` and `send-files` go through a second `open-url` listener in `mac/mesh/main.js`. It has no prefix check of its own and relies on the protocol check in `shared/foldermenu.js`.
 
@@ -50,9 +50,10 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 
 Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
 
-Direct and Mesh refuse a profile field on personal app open, App info, and app menu requests.
-Profile-qualified Dock IDs also fail package validation. The [profile inventory](profile-windows.md)
-is held separately from the personal catalog and the Android capability is disabled pending native verification.
+Direct keeps the [profile inventory](profile-windows.md) separate from personal apps. Its staged
+profile open requires the current authenticated pairing, consent revision, catalog and ADB route.
+Android policy can refuse the explicit-user launch. The desktop launch and Android capability
+remain disabled pending native verification. Mesh, App info and permanent Dock pins refuse profile requests.
 
 On Mac, **Notifications › One-time code shortcut** is off until the person records a key combination with Control, Option, or Command. Clear turns it off. Pressing it uses the newest authorized code offer through the same checked local fill or expiring local copy as **Use code**. An absent, expired, or cleared offer has no effect. The setting stores only the key combination on that Mac.
 

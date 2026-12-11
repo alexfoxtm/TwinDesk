@@ -30,7 +30,9 @@ const { MirrorSave } = require('../shared/mirror-save.js');
 const { MirrorDrag } = require('../shared/mirror-drag.js');
 const { DockStub, addToDock } = require('./dockstub');
 const { AppPanel } = require('./app-panel.js');
-const { startApp } = require('../shared/appstart.js');
+const { displayIdOf, startApp } = require('../shared/appstart.js');
+const { identKey, makeIdent, sameIdent, stubId } = require('../shared/app-window-ident.js');
+const { checkProfile, sentenceOf, startAppAs } = require('../shared/profile-launch.js');
 const { pairedIPad, matchesIPad, stopIPad, handleIPad, installIPadQuitDrain } = require('./phoneview-ipad');
 const { runnerTemplate } = require('./iosctl-xctest');
 
@@ -42,21 +44,23 @@ const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlo
 // work profiles it cannot see. A work or clone origin keeps its own sentence (shared/notif-origin.js).
 const NOTIF_USER_KEY = 'Couldn’t confirm the Android user for this app. Open it on the phone.';
 const NOTIF_WORK_KEY = 'This notification came from work or cloned apps on the phone. Open it on the phone.';
+const PROFILE_KINDS = new Set(['managed', 'clone']);
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
 app.on('before-quit', () => { quitting = true; });
 installIPadQuitDrain(app);
 
 class PhoneViews extends EventEmitter {
-  constructor({ bridge, phone, getSettings, server, fileSend, pairLive = null }) {
+  constructor({ bridge, phone, getSettings, server, fileSend, pairLive = null, profileWindows = false }) {
     super();
-    Object.assign(this, { bridge, phone, getSettings, server, fileSend });
+    Object.assign(this, { bridge, phone, getSettings, server, fileSend, profileWindows });
     // (deviceId, pairId) -> is that pairing still the device's? Direct reads the pairing store and
     // Mesh the phone's session, so a Forget retires a waiting click at once, not at socket close.
     this.pairLive = typeof pairLive === 'function' ? pairLive : null;
     this.appPanel = new AppPanel(bridge, server);
     this.views = new Map(); // id -> {id, kind, app, title, win, session, keys, size}
-    this.stubs = new Map(); // package -> DockStub, while that app has a window here
+    this.stubs = new Map(); // app identity -> DockStub, while that app has a window here
+    this.profileEpoch = 0;
     this._shuttingDown = false; // terminal: only a recording's last parts may still arrive
     this._ipcRetired = false;
     bridge.views = this;
@@ -81,6 +85,7 @@ class PhoneViews extends EventEmitter {
     });
     server.on('closed', () => {
       for (const v of this.views.values()) stopIPad(v, 'lost');
+      this.closeStaleProfiles();
       this.activeApp = '';
       this.multipleApps = true;
       this.a11y = false;
@@ -125,6 +130,7 @@ class PhoneViews extends EventEmitter {
       } else this.openScreen(ctx?.os === P.OS.IOS);
     });
     bridge.on('change', () => {
+      this.closeStaleProfiles();
       if (this.appPanel.current && !this.appPanel.owns(this.appPanel.current)) this.releaseAppPanel();
       if (this.notified) {
         // Bluetooth dropped then came back, or wireless debugging returned after unlock: retry the
@@ -137,6 +143,7 @@ class PhoneViews extends EventEmitter {
     server.on('closed', () => this._notifDrop());
     // A takeover makes another phone current before the old socket closes: drop the old click.
     server.on('client', () => this.recheckNotified());
+    if (phone.profileInventory) phone.on('change', () => this.closeStaleProfiles());
     // The side rail's Screenshot and Record (shared/mirror-rail.js): copied and saved here.
     this.saver = new MirrorSave({
       electron: require('electron'),
@@ -156,14 +163,15 @@ class PhoneViews extends EventEmitter {
       if (this._shuttingDown && !(m && m.t === 'rec')) return;
       if (m && m.t === 'dragOut') { this.mirrorDrag.drag(v.win.webContents); return; }
       if (this.saver.handle(v.id, m)) return;
-      if (m && typeof m === 'object') this._input(v, m);
+      if (m && typeof m === 'object' && (!v.profileLaunch || this._profileUsable(v))) this._input(v, m);
     };
     ipcMain.on('phoneview:in', this._ipcIn);
     // Files dropped on a phone window go to the phone (its Downloads).
     this._ipcDrop = (e, paths) => {
       // Only this phone's windows: in Multi-device every phone has a PhoneViews listening here.
       if (this._shuttingDown) return; // a file dropped on a quitting window is not sent
-      if (![...this.views.values()].some((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender)) return;
+      if (![...this.views.values()].some((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender
+          && (!x.profileLaunch || this._profileUsable(x)))) return;
       if (!Array.isArray(paths) || !paths.length || !this.server.current) return;
       const b = this.fileSend.sendBatch(paths.filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, 1000), 'send');
       if (b) this.bridge.emit('popup', 'away', `Sending ${b.name} to ${this.server.current.name}`);
@@ -536,15 +544,75 @@ class PhoneViews extends EventEmitter {
     require('../shared/appturn.js').appPhoneSized(v, display, work);
   }
 
+  _profileUsable(v) {
+    return v.profileReady && !v.ending && !v.session?.closed && v.profileLaunch.live();
+  }
+
+  _profileResult(result) {
+    const key = sentenceOf(result);
+    if (key) this.bridge.emit('popup', 'away', { key });
+    return false;
+  }
+
+  closeStaleProfiles() {
+    for (const v of this.views.values()) {
+      if (v.profileLaunch && !v.profileLaunch.live()) this.close(v.id);
+    }
+  }
+
+  profileRow({ id, profile, profileSnapshot }) {
+    const inventory = this.phone.profileApps;
+    if (!this.profileWindows || typeof profileSnapshot !== 'string' || inventory?.requestId !== profileSnapshot) return null;
+    return this.phone.profileRequest(inventory, id, profile);
+  }
+
+  async openProfileApp(request, originalRoute = null) {
+    if (!this.profileWindows) return false;
+    if (!request) return this._profileResult('unsupported');
+    const { inventory, ident, kind, comp, posterUser } = request;
+    const row = this.phone.profileApp(inventory, ident, request);
+    if (!row || this.server.route || this._shuttingDown) return false;
+    const peer = this.server.current;
+    const pairId = peer?.pairId;
+    const paired = () => !!pairId && peer === this.server.current && peer.pairId === pairId &&
+      this._notifOwnerCurrent({ deviceId: ident.device, pairId }, peer);
+    if (!paired()) return false;
+    const route = originalRoute || this.bridge.captureProfileRoute(peer);
+    if (!route?.live()) return this._profileResult(originalRoute ? 'stale' : 'unsupported');
+    const epoch = this.profileEpoch;
+    const live = () => this.profileWindows && !this._shuttingDown && epoch === this.profileEpoch && paired() && route.live() &&
+      !!this.phone.profileApp(inventory, ident, request);
+    const preflight = await checkProfile({ ident, kind, comp, posterUser, live, allowKinds: PROFILE_KINDS,
+      shell: (command, options) => route.adb.shell(route.serial, command, options) });
+    if (!live() || preflight.result !== 'ok') return this._profileResult(live() ? preflight.result : 'stale');
+    const open = [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
+    if (open?.profileLaunch.live() && !open.session?.closed) {
+      if (this._profileUsable(open)) this._showApp(open);
+      return open;
+    }
+    if (open) this.close(open.id);
+    try {
+      return this._openAppWindow(ident.pkg, row.name, { appIdent: ident,
+        profileLaunch: Object.freeze({ request, preflight, route, live, maker: this.phone.info?.maker }) });
+    } catch {
+      return this._profileResult('failed');
+    }
+  }
+
   // ident: {deviceId, pairId, posterUser, serial} for a notification's app, or null for an ordinary open.
   // A bound open may reuse or replace only a window bound to the same device and Android user: a
   // package name alone is not the identity of a window (a work and a personal copy share it).
   openApp(pkg, name, ident = null) {
+    if (ident && Object.hasOwn(ident, 'profile')) return false;
     const bound = ident && Number.isSafeInteger(ident.posterUser) && ident.posterUser >= 0 ? ident : null;
     const user = bound ? bound.posterUser : null;
     const device = bound ? bound.deviceId || '' : '';
-    const open = [...this.views.values()].find((v) => v.kind === 'app' && v.app === pkg
-      && (user === null || (v.appUser === user && v.appPairId === (bound.pairId || '') && v.appPhoneOwner && v.appPhoneOwner.id === device)));
+    const peer = this.server.current;
+    const appIdent = peer?.authed === true && !peer.released ? makeIdent({ device: peer.deviceId, pair: peer.appsPair, pkg }) : null;
+    const copies = [...this.views.values()].filter((v) => v.kind === 'app' && !v.profileLaunch && v.app === pkg);
+    const sameOwner = (v) => !v.appIdent || !appIdent || sameIdent(v.appIdent, appIdent);
+    const open = copies.find((v) => sameOwner(v) &&
+      (user === null || (v.appUser === user && v.appPairId === (bound.pairId || '') && v.appPhoneOwner && v.appPhoneOwner.id === device)));
     if (open) {
       const dark = this.getSettings().phone?.keepPanelOff === true;
       if (!open.session?.closed && open.keepPanelOff === dark && !(open.started && !open.session?.videoStarted)) {
@@ -554,9 +622,14 @@ class PhoneViews extends EventEmitter {
       }
       this.close(open.id);
     }
-    // One window per package in this increment: a window that is not the clicked identity is
-    // replaced, never focused in its place.
-    if (user !== null) for (const v of [...this.views.values()]) if (v.kind === 'app' && v.app === pkg) this.close(v.id);
+    // One personal window per package. A profile copy has a separate identity and lifetime.
+    for (const v of copies) if (v !== open && (user !== null || !sameOwner(v))) this.close(v.id);
+    this._openAppWindow(pkg, name, {
+      appIdent, appUser: user, appDeviceId: device, appPairId: bound ? bound.pairId || '' : '', appSerial: bound ? bound.serial || '' : '',
+    });
+  }
+
+  _openAppWindow(pkg, name, identity) {
     const aspect = require('../shared/appturn.js').phoneAspect(this._appPhoneDisplay());
     const followsPhone = aspect != null;
     const work = screen.getPrimaryDisplay().workAreaSize;
@@ -567,16 +640,17 @@ class PhoneViews extends EventEmitter {
     const scale = Math.max(2, screen.getPrimaryDisplay().scaleFactor || 1);
     const [dw, dh] = require('../shared/appsize.js').appSize(w * scale, (h - PHONEVIEW_BAR) * scale); // a phone-like size (shared/appsize.js)
     const newDisplay = `${dw}x${dh}/${Math.round(160 * scale)}`;
-    const view = this._open({ kind: 'app', app: pkg, title: name || pkg, width: w, height: h, opts: this.bridge.sessionOpts('app', { newDisplay }),
-      appUser: user, appDeviceId: device, appPairId: bound ? bound.pairId || '' : '', appSerial: bound ? bound.serial || '' : '' });
+    const view = this._open({ kind: 'app', app: pkg, title: name || pkg, width: w, height: h,
+      opts: this.bridge.sessionOpts('app', { newDisplay, ...(identity.profileLaunch ? { powerOn: false, direct: false } : {}) }), ...identity });
     if (view) view.phoneAspect = aspect;
+    return view;
   }
 
   // A notification from the phone was clicked: wake it (unlocked: it answers at once), then open
   // the app once the phone is unlocked and wireless debugging is back (MIUI drops it while locked).
   // owner: {deviceId, pairId, posterUser} from the click. Every wait rechecks it, and the launch is
   // bound to the posting user by am start --user, never by a check followed by a package-only start.
-  // A profile identity is Increment 2 (profile-aware windows) and refuses here until then.
+  // Profile clicks instead take openProfileApp with the catalog captured at posting.
   openNotified(pkg, name, owner = {}) {
     if (!pkg || !this.server.current) return;
     if (owner.profile) return this._refuseNotif(null, 'work');
@@ -760,6 +834,7 @@ class PhoneViews extends EventEmitter {
   }
 
   closeAll() {
+    this.profileEpoch++;
     this.openingIos = null;
     this.releaseAppPanel();
     for (const v of [...this.views.values()]) this.close(v.id);
@@ -774,7 +849,8 @@ class PhoneViews extends EventEmitter {
     return I18n.create(I18n.resolveLanguage(settings.ui && settings.ui.language, app.getLocale()));
   }
 
-  _open({ kind, app, title, titleKey = '', titleName = '', width, height, opts, hidden = false, sink = '', native = false, net = false, usb = '', relay = null, ios = null, ipadOwner = null, appUser = null, appDeviceId = '', appPairId = '', appSerial = '' }) {
+  _open({ kind, app, title, titleKey = '', titleName = '', width, height, opts, hidden = false, sink = '', native = false, net = false, usb = '', relay = null, ios = null, ipadOwner = null, appUser = null, appDeviceId = '', appPairId = '', appSerial = '', appIdent = null, profileLaunch = null }) {
+    if (profileLaunch && !profileLaunch.live()) return;
     if (!this.bridge.serial && kind !== 'netsound' && !net && !native && !usb && !relay) {
       // Through Bluetooth: the phone's hotspot first (main.js), then this window. The asking phone
       // is named, so the handoff can never be bound to whichever phone is active later.
@@ -797,14 +873,17 @@ class PhoneViews extends EventEmitter {
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
     const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, hasNavigation, bottomNav,
-      appUser, appDeviceId, appPairId, appSerial,
+      appUser, appDeviceId, appPairId, appSerial, appIdent, profileLaunch,
       session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
     this._send(v, 'phoneview:opts', this._opts(v));
     this.views.set(id, v);
     if (kind === 'app') setImmediate(() => this._stubs());
     const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
     win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, deviceId: this.server.current?.deviceId || '', ...(iosScreen ? { screenOS: P.OS.IOS } : {}), ...(iosPicture ? { phoneOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
-    if (!hidden) win.once('ready-to-show', () => win.show());
+    if (!hidden) win.once('ready-to-show', () => {
+      v.readyToShow = true;
+      if (!profileLaunch || this._profileUsable(v)) win.show();
+    });
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
       for (const [ch, m] of v.queue.splice(0)) win.webContents.send(ch, m);
@@ -819,6 +898,7 @@ class PhoneViews extends EventEmitter {
     if (kind === 'app') {
       for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitAppPhone(v));
     }
+    if (profileLaunch) win.on('close', () => { v.ending = true; });
     if (kind === 'screen') {
       const refit = () => {
         if (v.size && (v.ios || v.usb || require('../shared/appturn.js').autoRotate(this.getSettings()))) this._fitScreen(v, v.size);
@@ -843,6 +923,7 @@ class PhoneViews extends EventEmitter {
       win.on('show', () => this.emit('change'));
     }
     win.on('closed', () => {
+      if (profileLaunch) v.ending = true;
       if (v.swipeTimer) clearInterval(v.swipeTimer);
       if (this.appPanel.remove(v)) this._sendOpts();
       if (v.screenOff && v.session && !v.session.closed) {
@@ -857,6 +938,10 @@ class PhoneViews extends EventEmitter {
     });
     this.emit('change');
     if (kind !== 'netsound' && !net) this._start(v, opts).catch((e) => {
+      if (profileLaunch) {
+        if (this.views.get(v.id) === v && !v.ending && profileLaunch.live()) this._profileResult('failed');
+        return this.close(v.id);
+      }
       if (v.ios && (v.ending || this.views.get(v.id) !== v || v.win.isDestroyed())) return;
       if (this.appPanel.remove(v)) this._sendOpts();
       if (v.kind === 'app') v.session?.stop();
@@ -876,8 +961,11 @@ class PhoneViews extends EventEmitter {
 
   async _start(v, opts) {
     const { adb, serial } = this.bridge;
-    const dark = v.kind === 'app' && !v.native && this.getSettings().phone?.keepPanelOff === true;
-    const appOwner = v.app && !v.native && !dark ? this.appPanel.capture() : null;
+    const profile = v.profileLaunch;
+    if (profile && (!profile.live() || profile.route.adb !== adb || profile.route.serial !== serial)) return this.close(v.id);
+    // Profile windows use the explicit-user launch below, outside the physical panel workflow.
+    const dark = !profile && v.kind === 'app' && !v.native && this.getSettings().phone?.keepPanelOff === true;
+    const appOwner = !profile && v.app && !v.native && !dark ? this.appPanel.capture() : null;
     v.keepPanelOff = dark;
     const owns = v.ios ? () => v.ios.owner === this._iosOwner() : null;
     const s = v.relay ? this.makeRelay(v.relay) : v.usb ? new iosusb.IosUsbScreen({ ...opts, id: v.usb }) : v.native ? new NativeScreen(this.server, opts, owns)
@@ -918,6 +1006,7 @@ class PhoneViews extends EventEmitter {
       v.shaped = true;
     });
     s.on('video', (p) => {
+      if (profile && !this._profileUsable(v)) return;
       if (v.lockedAppDisplay && (!current() || !this.appPanel.owns(v.panelLease))) return;
       if (v.blockLockedVideo) {
         if (p.config) v.lockedVideoConfig = p;
@@ -925,9 +1014,13 @@ class PhoneViews extends EventEmitter {
       }
       this._send(v, 'phoneview:video', p);
     });
-    s.on('audio', (p) => !p.config && this._send(v, 'phoneview:audio', p.data));
+    s.on('audio', (p) => !p.config && (!profile || this._profileUsable(v)) && this._send(v, 'phoneview:audio', p.data));
     s.on('closed', (why, metadata) => {
       if (v.session !== s) return; // one a flip replaced
+      if (profile && !v.ending) {
+        if (!v.profileReady && profile.live()) this._profileResult('failed');
+        return this.close(v.id);
+      }
       stopIPad(v, 'lost', quitting);
       v.appFrame = null;
       if (this.appPanel.remove(v)) this._sendOpts();
@@ -939,6 +1032,27 @@ class PhoneViews extends EventEmitter {
         this.emit('change');
       }
     });
+    if (profile) {
+      const live = () => current() && profile.live();
+      if (v.appPhoneOwner.id !== v.appIdent.device || !live()) return this.close(v.id);
+      await s.start();
+      if (!live()) return this.close(v.id);
+      if (!await this.appPanel.waitForVirtualDisplay(s, live) || !live()) {
+        if (live()) this._profileResult('failed');
+        return this.close(v.id);
+      }
+      const result = await startAppAs({ preflight: profile.preflight, displayId: displayIdOf(s.log), maker: profile.maker, live });
+      if (result !== 'ok' || !live()) {
+        if (live()) this._profileResult(result);
+        return this.close(v.id);
+      }
+      v.started = v.profileReady = true;
+      this._send(v, 'phoneview:status', { ready: true, via });
+      s.simple(TYPE.RESET_VIDEO);
+      if (v.readyToShow) v.win.show();
+      this._stubs();
+      return;
+    }
     const panel = dark ? this.appPanel.begin(v) : null;
     v.panelLease = panel;
     const live = () => current() && (!dark || this.appPanel.owns(panel));
@@ -1165,10 +1279,18 @@ class PhoneViews extends EventEmitter {
     // A black window has no app session to preserve. Retry it with Keep panel off enabled.
     for (const v of [...this.views.values()]) {
       if (v.kind === 'app' && !v.keepPanelOff && (v.session?.closed || (v.started && !v.session?.videoStarted))) {
-        if (v.appUser == null) this.openApp(v.app, v.title, null);
+        if (v.profileLaunch) this.reopenProfile(v);
+        else if (v.appUser == null) this.openApp(v.app, v.title, null);
         else this._retryBound(v);
       }
     }
+  }
+
+  reopenProfile(v) {
+    if (!v.profileLaunch || !v.profileLaunch.live() || this.views.get(v.id) !== v || v.ending) return false;
+    const { request, route } = v.profileLaunch;
+    this.close(v.id);
+    return this.openProfileApp(request, route);
   }
 
   // A settings retry has no fresh click. Keep the original socket and verified ADB serial, and
@@ -1502,12 +1624,24 @@ class PhoneViews extends EventEmitter {
   // One Dock icon per phone app with windows here: click brings them up, Quit closes them.
   _stubs() {
     const open = new Map();
-    for (const v of this.views.values()) if (v.kind === 'app' && v.win && !v.win.isDestroyed()) open.set(v.app, [...(open.get(v.app) || []), v]);
-    for (const [pkg, st] of this.stubs) if (!open.has(pkg)) { st.stop(); this.stubs.delete(pkg); }
-    for (const [pkg, vs] of open) {
-      if (!this.stubs.has(pkg)) {
-        this.stubs.set(pkg, new DockStub(this._info(pkg, vs[0].title), (ev, i) => {
-          const ws = [...this.views.values()].filter((v) => v.kind === 'app' && v.app === pkg && v.win && !v.win.isDestroyed());
+    const eligible = (v) => v.kind === 'app' && !v.ending && v.win && !v.win.isDestroyed()
+      && (!v.profileLaunch || this._profileUsable(v));
+    const groupOf = (v) => v.appIdent ? identKey(v.appIdent) : v.app;
+    for (const v of this.views.values()) {
+      if (!eligible(v)) continue;
+      const key = groupOf(v);
+      open.set(key, [...(open.get(key) || []), v]);
+    }
+    for (const [key, st] of this.stubs) if (!open.has(key)) { st.stop(); this.stubs.delete(key); }
+    for (const [key, vs] of open) {
+      if (!this.stubs.has(key)) {
+        const { app: pkg, appIdent, title, profileLaunch } = vs[0];
+        const row = profileLaunch && this.phone.profileApp(profileLaunch.request.inventory, appIdent, profileLaunch.request);
+        if (profileLaunch && !row) continue;
+        const info = row ? { id: stubId(appIdent), name: row.name, icon: row.icon, transientGroup: key } : this._info(pkg, title);
+        const stub = new DockStub(info, (ev, i) => {
+          if (this.stubs.get(key) !== stub) return;
+          const ws = [...this.views.values()].filter((v) => eligible(v) && groupOf(v) === key);
           if (ev === 'quit') return ws.forEach((v) => v.win.close());
           const w = ws[ev === 'focus' ? i : 0];
           if (w) {
@@ -1515,14 +1649,16 @@ class PhoneViews extends EventEmitter {
             w.win.show();
             w.win.focus();
           }
-        }));
+        });
+        this.stubs.set(key, stub);
       }
-      this.stubs.get(pkg).menu(vs.map((v) => v.title));
+      this.stubs.get(key).menu(vs.map((v) => v.title));
     }
   }
 
   // Phone page › an app › Add to Dock (kept in ~/Applications/MacShare Apps, for Launchpad and Spotlight).
   async pin(pkg, name) {
+    if (typeof pkg !== 'string' || !/^[\w.]{1,200}$/.test(pkg)) return false;
     const info = this._info(pkg, name);
     const ok = await addToDock(info);
     this.bridge.emit('popup', ok ? 'home' : 'driven', ok ? `${info.name} is in the Dock` : `Couldn’t add ${info.name} to the Dock`);

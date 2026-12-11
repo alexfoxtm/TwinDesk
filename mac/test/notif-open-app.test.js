@@ -143,8 +143,7 @@ function phoneViewsFixture(phoneSettings = {}, currentUser = '0', extra = {}) {
 const OWNER = { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 };
 const OWN_KEY = '0|com.example.calls|1|null|10123';
 
-// The click registration in mac/main.js, run as written: the whole line, not a
-// copy and not the text after its arrow. Two compile probes pin where the line
+// The click registration in mac/main.js, run as written. Two compile probes pin where the block
 // sits, then the line itself runs against a real Notifs. A registration that is
 // commented out, switched off by `false &&` or `if (false)`, or made on another
 // object adds no listener to Notifs, and the tests that wire it fail.
@@ -157,10 +156,13 @@ function productionClickStatement() {
   const hits = lines.flatMap((l, i) => (l.includes("notifs.on('click'") ? [i] : []));
   assert.equal(hits.length, 1, 'exactly one line of mac/main.js registers the notifs click');
   const at = hits[0];
+  const end = lines.indexOf('  });', at);
+  assert.ok(end > at, 'the Direct click listener ends');
+  const statement = lines.slice(at, end + 1).join('\n');
   // Compile only, the way node wraps a module; nothing of main.js runs here.
   const compiles = (text) => {
     const probe = lines.slice();
-    probe[at] = text;
+    probe.splice(at, end - at + 1, text);
     try {
       new vm.Script(Module.wrap(probe.join('\n')), { filename: file });
       return true;
@@ -169,12 +171,12 @@ function productionClickStatement() {
       throw e;
     }
   };
-  assert.ok(compiles(lines[at]), 'mac/main.js compiles as it stands');
+  assert.ok(compiles(statement), 'mac/main.js compiles as it stands');
   assert.ok(!compiles('@@'),
     'the registration line is read as code: no comment or string around it');
   assert.ok(compiles('const notifClickProbe = 0;'),
     'the registration line is whole statements: nothing on the line above or below joins it');
-  return lines[at];
+  return statement;
 }
 
 // Run the production registration against a Notifs and a PhoneViews.
