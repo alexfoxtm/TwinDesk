@@ -372,7 +372,7 @@ function parseXml(source) {
         attrs.push({ name: attrName, value: decodeXml(source.slice(j + 1, end)) });
         j = end + 1;
       }
-      const element = { name, attrs, children: [], text: '', line: lineAt(source, i) };
+      const element = { name, attrs, children: [], text: '', line: lineAt(source, i), parent: stack[stack.length - 1] };
       stack[stack.length - 1].children.push(element);
       if (!selfClose) stack.push(element);
       i = j;
@@ -381,6 +381,13 @@ function parseXml(source) {
 
   if (stack.length !== 1) fail(`unclosed element <${stack[stack.length - 1].name}>`, length);
   return root;
+}
+
+function inside(element, name) {
+  for (let node = element; node; node = node.parent) {
+    if (localName(node.name) === name) return true;
+  }
+  return false;
 }
 
 function elements(node, out = []) {
@@ -433,6 +440,9 @@ function checkAndroidManifest(file, source) {
   const problems = [];
   const schemes = [];
   for (const element of elements(root)) {
+    // <queries> tells Android which other apps this one may see. android:scheme="package"
+    // there is the settings details intent, not a URL scheme TwinDesk registers.
+    if (inside(element, 'queries')) continue;
     for (const attr of element.attrs) {
       if (localName(attr.name) !== 'scheme') continue;
       schemes.push(normalise(attr.value));
@@ -720,6 +730,7 @@ if (require.main === module) {
 
   // 12. Android and Info.plist.
   mustFail('12 android MacShare', check('android/app/src/main/AndroidManifest.xml', insertAfter(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', "\n                <data android:scheme='MacShare' />")));
+  mustFail('12 android intent-filter package', check('android/app/src/main/AndroidManifest.xml', insertAfter(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', '\n                <data android:scheme="package" />')));
   mustFail('12 android removed', check('android/app/src/main/AndroidManifest.xml', replaceOnce(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', '')));
   mustFail('12 plist added', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '<string>\n\t\t\t\tMACSHARE\n\t\t\t</string>')));
   mustFail('12 plist removed', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '')));
