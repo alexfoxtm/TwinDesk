@@ -31,10 +31,14 @@ class ProfileAppsTest {
         override fun unlocked(handle: String) = entries.getValue(handle).unlocked
         override fun apps(handle: String): List<ProfileAppRow> {
             readApps.add(handle)
+            val secondLauncher = ProfileAppRow("com.app1", "Second launcher", "com.app1/.Other")
+            val singleLaunchers = (1..2001).map { ProfileAppRow("com.app$it", "App $it", "com.app$it/.Main") }
+            // Exercise both orders, including a second launcher listed beyond the row cap.
+            val launchers = if (handle == "clone") listOf(secondLauncher) + singleLaunchers else singleLaunchers + secondLauncher
             return listOf(
                 ProfileAppRow("com.twindesk.android", "TwinDesk", "com.twindesk.android/.Main"),
                 ProfileAppRow("com.other", "Wrong component", "com.app/.Main"),
-            ) + (1..2001).map { ProfileAppRow("com.app$it", "App $it", "com.app$it/.Main") }
+            ) + launchers
         }
     }
 
@@ -51,7 +55,8 @@ class ProfileAppsTest {
         assertEquals(listOf("managed", "clone"), rows.take(2).map { it.kind })
         assertEquals(listOf("ready", "ready", "paused", "locked"), rows.take(4).map { it.state })
         assertEquals(listOf("work", "clone"), source.readApps)
-        assertTrue(rows.take(2).all { row -> row.apps.size == 2000 && row.apps.first().id == "com.app1" })
+        assertTrue(rows.take(2).all { row -> row.apps.size == 2000 && row.apps.first().id == "com.app2" })
+        assertTrue(rows.take(2).none { row -> row.apps.any { it.id == "com.app1" } })
         assertTrue(rows.drop(2).all { it.apps.isEmpty() })
         assertEquals("12", notifProfile(rows, 12))
         assertNull(notifProfile(rows, 22))

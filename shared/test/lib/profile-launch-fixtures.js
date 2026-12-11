@@ -3,13 +3,14 @@
 'use strict';
 
 function userBlock({ id = 10, key = '12', kind = 'MANAGED', parent = 0, quiet = false,
-  state = 'RUNNING_UNLOCKED', restriction = '' } = {}) {
+  state = 'RUNNING_UNLOCKED', restriction = 'none' } = {}) {
   return `  UserInfo{${id}:Example profile:1030} serialNo=${key}
     ${kind ? `Type: android.os.usertype.profile.${kind}` : ''}
     profileGroupId=${parent}
     State: ${state}
     quietMode=${quiet}
-    Effective restrictions: ${restriction}`;
+    Effective restrictions:
+      ${restriction}`;
 }
 
 const owner = '  UserInfo{0:Example owner:c13} serialNo=0\n    State: RUNNING_UNLOCKED';

@@ -50,12 +50,15 @@ internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boole
                 !src.unlocked(handle) -> "locked"
                 else -> "ready"
             }
-            val apps = if (state == "ready") src.apps(handle).asSequence()
-                .filter {
-                    it.id != ownPackage && it.id.length <= 200 && profilePackage.matches(it.id) &&
+            val apps = if (state == "ready") src.apps(handle)
+                .filter { it.id != ownPackage && it.id.length <= 200 && profilePackage.matches(it.id) }
+                .groupBy { it.id }
+                .values.asSequence()
+                .mapNotNull { rows ->
+                    rows.distinctBy { it.comp }.singleOrNull()?.takeIf {
                         it.comp.startsWith("${it.id}/") && profileComponent.matches(it.comp)
+                    }
                 }
-                .distinctBy { it.id }
                 .take(2000)
                 .map { it.copy(name = it.name.take(100).ifEmpty { it.id }) }
                 .toList() else emptyList()
