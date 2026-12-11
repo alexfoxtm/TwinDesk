@@ -193,11 +193,15 @@ Node lane on the other is fine. Mesh uses the Node lane, one per device session.
 
 ### Direct Photos Move
 
-A Mac Direct hub configured for Photo Move advertises `hub.policy.photoMove: true` with Photos
-enabled. The Mac app leaves this off while the Android Trash constraint below applies. Android 11+
-can reply with `hub.state.media.move: true`. The Mac also requires Android's Trash and Save As
-capabilities and a current Photos route. Missing fields keep the existing Photos actions. Move uses
-the authenticated, non-Bluetooth socket and the chunked file path.
+Direct Photos Move is disabled in both apps while the Android Trash constraint below applies. The
+Mac app omits `hub.policy.photoMove`. Android omits `hub.state.media.move` even when an earlier
+Mac sends `photoMove: true`, and discards `media.move` before Photos dispatch. Those messages
+start no copy, review notification or Trash request. `media.save`, `media.saveAs` and
+`media.delete` with `action: 'trash'` still use their own handlers.
+
+The staged coordinator fixtures exercise the following protocol. A configured Mac requires
+`hub.state.media.move: true`, Android's Trash and Save As capabilities and a current Photos route.
+Move uses the authenticated, non-Bluetooth socket and the chunked file path.
 
 1. `media.move {a: 'get', op, ids, id, batch}` requests one image. The UUID `op` and the same
    ordered set of 1–300 unique image IDs (`i` followed by digits) identify the operation. Each
@@ -218,10 +222,11 @@ the authenticated, non-Bluetooth socket and the chunked file path.
    and hash. `media.move {a: 'trash', op, ok: true, confirm}` means TwinDesk posted its own
    one-shot notification. At tap, TwinDesk checks the exact live operation and re-reads every
    original again. A refusal carries `ok: false, why`.
-4. `media.move {a: 'end', op}`, permission loss, expiry, Stop, Forget or a route replacement
+4. `media.move {a: 'end', op}`, loss of the Photos read grant, expiry, Stop, Forget or a route replacement
    retires the operation, cancels the app-owned action and withdraws the notification. An
-   already dispatched tap still needs the matching in-memory operation. A reconnect starts
-   with a new selection and operation.
+   already dispatched tap still needs the matching in-memory operation. Narrowing Android's
+   selected-photo access can leave that read grant active. A reconnect starts with a new
+   selection and operation.
 5. Public MediaStore Trash consent applies to item URIs. It cannot require the verified bytes
    at confirmation, and TwinDesk cannot recall a provider action after dispatch. With that
    API, the candidate replies `why: 'system'` after a successful tap check and keeps the

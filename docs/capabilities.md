@@ -185,8 +185,8 @@ Richer notifications and messages (3.2.1). Each is a field an older app ignores:
 | `sms.threads` | `photo` per thread | The contact's photo, for a thread with one other person | a letter |
 | `media.albums` (ask and answer) | `albums: [{id, name, n, cover}]` | Photos' album sidebar | no sidebar, the whole library as before |
 | `media.list` | `album` | Only one album's items | the whole library |
-| `hub.policy` (Mac Direct to Android) | `photoMove: true` | A Mac Direct hub configured for Photo Move offers it with Photos on. The app leaves this off while Android lacks Trash consent tied to a verified original version | ordinary Photos actions only |
-| `hub.state` (Android to Mac Direct) | `media.move: true` | Android 11+ answers verified Move on the current Photos route. The Mac also requires `media.trash`, `media.saveAs` and full or selected-photo access | no Move control |
+| `hub.policy` (Mac Direct to Android) | `photoMove: true` | A staged Mac Direct hub can offer Photo Move. The Mac app omits the field while Android lacks Trash consent tied to a verified original version | ordinary Photos actions only |
+| `hub.state` (Android to Mac Direct) | `media.move: true` | Reserved for the staged Move flow. Android omits the field and ignores the Mac's `photoMove` request while Move is disabled | no Move control |
 | `hub.state` (phone to computer) | `media.backup: true` | The phone answers `media.index`, `media.has` and `media.backup` (Photo backup, `shared/photo-backup.js`) | Photos › settings says to update the phone app; nothing is asked |
 | `hub.policy` (computer to phone) | `backup: true` | Photo backup is on with albums picked: the phone watches its library and sends `media.changed` (once things settle, 10 s) | the phone watches nothing |
 | `media.index` (ask and answer) | `{album, before, n, videos}` / `{items: [{key, id, name, at, size, video}], more, next}` | One album's items, light; `key` stays the same across sessions | not sent: the phone didn't say `media.backup` |
