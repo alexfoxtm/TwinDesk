@@ -43,7 +43,7 @@ class Drop(core: Core) : Feature(core) {
         private const val BATCH = 6 * 1024 * 1024
         // A picture is read whole even when it is over MAX_FILE (a camera photo), up to this; more is too large.
         private const val MAX_PICTURE = 64 * 1024 * 1024
-        private val IMAGE = Regex("^image/(png|jpe?g|gif|webp|bmp|heic)$")
+        private val IMAGE = Regex("^image/(png|jpe?g|gif|webp|bmp|heic|tiff?)$")
         private val LEADING_DOTS = Regex("^\\.+")
 
         // A picture as a JPEG of at most `max` bytes, as the iPhone does (ios/TwinDesk/Core/Drop.swift jpeg()):
