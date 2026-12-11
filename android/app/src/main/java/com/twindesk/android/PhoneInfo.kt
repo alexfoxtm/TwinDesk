@@ -177,16 +177,22 @@ class PhoneInfo(core: Core) : Feature(core) {
             val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
             synchronized(this) {
                 val route = core.link.currentTrustedRoute()
-                val caps = if (profileAppsEnabled(core.store)) listOf("mirror.native", PROFILE_APPS_CAP) else listOf("mirror.native")
-                m.put("caps", jsonArray(caps))
-                val key = m.toString()
-                if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return@execute
-                if (image != null && !core.link.ble) m.put("wallpaper", image)
-                val sent = core.send(m)
-                if (sent) {
-                    lastSent = key
-                    lastInfoSocket = route?.marker
+                val profileRoute = profileAppsAvailable() && route != null && core.link.host?.os == "mac"
+                fun publish(revision: String?) {
+                    val caps = if (revision != null) listOf("mirror.native", PROFILE_APPS_CAP) else listOf("mirror.native")
+                    m.put("caps", jsonArray(caps))
+                    if (revision != null) m.put("profileRevision", revision)
+                    val key = m.toString()
+                    if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return
+                    if (image != null && !core.link.ble) m.put("wallpaper", image)
+                    // Grants and withdrawals share the exact Apps socket and consent lock.
+                    val sent = if (profileRoute) core.link.sendFor(route, m) else core.send(m)
+                    if (sent) {
+                        lastSent = key
+                        lastInfoSocket = route?.marker
+                    }
                 }
+                if (profileRoute) core.store.withProfileAppsConsent(::publish) else publish(null)
             }
         }
     }

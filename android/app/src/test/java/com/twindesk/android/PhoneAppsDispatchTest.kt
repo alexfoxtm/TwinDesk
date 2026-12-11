@@ -55,6 +55,43 @@ class PhoneAppsDispatchTest {
         override fun cancel() {}
     }
 
+    @Test fun profileConsentOffThenOnRetiresAnInFlightPublication() = withCore { core ->
+        val store = core.store
+        val otherStore = Store(core.ctx)
+        val socket = Socket()
+        connect(core.link, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        fun revision() = store.withProfileAppsConsent { it }
+        assertNull(revision())
+        store.setProfileAppsConsent(true)
+        val original = requireNotNull(revision())
+        assertTrue(Regex("[a-f0-9]{32}").matches(original))
+        store.setProfileAppsConsent(true)
+        assertEquals(original, revision())
+        val rows = profileAppsPayload(emptyList())
+        fun publish(revision: String, id: String) = store.publishProfileApps(revision) {
+            core.link.sendFor(route, phoneAppsResponse("version", null, id, rows = { emptyList() },
+                profiles = ProfileAppsInventory(revision, rows)))
+        }
+        otherStore.setProfileAppsConsent(false)
+        assertNull(revision())
+        assertFalse(publish(original, "retired"))
+        otherStore.setProfileAppsConsent(true)
+        val fresh = requireNotNull(revision())
+        assertNotEquals(original, fresh)
+        assertFalse(publish(original, "retired"))
+        assertTrue(socket.replies.isEmpty())
+        assertTrue(publish(fresh, "current"))
+        val reply = socket.replies.remove()
+        assertEquals("current", reply.getString("requestId"))
+        assertEquals(fresh, reply.getString("profileRevision"))
+        assertEquals(0, reply.getJSONArray("profiles").length())
+        val replacement = Socket()
+        setSocket(core.link, replacement)
+        assertFalse(publish(fresh, "old-route"))
+        assertTrue(replacement.replies.isEmpty())
+    }
+
     @Test fun postedInventoryStaysOnTheAuthenticatedSocketAndEchoesItsRequestId() = withCore { core ->
         val link = core.link
         val old = Socket()

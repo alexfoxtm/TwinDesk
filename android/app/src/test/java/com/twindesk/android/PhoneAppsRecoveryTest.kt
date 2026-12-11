@@ -12,10 +12,13 @@ class PhoneAppsRecoveryTest {
         )
         val legacy = phoneAppsResponse("version", "version", "request", rows = { personal })
         assertFalse(legacy.has("profiles"))
+        assertFalse(legacy.has("profileRevision"))
         assertFalse(legacy.has("apps"))
 
+        val revision = "1".repeat(32)
         val response = phoneAppsResponse("version", "version", "request", rows = { personal },
-            profiles = profileAppsPayload(catalog))
+            profiles = ProfileAppsInventory(revision, profileAppsPayload(catalog)))
+        assertEquals(revision, response.getString("profileRevision"))
         val profiles = response.getJSONArray("profiles")
         assertEquals("fixture.chat/.Main", profiles.getJSONObject(0).getJSONArray("apps").getJSONObject(0).getString("comp"))
         assertFalse(profiles.getJSONObject(1).has("apps"))

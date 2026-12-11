@@ -7,10 +7,14 @@ const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { Phone } = require('../../mac/phone.js');
 const { makeIdent } = require('../app-window-ident.js');
+const { checkProfile, startAppAs, COMMANDS } = require('../profile-launch.js');
+const { work, users, trust } = require('./lib/profile-launch-fixtures.js');
 const { OS, T } = require('../protocol.js');
 
 const pkg = 'fixture.chat';
-const caps = { sdk: 35, caps: ['apps.profiles'] };
+const firstRevision = '1'.repeat(32);
+const nextRevision = '2'.repeat(32);
+const caps = { sdk: 35, caps: ['apps.profiles'], profileRevision: firstRevision };
 const profiles = [{ key: '12', kind: 'clone', state: 'ready', apps: [{ id: pkg, comp: `${pkg}/.Main` }] }];
 const personal = [{ id: pkg, name: 'Personal Chat' }];
 
@@ -25,17 +29,24 @@ function fixture(profileInventory = true) {
   const send = (type, msg, ctx = current, source = ctx.ws) => server.emit(`t:${type}`, msg, ctx, source);
   const info = (msg, ctx, source) => send(T.PHONE_INFO, msg, ctx, source);
   const reply = (request, extra, ctx, source) => send(T.PHONE_APPS,
-    { requestId: request.requestId, apps: personal, version: 'a'.repeat(64), ...extra }, ctx, source);
+    { requestId: request.requestId, profileRevision: request.profileRevision, apps: personal, version: 'a'.repeat(64), ...extra }, ctx, source);
   server.emit('client', current);
-  return { server, current, phone, requests, info, reply };
+  const frameReady = () => {
+    send(T.SCREEN_POLICY, { accept: true });
+    send(T.PHONE_APPS_READY, {});
+  };
+  return { server, current, phone, requests, info, reply, frameReady };
 }
 
 test('Direct accepts only the paired, requested snapshot and resolves the exact ready app', () => {
-  const { current, phone, requests, info, reply } = fixture();
+  const { current, phone, requests, info, reply, frameReady } = fixture();
   info(caps);
+  assert.equal(requests.length, 0, 'profile negotiation preserves the initial frame gate');
+  frameReady();
   const request = requests.at(-1);
   assert.ok(request, 'the authenticated capability starts a profile inventory request');
   assert.equal(request.profiles, true);
+  assert.equal(request.profileRevision, firstRevision);
   assert.equal(request.version, undefined);
   reply(request, { profiles });
   const inventory = phone.profileApps;
@@ -44,17 +55,21 @@ test('Direct accepts only the paired, requested snapshot and resolves the exact 
   assert.ok(Object.isFrozen(inventory.profiles[0].apps[0]));
   assert.equal(phone.profileApp(inventory, { ...ident, profile: '13' }), null);
   assert.equal(phone.profileApp(inventory, { ...ident, pair: 'other' }), null);
+  assert.equal(phone.profileApp(inventory, { ...ident, device: 'other' }), null);
+  assert.equal(phone.profileApp(inventory, { ...ident, pkg: 'fixture.other' }), null);
   assert.deepEqual(phone.assetsView().apps.map(({ name }) => name), ['Personal Chat']);
   assert.equal(Object.hasOwn(phone.assetsView(), 'profileApps'), false);
 });
 
 test('off, unsupported and retired routes cannot restore an old profile snapshot', () => {
-  const { server, current, phone, requests, info, reply } = fixture();
+  const { server, current, phone, requests, info, reply, frameReady } = fixture();
   info(caps, current, { readyState: 1 });
   assert.equal(requests.length, 0);
   info({ ...caps, sdk: 34 });
   assert.equal(requests.length, 0);
+  info({ ...caps, profileRevision: 'not-a-revision' });
   info(caps);
+  frameReady();
   const oldRequest = requests.at(-1);
   assert.ok(oldRequest, 'only the eligible capability starts the request');
   reply(oldRequest, { profiles });
@@ -65,7 +80,7 @@ test('off, unsupported and retired routes cannot restore an old profile snapshot
   assert.equal(requests.at(-1).profiles, undefined);
   reply(requests.at(-1), { profiles });
   assert.equal(phone.profileApps, null, 'an unrequested profile catalog is ignored');
-  info(caps);
+  info({ ...caps, profileRevision: nextRevision });
   const freshRequest = requests.at(-1);
   reply(oldRequest, { profiles });
   reply(freshRequest, { profiles }, current, { readyState: 1 });
@@ -87,4 +102,49 @@ test('off, unsupported and retired routes cannot restore an old profile snapshot
   assert.equal(mesh.requests.at(-1).profiles, undefined);
   mesh.reply(mesh.requests.at(-1), { profiles });
   assert.equal(mesh.phone.profileApps, null);
+});
+
+test('a new consent revision retires the original exact-app preflight without an observed off message', async () => {
+  const { current, phone, requests, info, reply, frameReady } = fixture();
+  const app = profiles[0].apps[0];
+  const rows = [{ ...profiles[0], kind: 'managed' }];
+  info(caps);
+  frameReady();
+  reply(requests.at(-1), { profiles: rows });
+  const inventory = phone.profileApps;
+  const ident = makeIdent({ device: current.deviceId, pair: current.appsPair, profile: '12', pkg });
+  const calls = [];
+  const shell = async (command) => {
+    calls.push(command);
+    const out = {
+      [COMMANDS.current]: '0', [COMMANDS.users]: users(work), [COMMANDS.trust]: trust(),
+      [`cmd package resolve-activity --brief --user 10 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${pkg}`]: app.comp,
+    }[command];
+    return { code: out === undefined ? 1 : 0, out: out ?? '' };
+  };
+  const live = (original, kind, comp) => phone.profileApp(inventory, original, { kind, comp }) !== null;
+  const request = { ident, kind: 'managed', comp: app.comp, allowKinds: new Set(['managed', 'clone']), shell, live };
+  for (const change of [{ kind: 'clone' }, { comp: `${pkg}/.Other` }]) {
+    assert.deepEqual(await checkProfile({ ...request, ...change }), { result: 'stale' });
+    assert.deepEqual(calls, []);
+  }
+  const preflight = await checkProfile(request);
+  assert.equal(preflight.result, 'ok');
+  info(caps);
+  assert.equal(phone.profileApps, inventory, 'a repeated announcement does not retire the same grant');
+  const requestCount = requests.length;
+  info({ ...caps, profileRevision: nextRevision }, current, { readyState: 1 });
+  assert.equal(phone.profileApps, inventory, 'a foreign ingress cannot change the revision');
+  assert.equal(requests.length, requestCount);
+  info({ ...caps, profileRevision: nextRevision });
+  assert.equal(phone.profileApps, null);
+  const fresh = requests.at(-1);
+  assert.equal(fresh.profileRevision, nextRevision);
+  reply(fresh, { profiles: rows, profileRevision: firstRevision });
+  assert.equal(phone.profileApps, null, 'even the new request ID cannot publish the old revision');
+  phone.captureAppsRefresh()();
+  reply(requests.at(-1), { profiles: rows });
+  assert.equal(phone.profileApp(phone.profileApps, ident, { kind: 'managed', comp: app.comp }).comp, app.comp);
+  assert.equal(await startAppAs({ preflight, displayId: 7 }), 'stale');
+  assert.equal(calls.length, 4, 'the retired preflight cannot issue another shell command');
 });
