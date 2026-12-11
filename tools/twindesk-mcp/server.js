@@ -100,7 +100,7 @@ const TOOLS = [
   },
   {
     name: 'device_status',
-    description: 'A device\'s live status: every session (transport, address, round trip, how long since anything was heard and sent, queued bytes, quiet-link state), input lanes, the KVM mode and partner, the Full KVM service, the last wake, uptime, the routing graph. JSON.',
+    description: 'A device\'s live status: every session (transport, address, round trip, how long since anything was heard and sent, queued bytes, quiet-link state), input lanes, the KVM mode and partner, a Full KVM service where the device runs one, the last wake, uptime, the routing graph. JSON.',
     inputSchema: { type: 'object', properties: { device: DEVICE }, required: ['device'] },
     run: async ({ device }) => text(JSON.stringify((await ask(device, 'status')).data, null, 1)),
   },
@@ -116,7 +116,7 @@ const TOOLS = [
   },
   {
     name: 'device_files',
-    description: 'The logs a device has, with their sizes: TwinDesk.log (.1, .2: older), crash.log, link-stats.log, and the Full KVM service\'s (service, service-node).',
+    description: 'The logs a device has, with their sizes: TwinDesk.log (.1, .2: older), crash.log, link-stats.log, and a Full KVM service\'s where one runs (service, service-node).',
     inputSchema: { type: 'object', properties: { device: DEVICE }, required: ['device'] },
     run: async ({ device }) => text((await ask(device, 'files')).data.map((f) => `${f.name}  ${f.size} bytes`).join('\n')),
   },
@@ -127,7 +127,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         device: DEVICE,
-        file: { type: 'string', description: 'TwinDesk.log (default), TwinDesk.1.log, TwinDesk.2.log, crash.log, link-stats.log, service, service-node' },
+        file: { type: 'string', description: 'TwinDesk.log (default), TwinDesk.1.log, TwinDesk.2.log, crash.log, link-stats.log, service, service-node (the last two: a Full KVM peer)' },
         tail: { type: 'number', description: 'the last this many bytes' },
         from: { type: 'number' }, len: { type: 'number' },
         grep: { type: 'string', description: 'only the lines holding this text (from the file\'s last 16 MB)' },
@@ -173,7 +173,7 @@ const TOOLS = [
   },
   {
     name: 'device_diag',
-    description: 'Run one of a device\'s fixed diagnostics (mesh_devices lists each device\'s): network, adapter-power, events (sleep, wake and network events of the last hours), reach (another device of the mesh: peer), sockets, firewall, processes, fullkvm.',
+    description: 'Run one of a device\'s fixed diagnostics (mesh_devices lists each device\'s): network, adapter-power, events (sleep, wake and network events of the last hours), reach (another device of the mesh: peer), sockets, firewall, processes. These are the Mac\'s; another device may offer more.',
     inputSchema: {
       type: 'object',
       properties: { device: DEVICE, name: { type: 'string' }, peer: { type: 'string', description: 'reach: the device to reach (name or id)' }, hours: { type: 'number', minimum: 1, maximum: 48 } },
@@ -183,7 +183,7 @@ const TOOLS = [
   },
   {
     name: 'device_run',
-    description: 'Run a command on a device, as the person signed in there (cmd.exe on Windows, sh on Linux, zsh on the Mac). Only while that device has Allow any command on (its Debug tab; it turns itself off after an hour). The command is written to that device\'s log.',
+    description: 'Run a command on a device, as the person signed in there (zsh on the Mac; an older peer runs cmd.exe on Windows or sh on Linux). Only while that device has Allow any command on (its Debug tab; it turns itself off after an hour). The command is written to that device\'s log.',
     inputSchema: { type: 'object', properties: { device: DEVICE, command: { type: 'string' }, timeout: { type: 'number', description: 'seconds, at most 120' } }, required: ['device', 'command'] },
     run: async ({ device, command, timeout }) => {
       const d = (await ask(device, 'run', { cmd: command, timeout: timeout || 60 })).data;
@@ -192,13 +192,13 @@ const TOOLS = [
   },
   {
     name: 'device_update',
-    description: 'Update TwinDesk on a device of the mesh with an installer on this computer: the file goes there through the mesh (in 128 KB pieces, its SHA-256 checked), it installs as TwinDesk\'s own updater would (the Mac: TwinDesk-<v>-<arch>.dmg, swapped in place, the same signer kept; Windows: the Setup .exe run silently, its administrator prompt shows there; Linux: an .AppImage replaced), then TwinDesk restarts as the new build. Only while that device has Allow any command on. An installer of the other edition (Full KVM or standard, told by "FullKVM" in its name) needs force. Waits up to `wait` seconds (default 300) for it to come back; device_update_status follows a longer one.',
+    description: 'Update TwinDesk on a device of the mesh with an installer on this computer: the file goes there through the mesh (in 128 KB pieces, its SHA-256 checked), it installs as TwinDesk\'s own updater would (the Mac: TwinDesk-<v>-<arch>.dmg, swapped in place, the same signer kept; an older Windows peer: the Setup .exe run silently, its administrator prompt shows there; an older Linux peer: an .AppImage replaced), then TwinDesk restarts as the new build. Only while that device has Allow any command on. An installer of the other edition (Full KVM or standard, told by "FullKVM" in its name) needs force. Waits up to `wait` seconds (default 300) for it to come back; device_update_status follows a longer one.',
     inputSchema: {
       type: 'object',
       properties: {
         device: DEVICE,
         file: { type: 'string', description: 'The installer\'s absolute path on this computer' },
-        force: { type: 'boolean', description: 'Install it even if its edition (Full KVM or not) isn\'t that device\'s' },
+        force: { type: 'boolean', description: 'Install it even if the installer\'s edition (FullKVM in its name or not) isn\'t that device\'s' },
         wait: { type: 'number', minimum: 0, maximum: 600, description: 'seconds to wait for the result (0: start it and return)' },
       },
       required: ['device', 'file'],

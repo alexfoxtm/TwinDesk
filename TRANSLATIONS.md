@@ -63,7 +63,7 @@ so in the pull request; someone who speaks the language will follow up.
 
 ```sh
 node shared/test/i18n.js            # every catalog: keys, placeholders, fallback
-node shared/test/i18n-integration.js
+node shared/test/i18n-mac.js
 node shared/test/android-i18n.js
 node shared/test/ios-i18n.js
 node shared/test/web-i18n.js

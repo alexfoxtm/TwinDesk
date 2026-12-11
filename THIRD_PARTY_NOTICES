@@ -99,6 +99,9 @@ The protocol text is MIT, Copyright (c) 2022-2024 Tien Do Nam.
 
 Downloaded at run time (not included in this repository)
 --------------------------------------------------------
+The two Windows entries below describe historical Windows builds of the fork; the current
+fork ships no Windows host and does not install them. They are kept for attribution.
+
 Virtual Display Driver — https://github.com/VirtualDrivers/Virtual-Display-Driver — MIT.
 Installed on Windows only when the user turns on Extend (windows/vdd.js).
 ViGEmBus 1.22.0 — https://github.com/nefarius/ViGEmBus — BSD-3-Clause.
