@@ -75,8 +75,9 @@ they advertise. On Android, General and search offer Biometric unlock when the c
 advertises it or the phone has a saved opt-in. On iPhone and iPad, the same condition makes Unlock
 available in General's module list and in Arrange. Search opens the Unlock page when its module is
 on. A saved opt-in keeps the setting available offline and in phone-to-phone mode so the owner can
-turn it off. Search opens Unlock whether the phone bar draws it as a tab or pushes it over the open
-tab.
+turn it off. While a phone holds the session, the bar's saved slots go to pages it can do: Unlock
+takes no slot there and stays under More. Search opens Unlock whether the phone bar draws it as a
+tab or pushes it over the open tab.
 
 ## Clipboard policy
 

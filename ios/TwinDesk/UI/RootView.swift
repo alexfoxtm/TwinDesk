@@ -108,9 +108,15 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     }
 
     // The tabs the phone bar draws: the first pages shown, and with a phone only what it can do.
+    // The peer filter goes before the saved count: a page the phone can't do (Unlock, say) must not
+    // take a slot from one it can. The saved order and bar size still decide the rest.
     // AppUI.open reads this too, so a page from Search becomes a tab only when the bar has that tab.
     static func phoneTabs(_ core: Core, search: Bool) -> [Page] {
-        Array(bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
+        let limit = NavOrder.barLimit(search: search)
+        guard let s = NavOrder.load() else {
+            return Array(bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(limit))
+        }
+        return Array(NavOrder.ordered().filter { $0.shown(core) && (!core.peerMode || peerShows($0, core.peer)) }.prefix(min(s.bar, limit)))
     }
 
     var tabTitle: String {

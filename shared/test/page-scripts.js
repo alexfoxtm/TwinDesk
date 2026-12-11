@@ -61,4 +61,6 @@ assert.ok(!/'win'|'linux'/.test(which), 'the tour offers no retired host');
 assert.ok(!/a\.os = '(win|linux)'/.test(tour), 'the tour sets no retired host');
 assert.ok(!/TwinDesk Setup|AppImage|apt repository/.test(tour), 'the tour has no retired host setup');
 assert.ok(/link\(t\('Open the download page'\), 'releases'\)/.test(tour), 'the tour opens the fork’s Releases');
+assert.ok(!/open twin-desk\.vercel\.app and download TwinDesk/.test(tour), 'the Mac install text names no upstream site');
+assert.ok(/On that computer, open the TwinDesk Releases page on GitHub/.test(tour), 'the Mac install text names the fork’s Releases');
 console.log('page-scripts: ok (the tour offers only the Mac)');

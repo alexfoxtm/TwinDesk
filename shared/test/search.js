@@ -70,6 +70,11 @@ assert.ok(/!core\.peerMode \|\| peerShows\(\$0, core\.peer\)/.test(sw), 'the pho
 assert.ok(/let tabs = Page\.phoneTabs\(core, search: search\)/.test(sw), 'the phone bar draws that set');
 assert.ok(/if Page\.phoneTabs\(core, search: NavOrder\.searchButton\)\.contains\(p\)/.test(sw), 'Search opens a tab only from that set');
 assert.ok(!/Page\.bottom\.contains\(p\)/.test(sw), 'Search does not select a tab the bar may not draw');
+// The peer filter comes before the saved count, so a page the phone cannot do does not take a slot.
+const tabsSource = sw.slice(sw.indexOf('static func phoneTabs'), sw.indexOf('var tabTitle'));
+assert.ok(tabsSource.lastIndexOf('!core.peerMode || peerShows($0, core.peer)') < tabsSource.indexOf('.prefix(min(s.bar, limit))'),
+  'the phone tab set drops what the peer cannot do before it takes a saved slot');
+assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone tab set keeps the default bar order');
 
 
 // Overview and Connection share OverviewPage. A row that renders only when connection is true is

@@ -412,7 +412,7 @@
         const how = [t('Download TwinDesk and install it'), t('Drag TwinDesk into Applications and open it'), t('Allow Accessibility and Screen Recording when it asks')];
         s = {
           title: t('TwinDesk on the {device}', { device: t(NAMES[os]) }),
-          text: t('On that computer, open twin-desk.vercel.app and download TwinDesk. It’s the same app as this one.'),
+          text: t('On that computer, open the TwinDesk Releases page on GitHub and download TwinDesk. It’s the same app as this one.'),
           art: installArt('laptop', how),
           extra: extraRow(link(t('Open the download page'), 'releases')),
         };

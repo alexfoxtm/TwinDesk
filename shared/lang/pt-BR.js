@@ -3433,7 +3433,7 @@
   "Install it, or make the AppImage executable": "Instale-o ou torne o AppImage executável",
   "Open TwinDesk": "Abrir o TwinDesk",
   "TwinDesk on the {device}": "TwinDesk em {device}",
-  "On that computer, open twin-desk.vercel.app and download TwinDesk. It’s the same app as this one.": "Nesse computador, acesse twin-desk.vercel.app e baixe o TwinDesk. É o mesmo aplicativo que está usando aqui.",
+  "On that computer, open the TwinDesk Releases page on GitHub and download TwinDesk. It’s the same app as this one.": "Nesse computador, abra a página de versões do TwinDesk no GitHub e baixe o TwinDesk. É o mesmo aplicativo que está usando aqui.",
   "Open the download page": "Abrir a página de download",
   "Then pair them, once": "Em seguida, faça o pareamento uma vez",
   "Keep both on the same Wi-Fi. Open TwinDesk on the iPhone (or twindesk.local in Safari) and pick this computer, or scan the QR code on this page. Check that both show the same code.": "Conecte ambos ao mesmo Wi-Fi. Abra o TwinDesk no iPhone ou acesse twindesk.local no Safari e selecione este computador, ou escaneie o QR code desta página. Confira se ambos mostram o mesmo código.",
