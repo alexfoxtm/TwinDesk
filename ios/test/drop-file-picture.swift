@@ -245,6 +245,25 @@ struct DropFilePictureTests {
         print("PASS multiPageStaysFirstFrameOnly")
     }
 
+    static func svgUnderLimitStaysCouldNotRead() {
+        testRoot = testBase.appendingPathComponent("file-svg")
+        try? FileManager.default.removeItem(at: testRoot)
+        let core = Core()
+        let drop = prepare(core)
+        // An image by extension that the encoder cannot turn into a JPEG is not posted as-is.
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"32\"><rect width=\"32\" height=\"32\" fill=\"red\"/></svg>"
+        let bytes = svg.data(using: .utf8)!
+        precondition(bytes.count == 110, "fixture must stay the 110-byte logo, got \(bytes.count)")
+        precondition(bytes.count <= Drop.maxFile, "fixture must stay at or under the limit")
+        let source = testRoot.appendingPathComponent("logo.svg")
+        try! bytes.write(to: source)
+        drop.postFiles(to: "mac-a", urls: [source])
+        precondition(waitUntil(drop) { !drop.note.isEmpty }, "a note names the unreadable picture")
+        precondition(!drop.view().contains { $0.file != nil }, "nothing is posted")
+        precondition(drop.note == "Couldn’t read logo.svg. If it’s in iCloud, open it in Photos first.", "got: \(drop.note)")
+        print("PASS svgUnderLimitStaysCouldNotRead")
+    }
+
     static func textOverLimitStaysTooLarge() {
         testRoot = testBase.appendingPathComponent("file-text")
         try? FileManager.default.removeItem(at: testRoot)
@@ -297,6 +316,7 @@ struct DropFilePictureTests {
         tiffUnderLimitGoesAsJpeg()
         plainUnderLimitStays()
         multiPageStaysFirstFrameOnly()
+        svgUnderLimitStaysCouldNotRead()
         textOverLimitStaysTooLarge()
         pictureOver64MBStaysTooLarge()
         unreadablePictureStaysCouldNotRead()
