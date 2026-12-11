@@ -2647,6 +2647,8 @@
   "This space has as many pages as it can": "В этом пространстве уже максимум страниц",
   "Not a TwinDesk Deck file": "Это не файл Deck TwinDesk",
   "Battery is at {percent}%": "Батарея на {percent}%",
+  "Battery reached {percent}%.": "Заряд батареи достиг {percent}%.",
+  "Charging limit reached": "Достигнут порог заряда",
   "Filled": "Вставлено",
   "Use code": "Вставить код",
   "One-time code shortcut": "Сочетание клавиш для одноразовых кодов",

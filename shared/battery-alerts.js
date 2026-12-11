@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Opt-in desktop alerts for a connected phone's battery. No protocol of its own: the phone already
 // sends battery and charging in phone.info. One alert per discharge cycle at or below 15% (not
-// charging), and one per charge cycle when it reaches 100% while charging. Each cycle re-arms
+// charging), one per charge cycle when it reaches 100% while charging, and one per charge when it
+// reaches the phone's saved charging limit (chargeLimit, absent or 0 is off). Each cycle re-arms
 // only after the level has left that zone. State belongs to one authenticated session
 // (device id + session). A phone that connects already full and plugged in does not alert.
 'use strict';
@@ -34,8 +35,15 @@ function chargingOf(sample) {
   return sample && typeof sample.charging === 'boolean' ? sample.charging : null;
 }
 
+// The phone's saved charging limit, 1..100. Absent, 0 and anything else is off.
+function limitOf(sample) {
+  const n = sample && sample.chargeLimit;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 100) return null;
+  return n;
+}
+
 function fresh() {
-  return { lowLatched: false, fullLatched: false, fullReady: false };
+  return { lowLatched: false, fullLatched: false, fullReady: false, limitLatched: false };
 }
 
 class BatteryAlerts {
@@ -111,6 +119,16 @@ class BatteryAlerts {
       // so the first full sample of the session does not alert.
       if (!st.fullLatched && battery < FULL_AT) st.fullReady = true;
     }
+    // The phone's own saved limit: one alert per charge while plugged, re-armed only after the
+    // level drops below the limit. A limit of 0, or none, never alerts.
+    const limit = limitOf(sample);
+    if (limit != null) {
+      if (battery < limit) st.limitLatched = false;
+      else if (charging === true && !st.limitLatched) {
+        st.limitLatched = true;
+        alerts.push(this._alert('limit', sample, battery, charging));
+      }
+    }
     for (const alert of alerts) {
       try { this._notify(alert); } catch { /* notification API missing or denied */ }
     }
@@ -125,6 +143,7 @@ class BatteryAlerts {
       name: typeof sample.name === 'string' ? sample.name.slice(0, 80) : '',
       battery,
       charging,
+      limit: limitOf(sample),
     };
   }
 }
@@ -213,6 +232,7 @@ function createPhoneBatteryWatch({ getEnabled, notify } = {}) {
         name: s.name,
         battery: info && info.battery,
         charging: info && info.charging,
+        chargeLimit: info && info.chargeLimit,
       });
     },
     setting(on) {
@@ -230,12 +250,14 @@ function showDesktopNotification(alert, deps) {
     const Notification = deps && deps.Notification;
     const t = deps && typeof deps.t === 'function' ? deps.t : (s) => s;
     const onClick = deps && typeof deps.onClick === 'function' ? deps.onClick : null;
-    if (!alert || (alert.kind !== 'low' && alert.kind !== 'full')) return false;
+    if (!alert || (alert.kind !== 'low' && alert.kind !== 'full' && alert.kind !== 'limit')) return false;
     if (!Notification || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) return false;
     const name = typeof alert.name === 'string' && alert.name ? alert.name.slice(0, 80) : t('Phone');
     const percent = alert.battery;
-    const title = alert.kind === 'full' ? t('{name} is fully charged', { name }) : t('{name} battery is low', { name });
-    const body = alert.kind === 'full' ? t('Battery is at {percent}%', { percent }) : t('{percent}% and not charging', { percent });
+    const title = alert.kind === 'limit' ? t('Charging limit reached')
+      : alert.kind === 'full' ? t('{name} is fully charged', { name }) : t('{name} battery is low', { name });
+    const body = alert.kind === 'limit' ? t('Battery reached {percent}%.', { percent })
+      : alert.kind === 'full' ? t('Battery is at {percent}%', { percent }) : t('{percent}% and not charging', { percent });
     const n = new Notification({ title, body });
     drop = () => {
       clearTimeout(held.get(n));

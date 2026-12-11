@@ -2647,6 +2647,8 @@
   "This space has as many pages as it can": "此空间的页面数已达上限",
   "Not a TwinDesk Deck file": "不是 TwinDesk Deck 文件",
   "Battery is at {percent}%": "电量已到 {percent}%",
+  "Battery reached {percent}%.": "电池电量已达到 {percent}%。",
+  "Charging limit reached": "已达到充电上限",
   "Filled": "已填入",
   "Use code": "使用验证码",
   "One-time code shortcut": "一次性验证码快捷键",

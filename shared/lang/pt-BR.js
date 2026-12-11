@@ -2647,6 +2647,8 @@
   "This space has as many pages as it can": "Este espaço já tem o máximo de páginas",
   "Not a TwinDesk Deck file": "Não é um arquivo de Deck do TwinDesk",
   "Battery is at {percent}%": "Bateria em {percent}%",
+  "Battery reached {percent}%.": "A bateria atingiu {percent}%.",
+  "Charging limit reached": "Limite de carga atingido",
   "Filled": "Preenchido",
   "Use code": "Usar código",
   "One-time code shortcut": "Atalho para códigos de uso único",
