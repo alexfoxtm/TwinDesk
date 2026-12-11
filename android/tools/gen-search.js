@@ -41,6 +41,34 @@ function skipString(code, i) {
   return i;
 }
 
+// Kotlin code without its comments. Strings stay as they are, and a comment becomes spaces of the
+// same length, so every index still points at the same character as in the original.
+function stripComments(code) {
+  let out = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (c === '"') {
+      const end = skipString(code, i);
+      out += code.slice(i, end + 1);
+      i = end;
+    } else if (c === '/' && code[i + 1] === '/') {
+      let end = code.indexOf('\n', i);
+      if (end < 0) end = code.length;
+      out += ' '.repeat(end - i);
+      i = end - 1;
+    } else if (c === '/' && code[i + 1] === '*') {
+      let depth = 1, j = i + 2;
+      for (; j < code.length && depth; j++) {
+        if (code[j] === '/' && code[j + 1] === '*') { depth++; j++; }
+        else if (code[j] === '*' && code[j + 1] === '/') { depth--; j++; }
+      }
+      out += code.slice(i, j).replace(/[^\n]/g, ' ');
+      i = j - 1;
+    } else out += c;
+  }
+  return out;
+}
+
 // Kotlin's functions and their bodies (braces matched outside strings and comments).
 function functions(code) {
   const out = {};
@@ -67,7 +95,7 @@ function functions(code) {
       if (c === '{') depth++;
       else if (c === '}' && !--depth) break;
     }
-    if (!out[m[1]]) out[m[1]] = code.slice(start, i + 1);
+    if (!out[m[1]]) out[m[1]] = stripComments(code.slice(start, i + 1));
   }
   return out;
 }
@@ -123,9 +151,12 @@ function trArg(body, i, at) {
   return null;
 }
 
-function settings(already) {
+function source() {
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.kt') && f !== 'SearchIndex.kt').sort();
-  const code = files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+  return files.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+}
+
+function settings(already, code = source()) {
   for (const name of [...CONNECTION_ONLY, ...NOT_OVERVIEW_LABELS, ...ALSO_ON.map((p) => p[0])]) {
     const ok = CONNECTION_ONLY.has(name) ? new RegExp('\\bfun\\s+' + name + '\\s*\\(').test(code) : code.includes('tr(' + JSON.stringify(name) + ')');
     if (!ok) throw new Error(`gen-search: ${name} is not in the Android sources`);
@@ -213,4 +244,4 @@ function make() {
 }
 
 if (require.main === module) fs.writeFileSync(OUT, make());
-module.exports = { make, OUT };
+module.exports = { make, OUT, settings, source };

@@ -95,6 +95,19 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     const pages = generated.split('\n').filter((l) => l.startsWith(`        Entry(${JSON.stringify(en)},`)).map((l) => l.match(/, "([^"]+)", ""\),$/)[1]);
     assert.deepStrictEqual(pages, [page], `${en}: expected only page ${page}`);
   }
+  // A Kotlin comment is neither a reached call nor a shown label: naming the USB hint in a comment
+  // on OverviewPage must not move it from General to Connection, which draws no such hint.
+  {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const start = code.indexOf('fun OverviewPage(');
+    assert.ok(start >= 0, 'OverviewPage is in the Android sources');
+    const brace = code.indexOf('{', start) + 1;
+    const commented = code.slice(0, brace) + '\n    // The paired computer row uses tr("Connected over USB")\n' + code.slice(brace);
+    const pageOf = (entries) => entries.filter((e) => e.t === 'Connected over USB').map((e) => e.page);
+    assert.deepStrictEqual(pageOf(settings([])), ['General']);
+    assert.deepStrictEqual(pageOf(settings([], commented)), ['General'], 'a comment moved the USB hint off General');
+  }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
   // A title with a device's name in it ({name}) is still not a setting to look for.
   assert.ok(generated.includes('        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),'), 'ReZume’s send switch left phone search');
