@@ -173,6 +173,31 @@ test('windows click passes that notification\u2019s app package and name', () =>
   ], 'every click names the app that posted it');
 });
 
+test('Windows one-time-code toast launches the posting app by protocol', () => {
+  const { n } = makeWinNotifs();
+  const apps = ['com.example.calls', 'com.example.mail'];
+  for (const app of apps) {
+    n.link.emit('notif', {
+      id: app, app, appName: 'Example', title: 'Verification', body: 'Your code is 482913',
+    });
+  }
+
+  assert.equal(shown.length, apps.length);
+  for (const [index, app] of apps.entries()) {
+    const notification = shown[index];
+    assert.equal(notification.shown, true);
+    const toast = /^<toast\b[^>]*>/.exec(notification.opts.toastXml)?.[0];
+    assert.ok(toast, 'a one-time code shows a custom Windows toast');
+    assert.match(toast, /\sactivationType="protocol"/);
+    const launchAttr = /\slaunch="([^"]+)"/.exec(toast);
+    assert.ok(launchAttr, 'the toast itself has a launch URL');
+    const launch = new URL(launchAttr[1].replaceAll('&amp;', '&'));
+    assert.equal(launch.protocol, 'twindesk:');
+    assert.equal(launch.pathname, 'open');
+    assert.deepEqual(launch.searchParams.getAll('app'), [app], 'the launch URL names the posting package');
+  }
+});
+
 test('linux notify-send click passes that notification\u2019s app package and name', () => {
   const f = makeLinNotifs('sys');
   post(f.n, 'n-calls', 'com.example.calls', 'Example Calls');
