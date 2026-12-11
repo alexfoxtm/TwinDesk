@@ -194,6 +194,9 @@ class Hub(core: Core) : Feature(core) {
         photoMoveOn && Build.VERSION.SDK_INT >= 30 && photoSaveGrant === grant && core.link.photoRoute(source) &&
             mediaCurrent(service, service.route) && perm("media") in listOf("ok", "partial")
 
+    internal fun reviewPhotoMove(token: String, activity: Activity): Boolean =
+        media?.reviewPhotoMove(token, activity) == true
+
     fun photoMoveRouteChanged() { media?.photoMoveRouteChanged() }
 
     private fun mediaDelete(m: JSONObject, route: Link.TrustedRoute?) {

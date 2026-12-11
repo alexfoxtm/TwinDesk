@@ -198,10 +198,11 @@ Node lane on the other is fine. Mesh uses the Node lane, one per device session.
 
 ### Direct Photos Move
 
-Mac Direct advertises `hub.policy.photoMove: true` with Photos enabled. Android 11+ can reply
-with `hub.state.media.move: true`. The Mac also requires Android's Trash and Save As capabilities
-and a current Photos route. Missing fields keep the existing Photos actions. Move uses the
-authenticated, non-Bluetooth socket and the chunked file path.
+A Mac Direct hub configured for Photo Move advertises `hub.policy.photoMove: true` with Photos
+enabled. The Mac app leaves this off while the Android Trash constraint below applies. Android 11+
+can reply with `hub.state.media.move: true`. The Mac also requires Android's Trash and Save As
+capabilities and a current Photos route. Missing fields keep the existing Photos actions. Move uses
+the authenticated, non-Bluetooth socket and the chunked file path.
 
 1. `media.move {a: 'get', op, ids, id, batch}` requests one image. The UUID `op` and the same
    ordered set of 1–300 unique image IDs (`i` followed by digits) identify the operation. Each
@@ -218,16 +219,18 @@ authenticated, non-Bluetooth socket and the chunked file path.
    send and this reply on the exact batch's socket before it marks an item delivered.
 3. After every image verifies and the person confirms on the Mac, the Mac checks the copies
    again and sends `media.move {a: 'trash', op, items: [{id, size, sha256}]}` once. Android
-   requires the exact delivered set and re-reads each original to check its size, modification
-   metadata and hash. It posts a notification for Android's own Trash consent.
-   `media.move {a: 'trash', op, ok: true, confirm}` means the request was posted. A refusal
-   carries `ok: false, why`. Confirmed MediaStore Trash rows use the existing
-   `media.delete {ids, action: 'trash'}` gallery update, and a final `media.move` reply with
-   `trashed` gives the confirmed total.
-4. `media.move {a: 'end', op}`, permission loss, expiry, Stop, Forget or a route replacement retires the
-   operation and withdraws any unopened Move prompt. An observed source edit also withdraws the
-   unopened notification. If Android already opened the system prompt,
-   Android owns its outcome. A reconnect starts with a new selection and operation.
+   requires the exact delivered set and checks each original for size, modification metadata
+   and hash. `media.move {a: 'trash', op, ok: true, confirm}` means TwinDesk posted its own
+   one-shot notification. At tap, TwinDesk checks the exact live operation and re-reads every
+   original again. A refusal carries `ok: false, why`.
+4. `media.move {a: 'end', op}`, permission loss, expiry, Stop, Forget or a route replacement
+   retires the operation, cancels the app-owned action and withdraws the notification. An
+   already dispatched tap still needs the matching in-memory operation. A reconnect starts
+   with a new selection and operation.
+5. Public MediaStore Trash consent applies to item URIs. It cannot require the verified bytes
+   at confirmation, and TwinDesk cannot recall a provider action after dispatch. With that
+   API, the candidate replies `why: 'system'` after a successful tap check and keeps the
+   originals. A changed original replies `why: 'changed'`.
 
 
 ### Before 2.5: file.chunk and fx

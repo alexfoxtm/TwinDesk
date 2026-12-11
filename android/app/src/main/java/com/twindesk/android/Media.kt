@@ -206,6 +206,9 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
         move.onMessage(m, source, grant)
     }
 
+    internal fun reviewPhotoMove(token: String, activity: android.app.Activity): Boolean =
+        photoMove?.review(token, activity) == true
+
     fun photoMoveRouteChanged() { photoMove?.routeChanged() }
 
     // Remove or move to Trash from the phone. Answers media.delete {ids: the ones gone, failed,

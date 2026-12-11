@@ -69,13 +69,9 @@ its **apps in windows**, **touch**, your **mouse and keyboard on the phone**, it
    the code on the computer, or in TwinDesk's notification on the phone.
 3. From then on TwinDesk turns wireless debugging on when it needs it and follows its port.
 
-On a Mac connected directly to Android 11 or later, select photos in **Photos** and choose
-**Save and move to Trash**. TwinDesk saves new copies in your receive folder and checks every
-file. After all copies pass, confirm **Move originals to Trash** on the Mac, then tap the phone’s
-notification and approve Android’s Trash prompt. **Keep originals** leaves the saved copies on
-the Mac. Select photos by themselves to use Move. **Save** copies photos or videos and keeps the
-originals on the phone. If Android withholds the original bytes, including photo location
-metadata, TwinDesk keeps that photo on the phone.
+On a Mac connected directly to Android, **Save** in **Photos** copies photos or videos and
+keeps the originals on the phone. Direct Photo Move is unavailable because Android's Trash
+confirmation cannot bind a request to the exact file version saved on the Mac.
 
 **Xiaomi, Redmi and POCO** also need **Developer options › USB debugging (Security settings)**,
 or the screen shows but taps are refused.
