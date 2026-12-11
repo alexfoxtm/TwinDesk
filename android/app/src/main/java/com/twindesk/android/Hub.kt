@@ -40,6 +40,7 @@ class Hub(core: Core) : Feature(core) {
     @Volatile var messagesOn = false; private set
     @Volatile var mediaOn = false; private set
     @Volatile var mediaAlertsOn = false; private set // the computer shows a notification for new camera photos and videos (its own switch)
+    @Volatile private var photoMoveOn = false
     @Volatile var photoSaveGrant: Any? = null; private set
     @Volatile var filesOn = false; private set // the computer browses this phone's storage (All files access)
     @Volatile var btAudio = false; private set // the computer takes calls' sound over Bluetooth
@@ -79,6 +80,7 @@ class Hub(core: Core) : Feature(core) {
         btAddress = ""
         lastState = ""
         policyRoute = null
+        photoMoveOn = false
         apply()
     }
 
@@ -98,6 +100,7 @@ class Hub(core: Core) : Feature(core) {
                 val messagesChanged = messagesOn != m.optBoolean("messages")
                 messagesOn = m.optBoolean("messages")
                 mediaOn = m.optBoolean("media")
+                photoMoveOn = m.opt("photoMove") == true && core.link.accepts(route)
                 mediaAlertsOn = m.optBoolean("mediaAlerts") // only a computer that shows them sends it
                 filesOn = m.optBoolean("files")
                 btAudio = m.optBoolean("bt")
@@ -180,6 +183,19 @@ class Hub(core: Core) : Feature(core) {
         }
     }
 
+    fun onPhotoMove(m: JSONObject, source: okhttp3.WebSocket, route: Link.TrustedRoute?) {
+        if (!photoMoveOn || !mediaOn || Build.VERSION.SDK_INT < 30 || !core.link.accepts(route)) return
+        val grant = photoSaveGrant ?: return
+        val service = media()
+        if (mediaCurrent(service, route)) service.onPhotoMove(m, source, grant)
+    }
+
+    internal fun photoMoveCurrent(service: Media, source: okhttp3.WebSocket, grant: Any): Boolean =
+        photoMoveOn && Build.VERSION.SDK_INT >= 30 && photoSaveGrant === grant && core.link.photoRoute(source) &&
+            mediaCurrent(service, service.route) && perm("media") in listOf("ok", "partial")
+
+    fun photoMoveRouteChanged() { media?.photoMoveRouteChanged() }
+
     private fun mediaDelete(m: JSONObject, route: Link.TrustedRoute?) {
         if (!mediaOn || !core.link.accepts(route) || policyRoute?.let { r -> route?.matches(r.marker, r.id, r.fp) } != true) return
         val md = media()
@@ -216,6 +232,7 @@ class Hub(core: Core) : Feature(core) {
         if (live && messagesOn) (messages ?: Messages(this, core, policyRoute).also { messages = it }).start() else { messages?.stop(); messages = null }
         if (live && mediaOn && media != null && media?.route !== policyRoute) { media?.stop(); media = null }
         if (!(live && mediaOn)) { media?.stop(); media = null }
+        photoMoveRouteChanged()
         synchronized(this) {
             if (alertsLive()) (alerts ?: MediaAlerts(this, core).also { alerts = it }).start() else { alerts?.stop(); alerts = null }
         }
@@ -255,7 +272,7 @@ class Hub(core: Core) : Feature(core) {
             "messages" to JSONObject().put("perm", perm("messages")).put("missing", jsonArray(missing("messages"))).put("sims", messages?.sims() ?: JSONArray())
                 .put("mms", true) // pictures and group texts (sms.send image, addrs)
                 .put("readState", Messages.smsRoleHeld(core.ctx)), // the default texting app may write the provider (sms.readstate)
-            "media" to JSONObject().put("perm", perm("media")).put("remove", true).put("trash", Build.VERSION.SDK_INT >= 30).put("alerts", true).put("saveAs", true),
+            "media" to JSONObject().put("perm", perm("media")).put("remove", true).put("trash", Build.VERSION.SDK_INT >= 30).put("alerts", true).put("saveAs", true).put("move", Build.VERSION.SDK_INT >= 30 && photoMoveOn),
             "files" to JSONObject().put("perm", perm("files")),
             "bt" to if (callsOn) bt() else JSONObject(),
             "opens" to Settings.canDrawOverlays(core.ctx), // Allow on the computer opens the prompt here (else a notification)

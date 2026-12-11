@@ -1887,6 +1887,7 @@ function loadHub() {
     send: (paths, batch) => !!(svc.fileSend && svc.fileSend.sendBatch(paths, 'send', batch)), // Files: into a folder on the phone
     shareSheet: (paths) => new (require('electron').ShareMenu)({ filePaths: paths }).popup(win && !win.isDestroyed() ? { browserWindow: win } : {}), // Photos › Share
     savePhotoAs: require('./photo-save-as.js').action(svc.drop, () => win, t),
+    movePhotos: svc.drop,
     choose: () => dialog.showOpenDialog(win && !win.isDestroyed() ? win : undefined, { properties: ['openFile', 'openDirectory', 'multiSelections'] })
       .then((r) => (r.canceled ? [] : r.filePaths)),
     mediaAlert: require('./photoalert.js').photoAlerts({ Notification, t, open: goTab }), // Photos › Notify about new photos and videos

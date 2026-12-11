@@ -27,6 +27,8 @@ const { propose } = require('../shared/file-resume.js');
 const { checkStagedFile, writeStagedFile } = require('../shared/staged-file.js');
 const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.js');
 const photoSave = require('./photo-save-as.js');
+const photoMove = require('./photo-move-file.js');
+const { SHA256: PHOTO_SHA256 } = require('../shared/photo-move.js');
 const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
 const { DragIn } = require('./dragin');
 const receiveHistory = require('../shared/receive-history.js');
@@ -320,6 +322,7 @@ class Drop extends EventEmitter {
     }
     this.expected = new Map(); // batch (fclip id) -> dir chosen when this Mac pasted
     this.photoRequest = null;
+    this.photoMove = null;
     // Photos › Save / Files › Save (#239): one Send from the session that was asked, with Accept files off.
     this.asked = new AskedSends();
     this.dragIn = new DragIn({ server, helper, getSettings, reserveFileWrite, remember: (r) => this._remember(r) });
@@ -343,7 +346,12 @@ class Drop extends EventEmitter {
     });
     on(P.T.MEDIA_SAVE_AS, (m, ctx, ws) => {
       const r = this.photoRequest;
-      if (r && !r.file && m.ok === false && m.batch === r.batch && this._photoSource(r, ctx, ws)) this._finishPhoto(r, 'The photo is unavailable');
+      if (r && !r.move && !r.file && m.ok === false && m.batch === r.batch && this._photoSource(r, ctx, ws)) this._finishPhoto(r, 'The photo is unavailable');
+    });
+    on(P.T.MEDIA_MOVE, (m, ctx, ws) => {
+      const r = this.photoRequest;
+      if (r?.move && !r.file && m.a === 'get' && m.ok === false && m.op === r.move.id &&
+          m.batch === r.batch && this._photoSource(r, ctx, ws)) this._finishPhoto(r, 'The photo is unavailable');
     });
     const receive = (m, ctx, ws, batch) => {
       const t = this.active.get(m.id);
@@ -474,7 +482,7 @@ class Drop extends EventEmitter {
   }
 
   async savePhotoAs({ id, route, live, choose }) {
-    if (this.photoRequest || !live()) return false;
+    if (this.photoRequest || this.photoMove || !live()) return false;
     const request = { route, live };
     this.photoRequest = request;
     try {
@@ -496,6 +504,69 @@ class Drop extends EventEmitter {
     }
   }
 
+  photoMoveDestination() {
+    return photoMove.destination(this.cfg.folder || DOWNLOADS);
+  }
+
+  reservePhotoMove(op) {
+    if (this.photoMove || this.photoRequest) return false;
+    this.photoMove = op;
+    return true;
+  }
+
+  releasePhotoMove(op) {
+    if (this.photoMove !== op) return;
+    this.photoMove = null;
+    if (this.photoRequest?.move === op) this._finishPhoto(this.photoRequest, 'cancelled');
+  }
+
+  fetchMoveItem(op, batch, send, photoId) {
+    if (this.photoMove !== op || this.photoRequest || !op.live()) return null;
+    return new Promise((resolve) => {
+      const live = () => this.photoMove === op && op.live();
+      const r = this.photoRequest = { move: op, live, route: op.route, target: op.target, batch, photoId, resolve };
+      this._photoDeadline(r, 120_000); // includes the phone's first read before it can offer a size
+      try {
+        if (send() === false) this._finishPhoto(r, 'disconnected');
+      } catch {
+        this._finishPhoto(r, 'disconnected');
+      }
+    });
+  }
+
+  _photoDeadline(r, ms) {
+    clearTimeout(r.timer);
+    r.until = Date.now() + ms;
+    r.timer = setTimeout(() => this._finishPhoto(r, 'timed out'), ms);
+    r.timer.unref();
+  }
+
+  async recheckPhotoMove(op) {
+    const live = () => this.photoMove === op && op.live();
+    photoMove.checkDirectory(op.target);
+    for (const { path, receipt, size, sha256 } of op.copies.values()) {
+      await photoMove.readBack(path, receipt, size, sha256, live);
+    }
+    photoMove.checkDirectory(op.target);
+    for (const { path, receipt } of op.copies.values()) {
+      if (!sameFile(receipt, placedIdentity(path))) throw new Error('The copy changed');
+    }
+  }
+
+  rememberPhotoMove(op) {
+    const first = op.copies.values().next().value;
+    if (!first || op.remembered === op.copies.size) return;
+    const previous = this.recent.indexOf(op.recent);
+    if (previous >= 0) this.recent.splice(previous, 1);
+    const count = op.copies.size;
+    this._remember({ name: count === 1 ? path.basename(first.path) : `${count} photos`,
+      size: 0, path: first.path, ok: true }, () => fileStillMatches(first.path, first.receipt), false);
+    op.recent = this.recent[0];
+    if (!op.remembered && this.cfg.reveal && sameFile(first.receipt, placedIdentity(first.path))) shell.showItemInFolder(first.path);
+    op.remembered = count;
+    this._changed();
+  }
+
   checkPhotoSave() {
     const r = this.photoRequest;
     if (r && !r.live()) this._finishPhoto(r, 'disconnected');
@@ -512,16 +583,23 @@ class Drop extends EventEmitter {
     const size = m.size;
     if (!r || !this._photoSource(r, ctx, ws)) return; // no reply on a different route
     if (!m.id || r.file || m.batch !== r.batch || m.count !== 1 || m.index !== 0 || m.cont
-      || !Number.isSafeInteger(size) || size <= 0 || size > P.FILE_MAX_BYTES) {
-      return this.server.sendNow({ t: P.T.FILE_REFUSE, id: m.id, why: 'not_allowed' });
+      || !!r.move !== (m.drop === 'photo-move') || !Number.isSafeInteger(size) || size <= 0 || size > P.FILE_MAX_BYTES
+      || (r.move && (typeof m.id !== 'string' || this.active.has(m.id) || m.op !== r.move.id || m.photoId !== r.photoId ||
+          typeof m.sha256 !== 'string' || !PHOTO_SHA256.test(m.sha256)))) {
+      this.server.sendNow({ t: P.T.FILE_REFUSE, id: m.id, why: 'not_allowed' });
+      if (r.move && !r.file && m.batch === r.batch) this._finishPhoto(r, 'invalid offer');
+      return;
     }
-    const name = path.basename(r.target.final);
+    const name = r.move ? cleanName(m.name) : path.basename(r.target.final);
     try {
-      photoSave.checkDirectory(r.target);
-      const staged = stageFile(r.target.dir, name, true);
+      if (r.move) {
+        photoMove.checkDirectory(r.target);
+        this._photoDeadline(r, Math.min(2_147_483_647, 120_000 + 2_000 * Math.ceil(size / 1_000_000)));
+      } else photoSave.checkDirectory(r.target);
+      const staged = stageFile(r.target.dir, name, !r.move);
       staged.reservation = photoSave.pathKey(staged.final);
       claimPath(staged.reservation);
-      this.active.set(m.id, { id: m.id, name, size, ...staged, photo: r, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
+      this.active.set(m.id, { id: m.id, name, size, ...staged, photo: r, sha256: m.sha256, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), ...writes() });
     } catch (e) {
       r.file = m.id;
       return this._finishPhoto(r, e.message);
@@ -531,12 +609,24 @@ class Drop extends EventEmitter {
     this._changed();
   }
 
-  _finishPhoto(r, error) {
+  _finishPhoto(r, error, copy = null) {
     if (this.photoRequest !== r) return;
-    if (error && this.active.has(r.file)) return this._abort(r.file, error, false);
+    if (error && this.active.get(r.file)?.photo === r) return this._abort(r.file, error, false);
     const live = r.live();
     this.photoRequest = null;
     clearTimeout(r.timer);
+    if (r.move) {
+      // A local copy earns Trash eligibility only after the matching socket accepted its batch reply.
+      let accepted = false;
+      try {
+        if (r.move.live() && (!r.file || this.server.sendNow({ t: P.T.FILE_DONE, id: r.file, ok: !!copy }) !== false)) {
+          accepted = this.server.sendNow({ t: P.T.FILES_DONE, batch: r.batch, ok: !!copy, files: copy ? 1 : 0 }) !== false;
+        }
+      } catch { /* the route closed before the batch receipt could be sent */ }
+      r.resolve(accepted ? copy : null);
+      this._changed();
+      return;
+    }
     if (live && r.batch) {
       if (r.file) this.server.sendNow({ t: P.T.FILE_DONE, id: r.file, ok: !error, ...(error ? { error: 'Save As failed' } : {}) });
       this.server.sendNow({ t: P.T.FILES_DONE, batch: r.batch, ok: !error, files: error ? 0 : 1 });
@@ -813,7 +903,7 @@ class Drop extends EventEmitter {
     const refuse = (why) => this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why });
     if (typeof m.id !== 'string' || this.active.has(m.id)) return;
     if (Object.hasOwn(m, 'to')) return refuse('not_allowed'); // explicit destinations must go through the Mesh relay
-    if (m.drop === 'photo-save-as') return this._offerPhoto(m, ctx, ws);
+    if (m.drop === 'photo-save-as' || m.drop === 'photo-move') return this._offerPhoto(m, ctx, ws);
     if (m.drop === 'folder-sync') return this._offerFolderSync(m, ctx, ws, refuse);
     if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ctx, ws); // rezume: a document taken here (shared/rezume.js)
     if (!this._accepts()) return refuse('not_allowed');
@@ -1337,7 +1427,7 @@ class Drop extends EventEmitter {
     const batch = t.attempt;
     if (batch && !this._batchLive(batch)) return this._interruptBatch(t.batch, batch);
     const singleFile = batch?.kind === 'send' && batch.count === 1 && t.top === t.final;
-    if (batch) {
+    if (batch || t.photo?.move) {
       try { t.completedIdentity = statIdentity(fs.fstatSync(t.fd)); } catch (e) { t.err = t.err || e; }
     }
     // Folder sync keeps its fd until publish so a moved inode can still be cleared.
@@ -1353,6 +1443,18 @@ class Drop extends EventEmitter {
       return this._abort(t.id, got !== t.size ? 'size mismatch' : 'checksum mismatch', true);
     }
     if (t.folderSync) return this._finishFolderSync(t, digest);
+    if (t.photo?.move) {
+      const live = () => this.active.get(t.id) === t && t.photo.live() && Date.now() < t.photo.until;
+      try {
+        const copy = await photoMove.publish(t, t.photo.target, live);
+        if (!live()) return;
+        this.active.delete(t.id);
+        this._clearStage(t);
+        return this._finishPhoto(t.photo, null, copy);
+      } catch (error) {
+        return this._abort(t.id, error.message, false);
+      }
+    }
     if (!t.batch) this.active.delete(t.id);
     if (t.photo) {
       let error = '';
