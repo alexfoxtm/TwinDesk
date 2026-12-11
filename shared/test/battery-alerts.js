@@ -195,10 +195,14 @@ function kinds(list) {
   const alert = alerts.update(sample({ battery: 85, charging: true, chargeLimit: 80 }));
   assert.deepStrictEqual(kinds(alert), [], 'stays quiet above the limit after the crossing');
   const again = new BatteryAlerts({ enabled: true });
-  const at = again.update(sample({ battery: 85, charging: true, chargeLimit: 80 }));
-  assert.deepStrictEqual(kinds(at), ['limit']);
-  assert.strictEqual(at[0].battery, 85, 'the notice names the level just read');
+  assert.deepStrictEqual(kinds(again.update(sample({ battery: 85, charging: true, chargeLimit: 80 }))), [], 'connecting already above the limit is not a crossing');
+  assert.deepStrictEqual(kinds(again.update(sample({ battery: 85, charging: true, chargeLimit: 80 }))), [], 'and it stays quiet');
+  assert.deepStrictEqual(kinds(again.update(sample({ battery: 79, charging: true, chargeLimit: 80 }))), [], 'dropping below the limit re-arms');
+  const at = again.update(sample({ battery: 80, charging: true, chargeLimit: 80 }));
+  assert.deepStrictEqual(kinds(at), ['limit'], 'a later sample that crosses the limit alerts once');
+  assert.strictEqual(at[0].battery, 80, 'the notice names the level just read');
   assert.strictEqual(at[0].limit, 80);
+  assert.deepStrictEqual(kinds(again.update(sample({ battery: 82, charging: true, chargeLimit: 80 }))), [], 'and not again while above');
 }
 
 // The watch passes the saved limit from phone.info on to the alert.
@@ -207,6 +211,8 @@ function kinds(list) {
   const watch = createPhoneBatteryWatch({ getEnabled: () => true, notify: (a) => seen.push(a) });
   const ctx = { deviceId: 'phone-a', sessionId: 'sess-1' };
   watch.begin(ctx);
+  assert.deepStrictEqual(kinds(watch.info({ battery: 80, charging: true, chargeLimit: 80 }, ctx)), [], 'connecting at the limit is quiet');
+  assert.deepStrictEqual(kinds(watch.info({ battery: 79, charging: true, chargeLimit: 80 }, ctx)), [], 'below the limit re-arms');
   assert.deepStrictEqual(kinds(watch.info({ battery: 80, charging: true, chargeLimit: 80 }, ctx)), ['limit']);
   assert.strictEqual(seen[0].limit, 80);
 }
