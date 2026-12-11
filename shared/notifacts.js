@@ -9,6 +9,7 @@
 'use strict';
 
 const { randomUUID } = require('crypto');
+const { originOf } = require('./notif-origin.js');
 
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 
@@ -273,7 +274,9 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
         act: (id, i, it) => n.act(id, i, it && it.from),
         reply: (it, text) => n.reply(it.id, text, it.from, it.replySession),
         dismiss: (id, it) => n.dismiss(id, it && it.from),
-        open: (it) => { const c = { app: it.app, appName: it.appName, ...(it.from ? { originId: it.from } : {}) }; if (n.onClick) n.onClick(c); else if (n.emit) n.emit('click', c); },
+        // The click carries the posting device and who on it posted: a work or cloned app's
+        // notification never opens the personal copy (shared/notif-origin.js).
+        open: (it) => { const c = { app: it.app, appName: it.appName, ...(it.from ? { from: it.from } : {}), origin: originOf(m) }; if (n.onClick) n.onClick(c); else if (n.emit) n.emit('click', c); },
         copy: copyCode,
         useCode: typeof n.useOtp === 'function' ? (id, c) => n.useOtp(id, c) : null,
         armTarget: typeof n.armOtpTarget === 'function' ? (id) => n.armOtpTarget(id) : null,

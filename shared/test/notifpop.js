@@ -53,5 +53,24 @@ assert.strictEqual(windows.length, 4);
 pop.show({ ...a });
 assert.strictEqual(windows.length, 4, 'no draft: presentation updates in place');
 pop.closeAll();
+
+// A pop-up click carries the posting device and who on the phone posted it, so a work or cloned
+// app's notification never opens the personal copy (shared/notif-origin.js).
+const { present } = require('../notifacts.js');
+function popupClick(m, item) {
+  const clicks = [];
+  const n = { cfg: { style: 'twindesk' }, emit: (name, payload) => clicks.push([name, payload]) };
+  assert.strictEqual(present(n, item, m, { from: item.from }), 'popup');
+  n.pop.opts.open(item);
+  n.pop.closeAll(); // its own 7 s timer would outlive the stub
+  return clicks;
+}
+const base = { app: 'com.a', appName: 'A', title: 'Fixture', from: 'phone-a' };
+assert.deepStrictEqual(popupClick({ id: '10|com.a|1|null|1', app: 'com.a' }, { ...base, id: '10|com.a|1|null|1' }),
+  [['click', { app: 'com.a', appName: 'A', from: 'phone-a', origin: { kind: 'unknown' } }]], 'a legacy work key is not own');
+assert.deepStrictEqual(popupClick({ id: '0|com.a|1|null|1', app: 'com.a' }, { ...base, id: '0|com.a|1|null|1' }),
+  [['click', { app: 'com.a', appName: 'A', from: 'phone-a', origin: { kind: 'own' } }]], 'the phone owner is own');
+assert.deepStrictEqual(popupClick({ id: 'n', app: 'com.a', user: 'other', profile: '12' }, { ...base, id: 'n' }),
+  [['click', { app: 'com.a', appName: 'A', from: 'phone-a', origin: { kind: 'profile', key: '12' } }]], 'a profile serial is kept');
 Module._load = load;
 console.log('notifpop ok');

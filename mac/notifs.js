@@ -3,12 +3,14 @@
 // while it accepts them (`notif.policy`); the peer's show here as native notifications from
 // TwinDesk. Reading needs Full Disk Access (the helper reads the Notification Center database).
 //
-// Events: 'change' — this.view changed; 'click' ({app, appName}) — one of the peer's was clicked.
+// Events: 'change' — this.view changed; 'click' ({app, appName, from, origin}) — one of the peer's
+// was clicked, with the device that posted it and originOf(m): who on the phone posted it.
 'use strict';
 
 const { Notification, nativeImage, globalShortcut } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const { originOf } = require('../shared/notif-origin.js');
 const { IconsOut, IconsIn } = require('../shared/notificon.js');
 const { actionsOf, messageIdentityOf, bindReply, replyHistory, withPhoneActions, hidden, present } = require('../shared/notifacts.js');
 const { richOf, popupOn } = require('../shared/notifpop.js');
@@ -404,7 +406,7 @@ class Notifs extends EventEmitter {
       drop(); // never shown: out of live, and its hold and timer go once, as on close
       this.emit('change');
     });
-    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName }));
+    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, from, origin: originOf(m) }));
     soundTimer = setTimeout(drop, 60000);
     if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();

@@ -78,7 +78,7 @@ function fixture() {
   shown.length = 0;
   const socket = { n: 1 };
   const server = new EventEmitter();
-  server.current = { deviceId: 'phone-1', name: 'Pixel', os: P.OS.ANDROID };
+  server.current = { deviceId: 'phone-1', name: 'Pixel', os: P.OS.ANDROID, authed: true };
   server.outbound = () => socket;
   server.sendToClient = () => true;
   const helper = new EventEmitter();
@@ -87,9 +87,9 @@ function fixture() {
   const notifs = new Notifs({ server, helper, getSettings: () => settings, saveSettings: () => {} });
   const clicks = [];
   notifs.on('click', (m) => clicks.push(m));
-  const post = (id, app, appName) => {
+  const post = (id, app, appName, extra = {}) => {
     server.emit(`t:${T.NOTIF}`, {
-      id, app, appName, title: `Title ${id}`, body: 'Fixture message body', at: Date.now(),
+      id, app, appName, title: `Title ${id}`, body: 'Fixture message body', at: Date.now(), user: 'own', ...extra,
     }, { deviceId: 'phone-1' }, socket);
   };
   const clickLatest = () => {
@@ -155,9 +155,9 @@ function productionClickStatement() {
 }
 
 // Run the production registration against a Notifs and a PhoneViews.
-function wireProductionClick(notifs, peer, phoneViews) {
+function wireProductionClick(notifs, peer, phoneViews, hud) {
   const before = notifs.listenerCount('click');
-  new Function('svc', 'peer', 'P', productionClickStatement())({ notifs, phoneViews }, peer, P);
+  new Function('svc', 'peer', 'P', 'hud', productionClickStatement())({ notifs, phoneViews }, peer, P, hud);
   assert.equal(notifs.listenerCount('click'), before + 1,
     'the mac/main.js statement adds one click listener to Notifs');
 }
@@ -166,7 +166,7 @@ test('a clicked phone notification carries the posting app', () => {
   const f = fixture();
   f.post('n-calls', 'com.example.calls', 'Example Calls');
   f.clickLatest();
-  assert.deepStrictEqual(f.clicks, [{ app: 'com.example.calls', appName: 'Example Calls' }],
+  assert.deepStrictEqual(f.clicks, [{ app: 'com.example.calls', appName: 'Example Calls', from: 'phone-1', origin: { kind: 'own' } }],
     'the click names the posting app, not TwinDesk itself');
 });
 
@@ -180,9 +180,69 @@ test('each notification click chooses its own posting app', () => {
   // Click the second app's notification: it names the second app.
   shown[1].listeners('click')[0]();
   assert.deepStrictEqual(f.clicks, [
-    { app: 'com.example.calls', appName: 'Example Calls' },
-    { app: 'com.example.mail', appName: 'Example Mail' },
+    { app: 'com.example.calls', appName: 'Example Calls', from: 'phone-1', origin: { kind: 'own' } },
+    { app: 'com.example.mail', appName: 'Example Mail', from: 'phone-1', origin: { kind: 'own' } },
   ], 'every click names the app that posted it');
+});
+
+test('a legacy key from the phone owner still opens as before', () => {
+  const f = fixture();
+  const pv = phoneViewsFixture();
+  wireProductionClick(f.notifs, f.server, pv.views);
+  f.post('0|com.example.calls|1|null|10123', 'com.example.calls', 'Example Calls', { user: undefined });
+  f.clickLatest();
+  assert.deepStrictEqual(pv.sent.map((m) => m.t), [T.PHONE_WAKE], 'an own legacy key wakes the phone as before');
+  pv.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
+  assert.deepStrictEqual(pv.opened, [{ pkg: 'com.example.calls', name: 'Example Calls' }], 'and opens the app');
+});
+
+test('a work, cloned or unknown notification click opens nothing and sends no wake', () => {
+  const cases = [
+    ['a legacy work-profile key', '10|com.example.calls|1|null|10123', { user: undefined }],
+    ['a legacy clone key', '95|com.example.calls|1|null|10123', { user: undefined }],
+    ['another user', 'n-other', { user: 'other' }],
+    ['another user with a profile serial', 'n-profile', { user: 'other', profile: '12' }],
+    ['an unknown user value', 'n-maybe', { user: 'maybe' }],
+    ['a key with no user field', 'no-separator', { user: undefined }],
+  ];
+  for (const [label, id, extra] of cases) {
+    const f = fixture();
+    const pv = phoneViewsFixture();
+    const notes = [];
+    wireProductionClick(f.notifs, f.server, pv.views, { show: (...args) => notes.push(args) });
+    f.post(id, 'com.example.calls', 'Example Calls', extra);
+    f.clickLatest();
+    assert.equal(pv.sent.length, 0, `${label}: no wake`);
+    assert.equal(pv.opened.length, 0, `${label}: no open`);
+    assert.ok(!pv.views.notified, `${label}: nothing waits`);
+    assert.equal(notes.length, 1, `${label}: one sentence`);
+    assert.equal(notes[0][0], 'away', `${label}: shown as a note`);
+    assert.match(notes[0][1].key, /work or cloned apps/, `${label}: it says where it came from`);
+  }
+});
+
+test('a click from a device that is not the current phone opens nothing', () => {
+  const f = fixture();
+  const pv = phoneViewsFixture();
+  wireProductionClick(f.notifs, f.server, pv.views);
+  f.post('n-calls', 'com.example.calls', 'Example Calls');
+  f.server.current = { ...f.server.current, deviceId: 'phone-2' };
+  f.clickLatest();
+  assert.equal(pv.sent.length, 0, 'no wake for another device');
+  assert.equal(pv.opened.length, 0, 'no open for another device');
+});
+
+test('a click on an unauthenticated, released or non-Android peer opens nothing', () => {
+  for (const patch of [{ authed: false }, { released: true }, { os: P.OS.MAC }, null]) {
+    const f = fixture();
+    const pv = phoneViewsFixture();
+    wireProductionClick(f.notifs, f.server, pv.views);
+    f.post('n-calls', 'com.example.calls', 'Example Calls');
+    f.server.current = patch && { ...f.server.current, ...patch };
+    f.clickLatest();
+    assert.equal(pv.sent.length, 0, `no wake for ${JSON.stringify(patch)}`);
+    assert.equal(pv.opened.length, 0, `no open for ${JSON.stringify(patch)}`);
+  }
 });
 
 test('mac main registers the click that reaches openNotified', () => {

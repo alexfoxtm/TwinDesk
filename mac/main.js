@@ -213,7 +213,13 @@ function handleLink(url) {
   const m = /^alexfoxtm-twindesk:\/\/pc-app\/(.+)$/.exec(String(url));
   if (!m) return;
   const id = decodeURIComponent(m[1]).slice(0, 1024);
-  if (id.startsWith('phone:')) return openPhoneApp(id.slice(6));
+  if (id.startsWith('phone:')) {
+    const pkg = id.slice(6);
+    // Only a package opens from a Dock link. A profile window's id is phone:<package>#<serial>,
+    // which never matches, so it can never start the personal copy (Increment 1 has no profile windows).
+    if (!/^[\w.]{1,200}$/.test(pkg)) return;
+    return openPhoneApp(pkg);
+  }
   if (!settings.papps.on) actions.setPcApps({ on: true });
   svc.pcApps.openFromLink(id);
 }
@@ -1266,8 +1272,10 @@ app.whenReady().then(() => {
   };
   svc.loadCamera();
   svc.phoneViews.on('change', pushState);
-  // A phone notification clicked here: its app in a window.
-  svc.notifs.on('click', (m) => peer.current && peer.current.os === P.OS.ANDROID && svc.phoneViews.openNotified(m.app, m.appName));
+  // A phone notification clicked here: its app in a window, but only from the paired phone that
+  // posted it and only when that phone's own user posted it. A work or cloned app's notification
+  // opens nothing and sends no wake: it names the phone instead (shared/notif-origin.js).
+  svc.notifs.on('click', (m) => { const c = peer.current; if (!c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || c.deviceId !== m.from || !m.app) return; if ((m.origin || {}).kind !== 'own') return hud && hud.show('away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' }); svc.phoneViews.openNotified(m.app, m.appName); });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb: svc.phone.bridge.adb, bridge: svc.phone.bridge, phone: svc.phone });
   svc.phoneDrive.on('change', pushState);

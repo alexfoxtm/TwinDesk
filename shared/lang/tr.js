@@ -596,6 +596,7 @@
   "Joining {ssid}…": "{ssid} ağına katılıyor…",
   "Keep on top": "Üstte tut",
   "Wake and unlock the phone to open this app.": "Bu uygulamayı açmak için telefonun ekranını uyandırın ve kilidini açın.",
+  "This notification came from work or cloned apps on the phone. Open it on the phone.": "Bu bildirim telefondaki iş profilinden veya klonlanmış uygulamadan geldi. Telefonda açın.",
   "Keep phone screen off while using apps": "Uygulamaları kullanırken telefon ekranını kapalı tut",
   "Keep the display awake": "Ekranı açık tut",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "Fare başka bir bilgisayara takılı olsa bile işaretçiyi tek bir bilgisayarda tutar.",

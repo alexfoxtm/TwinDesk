@@ -587,6 +587,7 @@
   "Joining {ssid}…": "מצטרף אל {ssid}…",
   "Keep on top": "השאר מעל הכול",
   "Wake and unlock the phone to open this app.": "בטל את נעילת הטלפון כדי לפתוח אפליקציה זו.",
+  "This notification came from work or cloned apps on the phone. Open it on the phone.": "התראה זו הגיעה מאפליקציית עבודה או אפליקציה משוכפלת בטלפון. פתחו אותה בטלפון.",
   "Keep phone screen off while using apps": "השאר את מסך הטלפון כבוי בזמן שימוש באפליקציות",
   "Keep the display awake": "השאר את התצוגה ערה",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "משאיר את הסמן במחשב אחד, גם כשהעכבר מחובר למחשב אחר.",

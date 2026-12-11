@@ -598,6 +598,7 @@
   "Joining {ssid}…": "Joining {ssid}…",
   "Keep on top": "Keep on top",
   "Wake and unlock the phone to open this app.": "Wake and unlock the phone to open this app.",
+  "This notification came from work or cloned apps on the phone. Open it on the phone.": "This notification came from work or cloned apps on the phone. Open it on the phone.",
   "Keep phone screen off while using apps": "Keep phone screen off while using apps",
   "Keep the display awake": "Keep the display awake",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "Keeps the pointer on one computer, even when the mouse is connected to another.",

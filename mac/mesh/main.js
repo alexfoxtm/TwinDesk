@@ -1335,7 +1335,10 @@ app.whenReady().then(() => {
   svc.clipboard.on('popup', (kind, text) => hud && hud.show(kind, text)); // a picture from another device
   svc.notifs.on('click', (m) => {
     const u = svc.phone.unit(m.originId);
-    if (u && u.link.current) u.views.openNotified(m.app, m.appName);
+    if (!u || !u.link.current) return;
+    // Only the phone's own user: a work or cloned app's notification never opens its personal copy.
+    if ((m.origin || {}).kind !== 'own') return hud && hud.show('away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' });
+    u.views.openNotified(m.app, m.appName);
   });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb, bridge: svc.phone.bridgeProxy, phone: svc.phone });

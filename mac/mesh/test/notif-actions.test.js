@@ -2,6 +2,8 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { EventEmitter } = require('events');
 const Module = require('module');
 const { pathToFileURL } = require('node:url');
@@ -253,6 +255,59 @@ function consentFollowsNotificationOrigin() {
   require('../../../shared/otp.js').invalidateQuietCopy();
 }
 
+// A click opens an app only from the paired phone that posted it and only for its own user.
+// The Mesh handler in mac/mesh/main.js runs as written, not as a copy of its text.
+function meshClickHandler() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const at = source.indexOf("svc.notifs.on('click'");
+  assert.ok(at >= 0, 'mac/mesh/main.js registers the notifs click');
+  const end = source.indexOf('\n  });', at);
+  assert.ok(end > at, 'the registration is one block');
+  return source.slice(at, end + '\n  });'.length);
+}
+
+function runMeshClick(handler, payload, unitFor) {
+  const notifs = new EventEmitter();
+  const opened = [];
+  const notes = [];
+  const unit = unitFor && unitFor({ openNotified: (...args) => opened.push(args) });
+  const svc = { notifs, phone: { unit: () => unit } };
+  new Function('svc', 'hud', handler)(svc, { show: (...args) => notes.push(args) });
+  notifs.emit('click', payload);
+  return { opened, notes };
+}
+
+function clickBindingStaysWithThePostingPhone() {
+  const f = fixture();
+  const clicks = [];
+  f.notifs.on('click', (m) => clicks.push(m));
+  f.bus.emit(P.T.NOTIF, { id: '0|mail|1|null|1', app: 'mail', title: 'Own' }, 'phone');
+  f.shown[0].emit('click');
+  f.bus.emit(P.T.NOTIF, { id: '10|mail|2|null|1', app: 'mail', title: 'Work' }, 'phone');
+  f.shown[1].emit('click');
+  f.bus.emit(P.T.NOTIF, { id: 'n3', app: 'mail', title: 'Clone', user: 'other', profile: '12' }, 'phone');
+  f.shown[2].emit('click');
+  assert.deepStrictEqual(clicks.map((c) => c.origin), [{ kind: 'own' }, { kind: 'unknown' }, { kind: 'profile', key: '12' }],
+    'the click says who on the phone posted it');
+  assert.deepStrictEqual(clicks.map((c) => c.from), ['phone', 'phone', 'phone'], 'and which device sent it');
+
+  const handler = meshClickHandler();
+  let run = runMeshClick(handler, { app: 'mail', appName: 'Mail', originId: 'phone', origin: { kind: 'own' } }, (views) => ({ link: { current: true }, views }));
+  assert.deepStrictEqual(run.opened, [['mail', 'Mail']], 'an own click opens the app');
+  assert.deepStrictEqual(run.notes, [], 'and says nothing');
+  for (const origin of [{ kind: 'other' }, { kind: 'unknown' }, { kind: 'profile', key: '12' }, undefined]) {
+    run = runMeshClick(handler, { app: 'mail', appName: 'Mail', originId: 'phone', origin }, (views) => ({ link: { current: true }, views }));
+    assert.deepStrictEqual(run.opened, [], `no open for ${JSON.stringify(origin)}`);
+    assert.strictEqual(run.notes.length, 1, `one sentence for ${JSON.stringify(origin)}`);
+    assert.match(run.notes[0][1].key, /work or cloned apps/);
+  }
+  for (const unitFor of [null, (views) => ({ link: { current: false }, views })]) {
+    run = runMeshClick(handler, { app: 'mail', appName: 'Mail', originId: 'phone', origin: { kind: 'other' } }, unitFor);
+    assert.deepStrictEqual(run.opened, []);
+    assert.deepStrictEqual(run.notes, [], 'no phone or no link says nothing');
+  }
+}
+
 try {
   actionsStayWithOrigin();
   exactReplyAndPrivateRelay();
@@ -261,6 +316,7 @@ try {
   goneClosesOnlyThatSessionsPopup();
   goneClosesPopupAfterHistoryCleared();
   consentFollowsNotificationOrigin();
+  clickBindingStaysWithThePostingPhone();
   console.log('notif-actions: ok');
 } finally {
   Module._load = load;

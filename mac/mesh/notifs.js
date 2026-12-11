@@ -4,11 +4,13 @@
 // notifications from TwinDesk. Reading needs Full Disk Access (the helper reads the Notification
 // Center database). Port of windows/notifs.js; the Mac keeps the subtitle line.
 //
-// Events: 'change' — this.view changed; 'click' ({app, appName, originId}) — one of the others' was clicked.
+// Events: 'change' — this.view changed; 'click' ({app, appName, originId, from, origin}) — one of
+// the others' was clicked, with the posting device, the sender and originOf(m): who on the phone posted it.
 'use strict';
 
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const { originOf } = require('../../shared/notif-origin.js');
 const { Pool } = require('../../shared/mesh.js');
 const { NotifGuard, isOwn } = require('../../shared/notif-guard.js');
 const { IconsOut, IconsIn } = require('../../shared/notificon.js');
@@ -646,7 +648,7 @@ class Notifs extends EventEmitter {
       drop(); // never shown: out of live, and its hold and timer go once, as on close
       this.emit('change');
     });
-    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: r.msg.o }));
+    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: r.msg.o, from, origin: originOf(m) }));
     soundTimer = setTimeout(drop, 60000);
     if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();

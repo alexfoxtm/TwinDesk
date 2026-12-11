@@ -545,15 +545,17 @@ class PhoneViews extends EventEmitter {
 
   // A notification from the phone was clicked: wake it (unlocked: it answers at once), then open
   // the app once the phone is unlocked and wireless debugging is back (MIUI drops it while locked).
-  openNotified(pkg, name) {
+  // ident: {profile} names the Android user (Increment 2). A profile open waits for a real unlocked
+  // answer: the 2-second path for an older app that doesn't answer is kept for the phone's own user only.
+  openNotified(pkg, name, ident = { profile: null }) {
     if (!pkg || !this.server.current) return;
     if (this.getSettings().phone?.keepPanelOff) return this.openApp(pkg, name);
-    const n = { pkg, name, at: Date.now(), unlocked: false, answered: false };
+    const n = { pkg, name, profile: ident.profile || null, at: Date.now(), unlocked: false, answered: false };
     this.notified = n;
     this.server.sendToClient({ t: T.PHONE_WAKE });
-    // An older app doesn't answer: open it anyway.
+    // An older app doesn't answer: open it anyway (the phone's own user only).
     setTimeout(() => {
-      if (this.notified !== n || n.answered) return;
+      if (this.notified !== n || n.answered || n.profile) return;
       n.unlocked = true;
       this._openNotified();
     }, 2000);

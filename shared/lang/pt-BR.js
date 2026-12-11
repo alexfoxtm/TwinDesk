@@ -588,6 +588,7 @@
   "Joining {ssid}…": "Entrando em {ssid}…",
   "Keep on top": "Manter no topo",
   "Wake and unlock the phone to open this app.": "Ative e desbloqueie o celular para abrir este app.",
+  "This notification came from work or cloned apps on the phone. Open it on the phone.": "Esta notificação veio de apps de trabalho ou clonados no telefone. Abra no telefone.",
   "Keep phone screen off while using apps": "Manter a tela do celular desligada ao usar apps",
   "Keep the display awake": "Manter a tela ligada",
   "Keeps the pointer on one computer, even when the mouse is plugged into another.": "Mantém o ponteiro em um computador, mesmo quando o mouse está conectado a outro.",
