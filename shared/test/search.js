@@ -108,6 +108,17 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     assert.deepStrictEqual(pageOf(settings([])), ['General']);
     assert.deepStrictEqual(pageOf(settings([], commented)), ['General'], 'a comment moved the USB hint off General');
   }
+  // A quoted MIME type inside a valid Kotlin string template is string data, not a comment opener:
+  // it must not hide the rest of the page, and the file after it, from the walk.
+  {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const start = code.indexOf('fun OverviewPage(');
+    assert.ok(start >= 0, 'OverviewPage is in the Android sources');
+    const brace = code.indexOf('{', start) + 1;
+    const templated = code.slice(0, brace) + '\n    val mimeLabel = "Accept: ${if (connection) "image/*" else "text/plain"}"\n' + code.slice(brace) + '\n/* end of file */\n';
+    assert.deepStrictEqual(settings([], templated), settings([], code), 'a string template hid the code after it');
+  }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
   // A title with a device's name in it ({name}) is still not a setting to look for.
   assert.ok(generated.includes('        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),'), 'ReZume’s send switch left phone search');

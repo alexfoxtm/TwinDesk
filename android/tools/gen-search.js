@@ -32,10 +32,36 @@ const NOT_OVERVIEW_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Ne
 // PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
 const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
 
+// The index of the } that closes the ${...} expression at i (code[i] is {). Inside it Kotlin is
+// code again, so strings, char literals and comments are skipped until the matching brace.
+function skipTemplate(code, i) {
+  let depth = 0;
+  for (; i < code.length; i++) {
+    const c = code[i];
+    if (c === '"') i = skipString(code, i);
+    else if (c === "'") {
+      for (i++; i < code.length; i++) {
+        if (code[i] === '\\') i++;
+        else if (code[i] === "'") break;
+      }
+    } else if (c === '/' && code[i + 1] === '/') {
+      i = code.indexOf('\n', i);
+      if (i < 0) return code.length;
+    } else if (c === '/' && code[i + 1] === '*') {
+      i = code.indexOf('*/', i);
+      if (i < 0) return code.length;
+      i++;
+    } else if (c === '{') depth++;
+    else if (c === '}' && !--depth) return i;
+  }
+  return code.length;
+}
+
 function skipString(code, i) {
   if (code.startsWith('"""', i)) return code.indexOf('"""', i + 3) + 2;
   for (i++; i < code.length; i++) {
     if (code[i] === '\\') i++;
+    else if (code[i] === '$' && code[i + 1] === '{') i = skipTemplate(code, i + 1);
     else if (code[i] === '"') return i;
   }
   return i;
