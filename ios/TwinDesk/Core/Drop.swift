@@ -415,7 +415,7 @@ final class Drop: Feature {
     // is. Reads are capped (cap + 1), never the whole file.
     func postFiles(to: String, urls: [URL]) {
         guard on, chosen(to) else { return }
-        var picked: [(String, Data?, Bool)] = [] // name, bytes, too big
+        var picked: [(String, Data?, Refusal?)] = [] // name, bytes, why it was refused
         for u in urls.prefix(20) {
             let scoped = u.startAccessingSecurityScopedResource()
             let name = u.lastPathComponent
@@ -423,7 +423,7 @@ final class Drop: Feature {
             let cap = picture ? Self.maxPicture : Self.maxFile
             let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
             if size > cap {
-                picked.append((name, nil, true))
+                picked.append((name, nil, picture ? .pictureTooBig : .fileTooBig))
             } else {
                 var data: Data?
                 if let handle = try? FileHandle(forReadingFrom: u) {
@@ -435,9 +435,9 @@ final class Drop: Feature {
                     // a JPEG that fits, else it couldn't be read.
                     if let j = Self.jpeg(read), j.count <= Self.maxFile {
                         let stem = (name as NSString).deletingPathExtension
-                        picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, false))
+                        picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, nil))
                     } else {
-                        picked.append((name, nil, false))
+                        picked.append((name, nil, .unreadable))
                     }
                 } else if let read = data, read.count <= cap {
                     // A non-plain picture at or under the limit goes as a JPEG that fits, as the
@@ -447,15 +447,15 @@ final class Drop: Feature {
                     if picture && !plain {
                         if let j = Self.jpeg(read), j.count <= Self.maxFile {
                             let stem = (name as NSString).deletingPathExtension
-                            picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, false))
+                            picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, nil))
                         } else {
-                            picked.append((name, nil, false))
+                            picked.append((name, nil, .unreadable))
                         }
                     } else {
-                        picked.append((name, data, (data?.count ?? 0) > cap))
+                        picked.append((name, data, (data?.count ?? 0) > cap ? (picture ? .pictureTooBig : .fileTooBig) : nil))
                     }
                 } else {
-                    picked.append((name, data, (data?.count ?? 0) > cap))
+                    picked.append((name, data, (data?.count ?? 0) > cap ? (picture ? .pictureTooBig : .fileTooBig) : nil))
                 }
             }
             if scoped { u.stopAccessingSecurityScopedResource() }
@@ -483,17 +483,28 @@ final class Drop: Feature {
         return nil
     }
 
+    // Why a picked file was not posted: over the file cap, over the picture cap, or unreadable.
+    private enum Refusal { case fileTooBig, pictureTooBig, unreadable }
+
     // A picture or file already in hand (the photo picker). No bytes and not too big: it couldn't be read.
     func post(to: String, files: [(String, Data?, Bool)]) {
+        post(to: to, files: files.map { (name, data, tooBig) in
+            (name, data, tooBig || (data?.count ?? 0) > Self.maxFile ? Refusal.fileTooBig : (data == nil ? Refusal.unreadable : nil))
+        })
+    }
+
+    private func post(to: String, files: [(String, Data?, Refusal?)]) {
         guard on, chosen(to) else { return }
         q.async {
             self.load()
             guard self.onFlag else { return }
             var big: [String] = []
+            var pictureBig: [String] = []
             var bad: [String] = []
-            for (name, data, tooBig) in files.prefix(20) {
+            for (name, data, refusal) in files.prefix(20) {
                 guard self.onFlag else { return }
-                if tooBig || (data?.count ?? 0) > Self.maxFile { big.append(name); continue }
+                if refusal == .pictureTooBig { pictureBig.append(name); continue }
+                if refusal == .fileTooBig || (data?.count ?? 0) > Self.maxFile { big.append(name); continue }
                 guard let bytes = data else { bad.append(name); continue }
                 self.load()
                 let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -503,7 +514,8 @@ final class Drop: Feature {
                 self.insert(it); self.readK = self.k; self.save()
                 self.send(it, bytes)
             }
-            let n = [big.isEmpty ? "" : tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", ["names": big.joined(separator: ", ")]),
+            let n = [pictureBig.isEmpty ? "" : tr("Too large for Drop (64 MB at most): {names}. Send it from Files instead.", ["names": pictureBig.joined(separator: ", ")]),
+                     big.isEmpty ? "" : tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", ["names": big.joined(separator: ", ")]),
                      bad.isEmpty ? "" : tr("Couldn’t read {names}. If it’s in iCloud, open it in Photos first.", ["names": bad.joined(separator: ", ")])]
                 .filter { !$0.isEmpty }.joined(separator: " ")
             DispatchQueue.main.async { self.note = n; self.core.changed() }
