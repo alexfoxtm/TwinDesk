@@ -86,7 +86,10 @@ class MeshClipQueue {
     this.epoch = 0;
     this.pasteEpoch = 0;
     this.seen = null;
-    this.refusedChangeCount = null; // the refused item stays a baseline, even if the skip list changes
+    // A refused item stays a baseline, even if the skip list changes. Writers: _look's refused
+    // sample, and the Mac Mesh watcher (mac/mesh/clipboard.js onLocalCopy), which pins a count it
+    // refuses and lifts the pin when it attributes that count to an allowed app.
+    this.refusedChangeCount = null;
     this.timer = setInterval(() => this._look(), 2000);
     if (this.timer.unref) this.timer.unref();
   }

@@ -259,11 +259,21 @@ class Clip extends EventEmitter {
     // and an excluded (or unattributed) one is neither sent nor queued. An initial event (the
     // item already there when watching started) and an empty id never attribute a copy.
     const front = ev && typeof ev.front === 'string' ? ev.front : '';
+    let attributed = false;
     if (ev && Number.isInteger(ev.changeCount) && !ev.initial && front && ev.changeCount !== this.frontChangeCount) {
       this.frontApp = front;
       this.frontChangeCount = ev.changeCount;
+      attributed = true;
     }
-    if (ev && !ev.initial && this._refused(ev.changeCount)) return;
+    // The away queue keeps a refused change count (shared/clipqueue.js refusedChangeCount) so that
+    // item stays out after the skip list changes. Its other writer is the away look's refused
+    // sample, which can come before this event: an allowed attribution here lifts that pin, and
+    // only here, since a count is attributed once. No change count is no identity to keep.
+    if (ev && !ev.initial && this._refused(ev.changeCount)) {
+      if (Number.isInteger(ev.changeCount)) this.away.refusedChangeCount = ev.changeCount;
+      return;
+    }
+    if (attributed && this.away.refusedChangeCount === ev.changeCount) this.away.refusedChangeCount = null;
     if (this.cfg.mode === 'instant' && !(ev && ev.initial)) this.sendIfChanged('instant');
   }
 
