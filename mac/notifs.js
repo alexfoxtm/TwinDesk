@@ -3,7 +3,7 @@
 // while it accepts them (`notif.policy`); the peer's show here as native notifications from
 // TwinDesk. Reading needs Full Disk Access (the helper reads the Notification Center database).
 //
-// Events: 'change' — this.view changed; 'click' ({app, appName, from, pairId, posterUser, origin}) —
+// Events: 'change' — this.view changed; 'click' ({app, appName, from, pairId, posterUser, origin, profileOpen?}) —
 // one of the peer's was clicked, with the device that posted it, its pairing lifetime, the key's
 // user and originOf(m): who on the phone posted it.
 'use strict';
@@ -333,6 +333,9 @@ class Notifs extends EventEmitter {
     // pairing with the live one, so a toast from before Forget + a fresh pairing refuses.
     item.pairId = (ctx && ctx.pairId) || '';
     item.posterUser = keyUser(m.id);
+    const origin = originOf(m);
+    const profileOpen = origin.kind === 'profile' && this.profileRequest?.(m, origin, item.posterUser, ctx, socket);
+    if (profileOpen) Object.defineProperty(item, 'profileOpen', { value: profileOpen });
     bindReply(item, from, socket && socket === this.replySocket(from) ? socket : null, m, this.history);
     this.history = [item, ...(this.history || []).filter((x) => x.id !== item.id)].slice(0, 50);
     // A one-time code: a local-only expiring Copy button, plus short-lived Use code on authorized phone sessions.
@@ -412,7 +415,8 @@ class Notifs extends EventEmitter {
       drop(); // never shown: out of live, and its hold and timer go once, as on close
       this.emit('change');
     });
-    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, from, pairId: item.pairId, posterUser: item.posterUser, origin: item.poster || originOf(m) }));
+    n.on('click', () => this.emit('click', { app: item.app, appName, from, pairId: item.pairId, posterUser: item.posterUser,
+      origin, ...(item.profileOpen ? { profileOpen: item.profileOpen } : {}) }));
     soundTimer = setTimeout(drop, 60000);
     if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();

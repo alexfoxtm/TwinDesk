@@ -1,12 +1,17 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.app.Notification
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Looper
+import android.os.SystemClock
+import android.os.UserHandle
+import android.os.UserManager
+import android.service.notification.StatusBarNotification
 import okhttp3.Request
 import okhttp3.WebSocket
 import okio.ByteString
@@ -34,6 +39,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PhoneAppsDispatchTest {
+    @Implements(className = "com.twindesk.android.PhoneAppsKt", isInAndroidSdk = false)
+    class FixtureProfileGate {
+        companion object {
+            @JvmStatic @Implementation fun profileAppsAvailable() = true
+        }
+    }
+
+    @Implements(className = "com.twindesk.android.ProfileAppsKt", isInAndroidSdk = false)
+    internal class FixtureProfileEntries {
+        companion object {
+            @JvmStatic @Implementation fun profileEntries(source: ProfileSource<*>, sdk: Int, switchOn: Boolean,
+                ownPackage: String) = listOf(ProfileRow("12", "managed", "ready",
+                (1..3).map { ProfileAppRow("fixture.app$it", "Fixture", "fixture.app$it/.Main") }))
+        }
+    }
+
     @Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
     class InventoryPackageManager : ShadowApplicationPackageManager() {
         var catalog: (() -> List<ResolveInfo>)? = null
@@ -53,6 +74,106 @@ class PhoneAppsDispatchTest {
         override fun send(bytes: ByteString) = false
         override fun close(code: Int, reason: String?) = true
         override fun cancel() {}
+    }
+
+    @Test fun profileConsentOffThenOnRetiresAnInFlightPublication() = withCore { core ->
+        val store = core.store
+        val otherStore = Store(core.ctx)
+        val socket = Socket()
+        connect(core.link, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        fun revision() = store.withProfileAppsConsent { it }
+        assertNull(revision())
+        store.setProfileAppsConsent(true)
+        val original = requireNotNull(revision())
+        assertTrue(Regex("[a-f0-9]{32}").matches(original))
+        store.setProfileAppsConsent(true)
+        assertEquals(original, revision())
+        val rows = profileAppsPayload(emptyList())
+        fun publish(revision: String, id: String) = store.publishProfileApps(revision) {
+            core.link.sendFor(route, phoneAppsResponse("version", null, id, rows = { emptyList() },
+                profiles = ProfileAppsInventory(revision, rows)))
+        }
+        otherStore.setProfileAppsConsent(false)
+        assertNull(revision())
+        assertFalse(publish(original, "retired"))
+        otherStore.setProfileAppsConsent(true)
+        val fresh = requireNotNull(revision())
+        assertNotEquals(original, fresh)
+        assertFalse(publish(original, "retired"))
+        assertTrue(socket.replies.isEmpty())
+        assertTrue(publish(fresh, "current"))
+        val reply = socket.replies.remove()
+        assertEquals("current", reply.getString("requestId"))
+        assertEquals(fresh, reply.getString("profileRevision"))
+        assertEquals(0, reply.getJSONArray("profiles").length())
+        val notif = msg(Proto.T.NOTIF, "user" to "other")
+        val profileGrant = core.apps.captureNotificationProfile()
+        assertTrue(core.apps.sendNotification(route.marker, notif, android.os.Process.myUserHandle(), "fixture.app", profileGrant) { true })
+        val forwarded = socket.replies.remove()
+        assertEquals("other", forwarded.getString("user"))
+        assertFalse(forwarded.has("profile"))
+        assertFalse(forwarded.has("profileRevision"))
+        val replacement = Socket()
+        setSocket(core.link, replacement)
+        assertFalse(publish(fresh, "old-route"))
+        assertTrue(replacement.replies.isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [35], shadows = [FixtureProfileGate::class, FixtureProfileEntries::class])
+    fun notificationCannotAcquireAProfileGrantDuringItsRead() = withCore { core ->
+        val socket = Socket()
+        connect(core.link, socket)
+        core.notifs.onMessage(Proto.T.NOTIF_POLICY, msg(Proto.T.NOTIF_POLICY, "accept" to true))
+        core.store.setFlag("notifs.send", true)
+        SystemClock.setCurrentTimeMillis(3_000) // past the initial notification dedupe window
+        val uid = 1_010_001
+        val poster = UserHandle.getUserHandleForUid(uid)
+        shadowOf(requireNotNull(core.ctx.getSystemService(UserManager::class.java))).setSerialNumberForUser(poster, 12)
+        val grant = Class.forName(Apps::class.java.name + "\$ProfileGrant").declaredConstructors.single()
+            .apply { isAccessible = true }
+        fun publishGrant(): String {
+            core.store.setProfileAppsConsent(true)
+            val revision = requireNotNull(core.store.withProfileAppsConsent { it })
+            core.apps.write("profileGrant", grant.newInstance(core.link.currentTrustedRoute(), revision))
+            return revision
+        }
+        fun post(id: Int, onRead: () -> Unit = {}): JSONObject {
+            val title = "Fixture $id"
+            val pkg = "fixture.app$id"
+            var titleRead = false
+            val notification = Notification().apply {
+                extras.putCharSequence(Notification.EXTRA_TITLE, object : CharSequence by title {
+                    override fun toString(): String {
+                        titleRead = true
+                        onRead()
+                        return title
+                    }
+                })
+            }
+            @Suppress("DEPRECATION")
+            val sbn = StatusBarNotification(pkg, pkg, id, null, uid, 0, 0, notification, poster, id.toLong())
+            core.notifs.posted(sbn)
+            assertTrue("Read the title of fixture $id", titleRead)
+            return checkNotNull(socket.replies.singleOrNull { it.optString("t") == Proto.T.NOTIF }) {
+                "Expected one notification for fixture $id, got ${socket.replies.map { it.optString("t") }}"
+            }.also { socket.replies.clear() }
+        }
+
+        val original = publishGrant()
+        val stable = post(1)
+        assertEquals("12", stable.getString("profile"))
+        assertEquals(original, stable.getString("profileRevision"))
+        val changed = post(2) {
+            core.store.setProfileAppsConsent(false)
+            assertNotEquals(original, publishGrant())
+        }
+        core.apps.write("profileGrant", null)
+        val first = post(3) { publishGrant() }
+        assertEquals(listOf("other", "other"), listOf(changed, first).map { it.getString("user") })
+        assertEquals("Profile metadata after replacement and first publication", listOf(false to false, false to false),
+            listOf(changed, first).map { it.has("profile") to it.has("profileRevision") })
     }
 
     @Test fun postedInventoryStaysOnTheAuthenticatedSocketAndEchoesItsRequestId() = withCore { core ->

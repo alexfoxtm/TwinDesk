@@ -172,20 +172,27 @@ class PhoneInfo(core: Core) : Feature(core) {
                 "chargeLimit" to core.store.chargeLimit,
                 "colors" to jsonArray(colors()), "display" to display(),
                 // This app's version and what it can do that older ones can't (the computer picks by them).
-                "app" to BuildConfig.VERSION_NAME, "caps" to jsonArray(listOf("mirror.native", "debug.log")), // debug.log: DebugLog.kt
+                "app" to BuildConfig.VERSION_NAME,
             )
             val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
             synchronized(this) {
                 val route = core.link.currentTrustedRoute()
-                m.put("caps", jsonArray(listOf("mirror.native")))
-                val key = m.toString()
-                if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return@execute
-                if (image != null && !core.link.ble) m.put("wallpaper", image)
-                val sent = core.send(m)
-                if (sent) {
-                    lastSent = key
-                    lastInfoSocket = route?.marker
+                val profileRoute = profileAppsAvailable() && route != null && core.link.host?.os == "mac"
+                fun publish(revision: String?) {
+                    val caps = if (revision != null) listOf("mirror.native", PROFILE_APPS_CAP) else listOf("mirror.native")
+                    m.put("caps", jsonArray(caps))
+                    if (revision != null) m.put("profileRevision", revision)
+                    val key = m.toString()
+                    if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return
+                    if (image != null && !core.link.ble) m.put("wallpaper", image)
+                    // Grants and withdrawals share the exact Apps socket and consent lock.
+                    val sent = if (profileRoute) core.link.sendFor(route, m) else core.send(m)
+                    if (sent) {
+                        lastSent = key
+                        lastInfoSocket = route?.marker
+                    }
                 }
+                if (profileRoute) core.store.withProfileAppsConsent(::publish) else publish(null)
             }
         }
     }

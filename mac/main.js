@@ -215,8 +215,8 @@ function handleLink(url) {
   const id = decodeURIComponent(m[1]).slice(0, 1024);
   if (id.startsWith('phone:')) {
     const pkg = id.slice(6);
-    // Only a package opens from a Dock link. A profile window's id is phone:<package>#<serial>,
-    // which never matches, so it can never start the personal copy (Increment 1 has no profile windows).
+    // A kept profile stub has no live catalog or pairing authority.
+    if (pkg.includes('#')) return hud.show('away', { key: "This phone can't open this kind of app in a window." });
     if (!/^[\w.]{1,200}$/.test(pkg)) return;
     return openPhoneApp(pkg);
   }
@@ -1004,7 +1004,7 @@ app.whenReady().then(() => {
   });
   if (settings.app.openAtLogin !== login.isOn()) login.apply(settings.app.openAtLogin);
 
-  svc.phone = new Phone({ server: peer, raw: server, discovery, pairing });
+  svc.phone = new Phone({ server: peer, raw: server, discovery, pairing, profileInventory: true });
   svc.phone.on('change', pushState);
   // Phone battery on this Mac (shared/battery-alerts.js): phone.info already carries the level.
   {
@@ -1187,7 +1187,10 @@ app.whenReady().then(() => {
     // The pairing store, not the closing socket: Forget retires a waiting click at once, and a
     // reconnect of the same credential keeps it.
     pairLive: (deviceId, pairId) => pairing.pairIdOf(deviceId) === pairId });
-  pairing.on('change', () => svc.phoneViews.recheckNotified());
+  pairing.on('change', () => {
+    svc.phoneViews.recheckNotified();
+    svc.phoneViews.closeStaleProfiles();
+  });
   // What plays on the phone, for the Overview's media controls (shared/nowplaying.js). Its sound as
   // this Mac's Bluetooth speaker isn't here: macOS can't be one.
   // Loaded only while Audio › Media controls is on: made when it's first turned on; returns it (or
@@ -1279,7 +1282,17 @@ app.whenReady().then(() => {
   // A phone notification clicked here: its app in a window, but only from the paired phone that
   // posted it and only when that phone's own user posted it. A work or cloned app's notification
   // opens nothing and sends no wake: it names the phone instead (shared/notif-origin.js).
-  svc.notifs.on('click', (m) => { const c = peer.current; if (!m || !c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || m.from !== c.deviceId || !m.pairId || m.pairId !== c.pairId || !m.app) return; const k = (m.origin || {}).kind; if (k !== 'own') return hud && hud.show('away', { key: k === 'other' || k === 'profile' ? 'This notification came from work or cloned apps on the phone. Open it on the phone.' : 'Couldn’t confirm the Android user for this app. Open it on the phone.' }); svc.phoneViews.openNotified(m.app, m.appName, { deviceId: m.from, pairId: m.pairId, posterUser: m.posterUser }); });
+  svc.notifs.profileRequest = (...args) => svc.phoneViews.profileWindows && svc.phone.profileNotification(...args);
+  svc.notifs.on('click', (m) => {
+    const c = peer.current;
+    if (!m || !c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || m.from !== c.deviceId || !m.pairId || m.pairId !== c.pairId || !m.app) return;
+    const k = m.origin?.kind;
+    if (k === 'profile' && m.profileOpen) return svc.phoneViews.openProfileApp(m.profileOpen);
+    if (k !== 'own') return hud && hud.show('away', { key: k === 'other' || k === 'profile'
+      ? 'This notification came from work or cloned apps on the phone. Open it on the phone.'
+      : 'Couldn’t confirm the Android user for this app. Open it on the phone.' });
+    svc.phoneViews.openNotified(m.app, m.appName, { deviceId: m.from, pairId: m.pairId, posterUser: m.posterUser });
+  });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb: svc.phone.bridge.adb, bridge: svc.phone.bridge, phone: svc.phone });
   svc.phoneDrive.on('change', pushState);

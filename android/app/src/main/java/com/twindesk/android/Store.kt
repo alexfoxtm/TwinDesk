@@ -134,7 +134,9 @@ class Store(private val ctx: Context) {
 
     companion object {
         private const val PREFS = "twindesk"
+        private const val PROFILE_APPS_REVISION = "profileApps.revision"
         private val widgetPairLock = Any()
+        private val profileAppsLock = Any()
         private fun widgetPairKey(id: String) = "widget.pair.$id"
 
         internal fun cableOnly(ctx: Context) =
@@ -161,6 +163,22 @@ class Store(private val ctx: Context) {
     internal fun setEmbeddedEnabled(on: Boolean) = prefs.edit().putBoolean(EmbeddedNetwork.ENABLED, on).commit()
 
     fun setFlag(key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
+
+    internal fun setProfileAppsConsent(on: Boolean) = withProfileAppsConsent { revision ->
+        if (on == (revision != null)) return@withProfileAppsConsent
+        val edit = prefs.edit()
+        if (on) edit.putString(PROFILE_APPS_REVISION, Proto.randomHex(16))
+        else edit.remove(PROFILE_APPS_REVISION)
+        edit.apply()
+    }
+
+    internal fun <T> withProfileAppsConsent(use: (String?) -> T): T = synchronized(profileAppsLock) {
+        use(prefs.getString(PROFILE_APPS_REVISION, null))
+    }
+
+    // Make the final check and queue operation atomic with a local consent change.
+    internal fun publishProfileApps(revision: String, publish: () -> Boolean): Boolean =
+        withProfileAppsConsent { it == revision && publish() }
 
     // General › Charging limit alert: 0 is off, else the battery percentage to alert at.
     internal var chargeLimit: Int

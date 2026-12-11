@@ -211,7 +211,10 @@ function setupIpc(ctx) {
       return ctx.phone && ctx.phone.bridge ? ctx.phone.bridge.listCameras() : [];
     },
     phoneOpenApp(arg) {
-      if (arg && typeof arg.id === 'string') ctx.phoneViews.openApp(arg.id.slice(0, 200), String(arg.name || '').slice(0, 100));
+      if (arg && Object.hasOwn(arg, 'profile')) {
+        return ctx.phoneViews.openProfileApp?.(ctx.phoneViews.profileRow(arg)) ?? false;
+      }
+      if (typeof arg?.id === 'string' && /^[\w.]{1,200}$/.test(arg.id)) ctx.phoneViews.openApp(arg.id, String(arg.name || '').slice(0, 100));
     },
     phoneAppInfo(arg) {
       require('../shared/phone-app-info.js').openPhoneAppInfo(ctx.phone, arg);
@@ -225,6 +228,13 @@ function setupIpc(ctx) {
     // Right-click on a phone app: open it, or keep it in the Dock (phoneview.js).
     phoneAppMenu(arg) {
       if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;
+      if (Object.hasOwn(arg, 'profile')) {
+        const request = ctx.phoneViews.profileRow?.(arg);
+        if (request) Menu.buildFromTemplate([
+          { label: t('Open in a Window'), click: () => ctx.phoneViews.openProfileApp(request) },
+        ]).popup();
+        return;
+      }
       const name = String(arg.name || arg.id).slice(0, 100);
       Menu.buildFromTemplate([
         { label: t('Open in a Window'), click: () => ctx.phoneViews.openApp(arg.id, name) },
@@ -926,6 +936,7 @@ function setupIpc(ctx) {
   registerSessionCheck(ipcMain, ctx.getControlWindow, () => directSession(ctx.server), controlURL);
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  const fromCurrentControl = (event) => fromControl(event) && event.sender === ctx.getControlWindow?.()?.webContents;
   ipcMain.handle('videoHandoff', (event, request) => {
     if (!fromControl(event)) return { ok: false };
     return require('../shared/video-handoff.js').sendVideo(ctx.server, request);
@@ -1040,8 +1051,10 @@ function setupIpc(ctx) {
   for (const [name, fn] of Object.entries(actions)) {
     ipcMain.on(name, (event, arg) => {
       if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
+      if ((name === 'phoneOpenApp' || name === 'phoneAppMenu') && arg && Object.hasOwn(arg, 'profile')
+          && !fromCurrentControl(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
+      if (name === 'iosSign' && !fromCurrentControl(event)) return;
       fn(arg);
     });
   }

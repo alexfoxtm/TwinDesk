@@ -11,6 +11,7 @@ const { EventEmitter } = require('events');
 const { randomUUID } = require('crypto');
 const P = require('../shared/protocol.js');
 const { ingressOf } = require('../shared/hub-route.js');
+const { acceptProfiles, findProfileApp, identLive, makeIdent } = require('../shared/app-window-ident.js');
 
 const T = P.T;
 const CONNECT_WAIT_MS = 8000; // an invited phone that doesn't say hello by then isn't coming
@@ -24,6 +25,7 @@ const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os);
 // A routed message can explicitly name no authorized ingress. Its primary socket is not evidence.
 const socketOf = (ctx) => ctx && Object.hasOwn(ctx, 'conn') ? ctx.conn : ctx?.ws;
 const appVersion = (version) => typeof version === 'string' && /^[a-f0-9]{64}$/.test(version);
+const isProfileRevision = (value) => typeof value === 'string' && value.length === 32 && /^[a-f0-9]+$/.test(value);
 const logId = (id) => typeof id === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(id) ? id : '-';
 const logRequestId = (id) => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id : '-';
 const clearAppTimers = (session) => {
@@ -34,9 +36,9 @@ const clearAppTimers = (session) => {
 };
 
 class Phone extends EventEmitter {
-  constructor({ server, raw, discovery, pairing }) {
+  constructor({ server, raw, discovery, pairing, profileInventory = false }) {
     super();
-    Object.assign(this, { server, raw, discovery, pairing });
+    Object.assign(this, { server, raw, discovery, pairing, profileInventory });
     this.info = null; // phone.info
     this.infoId = null;
     this.adb = null; // adb.state
@@ -44,6 +46,7 @@ class Phone extends EventEmitter {
     this.appsDeviceId = null; // the phone whose current session listed this.apps (the grid and App info check it)
     this.appsCache = null; // shown again only after the same authenticated pairing returns
     this.appsSession = null;
+    this.profileApps = null;
     this.assets = 0; // bumps when the wallpaper or the app list changed (the window fetches them: assetsView)
     this.connecting = null; // {id, name, timer}
     this.message = '';
@@ -65,7 +68,7 @@ class Phone extends EventEmitter {
     server.on('transport', () => this._syncApps());
     server.route?.onState?.(() => this._syncApps()); // includes same-transport socket replacements
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws, bytes) => isPhone(ctx) && fn(m, ctx, ws, bytes));
-    on(T.PHONE_INFO, (m, ctx) => {
+    on(T.PHONE_INFO, (m, ctx, ws) => {
       if (ctx.os === P.OS.IOS && (this.server.route
         ? !ctx.conn || ctx.deviceId !== this.server.current?.deviceId
         : ctx !== this.server.current)) return;
@@ -82,6 +85,16 @@ class Phone extends EventEmitter {
         // This app's version and what it can do without wireless debugging (shared/phonemodes.js caps): an older app sends neither.
         app: str(m.app, 40), caps: Array.isArray(m.caps) ? m.caps.filter((c) => typeof c === 'string').slice(0, 50).map((c) => c.slice(0, 40)) : [],
       };
+      const s = this.profileInventory && this._appsFor(ctx, ws);
+      if (s && s.pair && s.requireRequestId && !s.route) {
+        const revision = Number.isInteger(m.sdk) && m.sdk >= 35 && this.info.caps.includes('apps.profiles') &&
+          isProfileRevision(m.profileRevision) ? m.profileRevision : null;
+        if (revision !== s.profileRevision) {
+          s.profileRevision = revision;
+          // Keep the first paired request on its original frame gate and deadline.
+          if (!(s.status === 'loading' && s.deferred && !s.requested)) this._beginApps(s, false);
+        }
+      }
       if (wallpaper !== ((prev && prev.wallpaper) || '')) this.assets++;
       this.emit('info', this.info);
       this.emit('change');
@@ -119,7 +132,8 @@ class Phone extends EventEmitter {
         if (!s.requestId || m.requestId !== s.requestId) return reject('request-id-mismatch');
       } else if (!s.requested && (!s.allowUnsolicited || (ws || ctx.ingress) !== s.owner)) return reject('unsolicited');
       const hasApps = Array.isArray(m.apps);
-      const unchanged = s.pair && this.appsCache?.pair === s.pair && this.appsCache.version === m.version;
+      const unchanged = !s.requestedProfileRevision && s.pair && this.appsCache?.pair === s.pair &&
+        appVersion(m.version) && this.appsCache.version === m.version;
       if (!hasApps && !unchanged) return reject('missing-inventory');
       clearAppTimers(s);
       s.waitingForFrame = false;
@@ -131,7 +145,19 @@ class Phone extends EventEmitter {
           id: a.id, name: str(a.name, 100) || a.id,
           icon: typeof a.icon === 'string' && a.icon.startsWith('data:image/png;base64,') && a.icon.length < 60000 ? a.icon : '',
         })).sort((a, b) => a.name.localeCompare(b.name));
-        this.appsCache = s.pair && appVersion(m.version) ? { pair: s.pair, version: m.version, apps: this.apps } : null;
+        this.appsCache = s.pair && appVersion(m.version)
+          ? { pair: s.pair, version: s.requestedProfileRevision ? undefined : m.version, apps: this.apps } : null;
+      }
+      if (s.profileRevision && s.requestedProfileRevision === s.profileRevision &&
+          m.profileRevision === s.profileRevision && Array.isArray(m.profiles)) {
+        const profiles = acceptProfiles(m.profiles);
+        for (const profile of profiles) {
+          for (const app of profile.apps) Object.freeze(app);
+          Object.freeze(profile.apps);
+          Object.freeze(profile);
+        }
+        this.profileApps = Object.freeze({ device: s.id, pair: s.pair, revision: s.profileRevision,
+          requestId: s.requestId, profiles: Object.freeze(profiles) });
       }
       // A version-only confirmation of the cached catalog publishes eligibility too.
       this.assets++;
@@ -146,6 +172,7 @@ class Phone extends EventEmitter {
     if (s.status === 'loading') console.info(`[phone-apps] inventory cancelled reason=route-changed requestId=${logRequestId(s.requestId)} device=${logId(s.id)} epoch=${s.epoch ?? '-'}`);
     clearAppTimers(s);
     this.appsSession = null;
+    this.profileApps = null;
     this.appsDeviceId = null;
     this.apps = [];
     this.assets++;
@@ -167,7 +194,32 @@ class Phone extends EventEmitter {
 
   _liveApps(s, c = this._appsConnection()) {
     return !!s && s === this.appsSession && !!c && c.owner === s.owner && c.auth === s.auth &&
-      c.route === s.route && c.id === s.id && c.epoch === s.epoch;
+      c.route === s.route && c.id === s.id && c.epoch === s.epoch && c.auth.appsPair === s.pair;
+  }
+
+  // A fresh snapshot is a new authority even if it has the same rows.
+  profileApp(inventory, ident, expected) {
+    const s = this.appsSession;
+    if (!this.profileInventory || !inventory || inventory !== this.profileApps || !s?.profileRevision || inventory.revision !== s.profileRevision || !this._liveApps(s) ||
+        !ident?.profile || !identLive(ident, s.auth)) return null;
+    return findProfileApp(inventory, ident, expected);
+  }
+
+  profileRequest(inventory, pkg, profile, posterUser = null) {
+    if (!inventory || typeof profile !== 'string') return null;
+    const ident = makeIdent({ device: inventory.device, pair: inventory.pair, profile, pkg });
+    const app = this.profileApp(inventory, ident);
+    if (!app) return null;
+    const kind = inventory.profiles.find((row) => row.key === profile).kind;
+    return Object.freeze({ inventory, ident, kind, comp: app.comp, posterUser });
+  }
+
+  // A toast can use only the catalog that authorized its explicit origin at posting time.
+  profileNotification(message, origin, posterUser, ctx, ws) {
+    const s = this._appsFor(ctx, ws);
+    const inventory = this.profileApps;
+    if (origin.kind !== 'profile' || !s || s.route || !inventory || message.profileRevision !== inventory.revision) return null;
+    return this.profileRequest(inventory, message.app, origin.key, posterUser);
   }
 
   _syncApps() {
@@ -182,7 +234,7 @@ class Phone extends EventEmitter {
       this.assets++;
       const previousOwner = previous?.auth === c.auth && previous.requested && previous.status !== 'ready' ? previous.owner : null;
       const s = this.appsSession = { ...c, pair, requireRequestId: c.auth.appsRequestId === true,
-        allowUnsolicited: c.auth !== previous?.auth, previousOwner };
+        allowUnsolicited: c.auth !== previous?.auth, previousOwner, profileRevision: null };
       this._beginApps(s, !!pair);
     }
     this.emit('change');
@@ -211,7 +263,12 @@ class Phone extends EventEmitter {
 
   _beginApps(s, deferred) {
     clearAppTimers(s);
-    Object.assign(s, { status: 'loading', attempts: 0, requested: false, requestId: null, waitingForFrame: false, deferred });
+    if (this.profileApps) {
+      this.profileApps = null;
+      this.assets++;
+    }
+    Object.assign(s, { status: 'loading', attempts: 0, requested: false, requestId: null,
+      requestedProfileRevision: null, waitingForFrame: false, deferred });
     if (!deferred) return this._requestApps(s);
     s.deadline = setTimeout(() => this._requestApps(s), APPS_DEADLINE_MS);
     s.deadline.unref?.();
@@ -232,9 +289,11 @@ class Phone extends EventEmitter {
     s.allowUnsolicited = false;
     s.requestId = randomUUID();
     s.attempts++;
-    const version = s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
+    const profileRevision = s.requestedProfileRevision = s.profileRevision;
+    const version = !profileRevision && s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
     const compact = s.attempts === APPS_ATTEMPTS;
-    const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}) };
+    const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}),
+      ...(profileRevision ? { profiles: true, profileRevision } : {}) };
     const route = s.route ? 'mesh' : 'direct';
     const via = ['ble', 'ip', 'usb'].includes(target.transport) ? target.transport : 'other';
     console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))} requestId=${msg.requestId} compact=${compact} device=${logId(s.id)} platform=${target.os} route=${route}/${via} epoch=${s.epoch ?? '-'}`);
@@ -273,7 +332,9 @@ class Phone extends EventEmitter {
     const s = this.appsSession;
     if (!this._liveApps(s) || deviceId !== s.id) return false;
     if (s.status !== 'loading') {
+      const hadProfiles = this.profileApps !== null;
       this._beginApps(s, false);
+      if (hadProfiles) this.emit('change');
       this.emit('change');
     }
     return true;

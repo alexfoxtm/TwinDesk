@@ -4,6 +4,7 @@
 const P = require('./protocol.js');
 
 function openPhoneAppInfo(phone, request) {
+  if (request && Object.hasOwn(request, 'profile')) return;
   const pkg = request?.package;
   if (typeof pkg !== 'string' || pkg.length > 200 ||
       !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(pkg)) return;

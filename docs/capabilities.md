@@ -12,6 +12,10 @@ wireless debugging), instead of offering something that won't work.
 This page goes with the wire protocol in [protocol.md](protocol.md). New capabilities are added here
 in the same change that adds them to the code.
 
+Mac Direct recognizes `apps.profiles` in `phone.info` for a separate, pairing-scoped Android
+inventory. Android keeps the capability off until [profile windows](profile-windows.md) pass
+native acceptance. Mac profile launches are also disabled. The existing Apps grid uses the personal inventory.
+
 ## Versions
 
 | What | Where | Value now |

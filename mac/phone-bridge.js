@@ -241,6 +241,19 @@ class PhoneBridge extends EventEmitter {
     return epoch === this._epoch && isPhone(this.server.current) && this.server.current.deviceId === this._boundId;
   }
 
+  // Pin both the authenticated Direct peer and the live ADB control generation.
+  captureProfileRoute(peer) {
+    const { adb, serial, control, via, _epoch } = this;
+    const outbound = () => this.server.outbound ? this.server.outbound(peer) : peer?.ws;
+    const socket = outbound();
+    const live = () => this._currentPhone(peer) && peer.authed === true && !peer.released &&
+      socket?.readyState === 1 && !socket.detached && !socket.released && outbound() === socket &&
+      this._epoch === _epoch && this.state === 'ready' && this.adb === adb && this.serial === serial &&
+      this.via === via && this.control === control && control.serial === serial && control.adb === adb && !control.closed;
+    // The manual debugging override can select an adb device without proving its phone identity.
+    return serial && control && !process.env.TWINDESK_ADB_SERIAL && live() ? Object.freeze({ adb, serial, live }) : null;
+  }
+
   // Buttons, keys, a map pan and the hover the old phone was still holding. The up and the
   // hover exit go out through whatever is driving it now, and only then does that path drop.
   _releaseInput() {

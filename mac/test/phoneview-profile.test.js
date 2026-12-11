@@ -1,0 +1,453 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Run from the root: node --test mac/test/phoneview-profile.test.js
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { readFileSync } = require('node:fs');
+const Module = require('node:module');
+const { resolve } = require('node:path');
+const { test } = require('node:test');
+const { pathToFileURL } = require('node:url');
+const { Phone } = require('../phone');
+const P = require('../../shared/protocol');
+const { COMMANDS } = require('../../shared/profile-launch');
+const { work, clone, users, trust } = require('../../shared/test/lib/profile-launch-fixtures');
+
+const pkg = 'com.fixture.chat';
+const comp = pkg + '/.Main';
+const revision = '1'.repeat(32);
+const later = '2'.repeat(32);
+const personal = [{ id: pkg, name: 'Personal Chat' }];
+const profiles = [ ['12', 'managed', 'Work Chat'], ['95', 'clone', 'Clone Chat'] ]
+  .map(([key, kind, name]) => ({ key, kind, state: 'ready', apps: [{ id: pkg, comp, name }] }));
+const show = [];
+const app = Object.assign(new EventEmitter(), { getLocale: () => 'en', focus() {} });
+const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
+let contextMenu;
+let lastDisplay = 6;
+
+class Window extends EventEmitter {
+  constructor() {
+    super();
+    this.webContents = Object.assign(new EventEmitter(), { send() {} });
+  }
+  loadFile() { setImmediate(() => { if (!this.closed) this.emit('ready-to-show'); }); }
+  isDestroyed() { return !!this.closed; }
+  isAlwaysOnTop() { return false; }
+  isMinimized() { return false; }
+  isVisible() { return !!this.visible; }
+  show() { this.visible = true; }
+  focus() { this.focused = true; }
+  // Electron: 'close' now, 'closed' after the page's beforeunload round trip. A prevented close
+  // leaves the window open, as a camera's does.
+  close() {
+    if (this.closing || this.closed) return;
+    this.closing = true;
+    const event = { defaultPrevented: false, preventDefault() { event.defaultPrevented = true; } };
+    this.emit('close', event);
+    if (event.defaultPrevented) { this.closing = false; return; }
+    setTimeout(() => { this.closed = true; this.emit('closed'); }, 5);
+  }
+}
+
+class Session extends EventEmitter {
+  constructor(adb, serial, opts) {
+    super();
+    Object.assign(this, { adb, serial, opts, displayId: ++lastDisplay, videoStarted: true });
+    this.log = [`INFO: New display: 1080x2400/420 (id=${this.displayId})`];
+  }
+  async start() {}
+  startApp() { this.packageStarts = (this.packageStarts || 0) + 1; }
+  simple() {}
+  stop() { this.closed = true; }
+}
+
+const electron = {
+  app, ipcMain, nativeImage: {}, globalShortcut: {}, BrowserWindow: Window,
+  screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1280, height: 900 }, scaleFactor: 2 }) },
+  Menu: { buildFromTemplate(items) { contextMenu = items; return { popup() {} }; } },
+  Notification: class extends EventEmitter {
+    static isSupported() { return true; }
+    show() { show.push(this); }
+    close() { this.emit('close'); }
+  },
+};
+
+const load = Module._load;
+Module._load = function (id, ...args) {
+  if (id === 'electron') return electron;
+  if (id === './scrcpy') return { Session, ACTION: {}, TYPE: {} };
+  if (id === './dockstub') return { DockStub: class {
+    constructor(info, fire) { Object.assign(this, { info, fire }); }
+    menu() {}
+    stop() { this.stopped = true; }
+  } };
+  return load.call(this, id, ...args);
+};
+const { Notifs } = require('../notifs');
+const { PhoneBridge } = require('../phone-bridge');
+const { PhoneViews } = require('../phoneview');
+const { setupIpc } = require('../ipc');
+test.after(() => { Module._load = load; });
+
+const main = readFileSync(require.resolve('../main'), 'utf8');
+const clickAt = main.indexOf('  svc.notifs.profileRequest =');
+const wire = (svc, peer, hud) => {
+  assert.notEqual(clickAt, -1);
+  const end = main.indexOf('\n  });', clickAt);
+  assert.ok(end > clickAt);
+  new Function('svc', 'peer', 'hud', 'P', main.slice(clickAt, end + '\n  });'.length))(svc, peer, hud, P);
+};
+
+async function eventually(assertion) {
+  let error;
+  for (let i = 0; i < 50; i++) {
+    try { return assertion(); } catch (err) { error = err; }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw error;
+}
+
+function fixture(t, profileWindows = true) {
+  const peer = new EventEmitter();
+  let pair = 'notif-pair';
+  const current = peer.current = {
+    deviceId: 'fixture-phone', ws: { readyState: 1 }, os: P.OS.ANDROID, authed: true,
+    pairId: pair, appsPair: 'apps-pair', appsRequestId: true,
+  };
+  const requests = [];
+  const peerMessages = [];
+  peer.outbound = (c) => c === peer.current ? c.ws : null;
+  peer.send = (_c, m) => !!requests.push(m);
+  peer.sendToClient = (m) => !!peerMessages.push(m);
+  const phone = new Phone({ server: peer, pairing: {}, profileInventory: true });
+  const settings = { phone: { keepPanelOff: false }, notifs: { receive: true } };
+  const commands = [];
+  const bridge = Object.assign(Object.create(PhoneBridge.prototype), {
+    server: peer, serial: 'fixture-adb', _boundId: current.deviceId, _epoch: 1, state: 'ready',
+    embeddedAdb: { active: false }, getSettings: () => settings, _tellPhone() {}, _sound() {},
+  });
+  const notes = [];
+  bridge.on('popup', (_mode, note) => notes.push(note));
+  bridge.adb = { shell: async (serial, command) => {
+    commands.push({ serial, command });
+    const refusal = await bridge.intercept?.(command);
+    if (refusal) return refusal;
+    const user = Number(/--user (10|11)\b/.exec(command)?.[1] || 10);
+    const out = command === COMMANDS.current ? '0'
+      : command === COMMANDS.users ? users(work, clone)
+      : command === COMMANDS.trust ? trust(10) + '\n' + trust(11).split('\n').at(-1)
+      : command.startsWith('cmd package resolve-activity ') ? comp
+      : (command.startsWith(`am start --user ${user} --display `) || command.startsWith('am start --display ')) && command.endsWith(comp)
+        ? 'Starting: Intent { cmp=' + comp + ' }' : null;
+    return out == null ? { code: 1, out: '' } : { code: 0, out };
+  } };
+  bridge.control = { adb: bridge.adb, serial: bridge.serial, tap() {} };
+  const phoneViews = new PhoneViews({ phone, bridge, server: peer, ...(profileWindows ? { profileWindows: true } : {}), getSettings: () => settings,
+    pairLive: (id, lifetime) => id === current.deviceId && lifetime === pair });
+  const notifs = new Notifs({ server: peer, helper: new EventEmitter(), getSettings: () => settings });
+  if (clickAt !== -1) wire({ notifs, phone, phoneViews }, peer, { show: (_mode, note) => notes.push(note) });
+  const controlURL = pathToFileURL(resolve(__dirname, '../control.html')).href;
+  const control = { webContents: { mainFrame: { url: controlURL } } };
+  const actions = setupIpc({ settings, phoneViews, pushState() {}, server: peer, state: { connect: {} },
+    getControlWindow: () => control });
+  const send = (type, message, context = current, socket = current.ws) => peer.emit(`t:${type}`, message, context, socket);
+  peer.emit('client', current);
+  const catalog = (profileRevision) => {
+    send(P.T.PHONE_INFO, { sdk: 35, maker: 'Xiaomi', caps: ['apps.profiles'], profileRevision });
+    send(P.T.SCREEN_POLICY, { accept: true });
+    send(P.T.PHONE_APPS_READY, {});
+    send(P.T.PHONE_APPS, { requestId: requests.at(-1).requestId, profileRevision, apps: personal, profiles });
+  };
+  catalog(revision);
+  const selection = (profile) => ({ id: pkg, profile, profileSnapshot: phone.profileApps?.requestId });
+  const post = (profileRevision = revision, user = 10, context = current, socket = current.ws) => {
+    send(P.T.NOTIF, { id: `${user}|${pkg}|1|null|10001`, app: pkg, title: 'Fixture notification',
+      user: 'other', profile: '12', profileRevision }, context, socket);
+    return show.at(-1);
+  };
+  t.after(() => { phoneViews.shutdown(); ipcMain.removeAllListeners(); });
+  return { actions, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, selection,
+    setPair(lifetime) { pair = lifetime; }, settings };
+}
+
+test('Direct keeps personal, work and clone windows distinct through open, reuse, Dock close and reopen', async (t) => {
+  const f = fixture(t);
+  const { actions, phoneViews, commands } = f;
+  actions.phoneOpenApp({ id: pkg, name: 'Personal Chat' });
+  const personal = [...phoneViews.views.values()][0];
+  await eventually(() => assert.ok(commands.some(({ command }) => command.startsWith('am start --display '))));
+  f.settings.phone.keepPanelOff = true;
+  const workNotice = f.post();
+  assert.equal(Object.hasOwn(f.phone.assetsView(), 'profileApps'), false);
+  workNotice.emit('click');
+  const workView = await eventually(() => {
+    const v = [...phoneViews.views.values()].find((v) => v.appIdent?.profile === '12');
+    assert.ok(v?.profileReady);
+    return v;
+  });
+  actions.phoneAppMenu(f.selection('95'));
+  assert.deepEqual(contextMenu.map((item) => item.label), ['Open in a Window']);
+  const cloneView = await contextMenu[0].click();
+  await eventually(() => assert.ok(cloneView.profileReady));
+  assert.equal(await actions.phoneOpenApp(f.selection('12')), workView);
+  assert.equal(workView.win.focused, true);
+  assert.deepEqual([...phoneViews.stubs.values()].map((stub) => stub.info.id).sort(),
+    [`phone:${pkg}`, `phone:${pkg}#12`, `phone:${pkg}#95`]);
+  const oldWorkStub = [...phoneViews.stubs.values()].find((stub) => stub.info.id.endsWith('#12'));
+  const reopened = await phoneViews.reopenProfile(workView);
+  await eventually(() => assert.ok(reopened.profileReady));
+  oldWorkStub.fire('quit');
+  assert.equal(reopened.win.closed, undefined);
+  await eventually(() => assert.ok(workView.win.closed && workView.session.closed));
+  assert.equal(reopened.appIdent, workView.appIdent);
+  [...phoneViews.stubs.values()].find((stub) => stub.info.id.endsWith('#95')).fire('quit');
+  await eventually(() => assert.equal(cloneView.win.closed, true));
+  assert.equal(personal.win.closed, undefined);
+  assert.deepEqual(commands.filter(({ command }) => command.startsWith('am start ')).map(({ command }) => command), [
+    `am start --display ${personal.session.displayId} --windowingMode 1 -n ${comp}`,
+    `am start --user 10 --display ${workView.session.displayId} --windowingMode 1 -n ${comp}`,
+    `am start --user 11 --display ${cloneView.session.displayId} --windowingMode 1 -n ${comp}`,
+    `am start --user 10 --display ${reopened.session.displayId} --windowingMode 1 -n ${comp}`,
+  ]);
+  assert.ok(commands.every(({ serial }) => serial === 'fixture-adb'));
+  assert.equal(f.peerMessages.some(({ t }) => t === P.T.PHONE_WAKE), false);
+  assert.equal([workView, cloneView, reopened].some((v) => v.lockedAppDisplay || v.session.packageStarts), false);
+  f.catalog(later);
+  await eventually(() => assert.ok(reopened.win.closed));
+  assert.equal(personal.win.closed, undefined);
+});
+
+for (const scope of ['Android', 'Mac']) {
+  test(`${scope} Close cancels an in-flight profile preflight`, async (t) => {
+    const f = fixture(t);
+    const workView = await f.actions.phoneOpenApp(f.selection('12'));
+    await eventually(() => assert.ok(workView.profileReady));
+    const gate = Promise.withResolvers();
+    let entered = false;
+    f.bridge.intercept = (command) => {
+      if (command !== COMMANDS.current) return;
+      entered = true;
+      return gate.promise;
+    };
+    const pending = f.actions.phoneOpenApp(f.selection(scope === 'Android' ? '95' : '12'));
+    await eventually(() => assert.ok(entered));
+    const sibling = scope === 'Mac' ? f.actions.phoneOpenApp(f.selection('95')) : null;
+    if (scope === 'Android') f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, f.current.ws);
+    else workView.win.close();
+    gate.resolve();
+    assert.ok((await pending) === false, 'the request held across Close was cancelled');
+    await eventually(() => assert.equal(workView.win.closed, true));
+    if (!sibling) assert.equal(f.phoneViews.views.size, 0);
+    const fresh = await (sibling ?? f.actions.phoneOpenApp(f.selection('95')));
+    await eventually(() => assert.ok(fresh.profileReady));
+    assert.equal(f.phoneViews.views.size, 1);
+    assert.deepEqual(f.commands.filter(({ command }) => command.startsWith('am start ')).map(({ command }) => command), [
+      `am start --user 10 --display ${workView.session.displayId} --windowingMode 1 -n ${comp}`,
+      `am start --user 11 --display ${fresh.session.displayId} --windowingMode 1 -n ${comp}`,
+    ]);
+  });
+}
+
+test('Mac Close retires an older concurrent open of the same profile, not a fresh one', async (t) => {
+  const f = fixture(t);
+  const gate = Promise.withResolvers();
+  let held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const older = f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(held));
+  const newer = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(newer.profileReady));
+  const starts = f.commands.filter(({ command }) => command.startsWith('am start ')).length;
+  assert.equal(starts, 1);
+  newer.win.close();
+  gate.resolve();
+  assert.equal(await older, false, 'the open that started before the Close was retired');
+  await eventually(() => assert.equal(newer.win.closed, true));
+  await eventually(() => assert.equal(f.phoneViews.views.size, 0));
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, starts);
+  const fresh = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(fresh.profileReady));
+  assert.equal(f.phoneViews.views.size, 1);
+});
+
+test('A click that replaces a same-identity window whose session ended still opens a usable window', async (t) => {
+  const f = fixture(t);
+  const first = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(first.profileReady));
+  first.session.closed = true; // the session ended; its window has not finished closing
+  const second = await f.actions.phoneOpenApp(f.selection('12'));
+  assert.ok(second && typeof second === 'object' && second !== first);
+  assert.ok(second.profileLaunch.live(), 'the replacement is not retired by the window it replaces');
+  await eventually(() => assert.ok(f.phoneViews._profileUsable(second)));
+});
+
+test('reopenProfile keeps its replacement when the old window finishes closing during preflight', async (t) => {
+  const f = fixture(t);
+  const workView = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(workView.profileReady));
+  const gate = Promise.withResolvers();
+  let held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const pending = f.phoneViews.reopenProfile(workView);
+  await eventually(() => assert.ok(held));
+  await new Promise((resolve) => setTimeout(resolve, 20)); // the old window's 'closed' lands now
+  gate.resolve();
+  const reopened = await pending;
+  assert.ok(reopened && typeof reopened === 'object', 'reopen returned a view');
+  await eventually(() => assert.ok(reopened.profileReady));
+  assert.equal(f.phoneViews.views.size, 1);
+});
+
+test('Keep panel off retries a black profile window without retiring the replacement', async (t) => {
+  const f = fixture(t);
+  const workView = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(workView.profileReady));
+  workView.started = true;
+  workView.session.videoStarted = false; // started with no video: a black window
+  f.settings.phone.keepPanelOff = true;
+  f.phoneViews.panelPreferenceChanged();
+  await eventually(() => {
+    const views = [...f.phoneViews.views.values()];
+    assert.equal(views.length, 1);
+    assert.ok(views[0] !== workView && f.phoneViews._profileUsable(views[0]));
+  });
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, 2);
+});
+
+test('Android Close from the fallback socket cancels a profile open; an unrelated socket does not', async (t) => {
+  const f = fixture(t);
+  const alt = { readyState: 1 };
+  f.current.alt = alt;
+  let gate = Promise.withResolvers();
+  let held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const first = f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(held));
+  f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, { readyState: 1 });
+  gate.resolve();
+  const firstView = await first;
+  await eventually(() => assert.ok(firstView?.profileReady));
+
+  gate = Promise.withResolvers();
+  held = false;
+  f.bridge.intercept = (command) => {
+    if (command !== COMMANDS.current || held) return;
+    held = true;
+    return gate.promise;
+  };
+  const pending = f.actions.phoneOpenApp(f.selection('95'));
+  await eventually(() => assert.ok(held));
+  f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, alt);
+  gate.resolve();
+  assert.equal(await pending, false);
+  await eventually(() => assert.equal(f.phoneViews.views.size, 0));
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, 1);
+});
+
+test('profile open and menu IPC require the current control window and its control page', async (t) => {
+  const f = fixture(t);
+  const { webContents } = f.control;
+  const frame = webContents.mainFrame;
+  const other = { mainFrame: { ...frame } };
+  const selection = f.selection('12');
+  const denied = [
+    { sender: other, senderFrame: other.mainFrame },
+    { sender: webContents, senderFrame: { ...frame } },
+  ];
+  contextMenu = null;
+  for (const event of denied) {
+    ipcMain.emit('phoneOpenApp', event, selection);
+    ipcMain.emit('phoneAppMenu', event, selection);
+  }
+  frame.url = 'about:blank';
+  const event = { sender: webContents, senderFrame: frame };
+  ipcMain.emit('phoneOpenApp', event, selection);
+  ipcMain.emit('phoneAppMenu', event, selection);
+  assert.deepEqual([f.commands.length, contextMenu], [0, null]);
+
+  frame.url = other.mainFrame.url;
+  ipcMain.emit('phoneOpenApp', event, selection);
+  await eventually(() => assert.ok([...f.phoneViews.views.values()][0]?.profileReady));
+  ipcMain.emit('phoneAppMenu', event, selection);
+  assert.deepEqual(contextMenu.map((item) => item.label), ['Open in a Window']);
+});
+
+test('Direct fails closed before launch on stale, denied, wrong-user or disabled routes', async (t) => {
+  const f = fixture(t);
+  const { actions, phoneViews, commands, current, bridge } = f;
+  // A forged ingress and a contradictory notification key cannot confer authority.
+  f.post(revision, 10, { ...current }, current.ws).emit('click');
+  assert.equal(commands.length, 0);
+  f.post(revision, 11).emit('click');
+  await eventually(() => assert.equal(commands.filter(({ command }) => command.includes('resolve-activity')).length, 1));
+  assert.equal(phoneViews.views.size, 0);
+
+  const staleToast = f.post();
+  const staleSelection = f.selection('12');
+  actions.phoneAppMenu(staleSelection);
+  const staleMenu = contextMenu[0];
+  f.catalog(later);
+  staleToast.emit('click');
+  assert.equal(await actions.phoneOpenApp(staleSelection), false);
+  assert.equal(await staleMenu.click(), false);
+
+  const count = commands.length;
+  ipcMain.emit('phoneOpenApp', {}, f.selection('12'));
+  assert.equal(await actions.phoneOpenApp(f.selection('not-a-profile')), false);
+  await actions.phoneOpenApp({ id: pkg, profile: null });
+  assert.equal(commands.length, count);
+  assert.equal(phoneViews.views.size, 0);
+
+  const proceed = Promise.withResolvers();
+  let reads = 0;
+  bridge.intercept = (command) => {
+    if (command === COMMANDS.current && ++reads === 2) return proceed.promise;
+  };
+  const view = await actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.equal(reads, 2));
+  phoneViews.close(view.id);
+  proceed.resolve();
+  await eventually(() => assert.ok(view.session.closed));
+  assert.equal(commands.some(({ command }) => command.startsWith('am start ')), false);
+
+  bridge.intercept = (command) => {
+    if (command.startsWith('am start ')) return { code: 1, out: '', err: 'SecurityException: not allowed' };
+  };
+  const denied = await actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(denied.win.closed));
+  assert.equal(denied.session.packageStarts, undefined);
+  assert.equal(f.notes.at(-1).key, "The phone's work policy doesn't allow opening this app from a computer.");
+
+  bridge.intercept = null;
+  const active = await actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(active.profileReady));
+  const sibling = await actions.phoneOpenApp(f.selection('95'));
+  await eventually(() => assert.ok(sibling.profileReady));
+  f.setPair('forgotten');
+  phoneViews.closeStaleProfiles(); // the pairing-store event calls this while the socket is still open
+  await eventually(() => assert.ok(active.win.closed && sibling.win.closed));
+  await eventually(() => assert.equal(phoneViews.views.size, 0));
+  assert.equal(phoneViews.stubs.size, 0);
+  assert.equal(await actions.phoneOpenApp(f.selection('12')), false);
+
+  const disabled = fixture(t, false);
+  const before = disabled.commands.length;
+  assert.equal(await disabled.actions.phoneOpenApp(disabled.selection('12')), false);
+  disabled.post().emit('click');
+  assert.equal(disabled.commands.length, before);
+  assert.equal(disabled.phoneViews.views.size, 0);
+});

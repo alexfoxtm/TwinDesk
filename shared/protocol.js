@@ -281,9 +281,9 @@
       PHONE_DBG: 'phone.dbg', // {req, grant, op: 'files' | 'read', name?, from?, len?}
       PHONE_DBG_RES: 'phone.dbg.res', // {req, grant, op, files? | name?, from?, len?, size?, data? | error?}
       PHONE_INFO: 'phone.info', // phone->Mac {model, maker, sdk, release, battery?, charging?, plugged? (Android only: on a charger even when Android reports NOT_CHARGING; missing or not a boolean uses the charging check, as does a computer that alerts on the limit and does not know the field; a computer from before the limit alert does not alert), chargeLimit? (Android only: the saved limit, 0 is off; absent, 0, or outside 1–100 never alerts; a computer from before the limit alert does not alert), colors: ['#rrggbb'], wallpaper?: data URL (small JPEG), display?: {w, h, rot, dpi, id} (the display the pointer is on: DeX's external one while DeX is on, else the tablet's; id names it), app? (versionName), caps?: ['mirror.native', …] (what it can do without wireless debugging; an older app sends none)}
-      PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone {version?, requestId?, compact?}
+      PHONE_APPS_LIST: 'phone.apps.list', // Mac->phone {version?, requestId?, compact?, profiles?}
       PHONE_APP_INFO: 'phone.app.info', // computer->Android {package}: open system App info
-      PHONE_APPS: 'phone.apps', // phone->Mac {version?, requestId?, apps?}; apps omitted if the version matches
+      PHONE_APPS: 'phone.apps', // phone->Mac {version?, requestId?, apps?, profiles?}; profile replies are full snapshots
       PHONE_APPS_READY: 'phone.apps.ready', // negotiated: current viewer presented its first frame
       PHONE_POINTER: 'phone.pointer', // Mac->phone {on, x?, y?}: where the Mac's pointer is while it drives the phone (the app draws it)
       // Driving the phone without wireless debugging (shared/phoneinput.js): the phone applies the input itself

@@ -111,6 +111,7 @@ test('App info sends only the listed package to the Android phone shown in the g
   info.onclick();
   assert.deepEqual(sent, [{ t: 'phone.app.info', package: 'com.example.notes' }]);
 
+  UI.api.phoneAppInfo({ deviceId: 'fixture', package: 'com.example.notes', profile: '12' });
   for (const item of grid.children.slice(2)) {
     const [, invalidInfo] = buttonsOf(item);
     invalidInfo.onclick();
@@ -123,7 +124,7 @@ test('App info sends only the listed package to the Android phone shown in the g
   server.current = { deviceId: 'fixture', os: 'android' };
   assets.deviceId = 'other';
   info.onclick();
-  assert.equal(sent.length, 1, 'invalid, unlisted and stale or non-Android targets send nothing');
+  assert.equal(sent.length, 1, 'profile, invalid, unlisted, stale and non-Android requests send nothing');
 });
 
 test('Mesh inventory names the connected phone, so its Apps grid can send App info', () => {

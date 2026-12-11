@@ -37,12 +37,13 @@ const has = (dir) => fs.existsSync(path.join(dir, 'Contents', 'Info.plist'));
 
 // Builds (or reuses) the bundle for one app; returns the executable path, or null.
 // keep: Add to Dock (~/Applications); otherwise the kept bundle if there is one, else a temporary one.
-async function bundle({ id, name, icon }, keep = false) {
-  if (!fs.existsSync(STUB)) return null;
-  const hash = crypto.createHash('sha1').update(String(id)).digest('hex').slice(0, 10);
+async function bundle({ id, name, icon, transientGroup }, keep = false) {
+  if ((transientGroup && keep) || !fs.existsSync(STUB)) return null;
+  const hash = crypto.createHash('sha1').update(String(transientGroup || id)).digest('hex').slice(0, 10);
   const safe = String(name || 'PC app').replace(/[/:\\]/g, '-').slice(0, 60);
   const kept = bundleDir(APPS_DIR, id, safe, hash);
-  const dir = keep || (has(kept) && fs.existsSync(path.join(kept, 'Contents', KEPT))) ? kept : bundleDir(TEMP_DIR, id, safe, hash);
+  const dir = transientGroup ? path.join(TEMP_DIR, `${safe} ${hash}.app`)
+    : keep || (has(kept) && fs.existsSync(path.join(kept, 'Contents', KEPT))) ? kept : bundleDir(TEMP_DIR, id, safe, hash);
   const exe = path.join(dir, 'Contents', 'MacOS', 'dockstub');
   const stamp = crypto.createHash('sha1').update([id, name, icon || '', fs.statSync(STUB).mtimeMs, 'r7'].join('|')).digest('hex');
   const stampFile = path.join(dir, 'Contents', 'macshare-stamp');

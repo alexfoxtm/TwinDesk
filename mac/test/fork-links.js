@@ -172,11 +172,12 @@ function exercise(mesh) {
     assert.deepEqual(seen, [['phone', 'com.example.app', 'Example']], `${label} opens the phone app`);
 
     // A profile window's Dock id is phone:<package>#<serial>: it never opens the personal copy and
-    // never turns PC apps on (Increment 1 has no profile windows).
+    // never turns PC apps on.
     clear();
     ctx.settings.papps.on = false;
     assert.equal(open(fork + 'pc-app/phone%3Acom.example.app%2312'), true, `${label} claims a profile phone id`);
     assert.deepEqual(seen, [], `${label} opens nothing for a profile phone id`);
+    if (!mesh) assert.equal(hudNotes.at(-1)?.[1].key, "This phone can't open this kind of app in a window.");
     assert.equal(ctx.settings.papps.on, false, `${label} does not turn PC apps on`);
     ctx.settings.papps.on = true;
 

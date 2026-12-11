@@ -503,6 +503,8 @@ class Notifs(core: Core) : Feature(core) {
 
     // From NotifListener: a new notification on this phone.
     fun posted(sbn: StatusBarNotification) {
+        // A missing or retired grant stays ineligible for this notification, even if a catalog arrives during the read.
+        val profileGrant = core.apps.captureNotificationProfile()
         if (MessageChat.isApp(sbn.packageName)) forgetMessageReply(sbn.key)
         if (CompanionApproval.holdNotifications(core.ctx)) return
         runCatching { chatPosted(sbn) }
@@ -586,8 +588,7 @@ class Notifs(core: Core) : Feature(core) {
             Proto.T.NOTIF, "id" to sbn.key.take(200), "app" to pkg, "appName" to appName,
             "title" to title.take(300), "subtitle" to out.subtitle.take(200),
             "body" to text.take(1000), "at" to sbn.postTime,
-            // The Mac opens the app only for "own": a work or cloned app's notification never
-            // opens the personal copy. A Mac from before this field ignores it (docs/capabilities.md).
+            // A work or cloned app's notification never opens the personal copy.
             "user" to notifUser(sbn.user, android.os.Process.myUserHandle()),
         ).apply {
             if (chatsWanted && !hide && !out.redacted && plan.includeSensitive && core.hub.messagesOn &&
@@ -629,7 +630,7 @@ class Notifs(core: Core) : Feature(core) {
             payload.remove("messagePeer")
             payload.remove("messageAt")
         }
-        if (!commit(plan) || !core.link.sendFor(captured.marker, payload)) {
+        if (!core.apps.sendNotification(captured.marker, payload, sbn.user, pkg, profileGrant) { commit(plan) }) {
             forgetActions(sbn.key, captured.marker)
             return releaseClaim()
         }
