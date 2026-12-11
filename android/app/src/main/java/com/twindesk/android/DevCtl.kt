@@ -140,7 +140,7 @@ class DevCtl(core: Core) : Feature(core) {
                 refreshWatch()
                 core.changed()
                 main.post {
-                    core.pcMedia.computerVolumeChanged()
+                    core.pcMedia.computerVolumeChanged(m, !asking)
                     onComputer?.invoke()
                 }
             }
@@ -178,7 +178,8 @@ class DevCtl(core: Core) : Feature(core) {
     }
 
     // The computer's output may have moved on its own since its last dev.state (it only polls while
-    // recently asked). Ask for a fresh one before stepping from it; the waiter steps on its reply.
+    // recently asked). Ask for a fresh one before stepping from it; the waiter steps on the first
+    // frame without ask, which every desktop version reads from the output.
     fun refreshComputer() {
         main.post { sendState(ask = true) }
     }

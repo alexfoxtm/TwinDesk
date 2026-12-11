@@ -84,9 +84,88 @@ class PcMediaVolumeTest {
         assertEquals(listOf(0.65), volumeFrames(socket).map { it.getDouble("level") })
     }
 
-    private fun report(core: Core, level: Double) {
-        core.dev.write("computer", JSONObject("""{"volume":$level,"can":{"volume":true}}"""))
-        core.pcMedia.computerVolumeChanged()
+    @Test fun replayWhileWaitingIsNotABaseline() = withMedia { core, socket ->
+        // A replay with nothing waiting sends nothing.
+        report(core, 0.9, ask = true)
+        assertTrue(volumeFrames(socket).isEmpty())
+        // A read 90% is the baseline the tap waits for.
+        report(core, 0.9)
+        socket.frames.clear()
+        core.pcMedia.control("volumeDown")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
+        // The replay of the same 90% is not a reading: the waiting tap stays silent.
+        report(core, 0.9, ask = true)
+        assertTrue(volumeFrames(socket).isEmpty())
+        // The fresh 10% answers the tap at 5%.
+        report(core, 0.1)
+        assertEquals(listOf(0.05), volumeFrames(socket).map { it.getDouble("level") })
+    }
+
+    @Test fun replayStoredAfterTheAnswerIsNotUsed() = withMedia { core, socket ->
+        report(core, 0.9)
+        socket.frames.clear()
+        core.pcMedia.control("volumeDown")
+        shadowOf(Looper.getMainLooper()).idle()
+        // The fresh 10% answer is stored first and the 90% replay right after it, before either
+        // posted block runs. The waiting tap must step from the frame it waited for, not from the
+        // stored replay.
+        core.dev.onMessage("dev.state", frame(0.1))
+        core.dev.onMessage("dev.state", frame(0.9, ask = true))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0.05), volumeFrames(socket).map { it.getDouble("level") })
+    }
+
+    @Test fun unechoedTargetYieldsToADifferentReading() = withMedia { core, socket ->
+        // From 50%, Volume up sends 55%.
+        core.pcMedia.control("volumeUp")
+        report(core, 0.5)
+        assertEquals(listOf(0.55), volumeFrames(socket).map { it.getDouble("level") })
+        // A second 50% report is the baseline the chain stepped from, not its echo: the chain ends.
+        report(core, 0.5)
+        // Ten quiet minutes later a real 10% arrives, then a down tap waits for a fresh report.
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(10))
+        report(core, 0.1)
+        socket.frames.clear()
+        core.pcMedia.control("volumeDown")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
+        // The fresh 10% answers it at 5%.
+        report(core, 0.1)
+        assertEquals(listOf(0.05), volumeFrames(socket).map { it.getDouble("level") })
+    }
+
+    @Test fun silentTargetExpires() = withMedia { core, socket ->
+        core.pcMedia.control("volumeUp")
+        report(core, 0.5)
+        assertEquals(listOf(0.55), volumeFrames(socket).map { it.getDouble("level") })
+        // Five seconds after the send the chain is no baseline: the tap waits instead of chaining.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(5_000L + 1_000))
+        socket.frames.clear()
+        core.pcMedia.control("volumeDown")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
+        report(core, 0.1)
+        assertEquals(listOf(0.05), volumeFrames(socket).map { it.getDouble("level") })
+    }
+
+    @Test fun waitingTapExpires() = withMedia { core, socket ->
+        report(core, 0.9)
+        socket.frames.clear()
+        core.pcMedia.control("volumeDown")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
+        // Eight seconds after the first press the waiting tap is dropped: the late 10% sends nothing.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(8_000L + 1_000))
+        report(core, 0.1)
+        assertTrue(volumeFrames(socket).isEmpty())
+    }
+
+    private fun frame(level: Double, ask: Boolean = false): JSONObject =
+        JSONObject("""{"volume":$level,"can":{"volume":true},"asks":1${if (ask) ""","ask":true""" else ""}}""")
+
+    private fun report(core: Core, level: Double, ask: Boolean = false) {
+        core.dev.onMessage("dev.state", frame(level, ask))
         shadowOf(Looper.getMainLooper()).idle()
     }
 
