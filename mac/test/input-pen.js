@@ -27,10 +27,15 @@ function fixture() {
 // in.mm: the pen on the event, and the stroke's earlier samples sent first, in order.
 {
   const f = fixture();
-  f.send({ t: 'in.mm', x: 0.5, y: 0.5, pen: { p: 0.5, tx: 10, ty: 0, c: true }, pts: [[0.1, 0.2, 0.3, 5, -5], [2, 0.4]] });
+  f.send({
+    t: 'in.mm', x: 0.5, y: 0.5, pen: { p: 0.5, tx: 10, ty: 0, c: true },
+    pts: [[0.1, 0.2, 0.3, 5, -5], [2, 0.4], [0.3, 0.2, -1], [0.4, 0.2, 2]],
+  });
   assert.deepStrictEqual(f.events(), [
     { t: 'in.mm', x: 0.1, y: 0.2, pen: { ...TOUCHING, p: 0.3, tx: 5, ty: -5 } },
     { t: 'in.mm', x: 1, y: 0.4, pen: TOUCHING },
+    { t: 'in.mm', x: 0.3, y: 0.2, pen: { ...TOUCHING, p: 0 } },
+    { t: 'in.mm', x: 0.4, y: 0.2, pen: { ...TOUCHING, p: 1 } },
     { t: 'in.mm', x: 0.5, y: 0.5, pen: TOUCHING },
   ]);
 }
