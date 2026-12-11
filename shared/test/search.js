@@ -72,9 +72,25 @@ assert.ok(/if Page\.phoneTabs\(core, search: NavOrder\.searchButton\)\.contains\
 assert.ok(!/Page\.bottom\.contains\(p\)/.test(sw), 'Search does not select a tab the bar may not draw');
 // The peer filter comes before the saved count, so a page the phone cannot do does not take a slot.
 const tabsSource = sw.slice(sw.indexOf('static func phoneTabs'), sw.indexOf('var tabTitle'));
-assert.ok(tabsSource.lastIndexOf('!core.peerMode || peerShows($0, core.peer)') < tabsSource.indexOf('.prefix(min(s.bar, limit))'),
-  'the phone tab set drops what the peer cannot do before it takes a saved slot');
 assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone tab set keeps the default bar order');
+// Run the saved branch's own pipeline rather than matching its text. Overview, a saved Unlock the
+// phone cannot do, Connection, then two more pages, with a two-slot bar: Connection keeps the
+// second slot. Dropping the peer filter, filtering after the saved count, or ignoring the saved
+// count each changes the tabs and fails here.
+{
+  const saved = (tabsSource.match(/return Array\((NavOrder\.ordered\(\)[^\n]*)\)/) || [])[1];
+  assert.ok(saved, 'the phone tab set counts from the saved bar order');
+  // Only the syntax differs from Swift: the same filter, the same prefix and the same min.
+  const js = saved.replace('NavOrder.ordered()', 'pages')
+    .replace(/\.filter \{/g, '.filter((p) =>').replace(/\}/g, ')')
+    .replace(/\.prefix\(/g, '.slice(0, ').replace(/\bmin\(/g, 'Math.min(').replace(/\$0/g, 'p');
+  const pages = ['overview', 'unlock', 'connection', 'receive', 'files'].map((name) => ({ name, shown: () => true }));
+  const core = { peerMode: true, peer: {} };
+  const peerShows = (p) => p.name !== 'unlock'; // A computer page: a saved opt-in does not give it to a phone.
+  const tabs = new Function('pages', 'core', 'peerShows', 's', 'limit', `return ${js};`)(pages, core, peerShows, { bar: 2 }, 5);
+  assert.deepStrictEqual(tabs.map((p) => p.name), ['overview', 'connection'],
+    'a two-slot bar keeps Connection when a hidden Unlock is saved before it');
+}
 
 
 // Overview and Connection share OverviewPage. A row that renders only when connection is true is
