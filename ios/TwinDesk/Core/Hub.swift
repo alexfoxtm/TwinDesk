@@ -120,16 +120,6 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "media.save": if mediaOn { save((m["ids"] as? [String]) ?? []) }
         case "media.delete": if mediaOn { delete((m["ids"] as? [String]) ?? []) }
         case "fs.list": if filesOn { work.async { self.core.send(self.fsList(m)) } }
-        case "fs.do":
-            if filesOn {
-                // Bound to this permission period and session: the reply goes only to the session
-                // that asked, and a Move does nothing once either has changed.
-                let session = core.link.sessionID
-                let ticket = filesConsent.ticket(session: session)
-                work.async {
-                    if let out = self.fsDo(m, ticket: ticket) { self.core.link.send(out, session: session) }
-                }
-            }
         case "fs.save": if filesOn { fsSave((m["paths"] as? [String]) ?? []) }
         case "fs.expect": if filesOn { fsExpect(m.str("batch", max: 64), m.str("path", max: 1000)) }
         default: return false
@@ -495,10 +485,22 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         return out
     }
 
+    // fs.do from the session Core validated. The reply goes only to that session (Link drops it
+    // once the session has changed), and a Move runs only while its consent ticket holds.
+    func onFsDo(_ m: JSON, session: UUID) {
+        guard filesOn else { return }
+        let ticket = filesConsent.ticket(session: session)
+        work.async {
+            if let out = self.fsDo(m, ticket: ticket) { self.core.link.send(out, session: session) }
+        }
+    }
+
     // mkdir {path (the folder), name} | rename {path (the item), name} | move {path (the item), to (the folder)} | delete {path (the folder), paths}.
     // nil: a queued Move whose Files consent or session ended; nothing ran and nothing is replied.
     private func fsDo(_ m: JSON, ticket: FsMove.Consent.Ticket?) -> JSON? {
         let a = m.str("a", max: 20), path = m.str("path", max: 1000)
+        // A Move whose session or Files consent ended before it was taken: no check, no reply.
+        if !FsMove.answers(a, ticket: ticket) { return nil }
         func done(_ ok: Bool, _ error: String, _ folder: String, _ name: String? = nil) -> JSON {
             var o = msg("fs.done", ["ref": m.str("ref", max: 60), "ok": ok, "path": folder])
             if !error.isEmpty { o["error"] = error }

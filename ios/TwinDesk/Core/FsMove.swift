@@ -8,6 +8,10 @@ enum FsMove {
     // This app answers fs.do move. The computer shows Move to… only when it hears this (shared/phonehub.js).
     static let supported = true
 
+    // A Move without a live consent ticket is not looked at and not answered: Hub returns before its
+    // path or destination checks. Every other fs.do op is answered as usual.
+    static func answers(_ a: String, ticket: Consent.Ticket?) -> Bool { a != "move" || ticket != nil }
+
     enum Plan: Equatable {
         case move(from: URL, to: URL, parent: String)
         // name: the item's name for a localized "Couldn’t move {name}", when the message takes one.

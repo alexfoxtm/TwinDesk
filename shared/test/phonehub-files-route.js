@@ -22,12 +22,15 @@ function fixture(os = P.OS.IOS) {
     outbound: () => ctx.ws,
     sendToClient: (m) => sent.push(m),
   });
-  const hub = new PhoneHub({ server, getSettings: () => ({ hub: { files: true, media: true } }), save() {} });
+  const settings = { hub: { files: true, media: true } };
+  const hub = new PhoneHub({ server, getSettings: () => settings, save() {} });
   server.emit('client', ctx);
   const state = (files, ws = ctx.ws, c = ctx) => server.emit(`t:${T.HUB_STATE}`,
     { t: T.HUB_STATE, files, media: { perm: 'ok' }, calls: { perm: 'none' }, messages: { perm: 'none' } }, c, ws);
   const move = () => !!(hub.state && hub.state.files && hub.state.files.move);
-  return { sent, primary, fallback, ctx, server, hub, state, move };
+  const policies = () => sent.filter((m) => m.t === T.HUB_POLICY).length;
+  const moves = () => sent.filter((m) => m.t === T.FS_DO && m.a === 'move');
+  return { sent, primary, fallback, ctx, server, hub, state, move, policies, moves, settings };
 }
 
 // Only the current outbound socket may advertise Move.
@@ -108,3 +111,94 @@ function fixture(os = P.OS.IOS) {
 }
 
 console.log('  resume: a replacement route is asked again; a delayed Move is refused');
+
+// Each case below runs on its own, so one failure does not hide the rest.
+let failed = 0;
+function block(name, fn) {
+  try { fn(); } catch (e) { failed += 1; console.error(`fail: ${name}: ${e.message}`); }
+}
+
+// An iPhone Move must name the phone and session its listing came from; the phone is not forwarded.
+block('iphone', () => {
+  const f = fixture();
+  f.state({ perm: 'ok', move: true });
+  assert.strictEqual(f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs1' }), false, 'an iPhone Move names its phone');
+  assert.strictEqual(f.moves().length, 0);
+  assert.strictEqual(f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs2', phone: { deviceId: 'iphone', session: 1 } }), true, 'the shown phone and session take it');
+  assert.strictEqual(f.moves().length, 1);
+  assert.ok(!('phone' in f.moves().at(-1)), 'the phone stays off the wire');
+  console.log('  iphone: a Move without its phone is refused');
+});
+
+// Two route changes before any answer: every newer socket is asked, not only the first.
+block('swaps', () => {
+  const f = fixture();
+  f.state({ perm: 'ok', move: true });
+  assert.strictEqual(f.policies(), 1);
+  f.ctx.ws = { readyState: 1 };
+  f.server.emit('transport', f.ctx);
+  assert.strictEqual(f.policies(), 2, 'the first replacement is asked');
+  f.ctx.ws = { readyState: 1 };
+  f.server.emit('transport', f.ctx);
+  assert.strictEqual(f.policies(), 3, 'the final replacement is asked while the first is outstanding');
+  assert.strictEqual(f.hub.filesAskedSocket, f.ctx.ws, 'the last ask went to the final socket');
+  console.log('  swaps: each newer route is asked');
+});
+
+// A late advertisement from a middle socket changes nothing; the final one is believed.
+block('late', () => {
+  const f = fixture();
+  f.state({ perm: 'ok', move: true });
+  const p2 = { readyState: 1 };
+  f.ctx.ws = p2;
+  f.server.emit('transport', f.ctx);
+  const p3 = { readyState: 1 };
+  f.ctx.ws = p3;
+  f.server.emit('transport', f.ctx);
+  f.state({ perm: 'ok', move: true }, p2); // the middle socket answers late
+  assert.strictEqual(f.move(), false, 'a middle socket cannot re-advertise Move');
+  assert.strictEqual(f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs1', phone: { deviceId: 'iphone', session: 1 } }), false, 'Move is still refused');
+  f.state({ perm: 'ok', move: true }, p3);
+  assert.strictEqual(f.move(), true, 'the final socket advertises Move');
+  assert.strictEqual(f.hub.filesMoveSocket, p3);
+  assert.strictEqual(f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs2', phone: { deviceId: 'iphone', session: 1 } }), true, 'then it is dispatched');
+  console.log('  late: a middle socket is ignored, the final one is believed');
+});
+
+// The first connection never answered: a replacement is still asked.
+block('unanswered', () => {
+  const f = fixture();
+  assert.strictEqual(f.policies(), 1);
+  f.ctx.ws = { readyState: 1 };
+  f.server.emit('transport', f.ctx);
+  assert.strictEqual(f.policies(), 2, 'the replacement is asked even when the first never answered');
+  console.log('  unanswered: the replacement is asked');
+});
+
+// An unchanged socket is not asked again, a Galaxy is asked nothing extra, and Files off stops it.
+block('quiet', () => {
+  const same = fixture();
+  same.state({ perm: 'ok', move: true });
+  const before = same.policies();
+  same.server.emit('transport', same.ctx);
+  assert.strictEqual(same.policies(), before, 'the same socket is not asked again');
+
+  const galaxy = fixture(P.OS.ANDROID);
+  const galaxyBefore = galaxy.policies();
+  galaxy.ctx.ws = { readyState: 1 };
+  galaxy.server.emit('transport', galaxy.ctx);
+  galaxy.ctx.ws = { readyState: 1 };
+  galaxy.server.emit('transport', galaxy.ctx);
+  assert.strictEqual(galaxy.policies(), galaxyBefore, 'a Galaxy is asked nothing extra');
+
+  const off = fixture();
+  off.settings.hub.files = false;
+  const offBefore = off.policies();
+  off.ctx.ws = { readyState: 1 };
+  off.server.emit('transport', off.ctx);
+  assert.strictEqual(off.policies(), offBefore, 'Files off: no policy');
+  assert.strictEqual(off.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs1' }), false, 'and no Move');
+  console.log('  quiet: unchanged, Galaxy and Files off ask nothing extra');
+});
+
+if (failed) process.exitCode = 1;

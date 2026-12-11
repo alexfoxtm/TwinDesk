@@ -602,6 +602,8 @@ final class Core: ObservableObject, LinkEvents {
                 _ = self.mesh.onMessage(t, m)
                 return
             }
+            // fs.do answers only the session it came in on: Hub gets that validated ID, not a reread.
+            if t == "fs.do", let session { self.hub.onFsDo(m, session: session); return }
             for f in self.features where f.onMessage(t, m) { return }
         }
     }

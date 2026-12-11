@@ -36,7 +36,8 @@ UI.tab({
     const chosen = new Set(); // names in cwd
     let anchor = null; // last plain-selected name in cwd for Shift-click range
     let confirmDelete = false;
-    let editing = null; // { a, name } for the inline rename or move field
+    let editing = null; // { a, name, owner } for the inline rename or move field
+    let owner = null; // {deviceId, session} the open listing was asked from: its rows and any open field belong to it
     let refs = 0;
 
     function clearSelection() {
@@ -61,7 +62,11 @@ UI.tab({
     // What's chosen: Save, Rename and Move (one), Delete (asks once more).
     const selText = el('span', { class: 'hint' });
     const saveBtn = UI.button(tr('Save'), () => save([...chosen]), 'small primary');
-    const editChosen = (a) => { editing = { a, name: [...chosen][0] }; paint(); };
+    const editChosen = (a) => {
+      if (a === 'move' && !owner) return; // a Move names the listing's phone and session: none open, none to name
+      editing = { a, name: [...chosen][0], owner };
+      paint();
+    };
     const renameBtn = UI.button(tr('Rename'), () => editChosen('rename'), 'small');
     const moveBtn = UI.button(tr('Move to…'), () => editChosen('move'), 'small');
     const deleteBtn = UI.button(tr('Delete'), () => {
@@ -146,6 +151,7 @@ UI.tab({
     // The phone and session this page is showing: a Move carries it, so a delayed one is refused by
     // a replacement phone instead of acting on its same-named item.
     const phoneOf = () => (UI.state && UI.state.hub ? { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session } : null);
+    const ownerKey = (o) => (o ? `${o.deviceId}\n${o.session}` : '');
     const act = (m) => UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
 
     function open(path) {
@@ -154,6 +160,7 @@ UI.tab({
       asking = path;
       clearSelection();
       newRow.hidden = true;
+      owner = phoneOf(); // the rows this listing returns, and any field opened on them, belong to it
       UI.hubAsk({ t: 'fs.list', path, hidden });
       paint();
     }
@@ -237,11 +244,14 @@ UI.tab({
           if (editing !== edit) return;
           if (ok && moving) {
             const to = input.value;
+            // The listing's phone and session are still the ones this page shows: a Move is bound to
+            // them, not to whichever phone is current when Enter is pressed.
+            if (ownerKey(edit.owner) !== ownerKey(phoneOf())) { editing = null; paint(); return; }
             // The capability or the item may have changed since the field opened: check both now.
             if (!moveAllowed() || !chosen.has(it.name)) { editing = null; paint(); return; }
             if (to.length > 1000 || to.includes('..') || /[\\\u0000-\u001f]/.test(to)
                 || (to && !to.split('/').some((part) => part.trim() && part !== '.'))) return input.focus();
-            act({ a: 'move', path: join(it.name), to, ...(phoneOf() ? { phone: phoneOf() } : {}) });
+            act({ a: 'move', path: join(it.name), to, phone: edit.owner });
             clearSelection();
           } else if (ok) {
             const name = input.value.trim();
@@ -364,6 +374,7 @@ UI.tab({
     UI.onDeviceChange(() => { // another device: its folders, from the top
       cwd = '';
       items = [];
+      owner = null;
       clearSelection();
       newRow.hidden = true;
       loaded = false;
@@ -398,6 +409,18 @@ UI.tab({
       browser.hidden = !ready;
       for (const control of fileControls) control.hidden = !ready;
       if (!ready) { loaded = false; return; }
+      // Another phone or session took this page (Mesh's newest phone, a reconnect): its rows and any
+      // open field belonged to the previous one. A resume keeps the session, so it keeps the listing.
+      const now = phoneOf();
+      if (owner && ownerKey(now) !== ownerKey(owner)) {
+        if (!now || now.deviceId !== owner.deviceId) cwd = ''; // another phone: from the top
+        owner = null;
+        items = [];
+        clearSelection();
+        newRow.hidden = true;
+        loaded = false; // listed again just below, or when the page is shown
+        paint();
+      }
       // An ordinary state render skips paint: repaint when the Move capability changed, so a
       // withdrawn one hides the button and retires an open move field before it can be submitted.
       const canMove = moveAllowed();

@@ -103,6 +103,7 @@ class PhoneHub extends EventEmitter {
     this.photoPolicyRoute = null;
     this.photoSavePeer = null;
     this.filesMoveSocket = null; // the outbound socket whose hub.state advertised files.move
+    this.filesAskedSocket = null; // the outbound socket last asked for (or that last sent) Files state
     this.call = null; // {state: 'ringing'|'offhook', number, name, photo, dir, since}
     this.ended = null; // the call that just ended {..., missed, at}
     this.unread = 0; // texts that came in since the Messages page was last looked at
@@ -178,7 +179,10 @@ class PhoneHub extends EventEmitter {
         },
         opens: !!m.opens,
       };
-      if (onCurrent) this.filesMoveSocket = this.state.files.move ? this.phoneSocket : null;
+      if (onCurrent) {
+        this.filesMoveSocket = this.state.files.move ? this.phoneSocket : null;
+        this.filesAskedSocket = this.phoneSocket;
+      }
       if (this.audio) this.audio.phone(this.state.bt.name);
       if (this.backup) this.backup.kick(true); // the phone says what it can: a pass, if backup is on
       this.emit('change');
@@ -252,17 +256,20 @@ class PhoneHub extends EventEmitter {
     return !!arrived && arrived === current;
   }
 
-  // The route was replaced (a resume moved the session to another socket): what the old one
-  // advertised no longer holds until the new one announces it.
+  // The route was replaced (a resume moved the session to another socket): what an old socket
+  // advertised no longer holds, and the socket in use now is asked, even while an earlier
+  // replacement's answer is still outstanding. Only an iPhone gates Move on this; a Galaxy
+  // needs no advertisement and gets no extra policy.
   filesRouteChanged() {
-    if (!this.state || !this.state.files || !this.state.files.move) return;
-    if (this.filesMoveSocket === this.phoneSocket) return;
-    this.state.files.move = false;
-    this.filesMoveSocket = null;
-    this.emit('change');
-    // The replacement socket says what it can: a resumed iPhone keeps the same session, so no new
-    // client event or hub.state comes by itself.
-    if (this.phone) this.policy();
+    const now = this.phoneSocket;
+    if (this.state?.files?.move && this.filesMoveSocket !== now) {
+      this.state.files.move = false;
+      this.filesMoveSocket = null;
+      this.emit('change');
+    }
+    if (!now || now === this.filesAskedSocket || this.phone?.os !== P.OS.IOS || !this.settings.files) return;
+    this.filesAskedSocket = now;
+    this.policy();
   }
 
   // A phone's session started (or this was loaded while one is connected).
@@ -280,6 +287,7 @@ class PhoneHub extends EventEmitter {
     this.hadHere = false;
     this.loadBackup(false);
     this.policy();
+    this.filesAskedSocket = this.phoneSocket;
     this.applyAudio();
     if (this.share) this.share.started();
     if (this.tether) this.tether.started();
@@ -301,6 +309,7 @@ class PhoneHub extends EventEmitter {
     this.photoPolicyRoute = null;
     this.photoSavePeer = null;
     this.filesMoveSocket = null;
+    this.filesAskedSocket = null;
     this.call = null;
     this.pulled = false;
     this.hadHere = false;
@@ -575,8 +584,10 @@ class PhoneHub extends EventEmitter {
           const to = phonePath(m.to);
           if (to == null) return;
           // A request delayed past a replacement phone/session is refused: the page names the one
-          // it was shown on. Android keeps its flag-free path (an older sender omits it).
-          if (m.phone !== undefined && !this.samePhone(m.phone)) return false;
+          // it was shown on. An iPhone Move must name the phone and session its listing came from
+          // (every sender of iPhone Move is this lane's renderer). Android keeps its flag-free path
+          // for an older sender.
+          if ((m.phone !== undefined || this.phone.os === P.OS.IOS) && !this.samePhone(m.phone)) return false;
           // The iPhone acts only while Move is advertised on the socket in use now, so a delayed
           // Enter cannot follow a replacement route to a same-named item there.
           if (this.phone.os === P.OS.IOS && (!this.state?.files?.move || this.filesMoveSocket !== this.phoneSocket)) return false;

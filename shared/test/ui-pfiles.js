@@ -264,6 +264,9 @@ function mountPfiles({ offline = false, kind = 'android', move = false } = {}) {
   };
 }
 
+const moveInput = (f) => f.list.children.flatMap((row) => row.querySelector('.text')?.children || [])
+  .find((node) => node.getAttribute('aria-label') === 'Move to');
+
 test('Move to acts on one chosen item and accepts the storage top as a destination', () => {
   const f = mountPfiles();
   f.deliverList('', [{ name: 'Inbox', dir: true }]);
@@ -579,4 +582,123 @@ test('Phone Files settings stay reachable offline and over Bluetooth, and an imp
   assert.equal(main.querySelector('.import-card').querySelector('.label').textContent, 'Importing into Imports');
   assert.equal(f.browser.hidden, false);
   assert.deepEqual(f.asked, [{ t: 'fs.list', path: '', hidden: false }]);
+});
+
+test('Another phone takes the page: its rows and open Move field are dropped, and it is listed from the top', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  assert.ok(moveInput(f));
+  const asks = f.asked.length;
+  f.state.hub.deviceId = 'phone-2';
+  f.state.hub.session = 3;
+  f.render();
+  assert.equal(moveInput(f), undefined, 'the field belonged to the old phone');
+  assert.equal(f.rows().length, 0, 'the old rows are gone');
+  assert.deepEqual(f.asked.slice(asks), [{ t: 'fs.list', path: '', hidden: false }], 'the new phone is listed from the top');
+  assert.ok(!f.asked.some((m) => m.t === 'fs.do'), 'nothing was sent');
+});
+
+test('Enter after the phone changed without a render sends no Move and retires the field', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  const input = moveInput(f);
+  assert.ok(input);
+  f.state.hub.deviceId = 'phone-2';
+  f.state.hub.session = 3;
+  input.value = 'Docs';
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.ok(!f.asked.some((m) => m.t === 'fs.do'), 'no Move for the new phone');
+  assert.equal(moveInput(f), undefined, 'the field is retired');
+});
+
+test('A new session on the same phone drops the listing and its field but stays in the folder', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  assert.ok(moveInput(f));
+  const asks = f.asked.length;
+  f.state.hub.session = 3;
+  f.render();
+  assert.equal(moveInput(f), undefined);
+  assert.equal(f.rows().length, 0);
+  assert.deepEqual(f.chosenNames(), []);
+  assert.deepEqual(f.asked.slice(asks), [{ t: 'fs.list', path: 'Inbox', hidden: false }], 'the same folder is listed again');
+});
+
+test('An unready render between two phones does not leave the old rows under the new one', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.rows().length, 1);
+  f.state.hub.connected = false;
+  f.render();
+  f.state.hub.connected = true;
+  f.state.hub.deviceId = 'phone-2';
+  f.state.hub.session = 3;
+  f.render();
+  assert.equal(f.rows().length, 0, 'the old rows are not shown under the new phone');
+  assert.equal(f.list.children[0].textContent, 'Loading…');
+});
+
+test('An ordinary render keeps the field bound to its listing owner', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'first.txt', dir: false }]);
+  f.clickNode(f.rowByName('first.txt').label);
+  f.clickNode(f.moveBtn);
+  f.render();
+  const input = moveInput(f);
+  assert.ok(input, 'the field is kept while the owner is unchanged');
+  input.value = 'Docs';
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  const m = f.asked.at(-1);
+  assert.equal(m.a, 'move');
+  assert.equal(m.path, 'Inbox/first.txt');
+  assert.equal(m.to, 'Docs');
+  assert.deepEqual(m.phone, { deviceId: 'phone-1', session: 1 });
+});
+
+test('The Move names the listing owner, not a later equal hub object', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  f.state.hub = { ...f.state.hub };
+  const input = moveInput(f);
+  assert.ok(input);
+  input.value = 'Docs';
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.deepEqual(f.asked.at(-1).phone, { deviceId: 'phone-1', session: 1 });
+});
+
+test('Android keeps its Move: Escape sends nothing and keeps the item chosen', () => {
+  const f = mountPfiles({ kind: 'android' });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('b.txt').label);
+  f.clickNode(f.moveBtn);
+  const input = moveInput(f);
+  input.value = 'Docs';
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Escape' }));
+  assert.ok(!f.asked.some((m) => m.t === 'fs.do'), 'Escape sends nothing');
+  assert.deepEqual(f.chosenNames(), ['b.txt'], 'the item stays chosen');
+  f.clickNode(f.moveBtn);
+  const again = moveInput(f);
+  again.value = 'Docs';
+  again._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/b.txt', to: 'Docs', phone: { deviceId: 'phone-1', session: 1 } });
 });

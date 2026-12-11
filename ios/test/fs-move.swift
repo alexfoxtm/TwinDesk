@@ -83,6 +83,12 @@ struct FsMoveTest {
         check(FsMove.destination(String(repeating: "a", count: 1001)) == .invalid, "an overlong destination is refused")
         check(FsMove.destination(String(repeating: "a", count: 1000)) == .path(String(repeating: "a", count: 1000)), "the limit itself is accepted")
 
+        // A Move without a live consent ticket is not looked at and not answered; other ops need none.
+        check(FsMove.answers("move", ticket: nil) == false, "a Move without a ticket is not answered")
+        let living = FsMove.Consent()
+        check(FsMove.answers("move", ticket: living.ticket(session: nil)) == true, "a Move with a live ticket is answered")
+        check(FsMove.answers("mkdir", ticket: nil), "mkdir needs no ticket")
+
         // Consent: a queued Move's ticket goes stale on Files off/on or a session change, and no
         // filesystem change runs after that.
         let consent = FsMove.Consent()

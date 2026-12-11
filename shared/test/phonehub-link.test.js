@@ -8,6 +8,7 @@ const assert = require('assert');
 const { EventEmitter } = require('events');
 const P = require('../protocol.js');
 const { hubLink } = require('../phonehub-link.js');
+const { PhoneHub } = require('../phonehub.js');
 const { Tether } = require('../tether.js');
 
 const T = P.T;
@@ -19,8 +20,8 @@ function fakePhones() {
   phones.activeId = null;
   phones.sent = [];
   Object.defineProperty(phones, 'current', { get: () => phones.conn.get(phones.activeId) || null });
-  phones.come = (id) => {
-    const ctx = { deviceId: id, name: id, os: P.OS.ANDROID };
+  phones.come = (id, ws, os = P.OS.ANDROID) => {
+    const ctx = { deviceId: id, name: id, os, ws };
     phones.conn.set(id, ctx);
     phones.emit('client', ctx);
   };
@@ -114,6 +115,29 @@ setImmediate(() => {
   phones.conn.set('A', third);
   link.refresh();
   assert.strictEqual(moved.length, 2, 'refresh notices a replacement socket too');
+
+  // Two same-ID socket swaps reported by refresh() while the first policy is outstanding: each
+  // replacement is asked, and the last ask goes to the final socket (production HubLink + PhoneHub).
+  const phones2 = fakePhones();
+  const sent2 = [];
+  const link2 = hubLink({
+    phones: phones2, ctxOf: (id) => phones2.conn.get(id) || null,
+    sendTo: (id, m) => sent2.push([id, m]), held: () => false, log: () => {},
+  });
+  const hub2 = new PhoneHub({ server: link2, getSettings: () => ({ hub: { files: true, media: false } }), save() {} });
+  phones2.activeId = 'A';
+  const p1 = { readyState: 1 };
+  phones2.come('A', p1, P.OS.IOS);
+  const policies2 = () => sent2.filter(([, m]) => m.t === T.HUB_POLICY).length;
+  assert.strictEqual(policies2(), 1, 'a client event asks once');
+  phones2.say('A', { t: T.HUB_STATE, files: { perm: 'ok', move: true }, media: { perm: 'ok' }, calls: { perm: 'none' }, messages: { perm: 'none' } });
+  phones2.conn.set('A', { ...phones2.conn.get('A'), ws: { readyState: 1 } });
+  link2.refresh();
+  assert.strictEqual(policies2(), 2, 'the first replacement is asked');
+  phones2.conn.set('A', { ...phones2.conn.get('A'), ws: { readyState: 1 } });
+  link2.refresh();
+  assert.strictEqual(policies2(), 3, 'the final replacement is asked while the first is outstanding');
+  assert.strictEqual(hub2.filesAskedSocket, phones2.conn.get('A').ws, 'the last ask went to the final socket');
 
   console.log('phonehub-link: ok');
 });
