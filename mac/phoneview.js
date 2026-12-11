@@ -50,6 +50,8 @@ class PhoneViews extends EventEmitter {
     this.appPanel = new AppPanel(bridge, server);
     this.views = new Map(); // id -> {id, kind, app, title, win, session, keys, size}
     this.stubs = new Map(); // package -> DockStub, while that app has a window here
+    this._shuttingDown = false; // terminal: only a recording's last parts may still arrive
+    this._ipcRetired = false;
     bridge.views = this;
     this.on('change', () => bridge._tellPhone()); // its Screen and Camera pages follow the windows here
     this.on('change', () => bridge._sound()); // a Native screen window with its sound takes the phone's own capture
@@ -131,6 +133,9 @@ class PhoneViews extends EventEmitter {
     this._ipcIn = (e, m) => {
       const v = [...this.views.values()].find((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender);
       if (!v || (v.ipadOwner && (v.ending || e.senderFrame !== e.sender.mainFrame))) return;
+      // After shutdown a closing window may still send its recording's last parts, which the saver
+      // writes before the window's closed event ends the file. Touches, keys and drags are dropped.
+      if (this._shuttingDown && !(m && m.t === 'rec')) return;
       if (m && m.t === 'dragOut') { this.mirrorDrag.drag(v.win.webContents); return; }
       if (this.saver.handle(v.id, m)) return;
       if (m && typeof m === 'object') this._input(v, m);
@@ -139,6 +144,7 @@ class PhoneViews extends EventEmitter {
     // Files dropped on a phone window go to the phone (its Downloads).
     this._ipcDrop = (e, paths) => {
       // Only this phone's windows: in Multi-device every phone has a PhoneViews listening here.
+      if (this._shuttingDown) return; // a file dropped on a quitting window is not sent
       if (![...this.views.values()].some((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender)) return;
       if (!Array.isArray(paths) || !paths.length || !this.server.current) return;
       const b = this.fileSend.sendBatch(paths.filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, 1000), 'send');
@@ -681,6 +687,7 @@ class PhoneViews extends EventEmitter {
       if (v.session) v.session.stop();
       this.saver.closed(id); // a recording keeps what it has
       this.views.delete(id);
+      if (this._shuttingDown && !this.views.size) this._retireIpc(); // the last window: nothing can arrive now
       this._stubs();
       this.emit('change');
     });
@@ -1247,13 +1254,22 @@ class PhoneViews extends EventEmitter {
   }
 
   shutdown() {
-    // Terminal: both quit paths call this once and never reuse the instance, so this instance's two
-    // IPC callbacks leave ipcMain. Every other PhoneViews keeps its own (Multi-device has one per phone).
-    ipcMain.removeListener('phoneview:in', this._ipcIn);
-    ipcMain.removeListener('phoneview:drop', this._ipcDrop);
+    // Terminal: both quit paths call this once and never reuse the instance. Input stops now, but
+    // this instance's two IPC callbacks stay until its last window has closed, so a recording
+    // running at quit still writes the parts the window sends while it tears down; the window's
+    // closed event ends the file. Every other PhoneViews keeps its own (Multi-device: one per phone).
+    this._shuttingDown = true;
     this.closeAll();
     for (const st of this.stubs.values()) st.stop();
     this.stubs.clear();
+    if (!this.views.size) this._retireIpc(); // nothing left that could deliver a part
+  }
+
+  _retireIpc() {
+    if (this._ipcRetired) return;
+    this._ipcRetired = true;
+    ipcMain.removeListener('phoneview:in', this._ipcIn);
+    ipcMain.removeListener('phoneview:drop', this._ipcDrop);
   }
 
   // ---- the Dock ----

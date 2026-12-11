@@ -31,6 +31,7 @@ class BrowserWindow extends EventEmitter {
   getMinimumSize() { return this.minimum; }
   setBounds(bounds) { this.bounds = bounds; }
   setAspectRatio(aspect, extra) { this.aspect = { aspect, extra }; }
+  close() {}
 }
 const electron = { app, screen, BrowserWindow, ipcMain: new EventEmitter() };
 const realLoad = Module._load;
@@ -40,7 +41,7 @@ Module._load = function (name, ...args) {
 const { PhoneViews } = require('../phoneview.js');
 after(() => { Module._load = realLoad; });
 
-function fixture({ reset = true } = {}) {
+function fixture({ reset = true, seeded = true } = {}) {
   // PhoneViews keeps the ipcMain it got at require time (mac/phoneview.js:18), so a new object
   // here would not reach it: clear the one it holds, so no listener carries over between fixtures.
   if (reset) electron.ipcMain.removeAllListeners();
@@ -55,18 +56,18 @@ function fixture({ reset = true } = {}) {
   const settings = { phone: {} };
   const views = new PhoneViews({ bridge, phone, server, getSettings: () => settings });
   const bounds = { x: 10, y: 20, width: 400, height: 760 };
-  const win = {
+  const win = Object.assign(new EventEmitter(), {
     isDestroyed: () => false, isFullScreen: () => false, isMaximized: () => false, close() {},
     webContents: new EventEmitter(),
     getBounds: () => ({ ...bounds }), setBounds: (next) => Object.assign(bounds, next),
-  };
+  });
   const resizes = [];
-  const session = { serial: bridge.serial, closed: false, resizeDisplay: (...size) => resizes.push(size) };
+  const session = { serial: bridge.serial, closed: false, stop() {}, resizeDisplay: (...size) => resizes.push(size) };
   const view = {
     id: 1, kind: 'app', win, session, size: { width: 800, height: 1440 }, stage: { w: 400, h: 720 },
     phoneAspect: 1080 / 2424, appPhoneOwner: { id: peer.deviceId, socket, serial: bridge.serial },
   };
-  views.views.set(1, view);
+  if (seeded) views.views.set(1, view);
   const info = (display, context = peer) => server.emit(`t:${T.PHONE_INFO}`, { display }, context);
   return { views, peer, bridge, phone, settings, bounds, session, view, resizes, info };
 }
@@ -235,26 +236,53 @@ test('stale sockets, other phones and stopped streams cannot reshape the app', (
   assert.deepEqual([f.bounds.width, f.bounds.height], [400, 760]);
 });
 
-test('terminal shutdown removes only its own ipc callbacks', () => {
-  const retired = fixture();
-  const live = fixture({ reset: false }); // the shared ipcMain now has both instances' callbacks
+test('terminal shutdown keeps only a recording tail until the last window closes', () => {
+  const retired = fixture({ seeded: false });
+  const live = fixture({ reset: false, seeded: false }); // the shared ipcMain now has both instances' callbacks
+  // A real open registers the window's closed handler, which is what retires the callbacks.
+  const open = (f) => {
+    f.views._start = async () => {};
+    f.views._stubs = () => {};
+    return f.views._open({ kind: 'app', app: 'fixture.app', title: 'Fixture', width: 400, height: 760 });
+  };
+  const retiredView = open(retired);
+  const liveView = open(live);
   const count = (name) => electron.ipcMain.listenerCount(name);
   assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
   const got = [];
+  const saved = [];
   retired.views._input = (v, m) => got.push(['retired', v.id, m]);
   live.views._input = (v, m) => got.push(['live', v.id, m]);
-  retired.views.saver.handle = () => false;
+  retired.views.saver.handle = (_id, m) => { saved.push(m); return m.t === 'rec'; };
   live.views.saver.handle = () => false;
+
+  const sender = { sender: retiredView.win.webContents };
   retired.views.shutdown();
-  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]);
-  retired.views.shutdown(); // a second terminal call must not take the live instance's
-  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]);
-  electron.ipcMain.emit('phoneview:in', { sender: retired.view.win.webContents }, { t: 'fixture' });
+  // The window is closing, not closed: its last recording parts still reach the saver, and
+  // nothing else from the shutting-down instance gets through.
+  electron.ipcMain.emit('phoneview:in', sender, { t: 'rec', id: 9, seq: 2, part: new Uint8Array([1, 2]) });
+  assert.deepEqual(saved, [{ t: 'rec', id: 9, seq: 2, part: new Uint8Array([1, 2]) }]);
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
   assert.deepEqual(got, []);
-  electron.ipcMain.emit('phoneview:in', { sender: live.view.win.webContents }, { t: 'fixture' });
-  assert.deepEqual(got, [['live', 1, { t: 'fixture' }]]);
+  electron.ipcMain.emit('phoneview:in', sender, { t: 'touch', action: 'down' });
+  electron.ipcMain.emit('phoneview:in', sender, { t: 'dragOut' });
+  electron.ipcMain.emit('phoneview:drop', sender, ['/tmp/fixture']);
+  assert.deepEqual(got, []);
+  retired.views.shutdown(); // a second terminal call changes nothing
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
+
+  retiredView.win.emit('closed'); // the last window: only now do the callbacks leave
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]);
+  electron.ipcMain.emit('phoneview:in', sender, { t: 'rec', id: 9, end: true });
+  assert.equal(saved.length, 1); // a part after closed has no window left to route it
+
+  electron.ipcMain.emit('phoneview:in', { sender: liveView.win.webContents }, { t: 'fixture' });
+  assert.deepEqual(got, [['live', liveView.id, { t: 'fixture' }]]);
   electron.ipcMain.emit('phoneview:in', { sender: new EventEmitter() }, { t: 'other' });
-  assert.deepEqual(got, [['live', 1, { t: 'fixture' }]]);
+  assert.deepEqual(got, [['live', liveView.id, { t: 'fixture' }]]);
+
   live.views.shutdown();
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]); // its own window is still open
+  liveView.win.emit('closed');
   assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [0, 0]);
 });
