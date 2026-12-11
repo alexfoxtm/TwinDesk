@@ -44,6 +44,7 @@ class Drop(core: Core) : Feature(core) {
         // A picture is read whole even when it is over MAX_FILE (a camera photo), up to this; more is too large.
         private const val MAX_PICTURE = 64 * 1024 * 1024
         private val IMAGE = Regex("^image/(png|jpe?g|gif|webp|bmp|heic)$")
+        private val LEADING_DOTS = Regex("^\\.+")
 
         // A picture as a JPEG of at most `max` bytes, as the iPhone does (ios/TwinDesk/Core/Drop.swift jpeg()):
         // the long side from 4096 down by a quarter at a time while it is at least 1024, quality 85, until it
@@ -363,7 +364,7 @@ class Drop(core: Core) : Feature(core) {
         return w
     }
 
-    private fun safeName(n: String) = n.take(200).replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").replace(Regex("^\\.+"), "_").trim().ifEmpty { "file" }
+    private fun safeName(n: String) = n.take(200).replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").replace(LEADING_DOTS, "_").trim().ifEmpty { "file" }
 
     // A receipt means the complete valid item is saved here. Reading it is independent.
     @Synchronized private fun acknowledge(items: List<Item>, owner: Owner) {
@@ -532,7 +533,9 @@ class Drop(core: Core) : Feature(core) {
                     // A picture over the limit, as the iPhone does: a JPEG that fits, else it can't be read.
                     bytes = jpeg(read) ?: run { bad.add(name); null } ?: continue
                     // Leave room for ".jpg" within safeName's 200 UTF-16 units and keep surrogate pairs whole.
+                    // Replace any leading dots exposed by trimming before the extension separator is added.
                     val stem = safeName(name.substringBeforeLast('.', name).take(196))
+                        .replace(LEADING_DOTS, "_")
                     var end = stem.length
                     while (end > 0 && stem[end - 1].isSurrogate() &&
                         (end < 2 || !Character.isSurrogatePair(stem[end - 2], stem[end - 1]))) {
