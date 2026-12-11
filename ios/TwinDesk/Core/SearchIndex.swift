@@ -54,6 +54,20 @@ enum SearchIndex {
         Entry(en: "Device name", title: { tr("Device name") }, k: "rename, name, computer name, phone name", page: "general", dir: ""),
         Entry(en: "Software update", title: { tr("Software update") }, k: "update, new version, upgrade, release, download", page: "about", dir: ""),
         Entry(en: "Help and feedback", title: { tr("Help and feedback") }, k: "report bug, support, github, issue, contact, version", page: "about", dir: ""),
+        // Each setting on the pages (found in the app’s own code), after the entries above.
+        Entry(en: "Nothing copied yet", title: { tr("Nothing copied yet") }, k: "", page: "overview", dir: ""),
+        Entry(en: "No notifications yet", title: { tr("No notifications yet") }, k: "", page: "overview", dir: ""),
+        Entry(en: "Paired", title: { tr("Paired") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Nearby", title: { tr("Nearby") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Can’t look for computers on this network", title: { tr("Can’t look for computers on this network") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Looking for computers…", title: { tr("Looking for computers…") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Pair a computer", title: { tr("Pair a computer") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Scan the computer’s QR code", title: { tr("Scan the computer’s QR code") }, k: "", page: "connection", dir: ""),
+        Entry(en: "USB cable", title: { tr("USB cable") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Not found on Wi-Fi yet", title: { tr("Not found on Wi-Fi yet") }, k: "", page: "connection", dir: ""),
+        Entry(en: "This device", title: { tr("This device") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Pair a Mac over Tailscale", title: { tr("Pair a Mac over Tailscale") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Files use the TwinDesk connection", title: { tr("Files use the TwinDesk connection") }, k: "", page: "connection", dir: ""),
     ]
 
     static let syn: [String: String] = [
