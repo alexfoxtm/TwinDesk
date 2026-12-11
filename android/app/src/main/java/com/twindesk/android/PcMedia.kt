@@ -27,9 +27,6 @@ class PcMedia(core: Core) : Feature(core) {
         private const val ID = 20
         private const val VOLUME_DOWN = "volumeDown"
         private const val VOLUME_UP = "volumeUp"
-        // The desktop only polls its output level while recently asked (shared/devctl.js). A report
-        // older than one poll interval plus margin may have changed on the computer since.
-        internal const val VOLUME_FRESH_MS = 65_000L
     }
 
     data class Now(
@@ -66,9 +63,9 @@ class PcMedia(core: Core) : Feature(core) {
     private var nowConnection: Any? = null
     private var volumeTarget: Double? = null
     // The last level sent (volumeTarget) stays the baseline while a report behind it arrives. A first
-    // step with no target needs a fresh report: a stale tap asks for one and waits for it instead of
-    // stepping five points from a level the computer may have left.
-    private var volumeLastAt = 0L
+    // step with no target never steps from the cached report: its age does not prove the level, since
+    // the computer can change locally right after any report and stops reporting unless recently
+    // asked. The tap asks for a fresh report and applies its waiting steps when that report arrives.
     private var pendingVolume: Int? = null
     private var pendingConnection: Any? = null
     private var volumeActionsShown = false
@@ -145,16 +142,20 @@ class PcMedia(core: Core) : Feature(core) {
                 if (next != target && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
                 return
             }
-            val reported = rawReportedVolume() ?: return
-            if (SystemClock.elapsedRealtime() - volumeLastAt > VOLUME_FRESH_MS) {
-                // Stale: no baseline. Ask for a fresh report and step from it when it arrives.
-                pendingVolume = direction
-                pendingConnection = connection
-                core.dev.refreshComputer()
+            rawReportedVolume() ?: return
+            // No sent level to chain from, and a report's age proves nothing: the desktop can be
+            // lowered locally after any report, including one from three seconds ago. Ask for a fresh
+            // report and send nothing until it arrives; a second tap while waiting adds to the steps.
+            val waiting = pendingVolume
+            if (waiting != null) {
+                val steps = waiting + direction
+                pendingVolume = steps.takeIf { it != 0 }
+                pendingConnection = if (pendingVolume == null) null else connection
                 return
             }
-            val next = nextComputerVolume(reported, direction) ?: return
-            if (next != reported && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
+            pendingVolume = direction
+            pendingConnection = connection
+            core.dev.refreshComputer()
             return
         }
         core.send(msg(Proto.T.PC_MEDIA_CTL, "a" to a))
@@ -177,24 +178,26 @@ class PcMedia(core: Core) : Feature(core) {
         return reportedComputerVolume(core.link.connected, level, state.optJSONObject("can")?.optBoolean("volume", level >= 0))
     }
 
-    private fun reportedVolume(): Double? {
-        val raw = rawReportedVolume() ?: return null
-        // With a level just sent, that target is the baseline for a quick second tap. A first step
-        // needs a fresh report instead.
-        if (volumeTarget != null) return raw
-        if (SystemClock.elapsedRealtime() - volumeLastAt > VOLUME_FRESH_MS) return null
-        return raw
+    // Apply the waiting taps, one five-point step at a time, to the fresh report.
+    private fun steppedComputerVolume(level: Double, steps: Int): Double? {
+        var at = level
+        var left = steps
+        while (left != 0) {
+            val direction = if (left > 0) 1 else -1
+            at = nextComputerVolume(at, direction) ?: return null
+            left -= direction
+        }
+        return at
     }
 
     internal fun computerVolumeChanged() {
-        volumeLastAt = SystemClock.elapsedRealtime()
         val reported = rawReportedVolume()
         val pending = pendingVolume
         val pendingConn = pendingConnection
         if (pending != null && reported != null && pendingConn != null &&
             pendingConn === core.link.sessionMarker() && nowConnection === pendingConn
         ) {
-            val next = nextComputerVolume(reported, pending)
+            val next = steppedComputerVolume(reported, pending)
             pendingVolume = null
             pendingConnection = null
             if (next != null && next != reported &&
@@ -209,7 +212,9 @@ class PcMedia(core: Core) : Feature(core) {
                 pendingConnection = null
             }
         }
-        if (session != null && volumeActionsShown != (reportedVolume() != null)) show()
+        // The buttons stay while the computer can do volume: an old report still asks for a fresh
+        // one when tapped, so its age is no reason to remove them.
+        if (session != null && volumeActionsShown != (rawReportedVolume() != null)) show()
     }
 
     internal fun notificationVolume(id: String?, action: String) {
@@ -286,7 +291,7 @@ class PcMedia(core: Core) : Feature(core) {
             .addAction(if (n.playing) act(android.R.drawable.ic_media_pause, tr("Pause"), "pause", 22) else act(android.R.drawable.ic_media_play, tr("Play"), "play", 22))
             .addAction(act(android.R.drawable.ic_media_next, tr("Next"), "next", 23))
             .setStyle(Notification.MediaStyle().setMediaSession(s.sessionToken).setShowActionsInCompactView(0, 1, 2))
-        volumeActionsShown = reportedVolume() != null
+        volumeActionsShown = rawReportedVolume() != null
         if (volumeActionsShown) {
             // Android 13+ reads the session actions; older releases read the notification actions.
             val id = checkNotNull(notificationId)

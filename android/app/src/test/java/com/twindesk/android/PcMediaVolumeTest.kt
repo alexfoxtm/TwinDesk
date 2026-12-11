@@ -17,11 +17,14 @@ import org.robolectric.shadows.ShadowSystemClock
 @Config(sdk = [34], manifest = Config.NONE)
 class PcMediaVolumeTest {
     @Test fun volumeActionsSendNormalizedComputerLevels() = withMedia { core, socket ->
+        // The first tap has no sent level to chain from: it asks for a fresh report and sends nothing.
         core.pcMedia.control("volumeDown")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
+        // The fresh 50% report answers it at 45%; a second tap before the next report chains to 50%.
+        report(core, 0.5)
         core.pcMedia.control("volumeUp")
-        val messages = socket.frames.map(::JSONObject)
-        assertEquals(listOf("dev.do", "dev.do"), messages.map { it.getString("t") })
-        assertEquals(listOf("volume", "volume"), messages.map { it.getString("do") })
+        val messages = volumeFrames(socket)
         assertEquals(listOf(0.45, 0.50), messages.map { it.getDouble("level") })
         assertTrue(messages.none { it.has("stream") })
     }
@@ -38,43 +41,58 @@ class PcMediaVolumeTest {
         assertTrue(replacement.frames.isEmpty())
     }
 
-    @Test fun staleCachedLevelWaitsForAFreshReport() = withMedia { core, socket ->
-        core.dev.write("computer", JSONObject("""{"volume":0.9,"can":{"volume":true}}"""))
-        core.pcMedia.computerVolumeChanged()
+    @Test fun recentReportIsNotABaseline() = withMedia { core, socket ->
+        report(core, 0.9)
+        socket.frames.clear()
+        // Three seconds old is still no proof: the desktop can be lowered locally right after a
+        // report and does not keep sending its level unless recently asked. Volume down must not
+        // send an absolute 85% from the cached 90%.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(3_000))
+        core.pcMedia.control("volumeDown")
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(volumeFrames(socket).isEmpty())
+
+        // The fresh report answers the tap, and only then does it step down from the real level.
+        report(core, 0.1)
+        assertEquals(listOf(0.05), volumeFrames(socket).map { it.getDouble("level") })
+    }
+
+    @Test fun staleCachedLevelWaitsForAFreshReport() = withMedia { core, socket ->
+        report(core, 0.9)
         socket.frames.clear()
         // The computer lowered itself to 10% while the desktop was no longer polling: the cached
         // 90% is older than one poll interval, so Volume down must not send an absolute 85%.
         ShadowSystemClock.advanceBy(Duration.ofMillis(65_000L + 1_000))
         core.pcMedia.control("volumeDown")
         shadowOf(Looper.getMainLooper()).idle()
-        val first = socket.frames.map(::JSONObject).filter { it.optString("t") == "dev.do" && it.optString("do") == "volume" }
-        assertTrue(first.isEmpty())
+        assertTrue(volumeFrames(socket).isEmpty())
 
         // The fresh 10% report fulfils the waiting tap at 5%.
-        core.dev.write("computer", JSONObject("""{"volume":0.1,"can":{"volume":true}}"""))
-        core.pcMedia.computerVolumeChanged()
-        shadowOf(Looper.getMainLooper()).idle()
-        val levels = socket.frames.map(::JSONObject)
-            .filter { it.optString("t") == "dev.do" && it.optString("do") == "volume" }
-            .map { it.getDouble("level") }
-        assertEquals(listOf(0.05), levels)
+        report(core, 0.1)
+        assertEquals(listOf(0.05), volumeFrames(socket).map { it.getDouble("level") })
     }
 
     @Test fun lateReportBehindTargetDoesNotBecomeBaseline() = withMedia { core, socket ->
         core.pcMedia.control("volumeUp")
+        report(core, 0.5)
         core.pcMedia.control("volumeUp")
         socket.frames.clear()
         // The 55% report for the first tap arrives after the second tap already sent 60%: the next
         // Volume up steps from 60%, not from the late 55% again.
-        core.dev.write("computer", JSONObject("""{"volume":0.55,"can":{"volume":true}}"""))
-        core.pcMedia.computerVolumeChanged()
+        report(core, 0.55)
         core.pcMedia.control("volumeUp")
-        val levels = socket.frames.map(::JSONObject)
-            .filter { it.optString("t") == "dev.do" && it.optString("do") == "volume" }
-            .map { it.getDouble("level") }
-        assertEquals(listOf(0.65), levels)
+        assertEquals(listOf(0.65), volumeFrames(socket).map { it.getDouble("level") })
     }
+
+    private fun report(core: Core, level: Double) {
+        core.dev.write("computer", JSONObject("""{"volume":$level,"can":{"volume":true}}"""))
+        core.pcMedia.computerVolumeChanged()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun volumeFrames(socket: RecordingSocket): List<JSONObject> =
+        socket.frames.map(::JSONObject)
+            .filter { it.optString("t") == "dev.do" && it.optString("do") == "volume" }
 
     private fun withMedia(block: (Core, RecordingSocket) -> Unit) {
         val core = core()
@@ -87,8 +105,6 @@ class PcMediaVolumeTest {
         core.pcMedia.onMessage(Proto.T.PC_MEDIA, JSONObject("""{"title":"Track"}"""))
         shadowOf(Looper.getMainLooper()).idle()
         core.store.setFlag("pcmedia.notif", true)
-        // Mark the 0.5 report fresh so the first step has a current baseline.
-        core.pcMedia.computerVolumeChanged()
         socket.frames.clear()
         try {
             block(core, socket)
