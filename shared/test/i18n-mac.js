@@ -69,6 +69,12 @@ try {
     assert.strictEqual(appMenu[0].label, '在窗口中打开');
     appMenu[0].click();
     assert.deepStrictEqual(opened[0], ['org.example.app', device.name]);
+    appMenu = undefined;
+    actions.phoneOpenApp({ id: 'org.example.app', profile: '12' });
+    actions.phoneOpenApp({ id: 'org.example.app#12' });
+    actions.phoneAppMenu({ id: 'org.example.app', profile: '12' });
+    assert.equal(opened.length, 1, `${mode} never opens the personal copy of a profile request`);
+    assert.equal(appMenu, undefined, `${mode} never offers a personal app menu for a profile request`);
 
     const preload = { exports: {} }; let exposed;
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, mode, 'preload-control.js'), 'utf8'), {

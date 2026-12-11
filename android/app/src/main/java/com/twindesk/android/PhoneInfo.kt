@@ -172,12 +172,13 @@ class PhoneInfo(core: Core) : Feature(core) {
                 "chargeLimit" to core.store.chargeLimit,
                 "colors" to jsonArray(colors()), "display" to display(),
                 // This app's version and what it can do that older ones can't (the computer picks by them).
-                "app" to BuildConfig.VERSION_NAME, "caps" to jsonArray(listOf("mirror.native", "debug.log")), // debug.log: DebugLog.kt
+                "app" to BuildConfig.VERSION_NAME,
             )
             val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
             synchronized(this) {
                 val route = core.link.currentTrustedRoute()
-                m.put("caps", jsonArray(listOf("mirror.native")))
+                val caps = if (profileAppsEnabled(core.store)) listOf("mirror.native", PROFILE_APPS_CAP) else listOf("mirror.native")
+                m.put("caps", jsonArray(caps))
                 val key = m.toString()
                 if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return@execute
                 if (image != null && !core.link.ble) m.put("wallpaper", image)

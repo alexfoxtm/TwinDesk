@@ -211,7 +211,8 @@ function setupIpc(ctx) {
       return ctx.phone && ctx.phone.bridge ? ctx.phone.bridge.listCameras() : [];
     },
     phoneOpenApp(arg) {
-      if (arg && typeof arg.id === 'string') ctx.phoneViews.openApp(arg.id.slice(0, 200), String(arg.name || '').slice(0, 100));
+      if (arg && Object.hasOwn(arg, 'profile')) return false;
+      if (typeof arg?.id === 'string' && /^[\w.]{1,200}$/.test(arg.id)) ctx.phoneViews.openApp(arg.id, String(arg.name || '').slice(0, 100));
     },
     phoneAppInfo(arg) {
       require('../shared/phone-app-info.js').openPhoneAppInfo(ctx.phone, arg);
@@ -224,7 +225,7 @@ function setupIpc(ctx) {
     },
     // Right-click on a phone app: open it, or keep it in the Dock (phoneview.js).
     phoneAppMenu(arg) {
-      if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;
+      if (!arg || Object.hasOwn(arg, 'profile') || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;
       const name = String(arg.name || arg.id).slice(0, 100);
       Menu.buildFromTemplate([
         { label: t('Open in a Window'), click: () => ctx.phoneViews.openApp(arg.id, name) },

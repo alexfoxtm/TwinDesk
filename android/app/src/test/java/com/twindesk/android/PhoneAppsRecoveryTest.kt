@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneAppsRecoveryTest {
+    @Test fun requestedProfilesUseAnIndependentFullSnapshot() {
+        val personal = listOf(PhoneAppRow("fixture.chat", "Personal Chat"))
+        val catalog = listOf(
+            ProfileRow("12", "clone", "ready", listOf(ProfileAppRow("fixture.chat", "Clone Chat", "fixture.chat/.Main"))),
+            ProfileRow("15", "managed", "locked", emptyList()),
+        )
+        val legacy = phoneAppsResponse("version", "version", "request", rows = { personal })
+        assertFalse(legacy.has("profiles"))
+        assertFalse(legacy.has("apps"))
+
+        val response = phoneAppsResponse("version", "version", "request", rows = { personal },
+            profiles = profileAppsPayload(catalog))
+        val profiles = response.getJSONArray("profiles")
+        assertEquals("fixture.chat/.Main", profiles.getJSONObject(0).getJSONArray("apps").getJSONObject(0).getString("comp"))
+        assertFalse(profiles.getJSONObject(1).has("apps"))
+        assertEquals("Personal Chat", response.getJSONArray("apps").getJSONObject(0).getString("name"))
+        assertEquals(0, profileAppsPayload(catalog, budget = 2).length())
+    }
+
     @Test fun unchangedMetadataSkipsIconsAndUpdatesChangeTheDigest() {
         val config = listOf("en-US", "night", "icons")
         val first = listOf("fixture.a", "Launcher", "updated-at-1", "label-1", "icon-1")

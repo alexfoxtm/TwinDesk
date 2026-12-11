@@ -1,12 +1,12 @@
 # Profile-aware app windows
 
-The offline foundation for Android profiles is in place. Mac Direct, the Apps grid and notification clicks still use their existing paths. The phone setting and advertised capability belong to the integration phase, with the setting off by default. Android 15 and later is a provisional minimum until the ordinary-app adapter passes Android lint and device checks.
+The Android discovery adapter and the Mac Direct inventory receiver are wired. Android keeps discovery and capability advertising disabled while native checks are open. The profile preference defaults off and has no visible control yet. The Apps grid and notification clicks have no profile-window entry point.
 
 ## Identity and permissions
 
-The foundation represents an app window with a frozen `{device, pair, profile, pkg}`. The authenticated Android session supplies `device` and its Apps pairing lifetime (`ctx.appsPair`). A personal window has a null `profile`. A profile window requires a pairing lifetime and a canonical decimal `UserManager` serial. The inventory row supplies the package and launcher component. Lookups require the same device, pairing, serial and package in a ready inventory. Phase B must retain that identity for every profile click or reopen.
+The foundation represents an app window with a frozen `{device, pair, profile, pkg}`. The authenticated Android session supplies `device` and its Apps pairing lifetime (`ctx.appsPair`). A personal identity has a null `profile`. A profile identity requires a pairing lifetime and a canonical decimal `UserManager` serial. The inventory row supplies the package and launcher component. The Mac holds an immutable snapshot in its main process and requires that snapshot, device, pairing, serial and package for every ready-row lookup. Refresh, capability withdrawal and route replacement retire the snapshot. A later reply with identical rows cannot renew references to the old snapshot.
 
-The Phase B Android adapter must use only handles exposed through `LauncherApps.getProfiles()`. Its own user is excluded. `LauncherUserInfo` and `UserManager` must agree on the serial, and only exact managed and clone types qualify. Quiet or locked rows carry no apps. A ready profile omits any package with more than one distinct launcher component before applying the row cap. Private Space, secondary full users, unknown vendor types and inaccessible profiles are outside the feature. Profile discovery requires the phone setting and API 35 or later. This phase adds no Android permission, launcher role or profile state change.
+The Android adapter only reads handles exposed through `LauncherApps.getProfiles()`. Its own user is excluded. `LauncherUserInfo` and `UserManager` must agree on the serial, and only exact managed and clone types qualify. Quiet or locked rows carry no apps. A ready profile omits any package with more than one distinct launcher component before applying the row cap. Private Space, secondary full users, unknown vendor types and inaccessible profiles are outside the feature. The adapter requires API 35 or later and the phone setting. It uses the ordinary app's permissions and leaves profile state to Android.
 
 Work policy can block ADB activity starts. Android defaults `DISALLOW_DEBUGGING_FEATURES` to true for work profiles created with the April 2025 security patch or later. A restriction on the selected profile or an ADB policy refusal ends the launch. TwinDesk relies on the user's existing Android debugging authorization and Android's own policy enforcement.
 
@@ -28,16 +28,16 @@ After scrcpy creates the virtual display, the caller must pass the original pref
 | Unsupported, gone, failed, or a kept profile Dock link | This phone can't open this kind of app in a window. |
 | Stale | Close quietly. |
 
-## Integration requirements
+## Remaining launch integration
 
 | Entry point | Rule to preserve |
 |---|---|
-| Apps inventory | Bind rows to the exact accepted Apps request and use its `appsPair`. Clear on session loss, consent removal or inventory replacement. Older peers keep the personal inventory. |
+| Phone consent | Bind the future switch to a consent revision before enabling disclosure. A worker from before an off/on cycle must lose authority, even if it can still answer on the same connection. |
 | Apps grid | Resolve a profile row from the accepted inventory. Require a ready row for open and profile-aware name and icon lookup. |
 | Notification click | Capture the sender and Apps pairing lifetime from the authenticated posting context. Tap round two's `pairId` has a different derivation and needs its existing check alongside the captured `appsPair`. A notification key can narrow a request. Authorization comes from the explicit origin and ready inventory on the same pairing. |
 | Window creation and reuse | Preflight before creating a window. Reuse only for the entire identity. Keep the lock-screen fast path and the Bluetooth pending open personal-only. Check the original phone, pairing and route before a launch. |
 | Reopens | Panel changes and pending reconnects carry the original identity. Retire profile windows when their pairing, consent or inventory eligibility ends. Recheck state before relaunch. |
 | Dock and app context menu | Temporary Dock groups use the entire identity. Saved Dock links that reference profiles refuse with the unsupported message. Profile rows offer Open in a Window only. |
-| Mesh IPC | Refuse a supplied profile instead of opening a personal window. |
+| Direct and Mesh IPC | Open, App info and the app menu already refuse requests with a profile field. Keep Mesh profile windows unavailable when the Direct path is enabled. |
 
-Phase B depends on the tap changes and Photo Move being integrated or rebased. It owns the Android inventory adapter, switch, wire fields and consent lifetime, and the Mac routes above. Before enabling availability, verify the ordinary-app inventory and the actual ADB output shapes on target Android 15+ devices, confirm policy and screen-capture refusal, check virtual-display placement and verify forget, re-pair, profile lock and switch-off end to end. The offline fixtures use synthetic output, so device availability remains open.
+Notification clicks depend on the reviewed tap change. Before enabling availability, verify the ordinary-app inventory and actual ADB output shapes on target Android 15+ devices, confirm policy and screen-capture refusal, check virtual-display placement and verify forget, re-pair, profile lock and switch-off end to end. The offline fixtures use synthetic output.
