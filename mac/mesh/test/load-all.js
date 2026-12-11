@@ -57,15 +57,9 @@ for (const dir of [MESH, MAC]) {
     for (const m of fs.readFileSync(path.join(dir, h), 'utf8').matchAll(/<script[^>]*src="([^"]+\.js)"/g)) pageScripts.add(path.basename(m[1]));
   }
 }
-// osascript JXA (run by macOS, not Node): a whole script that imports the ObjC bridge at the top
-// level and exports nothing. mac/xcode-account.js is one. Node has no ObjC, so requiring it tests
-// nothing; the tree-wide `node --check` sweep still parses it. A Node module that merely embeds JXA
-// in a string (mac/activity.js) still has require/exports and is loaded.
-const isJxa = (dir, f) => {
-  const source = fs.readFileSync(path.join(dir, f), 'utf8');
-  return /^\s*ObjC\.import\(/m.test(source) && !/\b(?:require\s*\(|module\.exports|exports\.)/.test(source);
-};
-const mainSide = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.js') && !RENDERER.test(f) && !pageScripts.has(f) && !isJxa(dir, f));
+// This standalone script is run by osascript, whose ObjC bridge is unavailable in Node.
+const mainSide = (dir) => fs.readdirSync(dir).filter((f) =>
+  f.endsWith('.js') && !RENDERER.test(f) && !pageScripts.has(f) && !(dir === MAC && f === 'xcode-account.js'));
 const meshFiles = mainSide(MESH);
 const files = [...meshFiles, ...mainSide(MAC).filter((f) => !meshFiles.includes(f) && f !== 'main.js')];
 const loaded = {};
