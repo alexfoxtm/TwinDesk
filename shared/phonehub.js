@@ -260,6 +260,9 @@ class PhoneHub extends EventEmitter {
     this.state.files.move = false;
     this.filesMoveSocket = null;
     this.emit('change');
+    // The replacement socket says what it can: a resumed iPhone keeps the same session, so no new
+    // client event or hub.state comes by itself.
+    if (this.phone) this.policy();
   }
 
   // A phone's session started (or this was loaded while one is connected).
@@ -571,6 +574,12 @@ class PhoneHub extends EventEmitter {
         if (a === 'move') {
           const to = phonePath(m.to);
           if (to == null) return;
+          // A request delayed past a replacement phone/session is refused: the page names the one
+          // it was shown on. Android keeps its flag-free path (an older sender omits it).
+          if (m.phone !== undefined && !this.samePhone(m.phone)) return false;
+          // The iPhone acts only while Move is advertised on the socket in use now, so a delayed
+          // Enter cannot follow a replacement route to a same-named item there.
+          if (this.phone.os === P.OS.IOS && (!this.state?.files?.move || this.filesMoveSocket !== this.phoneSocket)) return false;
           out.to = to;
         } else if (a === 'delete') {
           out.paths = (Array.isArray(m.paths) ? m.paths : []).map(phonePath).filter((x) => x).slice(0, 500);

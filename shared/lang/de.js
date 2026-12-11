@@ -3072,6 +3072,8 @@
   "Move to": "Bewegen nach",
   "Couldn’t copy {name}": "{name} konnte nicht kopiert werden",
   "Couldn’t move {name}": "{name} konnte nicht bewegt werden",
+  "That folder isn’t there any more": "Dieser Ordner ist nicht mehr da",
+  "Not in TwinDesk’s folder": "Nicht in TwinDesks Ordner",
   "Hold on a device for more, or let go to send to its Downloads": "Auf einem Gerät halten für mehr, oder loslassen, um es in dessen Downloads zu senden",
   "Portal": "Portal",
   "No device shares its camera with this one yet": "Noch kein Gerät teilt seine Kamera mit diesem",

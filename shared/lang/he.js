@@ -2834,6 +2834,8 @@
   "Move to": "העבר אל",
   "Couldn’t copy {name}": "לא ניתן להעתיק את {name}",
   "Couldn’t move {name}": "לא ניתן להעביר את {name}",
+  "That folder isn’t there any more": "התיקייה הזו כבר לא קיימת",
+  "Not in TwinDesk’s folder": "לא בתיקייה של TwinDesk",
   "Hold on a device for more, or let go to send to its Downloads": "השהה מעל מכשיר לאפשרויות נוספות, או שחרר כדי לשלוח לתיקיית ההורדות שלו",
   "Portal": "שער",
   "No device shares its camera with this one yet": "עדיין אין מכשיר שמשתף את המצלמה שלו עם מחשב זה",

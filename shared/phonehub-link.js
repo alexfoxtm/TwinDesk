@@ -33,6 +33,14 @@ function samePhoneOwner(a, b) {
   return !!a && !!b && (a === b || (!!a.conn && a.conn === b.conn && a.deviceId === b.deviceId));
 }
 
+// The outbound socket a view sends on (a mesh view names it with source()).
+function socketOf(c) {
+  if (!c) return null;
+  if (c.conn) return c.conn;
+  if (typeof c.source === 'function') { try { return c.source() || null; } catch { return null; } }
+  return c.ws || null;
+}
+
 class HubLink extends EventEmitter {
   constructor({ phones, ctxOf, sendTo, held = () => false, log = (...a) => console.log(...a) }) {
     super();
@@ -51,6 +59,12 @@ class HubLink extends EventEmitter {
       this.emit('closed', ctx);
       this.refresh(ctx.deviceId);
       setImmediate(() => this.refresh(ctx.deviceId)); // once the phones' link has moved on from it too
+    });
+    // Same phone, another socket (a resume): the hub re-checks what the old one advertised.
+    phones.on('transport', (ctx) => {
+      if (!this.id || !ctx || ctx.deviceId !== this.id) return;
+      this.last = ctx;
+      this.emit('transport', ctx);
     });
     this.on('newListener', (ev) => {
       if (typeof ev !== 'string' || !ev.startsWith('t:') || this.wired.has(ev)) return;
@@ -74,7 +88,12 @@ class HubLink extends EventEmitter {
     if (this.id && this.current && this.held()) return;
     const c = this.phones.current;
     const next = isPhone(c) && c.deviceId !== gone && this.ctxOf(c.deviceId) ? c.deviceId : null;
-    if (next === this.id) return;
+    if (next === this.id) {
+      // The device ID stayed, but its socket may not have: tell the hub, as a transport change does.
+      const now = this.current;
+      if (now && socketOf(now) !== socketOf(this.last)) { this.last = now; this.emit('transport', now); }
+      return;
+    }
     const was = this.id ? this.ctxOf(this.id) || this.last : null; // gone already: as it was last seen
     this.id = next;
     this.last = next ? this.current : null;

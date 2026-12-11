@@ -121,7 +121,7 @@ function mountPfiles({ offline = false, kind = 'android', move = false } = {}) {
 
   let tab;
   const state = {
-    hub: { files: !offline, connected: !offline, perm: { files: move ? { perm: 'ok', move: true } : { perm: 'ok' } }, name: 'Pixel' },
+    hub: { files: !offline, connected: !offline, perm: { files: move ? { perm: 'ok', move: true } : { perm: 'ok' } }, name: 'Pixel', deviceId: 'phone-1', session: 1 },
     files: {},
     net: {},
   };
@@ -300,12 +300,12 @@ test('Move to acts on one chosen item and accepts the storage top as a destinati
   const destination = startMove();
   destination.value = 'Docs';
   key(destination, 'Enter');
-  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs' });
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs', phone: { deviceId: 'phone-1', session: 1 } });
   assert.deepEqual(f.chosenNames(), []);
 
   f.clickNode(f.rowByName('b.txt').label);
   key(startMove(), 'Enter');
-  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs2', a: 'move', path: 'Inbox/b.txt', to: '' });
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs2', a: 'move', path: 'Inbox/b.txt', to: '', phone: { deviceId: 'phone-1', session: 1 } });
 });
 
 test('iPhone Move to appears only when the app advertises it, and a device without it retires a pending move', () => {
@@ -332,7 +332,7 @@ test('iPhone Move to appears only when the app advertises it, and a device witho
   assert.ok(input);
   input.value = 'Docs';
   input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
-  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs' });
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs', phone: { deviceId: 'phone-1', session: 1 } });
 
   // The phone stops advertising move (another device, or an app without it): the button hides and
   // the open move field is gone, not left sending for a device that cannot take it.
@@ -386,7 +386,7 @@ test('A withdrawn Move capability repaints on an ordinary render, and Enter cann
   const androidInput = moveInput(a);
   androidInput.value = 'Docs';
   androidInput._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
-  assert.deepEqual(a.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/b.txt', to: 'Docs' });
+  assert.deepEqual(a.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/b.txt', to: 'Docs', phone: { deviceId: 'phone-1', session: 1 } });
 });
 
 test('Shift-click selects inclusive sorted ranges across files/directories and preserves navigation, toggles, Save and two-step Delete', () => {

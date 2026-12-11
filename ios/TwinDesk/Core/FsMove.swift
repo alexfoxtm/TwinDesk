@@ -61,8 +61,9 @@ enum FsMove {
     }
 
     // One Files permission period. A ticket is taken when fs.do move is queued; the move runs only
-    // while that ticket is still current. Files off (and on again), or a session ending, revokes it,
-    // so work queued before either cannot mutate the folder after it.
+    // while that ticket is still current. Files off (and on again) revokes it, and a session ending
+    // ends it (`end`, called synchronously from Link before its session ID goes), so work queued
+    // before either cannot mutate the folder after it.
     final class Consent {
         struct Ticket: Equatable {
             let generation: Int
@@ -72,9 +73,26 @@ enum FsMove {
         private let lock = NSLock()
         private var generation = 0
         private var session: UUID?
+        private var live = true // a session may queue work; false from its end until the next welcome
 
-        func ticket(session: UUID?) -> Ticket {
+        // A welcome: the next session may queue work again.
+        func begin() {
             lock.lock(); defer { lock.unlock() }
+            live = true
+        }
+
+        // The session is over (Link closed or replaced): nothing queued for it may run, and no
+        // later message for it can take a fresh ticket, even if main still holds its old ID.
+        func end() {
+            lock.lock(); defer { lock.unlock() }
+            generation += 1
+            session = nil
+            live = false
+        }
+
+        func ticket(session: UUID?) -> Ticket? {
+            lock.lock(); defer { lock.unlock() }
+            guard live else { return nil }
             self.session = session
             return Ticket(generation: generation, session: session)
         }

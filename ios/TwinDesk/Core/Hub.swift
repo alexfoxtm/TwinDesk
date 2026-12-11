@@ -34,7 +34,14 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     var photos: PhotoAccess { PhotoAccess.now }
 
-    override func onWelcome(_ host: Computer, _ m: JSON) { reset() }
+    override init(_ core: Core) {
+        super.init(core)
+        // Link ends the session on its own queue, before its ID goes: invalidate queued Move work
+        // there, not only when this reaches main. Captures the consent, not the Hub.
+        core.link.addSessionEndHook { [consent = filesConsent] in consent.end() }
+    }
+
+    override func onWelcome(_ host: Computer, _ m: JSON) { filesConsent.begin(); reset() }
     override func onClosed() { reset() }
 
     private func reset() {
@@ -490,7 +497,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     // mkdir {path (the folder), name} | rename {path (the item), name} | move {path (the item), to (the folder)} | delete {path (the folder), paths}.
     // nil: a queued Move whose Files consent or session ended; nothing ran and nothing is replied.
-    private func fsDo(_ m: JSON, ticket: FsMove.Consent.Ticket) -> JSON? {
+    private func fsDo(_ m: JSON, ticket: FsMove.Consent.Ticket?) -> JSON? {
         let a = m.str("a", max: 20), path = m.str("path", max: 1000)
         func done(_ ok: Bool, _ error: String, _ folder: String, _ name: String? = nil) -> JSON {
             var o = msg("fs.done", ["ref": m.str("ref", max: 60), "ok": ok, "path": folder])
@@ -525,6 +532,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             if moved && (affected || Files.affectsReceivedActivity(to)) { invalidateActivity() }
             return done(moved, "", parent)
         case "move":
+            guard let ticket else { return nil } // the session ended before this began: no move, no reply
             guard case .path(let to) = FsMove.destination(m["to"]) else {
                 return done(false, "That folder isn’t there any more", path) // absent, not a string, or too long: never the storage top
             }

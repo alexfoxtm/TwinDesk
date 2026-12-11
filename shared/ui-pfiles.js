@@ -143,6 +143,9 @@ UI.tab({
 
     const join = (name) => (cwd ? `${cwd}/${name}` : name);
     const ref = () => `fs${++refs}`;
+    // The phone and session this page is showing: a Move carries it, so a delayed one is refused by
+    // a replacement phone instead of acting on its same-named item.
+    const phoneOf = () => (UI.state && UI.state.hub ? { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session } : null);
     const act = (m) => UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
 
     function open(path) {
@@ -238,7 +241,7 @@ UI.tab({
             if (!moveAllowed() || !chosen.has(it.name)) { editing = null; paint(); return; }
             if (to.length > 1000 || to.includes('..') || /[\\\u0000-\u001f]/.test(to)
                 || (to && !to.split('/').some((part) => part.trim() && part !== '.'))) return input.focus();
-            act({ a: 'move', path: join(it.name), to });
+            act({ a: 'move', path: join(it.name), to, ...(phoneOf() ? { phone: phoneOf() } : {}) });
             clearSelection();
           } else if (ok) {
             const name = input.value.trim();

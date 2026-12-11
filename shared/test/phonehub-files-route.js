@@ -12,11 +12,11 @@ const { PhoneHub } = require('../phonehub.js');
 
 const T = P.T;
 
-function fixture() {
+function fixture(os = P.OS.IOS) {
   const sent = [];
   const primary = { readyState: 1 };
   const fallback = { readyState: 1 };
-  const ctx = { os: P.OS.IOS, name: 'iPhone', authed: true, deviceId: 'iphone', ws: primary };
+  const ctx = { os, name: os === P.OS.ANDROID ? 'Galaxy' : 'iPhone', authed: true, deviceId: os === P.OS.ANDROID ? 'galaxy' : 'iphone', ws: primary };
   const server = Object.assign(new EventEmitter(), {
     current: ctx,
     outbound: () => ctx.ws,
@@ -66,3 +66,45 @@ function fixture() {
   assert.strictEqual(f.move(), true, 'the new socket advertises it again');
   console.log('  replacement: Move is withdrawn until the new socket advertises it');
 }
+
+// A resumed session (the iPhone back on Wi-Fi) must hear a fresh policy: the same session sends no
+// new hub.state by itself, so Move would stay withdrawn.
+{
+  const f = fixture();
+  f.state({ perm: 'ok', move: true });
+  assert.strictEqual(f.move(), true);
+  const policies = () => f.sent.filter((m) => m.t === T.HUB_POLICY).length;
+  const before = policies();
+  f.ctx.ws = { readyState: 1 };
+  f.server.emit('transport', f.ctx);
+  assert.strictEqual(f.move(), false, 'the replaced socket keeps no Move');
+  assert.strictEqual(policies(), before + 1, 'the replacement route is asked for its state again');
+}
+
+// A Move that waited in the window/IPC queue is refused when the phone or session it was shown on
+// is no longer the one connected, and never reaches a replacement route.
+{
+  const f = fixture();
+  f.state({ perm: 'ok', move: true });
+  const moves = () => f.sent.filter((m) => m.t === T.FS_DO && m.a === 'move').length;
+  const ask = (phone) => f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs1', ...(phone ? { phone } : {}) });
+  assert.strictEqual(ask({ deviceId: 'iphone', session: 1 }), true, 'the shown phone and session take it');
+  assert.strictEqual(moves(), 1);
+  assert.strictEqual(ask({ deviceId: 'iphone', session: 0 }), false, 'another session is refused');
+  assert.strictEqual(moves(), 1);
+  f.ctx.ws = { readyState: 1 };
+  f.server.emit('transport', f.ctx); // same session, replacement socket: Move withdrawn
+  assert.strictEqual(ask({ deviceId: 'iphone', session: 1 }), false, 'a delayed Move cannot follow the replacement route');
+  assert.strictEqual(moves(), 1);
+}
+
+// Android keeps its flag-free path: no capability is needed, and a legacy Move without a phone
+// still goes out.
+{
+  const f = fixture(P.OS.ANDROID);
+  assert.strictEqual(f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs1' }), true, 'Android moves without an advertisement');
+  assert.strictEqual(f.sent.filter((m) => m.t === T.FS_DO && m.a === 'move').length, 1);
+  assert.strictEqual(f.hub.ask({ t: T.FS_DO, a: 'move', path: 'Inbox/a.txt', to: 'Docs', ref: 'fs2', phone: { deviceId: 'galaxy', session: 0 } }), false, 'a stale phone is refused there too');
+}
+
+console.log('  resume: a replacement route is asked again; a delayed Move is refused');

@@ -3072,6 +3072,8 @@
   "Move to": "移动到",
   "Couldn’t copy {name}": "无法拷贝 {name}",
   "Couldn’t move {name}": "无法移动 {name}",
+  "That folder isn’t there any more": "那个文件夹已经不在了",
+  "Not in TwinDesk’s folder": "不在 TwinDesk 的文件夹中",
   "Hold on a device for more, or let go to send to its Downloads": "在设备上停留可查看更多，松开即发送到它的“下载”",
   "Portal": "传送门",
   "No device shares its camera with this one yet": "还没有设备与此设备共享摄像头",

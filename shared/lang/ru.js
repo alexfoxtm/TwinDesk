@@ -3072,6 +3072,8 @@
   "Move to": "Переместить в",
   "Couldn’t copy {name}": "Не удалось скопировать {name}",
   "Couldn’t move {name}": "Не удалось переместить {name}",
+  "That folder isn’t there any more": "Этой папки больше нет",
+  "Not in TwinDesk’s folder": "Не в папке TwinDesk",
   "Hold on a device for more, or let go to send to its Downloads": "Задержите над устройством, чтобы увидеть больше, или отпустите, чтобы отправить в его «Загрузки»",
   "Portal": "Портал",
   "No device shares its camera with this one yet": "Пока ни одно устройство не делится камерой с этим",

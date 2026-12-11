@@ -3072,6 +3072,8 @@
   "Move to": "Move to",
   "Couldn’t copy {name}": "Couldn’t copy {name}",
   "Couldn’t move {name}": "Couldn’t move {name}",
+  "That folder isn’t there any more": "That folder isn’t there any more",
+  "Not in TwinDesk’s folder": "Not in TwinDesk’s folder",
   "Hold on a device for more, or let go to send to its Downloads": "Hold on a device for more, or let go to send to its Downloads",
   "Portal": "Portal",
   "No device shares its camera with this one yet": "No device shares its camera with this one yet",

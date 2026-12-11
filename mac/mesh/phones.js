@@ -35,6 +35,8 @@ class PhoneDir extends EventEmitter {
     this.wired = new Set();
     hub.bus.onPeer('welcome', (id) => { const c = this.ctxOf(id); if (c) this.emit('client', c); });
     hub.bus.onPeer('closed', (id) => { const s = hub.sessions.get(id); if (s && P.isPhoneOs(s.peerOs)) this.emit('closed', { deviceId: id, os: s.peerOs }); });
+    // The session moved to another socket (a resume): what it advertised on the old one no longer holds.
+    hub.bus.onPeer('transport', (id) => { const c = this.ctxOf(id); if (c) this.emit('transport', c); });
     this.on('newListener', (ev) => {
       if (typeof ev !== 'string' || !ev.startsWith('t:') || this.wired.has(ev)) return;
       this.wired.add(ev);

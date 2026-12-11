@@ -88,17 +88,28 @@ struct FsMoveTest {
         let consent = FsMove.Consent()
         let first = consent.ticket(session: nil)
         var ran = 0
-        check(consent.run(first) { ran += 1; return ran } == 1, "current consent runs the change")
+        check(first != nil && consent.run(first!) { ran += 1; return ran } == 1, "current consent runs the change")
         consent.revoke() // Files off, or off and on again
-        check(consent.run(first) { ran += 1; return ran } == nil, "after revoke nothing runs")
+        check(consent.run(first!) { ran += 1; return ran } == nil, "after revoke nothing runs")
         check(ran == 1, "the revoked ticket did not mutate again")
         let second = consent.ticket(session: nil)
-        check(consent.run(second) { ran += 1; return ran } == 2, "a new permission period runs its own change")
+        check(second != nil && consent.run(second!) { ran += 1; return ran } == 2, "a new permission period runs its own change")
         let s1 = UUID(), s2 = UUID()
         let older = consent.ticket(session: s1)
         let newer = consent.ticket(session: s2) // another session took the work
-        check(consent.run(older) { ran += 1; return ran } == nil, "an older session's ticket is stale")
-        check(consent.run(newer) { ran += 1; return ran } == 3, "the newest session's ticket is current")
+        check(older != nil && consent.run(older!) { ran += 1; return ran } == nil, "an older session's ticket is stale")
+        check(newer != nil && consent.run(newer!) { ran += 1; return ran } == 3, "the newest session's ticket is current")
+
+        // The session ends on Link's queue: a ticket still queued behind it cannot begin, and main
+        // holding the old session ID cannot take a fresh one until the next welcome.
+        let ender = FsMove.Consent()
+        let queued = ender.ticket(session: s1)
+        ender.end()
+        check(ender.ticket(session: s1) == nil, "no fresh ticket after the session ends")
+        check(queued != nil && ender.run(queued!) { ran += 1; return ran } == nil, "a queued ticket cannot begin after the session ends")
+        ender.begin()
+        let next = ender.ticket(session: s2)
+        check(next != nil && ender.run(next!) { ran += 1; return ran } == 4, "the next session runs its own change")
 
         if failures > 0 {
             FileHandle.standardError.write(Data("\(failures) failed\n".utf8))

@@ -97,5 +97,23 @@ setImmediate(() => {
   assert.strictEqual(tether.view.can, true, 'a new view of the live phone is accepted');
   tether.close();
 
+  // Same phone, a new socket: the link tells the hub, so what the old socket advertised is re-checked.
+  const moved = [];
+  link.on('transport', (c) => moved.push(c));
+  const first = { deviceId: 'A', ws: { readyState: 1 }, os: P.OS.ANDROID };
+  phones.conn.set('A', first);
+  link.refresh();
+  moved.length = 0;
+  link.refresh();
+  assert.deepStrictEqual(moved, [], 'an unchanged socket is not a transport change');
+  const second = { deviceId: 'A', ws: { readyState: 1 }, os: P.OS.ANDROID };
+  phones.conn.set('A', second);
+  phones.emit('transport', second);
+  assert.strictEqual(moved.length, 1, 'a forwarded transport reaches the hub');
+  const third = { deviceId: 'A', ws: { readyState: 1 }, os: P.OS.ANDROID };
+  phones.conn.set('A', third);
+  link.refresh();
+  assert.strictEqual(moved.length, 2, 'refresh notices a replacement socket too');
+
   console.log('phonehub-link: ok');
 });

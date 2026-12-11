@@ -3072,6 +3072,8 @@
   "Move to": "Şuraya taşı",
   "Couldn’t copy {name}": "{name} kopyalanamadı",
   "Couldn’t move {name}": "{name} taşınamadı",
+  "That folder isn’t there any more": "O klasör artık yok",
+  "Not in TwinDesk’s folder": "TwinDesk klasöründe değil",
   "Hold on a device for more, or let go to send to its Downloads": "Daha fazlası için bir cihazın üzerinde bekletin veya İndirilenler klasörüne göndermek için bırakın",
   "Portal": "Portal",
   "No device shares its camera with this one yet": "Henüz hiçbir cihaz kamerasını bununla paylaşmıyor",

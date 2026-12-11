@@ -64,6 +64,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
     private(set) var sessionID: UUID? // link queue; survives a transport move, never a new welcome
+    // Run on the link queue before sessionID changes at a close or a new welcome, so work bound to
+    // the old session (Hub's queued Files Move) is invalidated in the same order. Kept under a lock
+    // of its own: a hook may wait for that work, and must never wait on the link queue.
+    private let sessionEndLock = NSLock()
+    private var sessionEndHooks: [() -> Void] = []
     struct FileRoute: Equatable {
         let session: UUID
         let transport: UUID
@@ -76,6 +81,17 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     }
 
     var supportsCapture: Bool { q.sync { state == "connected" && !viaTailnet } }
+
+    func addSessionEndHook(_ hook: @escaping () -> Void) {
+        sessionEndLock.lock(); sessionEndHooks.append(hook); sessionEndLock.unlock()
+    }
+
+    private func sessionEnding() {
+        sessionEndLock.lock()
+        let hooks = sessionEndHooks
+        sessionEndLock.unlock()
+        for hook in hooks { hook() }
+    }
 
     func fileRoute() -> FileRoute? { q.sync { fileRouteOnQueue() } }
     func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
@@ -769,6 +785,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
         t.resume()
         pinger = t
+        sessionEnding() // a new welcome begins a new session: work bound to the old one is stale
         sessionID = UUID()
         setState("connected", "")
         if let dial = netemDial {
@@ -826,6 +843,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         helloTimer?.cancel()
         ws = nil
         netemDial = nil
+        sessionEnding() // before the ID goes: a queued Move cannot begin after this point
         sessionID = nil
         fileTransport = UUID()
         fxToken = ""
@@ -861,6 +879,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         clearEmbeddedSocket()
         ws = nil
         netemDial = nil
+        sessionEnding() // before the ID goes: a queued Move cannot begin after this point
         sessionID = nil
         fileTransport = UUID()
         fxToken = ""
