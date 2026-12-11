@@ -105,6 +105,8 @@ class PhoneHub extends EventEmitter {
     this.unread = 0; // texts that came in since the Messages page was last looked at
     this.audio = null;
     this.muted = false;
+    this.pulled = false; // this call was already moved here or to the phone on purpose
+    this.hadHere = false; // this offhook call already had its sound on this computer
     this.phoneSession = 0;
 
     server.on('client', (ctx) => isPhone(ctx) && this.started());
@@ -211,6 +213,8 @@ class PhoneHub extends EventEmitter {
     this.photoSavePeer = null;
     this.call = null;
     this.unread = 0;
+    this.pulled = false;
+    this.hadHere = false;
     this.loadBackup(false);
     this.policy();
     this.applyAudio();
@@ -233,6 +237,8 @@ class PhoneHub extends EventEmitter {
     this.photoPolicyRoute = null;
     this.photoSavePeer = null;
     this.call = null;
+    this.pulled = false;
+    this.hadHere = false;
     this.applyAudio();
     if (had) this.emit('call', null, had);
     this.emit('stopped');
@@ -546,6 +552,8 @@ class PhoneHub extends EventEmitter {
     if (st === 'idle') {
       this.call = null;
       this.muted = false;
+      this.pulled = false;
+      this.hadHere = false;
       if (was && this.audio) this.audio.idle(); // the microphone as it was, the next call here again
       if (was) this.ended = { ...was, missed: was.state === 'ringing' && was.dir === 'in', at: Date.now() };
     } else {
@@ -565,11 +573,15 @@ class PhoneHub extends EventEmitter {
     }
     // A call under way with the hands-free link up: its sound comes here (the phone may keep it
     // on itself when the call started there), unless it was sent to the phone during this call.
+    // Once the sound has reached here for this call, a later phone-side close (handset/speaker)
+    // must not pull it back: the person left it on the phone on purpose.
     if (st === 'offhook' && (!was || was.state !== 'offhook')) {
       this.pulled = false;
+      this.hadHere = !!(this.audio && this.audio.view && this.audio.view.here);
+      const startedCall = this.call;
       setTimeout(() => {
         const v = this.audio && this.audio.view;
-        if (!this.call || this.call.state !== 'offhook' || this.pulled || !v || v.state !== 'ready' || v.here || v.canMove === false) return;
+        if (!this.call || this.call !== startedCall || this.call.state !== 'offhook' || this.pulled || this.hadHere || !v || v.state !== 'ready' || v.here || v.canMove === false) return;
         this.pulled = true;
         this.audio.transfer(true);
       }, 1200);
@@ -666,7 +678,14 @@ class PhoneHub extends EventEmitter {
       return;
     }
     if (!this.audio) return;
-    this.audio.on('change', () => this.emit('change'));
+    this.audio.on('change', () => {
+      // The sound reached this computer during this call: the startup timer must not pull it
+      // back after the person moves it to the phone (a sco close sets here false).
+      try {
+        if (this.call && this.call.state === 'offhook' && this.audio && this.audio.view && this.audio.view.here) this.hadHere = true;
+      } catch {}
+      this.emit('change');
+    });
     this.audio.on('address', (address) => this.phone && this.server.sendToClient({ t: T.HUB_BT, address }));
     this.audio.start(this.state ? this.state.bt.name : '');
   }
