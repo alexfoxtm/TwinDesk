@@ -157,7 +157,7 @@ class InputService : AccessibilityService() {
 
     // Wheel steps (+ = up / left, like the wheel): a swipe the other way, as a finger scrolls.
     // The leftover of each axis waits here: a slow trackpad's 1/64 notch is 1.875 px at density 2,
-    // and a stroke under the touch slop is a tap, so steps add up to a drag (ScrollSteps).
+    // and a stroke no longer than the touch slop is a tap, so steps add up to a drag (ScrollSteps).
     private var scrollH = 0f
     private var scrollV = 0f
 
@@ -165,14 +165,16 @@ class InputService : AccessibilityService() {
         val dm = resources.displayMetrics
         val px = dm.density * 60
         val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-        val sh = ScrollSteps.take(scrollH, (h * px).toFloat(), slop)
-        val sv = ScrollSteps.take(scrollV, (v * px).toFloat(), slop)
+        // A list starts dragging only past the slop, never at it, so the floor is one pixel more.
+        val floor = slop + 1f
+        val sh = ScrollSteps.take(scrollH, (h * px).toFloat(), floor)
+        val sv = ScrollSteps.take(scrollV, (v * px).toFloat(), floor)
         scrollH = sh.rest
         scrollV = sv.rest
         if (sh.send == 0f && sv.send == 0f) return
         val toX = (x + sh.send).coerceIn(1f, dm.widthPixels - 1f)
         val toY = (y + sv.send).coerceIn(1f, dm.heightPixels - 1f)
-        if (abs(toX - x) < slop && abs(toY - y) < slop) return
+        if (abs(toX - x) < floor && abs(toY - y) < floor) return
         gesture(Path().apply { moveTo(x, y); lineTo(toX, toY) }, 120)
     }
 
