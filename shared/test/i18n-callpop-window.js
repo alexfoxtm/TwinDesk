@@ -33,16 +33,20 @@ async function run(language) {
   const text = (id) => read(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const update = async (value) => { state = value; win.webContents.send('callpop:state', state); await delay(25); };
   const click = async (id) => { await read(`document.getElementById(${JSON.stringify(id)}).click()`); await delay(25); };
-  // The popup loads English and the language it opened in (shared/lang/pick.js): a live switch to
-  // another language needs that catalog in the window first.
+  // shared/lang/pick.js loads English (the fallback) and the language the popup opened in.
+  // English must already be there: it is only checked, never injected. A live switch needs
+  // just the other language's catalog.
+  const hasCatalog = (language) => read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`);
   const ensureCatalog = async (language) => {
-    if (await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`)) return;
+    if (language === 'en') { assert.equal(await hasCatalog('en'), true, 'English fallback stays loaded'); return; }
+    if (await hasCatalog(language)) return;
     await read(fs.readFileSync(path.join(ROOT, 'shared/lang', language + '.js'), 'utf8'));
-    assert.equal(await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`), true, language + ' catalog is loaded');
+    assert.equal(await hasCatalog(language), true, language + ' catalog is loaded');
   };
   try {
     await win.loadFile(path.join(ROOT, 'shared/callpop.html'), language ? { query: { language } } : {});
     await delay(60);
+    assert.equal(await hasCatalog('en'), true, 'English fallback is loaded at startup');
     assert.equal(await read('document.documentElement.lang'), language || 'en', 'popup initial locale');
     assert.equal(await text('who'), name, 'initial state is loaded through the sandbox bridge');
     assert.equal(await text('sub'), I18n.create(language || 'en').t('Incoming · {number}', { number }), 'initial ringing state is translated');

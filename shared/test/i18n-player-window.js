@@ -16,12 +16,15 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-player-i
 app.commandLine.appendSwitch('disable-gpu');
 app.on('window-all-closed', () => {});
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// A player loads English and the language it opened in (shared/lang/pick.js): a live switch to
-// another language needs that catalog in the window first.
+// shared/lang/pick.js loads English (the fallback) and the language the player opened in.
+// English must already be there: it is only checked, never injected. A live switch needs
+// just the other language's catalog.
+const hasCatalog = (read, language) => read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`);
 const ensureCatalog = async (read, language) => {
-  if (await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`)) return;
+  if (language === 'en') { assert.equal(await hasCatalog(read, 'en'), true, 'English fallback stays loaded'); return; }
+  if (await hasCatalog(read, language)) return;
   await read(fs.readFileSync(path.join(ROOT, 'shared/lang', language + '.js'), 'utf8'));
-  assert.equal(await read(`!!(window.TwinDeskLanguages && window.TwinDeskLanguages[${JSON.stringify(language)}])`), true, language + ' catalog is loaded');
+  assert.equal(await hasCatalog(read, language), true, language + ' catalog is loaded');
 };
 const literal = 'Mirror {name} $& <script>raw</script>';
 const cases = [
@@ -54,6 +57,7 @@ async function run(c, locale) {
   try {
     await win.loadFile(path.join(ROOT, c.file), { query });
     await delay(80);
+    assert.equal(await hasCatalog(read, 'en'), true, c.file + ' English fallback is loaded at startup');
     assert.equal(await read('document.documentElement.lang'), locale, c.file + ' startup locale');
     assert.equal(await text(c.status), t(c.initial), c.file + ' initial status');
     if (locale === 'zh-CN') assert.match(await text(c.status), /[\u3400-\u9fff]/, 'status must have a Chinese translation');
@@ -175,11 +179,14 @@ async function fallbackTitles() {
     try {
       // No language query: shared pages keep their English default.
       await win.loadFile(path.join(ROOT, c.file), { query: c.query });
+      const read = (code) => win.webContents.executeJavaScript(code);
+      assert.equal(await hasCatalog(read, 'en'), true, c.file + ' English fallback is loaded at startup');
+      assert.equal(await read('document.title'), I18n.create('en').t(c.key, { name: literal }), c.file + ' English default title before any switch');
       for (const language of ['en', 'zh-CN']) {
-        await ensureCatalog((code) => win.webContents.executeJavaScript(code), language);
+        await ensureCatalog(read, language);
         if (language !== 'en') win.webContents.send('ui-language', language);
         await delay(30);
-        assert.equal(await win.webContents.executeJavaScript('document.title'), I18n.create(language).t(c.key, { name: literal }), c.file + ' fallback title');
+        assert.equal(await read('document.title'), I18n.create(language).t(c.key, { name: literal }), c.file + ' fallback title');
       }
       if (c.file.includes('camera-view')) {
         win.webContents.send('cam:in', { t: 'status', status: 'failed' }); await delay(30);
