@@ -1004,7 +1004,7 @@ app.whenReady().then(() => {
   });
   if (settings.app.openAtLogin !== login.isOn()) login.apply(settings.app.openAtLogin);
 
-  svc.phone = new Phone({ server: peer, raw: server, discovery, pairing });
+  svc.phone = new Phone({ server: peer, raw: server, discovery, pairing, profileInventory: true });
   svc.phone.on('change', pushState);
   // Phone battery on this Mac (shared/battery-alerts.js): phone.info already carries the level.
   {

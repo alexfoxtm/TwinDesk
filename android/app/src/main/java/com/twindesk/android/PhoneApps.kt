@@ -2,21 +2,53 @@
 package com.twindesk.android
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
+import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.RejectedExecutionException
+
+internal const val PROFILE_APPS_CAP = "apps.profiles"
+
+// Keep discovery and its capability off until exact-user launch and capture policy pass on real devices.
+private const val PROFILE_WINDOWS_VERIFIED = false
+
+internal fun profileAppsEnabled(store: Store): Boolean =
+    PROFILE_WINDOWS_VERIFIED && Build.VERSION.SDK_INT >= 35 && store.flag("profileApps", false)
+
+@RequiresApi(35)
+private class LauncherProfileSource(ctx: Context) : ProfileSource<UserHandle> {
+    private val launcher = checkNotNull(ctx.getSystemService(LauncherApps::class.java))
+    private val users = checkNotNull(ctx.getSystemService(UserManager::class.java))
+
+    override fun me(): UserHandle = Process.myUserHandle()
+    override fun profiles(): List<UserHandle> = launcher.profiles
+    override fun serial(handle: UserHandle): Long = users.getSerialNumberForUser(handle)
+    override fun info(handle: UserHandle): Pair<String?, Long>? =
+        launcher.getLauncherUserInfo(handle)?.let { it.userType to it.userSerialNumber.toLong() }
+    override fun quiet(handle: UserHandle): Boolean = users.isQuietModeEnabled(handle)
+    override fun unlocked(handle: UserHandle): Boolean = users.isUserUnlocked(handle)
+    override fun apps(handle: UserHandle): List<ProfileAppRow> = launcher.getActivityList(null, handle).map {
+        ProfileAppRow(it.componentName.packageName, it.label.toString(), it.componentName.flattenToShortString())
+    }
+}
 
 // Metadata and resources are read off the UI and link threads. Matching versions need no bitmaps.
 internal fun phoneAppsVersion(configuration: List<String>, packages: List<List<String>>): String {
@@ -40,10 +72,12 @@ internal data class PhoneAppRow(val id: String, val name: String)
 internal fun phoneAppsResponse(
     version: String, known: String?, requestId: String? = null, budget: Int = APP_PAYLOAD_BUDGET,
     rows: () -> List<PhoneAppRow>, icon: ((Int, Int) -> String)? = null,
+    profiles: JSONArray? = null,
 ): JSONObject {
     val response = msg(Proto.T.PHONE_APPS, "version" to version)
     if (requestId != null) response.put("requestId", requestId)
-    if (known == version) return response
+    if (profiles == null && known == version) return response
+    if (profiles != null) response.put("profiles", profiles)
     val apps = JSONArray()
     response.put("apps", apps)
     val entries = rows().map { row -> JSONObject().put("id", row.id).put("name", row.name) }
@@ -61,6 +95,18 @@ internal fun phoneAppsResponse(
         remaining -= extra
     }
     return response
+}
+
+internal fun profileAppsPayload(profiles: List<ProfileRow>, budget: Int = APP_PAYLOAD_BUDGET / 4): JSONArray {
+    val rows = jsonArray(profiles.map { profile ->
+        JSONObject().put("key", profile.key).put("kind", profile.kind).put("state", profile.state).apply {
+            if (profile.state == "ready") put("apps", jsonArray(profile.apps.map { app ->
+                JSONObject().put("id", app.id).put("name", app.name).put("comp", app.comp)
+            }))
+        }
+    })
+    // Each reply is a full snapshot. Withhold the profile catalog if it cannot fit as a whole.
+    return if (rows.toString().toByteArray(Charsets.UTF_8).size <= budget) rows else JSONArray()
 }
 
 private fun iconBytes(image: String): Int =
@@ -89,7 +135,7 @@ internal fun phoneAppInfoIntent(value: Any?): Intent? {
 
 class Apps(core: Core) : Feature(core) {
     fun openInfo(m: JSONObject, route: Link.TrustedRoute?) {
-        if (!core.link.accepts(route)) return
+        if (m.has("profile") || !core.link.accepts(route)) return
         val intent = phoneAppInfoIntent(m.opt("package")) ?: return
         val pkg = intent.data?.schemeSpecificPart ?: return
         val ctx = core.ctx
@@ -106,7 +152,8 @@ class Apps(core: Core) : Feature(core) {
         else Notify.appInfo(ctx, label, intent)
     }
 
-    private data class Request(val route: Link.TrustedRoute, val version: String?, val id: String?, val compact: Boolean) {
+    private data class Request(val route: Link.TrustedRoute, val version: String?, val id: String?, val compact: Boolean,
+        val profiles: Boolean) {
         val logId get() = phoneAppsLogId(id)
     }
     @Volatile private var pending: Request? = null
@@ -122,7 +169,8 @@ class Apps(core: Core) : Feature(core) {
             Log.w("PhoneApps", "Inventory dropped reason=$reason requestId=${phoneAppsLogId(id)}")
             return
         }
-        enqueue(Request(route, m.opt("version") as? String, id, compact))
+        enqueue(Request(route, m.opt("version") as? String, id, compact,
+            id != null && m.opt("profiles") == true && core.link.host?.os == "mac" && profileAppsEnabled(core.store)))
     }
 
     @Synchronized private fun enqueue(request: Request) {
@@ -174,8 +222,16 @@ class Apps(core: Core) : Feature(core) {
             if (!working(request, "metadata")) return
             app.metadata(id)
         }
-        val version = phoneAppsVersion(listOf("budget-v1", config.locales.toLanguageTags(), config.uiMode.toString(),
-            config.densityDpi.toString(), config.colorMode.toString(), icons.toString()), metadata)
+        val profiles = if (request.profiles && Build.VERSION.SDK_INT >= 35 && profileAppsEnabled(core.store)) {
+            val ctx = core.ctx
+            val entries = runCatching {
+                profileEntries(LauncherProfileSource(ctx), Build.VERSION.SDK_INT, true, ctx.packageName)
+            }.getOrDefault(emptyList())
+            profileAppsPayload(entries)
+        } else null
+        val configuration = listOf("budget-v1", config.locales.toLanguageTags(), config.uiMode.toString(),
+            config.densityDpi.toString(), config.colorMode.toString(), icons.toString())
+        val version = phoneAppsVersion(if (profiles == null) configuration else configuration + listOf("profiles-v1", profiles.toString()), metadata)
         var labelFailure = false
         var iconFailure = false
         var aborted = false
@@ -202,8 +258,9 @@ class Apps(core: Core) : Feature(core) {
                 iconFailure = true
                 ""
             } else ""
-        })
+        }, profiles = profiles)
         if (aborted || !working(request, "send")) return
+        if (profiles != null && !profileAppsEnabled(core.store)) return
         val sent = core.link.sendFor(request.route, response)
         if (!sent) Log.w("PhoneApps", "Inventory dropped reason=sendFor-false requestId=${request.logId} routeAccepted=${core.link.accepts(request.route)}")
     }
