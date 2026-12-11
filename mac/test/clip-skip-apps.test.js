@@ -28,9 +28,13 @@ const { Clip } = require('../mesh/clipboard.js');
 test.after(() => { Module._load = load; });
 
 const settle = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve)); };
+const until = async (check, n = 50) => {
+  for (let i = 0; i < n; i++) { if (check()) return true; await new Promise((resolve) => setImmediate(resolve)); }
+  return check();
+};
 const copy = (changeCount, front, extra = {}) => ({ changeCount, remote: false, concealed: false, initial: false, front, ...extra });
 
-function directSetup({ skipApps = [], mode = 'instant' } = {}) {
+function directSetup({ skipApps = [], mode = 'instant', holdInfo = 0 } = {}) {
   const sent = [];
   const socket = { readyState: 1 };
   const server = Object.assign(new EventEmitter(), {
@@ -40,11 +44,17 @@ function directSetup({ skipApps = [], mode = 'instant' } = {}) {
   });
   server.send = (ctx, m) => ctx === server.current && server.sendToClient(m);
   let info = { changeCount: 0, remote: false, concealed: false };
+  let infoCalls = 0;
+  let releaseInfo = null;
   const helper = Object.assign(new EventEmitter(), {
     running: true,
     send() {},
     async request(cmd) {
-      if (cmd === 'clipboardInfo') return { ...info };
+      if (cmd === 'clipboardInfo') {
+        infoCalls++;
+        if (holdInfo && infoCalls === holdInfo) return await new Promise((resolve) => { releaseInfo = () => resolve({ ...info }); });
+        return { ...info };
+      }
       if (cmd === 'clipboardText') return { text: clipText, changeCount: info.changeCount, files: [] };
       if (cmd === 'fileSource') return { front: '', files: [] };
       return {};
@@ -56,22 +66,33 @@ function directSetup({ skipApps = [], mode = 'instant' } = {}) {
     info = { changeCount: n, remote: false, concealed: !!extra?.concealed };
     helper.emit('event', 'clipboard', copy(n, front, extra));
   };
-  return { clip, seen, sent, sentTexts: () => sent.filter((m) => m.t === P.T.CLIP).map((m) => m.text) };
+  return {
+    clip, seen, sent, settings, infoCalls: () => infoCalls,
+    releaseInfo: () => { const release = releaseInfo; releaseInfo = null; if (release) release(); },
+    sentTexts: () => sent.filter((m) => m.t === P.T.CLIP).map((m) => m.text),
+  };
 }
 
-function meshSetup({ skipApps = [], mode = 'instant' } = {}) {
+function meshSetup({ skipApps = [], mode = 'instant', connected = ['peer'], holdInfo = 0 } = {}) {
   const published = [];
   const mesh = new Mesh({ selfId: 'mac' });
   mesh.addPeer({ id: 'peer', name: 'Phone', mesh: true, send: (msg) => { published.push(msg); return true; } });
   const session = { connected: true, hostUp: true, ctx: { authed: true, ws: { readyState: 1 } }, outbound() { return this.ctx.ws; } };
-  const bus = { on() {}, onPeer() {}, send() { return true; }, connectedIds: () => ['peer'], selectedId: () => 'peer' };
+  const bus = { on() {}, onPeer() {}, send() { return true; }, connectedIds: () => connected.slice(), selectedId: () => connected[0] || null };
   const clipboard = { readText: async () => clipText, writeText: async (value) => { clipText = String(value); } };
   let info = { changeCount: 0, remote: false, concealed: false };
+  let infoCalls = 0;
+  let releaseInfo = null;
+  const watches = [];
   const helper = Object.assign(new EventEmitter(), {
     running: true,
-    send() {},
+    send(cmd, args) { if (cmd === 'clipboardWatch') watches.push(args); },
     async request(cmd) {
-      if (cmd === 'clipboardInfo') return { ...info };
+      if (cmd === 'clipboardInfo') {
+        infoCalls++;
+        if (holdInfo && infoCalls === holdInfo) return await new Promise((resolve) => { releaseInfo = () => resolve({ ...info }); });
+        return { ...info };
+      }
       if (cmd === 'clipboardText') return { text: clipText, changeCount: info.changeCount, files: [] };
       return {};
     },
@@ -82,7 +103,11 @@ function meshSetup({ skipApps = [], mode = 'instant' } = {}) {
     info = { changeCount: n, remote: false, concealed: !!extra?.concealed };
     clip.onLocalCopy(copy(n, front, extra));
   };
-  return { clip, seen, sentTexts: () => published.filter((m) => m.t === P.T.CLIP).map((m) => m.text) };
+  return {
+    clip, seen, settings, watches, infoCalls: () => infoCalls,
+    releaseInfo: () => { const release = releaseInfo; releaseInfo = null; if (release) release(); },
+    sentTexts: () => published.filter((m) => m.t === P.T.CLIP).map((m) => m.text),
+  };
 }
 
 test('Direct: an excluded app adds no history row and sends nothing; another app still does', async () => {
@@ -202,4 +227,80 @@ test('The front app kept for a change count is the first one seen, not a later o
   await settle();
   assert.deepEqual(sentTexts(), []);
   assert.deepEqual(clip.history, []);
+});
+
+test('Direct: an initial watcher event does not attribute a copy already on the pasteboard', async () => {
+  const { clip, seen, sentTexts } = directSetup({ skipApps: ['com.excluded'] });
+  clipText = 'existing secret';
+  seen(20, 'com.allowed', { initial: true }); // the watcher restarted with an allowed app in front
+  await clip.sendIfChanged('request');
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+});
+
+test('Direct: an empty bundle id does not attribute a copy', async () => {
+  const { clip, seen, sentTexts } = directSetup({ skipApps: ['com.excluded'] });
+  clipText = 'existing secret';
+  seen(21, '');
+  await clip.sendIfChanged('request');
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+});
+
+test('Multi-device: an initial watcher event does not attribute a copy already on the pasteboard', async () => {
+  const { clip, seen, sentTexts } = meshSetup({ skipApps: ['com.excluded'] });
+  clipText = 'existing secret';
+  seen(22, 'com.allowed', { initial: true });
+  await clip.sendIfChanged('request');
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+});
+
+test('Multi-device: the initial copy is not queued, a new attributed copy is', async () => {
+  const { clip, seen } = meshSetup({ skipApps: ['com.excluded'] });
+  clip.away.known.set('gone', 'pair');
+  clip.away.seen = 'older note';
+  clipText = 'existing secret';
+  seen(30, 'com.allowed', { initial: true });
+  await clip.away._look();
+  assert.equal(clip.away.size, 0, 'the item already there when watching started is not queued');
+
+  clipText = 'new allowed note';
+  seen(31, 'com.allowed');
+  await clip.away._look();
+  assert.ok(clip.away.size > 0, 'a new copy from an allowed app is still queued');
+  clip.away.destroy();
+});
+
+test('Multi-device: the watcher stays on with a skip list and nobody connected', () => {
+  const { clip, settings, watches } = meshSetup({ skipApps: ['com.excluded'], connected: [] });
+  clip._applyWatch();
+  assert.deepEqual(watches.at(-1), { on: true }, 'the away poll needs the front app of each copy');
+  settings.clipboard.skipApps = [];
+  clip._applyWatch();
+  assert.deepEqual(watches.at(-1), { on: false }, 'an empty list keeps the old watch rule');
+});
+
+test('Direct: a skip list saved during the confirming reply stops the send', async () => {
+  const s = directSetup({ holdInfo: 2 });
+  clipText = 'held note';
+  const pending = s.clip.sendIfChanged('request');
+  assert.ok(await until(() => s.infoCalls() >= 2), 'the confirming reply is held');
+  s.settings.clipboard.skipApps = ['com.excluded'];
+  s.releaseInfo();
+  await pending;
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
+});
+
+test('Multi-device: a skip list saved during the confirming reply stops the send', async () => {
+  const s = meshSetup({ holdInfo: 2 });
+  clipText = 'held note';
+  const pending = s.clip.sendIfChanged('request');
+  assert.ok(await until(() => s.infoCalls() >= 2), 'the confirming reply is held');
+  s.settings.clipboard.skipApps = ['com.excluded'];
+  s.releaseInfo();
+  await pending;
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
 });
