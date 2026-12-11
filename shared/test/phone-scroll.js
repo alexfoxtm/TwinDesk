@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Phone-window trackpad scrolls: sub-step pixel notches add up, a line notch stays one notch,
-// and the leftover is kept. Mac scale 1/40; Windows and Linux share 1/100.
+// and the leftover is kept. The Mac scale is 1/40.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -39,7 +39,7 @@ function feed(scroll, pixels, scale, mode) {
   assert.ok(Math.abs(s.restY) < 1e-12);
 }
 
-// The same rule at the Windows and Linux scale. One pixel is 1/100 of a notch, still under a
+// The same rule at a smaller scale. One pixel is 1/100 of a notch, still under a
 // step; the second pixel crosses it and keeps what is left.
 {
   const s = new PhoneScroll();
@@ -77,7 +77,7 @@ function feed(scroll, pixels, scale, mode) {
   assert.ok(Math.abs(s.restX - (0.1 - 6 * STEP)) < 1e-12);
 }
 
-// Each desktop wires the same function. Pinch still returns before it. The iPhone viewer
+// The Mac wires the same function. Pinch still returns before it. The iPhone viewer
 // never registers this wheel listener (onAndroidPointer bails when screenOS is ios).
 function wired(rel, call) {
   const src = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -88,8 +88,6 @@ function wired(rel, call) {
   assert.ok(pinch > 0 && back > pinch && direct > back && use > direct, rel);
 }
 wired('mac/phoneview-renderer.js', 'phoneScroll.wheel(e.deltaX, e.deltaY, e.deltaMode, 1 / 40)');
-wired('windows/phoneview-renderer.js', 'phoneScroll.wheel(e.deltaX, e.deltaY, e.deltaMode, 1 / 100)');
-wired('linux/phoneview-renderer.js', 'phoneScroll.wheel(e.deltaX, e.deltaY, e.deltaMode, 1 / 100)');
 {
   const mac = fs.readFileSync(path.join(root, 'mac/phoneview-renderer.js'), 'utf8');
   assert.match(mac, /function onAndroidPointer\(type, handler, options\) \{\s*if \(!iosScreen\) canvas\.addEventListener\(type, handler, options\);/);
@@ -174,19 +172,6 @@ function scrolls(sent) {
   android.wheel({ deltaX: 0, deltaY: 0.125, deltaMode: 0, clientX: 10, clientY: 10, preventDefault() {} });
   assert.equal(scrolls(android.sent).length, 0, 'an Android pixel below one step still waits');
 
-  for (const rel of ['windows/phoneview-renderer.js', 'linux/phoneview-renderer.js']) {
-    const iphone = openWheel(rel, '?kind=screen&phoneOS=ios');
-    iphone.wheel({ deltaX: 0, deltaY: 1, deltaMode: 0, clientX: 10, clientY: 10, preventDefault() {} });
-    const sent = scrolls(iphone.sent);
-    assert.equal(sent.length, 1, rel);
-    assert.equal(sent[0].vs, -1 / 100);
-    iphone.sent.length = 0;
-    iphone.wheel({ deltaX: 0, deltaY: 1, deltaMode: 1, clientX: 10, clientY: 10, preventDefault() {} });
-    assert.equal(scrolls(iphone.sent)[0].vs, -1);
-    const held = openWheel(rel, '?kind=screen');
-    held.wheel({ deltaX: 0, deltaY: 1, deltaMode: 0, clientX: 10, clientY: 10, preventDefault() {} });
-    assert.equal(scrolls(held.sent).length, 0, rel);
-  }
 }
 
 {
@@ -208,7 +193,7 @@ function scrolls(sent) {
   assert.equal(page.take, undefined);
   assert.equal(page.api, undefined);
   assert.equal(page.PHONE_SCROLL_STEP, undefined);
-  for (const rel of ['mac/phoneview.js', 'windows/phoneview.js', 'linux/phoneview.js']) {
+  for (const rel of ['mac/phoneview.js']) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
     const at = src.indexOf("phoneview.html");
     assert.match(src.slice(at, at + 800), /phoneOS: P\.OS\.IOS/, rel);

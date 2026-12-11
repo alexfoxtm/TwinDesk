@@ -48,6 +48,7 @@ const PAGES = {
   airplay: { desk: 'airplay', ios: 'airplay' },
   shortcuts: { ios: 'shortcuts' },
   general: { desk: 'general', android: 'General', ios: 'general' },
+  unlock: { android: 'General', ios: 'unlock' },
   drop: { desk: 'drop', android: 'Drop', ios: 'drop' },
   about: { desk: 'about', android: 'About', ios: 'about' },
 };
@@ -112,8 +113,8 @@ const ENTRIES = [
   { t: 'Ring the phone', page: 'overview', on: 'desk', k: 'find my phone, lost phone, ring, locate' },
   { t: 'Lock or sleep the computer', page: 'overview', k: 'lock screen, sleep, shut down, restart, power' },
   // General
-  // Biometric unlock (docs/full-kvm.md)
-  { t: 'Biometric unlock', page: 'general', on: 'android ios', k: 'unlock computer with fingerprint, face id, touch id, unlock pc from phone, lock screen, login' },
+  // Biometric unlock with older paired hosts (docs/capabilities.md)
+  { t: 'Biometric unlock', page: 'unlock', on: 'android ios', k: 'unlock computer with fingerprint, face id, touch id, unlock pc from phone, lock screen, login' },
   { t: 'Biometric unlock', page: 'fullkvm', on: 'desk', k: 'unlock this computer with phone, fingerprint, face id, windows hello, touch id, lock screen, login, allow phones, allow computers' },
   { t: 'Unlock other computers', page: 'overview', on: 'desk', k: 'unlock pc with touch id, windows hello, unlock other computer, lock screen' },
   { t: 'Mesh managers', page: 'multi', on: 'desk', k: 'mesh manager, admin, permissions, who manages, manage computers, unlock permission' },

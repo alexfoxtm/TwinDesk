@@ -19,11 +19,10 @@ In more depth:
 | [Multi-device (Mesh)](../multi-device.md) | Many computers and phones at once |
 | [ReZume](../rezume.md) | Carrying a page, a video or a document to the other device |
 | [Android as a peer](../android-peer.md) | The phone as a full device |
-| [NixOS](../nixos.md) | The flake, the module and Wayland input |
 | [Languages](../i18n.md) | Translating TwinDesk into your language |
 | [Protocol](../protocol.md) and [capabilities](../capabilities.md) | How devices talk and how they agree what they can do |
 
 What changed in each version is in the [changelog](../../CHANGELOG.md).
 
-Something missing or wrong here? [Open an issue](https://github.com/InukaAsith/TwinDesk/issues)
+Something missing or wrong here? [Open an issue](https://github.com/alexfoxtm/TwinDesk/issues)
 or send a pull request.

@@ -88,7 +88,7 @@ function testBridgeMouseAndLauncherModes() {
     return realLoad.call(this, request, parent, isMain);
   };
   try {
-    for (const dir of ['windows', 'mac', 'linux', path.join('windows', 'mesh'), path.join('mac', 'mesh'), path.join('linux', 'mesh')]) {
+    for (const dir of ['mac', path.join('mac', 'mesh')]) {
       const { PhoneBridge } = require(path.join(__dirname, '..', '..', dir, 'phone-bridge.js'));
       const server = new EventEmitter();
       server.current = { deviceId: 'ph-1', name: 'Moto G64', os: P.OS.ANDROID, transport: 'ip', address: '172.25.197.119' };

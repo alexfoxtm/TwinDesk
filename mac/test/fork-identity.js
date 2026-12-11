@@ -10,7 +10,6 @@ const forkScheme = require('../../shared/test/fork-scheme.js');
 
 const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-const append = (source, text) => `${source}\n${text}`;
 function replaceOnce(source, from, to) {
   assert.ok(source.includes(from), `fixture text missing: ${from}`);
   return source.replace(from, to);
@@ -39,9 +38,6 @@ const files = {
   'mac-helper/Sources/twindesk-vcam/main.swift': read('mac-helper/Sources/twindesk-vcam/main.swift'),
   'android/app/build.gradle.kts': read('android/app/build.gradle.kts'),
   'android/app/src/main/res/xml/shortcuts.xml': read('android/app/src/main/res/xml/shortcuts.xml'),
-  'windows/main.js': read('windows/main.js'),
-  'windows/mesh/main.js': read('windows/mesh/main.js'),
-  'linux/main.js': read('linux/main.js'),
   'ios/TwinDesk/Info.plist': read('ios/TwinDesk/Info.plist'),
   'android/app/src/main/AndroidManifest.xml': read('android/app/src/main/AndroidManifest.xml'),
 };
@@ -88,37 +84,27 @@ function failure() {
   assert.equal(claimsUpstream(scheme), true);
   assert.equal(claimsUpstream('<string>macshare</string>'), true, 'the iOS URL types string');
   assert.equal(claimsUpstream('<data android:scheme="macshare" />'), true, 'the Android intent filter');
-  assert.equal(claimsUpstream("'org.macshare.windows'"), false, 'the Windows app id registers no scheme');
   assert.equal(claimsUpstream('<string>io.github.alexfoxtm.twindesk.share</string>'), false);
   assert.throws(() => {
     if (claimsUpstream(appex)) throw new Error('upstream share extension id');
   }, /upstream share extension id/);
 }
 
-// The five non-Mac files are read above for the Mac identity too, but a one-line regex cannot tell a
+// The mobile files are read above for the Mac identity too, but a one-line regex cannot tell a
 // scheme position from the same text elsewhere. The shared scan parses those positions, so its
 // answer is the one that counts here: each file passes, and the spellings it rejects are rejected.
 function sharedScan() {
   const scan = forkScheme.check;
-  const five = [
-    'windows/main.js',
-    'windows/mesh/main.js',
-    'linux/main.js',
+  const mobile = [
     'ios/TwinDesk/Info.plist',
     'android/app/src/main/AndroidManifest.xml',
   ];
-  for (const name of five) {
+  for (const name of mobile) {
     assert.deepEqual(scan(name, files[name]), [], `${name} does not pass the shared scheme scan`);
   }
 
-  const windows = files['windows/main.js'];
   const manifest = files['android/app/src/main/AndroidManifest.xml'];
   const plist = files['ios/TwinDesk/Info.plist'];
-
-  // org.macshare.windows is the notification app id, not a scheme, so it passes ...
-  assert.deepEqual(scan('windows/main.js', append(windows, "const AUMID_FIXTURE = 'org.macshare.windows';")), []);
-  // ... but the same string as a scheme argument fails.
-  assert.notDeepEqual(scan('windows/main.js', append(windows, "app.setAsDefaultProtocolClient('org.macshare.windows');")), []);
 
   // A single-quoted android:scheme registers a scheme just as a double-quoted one does.
   const singleQuoted = replaceOnce(manifest, 'android:scheme="twindesk"', "android:scheme='macshare'");

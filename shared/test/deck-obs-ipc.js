@@ -7,7 +7,7 @@ const { resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { test } = require('node:test');
 
-for (const os of ['mac', 'windows', 'linux']) for (const mesh of [false, true]) {
+for (const os of ['mac']) for (const mesh of [false, true]) {
   const mode = mesh ? 'Multi-device' : 'Direct';
   function setup() {
     const dir = resolve(__dirname, '../..', os, mesh ? 'mesh' : '.');

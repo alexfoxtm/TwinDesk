@@ -5,20 +5,10 @@ Thumbs.db
 
 mac-helper/.build/
 mac-helper/.swiftpm/
-# C# helper build output
-windows-helper/bin/
 # dev-only local state
 mac/dev/.probe.json
 # packaged app (mac/build-app.sh)
 mac/dist/
-# Windows installer output
-windows/dist/
-# adb for a dev run (windows/ and linux/scripts/fetch-adb.js)
-windows/vendor/adb/
-linux/vendor/adb/
-# Linux helper build output
-linux-helper/bin/
-linux/dist/
 # editor settings
 .vscode/
 .idea/
@@ -28,11 +18,6 @@ mac/vendor/adb/
 # The full Android build, copied in at build time (mac/build-app.sh)
 mac/vendor/twindesk-android-full.apk
 .env
-result
-result-*
 # The input lane's native library (native/tdfast) and the copies the helpers link
 native/tdfast/target/
 mac-helper/lib/
-linux-helper/lib/
-windows/fullkvm/bin/
-linux/fullkvm/bin/

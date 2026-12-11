@@ -448,11 +448,6 @@
       };
     },
 
-    // Music an iPhone, iPad or Mac plays here (AirPlay): { el, update(s) } or null.
-    airplay() {
-      return UI.airplayPlaying ? UI.airplayPlaying() : null;
-    },
-
     // ReZume's offer from the device: { el, update(s, devName) } or null.
     rezume() {
       const rz = UI.rezumeCard ? UI.rezumeCard() : null;

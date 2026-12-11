@@ -4,8 +4,7 @@ Status: design for the mesh work (see the pull request that adds it). Written to
 slices, each with tests, without changing what a two-device setup does today.
 
 In TwinDesk the mesh runs only with Multi-device switched on, beside the one-to-one code and not in
-place of it: see [multi-device.md](multi-device.md). The Windows files named below (`hub.js`,
-`server.js`, `kvm.js`, …) are the ones in `windows/mesh/`.
+place of it: see [multi-device.md](multi-device.md). The Mac implementation lives in `mac/mesh/`.
 
 ## Goals
 
@@ -99,15 +98,13 @@ string, `selected` is the session object; never overload them.
 
 - `PROTOCOL_VERSION` stays 1. New fields and message types are additive.
 - With exactly one connected device every feature behaves as before; old settings migrate
-  (`pairing.json` → `pairings.json`, a list; `kvm.pcSide` → `kvm.edges`).
-- Linux keeps working as a one-to-one peer until it gets its own port; a Linux or older Mac peer in
-  the mesh is a leaf that is relayed to.
+  (`hosts.json` → `hosts-mesh.json`; `kvm.pcSide` → `kvm.edges`).
+- Peers without Mesh support connect as one-to-one leaves.
 
 ## Shared layout (one map for the whole mesh)
 
 Where the devices sit relative to each other is ONE map held by every device and edited from any of
-them, so the arrangement looks the same everywhere: with Windows leftmost, the Mac on its right and
-the phone on the Mac's right, every screen shows exactly that. The rules are in `shared/layout.js`
+them, so the arrangement looks the same everywhere: with one Mac leftmost, another Mac on its right and the phone beyond it, every screen shows exactly that. The rules are in `shared/layout.js`
 (pure, tested).
 
 - A layout is `{ rev, by, cells: { deviceId: { x, y } } }`: one cell of an integer grid per device.
@@ -137,8 +134,7 @@ the phone on the Mac's right, every screen shows exactly that. The rules are in 
   (`kvm.take`). While a device B is driven, its pointer reaching an edge that leads back to the owner
   sends `kvm.home` as today; reaching an edge that leads to another device T sends
   `kvm.next { route, to: T, side, offset }` to the owner, which releases B (`kvm.release`) and takes T
-  (`kvm.take` with `side: opposite(side)` and the same offset). So Windows, Mac and phone in one row
-  are reached in turn from the Windows keyboard, and from the Mac keyboard in both directions. The
+  (`kvm.take` with `side: opposite(side)` and the same offset). Two Macs and a phone can be arranged in one row and reached by crossing in order. The
   helpers' return watch covers every edge that has a neighbour (`armReturn { sides }`, and the `return`
   event carries `side`). A phone driven through the owner's wireless debugging ends a chain: it has no
   edges of its own beyond the one it was entered by.
@@ -146,8 +142,7 @@ the phone on the Mac's right, every screen shows exactly that. The rules are in 
   watched; the owner tells the device it drives with `kvm.lock { on }` (either way, only between the
   owner and its partner), and that device stops its return watch, so neither `kvm.home` nor `kvm.next`
   happens. Each device has its own lock key (Scroll Lock, F14 on a Mac), and the one that counts is the
-  key of the device the pointer is on: on its own keyboard the Linux helper sees it (`shortcut { action:
-  'lock' }`) and Mac and Windows hold it as a global shortcut while a device is connected; typed on the
+  key of the device the pointer is on: the Mac holds it as a global shortcut while a device is connected. Typed on the
   owner's keyboard it arrives as `k.kd` and the driven device uses it up before injecting. A phone has
   none: the owner's key counts there. Going home or away any other way (the hotkey, the tray, a disconnect)
   ends the lock.
@@ -223,13 +218,9 @@ Each link (one per device) has its own transport; nothing is global any more.
 - **UI.via**: the status line of a link says which transport it is on (`Connected over Bluetooth`,
   `Connected over USB`, `Connected`), per device in the device list.
 
-Limits of this change: the Android app was merged without a Kotlin build here (the CI build is its
-compile check); the Windows and Mac apps were not run as Electron apps, only their node tests.
-
 ## Joining everyone
 
-Pair a device once and the mesh pairs the rest (`shared/intro.js` is the protocol, `windows/autojoin.js`
-the Windows side). A device I that is connected to two devices H and G that are not connected to each
+Pair a device once and the mesh pairs the rest (`shared/intro.js` is the protocol, `mac/mesh/autojoin.js` implements it on the Mac). A device I that is connected to two devices H and G that are not connected to each
 other introduces them. H is the computer (it listens); between two computers the smaller device id, or
 the side that already dials the other; two phones cannot be linked directly.
 
@@ -257,12 +248,10 @@ messages.
 
 - Unit: `shared/test/*.js` for the core (random topologies of 2–10 nodes: every item reaches every
   node exactly once, no storms, partial meshes relay, legacy peers work).
-- Integration, real sockets: `windows/test/*.js` start several real `Server` + `Pairing` +
-  `LinkManager` nodes on loopback, pair them and run the scenarios (3 and 5 nodes). `mesh-transport.test.js`
-  covers a Bluetooth session's longer silence limit and a session that moves between transports.
+- Integration, real sockets: `mac/mesh/test/` starts real Mac servers, pairing and link managers on
+  loopback. The suite pairs nodes and tests group routing and ownership.
 - Headless app: start the app with its own `--user-data-dir` and `--remote-debugging-port` and read
   the renderer console and state over CDP; no `Uncaught` errors, the state keeps updating.
-- Android cannot be compiled on the development PC: the CI build is its compile check.
 
 ## Not in this change
 
@@ -304,7 +293,7 @@ Each laptop's battery goes to the others in its `mesh.dev` (pool), for the phone
 Mouse › Screen and Keyboard, in Multi-device (`shared/ui-jump.js`, `shared/jumpkeys.js`): click a device
 on the map and record 2 to 4 keys (`kvm.jumps {id: accelerator}`, `self` for this computer). While driving,
 the keys are caught in the input stream (`JumpKeys.intercept`, before the lock key); at home they're
-global shortcuts (`GlobalJumps`, none under Wayland). `kvm.jumpTo(id)` selects the device and takes it from
+global shortcuts (`GlobalJumps`). `kvm.jumpTo(id)` selects the device and takes it from
 the middle of the edge it's reached by, as a crossing would; `self` comes home.
 
 ### Controller sharing
@@ -312,10 +301,7 @@ the middle of the edge it's reached by, as a crossing would; `self` comes home.
 Camera and controllers (`shared/pad-share.js`, `shared/ui-pads.js`): the window reads the Gamepad API
 while a device is picked and sends `pad.state` only when it changes (at most every 8 ms, else once a
 second), straight to that computer: on the input lane (`PAD`) when it's up and on the session as well;
-the receiver keeps the newest number. A Windows or Linux computer with **Let other computers'
-controllers play here** plugs in an Xbox 360 or DualShock 4 controller through the Real gamepad driver
-at the first state, keeps it for the first sender, and lets it go on `pad.off` or after 30 s of silence.
-A Mac sends only.
+a compatible receiver keeps the newest number. The Mac sends controller state to peers that offer a receiver.
 
 Each laptop's battery shows beside its name in the mesh manager (phones and the Mesh manager tab):
 every computer adds it to its `mesh.dev`, while it lets devices manage it.

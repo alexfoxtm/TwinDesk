@@ -32,9 +32,6 @@ rootcause = "0.12.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
-[target.'cfg(windows)'.dependencies]
-reqwest = { version = "0.13.2", default-features = false, features = ["native-tls", "http2", "system-proxy", "stream"] }
-
 [profile.release]
 opt-level = "s"
 lto = "thin"

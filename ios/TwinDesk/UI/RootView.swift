@@ -106,6 +106,13 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         guard let s = NavOrder.load() else { return [Page.overview, .connection, .receive, .files].filter { Modules.isOn($0, Core.shared.store) } }
         return Array(NavOrder.ordered().filter { $0.shown(Core.shared) }.prefix(s.bar))
     }
+
+    // The tabs the phone bar draws: the first pages shown, and with a phone only what it can do.
+    // AppUI.open reads this too, so a page from Search becomes a tab only when the bar has that tab.
+    static func phoneTabs(_ core: Core, search: Bool) -> [Page] {
+        Array(bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
+    }
+
     var tabTitle: String {
         switch self {
         case .connection: return tr("Connect")
@@ -153,10 +160,11 @@ final class AppUI: ObservableObject {
     // Open a page: iPad, in the sidebar. iPhone: a tab's own page, that tab (at its root); any
     // other, over the tab that's open, so Back returns to where it was opened from.
     func open(_ p: Page) {
-        guard Modules.isOn(p, Core.shared.store) else { return }
+        let core = Core.shared
+        guard Modules.isOn(p, core.store), p != .unlock || core.unlock.settingsAvailable else { return }
         page = p
         NewMark.see(p.rawValue)
-        if Page.bottom.contains(p) { tab = .page(p); paths[tab] = [] }
+        if Page.phoneTabs(core, search: NavOrder.searchButton).contains(p) { tab = .page(p); paths[tab] = [] }
         else if paths[tab]?.last != p { paths[tab, default: []].append(p) }
     }
 
@@ -213,7 +221,7 @@ struct RootView: View {
                     .environmentObject(core)
                     .environmentObject(ui)
             }
-            .sheet(isPresented: $ui.arranging) { ArrangeSheet() }
+            .sheet(isPresented: $ui.arranging) { ArrangeSheet().environmentObject(core) }
             .sheet(isPresented: Binding(get: { ui.history != nil }, set: { if !$0 { ui.history = nil } })) {
                 NavigationStack { HistoryView(what: ui.history ?? "clip") }.environmentObject(core).environmentObject(ui)
             }
@@ -238,7 +246,7 @@ struct RootView: View {
         let _ = ui.navVersion
         let search = NavOrder.searchButton
         // iOS 26's bar folds anything past five (Search counted) into a More of its own: no more than fit.
-        let tabs = Array(Page.bottom.filter { !core.peerMode || peerShows($0, core.peer) }.prefix(NavOrder.barLimit(search: search)))
+        let tabs = Page.phoneTabs(core, search: search)
         return phoneStack(tabs: tabs, search: search)
             .onChange(of: tabs) { t in if case .page(let p) = ui.tab, !t.contains(p) { ui.tab = .page(.overview) } }
     }
@@ -647,9 +655,9 @@ struct PageView: View {
     let page: Page
     var body: some View {
         let _ = core.tick
-        if !Modules.isOn(page, core.store) {
+        if !Modules.isOn(page, core.store) || (page == .unlock && !core.unlock.settingsAvailable) {
             if core.peerMode { PeerPageView(page: .overview) } else { OverviewView() }
-        } else if core.peerMode && ![.connection, .signing, .general, .about].contains(page) { PeerPageView(page: page) }
+        } else if core.peerMode && ![.connection, .signing, .unlock, .general, .about].contains(page) { PeerPageView(page: page) }
         else { pc }
     }
 

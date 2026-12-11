@@ -2,35 +2,21 @@
 
 ## 1. Install
 
-Get TwinDesk for each device from the [download table](../../README.md#download), or:
+Get TwinDesk from the [fork’s releases](https://github.com/alexfoxtm/TwinDesk/releases). Use the
+[build instructions](../../README.md#build-from-source) when an installer for your device is unavailable.
 
-| Device | Also |
+| Device | Package |
 |---|---|
-| Mac | `brew install --cask inukaasith/twindesk/twindesk` (opens without the Gatekeeper steps below) |
-| Debian, Ubuntu, Mint, Pop!_OS | the [APT repository](../../README.md#apt), kept up to date by `apt upgrade` |
-| Arch | the `.pkg.tar.zst` from the release |
-| NixOS | `nix run github:InukaAsith/TwinDesk` ([more](../nixos.md)) |
-| Android | the `.apk`. The computer can install the full app for you later |
-| iPhone and iPad | no app: [TwinDesk Web](#iphone-or-ipad-without-an-app). Or the IPA through AltStore or SideStore |
-
-Updates come through the app itself (About), Homebrew or APT.
+| Mac | Use the fork’s signed Mac build |
+| Android or Android TV | Use the APK for your device. The Mac can install the full phone build later |
+| iPhone and iPad | Sideload the fork IPA, or use [TwinDesk Web](#iphone-or-ipad-without-an-app) |
 
 ## 2. First launch
-
-The apps aren't code-signed by Apple or Microsoft yet, so each OS asks once.
 
 **Mac.** Open TwinDesk. When macOS says it can't verify it, click **Done**, then **System Settings ›
 Privacy & Security › Open Anyway**. If it says TwinDesk **is damaged**, it isn't. Run
 `xattr -dr com.apple.quarantine /Applications/TwinDesk.app` and open it again. Then the Setup screen
 asks for **Screen Recording**, **Accessibility** and **Input Monitoring**.
-
-**Windows.** Choose **Keep** if the browser warns, then **More info › Run anyway** on SmartScreen.
-Allow the firewall rule. With **Smart App Control** on, Windows 11 blocks unsigned apps with no way
-past it except turning it off. For **Extend**, Share screen installs the virtual display driver.
-
-**Linux.** On Wayland, Setup's **Fix** gives TwinDesk's helper input access with one password prompt.
-It never adds your account to the `input` group. Then log out and back in once. Setup also opens the
-firewall for TwinDesk's ports and mDNS.
 
 **Android.** Allow your browser or Files app to install apps, and if Play Protect warns, **More
 details › Install anyway**. Android 13 and later grey out notification access and Accessibility in
@@ -75,7 +61,7 @@ or the screen shows but taps are refused.
 The **full app** (notification access, texts and Accessibility) is installed by the computer over
 wireless debugging (Phone › Notifications from the phone). Your settings and pairing stay.
 
-On macOS, Windows and Linux, open **Mirroring › Phone windows › Window controls** and choose
+On macOS, open **Mirroring › Phone windows › Window controls** and choose
 **Bottom bar** to place Back, Home and Recents below the phone picture. App windows put Back and Home there.
 Choose **Window toolbar** to return navigation to the toolbar.
 

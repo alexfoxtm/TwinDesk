@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Biometric unlock (shared/fullkvm/unlock-host.js, docs/full-kvm.md): this phone's fingerprint unlocks a
+// Legacy paired-host compatibility: this phone's fingerprint unlocks a
 // computer running TwinDesk's Full KVM service. Off on a new install (General › Biometric unlock).
 //   - For each computer a P-256 key in the Android Keystore (StrongBox when there is one), usable only
 //     right after a strong biometric, per use, and gone when a new fingerprint is enrolled. The computer
@@ -70,6 +70,7 @@ class Unlock(core: Core) : Feature(core) {
 
     // The connected computer's state (Overview); none from a computer without TwinDesk Professional.
     val state: State? get() = states[hostId]
+    val settingsAvailable: Boolean get() = on || state != null
     val connected: Boolean get() = hostId.isNotEmpty() && core.link.connected
     fun stateOf(id: String): State? = states[id]
 

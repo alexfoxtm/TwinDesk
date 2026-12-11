@@ -229,7 +229,7 @@ meta['bad key'] = 1;
 meta.ok = true;
 assert.doesNotThrow(() => TL.build({ files: { recent: [{ name: 'm', path: '/m', at: 3, ok: true, extra: meta }] } }));
 
-// Wiring: Mac, Windows and Linux, one-to-one and Mesh. No new protocol. Phones stay out.
+// Wiring for Mac Direct and Multi-device.
 const pageSrc = read('shared/ui-timeline.js'); // one page for every computer
 assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write/.test(pageSrc));
 assert.ok(!/search\.value\s*=/.test(pageSrc));
@@ -249,9 +249,6 @@ assert.ok(!Modules.scriptOn(['activity'], 'timeline-receipts.js')); // the data 
 assert.ok(!Side.isScoped('activity'));
 assert.ok(Side.sectionVisible('activity', 'phone') && Side.sectionVisible('activity', 'computer'));
 assert.ok(Search.forApp('mac').some((e) => e.id === 'activity' && e.t === 'Activity'));
-for (const os of ['windows', 'linux']) {
-  assert.ok(Search.forApp(os).some((e) => e.id === 'activity' && e.page === 'activity' && e.t === 'Activity'), os);
-}
 for (const [os, id] of [['android', 'Activity'], ['ios', 'activity']]) {
   assert.ok(Search.forApp(os).some((e) => e.id === id && e.page === 'activity'), os);
 }
@@ -266,47 +263,12 @@ assert.ok(!/shell\.|exec\(|spawn\(/.test(pageSrcWin));
 assert.ok(pageSrcWin.includes('Show in Finder') && pageSrcWin.includes('Show in Explorer') && pageSrcWin.includes('Show in folder'));
 assert.ok(pageSrcWin.includes('TL.revealItem'));
 assert.ok(!pageSrcWin.includes('showItemInFolder'));
-for (const html of ['mac/control.html', 'mac/mesh/control.html', 'windows/app.html', 'windows/mesh/app.html', 'linux/app.html', 'linux/mesh/app.html']) {
+for (const html of ['mac/control.html', 'mac/mesh/control.html']) {
   const s = read(html);
   assert.ok(s.includes('data-src="../shared/timeline.js"'), html);
   assert.ok(s.includes('data-src="../shared/timeline-receipts.js"'), html); // through modload: not loaded while Activity is off
   assert.ok(s.includes('data-src="../shared/ui-timeline.js"'), html);
   assert.ok(s.indexOf('../shared/timeline.js') < s.indexOf('data-src="../shared/ui-timeline.js"'), html);
-}
-for (const f of ['windows/ipc.js', 'windows/mesh/ipc.js', 'linux/ipc.js', 'linux/mesh/ipc.js']) {
-  const s = read(f);
-  const i = s.indexOf("handle('copyLiteral'");
-  assert.ok(i >= 0, f);
-  const body = s.slice(i, i + 320);
-  assert.ok(body.includes('256 * 1024'), f);
-  assert.ok(!/shell|exec\(|spawn\(/.test(body), f);
-  const revealAt = s.indexOf("handle('revealDrop'");
-  assert.ok(revealAt >= 0, f);
-  const reveal = s.slice(revealAt, s.indexOf("  handle(", revealAt + 1));
-  assert.ok(reveal.includes(f.includes('/mesh/') ? 'reveal(id)' : 'reveal(index)'), f);
-  assert.ok(!/showItemInFolder/.test(reveal), f);
-}
-for (const f of ['windows/preload-app.js', 'windows/mesh/preload-app.js', 'linux/preload-app.js', 'linux/mesh/preload-app.js']) {
-  const s = read(f);
-  assert.ok(s.includes('copyLiteral'), f);
-  assert.ok(s.includes('revealDrop'), f);
-}
-for (const f of ['windows/settings.js', 'linux/settings.js']) assert.ok(read(f).includes("'activity'"), f);
-for (const f of ['windows/app.js', 'windows/mesh/app.js', 'linux/app.js', 'linux/mesh/app.js']) {
-  const s = read(f);
-  assert.ok(s.includes('activity: 4'), f);
-  assert.ok(s.includes('activity: 39'), f);
-}
-for (const f of ['windows/ui-kit.js', 'linux/ui-kit.js']) assert.ok(read(f).includes('activity:'), f);
-for (const f of ['windows/filerecv.js', 'linux/filerecv.js']) {
-  const s = read(f);
-  assert.ok(s.includes('reveal(index)'), f);
-  assert.ok(!/reveal\s*\(\s*path/.test(s), f);
-  assert.ok(s.includes('Number.isInteger(index)'), f);
-  assert.ok(s.includes('showItemInFolder'), f);
-}
-for (const f of ['windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js']) {
-  assert.ok(read(f).includes('fileRecv.recent'), f);
 }
 for (const locale of ['zh-CN', 'ru', 'pt-BR', 'tr']) {
   const catalog = require(`../lang/${locale}.js`);
@@ -525,70 +487,6 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   note.children.find((c) => c.tag === 'button').onclick();
   assert.deepStrictEqual(calls, [['lit', 'Ping\nhello']], platform);
 }
-
-// Runtime FileRecv checks (Windows & Linux): failed or zero-placed paused batches must never
-// record ok: true with a revealable reserved path in recent[].
-{
-  const Module = require('module');
-  const os = require('os');
-  const origLoad = Module._load;
-  const fakeElectron = {
-    app: { getPath: () => os.tmpdir() },
-    shell: { showItemInFolder: () => {} },
-  };
-  Module._load = function (req, parent, isMain) {
-    if (req === 'electron') return fakeElectron;
-    return origLoad.call(this, req, parent, isMain);
-  };
-  try {
-    for (const rel of ['../../windows/filerecv.js', '../../linux/filerecv.js']) {
-      delete require.cache[require.resolve(rel)];
-      const mod = require(rel);
-      const FileRecv = mod.FileRecv || mod;
-      const sent = [];
-      const link = { on() {}, send(m) { sent.push(m); } };
-      const recv = new FileRecv({
-        link,
-        helper: { request: () => Promise.resolve() },
-        settings: { files: { clipReceived: false } },
-        onChange() {},
-      });
-      // Failed batch: placed[0] was pre-reserved by _offerBatch, but ok === 0.
-      recv.batches.set('b-fail', {
-        kind: 'send', dir: os.tmpdir(), count: 1, done: 0, ok: 0,
-        tops: new Map(), reserved: new Set(), receipts: new Map(), placed: [path.join(os.tmpdir(), 'bad.txt')],
-      });
-      recv._batchStep('b-fail', false);
-      assert.strictEqual(recv.recent.length, 1, rel + ': failed batch recorded');
-      assert.strictEqual(recv.recent[0].name, 'bad.txt', rel);
-      assert.strictEqual(recv.recent[0].ok, false, rel + ': failed batch must be ok: false');
-      assert.strictEqual(recv.recent[0].path, '', rel + ': failed batch must have no revealable path');
-
-      // Paused batch with zero files placed must not record a revealable ok: true entry.
-      recv.recent.length = 0;
-      recv.batches.set('b-pause-0', {
-        kind: 'send', dir: os.tmpdir(), count: 2, done: 0, ok: 0,
-        tops: new Map(), reserved: new Set(), receipts: new Map(), placed: [path.join(os.tmpdir(), 'unwritten.txt')],
-      });
-      recv._paused('b-pause-0');
-      assert.strictEqual(recv.recent.length, 0, rel + ': paused batch with 0 ok must not record recent');
-
-      // Paused batch with >= 1 file placed records ok: true with its path.
-      recv.batches.set('b-pause-1', {
-        kind: 'send', dir: os.tmpdir(), count: 2, done: 1, ok: 1,
-        tops: new Map(), reserved: new Set(), receipts: new Map([[path.join(os.tmpdir(), 'done.txt'), { ino: 1 }]]), placed: [path.join(os.tmpdir(), 'done.txt')],
-      });
-      recv._paused('b-pause-1');
-      assert.strictEqual(recv.recent.length, 1, rel + ': paused batch with >=1 ok records recent');
-      assert.strictEqual(recv.recent[0].ok, true, rel);
-      assert.strictEqual(recv.recent[0].path, path.join(os.tmpdir(), 'done.txt'), rel);
-    }
-  } finally {
-    Module._load = origLoad;
-  }
-}
-
-console.log('timeline: ok');
 
 // Off does not build a list or unlock kept history, even while the page is visible.
 {

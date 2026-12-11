@@ -1,13 +1,11 @@
 # TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 # Usage: python make-tray.py  → tray / menu bar glyphs, drawn from the dark icon's mark
 # (teindesk-dark.png: a front window, a window behind it, one cursor where they overlap).
-# One colour on transparency: white and black for the Windows taskbar (dark/light), a black
-# template for the macOS menu bar (macOS tints it), white for Linux panels. Needs Pillow.
+# A black template on transparency for the macOS menu bar (macOS tints it). Needs Pillow.
 import os
 from PIL import Image, ImageDraw, ImageFilter
 
 here = os.path.dirname(os.path.abspath(__file__))
-root = os.path.join(here, '..', '..')
 
 # The mark in teindesk-dark.png's 1024 px coordinates.
 FRONT = (152, 212, 632, 632)
@@ -54,16 +52,7 @@ def save(img, *parts):
 
 
 WHITE, BLACK = (255, 255, 255), (0, 0, 0)
-win = os.path.join(root, 'windows', 'assets')
-lin = os.path.join(root, 'linux', 'assets')
-# Windows taskbar: 16 px and 32 px (@2x); white on a dark taskbar, black on a light one.
-for base, color in (('tray-white', WHITE), ('tray-black', BLACK), ('tray', WHITE)):
-    save(glyph(16, color, 1.4), win, base + '.png')
-    save(glyph(32, color, 2.4), win, base + '@2x.png')
-# Linux panels (mostly dark).
-save(glyph(16, WHITE, 1.4), lin, 'tray.png')
-save(glyph(32, WHITE, 2.4), lin, 'tray@2x.png')
-# macOS menu bar template, 18 pt and @2x (for the Mac app: mac/assets/trayTemplate*.png).
+# macOS menu bar template, 18 pt and @2x.
 save(glyph(18, BLACK, 1.5), here, 'trayTemplate.png')
 save(glyph(36, BLACK, 2.6), here, 'trayTemplate@2x.png')
 

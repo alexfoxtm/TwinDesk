@@ -10,11 +10,11 @@ const { EventEmitter } = require('node:events');
 const { mount } = require('./connection-doctor.js');
 
 const root = path.resolve(__dirname, '../..');
-const desktops = ['mac', 'mac/mesh', 'windows', 'windows/mesh', 'linux', 'linux/mesh'];
+const desktops = ['mac', 'mac/mesh'];
 
 function preload(dir, ipcRenderer) {
   let api;
-  const filename = path.join(root, dir, dir.startsWith('mac') ? 'preload-control.js' : 'preload-app.js');
+  const filename = path.join(root, dir, 'preload-control.js');
   const electron = {
     ipcRenderer,
     contextBridge: { exposeInMainWorld(name, value) { if (name === 'macshare') api = value; } },

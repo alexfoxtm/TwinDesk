@@ -1,6 +1,6 @@
 # Architecture
 
-alexfoxtm's TwinDesk fork connects that owner's own computers, phones, and tablets so pointer, keyboard, screens, files, clipboard, and notifications can move between them. Pairing is confirmed on both sides. Each feature stays off until that pair turns it on. It runs on macOS, iPhone, iPad, Android phones and foldables, Windows, Linux, Android TV, and Web.
+alexfoxtm's TwinDesk fork connects that owner's own computers, phones, and tablets so pointer, keyboard, screens, files, clipboard, and notifications can move between them. Pairing is confirmed on both sides. Each feature stays off until that pair turns it on. It runs on macOS, iPhone, iPad, Android phones and foldables, Android TV, and Web.
 
 Assumptions a review can check:
 
@@ -14,9 +14,7 @@ Assumptions a review can check:
 | Surface | Where | Runtime |
 |---|---|---|
 | Mac Direct / Mesh | `mac/main.js`, `mac/mesh/main.js` | Electron, Node helper protocol |
-| Windows Direct / Mesh | `windows/`, `windows/mesh/` | Electron |
-| Linux Direct / Mesh | `linux/`, `linux/mesh/` | Electron |
-| Native capture and input | `mac-helper/`, `windows-helper/`, `linux-helper/`, `native/tdfast` | Swift and Objective-C, C# and C++, C, Rust |
+| Native capture and input | `mac-helper/`, `native/tdfast` | Swift and Objective-C, Rust |
 | Android phone | `android/` (`applicationId` `io.github.alexfoxtm.twindesk.android`) | Kotlin |
 | Android TV | `android-tv/` | Kotlin |
 | iPhone and iPad | `ios/` | Swift. Build number from `ios/ForkBuild.xcconfig` |
@@ -24,7 +22,7 @@ Assumptions a review can check:
 | Shared protocol and UI | `shared/protocol.js`, `shared/` | Plain JS, same messages on every desktop |
 | TwinDesk Network | `network/` | Go embedded Tailscale (`tsnet`). TCP 47800 is TwinDesk's own port |
 
-Desktop versions are the `version` field in [mac/package.json](../mac/package.json), [windows/package.json](../windows/package.json), and [linux/package.json](../linux/package.json). Android's `versionName` is in [android/app/build.gradle.kts](../android/app/build.gradle.kts). The build number is `CURRENT_PROJECT_VERSION` in [ios/ForkBuild.xcconfig](../ios/ForkBuild.xcconfig); Android's `versionCode` is `100000 + forkBuild`, read from that same file.
+The Mac version comes from [mac/package.json](../mac/package.json). Android's `versionName` is in [android/app/build.gradle.kts](../android/app/build.gradle.kts). The build number is `CURRENT_PROJECT_VERSION` in [ios/ForkBuild.xcconfig](../ios/ForkBuild.xcconfig); Android's `versionCode` is `100000 + forkBuild`, read from that same file.
 
 ### Mobile layout
 
@@ -40,7 +38,7 @@ On Android, while the session is on the USB cable and LAN discovery is running, 
 
 On Android 17 (API 37) and later, pinned computer connections, LocalSend, WebDAV, and every socket the phone accepts from another phone prefer `X25519MLKEM768`, then `X25519` and `secp256r1`. That includes the host side of a first phone-to-phone pairing. The phone's own first pairing, as the client, stays on the platform defaults. A guest that offers only X25519 or P-256 still connects. If the platform rejects the preference, the socket keeps its previous TLS settings.
 
-Pairing is numeric comparison. Both sides show a 6-digit code from the host certificate fingerprint and a nonce from each side (`P.sasCode` in `shared/protocol.js`). The host stores `sha256(token)` and checks later hellos with `P.tokenMatches` (`timingSafeEqual` on the digests). A miss fails the socket with `BAD_TOKEN` (`mac/pairing.js`, `windows/hostpair.js`, and the mesh pairing modules). Five failed or cancelled attempts from one address in 10 minutes lock that address (`shared/pairfail.js`). `127.0.0.1` is the local Bluetooth/wired pipe and is not locked.
+Pairing is numeric comparison. Both sides show a 6-digit code from the host certificate fingerprint and a nonce from each side (`P.sasCode` in `shared/protocol.js`). The host stores `sha256(token)` and checks later hellos with `P.tokenMatches` (`timingSafeEqual` on the digests). A miss fails the socket with `BAD_TOKEN` (`mac/pairing.js` and `mac/mesh/pairing.js`). Five failed or cancelled attempts from one address in 10 minutes lock that address (`shared/pairfail.js`). `127.0.0.1` is the local Bluetooth/wired pipe and is not locked.
 
 Input can leave the TLS session for an encrypted UDP lane (tdv2, AES-256-GCM, keys derived from a key that `welcome` carries on the TLS session) when both sides advertise `il`. Otherwise input stays on the session (tdv1).
 
@@ -84,15 +82,14 @@ Each line is what the code does now.
 
 - **Pairing tokens are files.** `paired.json` / `paired-mesh.json` hold `tokenHash` under the app's data directory, with ordinary user file permissions (`mac/pairing.js` writes through `store`). Anyone who can read that account's files can copy them. [SECURITY.md](../SECURITY.md) states the same limit.
 - **File bytes can travel unencrypted on the LAN.** Between two computers, Files › Encrypt file transfers must be off on both to negotiate `fxPlain`. An Android phone always allows it on the LAN, so there the computer's switch alone decides. The plain token from that session's `welcome` still gates the request. Any other token, the session's fx token included, is refused before the body (`shared/test/fx2.js`). Default is encrypted.
-- **Auto-join skips a second pairing code.** With Join every device automatically on, a device you already paired can introduce another paired device (`docs/multi-device.md`, `windows/mesh/test/autojoin.test.js`).
+- **Auto-join skips a second pairing code.** With Join every device automatically on, a device you already paired can introduce another paired device (`docs/multi-device.md`, `mac/mesh/test/autojoin.test.js`).
 - **LocalSend is a second front door.** While Files with LocalSend-compatible apps is on, a LocalSend peer is not a TwinDesk pairing ([localsend.md](localsend.md)).
 - **Debug can run a command.** *Allow any command* is a second switch, one hour, then off. Without it, only the fixed diagnostics run ([debug.md](debug.md)).
 - **Older docs disagree with this tree.** These are the owner's to correct:
   - [SECURITY.md](../SECURITY.md) still says supported fixes are 3.1.x, and that nothing goes through a server. This tree embeds Tailscale and documents a user-run relay.
   - [guide/privacy-and-security.md](guide/privacy-and-security.md) and [guide/faq.md](guide/faq.md) say there is no relay. [relay.md](relay.md) and `network/README.md` describe a user-run relay and a per-session TURN relay on the embedded route.
-  - [guide/known-limitations.md](guide/known-limitations.md) says the apps are not code-signed. `mac/build-app.sh` signs with a pinned Apple Development identity unless `MAC_ADHOC=1`.
   - [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md) still open as design notes. [multi-device.md](multi-device.md) describes the mesh that ships.
-  - [peer-logs.md](peer-logs.md) gives the Mac log folder as `~/Library/Logs/TwinDesk`. This fork writes `~/Library/Logs/AlexfoxtmTwinDesk` (`mac/main.js`). Its Windows and Linux `MacShare` folders are what the code still uses.
+  - [peer-logs.md](peer-logs.md) gives the Mac log folder as `~/Library/Logs/TwinDesk`. This fork writes `~/Library/Logs/AlexfoxtmTwinDesk` (`mac/main.js`).
 
 ## Related documents
 
@@ -106,7 +103,6 @@ Each line is what the code does now.
 | [mesh.md](mesh.md) | Mesh design: roster, pools, direct links |
 | [mesh-graph.md](mesh-graph.md) | One graph per mesh service |
 | [screen-mesh.md](screen-mesh.md) | Which peer gets which display |
-| [full-kvm.md](full-kvm.md) | Login, UAC, and biometric unlock on Windows and Linux |
 | [drive.md](drive.md) | TwinDesk Drive and per-device shared folders |
 | [localsend.md](localsend.md) | LocalSend-compatible send and receive |
 | [relay.md](relay.md) | A relay you run yourself |
@@ -116,8 +112,6 @@ Each line is what the code does now.
 | [peer-logs.md](peer-logs.md) | Copies of other devices' logs |
 | [android-peer.md](android-peer.md) | Phone-to-phone beside the computer session |
 | [i18n.md](i18n.md) | Catalogs and the rule for new strings |
-| [nixos.md](nixos.md) | flake, module, Wayland input |
-| [build-windows-docker.md](build-windows-docker.md) | Windows installer built on Linux |
 | [guide/README.md](guide/README.md) | User guide index |
 | [guide/getting-started.md](guide/getting-started.md) | Install, first launch, pairing |
 | [guide/troubleshooting.md](guide/troubleshooting.md) | Devices that do not find each other, input, screens, files |

@@ -70,7 +70,7 @@ const until = async (cond, what, ms = 5000) => {
   }
 
   // The session servers (fx PUTs, the WebSocket) and the other servers that take uploads.
-  const files = ['windows/server.js', 'windows/mesh/server.js', 'mac/server.js', 'mac/mesh/server.js', 'linux/server.js', 'linux/mesh/server.js'];
+  const files = ['mac/server.js', 'mac/mesh/server.js'];
   for (const f of files) {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     assert.ok(/this\.https = https\.createServer\(this\.tls\);\n\s*this\.https\.requestTimeout = 0;/.test(src), `${f}: no whole-request cap`);

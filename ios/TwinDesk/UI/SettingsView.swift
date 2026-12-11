@@ -45,7 +45,9 @@ struct SettingsView: View {
                 // Modules: a page that's off isn't shown (ActivityView.swift's Modules).
                 SectionTitle(text: tr("Modules"))
                 VStack(spacing: 0) {
-                    let pages = Page.allCases.filter { !Modules.fixed.contains($0) }
+                    let pages = Page.allCases.filter {
+                        !Modules.fixed.contains($0) && ($0 != .unlock || core.unlock.settingsAvailable)
+                    }
                     ForEach(Array(pages.enumerated()), id: \.element) { i, p in
                         if i > 0 { Divider().padding(.leading, 46) }
                         Toggle(isOn: Binding(get: { Modules.isOn(p, core.store) }, set: { on in

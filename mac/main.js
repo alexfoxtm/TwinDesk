@@ -156,7 +156,7 @@ let padShare = null; // controller sharing with the other computer (shared/pad-s
 let unlocker = null; // Biometric unlock from this Mac (shared/unlock-client.js)
 let localsend = null; // files with LocalSend-compatible apps (mac/localsend.js), off until turned on in Files
 let phoneHub = null; // Calls, Messages and Photos (loadHub); svc.hub is the Mac's sound capture (audiohub.js)
-let fileShelf = null; // File Shelf: its windows (shared/file-shelf.js FileShelves)
+let fileShelf = null; // File Shelf (mac/file-shelf.js)
 
 const state = {
   macName: '',

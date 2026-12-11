@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The pairing QR link is single-use: a pairing that went through consumes the nonce, so a link
-// seen twice pairs only once. All three hostpair implementations, driven with a fake server and a
+// seen twice pairs only once. The Mac host, driven with a fake server and a
 // stub store (paired.json never touches disk).
 // Run with: node shared/test/qr-pairing.js
 'use strict';
@@ -9,14 +9,12 @@ const assert = require('assert');
 const path = require('path');
 const P = require('../protocol.js');
 
-// hostpair.js and pairing.js require('./store'): hand them a stub instead of the real one.
-for (const dir of ['windows', 'linux', 'mac']) {
+// pairing.js requires('./store'): hand them a stub instead of the real one.
+for (const dir of ['mac']) {
   const p = require.resolve(path.join(__dirname, '..', '..', dir, 'store.js'));
   require.cache[p] = { exports: { read: (n, fb) => fb, write: () => {}, remove: () => {} }, loaded: true, id: p, filename: p };
 }
 const impls = {
-  windows: require('../../windows/hostpair.js').Pairing,
-  linux: require('../../linux/hostpair.js').Pairing,
   mac: require('../../mac/pairing.js').Pairing,
 };
 
@@ -39,7 +37,7 @@ const ctx = { address: '203.0.113.7', ws: { close() {} } };
 // A QR-style pairing to completion on one implementation: start with the nonce in `wired`
 // (as mains pass it to isWired and isQr), reveal, confirm, Allow. Returns the pairing object.
 function pairOnce(Pairing, qrPairBox, sent) {
-  const pairing = new Pairing(fakeServer(sent), { id: 'host-id', name: 'Host', fp: '00' });
+  const pairing = new Pairing(fakeServer(sent), { macId: 'host-id', macName: 'Host', fp: '00' });
   // What the mains wire: the predicate knows the nonce, the consume hook drops it.
   pairing.isQr = (n) => !!qrPairBox.qrPair && n === qrPairBox.qrPair.nonce && Date.now() < qrPairBox.qrPair.until;
   pairing.consumeQr = () => { qrPairBox.qrPair = null; };

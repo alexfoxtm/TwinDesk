@@ -7,33 +7,8 @@
   const tr = (text, vars) => window.I18n ? window.I18n.t(text, vars)
     : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
 
-  const audioStatus = (a) => {
-    if (!window.I18n || window.I18n.locale === 'en' || !a.ui) return tr(a.message || '');
-    const u = a.ui;
-    const phone = u.phoneName || tr('the phone');
-    const target = u.targetName || tr('the phone');
-    switch (a.state) {
-      case 'starting': return tr('Starting…');
-      case 'off': return tr('Off');
-      case 'unavailable': return tr(u.error || 'Bluetooth is off on this PC');
-      case 'needs-pair': return tr('Not paired with {phone} over classic Bluetooth: pair them in Bluetooth settings, as below', { phone });
-      case 'choose': return tr('Which one is {phone}? Pick it, or pair it below if it isn’t there', { phone });
-      case 'connecting': return tr('Connecting to {phone}…', { phone: target });
-      case 'ready': return tr(u.local ? 'Connected to {phone} over Bluetooth: calls play on this PC'
-        : 'Connected to {phone}, but calls stay on the phone while a Bluetooth headset is connected to this PC: Windows plays calls only through wired or built-in speakers and a microphone, with no Bluetooth headset connected', { phone: target });
-      case 'failed':
-        if (u.denied) return u.denial === 'unregistered' ? tr('Windows keeps {phone}’s calls for another app: Forget it below and pair it again', { phone })
-          : u.denial === 'privacy' ? tr('Windows’ privacy settings keep calls from TwinDesk: allow it in Settings › Privacy & security › Phone calls, then Connect') : u.error || '';
-        const error = u.error && u.error !== 'stopped' ? u.error : '';
-        return tr(u.retrying
-          ? error ? 'Couldn’t reach {phone} over Bluetooth ({error}). Trying again soon' : 'Couldn’t reach {phone} over Bluetooth. Trying again soon'
-          : error ? 'Couldn’t reach {phone} over Bluetooth ({error}). Click Connect to try again' : 'Couldn’t reach {phone} over Bluetooth. Click Connect to try again', { phone: target, error });
-      default: return tr(a.message || '');
-    }
-  };
-  const audioPairHow = (a) => window.I18n && window.I18n.locale !== 'en' && a && a.ui
-    ? tr('In Settings › Bluetooth & devices: Add device › Bluetooth, then pick {phone} (the one with a phone icon)', { phone: a.ui.phoneName || tr('the phone') })
-    : tr((a && a.pairHow) || '');
+  const audioStatus = (a) => tr(a.message || '');
+  const audioPairHow = (a) => tr((a && a.pairHow) || '');
 
 UI.tab({
   id: 'calls',
@@ -209,9 +184,6 @@ UI.tab({
     const unsure = () => { forgetBtn.dataset.sure = ''; forgetBtn.textContent = tr('Forget'); forgetBtn.classList.remove('danger'); };
     const forgetRow = UI.row(tr('Forget'), '', [forgetBtn], { literal: true });
     const setupCard = UI.card(tr('Bluetooth setup'), [step1, step2, step3, pairedRow, forgetRow]);
-    // The Microsoft Store's build has no calls' sound here (windows/storepkg.js): it says so instead.
-    const storeRow = UI.row(tr('Not in the Microsoft Store version'), '', [], { literal: true });
-    const storeCard = UI.card(tr('Sound'), [storeRow]);
     // Back in this window from pairing (Settings, or the phone): connected at once when they are.
     window.addEventListener('focus', () => {
       const a = UI.state && UI.state.hub && UI.state.hub.audio;
@@ -237,12 +209,12 @@ UI.tab({
     // As Notifications and Messages: the calls themselves here, their settings (Sound, Bluetooth setup) behind
     // the gear at the top right; Back returns.
     const callsMain = el('div', { class: 'calls-main' }, [nowCard, dialCard, recentCard, contactsCard]);
-    const callsSettings = el('div', { class: 'msg-settings', hidden: true }, [soundCard, setupCard, storeCard]);
+    const callsSettings = el('div', { class: 'msg-settings', hidden: true }, [soundCard, setupCard]);
     const showSettings = (on) => { callsSettings.hidden = !on; callsMain.hidden = on; };
     if (UI.gearButton) {
       body.append(top.el, el('div', { class: 'msg-bar' }, [UI.gearButton(() => showSettings(true))]), callsMain, callsSettings);
       callsSettings.prepend(el('div', { class: 'feed-back' }, [UI.button(tr('Back'), () => showSettings(false), 'small')]));
-    } else body.append(top.el, nowCard, dialCard, recentCard, contactsCard, soundCard, setupCard, storeCard);
+    } else body.append(top.el, nowCard, dialCard, recentCard, contactsCard, soundCard, setupCard);
 
     let loaded = false;
     let hadCall = false;
@@ -322,8 +294,6 @@ UI.tab({
       const btSound = !!h.calls && !!h.canAudio;
       soundCard.hidden = !h.calls || (!h.canAudio && !s.macId);
       audioRow.hidden = statusRow.hidden = !btSound;
-      storeCard.hidden = !h.calls || !h.audioStore;
-      if (!storeCard.hidden) storeRow.setHint(tr('Talking and listening on {me} over Bluetooth needs the TwinDesk installer from GitHub. Calls sound on {phone}', { phone: UI.phoneName(s), me: UI.fill('{me}') }));
       audioSw.set(!!h.callAudio);
       pauseSw.set(!!h.callPause);
       audioRow.setHint(tr(h.audioLimit || ''));

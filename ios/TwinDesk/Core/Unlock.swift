@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Biometric unlock (shared/fullkvm/unlock-host.js, docs/full-kvm.md; android/…/Unlock.kt): Face ID or
+// Legacy paired-host compatibility: Face ID or
 // Touch ID on this iPhone or iPad unlocks a computer running TwinDesk's Full KVM service. Off on a new
 // install (General › Biometric unlock).
 //   - For each computer two Secure Enclave keys made with CryptoKit: one signs (P-256 ECDSA), one opens K
@@ -48,6 +48,7 @@ final class Unlock: Feature {
 
     var kind: String { LAContext().biometryType == .faceID ? "face" : "touch" }
     var state: State? { states[hostId] }
+    var settingsAvailable: Bool { on || state != nil }
     var connected: Bool { !hostId.isEmpty && core.connected } // and no state from it: not TwinDesk Professional there
     func stateOf(_ id: String) -> State? { states[id] }
 

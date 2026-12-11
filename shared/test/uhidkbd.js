@@ -31,7 +31,7 @@ assert.strictEqual(k.last, '000005060708090a', 'six newest (B…G)');
 
 // scrcpy's messages (control/ControlMessageReader: id u16, vendor u16, product u16, name u8+bytes, descriptor u16+bytes).
 const { Session } = require('../../mac/scrcpy.js');
-for (const p of ['mac', 'windows', 'linux']) {
+for (const p of ['mac']) {
   const S = require(`../../${p}/scrcpy.js`).Session;
   const s = Object.create(S.prototype);
   const out = [];

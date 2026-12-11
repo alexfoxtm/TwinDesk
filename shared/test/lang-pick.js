@@ -27,7 +27,10 @@ for (const p of pages) {
   assert.ok(/lang\/en\.js"><\/script>\s*<script src="[^"]*lang\/pick\.js"><\/script>\s*<script src="[^"]*i18n\.js">/.test(html), `${p} loads en, pick, then i18n`);
   assert.ok(!/lang\/(zh-CN|ru|tr|pt-BR)\.js/.test(html), `${p} names no other catalog`);
 }
-assert.ok(n >= 20, 'found the pages');
+for (const page of ['mac/control.html', 'mac/mesh/control.html', 'mac/phoneview.html']) {
+  assert.ok(pages.includes(page) && fs.readFileSync(path.join(ROOT, page), 'utf8').includes('lang/en.js'),
+    `${page} participates in the catalog-loading check`);
+}
 
 // Node: only the catalogs used are read.
 const catalogs = () => Object.keys(require.cache).filter((k) => k.includes(`${path.sep}lang${path.sep}`)).map((k) => path.basename(k)).sort();

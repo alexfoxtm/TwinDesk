@@ -61,7 +61,7 @@ const Module = require('module');
 const realWs = require(fs.existsSync(path.join(__dirname, '../../mac/node_modules/ws/package.json'))
   ? path.join(__dirname, '../../mac/node_modules/ws')
   : 'ws');
-const { loadTestCert } = require('../../windows/mesh/test/lib/testcert.js');
+const { loadTestCert } = require('../../mac/mesh/test/lib/mesh.js');
 const store = require('../../mac/store.js');
 
 const dials = [];
@@ -179,7 +179,7 @@ test('poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, a
   assert.strictEqual(Tailnet.pick({ address: '127.0.0.1', tail: ['100.80.0.9'], attempt: 1 }), '127.0.0.1');
 
   const cert = loadTestCert();
-  const server = https.createServer({ pfx: cert.pfx, passphrase: cert.passphrase });
+  const server = https.createServer({ key: cert.keyPem, cert: cert.certPem });
   const wss = new realWs.WebSocketServer({ server });
   const sockets = [];
   const opened = [];

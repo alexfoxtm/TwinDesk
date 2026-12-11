@@ -36,7 +36,7 @@ old behaviour.
 | `fx2: 1` | hello and welcome | fx2: the file engine in its own process, parallel ranges | fx, then `file.chunk` |
 | `fxPlain: 1` | hello and welcome | Unencrypted file bytes allowed on the local network (Files › Encrypt file transfers off on both) | encrypted fx2 |
 | `il: {…}` | hello and welcome | tdv2: the encrypted UDP input lane, with its port | tdv1 (input on the session) |
-| `rc: 1` | hello / welcome (and the beacon) | A paired phone may return to its session without taking it over (Mac; Windows and Linux too since #266) | plain hello (takes the session) |
+| `rc: 1` | hello / welcome (and the beacon) | A paired phone may return to its session without taking it over | plain hello (takes the session) |
 | `resume: key` | welcome, then hello | The session may move to another path (Bluetooth to Wi-Fi, the cable) without ending | a new session |
 | `tail: [addresses]` | welcome | This computer's Tailscale addresses, for reaching it away from home (#161) | local discovery only |
 | `takeover: true` | hello | Take the session from the device that holds it | refused while busy |
@@ -69,6 +69,14 @@ receipt. `backup.have` reports a revision already archived. A transfer failure r
 `backup.refuse`; cancellation uses `backup.stop`. Neither receipt reveals the Mac folder.
 An incomplete file is discarded on restart; a verified file that was already saved is kept.
 See `shared/test/photobackup.js` for the local storage and connection tests.
+
+Older paired Windows and Linux computers keep their peer OS values and negotiate the capabilities
+they advertise. On Android, General and search offer Biometric unlock when the connected computer
+advertises it or the phone has a saved opt-in. On iPhone and iPad, the same condition makes Unlock
+available in General's module list and in Arrange. Search opens the Unlock page when its module is
+on. A saved opt-in keeps the setting available offline and in phone-to-phone mode so the owner can
+turn it off. Search opens Unlock whether the phone bar draws it as a tab or pushes it over the open
+tab.
 
 ## Clipboard policy
 
@@ -115,8 +123,8 @@ and start only when the other side answers.
 | `audio.outs {outs, route, lat}` (receiver to sender, while the sender's sound plays there) | Audio › the mixer: the receiver's speakers, the route it keeps for that sender and the delay heard (`shared/sound-route.js`) | an older receiver never sends it: the sender's mixer shows that computer with no speakers to pick, and its sound plays on its default speaker, as before |
 | `audio.route {outs?, sync?}` (sender to receiver) | Audio › the mixer: the sender's pick of the receiver's speakers, and Keep speakers in sync (ms) | an older receiver ignores it |
 | `mesh.ask` (phone to computer) | The mesh's computers, read only, on the phone's Overview › Computers (`shared/mesh-view.js`, `MeshMgr.kt`, `MeshMgr.swift`): `mesh.view {me, devices}` back | an older computer ignores it, so the phone shows no Computers card; an older phone's `mesh.do` gets `mesh.done {ok: false, why: off}` |
-| `unlock.hi {key}` (phone or computer to a Full KVM computer, at every welcome) | Biometric unlock ([full-kvm.md](full-kvm.md)): the key it holds there. The computer answers `unlock.state {on, set, locked, name, key?, off?}`; then `unlock.want` / `unlock.ask` / `unlock.sign` / `unlock.no` / `unlock.done` / `unlock.end`, and Add device's `unlock.enroll` / `unlock.key` / `unlock.saved`, `unlock.forget` | an older computer ignores it: no Unlock on the device; an older device never sends it, so the Full KVM tab can't add it |
-| `mesh.dev {…, batt: {level, charging}}` (pool, computer to computer) | A laptop's battery on the phone's Overview › Computers (`mesh.view`'s devices get `battery`, `charging`); read at most every minute (Linux), two (Mac) or five (Windows), never again on a computer without one | an older computer never sends it: no battery shown for it; an older phone ignores the fields |
+| `unlock.hi {key}` (phone or computer to a Full KVM computer, at every welcome) | Biometric unlock of a compatible older peer: the key it holds there. The computer answers `unlock.state {on, set, locked, name, key?, off?}`; then `unlock.want` / `unlock.ask` / `unlock.sign` / `unlock.no` / `unlock.done` / `unlock.end`, and Add device's `unlock.enroll` / `unlock.key` / `unlock.saved`, `unlock.forget` | an older computer ignores it: no Unlock on the device; an older device never sends it, so the Full KVM tab can't add it |
+| `mesh.dev {…, batt: {level, charging}}` (pool, computer to computer) | A laptop's battery on the phone's Overview › Computers (`mesh.view`'s devices get `battery`, `charging`); read at most every two minutes on the Mac, never again on a computer without one | an older computer never sends it: no battery shown for it; an older phone ignores the fields |
 | `mgr.dev {mgr, pro, can, grants, asks, locked, wakes}` (pool), `mgr.offer {perm, on}`, `mgr.cmd {rid, do}` / `mgr.res` (direct, manager to computer) | Mesh managers (`shared/mesh-mgr.js`): a TwinDesk Professional computer or a Mac picks computers, each accepts Power and, on TwinDesk Professional, Biometric unlock on its own screen; commands only on the manager's own session | an older computer ignores them: it can't be added, and the manager shows it as not available |
 | `pad.state {n, b, lx, ly, rx, ry, lt, rt}`, `pad.off` (computer to the computer picked) | Controller sharing (Camera and controllers, `shared/pad-share.js`); also on the input lane as `PAD` (type 5) when it's up, the newest `n` wins | an older computer ignores them, so it's never picked as playing; an older lane drops type 5 and the session's copy still comes |
 | `pad.offer {pads}` (sharer to the computers it picked) | Controller sharing: the controllers shared with this computer, so the receiver picks the one that plays (only one at a time) | an older receiver ignores it and takes the first that plays, as before |
@@ -125,7 +133,7 @@ and start only when the other side answers.
 | `phone.info display` (phone to its computer), `layout.displays` phones (computer to computer) | A phone or tablet at its real size and way round on the monitor map (#375) | an older phone keeps the default phone shape |
 | layout `whole: [ids]` | Use the whole edge (Multi-device › Layout, #376), followed by every computer | an older computer keeps one-to-one crossing |
 | `tether.state {can: true}` (phone to computer, as its session starts) | Internet over USB (`shared/tether.js`, `Tether.kt`) | an older phone never sends it, so the computer shows no Internet over USB card and never sends `tether`; an older computer ignores it |
-| `phonenet.state {can: true}` (phone to computer, as its session starts) | The phone's internet on the computer (`shared/phonenet.js`, `PhoneNet.kt`, #361) | an older phone never sends it, so the computer shows no Phone's internet card and never sends `phonenet`; an older computer ignores it. The Windows proxy needs a helper with `sysProxyGet`/`sysProxySet` (an older one: the card says to update) |
+| `phonenet.state {can: true}` (phone to computer, as its session starts) | The phone's internet on the computer (`shared/phonenet.js`, `PhoneNet.kt`, #361) | an older phone never sends it, so the computer shows no Phone's internet card and never sends `phonenet`; an older computer ignores it. |
 | `drop.hi {ids, gone, since?}` (either way, as a link comes up) | Drop (`shared/drop.js`, `Drop.kt`, `Drop.swift`): each side lists the messages it has; the other sends what's missing (`drop.msgs`), then new ones as `drop.msg` and deletions as `drop.del` | an older app ignores it, so no Drop messages go to or come from it |
 | `drop.who` (phone to computer; the computer answers `{members}`) | Drop's To picker on a phone: the devices in the conversation, the computer first | an older computer never answers: the phone offers Everyone only |
 | `phone.screens {phones: [{id, name}]}` (pool, computer to computer) | An Android phone's screen from any computer of the mesh (`shared/android-relay.js`, #363): the computer the phone is connected to lists the phones it serves; the others open them through `ios.screen.want` and `ios.input` (`shared/phone-relay.js`) as for an iPhone on a cable. In this fork only on the local network or the phone's cable: a phone on the Mac's embedded route, Tailscale or Bluetooth isn't listed, and a computer on Tailscale or Bluetooth is neither told nor served | an older computer never sends it, so its phones show only on it; an older computer ignores the list |
@@ -139,7 +147,7 @@ Each is switched on by a field the computer sends; the messages themselves are d
 
 | Field | Sent in | Meaning | An app without it |
 |---|---|---|---|
-| `detail {baseline, fps, sizes}` | `rtc2.offer` (Mac, Windows, Linux) | The sizes this screen share can be sent at. The phone pinches to zoom and asks for one with `rtc.detail {session, height}`, which counts only from the socket the share was offered on (#286) | no `detail`: the phone keeps one size and has no pinch or three-finger pan; an older phone never sends `rtc.detail` |
+| `detail {baseline, fps, sizes}` | `rtc2.offer` (Mac) | The sizes this screen share can be sent at. The phone pinches to zoom and asks for one with `rtc.detail {session, height}`, which counts only from the socket the share was offered on (#286) | no `detail`: the phone keeps one size and has no pinch or three-finger pan; an older phone never sends `rtc.detail` |
 | `input: true\|false` | `screen.state` | Whether this computer applies the share's input now; the phone shows its touchpad ring only while true (#288) | no ring |
 | `extendFill: true` | `screen.state` (Mac only) | Extend's display takes the viewer's pane shape and a new shape is applied to the same display in place ([screen-mesh.md](screen-mesh.md#extend-on-a-phone-or-tablet-mac-slot-0)). The viewer may send its pane while sharing in Extend (rotation, fold, Split View) | the viewer holds its size during a fold while sharing |
 | `spaces`, `desktops`, `spaceHold` | `screen.state` (Mac only) | Previous/next desktop on the display being shown, the catalog of its displays and desktops, and why remote control is paused (Mission Control open, accessibility unreadable). In Multi-device each device's message is for the display it is shown (#264) | no Dock; the bar keeps Mirror, Extend and the display list. The Dock shows no pictures: `screen.preview.want` and `screen.preview` are gone, so an older phone's sheet says Not previewed yet |
@@ -186,8 +194,7 @@ all of them, and an older iPhone has no `messages`, `fs` or `sound`.
 
 Local only, no capability needed (the other side never knows): Notifications › Look (Card or
 Capsule, both count as Pop-ups: TwinDesk for `rich`, #355); Keyboard › Modifier keys (`keys.modMap`,
-applied by the computer that receives the keys, just before injection, `shared/modmap.js`); Linux's
-General › Network for TwinDesk (`net.iface`, the order of this computer's own addresses, #350).
+applied by the computer that receives the keys, just before injection, `shared/modmap.js`).
 
 ## Link capabilities
 
@@ -217,7 +224,7 @@ should show dimmed with the reason, not as on (see What's still to do).
 ## Adding a capability
 
 1. Add the field or the id to the right table here, with what it means and what it falls back to.
-2. Send it from every app that has the feature: Mac, Windows and Linux (`shared/`), Android
+2. Send it from every app that has the feature: Mac (`mac/`, `shared/`), Android
    (Kotlin) and iPhone (Swift), and TwinDesk Web where it applies.
 3. Gate the page, switch or button on both sides having it, and say what's missing when one doesn't.
 4. Keep the old path working for an app that doesn't send it.

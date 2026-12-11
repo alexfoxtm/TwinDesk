@@ -41,7 +41,7 @@ const { Kvm } = require('../kvm.js');
 const LayoutSync = require('../layout-sync.js');
 const { PhoneBridge } = require('../phone-bridge.js');
 const store = require('../store.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 const { node, close, waitFor, pair, linked, memoryStorage, hello } = require('./lib/mesh.js');
 
 store.init(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-edges-')));

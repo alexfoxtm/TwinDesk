@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The tour for someone new to TwinDesk, and What's new after an update (Mac, Windows, Linux).
+// The tour for someone new to TwinDesk, and What's new after an update (the Mac app).
 //
 // The tour runs once, on the first start of a new install (an install that already paired something,
 // or kept anything in this window's storage, is not new): New to TwinDesk? → what it's for (another
@@ -21,7 +21,7 @@
   const t = (...a) => I18n.t(...a);
   const KEY = 'td.tour';
   const MAC = /Mac/.test(navigator.platform);
-  // Multi-device (the mesh windows: mac/mesh, windows/mesh, linux/mesh): every device in one list.
+  // Multi-device (the mesh window: mac/mesh): every device in one list.
   const MESH = () => !!document.querySelector('.mesh-pill');
 
   // What's new, newest first: shown once when the app's version starts with `v` (3.1.0, 3.1.2…).
@@ -283,7 +283,7 @@
   // ---- the tour -----------------------------------------------------------------------------------
 
   const LINK = { iphone: 'https://twin-desk.vercel.app/#iphone', android: 'https://twin-desk.vercel.app/#android', download: 'https://twin-desk.vercel.app/#download' };
-  const NAMES = { iphone: 'iPhone', android: 'Android', mac: 'Mac', win: 'Windows PC', linux: 'Linux computer' };
+  const NAMES = { iphone: 'iPhone', android: 'Android', mac: 'Mac' };
 
   // The pages shown with the demo device: the first id of each that this app has.
   const FEATURES = {
@@ -377,9 +377,7 @@
         choices: phone
           ? [{ label: t('iPhone or iPad'), wide: true, go: () => { a.os = 'iphone'; install(); } },
             { label: t('Android phone or tablet'), wide: true, go: () => { a.os = 'android'; install(); } }]
-          : [{ label: 'Mac', wide: true, go: () => { a.os = 'mac'; install(); } },
-            { label: 'Windows', wide: true, go: () => { a.os = 'win'; install(); } },
-            { label: 'Linux', wide: true, go: () => { a.os = 'linux'; install(); } }],
+          : [{ label: 'Mac', wide: true, go: () => { a.os = 'mac'; install(); } }],
       });
     };
 
@@ -411,16 +409,12 @@
           extra: extraRow(qr(LINK.android, t('Scan with the phone’s camera for our Android page')), link(t('Open the Android page'), 'siteAndroid')),
         };
       } else {
-        const how = {
-          mac: [t('Download TwinDesk and install it'), t('Drag TwinDesk into Applications and open it'), t('Allow Accessibility and Screen Recording when it asks')],
-          win: [t('Download TwinDesk Setup (x64 or ARM)'), t('Run it: TwinDesk installs and opens'), t('Allow it through the firewall when Windows asks')],
-          linux: [t('Download the AppImage, .deb or the Arch package, or add our apt repository'), t('Install it, or make the AppImage executable'), t('Open TwinDesk')],
-        }[os];
+        const how = [t('Download TwinDesk and install it'), t('Drag TwinDesk into Applications and open it'), t('Allow Accessibility and Screen Recording when it asks')];
         s = {
           title: t('TwinDesk on the {device}', { device: t(NAMES[os]) }),
           text: t('On that computer, open twin-desk.vercel.app and download TwinDesk. It’s the same app as this one.'),
           art: installArt('laptop', how),
-          extra: extraRow(link(t('Open the download page'), 'siteDownload')),
+          extra: extraRow(link(t('Open the download page'), 'releases')),
         };
       }
       point(null);

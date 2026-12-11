@@ -13,7 +13,7 @@ assert.deepStrictEqual(phoneDisplays({ display: { w: 393, h: 852, dpi: 160 } }).
 assert.deepStrictEqual(phoneDisplays({}), []);
 assert.deepStrictEqual(phoneDisplays({ display: { w: -1, h: 5 } }), []);
 
-for (const os of ['windows', 'linux', 'mac']) {
+for (const os of ['mac']) {
   const LayoutSync = require(`../../${os}/mesh/layout-sync.js`);
   const nodes = {};
   const make = (id, opts = {}) => {

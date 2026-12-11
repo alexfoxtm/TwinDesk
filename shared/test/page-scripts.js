@@ -11,8 +11,6 @@ const path = require('path');
 const root = path.join(__dirname, '..', '..');
 const PAGES = [
   ['mac/control.html', 'mac/preload-control.js'], ['mac/mesh/control.html', 'mac/mesh/preload-control.js'],
-  ['windows/app.html', 'windows/preload-app.js'], ['windows/mesh/app.html', 'windows/mesh/preload-app.js'],
-  ['linux/app.html', 'linux/preload-app.js'], ['linux/mesh/app.html', 'linux/mesh/preload-app.js'],
 ];
 
 function scripts(page) {
@@ -55,4 +53,12 @@ for (const [page, preload] of PAGES) {
     assert.ok(new RegExp(`\\b${m}\\b`).test(bridge), `${page}: General calls api.${m}() but ${preload} has no ${m}`);
   }
 }
-console.log('page-scripts: ok');
+// The first-run tour offers only the hosts this fork ships, and its install link is the fork's Releases.
+const tour = fs.readFileSync(path.join(root, 'shared/ui-tour.js'), 'utf8');
+const which = tour.slice(tour.indexOf('const which = () =>'), tour.indexOf('const install = () =>'));
+assert.ok(/label: 'Mac'/.test(which), 'the tour offers the Mac');
+assert.ok(!/'win'|'linux'/.test(which), 'the tour offers no retired host');
+assert.ok(!/a\.os = '(win|linux)'/.test(tour), 'the tour sets no retired host');
+assert.ok(!/TwinDesk Setup|AppImage|apt repository/.test(tour), 'the tour has no retired host setup');
+assert.ok(/link\(t\('Open the download page'\), 'releases'\)/.test(tour), 'the tour opens the fork’s Releases');
+console.log('page-scripts: ok (the tour offers only the Mac)');

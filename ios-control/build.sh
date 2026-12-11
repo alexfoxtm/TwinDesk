@@ -11,8 +11,6 @@ case "$ARCH" in x86_64|amd64) ARCH=x64 ;; aarch64) ARCH=arm64 ;; esac
 case "$(uname -s)-$ARCH" in
   Darwin-x64) T=x86_64-apple-darwin ;;
   Darwin-arm64) T=aarch64-apple-darwin ;;
-  Linux-x64) T=x86_64-unknown-linux-gnu ;;
-  Linux-arm64) T=aarch64-unknown-linux-gnu ;;
   *) echo "note: no iOS control helper for $(uname -s) $ARCH" >&2; exit 0 ;;
 esac
 cargo build --release --locked --target "$T"

@@ -2,7 +2,7 @@
 
 General › Local API lets your own scripts and tools on the same computer use TwinDesk: send files
 to the connected device and put text on the clipboard. It's off until you switch it on, on the
-Mac, Windows and Linux (one-to-one, not Multi-device yet).
+Mac. It also exposes Mesh Debug when Multi-device is on.
 
 For TwinDesk Fork, use `/Applications/TwinDesk Fork.app` in the command below. Its default API profile is `~/Library/Application Support/io.github.alexfoxtm.twindesk`.
 
@@ -60,7 +60,7 @@ curl -s -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
 
 ## Terminal task alerts
 
-On the computer (Mac, Windows or Linux, one-to-one or Multi-device), turn on **General › Local API**.
+On the Mac in Direct or Multi-device mode, turn on **General › Local API**.
 On the phone, turn on **Notifications › Task alerts** for that computer and allow TwinDesk to post
 notifications. Then put `twindesk-notify` before a command, and the phone tells you when it
 finishes or fails:
@@ -71,20 +71,11 @@ twindesk-notify --title "Build" -- npm run build
 ```
 
 General › Local API has a Copy button for the terminal command. The launcher is in TwinDesk's own
-folder and runs with its bundled runtime. On Mac and Linux, add its `bin` folder to your `PATH` to
-type just `twindesk-notify`. On Windows, paste the copied prefix into PowerShell and add your command
-and arguments after its `--`. The prefix loads `bin/twindesk-notify.ps1` as an interactive script block.
-The Windows launcher runs in the foreground and forwards stdout as PowerShell text. A nonzero exit
-code fails the invocation, and `$LASTEXITCODE` contains the original exit code. The copied launcher
-supports neither PowerShell pipeline input nor byte-preserving stdout redirection.
+folder and runs with its bundled runtime. Add its `bin` folder to your `PATH` to type just `twindesk-notify`.
 TwinDesk rewrites the launcher each time the API starts. On Mac, the bundled
 `mac/scripts/twindesk-notify.js` entry point also works with Node.js.
 
-The label can have up to 80 characters. On Mac and Linux the wrapper inherits the command’s terminal
-streams and propagates its exit code or signal. On Windows, executables receive their arguments
-directly. Resolved `.cmd` and
-`.bat` files such as `npm.cmd` and `gradlew.bat` run through the command processor. For a shell
-built-in, append `cmd.exe /d /c dir` to the copied prefix.
+The label can have up to 80 characters. The wrapper inherits the command’s terminal streams and propagates its exit code or signal.
 Only the label and success or failure go to the phone, never the command or
 its output. The address and key are read from `local-api.json` on each call.
 

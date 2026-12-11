@@ -2,7 +2,7 @@
 
 _Last updated: 12 November 2026_
 
-TwinDesk connects your own computers, phones and tablets so they work as one desk. It is free, open source software (GPL-3.0), made by one developer, Inuka Asith. This policy covers TwinDesk on every platform (Windows, including the Microsoft Store version, macOS, Linux, Android, iPhone and iPad, and TwinDesk Web).
+TwinDesk connects your own computers, phones and tablets so they work as one desk. It is free, open source software (GPL-3.0), made by one developer, Inuka Asith. This policy covers TwinDesk on every platform (macOS, Android, Android TV, iPhone, iPad, and TwinDesk Web).
 
 ## The short version
 
@@ -90,9 +90,7 @@ TwinDesk does not knowingly collect any data from anyone, including children und
 - Every feature that shares something can be turned off. So can every pairing.
 - Uninstalling TwinDesk stops all of it.
 - You can delete TwinDesk's data folder:
-  - `%APPDATA%\MacShare` on Windows
   - `~/Library/Application Support/MacShare` on macOS
-  - `~/.config/MacShare` on Linux
 
 Because TwinDesk doesn't collect your data, there is nothing on our side to request, export or delete.
 

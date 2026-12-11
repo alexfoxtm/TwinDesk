@@ -4,18 +4,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { createRequire } = require('module');
 const I18n = require('../i18n.js');
-const backendPath = path.resolve(__dirname, '../../windows/callaudio.js');
-const localRequire = createRequire(backendPath);
-const noNative = () => { throw new Error('Unexpected native operation'); };
-const mod = { exports: {} };
-vm.runInNewContext(fs.readFileSync(backendPath, 'utf8'), {
-  module: mod, __dirname: path.dirname(backendPath), console: { log() {} },
-  require: (name) => name === './ps' ? { script: noNative } : name === 'child_process' ? { spawn: noNative } : localRequire(name),
-  setTimeout: noNative, clearTimeout: noNative,
-});
-const audio = mod.exports.create({ device: () => '', save: noNative });
+const audio = require('../../mac/callaudio.js').create({ device: () => '', save: () => assert.fail('unexpected save') });
 const rendererSource = fs.readFileSync(path.resolve(__dirname, '../ui-calls.js'), 'utf8');
 function renderer(language) {
   const window = language ? { I18n: I18n.create(language) } : {};
@@ -32,30 +22,22 @@ for (const [state, expected] of [
   ['starting', 'Starting…'],
   ['off', 'Off'],
   ['needs-pair', `Not paired with ${phone} over classic Bluetooth: pair them in Bluetooth settings, as below`],
-  ['choose', `Which one is ${phone}? Pick it, or pair it below if it isn’t there`],
+  ['choose', 'Choose the phone below'],
   ['connecting', `Connecting to ${target}…`],
-  ['ready', `Connected to ${target} over Bluetooth: calls play on this PC`],
+  ['ready', `Connected to ${target} over Bluetooth: calls play on this Mac`],
 ]) {
   audio.state = state;
   const view = audio.view;
   assert.strictEqual(view.message, expected, 'the existing English view contract stays unchanged');
   assert.strictEqual(raw.audioStatus(view), expected);
   assert.strictEqual(en.audioStatus(view), expected);
-  assert.match(zh.audioStatus(view), /[\u4e00-\u9fff]/);
+  assert.strictEqual(zh.audioStatus(view), I18n.create('zh-CN').t(expected));
 }
 assert.ok(zh.audioStatus(audio.view).includes(target), 'device-name braces and dollars stay literal');
-assert.ok(zh.audioPairHow(audio.view).includes(phone));
-assert.strictEqual(raw.audioPairHow(audio.view), audio.view.pairHow);
 audio.state = 'failed';
 audio.error = 'native <0x123> $& {name}';
 assert.ok(zh.audioStatus(audio.view).includes(audio.error), 'native diagnostics stay literal');
-audio._line(JSON.stringify({ ev: 'state', state: 'disconnected', access: 'DeniedByUser' }));
-assert.strictEqual(audio.view.ui.denial, 'privacy');
-assert.ok(zh.audioStatus(audio.view).includes('隐私'));
-audio._line(JSON.stringify({ ev: 'state', state: 'disconnected', error: 'unregistered' }));
-assert.strictEqual(audio.view.ui.denial, 'unregistered');
-assert.ok(zh.audioStatus(audio.view).includes(phone));
 const otherPlatform = { state: 'ready', message: 'Other platform message', pairHow: 'Other platform pairing' };
 assert.strictEqual(zh.audioStatus(otherPlatform), otherPlatform.message);
 assert.strictEqual(zh.audioPairHow(otherPlatform), otherPlatform.pairHow);
-console.log('i18n-callaudio: English compatibility, Chinese states, denial reasons and literal user/native data passed');
+console.log('i18n-callaudio: Mac Bluetooth states and literal device names and diagnostics passed');

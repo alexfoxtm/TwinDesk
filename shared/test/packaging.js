@@ -9,11 +9,19 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+for (const rel of ['windows', 'linux', 'windows-helper', 'linux-helper', 'flake.nix', 'nix',
+  'shared/airplay', 'shared/fullkvm', 'shared/portable-files-relay.js', 'shared/files-mesh.js',
+  'ios-control/build.cmd', 'ios-signer/build.cmd']) {
+  assert.ok(!fs.existsSync(path.join(ROOT, rel)), `retired host path must stay absent: ${rel}`);
+}
+for (const name of ['build-windows', 'release-windows', 'store-windows', 'winget', 'build-linux', 'build-aur']) {
+  assert.ok(!fs.existsSync(path.join(ROOT, '.github', 'workflows', `${name}.yml`)), `retired workflow: ${name}`);
+}
 const shared = fs.readdirSync(path.join(ROOT, 'shared')).filter((f) => f.endsWith('.js'));
 
 // 1. what the apps require from shared/ exists there (the app folders and their multi-device mesh/ folders)
 const required = new Set();
-for (const dir of ['windows', 'mac', 'linux', 'windows/mesh', 'mac/mesh', 'linux/mesh']) {
+for (const dir of ['mac', 'mac/mesh']) {
   if (!fs.existsSync(path.join(ROOT, dir))) continue;
   for (const f of fs.readdirSync(path.join(ROOT, dir)).filter((n) => n.endsWith('.js'))) {
     for (const m of read(`${dir}/${f}`).matchAll(/require\('(?:\.\.\/)+shared\/([a-z0-9-]+(?:\.js)?)'\)/g)) {
@@ -23,18 +31,7 @@ for (const dir of ['windows', 'mac', 'linux', 'windows/mesh', 'mac/mesh', 'linux
 }
 for (const f of required) assert.ok(shared.includes(f), `shared/${f} is required but missing`);
 
-// 2. the installers stage the WHOLE shared folder, not a list
-for (const f of ['windows/installer/build.js', 'linux/installer/build.js']) {
-  const s = read(f);
-  const perFile = /readdirSync\(path\.join\(ROOT, 'shared'\)\)/.test(s) && /\.\(js\|css\|html\)/.test(s);
-  const wholeDir = /copy\(path\.join\(ROOT, 'shared'\), path\.join\(STAGE, 'shared'\)/.test(s) && /\.\(js\|css\|html\)/.test(s);
-  assert.ok(perFile || wholeDir, `${f} copies every shared/*.js`);
-  assert.ok(!/copy\(path\.join\(ROOT, 'shared', '(?!protocol)[a-z-]+\.js'\)/.test(s), `${f} has no hand-kept list of shared files`);
-  assert.ok(/name === 'lang'/.test(s), `${f} stages shared/lang for shared player imports`);
-  assert.ok(/name === 'airplay'/.test(s), `${f} stages shared/airplay (the AirPlay receiver)`);
-}
-// The Windows filter applies at every depth: the receiver's wasm has to pass it too.
-assert.ok(/name === 'playfair\.wasm'/.test(read('windows/installer/build.js')), 'windows/installer/build.js stages shared/airplay/playfair.wasm');
+// The Mac stages shared assets in groups.
 const macBuild = read('mac/build-app.sh');
 const stageShared = macBuild.split('\n').find((line) => line.startsWith('cp "$ROOT"/shared/*.js') && line.endsWith('"$STAGE/shared/"'));
 assert.ok(stageShared, 'mac/build-app.sh copies every shared/*.js');
@@ -43,9 +40,9 @@ assert.ok(/cp -R "\$ROOT\/shared\/lang"/.test(macBuild), 'mac/build-app.sh stage
 const stageMac = macBuild.split('\n').find((line) => line.startsWith('rsync -a ') && line.endsWith('./ "$STAGE/mac/"'));
 assert.ok(stageMac, 'mac/build-app.sh stages the Mac app directory');
 assert.ok(fs.existsSync(path.join(ROOT, 'mac', 'proximity-lock.js')) && !stageMac.includes('--exclude proximity-lock.js'), 'the Mac lock action is staged');
-for (const file of ['proximity-lock.js', 'proximity-lock-desktop.js', 'proximity-lock-linux.js',
+for (const file of ['proximity-lock.js',
   'proximity-lock-prompt.js', 'proximity-lock.html', 'preload-proximity-lock.js']) {
-  assert.ok(fs.existsSync(path.join(ROOT, 'shared', file)), `shared/${file} is staged by all three desktop installers`);
+  assert.ok(fs.existsSync(path.join(ROOT, 'shared', file)), `shared/${file} is staged by the Mac installer`);
 }
 
 console.log(`packaging: passed (${required.size} shared modules required, all staged)`);

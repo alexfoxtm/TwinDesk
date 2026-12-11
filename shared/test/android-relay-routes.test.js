@@ -21,7 +21,7 @@ const { androidRelay, directPhone, directComputer } = require('../android-relay.
 const { ScreenHost, RelayScreen, PULL } = require('../phone-relay.js');
 const { HEADER, live } = require('../nativescreen.js');
 const M = require('../sidebar-model.js');
-const { KeyState } = require('../../linux/android-keys.js');
+const { KeyState } = require('../../mac/android-keys.js');
 
 const T = P.T;
 const ROOT = path.join(__dirname, '..', '..');
@@ -252,7 +252,7 @@ test('the sidebar: one tile per phone, and a nearby Android phone keeps its clic
 });
 
 test('each phone-bridge needs what it needed, and a window of another computer\'s phone asks nothing of this one', () => {
-  for (const os of ['mac', 'linux', 'windows']) {
+  for (const os of ['mac']) {
     const src = read(os, 'mesh', 'phone-bridge.js');
     const need = src.slice(src.indexOf('const adbOnly ='), src.indexOf('return Modes.need('));
     assert.ok(need.length > 0, os);
@@ -269,7 +269,7 @@ test('each phone-bridge needs what it needed, and a window of another computer\'
 });
 
 test('each main.js: only direct phones are offered, the state push is guarded, and what was there stays', () => {
-  for (const os of ['mac', 'linux', 'windows']) {
+  for (const os of ['mac']) {
     const src = read(os, 'mesh', 'main.js');
     assert.match(src, /const \{ androidRelay, directPhone \} = require\('\.\.\/\.\.\/shared\/android-relay\.js'\);/, os);
     assert.match(src, /const direct = \(u\) => \{ const c = u\.link\.current; return !!c && c\.os === P\.OS\.ANDROID && directPhone\(c, u\.bridge\); \};/, os);
@@ -287,21 +287,16 @@ test('each main.js: only direct phones are offered, the state push is guarded, a
   const mac = read('mac', 'mesh', 'main.js');
   const ipcMac = mac.slice(mac.indexOf('actions = setupIpc({'), mac.indexOf('actions = setupIpc({') + 900);
   for (const k of ['iosScreen:', 'dbg:', 'applyLocalApi', 'devctl:', 'chats:', 'consent:', 'edges:', 'unlocker:', 'syncAction:', '...svc', 'phoneHub: loadHub', 'refreshPermissions', 'updates']) assert.ok(ipcMac.includes(k), `mac setupIpc ${k}`);
-  for (const os of ['linux', 'windows']) {
-    const src = read(os, 'mesh', 'main.js');
-    const ipc = src.slice(src.indexOf('const ipc = setupIpc({'), src.indexOf('const ipc = setupIpc({') + 2200);
-    for (const k of ['iosScreen:', 'batteryAlerts', 'takePhoto:', 'scanDocument:', 'loadDrive', 'clearFiles:', 'history:', 'dbg:']) assert.ok(ipc.includes(k), `${os} setupIpc ${k}`);
-  }
 });
 
 test('the Android screen relay stays independent of diagnostic log sharing', () => {
   const files = [
-    ...['mac', 'linux', 'windows'].flatMap((os) => [[os, 'mesh', 'main.js'], [os, 'mesh', 'phone-bridge.js'], [os, 'phoneview.js']]),
+    ...['mac'].flatMap((os) => [[os, 'mesh', 'main.js'], [os, 'mesh', 'phone-bridge.js'], [os, 'phoneview.js']]),
     ['shared', 'android-relay.js'], ['shared', 'phone-relay.js'], ['shared', 'sidebar-model.js'],
   ];
   const relay = files.filter((f) => f[f.length - 1] !== 'main.js');
   for (const f of relay) assert.doesNotMatch(read(...f), /phone\.dbg|phone-debug|PHONE_DBG|debug\.log|DebugLog/, f.join('/'));
-  for (const os of ['mac', 'linux', 'windows']) {
+  for (const os of ['mac']) {
     const src = read(os, 'mesh', 'main.js');
     assert.match(src, /shared\/phone-debug\.js/, `${os}: Debug answers for a phone connected here`);
     assert.match(src, /startDebug\(\{/, `${os}: phone debug is wired beside the screen relay`);

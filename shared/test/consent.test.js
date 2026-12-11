@@ -7,11 +7,11 @@
 
 const assert = require('assert');
 const { consent } = require('../consent.js');
-const { FEATURES } = require('../../windows/pairsync.js');
+const { FEATURES } = require('../../mac/pairsync.js');
 
 const settings = {
   clipboard: { send: true, receive: false },
-  files: { dropToMac: true, acceptFromMac: true },
+  files: { acceptDrops: true },
   pairSync: { B: { clipboard: { out: false, in: true }, values: {} } },
 };
 let selected = 'A';
@@ -28,7 +28,7 @@ assert.strictEqual(c.get('A', 'clipboard', 'in'), false);
 // Another device: its saved pair; a feature it has no pair for, or a device never seen: the settings.
 assert.strictEqual(c.get('B', 'clipboard', 'out'), false, 'B: its own pair');
 assert.strictEqual(c.get('B', 'clipboard', 'in'), true);
-assert.strictEqual(c.get('B', 'files', 'out'), true, 'nothing saved for files: the settings');
+assert.strictEqual(c.get('B', 'files', 'in'), true, 'nothing saved for files: the settings');
 assert.strictEqual(c.get('Z', 'clipboard', 'out'), true, 'a device never paired: the settings');
 assert.strictEqual(c.get(null, 'clipboard', 'in'), false, 'no device: the settings');
 assert.strictEqual(c.get('B', 'nope', 'out'), false, 'a feature this app hasn’t');

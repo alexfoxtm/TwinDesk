@@ -154,7 +154,7 @@ test('one host per hub, however many kinds of phone it serves', () => {
 });
 
 test('nothing asks for the old module; every session server routes the GET to the new host first', () => {
-  for (const os of ['mac', 'linux', 'windows']) {
+  for (const os of ['mac']) {
     const src = fs.readFileSync(path.join(ROOT, os, 'mesh', 'server.js'), 'utf8');
     const relay = src.indexOf("require('../../shared/phone-relay.js').ScreenHost.active?.request(req, res)");
     const native = src.indexOf("require('../../shared/nativescreen.js').NativeScreen.request(req, res)");

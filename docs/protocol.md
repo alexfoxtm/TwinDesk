@@ -149,9 +149,7 @@ vectors are in `shared/test/inputlane-vectors.json`, and `native/tdfast` is test
   and every 1 s otherwise. After 3 intervals without a PONG the lane is **down**. Moves then go on
   the session as `k.mm` with `mn`, `mc: [cx, cy]` and `route`, so the totals still apply. Pinging
   continues, and the lane comes back up by itself.
-- **Priority.** The socket is marked voice-class DSCP (`IP_TOS 0xB8`; a qWAVE voice flow on Windows,
-  which ignores `IP_TOS`), so Wi-Fi's WMM voice queue sends input ahead of video and files. While
-  you drive, Windows also turns on its Wi-Fi low-latency mode (`Wlan.cs`).
+- **Priority.** The socket is marked voice-class DSCP (`IP_TOS 0xB8`) so Wi-Fi's WMM voice queue can send input ahead of video and files.
 
 #### Native: tdfast
 
@@ -167,8 +165,6 @@ vectors are in `shared/test/inputlane-vectors.json`, and `native/tdfast` is test
 | OS | Helper | How tdfast is used |
 |---|---|---|
 | macOS | Swift (`Lane.swift`) | Linked statically, arm64 and x86_64, built by `mac-helper/build.sh` |
-| Linux | C (`lane.c`) | Linked statically, for X11 and the uinput backend |
-| Windows | C# (`Lane.cs`) | `bin\<arch>\tdfast.dll`, x64 and arm64, built by `tdfast.cmd`. The helper runs with `GCLatencyMode.SustainedLowLatency` |
 
 On the driving side, the event tap calls `td_move` and nothing goes to stdout or Node. On the driven
 side, tdfast hands the helper the delta to inject, already deduplicated and in order with the events.
@@ -191,7 +187,6 @@ Node lane on the other is fine. Mesh uses the Node lane, one per device session.
 - `shared/test/inputlane.js`: seal and open, replay, MoveApply under loss and reordering, EventOrder, two live lanes and the golden vectors.
 - `shared/test/inputlane-kvm.js`
 - `shared/test/tdfast-interop.js`: JS ↔ Rust on real UDP with 30% loss, IPv4 and IPv6.
-- `{windows,linux}/mesh/test/kvm-lane.test.js`
 - `cargo test` in `native/tdfast`.
 
 ## Files
@@ -230,7 +225,7 @@ input for the same event loop. A file was one stream, and verifying it meant rea
 - **Fallback.** Anything wrong before the first byte went sends that file, and the rest of the
   session's, the fx way, then as `file.chunk`. `TWINDESK_NO_FX2=1` turns fx2 off.
 
-Measured: 10,000 files of 10 KB went from a Windows PC to a Mac in 47.6 s.
+Historical measurement: 10,000 files of 10 KB went from a Windows PC to a Mac in 47.6 s.
 
 Tests: `shared/test/fx2.js` (30 MB in 4 ranges), `shared/test/fastfile.js` and `shared/test/drop-async.js`.
 

@@ -22,7 +22,7 @@ Module._load = function (id, ...args) {
   return load.call(this, id, ...args);
 };
 
-for (const p of ['windows', 'mac', 'linux']) {
+for (const p of ['mac']) {
   const { PhoneViews } = require(path.join(root, p, 'phoneview.js'));
   const opened = [];
   const fake = {
@@ -62,7 +62,7 @@ for (const p of ['windows', 'mac', 'linux']) {
 }
 Module._load = load;
 
-for (const f of ['windows/phone-bridge.js', 'mac/phone-bridge.js', 'linux/phone-bridge.js', 'windows/mesh/phone-bridge.js', 'mac/mesh/phone-bridge.js', 'linux/mesh/phone-bridge.js']) {
+for (const f of ['mac/phone-bridge.js', 'mac/mesh/phone-bridge.js']) {
   const s = fs.readFileSync(path.join(root, f), 'utf8');
   assert.ok(/this\.views\.mic\(isPhone\(c\) && adb && !!audio\.micReceive, audio\.micOut \|\| ''\)/.test(s), f + ': asks for the phone microphone');
 }

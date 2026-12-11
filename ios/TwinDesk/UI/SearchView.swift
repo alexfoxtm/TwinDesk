@@ -73,18 +73,22 @@ enum NavOrder {
 extension Page {
     // Shown now: with a phone, only what it and this one can do; Messages only then; the Deck while offered.
     func shown(_ core: Core) -> Bool {
-        Modules.isOn(self, core.store) && // General › Modules (ActivityView.swift)
-            (core.peerMode ? peerShows(self, core.peer) : self != .messages && (self != .deck || core.deck.offered))
+        guard Modules.isOn(self, core.store) else { return false } // General › Modules
+        if self == .unlock { return core.unlock.settingsAvailable }
+        return core.peerMode ? peerShows(self, core.peer) : self != .messages && (self != .deck || core.deck.offered)
     }
 }
 
 struct ArrangeSheet: View {
+    @EnvironmentObject private var core: Core
     @Environment(\.dismiss) private var dismiss
     @State private var pages: [Page] = NavOrder.ordered()
     @State private var bar: Int = min(NavOrder.load()?.bar ?? Page.bottom.count, NavOrder.barLimit(search: NavOrder.searchButton))
     @State private var search: Bool = NavOrder.searchButton
 
     var body: some View {
+        let _ = core.tick
+        let visible = pages.indices.filter { pages[$0] != .unlock || core.unlock.settingsAvailable }
         NavigationStack {
             List {
                 Section {
@@ -96,7 +100,7 @@ struct ArrangeSheet: View {
                         .onChange(of: search) { on in let d = NavOrder.barLimit(search: false) - NavOrder.barLimit(search: true); bar = min(max(bar + (on ? -d : d), NavOrder.minBar), NavOrder.barLimit(search: on)) }
                 } footer: { Text(tr("The first ones are in the bottom bar, the rest under More.")) }
                 Section {
-                    ForEach(Array(pages.enumerated()), id: \.element) { i, p in
+                    ForEach(Array(visible.map { pages[$0] }.enumerated()), id: \.element) { i, p in
                         HStack(spacing: 12) {
                             Image(systemName: p.icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                                 .frame(width: 28, height: 28).background(p.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -105,7 +109,12 @@ struct ArrangeSheet: View {
                             if i < bar { Text(tr("In the bar")).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
-                    .onMove { from, to in pages.move(fromOffsets: from, toOffset: to) }
+                    .onMove { from, to in
+                        // Move the available pages in their own slots so a hidden Unlock keeps its position.
+                        var arranged = visible.map { pages[$0] }
+                        arranged.move(fromOffsets: from, toOffset: to)
+                        for (index, page) in zip(visible, arranged) { pages[index] = page }
+                    }
                 }
             }
             .environment(\.editMode, .constant(.active))
