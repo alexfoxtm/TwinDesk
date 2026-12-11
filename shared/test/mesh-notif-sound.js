@@ -67,7 +67,8 @@ try {
     assert.deepStrictEqual(got, [], `${name} Mesh never emits sound for a silent one`);
     for (const sounded of ['true', 1]) {
       got.length = 0;
-      bus.emit(P.T.NOTIF, { id: `q-${String(sounded)}`, app: 'mail', title: 'Quiet', body: 'no sound', sounded }, 'phone');
+      // Its own title: a repeated app/title/body is dropped by the guard before the sound check.
+      bus.emit(P.T.NOTIF, { id: `q-${String(sounded)}`, app: 'mail', title: `Malformed ${JSON.stringify(sounded)}`, body: 'no sound', sounded }, 'phone');
       assert.deepStrictEqual(got, [], `${name} Mesh never emits sound when sounded is ${JSON.stringify(sounded)}`);
     }
   }
