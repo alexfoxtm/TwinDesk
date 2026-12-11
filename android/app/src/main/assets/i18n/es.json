@@ -1307,6 +1307,7 @@
   "To use {name}’s mouse and keyboard without wireless debugging, turn on TwinDesk in Accessibility (Installed apps). Tap to open settings.": "Para usar el ratón y el teclado de {name} sin depuración inalámbrica, activa TwinDesk en Accesibilidad (Apps instaladas). Toca para abrir los ajustes.",
   "To {name}": "A {name}",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "Demasiado grande para Drop (5 MB como máximo): {names}. Envíalo desde Archivos.",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "Demasiado grande para Drop (64 MB como máximo): {names}. Envíalo desde Archivos.",
   "Touch": "Toque",
   "Touch and hold": "Mantener pulsado",
   "Touchpad": "Touchpad",

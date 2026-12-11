@@ -1382,6 +1382,7 @@
   "Saved to Download/TwinDesk": "Download/TwinDesk konumuna kaydedildi",
   "To": "Alıcı",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "Drop için çok büyük (en fazla 5 MB): {names}. Bunun yerine Dosyalar’dan gönderin.",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "Drop için çok büyük (en fazla 64 MB): {names}. Bunun yerine Dosyalar’dan gönderin.",
   "Unblock": "Engeli kaldır",
   "one device": "bir cihaz",
   "{name}, only to you": "{name}, yalnızca size",

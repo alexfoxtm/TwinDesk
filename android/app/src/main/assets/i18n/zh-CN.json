@@ -1382,6 +1382,7 @@
   "Saved to Download/TwinDesk": "已保存到 Download/TwinDesk",
   "To": "发给",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "对 Drop 来说太大（最多 5 MB）：{names}。请改用“文件”发送。",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "对 Drop 来说太大（最多 64 MB）：{names}。请改用“文件”发送。",
   "Unblock": "取消屏蔽",
   "one device": "一台设备",
   "{name}, only to you": "{name}，仅发给你",

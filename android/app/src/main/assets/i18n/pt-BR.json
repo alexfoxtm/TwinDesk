@@ -1382,6 +1382,7 @@
   "Saved to Download/TwinDesk": "Salvo em Download/TwinDesk",
   "To": "Para",
   "Too large for Drop (5 MB at most): {names}. Send it from Files instead.": "Grande demais para o Drop (até 5 MB): {names}. Envie pelo Arquivos.",
+  "Too large for Drop (64 MB at most): {names}. Send it from Files instead.": "Grande demais para o Drop (até 64 MB): {names}. Envie pelo Arquivos.",
   "Unblock": "Desbloquear",
   "one device": "um dispositivo",
   "{name}, only to you": "{name}, só para você",
