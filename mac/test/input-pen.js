@@ -89,4 +89,17 @@ for (const pts of [[[0.1, 'x']], Array.from({ length: 33 }, () => [0, 0]), 'bad'
   assert.deepStrictEqual(f.events(), [{ t: 'in.mm', x: 0.5, y: 0.5, pen: { p: 0, tx: 0, ty: 0, tw: 0, c: true, er: false, bar: false, out: false } }]);
 }
 
+// Boundaries: exactly 32 samples are all sent, and a touching pen's pressure clamps up to 0.
+for (const [why, pen, pts, samples] of [
+  ['exactly 32 samples', { c: true }, Array.from({ length: 32 }, (_, i) => [i / 32, 0.5]), 32],
+  ['pressure below 0 while touching', { p: -1, c: true }, undefined, 0],
+]) {
+  const f = fixture();
+  f.send({ t: 'in.mm', x: 0.5, y: 0.5, pen, pts });
+  const evs = f.events(), last = evs[evs.length - 1];
+  assert.strictEqual(evs.length, samples + 1, why);
+  assert.deepStrictEqual(evs.slice(0, samples).map((ev) => ev.x), (pts || []).map((q) => q[0]), why);
+  assert.deepStrictEqual([last.pen.c, last.pen.p], [true, 0], why);
+}
+
 console.log('mac pen input ok');
