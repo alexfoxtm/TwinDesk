@@ -1,14 +1,16 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 'use strict';
 
-const { component } = require('./appstart');
-const { KEY, PKG, validComponent } = require('./app-window-ident');
+const { makeIdent, validComponent } = require('./app-window-ident');
 
 const TYPES = Object.freeze({ managed: 'android.os.usertype.profile.MANAGED', clone: 'android.os.usertype.profile.CLONE' });
 const POLICY = /SecurityException\b|not allowed|permission denial|requires? (?:the )?permission|\b(?:access|activity|launch|start|permission) denied\b|^\s*denied\b|no_debugging_features|debugging restrictions?/im;
 const DUMP_ERROR = /\bDUMP (?:TIMEOUT|FAILED)\b/i;
 const FREEFORM_MAKERS = /xiaomi|redmi|poco/i;
 const MAX_ID = 2147483647;
+const RESOLVE_METADATA = /^priority=-?\d+ (?:match=0x[\da-f]+|preferredOrder=-?\d+ match=0x[\da-f]+ specificIndex=-?\d+ isDefault=(?:true|false))$/;
+// Issued preflights carry private evidence and are consumed before the first launch await.
+const pending = new WeakMap();
 
 const COMMANDS = Object.freeze({
   current: 'am get-current-user',
@@ -34,6 +36,24 @@ function one(text, pattern) {
   return matches.length === 1 ? matches[0][1] : undefined;
 }
 
+// Take only lines nested under this header, without borrowing a following section.
+function nestedLines(lines, indent) {
+  const end = lines.findIndex((line) => line.trim() && line.search(/\S/) <= indent);
+  return end === -1 ? lines : lines.slice(0, end);
+}
+
+function parsePolicy(lines) {
+  const fields = lines.filter((line) => line.trim());
+  const indent = fields.reduce((min, line) => Math.min(min, line.search(/\S/)), Infinity);
+  const sections = fields.flatMap((line, index) =>
+    line.search(/\S/) === indent && line.trimStart().startsWith('Effective restrictions:') ? [index] : []);
+  if (sections.length !== 1 || fields[sections[0]].trim() !== 'Effective restrictions:') return null;
+  const restrictions = nestedLines(fields.slice(sections[0] + 1), indent).map((line) => line.trim());
+  if (restrictions.length === 1 && restrictions[0] === 'none') return false;
+  if (!restrictions.length || restrictions.some((row) => !/^(?:no|allow|ensure)_[a-z0-9_]+$/.test(row))) return null;
+  return restrictions.includes('no_debugging_features');
+}
+
 // The dump has no stable public grammar. A missing or ambiguous field cannot authorize launch.
 function parseUsers(out) {
   if (typeof out !== 'string' || DUMP_ERROR.test(out)) return null;
@@ -47,13 +67,15 @@ function parseUsers(out) {
     const serial = one(fields?.[2] || '', /[ \t]serialNo=(\S*)/g);
     if (id === null || ids.has(id) || serial === undefined || !/^(0|[1-9]\d*)$/.test(serial)) return null;
     ids.add(id);
-    const body = out.slice(header.index + header[0].length, headers[index + 1]?.index);
+    const lines = nestedLines(out.slice(header.index + header[0].length, headers[index + 1]?.index).split(/\r?\n/),
+      header[0].search(/\S/));
+    const body = lines.join('\n');
     const types = [...fields[2].matchAll(/[ \t]type=(\S*)/g), ...body.matchAll(/^[ \t]*(?:Type:[ \t]*|type=)(\S*)/gm)];
     const type = types.length === 1 ? types[0][1] : undefined;
     const parent = parseCurrentUser(one(body, /^[ \t]*(?:parent[ \t]*[:=]|profileGroupId[ \t]*[:=]|Profile group ID:)([^\r\n]*)/gm));
     const state = one(body, /^[ \t]*State:([^\r\n]*)/gm)?.trim();
     const quietFlag = one(body, /^[ \t]*quietMode[ \t]*[:=]([^\r\n]*)/gm)?.trim();
-    const denied = /\bno_debugging_features\b/i.test(body);
+    const denied = parsePolicy(lines);
     users.push({
       id, serial, type, parent, denied,
       running: state?.startsWith('RUNNING_') === true,
@@ -66,13 +88,12 @@ function parseUsers(out) {
 
 function parseTrustLocked(out, user) {
   if (typeof out !== 'string' || DUMP_ERROR.test(out) || !validId(user, 1)) return null;
-  const lines = out.split(/\r?\n/).filter((line) => {
-    const id = /^\s*User (\d+)(?:[ \t]+\([^\r\n]*\))?:/.exec(line)?.[1] ??
-      /^\s*User "[^"\r\n]*" \(id=(\d+)(?:, [^)]*)?\)(?: \(current\))?:/.exec(line)?.[1];
-    return parseCurrentUser(id) === user;
-  });
-  if (lines.length !== 1) return null;
-  const locked = one(lines[0], /\bdeviceLocked=([^\s,;]*)/g);
+  const status = out.split(/\r?\n/).map((line) =>
+    /^[ \t]*User (\d+)(?:[ \t]+\([^()]*\))?:(.*)$/.exec(line) ??
+    /^[ \t]*User "[^"]*" \(id=(\d+)(?:, [^()]*)?\)(?: \(current\))?:(.*)$/.exec(line)
+  ).filter((fields) => parseCurrentUser(fields?.[1]) === user);
+  if (status.length !== 1) return null;
+  const locked = one(status[0][2], /(?:^|[ \t,;])deviceLocked=([^\s,;]*)/g);
   return locked === '0' ? false : locked === '1' ? true : null;
 }
 
@@ -107,6 +128,7 @@ async function checkUser({ shell, key, kind, live, expected }) {
   const target = matches[0];
   if (expected && target.id !== expected.user) return { result: 'stale' };
   if (target.id === parent || target.id === 0 || target.parent !== parent || target.type !== TYPES[kind]) return { result: 'unsupported' };
+  if (target.denied === null) return { result: 'unsupported' };
   if (target.denied) return { result: 'denied' };
   if (target.quiet === true) return { result: 'paused' };
   if (!target.running || !target.unlocked) return { result: 'locked' };
@@ -118,40 +140,46 @@ async function checkUser({ shell, key, kind, live, expected }) {
   return { result: 'ok', user: target.id, parent };
 }
 
-function validRequest(shell, key, kind, live) {
-  return typeof shell === 'function' && typeof live === 'function' && typeof key === 'string' &&
-    KEY.test(key) && typeof kind === 'string' && Object.hasOwn(TYPES, kind);
-}
-
-async function checkProfile({ shell, key, pkg, kind, comp, allowKinds, live }) {
-  if (!validRequest(shell, key, kind, live) || !(allowKinds instanceof Set) || !allowKinds.has(kind) ||
-      typeof pkg !== 'string' || pkg.length > 200 || !PKG.test(pkg) || !validComponent(comp, pkg)) return { result: 'unsupported' };
-  const checked = await checkUser({ shell, key, kind, live });
+async function checkApp({ shell, ident, kind, comp, live }, expected) {
+  const checked = await checkUser({ shell, key: ident.profile, kind, live, expected });
   if (checked.result !== 'ok') return checked;
-  const command = COMMANDS.resolve.replace('${N}', checked.user).replace('${pkg}', pkg);
-  const read = await run(shell, live, command, 5000, 'denied');
+  const command = COMMANDS.resolve.replace('${N}', checked.user).replace('${pkg}', ident.pkg);
+  const read = await run(shell, live, command, 5000, 'failed');
   if (read.result !== 'ok') return read;
-  const resolved = component(read.out, pkg);
-  if (!resolved) return { result: 'gone' };
-  const components = read.out.split(/\r?\n/).filter((line) => /^[\w.]+\/[\w.$]+$/.test(line.trim()));
-  if (components.length !== 1 || resolved !== comp) return { result: 'unsupported' };
-  return { ...checked, comp };
+  const lines = read.out.trim().split(/\r?\n/).map((line) => line.trim());
+  if (lines[0] === '' || lines[0] === 'No activity found') return { result: lines.length === 1 ? 'gone' : 'unsupported' };
+  if (lines.length === 2 && RESOLVE_METADATA.test(lines[0])) lines.shift();
+  if (lines.length !== 1 || lines[0] !== comp) return { result: 'unsupported' };
+  return checked;
 }
 
-async function recheckProfile({ shell, key, kind, user, parent, live }) {
-  if (!validRequest(shell, key, kind, live) || !validId(user, 1) || !validId(parent)) return { result: 'unsupported' };
-  return checkUser({ shell, key, kind, live, expected: { user, parent } });
+async function checkProfile({ shell, ident: input, kind, comp, allowKinds, live }) {
+  const ident = makeIdent(input);
+  if (!ident?.profile || typeof shell !== 'function' || typeof live !== 'function' ||
+      typeof kind !== 'string' || !Object.hasOwn(TYPES, kind) || !(allowKinds instanceof Set) ||
+      !allowKinds.has(kind) || !validComponent(comp, ident.pkg)) return { result: 'unsupported' };
+  const request = { shell, ident, kind, comp, live: () => allowKinds.has(kind) && live(ident, kind, comp) === true };
+  const checked = await checkApp(request);
+  if (checked.result !== 'ok') return checked;
+  if (!request.live()) return { result: 'stale' };
+  const preflight = Object.freeze({ result: 'ok', ident, kind, comp });
+  pending.set(preflight, { request, expected: checked });
+  return preflight;
 }
 
-// Call only after recheckProfile on the same authenticated session and ADB route.
-async function startAppAs({ shell, displayId, user, comp, maker, live }) {
-  const pkg = typeof comp === 'string' ? comp.split('/')[0] : '';
-  if (typeof shell !== 'function' || typeof live !== 'function' || !validId(user, 1) || !validId(displayId, 1) ||
-      pkg.length > 200 || !PKG.test(pkg) || !validComponent(comp, pkg)) return 'failed';
+// Consume one preflight on its original route. The caller supplies the display on that route.
+async function startAppAs({ preflight, displayId, maker }) {
+  const plan = pending.get(preflight);
+  if (!plan || !validId(displayId, 1)) return 'failed';
+  pending.delete(preflight);
+  const { request, expected } = plan;
+  const checked = await checkApp(request, expected);
+  if (checked.result !== 'ok') return checked.result;
+  const { shell, comp, live } = request;
   const xiaomi = typeof maker === 'string' && FREEFORM_MAKERS.test(maker);
   // A launcher class can contain a literal dollar sign. Quote it to prevent shell expansion.
   const arg = comp.includes('$') ? `'${comp}'` : comp;
-  const command = COMMANDS.start.replace('${N}', user).replace('${D}', displayId)
+  const command = COMMANDS.start.replace('${N}', checked.user).replace('${D}', displayId)
     .replace('${mode}', xiaomi ? ' --windowingMode 1' : '').replace('${comp}', () => arg);
   const read = await run(shell, live, command, 8000, 'failed');
   if (read.result !== 'ok') return read.result;
@@ -169,4 +197,4 @@ function sentenceOf(result) {
   }
 }
 
-module.exports = { checkProfile, recheckProfile, startAppAs, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };
+module.exports = { checkProfile, startAppAs, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };
