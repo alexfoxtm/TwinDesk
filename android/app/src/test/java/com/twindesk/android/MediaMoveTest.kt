@@ -124,7 +124,6 @@ class MediaMoveTest {
             core.link.write("host", Host("fixture", "Mac", "mac", "192.0.2.1", 47800, "fixture-pin", "fixture-token", 0))
             core.link.write("state", "connected")
             send(msg(Proto.T.HUB_POLICY, "media" to true, "photoMove" to true))
-            assertTrue(frames(Proto.T.HUB_STATE).last().getJSONObject("media").getBoolean("move"))
         }
 
         fun frames(type: String) = socket.frames.map(::JSONObject).filter { it.optString("t") == type }
@@ -132,6 +131,11 @@ class MediaMoveTest {
         fun send(m: JSONObject, source: RecordingSocket = socket) {
             core.onMessage(m, route, source)
             shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        // Exercise the staged coordinator directly. Wire compatibility is tested through Core.
+        fun stagedMove(m: JSONObject, source: RecordingSocket = socket) {
+            core.hub.onPhotoMove(m, source, route)
         }
 
         fun await(check: () -> Boolean) {
@@ -146,7 +150,7 @@ class MediaMoveTest {
 
         fun offer(id: String): JSONObject {
             val batch = UUID.randomUUID().toString()
-            send(msg(Proto.T.MEDIA_MOVE, "a" to "get", "op" to op, "id" to id, "batch" to batch, "ids" to ids))
+            stagedMove(msg(Proto.T.MEDIA_MOVE, "a" to "get", "op" to op, "id" to id, "batch" to batch, "ids" to ids))
             await { frames(Proto.T.FILE_OFFER).any { it.optString("batch") == batch } }
             return frames(Proto.T.FILE_OFFER).last().also {
                 assertEquals(id, it.getString("photoId"))
@@ -163,17 +167,17 @@ class MediaMoveTest {
             send(msg(Proto.T.FILES_DONE, "batch" to offer.getString("batch"), "ok" to true, "files" to 1))
         }
 
-        fun trash(sha: String = hash, source: RecordingSocket = socket) {
+        fun trashRequest(sha: String = hash): JSONObject {
             val items = (0 until ids.length()).map { i ->
                 JSONObject().put("id", ids.getString(i)).put("size", bytes.length()).put("sha256", sha)
             }
-            send(msg(Proto.T.MEDIA_MOVE, "a" to "trash", "op" to op, "items" to JSONArray(items)), source)
+            return msg(Proto.T.MEDIA_MOVE, "a" to "trash", "op" to op, "items" to JSONArray(items))
         }
 
         fun requestReview(): PendingIntent {
             deliver(offer("i10"))
             deliver(offer("i20"))
-            trash()
+            stagedMove(trashRequest())
             await { frames(Proto.T.MEDIA_MOVE).any { it.optInt("confirm") == 2 } }
             return app.getSystemService(NotificationManager::class.java).activeNotifications
                 .single { it.id == 33 }.notification.contentIntent
@@ -194,6 +198,36 @@ class MediaMoveTest {
         }
     }
 
+    @Test fun earlierMacCannotStartMoveWhileOrdinarySaveAndTrashStillWork() = Fixture().use { f ->
+        val media = f.frames(Proto.T.HUB_STATE).last().getJSONObject("media")
+        assertEquals("partial", media.getString("perm"))
+        val batch = UUID.randomUUID().toString()
+        f.send(msg(Proto.T.MEDIA_MOVE, "a" to "get", "op" to f.op, "id" to "i10", "batch" to batch, "ids" to f.ids))
+        f.send(f.trashRequest())
+        f.send(msg(Proto.T.MEDIA_MOVE, "a" to "end", "op" to f.op))
+        assertTrue("Move requests must be consumed without a reply", f.frames(Proto.T.MEDIA_MOVE).isEmpty())
+        assertTrue("Move must not offer a file", f.frames(Proto.T.FILE_OFFER).isEmpty())
+        assertFalse("the phone must omit the Move capability", media.has("move"))
+        assertTrue(f.provider.requests.isEmpty())
+        assertEquals(0, f.provider.deleteCalls)
+        val notifications = f.app.getSystemService(NotificationManager::class.java)
+        assertTrue(notifications.activeNotifications.isEmpty())
+
+        assertTrue(media.getBoolean("saveAs"))
+        assertTrue(media.getBoolean("trash"))
+        f.send(msg(Proto.T.MEDIA_SAVE, "ids" to JSONArray(listOf("i10"))))
+        f.await { f.frames(Proto.T.FILE_OFFER).any { it.optString("drop") == "send" } }
+        val saveBatch = UUID.randomUUID().toString()
+        f.send(msg(Proto.T.MEDIA_SAVE_AS, "id" to "i10", "batch" to saveBatch))
+        f.await { f.frames(Proto.T.FILE_OFFER).any { it.optString("batch") == saveBatch } }
+        assertEquals(listOf("send", "photo-save-as"), f.frames(Proto.T.FILE_OFFER).map { it.getString("drop") })
+        f.send(msg(Proto.T.MEDIA_DELETE, "action" to "trash", "ids" to JSONArray(listOf("i10"))))
+        f.await { f.frames(Proto.T.MEDIA_DELETE).any { it.optInt("confirm") == 1 } }
+        assertEquals(listOf(10L), f.provider.requests.single().map(ContentUris::parseId))
+        assertEquals(listOf(Notify.ID_MEDIA_TRASH), notifications.activeNotifications.map { it.id })
+        assertEquals(0, f.provider.deleteCalls)
+    }
+
     @Test fun stopAndRevocationRetireTheTapEvenWhenProviderTokensCannotBeCanceled() {
         for (stop in listOf(true, false)) Fixture().use { f ->
             val action = f.requestReview()
@@ -204,7 +238,7 @@ class MediaMoveTest {
             assertThrows(SecurityException::class.java) { providerToken.cancel() }
 
             val entry = shadowOf(action).savedIntent
-            if (stop) f.send(msg(Proto.T.MEDIA_MOVE, "a" to "end", "op" to f.op))
+            if (stop) f.stagedMove(msg(Proto.T.MEDIA_MOVE, "a" to "end", "op" to f.op))
             else f.send(msg(Proto.T.HUB_POLICY, "media" to false))
             assertFalse(f.app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == 33 })
             assertTrue(shadowOf(action).isCanceled)
@@ -243,7 +277,7 @@ class MediaMoveTest {
             if (failure != "undelivered") f.deliver(last)
             if (failure == "changed") f.provider.generation++
             if (failure == "revoke") f.send(msg(Proto.T.HUB_POLICY, "media" to false))
-            f.trash(if (failure == "digest") "0".repeat(64) else f.hash,
+            f.stagedMove(f.trashRequest(if (failure == "digest") "0".repeat(64) else f.hash),
                 if (failure == "source") RecordingSocket() else f.socket)
             if (failure !in listOf("source", "revoke")) {
                 f.await { f.frames(Proto.T.MEDIA_MOVE).any { it.opt("a") == "trash" && it.opt("ok") == false } }

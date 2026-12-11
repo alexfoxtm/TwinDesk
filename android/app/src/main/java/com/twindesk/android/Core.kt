@@ -1029,10 +1029,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 if (link.photoRoute(source)) hub.savePhotoAs(m, source)
                 return@post
             }
-            if (t == Proto.T.MEDIA_MOVE) {
-                if (link.photoRoute(source)) hub.onPhotoMove(m, source, route)
-                return@post
-            }
+            // Earlier Macs can still ask for Move. Keep it disabled until Trash can bind the verified original.
+            if (t == Proto.T.MEDIA_MOVE) return@post
             if (files.onPhotoReply(t, m, source)) return@post
             for (f in features) {
                 val mine = try {
