@@ -144,14 +144,16 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     const templated = code.slice(0, brace) + '\n    ' + line + '\n' + code.slice(brace) + tail;
     assert.deepStrictEqual(settings([], templated), settings([], code), `${what} hid the code after it`);
   }
-  // Every scanner skips the same non-code: a char literal's quote or brace, an outer block comment
-  // that nests another, and a comment inside a string's ${...} neither end a body early nor run it
-  // on, and a comment never names a label or a call, wherever it sits.
+  // Every scanner skips the same non-code: a char literal's quote or brace, a backtick identifier's
+  // contents, an outer block comment that nests another, and a comment inside a string's ${...}
+  // neither end a body early nor run it on, and a comment never names a label or a call, wherever
+  // it sits.
   for (const [what, line] of [
     ['a quote char literal', `val parts = "a,b".split('"')`],
     ['an opening brace char literal', "val open = '{'"],
     ['a closing brace char literal', "val shut = '}'"],
     ['an escaped quote before a brace char literal', "val pair = '\\'' to '}'"],
+    ['a backtick identifier holding an apostrophe', "val `owner's phone` = true"],
     ['an outer block comment around a nested one', '/* old card: /* MacCard { */ { */'],
     ['a block comment in a template naming a label', 'val usb = "${connection /* tr("Connected over USB") */}"'],
     ['a line comment in a raw template naming a row and a call', 'val row = """${connection // MacRow(tr("Connected over USB")) PairComputer(\n}"""'],
@@ -163,6 +165,27 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     const brace = code.indexOf('{', start) + 1;
     const injected = code.slice(0, brace) + '\n    ' + line + '\n' + code.slice(brace) + '\n/* end of file */\n';
     assert.deepStrictEqual(settings([], injected), settings([], code), `${what} moved a row`);
+  }
+  // A parameter list is scanned by the same skips: a backtick identifier holding an apostrophe, a
+  // char literal or a comment in it neither ends it early nor runs it on, and a brace char literal
+  // inside a card does not close the card that holds a hint.
+  {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const inParams = (fn, text) => code.replace(`fun ${fn}(`, `fun ${fn}(` + text);
+    const lab = code.indexOf('tr("Connected over USB")');
+    assert.ok(lab >= 0, 'the USB hint is in the Android sources');
+    const open = code.indexOf('{', code.indexOf(')', code.lastIndexOf('MacCard(', lab)));
+    assert.ok(open >= 0 && open < lab, 'the USB hint is in a MacCard block');
+    for (const [what, edited] of [
+      ["a backtick parameter holding an apostrophe", inParams('GeneralPage', "`owner's phone`: Boolean = true, ")],
+      ['a char literal in a parameter list', inParams('OverviewPage', "probe: Char = '(', ")],
+      ['a comment in a parameter list', inParams('OverviewPage', 'probe: Int /* ( */ = 0, ')],
+      ['a brace char literal inside a card', code.slice(0, open + 1) + "\n        val shut = '}'\n" + code.slice(open + 1)],
+    ]) {
+      assert.notStrictEqual(edited, code, `${what}: the edit did not apply`);
+      assert.deepStrictEqual(settings([], edited), settings([], code), `${what} moved a row`);
+    }
   }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
   // A title with a device's name in it ({name}) is still not a setting to look for.

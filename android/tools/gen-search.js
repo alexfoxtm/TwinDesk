@@ -43,14 +43,20 @@ function skipBlockComment(code, i) {
   return code.length;
 }
 
-// The index of the last character of the string, char literal or comment that starts at i, or -1
-// when none starts there. Every scanner below skips non-code through this one function, so they
-// agree on where code is. With marks, each comment it skips, including one inside a string's
-// ${...}, is added as [first, last].
+// The index of the last character of the string, char literal, backtick identifier or comment that
+// starts at i, or -1 when none starts there. Every scanner below skips non-code through this one
+// function, so they agree on where code is. With marks, each comment it skips, including one
+// inside a string's ${...}, is added as [first, last].
 function skipToken(code, i, marks) {
   const c = code[i];
   let end = -1;
   if (c === '"') return skipString(code, i, marks);
+  // A backtick identifier (`owner's phone`) is one token: a quote or brace inside it must not
+  // start a char literal or end a body.
+  if (c === '`') {
+    end = code.indexOf('`', i + 1);
+    return end < 0 ? code.length : end;
+  }
   if (c === "'") {
     for (end = i + 1; end < code.length; end++) {
       if (code[end] === '\\') end++;
