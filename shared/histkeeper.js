@@ -19,6 +19,23 @@ const { HistKeep, merge, safeWrap, DAYS } = require('./histkeep.js');
 const pickClip = (h) => (h && !h.image && typeof h.text === 'string' ? { dir: h.dir, at: h.at, text: h.text.slice(0, 20000), size: h.size, ...(h.pinned ? { pinned: true } : {}), ...(Array.isArray(h.to) ? { to: h.to } : {}) } : null);
 const pickNotif = (n) => (n && n.at ? { id: n.id, app: n.app, appName: n.appName, title: n.title, subtitle: n.subtitle, body: n.body, at: n.at } : null);
 
+// The page's pinned rows that can be saved, each pin once. Two rows are one pin only when their
+// whole text and their size both match; the newer one is saved. This is decided here, on the
+// page's text, because pick clips the text to 20,000 characters and two different clips can share
+// that start. size is the length of the original, so it still tells apart two rows that came back
+// from the store already clipped. Rows that came back with the same clipped text and the same
+// size cannot be told apart by anything that was saved, so they are one pin from then on.
+function pagePins(history, pick) {
+  const live = [];
+  for (const h of history || []) {
+    if (!h || !h.pinned || !pick(h)) continue;
+    const i = live.findIndex((q) => q.text === h.text && q.size === h.size);
+    if (i < 0) live.push(h);
+    else if (Number(h.at) > Number(live[i].at)) live[i] = h;
+  }
+  return live.map(pick);
+}
+
 class HistoryKeeper {
   constructor({ dir, clip, notifs, changed = () => {}, wrap = null }) {
     this.cfgFile = path.join(dir, 'history.json');
@@ -48,7 +65,10 @@ class HistoryKeeper {
         const r = orig(...args);
         const h = o.history && o.history[0];
         const x = this.cfg.save && h !== previous && p.pick(h);
-        if (x) p.keep.add([x]);
+        // A copy is saved as a plain row, never as a pin. Copying a pinned clip again moves the
+        // pinned row to the top, and saving that as a pin would add one more saved pin for the
+        // same clip each time. Clear and switching Keep history on save the page's pins, each once.
+        if (x) { delete x.pinned; p.keep.add([x]); }
         return r;
       };
     }
@@ -82,7 +102,7 @@ class HistoryKeeper {
     // copies stay too. Pinned rows are read before the clear.
     const pins = typeof o.pinHistory === 'function';
     o.clearHistory = (...a) => {
-      if (pins) p.keep.clearUnpinned((o.history || []).map(p.pick).filter(Boolean));
+      if (pins) p.keep.clearUnpinned(pagePins(o.history, p.pick));
       else p.keep.clear();
       return orig(...a);
     };
