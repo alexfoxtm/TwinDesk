@@ -106,6 +106,7 @@ test('the edge mark follows files with the shelf window closed', () => {
     shelf.show();
     shelf.win.close();
     assert.equal(shelf.win, null);
+    assert.equal(shelf.edge.isVisible(), true, 'closing the shelf window keeps the mark immediately, before any refresh');
     shelf.refresh(); // a peer disconnect or another unrelated event while closed
     assert.equal(shelf.edge.isVisible(), true, 'closing the shelf window keeps the mark while the file is available');
     drop.recent = [];

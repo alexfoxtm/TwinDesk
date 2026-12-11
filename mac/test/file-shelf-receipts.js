@@ -171,6 +171,36 @@ test('completed LocalSend receipts show on the shelf and in activity from histor
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The shelf is created at service start, before LocalSend is set up or the window can open. A
+// receipt that completes in that time must still leave the edge mark: the source is attached when
+// the shelf is created, not when showFileShelf() first runs.
+test('a LocalSend receipt before the shelf ever opens leaves the edge mark', () => {
+  const dir = tmp();
+  const drop = new EventEmitter();
+  drop.recent = [];
+  const file = path.join(dir, 'from-phone.txt');
+  fs.writeFileSync(file, 'received');
+  let list = wire.completedIncoming([{ id: 'ls', dir: 'in', state: 'done', at: Date.now(), saved: [file] }]);
+  const shelf = new FileShelf({ drop, latestPhoto: () => null, receipts: () => list });
+  try {
+    assert.equal(shelf.win, null, 'the shelf window never opened');
+    assert.ok(shelf.edge, 'a completed LocalSend receipt alone leaves a mark');
+    assert.equal(shelf.edge.isVisible(), true);
+    shelf.show();
+    shelf.win.close();
+    assert.equal(shelf.edge.isVisible(), true, 'closing the shelf window keeps the mark');
+    list = [];
+    shelf.refresh();
+    assert.equal(shelf.edge.isVisible(), false, 'an empty shelf hides the mark');
+    for (const rel of ['mac/main.js', 'mac/mesh/main.js']) {
+      const src = fs.readFileSync(path.join(root, rel), 'utf8');
+      const attachAt = src.indexOf('attachReceipts(');
+      const showAt = src.indexOf('function showFileShelf');
+      assert.ok(attachAt >= 0 && showAt > attachAt, `${rel} attaches the receipt source when the shelf is created, not on first open`);
+    }
+  } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('unfinished, linked, cleared and supplied LocalSend paths are not revealed', () => {
   const dir = tmp();
   const drop = new EventEmitter();

@@ -620,7 +620,11 @@ function applyShelfWatch() {
 // Kept for the whole run, not just while its window is open: the edge mark follows Recent too.
 function ensureFileShelf() {
   if (!svc || modulesAtStart.includes('files')) return null;
-  return (fileShelf ||= new (require('../file-shelf').FileShelf)({ drop: svc.drop, t }));
+  fileShelf ||= new (require('../file-shelf').FileShelf)({ drop: svc.drop, t });
+  // The receipt source is part of the shelf from its creation, so a completed LocalSend receipt
+  // leaves the edge mark even before the window ever opens.
+  require('../file-shelf-receipts').attachReceipts(fileShelf, () => (localsend && localsend.receipts) || []);
+  return fileShelf;
 }
 
 function showFileShelf() {
@@ -1450,11 +1454,6 @@ app.whenReady().then(() => {
   updates.start();
   Look.applyTheme(nativeTheme, settings.ui.theme);
   nativeTheme.on('updated', () => pushState());
-  const showShelf = showFileShelf;
-  showFileShelf = () => {
-    showShelf();
-    if (fileShelf) require('../file-shelf-receipts').attachReceipts(fileShelf, () => (localsend && localsend.receipts) || []);
-  };
   localsend = require('../localsend.js').setupLocalSend({
     settings: () => settings, save: () => store.saveSettings(settings), pushState: () => { pushState(); fileShelf?.refresh(); }, t, window: () => win,
     name: () => id.macName, receivedDir: () => settings.files.folder || app.getPath('downloads'),
