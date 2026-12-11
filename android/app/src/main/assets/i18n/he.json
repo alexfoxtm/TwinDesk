@@ -330,6 +330,7 @@
   "Couldn’t make the PDF: {error}": "לא ניתן ליצור את ה-PDF: {error}",
   "Couldn’t reach GitHub": "לא ניתן להגיע אל GitHub",
   "Couldn’t reach {name}": "Couldn’t reach {name}",
+  "Couldn’t read {names}.": "לא ניתן לקרוא את {names}.",
   "Couldn’t record": "לא ניתן להקליט",
   "Couldn’t save the diagnostic log setting": "Couldn’t save the diagnostic log setting",
   "Couldn’t save the recording": "Couldn’t save the recording",

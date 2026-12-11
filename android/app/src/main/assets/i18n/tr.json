@@ -1476,6 +1476,7 @@
   "Add a device by its address": "Adresiyle cihaz ekle",
   "Asking to send you files": "Size dosya göndermek isteyenler",
   "Couldn’t reach {name}": "{name} cihazına ulaşılamadı",
+  "Couldn’t read {names}.": "{names} okunamadı.",
   "Decline": "Reddet",
   "Declined on {name}": "{name} cihazında reddedildi",
   "Encryption is off on that device: not supported": "O cihazda şifreleme kapalı: desteklenmiyor",

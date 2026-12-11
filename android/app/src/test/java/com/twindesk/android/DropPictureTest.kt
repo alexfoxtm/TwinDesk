@@ -1,0 +1,104 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+package com.twindesk.android
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Random
+import java.util.concurrent.ExecutorService
+
+// The iPhone is the reference (ios/TwinDesk/Core/Drop.swift jpeg() and post()): a picture over Drop's limit is made
+// into a JPEG that fits; a file that cannot be read is named; anything else over the limit is still refused.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DropPictureTest {
+    @Test fun pictureOverTheLimitIsPostedAsASmallerJpeg() = withCore { core ->
+        val png = noisePng(1500, 1500)
+        assertTrue("fixture must exceed the limit", png.size > Drop.MAX_FILE)
+        val source = File(core.ctx.cacheDir, "camera.png").apply { writeBytes(png) }
+        core.drop.postFiles("*", listOf(Uri.fromFile(source)))
+        waitUntil { core.drop.view().any { it.file != null } }
+        val item = core.drop.view().single { it.file != null }
+        val file = item.file!!
+        assertEquals("camera.jpg", file.name)
+        assertEquals("image/jpeg", file.mime)
+        assertTrue(file.image)
+        val bytes = core.drop.fileOf(item)!!.readBytes()
+        assertEquals(bytes.size.toLong(), file.size)
+        assertTrue("fits the limit", bytes.size <= Drop.MAX_FILE)
+        assertTrue("smaller than the original", bytes.size < png.size)
+        assertEquals(0xFF, bytes[0].toInt() and 0xFF)
+        assertEquals(0xD8, bytes[1].toInt() and 0xFF)
+        assertNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+    }
+
+    @Test fun jpegStepsTheSideDownUntilItFits() {
+        val png = noisePng(1500, 1500)
+        val whole = requireNotNull(Drop.jpeg(png, Int.MAX_VALUE)).size
+        val tight = whole * 85 / 100 // 1500 px doesn't fit; the 1296 px step does
+        val out = requireNotNull(Drop.jpeg(png, tight))
+        assertTrue(out.size <= tight)
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(out, 0, out.size, o)
+        assertEquals(1296, o.outWidth)
+        assertNull("not a picture", Drop.jpeg("plain text".toByteArray(), Int.MAX_VALUE))
+        assertNull("nothing fits", Drop.jpeg(png, 1024))
+    }
+
+    @Test fun textOverTheLimitIsStillRefusedAndNamed() = withCore { core ->
+        val source = File(core.ctx.cacheDir, "notes.txt").apply { writeBytes(ByteArray(Drop.MAX_FILE + 1) { 'a'.code.toByte() }) }
+        core.drop.postFiles("*", listOf(Uri.fromFile(source)))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals(tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", "names" to "notes.txt"), core.drop.note)
+        assertTrue(core.drop.view().none { it.file != null })
+    }
+
+    @Test fun unreadablePicturesAreNamedAndNotPosted() = withCore { core ->
+        val broken = File(core.ctx.cacheDir, "broken.heic").apply { writeBytes(ByteArray(Drop.MAX_FILE + 1) { 7 }) }
+        val missing = File(core.ctx.cacheDir, "gone.jpg")
+        core.drop.postFiles("*", listOf(Uri.fromFile(broken), Uri.fromFile(missing)))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals(tr("Couldn’t read {names}.", "names" to "broken.heic, gone.jpg"), core.drop.note)
+        assertTrue(core.drop.view().none { it.file != null })
+    }
+
+    private fun noisePng(w: Int, h: Int): ByteArray {
+        val rnd = Random(1)
+        val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }
+        val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun waitUntil(check: () -> Boolean) {
+        val end = System.nanoTime() + 20_000_000_000
+        while (!check()) {
+            assertTrue("Timed out waiting for Drop", System.nanoTime() < end)
+            Thread.sleep(10)
+        }
+    }
+
+    private fun withCore(block: (Core) -> Unit) {
+        val context = RuntimeEnvironment.getApplication()
+        val room = File(context.filesDir, "drop")
+        room.deleteRecursively()
+        val core = core(context)
+        try { core.drop.setOn(true); block(core) } finally {
+            core.drop.onClosed()
+            core.bg.shutdownNow()
+            core.bg.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)
+            core.timers.shutdownNow()
+            (Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService).shutdownNow()
+            room.deleteRecursively()
+        }
+    }
+}
