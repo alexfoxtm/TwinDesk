@@ -117,9 +117,12 @@ class PhoneViews extends EventEmitter {
         for (const v of this.list()) if (v.kind === 'camera') this.close(v.id);
       } else this.openCamera({ facing: m && m.facing });
     });
-    server.on(`t:${T.PHONE_MIRROR}`, (m, ctx) => {
+    server.on(`t:${T.PHONE_MIRROR}`, (m, ctx, ws) => {
       if (ctx?.os === P.OS.IOS && !this._currentIosMessage(ctx)) return;
       if (m && m.open === false) {
+        // Direct has one phone. Its Close also retires profile preflights with no window yet.
+        if (!server.route && ctx === server.current && ctx?.os === P.OS.ANDROID && ctx.authed === true && ws &&
+            ws === (server.outbound ? server.outbound(ctx) : ctx.ws)) this.profileEpoch++;
         this.openingIos = null;
         // ReplayKit sends a keyed state before this legacy close message.
         for (const v of this.views.values()) {
@@ -580,12 +583,17 @@ class PhoneViews extends EventEmitter {
     const route = originalRoute || this.bridge.captureProfileRoute(peer);
     if (!route?.live()) return this._profileResult(originalRoute ? 'stale' : 'unsupported');
     const epoch = this.profileEpoch;
+    const findOpen = () => [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
+    const existing = findOpen();
+    // Once preflight is checking a window for reuse, closing it ends that request.
+    const reuse = existing?.profileLaunch.live() && !existing.session?.closed ? existing : null;
     const live = () => this.profileWindows && !this._shuttingDown && epoch === this.profileEpoch && paired() && route.live() &&
+      (!reuse || (this.views.get(reuse.id) === reuse && !reuse.ending && !reuse.session?.closed && reuse.profileLaunch.live())) &&
       !!this.phone.profileApp(inventory, ident, request);
     const preflight = await checkProfile({ ident, kind, comp, posterUser, live, allowKinds: PROFILE_KINDS,
       shell: (command, options) => route.adb.shell(route.serial, command, options) });
     if (!live() || preflight.result !== 'ok') return this._profileResult(live() ? preflight.result : 'stale');
-    const open = [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
+    const open = reuse || findOpen();
     if (open?.profileLaunch.live() && !open.session?.closed) {
       if (this._profileUsable(open)) this._showApp(open);
       return open;

@@ -936,6 +936,7 @@ function setupIpc(ctx) {
   registerSessionCheck(ipcMain, ctx.getControlWindow, () => directSession(ctx.server), controlURL);
   const fromControl = ({ sender, senderFrame }) =>
     senderFrame && senderFrame === sender.mainFrame && senderFrame.url.split(/[?#]/, 1)[0] === controlURL;
+  const fromCurrentControl = (event) => fromControl(event) && event.sender === ctx.getControlWindow?.()?.webContents;
   ipcMain.handle('videoHandoff', (event, request) => {
     if (!fromControl(event)) return { ok: false };
     return require('../shared/video-handoff.js').sendVideo(ctx.server, request);
@@ -1051,9 +1052,9 @@ function setupIpc(ctx) {
     ipcMain.on(name, (event, arg) => {
       if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
       if ((name === 'phoneOpenApp' || name === 'phoneAppMenu') && arg && Object.hasOwn(arg, 'profile')
-          && !fromControl(event)) return;
+          && !fromCurrentControl(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
+      if (name === 'iosSign' && !fromCurrentControl(event)) return;
       fn(arg);
     });
   }

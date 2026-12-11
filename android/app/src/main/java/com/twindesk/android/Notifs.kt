@@ -503,6 +503,8 @@ class Notifs(core: Core) : Feature(core) {
 
     // From NotifListener: a new notification on this phone.
     fun posted(sbn: StatusBarNotification) {
+        // A missing or retired grant stays ineligible for this notification, even if a catalog arrives during the read.
+        val profileGrant = core.apps.captureNotificationProfile()
         if (MessageChat.isApp(sbn.packageName)) forgetMessageReply(sbn.key)
         if (CompanionApproval.holdNotifications(core.ctx)) return
         runCatching { chatPosted(sbn) }
@@ -628,7 +630,7 @@ class Notifs(core: Core) : Feature(core) {
             payload.remove("messagePeer")
             payload.remove("messageAt")
         }
-        if (!core.apps.sendNotification(captured.marker, payload, sbn.user, pkg) { commit(plan) }) {
+        if (!core.apps.sendNotification(captured.marker, payload, sbn.user, pkg, profileGrant) { commit(plan) }) {
             forgetActions(sbn.key, captured.marker)
             return releaseClaim()
         }

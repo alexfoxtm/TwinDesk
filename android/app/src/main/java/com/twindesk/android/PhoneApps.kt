@@ -134,15 +134,21 @@ internal fun phoneAppInfoIntent(value: Any?): Intent? {
 }
 
 class Apps(core: Core) : Feature(core) {
-    private data class ProfileGrant(val route: Link.TrustedRoute, val revision: String)
+    internal class ProfileGrant(val route: Link.TrustedRoute, val revision: String)
     @Volatile private var profileGrant: ProfileGrant? = null
 
+    internal fun captureNotificationProfile(): ProfileGrant? {
+        val grant = profileGrant ?: return null
+        return core.store.withProfileAppsConsent { revision ->
+            grant.takeIf { it === profileGrant && it.revision == revision && core.link.accepts(it.route) }
+        }
+    }
+
     internal fun sendNotification(marker: Any, payload: JSONObject, poster: UserHandle?, pkg: String,
-        allowed: () -> Boolean): Boolean {
-        val grant = profileGrant
+        grant: ProfileGrant?, allowed: () -> Boolean): Boolean {
         if (grant != null && grant.route.marker === marker && core.link.accepts(grant.route) &&
             profileAppsAvailable() && Build.VERSION.SDK_INT >= 35 && payload.opt("user") == "other" && poster != null &&
-            core.store.withProfileAppsConsent { it == grant.revision }) {
+            core.store.withProfileAppsConsent { it == grant.revision && profileGrant === grant }) {
             val key = runCatching {
                 val source = LauncherProfileSource(core.ctx, pkg)
                 val rows = profileEntries(source, Build.VERSION.SDK_INT, true, core.ctx.packageName)

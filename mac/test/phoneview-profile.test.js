@@ -6,7 +6,9 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
 const Module = require('node:module');
+const { resolve } = require('node:path');
 const { test } = require('node:test');
+const { pathToFileURL } = require('node:url');
 const { Phone } = require('../phone');
 const P = require('../../shared/protocol');
 const { COMMANDS } = require('../../shared/profile-launch');
@@ -137,7 +139,10 @@ function fixture(t, profileWindows = true) {
     pairLive: (id, lifetime) => id === current.deviceId && lifetime === pair });
   const notifs = new Notifs({ server: peer, helper: new EventEmitter(), getSettings: () => settings });
   if (clickAt !== -1) wire({ notifs, phone, phoneViews }, peer, { show: (_mode, note) => notes.push(note) });
-  const actions = setupIpc({ settings, phoneViews, pushState() {}, server: peer, state: { connect: {} } });
+  const controlURL = pathToFileURL(resolve(__dirname, '../control.html')).href;
+  const control = { webContents: { mainFrame: { url: controlURL } } };
+  const actions = setupIpc({ settings, phoneViews, pushState() {}, server: peer, state: { connect: {} },
+    getControlWindow: () => control });
   const send = (type, message, context = current, socket = current.ws) => peer.emit(`t:${type}`, message, context, socket);
   peer.emit('client', current);
   const catalog = (profileRevision) => {
@@ -154,7 +159,7 @@ function fixture(t, profileWindows = true) {
     return show.at(-1);
   };
   t.after(() => { phoneViews.shutdown(); ipcMain.removeAllListeners(); });
-  return { actions, bridge, catalog, commands, current, notes, phone, phoneViews, post, peer, peerMessages, selection,
+  return { actions, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, selection,
     setPair(lifetime) { pair = lifetime; }, settings };
 }
 
@@ -203,6 +208,65 @@ test('Direct keeps personal, work and clone windows distinct through open, reuse
   f.catalog(later);
   assert.ok(reopened.win.closed);
   assert.equal(personal.win.closed, undefined);
+});
+
+for (const scope of ['Android', 'Mac']) {
+  test(`${scope} Close cancels an in-flight profile preflight`, async (t) => {
+    const f = fixture(t);
+    const workView = await f.actions.phoneOpenApp(f.selection('12'));
+    await eventually(() => assert.ok(workView.profileReady));
+    const gate = Promise.withResolvers();
+    let entered = false;
+    f.bridge.intercept = (command) => {
+      if (command !== COMMANDS.current) return;
+      entered = true;
+      return gate.promise;
+    };
+    const pending = f.actions.phoneOpenApp(f.selection(scope === 'Android' ? '95' : '12'));
+    await eventually(() => assert.ok(entered));
+    const sibling = scope === 'Mac' ? f.actions.phoneOpenApp(f.selection('95')) : null;
+    if (scope === 'Android') f.peer.emit(`t:${P.T.PHONE_MIRROR}`, { open: false }, f.current, f.current.ws);
+    else workView.win.close();
+    assert.equal(workView.win.closed, true);
+    gate.resolve();
+    assert.ok((await pending) === false, 'the request held across Close was cancelled');
+    if (!sibling) assert.equal(f.phoneViews.views.size, 0);
+    const fresh = await (sibling ?? f.actions.phoneOpenApp(f.selection('95')));
+    await eventually(() => assert.ok(fresh.profileReady));
+    assert.equal(f.phoneViews.views.size, 1);
+    assert.deepEqual(f.commands.filter(({ command }) => command.startsWith('am start ')).map(({ command }) => command), [
+      `am start --user 10 --display ${workView.session.displayId} --windowingMode 1 -n ${comp}`,
+      `am start --user 11 --display ${fresh.session.displayId} --windowingMode 1 -n ${comp}`,
+    ]);
+  });
+}
+
+test('profile open and menu IPC require the current control window and its control page', async (t) => {
+  const f = fixture(t);
+  const { webContents } = f.control;
+  const frame = webContents.mainFrame;
+  const other = { mainFrame: { ...frame } };
+  const selection = f.selection('12');
+  const denied = [
+    { sender: other, senderFrame: other.mainFrame },
+    { sender: webContents, senderFrame: { ...frame } },
+  ];
+  contextMenu = null;
+  for (const event of denied) {
+    ipcMain.emit('phoneOpenApp', event, selection);
+    ipcMain.emit('phoneAppMenu', event, selection);
+  }
+  frame.url = 'about:blank';
+  const event = { sender: webContents, senderFrame: frame };
+  ipcMain.emit('phoneOpenApp', event, selection);
+  ipcMain.emit('phoneAppMenu', event, selection);
+  assert.deepEqual([f.commands.length, contextMenu], [0, null]);
+
+  frame.url = other.mainFrame.url;
+  ipcMain.emit('phoneOpenApp', event, selection);
+  await eventually(() => assert.ok([...f.phoneViews.views.values()][0]?.profileReady));
+  ipcMain.emit('phoneAppMenu', event, selection);
+  assert.deepEqual(contextMenu.map((item) => item.label), ['Open in a Window']);
 });
 
 test('Direct fails closed before launch on stale, denied, wrong-user or disabled routes', async (t) => {

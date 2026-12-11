@@ -33,8 +33,9 @@ the App info request. The Mac keeps this snapshot outside the personal inventory
 retires it when its authenticated owner announces a different revision or withdraws the capability.
 Android's capability advertising is disabled pending the [native profile checks](profile-windows.md).
 In the staged route, a forwarded `notif` with `user: 'other'` may carry `profile` and
-`profileRevision` after Android publishes a profile catalog on that same trusted route. Direct
-binds the explicit origin to the ready app in the catalog it held when the notification arrived.
+`profileRevision` when Android already published a profile catalog on that trusted route before
+reading the notification and the same grant is current at queue time. Direct binds the explicit
+origin to the ready app in the catalog it held when the notification arrived.
 
 ### Connection Doctor
 
