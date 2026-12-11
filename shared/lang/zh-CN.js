@@ -2121,6 +2121,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "请求 {phone} 共享屏幕：在那里轻点“开始直播”。它会在这里以单独的窗口打开。",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "它的屏幕显示在这里的窗口中，由 iPhone 或 iPad 自己共享。",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "它的声音通过 AirPlay 在这里播放：在 {phone} 上打开控制中心，轻点“屏幕镜像”或 AirPlay 按钮，然后选择{computer}。",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "{phone} 的声音通过 AirPlay 在这里播放：在 {phone} 上打开控制中心，轻点“屏幕镜像”或 AirPlay 按钮，然后选择 {computer}。",
   "Screens need Wi-Fi: the phone is connected through Bluetooth": "屏幕需要 Wi-Fi。手机当前通过蓝牙连接。",
   "Phone apps in windows need it. Set it up once on the Connection page.": "在窗口中使用手机应用需要它。请在“连接”页面设置一次。",
   "Phone sound goes through": "手机声音传输方式",

@@ -2121,6 +2121,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "{phone} cihazından ekranını paylaşmasını ister: orada Yayını Başlat'a dokunun. Burada kendi penceresinde açılır.",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "Ekranı burada bir pencerede; iPhone ya da iPad kendisi paylaşır.",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "Sesi burada AirPlay ile çalar: {phone} üzerinde Denetim Merkezi, Ekran Yansıtma ya da AirPlay düğmesi, ardından {computer}.",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "{phone} sesi burada AirPlay ile çalar: {phone} üzerinde Denetim Merkezi, Ekran Yansıtma ya da AirPlay düğmesi, ardından {computer}.",
   "Screens need Wi-Fi: the phone is connected through Bluetooth": "Ekranlar için Wi-Fi gerekir. Telefon Bluetooth ile bağlı.",
   "Phone apps in windows need it. Set it up once on the Connection page.": "Pencerelerdeki telefon uygulamaları için gerekir. Bağlantı sayfasında bir kez kurun.",
   "Phone sound goes through": "Telefon sesi şununla gelir:",

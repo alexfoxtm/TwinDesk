@@ -2191,6 +2191,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "Pede a {phone} que compartilhe a tela: toque em Iniciar Transmissão lá. Ela aparece aqui em uma janela própria.",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "A tela dele em uma janela aqui, compartilhada pelo próprio iPhone ou iPad.",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "O som dele toca aqui por AirPlay: Central de Controle em {phone}, Espelhar Tela ou o botão AirPlay, depois {computer}.",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "O som de {phone} toca aqui por AirPlay: Central de Controle em {phone}, Espelhar Tela ou o botão AirPlay, depois {computer}.",
   "Engines in use": "Mecanismos em uso",
   "What this session uses now, and the way back when a faster one can’t be": "O que esta sessão usa agora, e a alternativa quando um mais rápido não está disponível",
   "Input": "Entrada",

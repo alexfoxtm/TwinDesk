@@ -2106,6 +2106,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "מבקש מ-{phone} לשתף את המסך שלו: הקש שם על התחל שידור. המסך ייפתח כאן בחלון משלו.",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "המסך שלו בחלון כאן, משותף ישירות מה-iPhone או ה-iPad עצמו.",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "השמע שלו מתנגן כאן דרך AirPlay: פתח את מרכז הבקרה ב-{phone}, בחר שיקוף מסך או כפתור AirPlay, ואז בחר ב-{computer}.",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "השמע של {phone} מתנגן כאן דרך AirPlay: פתח את מרכז הבקרה ב-{phone}, בחר שיקוף מסך או כפתור AirPlay, ואז בחר ב-{computer}.",
   "Screens need Wi-Fi: the phone is connected through Bluetooth": "שיתוף מסך דורש Wi-Fi. הטלפון מחובר דרך Bluetooth.",
   "Phone apps in windows need it. Set it up once on the Connection page.": "אפליקציות הטלפון בחלונות דורשות זאת. הגדר זאת פעם אחת בדף חיבור.",
   "Phone sound goes through": "שמע הטלפון עובר דרך",

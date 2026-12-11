@@ -2121,6 +2121,7 @@
   "Asks {phone} to share its screen: tap Start Broadcast there. It shows here in its own window.": "Bittet {phone}, seinen Bildschirm zu teilen: Tippe dort auf „Übertragung starten“. Er öffnet sich hier in einem eigenen Fenster.",
   "Its screen in a window here, shared from the iPhone or iPad itself.": "Sein Bildschirm hier in einem Fenster, geteilt vom iPhone oder iPad selbst.",
   "Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "Sein Ton spielt hier über AirPlay: Kontrollzentrum auf {phone}, „Bildschirmsynchronisierung“ oder die AirPlay-Taste, dann {computer}.",
+  "{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.": "Der Ton von {phone} spielt hier über AirPlay: Kontrollzentrum auf {phone}, „Bildschirmsynchronisierung“ oder die AirPlay-Taste, dann {computer}.",
   "Screens need Wi-Fi: the phone is connected through Bluetooth": "Bildschirme brauchen WLAN. Das Smartphone ist über Bluetooth verbunden.",
   "Phone apps in windows need it. Set it up once on the Connection page.": "Smartphone-Apps in Fenstern brauchen es. Richte es einmal auf der Seite „Verbindung“ ein.",
   "Phone sound goes through": "Smartphone-Ton geht über",

@@ -36,7 +36,7 @@
         { value: '16', label: tr('Sharp · 16 Mb/s') }, { value: '24', label: tr('Sharpest · 24 Mb/s') },
       ], (v) => api.setPhone({ bitrateMbps: Number(v) }));
       const qualityRow = UI.row(tr('Picture quality'), '', [quality]);
-      const soundRow = UI.row(tr('Sound'), '', [UI.button(tr('AirPlay & SMB'), () => UI.go('airplay'), 'small')]);
+      const soundRow = UI.row(tr('Sound'), '', [UI.button(tr('AirPlay & SMB'), () => UI.go('airplay'), 'small')], { literalHint: true });
       body.append(UI.card('', [showRow]), winCard, UI.card('', [qualityRow, soundRow]));
 
       let winKey = '';
@@ -49,7 +49,7 @@
         showBtn.disabled = ble;
         showRow.setHint(ble ? tr('Screens need Wi-Fi: {phone} is connected through Bluetooth', { phone: name })
           : tr('Asks {phone} to share its screen: Start Broadcast there, or Screen Mirroring to {computer} (its AirPlay receiver is turned on for it).', { phone: name, computer: here }));
-        soundRow.setHint(tr('Its sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.', { phone: name, computer: here }));
+        soundRow.setHint(tr('{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.', { phone: name, computer: here }));
         quality.set(String((ph.settings || {}).bitrateMbps || 8));
         const wins = br.windows || [];
         winCard.hidden = !wins.length;
