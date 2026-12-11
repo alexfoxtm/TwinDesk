@@ -102,6 +102,48 @@ k = new HistoryKeeper({ dir, clip, wrap });
 k.act({ do: 'unlock', what: 'clip' });
 assert.deepStrictEqual(clip.history.map((h) => [h.text, !!h.pinned]), [['A', true]], 'one saved row per pinned text');
 
+// Two pins whose first 20,000 characters match are two saved rows. The keeper clips the saved
+// text, so it tells pins apart on the page's whole text and size, before the clip. The same text
+// pinned on two page rows is still one saved row.
+const start = 'x'.repeat(20000);
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+clip.history = [];
+for (const text of [start, start + 'suffix', start + 'suffiy', 'twice', 'twice']) clip._remember('in', text);
+for (const h of clip.history) h.pinned = true;
+clip.clearHistory();
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+assert.deepStrictEqual(clip.history.map((h) => [h.text.length, h.size, !!h.pinned]),
+  [[5, 5, true], [20000, 20006, true], [20000, 20006, true], [20000, 20000, true]],
+  'pins that share their first 20,000 characters stay separate; the same text is one pin');
+// They came back clipped. The size still tells the 20,006 one from the 20,000 one, so the next
+// Clear keeps both. The two 20,006 rows now have the same text and size: from here they are one pin.
+clip.clearHistory();
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+assert.deepStrictEqual(clip.history.map((h) => [h.text.length, h.size, !!h.pinned]),
+  [[5, 5, true], [20000, 20006, true], [20000, 20000, true]], 'a clipped pin and a shorter pin with the same start both survive a second Clear');
+
+// Copying a pinned clip again saves a plain row, not another pinned one: the Mac moves the pinned
+// row to the top with the new time, and each such copy must not come back as one more pin.
+clip.history = [];
+clip.clearHistory();
+clip = mkClip(true);
+clip._remember = function (dir, text) { this.history = [{ dir, at: Date.now() + (this.n = (this.n || 0) + 1), text, size: text.length, pinned: true }]; };
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+clip.history = [{ dir: 'in', at: Date.now(), text: 'again', size: 5, pinned: true }];
+clip.clearHistory();
+for (let i = 0; i < 3; i++) clip._remember('out', 'again');
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+assert.strictEqual(clip.history.filter((h) => h.text === 'again' && h.pinned).length, 1, 'copying a pinned clip again does not save another pin');
+
 // Off: nothing kept, the files gone.
 k.act({ do: 'set', save: false });
 assert.ok(!fs.existsSync(path.join(dir, 'clipboard.hist')) && !fs.existsSync(path.join(dir, 'clipboard.key')));

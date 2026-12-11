@@ -14,7 +14,7 @@
 // new HistKeep({dir, name, wrap: {encrypt(buf) → buf, decrypt(buf) → buf}})
 //   add(items): seals and appends (when on). unlock() → items (newest first) or throws.
 //   setOn(on, days): turning on makes the key pair (wrap.encrypt once); off removes the file and keys.
-//   clear(): the saved history goes. clearUnpinned(rows): it goes except the pinned items.
+//   clear(): the saved history goes. clearUnpinned(rows): it goes, and the page's pinned rows are saved in its place.
 //   days: how long items are kept.
 'use strict';
 
@@ -151,10 +151,13 @@ class HistKeep {
     try { fs.rmSync(this.file, { force: true }); } catch (_) { /* gone */ }
   }
 
-  // Clear: the saved history goes except the pinned items. rows: the page's items, whose pin may
-  // be newer than the saved copy. With nothing opened this session they are all that can be kept,
-  // because a Clear never reads the safe storage. After an unlock, the page decides: a saved row
-  // stays only when its text is pinned there now, so a row unpinned on the page is not kept.
+  // Clear: the saved history goes and the page's pinned rows are saved in its place, one saved row
+  // for each row given. rows: the page's pinned items, already one for each pin. The only caller,
+  // HistoryKeeper._hookClear, removes duplicates on the page's whole text (pagePins in
+  // histkeeper.js). Rows here carry clipped text, so two different pins can have the same text and
+  // this method must not merge rows by it. The page decides which pins exist, before and after an
+  // unlock, so a row unpinned there is not kept, whatever its saved copy says. A Clear never reads
+  // the safe storage.
   clearUnpinned(rows = []) {
     if (!this.on) return;
     const pinned = rows.filter((x) => x && x.pinned);
@@ -163,14 +166,7 @@ class HistKeep {
       this.add(pinned);
       return;
     }
-    const texts = new Set(pinned.map((x) => x.text));
-    const one = new Map(); // one saved row for each pinned text
-    for (const x of [...pinned, ...this.unlocked]) {
-      if (!x || typeof x.text !== 'string' || !texts.has(x.text)) continue;
-      const prev = one.get(x.text);
-      if (!prev || (x.pinned && !prev.pinned) || (!!x.pinned === !!prev.pinned && Number(x.at) > Number(prev.at))) one.set(x.text, x);
-    }
-    this.unlocked = [...one.values()].map((x) => ({ ...x, pinned: true }))
+    this.unlocked = pinned.map((x) => ({ ...x }))
       .sort((a, b) => Number(b.at) - Number(a.at)).slice(0, this.max);
     this._compact();
   }
