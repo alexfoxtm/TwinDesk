@@ -24,6 +24,7 @@ function fakeDrop(peer) {
   d.release = async () => d.calls.push('release');
   d.cancelDrag = () => d.calls.push('cancel');
   d.expectBatch = (b) => d.calls.push('expect ' + b);
+  d.expectBackup = (batch, dir) => d.calls.push('expectBackup ' + batch + ' ' + dir);
   d.reveal = (i) => d.calls.push('reveal ' + d.recent[i].name);
   d.view = { receiving: [], receivingMore: 0, inBatches: [], recent: d.recent, defaultFolder: '/Downloads' };
   peer.on(`t:${T.FILE_OFFER}`, (m) => {
@@ -75,6 +76,17 @@ test('a file from the device that isn’t selected reaches its own Drop, and the
     assert.deepStrictEqual(set.byId.get(p1.id).calls.filter((c) => !c.startsWith('reveal')), []);
     set.expectBatch('paste-1');
     assert.ok(set.byId.get(p1.id).calls.includes('expect paste-1'));
+
+    // Photo backup: the expectation reaches every Drop (its batch id is new, so only the
+    // phone's will take it), and a child's completion is forwarded exactly, once.
+    set.expectBackup('bk1', '/Pictures/One/Camera');
+    assert.ok(set.byId.get(p1.id).calls.includes('expectBackup bk1 /Pictures/One/Camera'));
+    assert.ok(set.byId.get(p2.id).calls.includes('expectBackup bk1 /Pictures/One/Camera'));
+    const backups = [];
+    set.on('backup', (b) => backups.push(b));
+    const done = { batch: 'bk1', ok: true, placed: ['/Pictures/One/Camera/IMG_1.jpg'] };
+    set.byId.get(p2.id).emit('backup', done);
+    assert.deepStrictEqual(backups, [done], 'the completion is passed on as it was, from its own Drop');
     set.dragIn.isDriven = () => true;
     assert.strictEqual(set.isDriven(), true, 'kvm.js sets it on the set, every Drop asks it');
   } finally {
