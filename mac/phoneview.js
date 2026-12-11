@@ -90,7 +90,7 @@ class PhoneViews extends EventEmitter {
         if (v.ipadGeometry?.w !== m.sw || v.ipadGeometry?.h !== m.sh) v.ipadGeometry = { w: m.sw, h: m.sh };
       }
     });
-    server.on(`t:${T.PHONE_AWAKE}`, (m) => this._awake(m));
+    server.on(`t:${T.PHONE_AWAKE}`, (m, ctx, ws) => this._awake(m, ctx, ws));
     // The phone's own Show and Close (its Screen page): its screen in a window here (openScreen
     // decides how: wireless debugging, Wi-Fi first when on Bluetooth, or a popup saying what's
     // missing), or its windows here closed (not the hidden ones playing its sound).
@@ -119,6 +119,8 @@ class PhoneViews extends EventEmitter {
     });
     server.on(`t:${T.PHONE_INFO}`, (m, ctx, ws) => this._followAppPhone(m, ctx, ws));
     server.on('closed', () => { this.notified = null; });
+    // A takeover makes another phone current before the old socket closes: drop the old click.
+    server.on('client', () => { if (this.notified && !this._notifOwnerCurrent(this.notified)) this.notified = null; });
     // The side rail's Screenshot and Record (shared/mirror-rail.js): copied and saved here.
     this.saver = new MirrorSave({
       electron: require('electron'),
@@ -545,25 +547,64 @@ class PhoneViews extends EventEmitter {
 
   // A notification from the phone was clicked: wake it (unlocked: it answers at once), then open
   // the app once the phone is unlocked and wireless debugging is back (MIUI drops it while locked).
-  // ident: {profile} names the Android user (Increment 2). A profile open waits for a real unlocked
-  // answer: the 2-second path for an older app that doesn't answer is kept for the phone's own user only.
-  openNotified(pkg, name, ident = { profile: null }) {
+  // owner: {deviceId, pairId, posterUser} from the click. Every wait rechecks it, and the launch
+  // rechecks the phone's current Android user against the notification key's user.
+  // A profile identity is Increment 2 (profile-aware windows) and refuses here until then.
+  openNotified(pkg, name, owner = {}) {
     if (!pkg || !this.server.current) return;
-    if (this.getSettings().phone?.keepPanelOff) return this.openApp(pkg, name);
-    const n = { pkg, name, profile: ident.profile || null, at: Date.now(), unlocked: false, answered: false };
+    if (owner.profile) return this._refuseNotif(null);
+    const n = { pkg, name, deviceId: owner.deviceId || '', pairId: owner.pairId || '', posterUser: owner.posterUser,
+      at: Date.now(), unlocked: false, answered: false };
+    if (!this._notifOwnerCurrent(n)) return;
     this.notified = n;
-    this.server.sendToClient({ t: T.PHONE_WAKE });
-    // An older app doesn't answer: open it anyway (the phone's own user only).
-    setTimeout(() => {
-      if (this.notified !== n || n.answered || n.profile) return;
-      n.unlocked = true;
-      this._openNotified();
-    }, 2000);
+    // The user check is a read, before any wake: a refused click never turns the screen on.
+    this._notifUserCurrent(n).then((ok) => {
+      if (this.notified !== n) return;
+      if (!ok) return this._refuseNotif(n);
+      if (!this._notifOwnerCurrent(n)) return void (this.notified = null);
+      if (this.getSettings().phone?.keepPanelOff) {
+        this.notified = null;
+        return this.openApp(n.pkg, this._info(n.pkg, n.name).name);
+      }
+      this.server.sendToClient({ t: T.PHONE_WAKE });
+      // An older app doesn't answer: open it anyway, still under the same owner and user checks.
+      setTimeout(() => {
+        if (this.notified !== n || n.answered) return;
+        n.unlocked = true;
+        this._openNotified();
+      }, 2000);
+    }, () => { if (this.notified === n) this.notified = null; });
   }
 
-  _awake(m) {
+  // The click's phone and pairing are still the live ones. A reconnect of the same pairing passes;
+  // another device, a replaced session or a fresh pairing after Forget does not.
+  _notifOwnerCurrent(n, c = this.server.current) {
+    return !!(n && c && c.authed === true && c.released !== true && n.deviceId && c.deviceId === n.deviceId
+      && n.pairId && c.pairId === n.pairId);
+  }
+
+  // The launch still targets the user the notification named. The key's user narrows an `own`
+  // notification; it never authorizes one by itself, and an unreadable answer refuses.
+  _notifUserCurrent(n) {
+    const adb = this.bridge && this.bridge.adb;
+    const serial = this.bridge && this.bridge.serial;
+    if (!adb || typeof adb.shell !== 'function' || !serial
+        || !Number.isSafeInteger(n.posterUser) || n.posterUser < 0) return Promise.resolve(false);
+    return Promise.resolve(adb.shell(serial, 'am get-current-user', { timeout: 5000 })).then((r) => {
+      const m = /^\s*(\d{1,10})\s*$/.exec((r && r.out) || '');
+      return !!m && Number(m[1]) === n.posterUser;
+    }).catch(() => false);
+  }
+
+  _refuseNotif(n) {
+    if (this.notified === n) this.notified = null;
+    this.bridge.emit('popup', 'away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' });
+  }
+
+  _awake(m, ctx) {
     const n = this.notified;
     if (!n) return;
+    if (!this._notifOwnerCurrent(n, ctx)) return void (this.notified = null);
     n.answered = true;
     if (!m.unlocked) {
       const phone = (this.server.current && this.server.current.name) || 'the phone';
@@ -577,10 +618,20 @@ class PhoneViews extends EventEmitter {
     const n = this.notified;
     if (!n || !n.unlocked) return;
     if (Date.now() - n.at > NOTIFIED_MS) return void (this.notified = null);
+    if (!this._notifOwnerCurrent(n)) return void (this.notified = null);
     const ble = this.server.current && this.server.current.transport === 'ble'; // Wi-Fi first: onNoAdb
     if ((this.bridge.state !== 'ready' || !this.bridge.serial) && !(ble && this.onNoAdb)) return;
     this.notified = null;
-    this.openApp(n.pkg, this._info(n.pkg, n.name).name);
+    const pkg = n.pkg;
+    const name = this._info(n.pkg, n.name).name;
+    // The eventual existing launch: only if the phone still says it is on that user. Otherwise
+    // nothing opens (fail closed), and the sentence says to use the phone.
+    this._notifUserCurrent(n).then((ok) => {
+      if (this.notified && this.notified !== n) return; // a newer click owns the wait now
+      if (!ok) return this._refuseNotif(null);
+      if (!this._notifOwnerCurrent(n)) return;
+      this.openApp(pkg, name);
+    }, () => {});
   }
 
   // Mirroring's settings: the open phone screen window's Rotate and screen off ('rotate' | 'screenPower').

@@ -4,13 +4,14 @@
 // notifications from TwinDesk. Reading needs Full Disk Access (the helper reads the Notification
 // Center database). Port of windows/notifs.js; the Mac keeps the subtitle line.
 //
-// Events: 'change' — this.view changed; 'click' ({app, appName, originId, from, origin}) — one of
-// the others' was clicked, with the posting device, the sender and originOf(m): who on the phone posted it.
+// Events: 'change' — this.view changed; 'click' ({app, appName, originId, from, sender, pairId,
+// direct, posterUser, origin}) — one of the others' was clicked, with the delivering device, its
+// pairing lifetime, whether it was direct, the key's user and originOf(m): who on the phone posted it.
 'use strict';
 
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
-const { originOf } = require('../../shared/notif-origin.js');
+const { originOf, keyUser } = require('../../shared/notif-origin.js');
 const { Pool } = require('../../shared/mesh.js');
 const { NotifGuard, isOwn } = require('../../shared/notif-guard.js');
 const { IconsOut, IconsIn } = require('../../shared/notificon.js');
@@ -64,6 +65,7 @@ class Notifs extends EventEmitter {
     this.helper = opts.helper;
     this.selfName = opts.selfName;
     this.peerName = opts.peerName;
+    this.pairIdOf = typeof opts.pairIdOf === 'function' ? opts.pairIdOf : () => ''; // the sender's pairing lifetime
     this.Notification = opts.Notification || require('electron').Notification;
     this.iconsOut = new IconsOut(); // our app icons go with the first notification of each app per device session
     this.iconsIn = new IconsIn(require('electron').nativeImage); // none: macOS shows TwinDesk's icon with every notification
@@ -553,6 +555,12 @@ class Notifs extends EventEmitter {
     const directPhone = directOrigin && P.isPhoneOs(peer.os);
     const socket = ws && ws === this.replySocket(from) ? ws : null;
     const item = this.remember(m, { from, origin: r.msg.o || from, on: origin, direct, copy: directOrigin, socket });
+    // A click is bound to the device that delivered it and that device's pairing lifetime, never
+    // to the pooled origin or the active phone. A relay is not a direct delivery: it never opens.
+    item.sender = str(from, 200);
+    item.pairId = str(this.pairIdOf(from), 200);
+    item.direct = direct;
+    item.posterUser = keyUser(m.id);
     Object.defineProperty(item, 'actionPeer', { value: direct ? peer : null, writable: true });
     const title = item.title;
     const body = str(m.body);
@@ -648,7 +656,7 @@ class Notifs extends EventEmitter {
       drop(); // never shown: out of live, and its hold and timer go once, as on close
       this.emit('change');
     });
-    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: r.msg.o, from, origin: originOf(m) }));
+    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: from, from, sender: from, pairId: item.pairId, direct, posterUser: item.posterUser, origin: item.poster || originOf(m) }));
     soundTimer = setTimeout(drop, 60000);
     if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();

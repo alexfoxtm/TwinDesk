@@ -271,6 +271,9 @@ class Pairing extends EventEmitter {
   }
 
   _accept(ctx, msg, e, gate) {
+    // The pairing lifetime a notification click is bound to: the same across a reconnect of this
+    // pairing, different after Forget and a fresh pairing (a new token).
+    ctx.pairId = P.sha256Hex('notif pair:' + e.tokenHash);
     const generation = this.returnGeneration || 0;
     ctx.canRevokeReturn = () => generation === (this.returnGeneration || 0);
     if (!Object.prototype.hasOwnProperty.call(ctx, 'returnBase')) ctx.returnBase = this.server.current;

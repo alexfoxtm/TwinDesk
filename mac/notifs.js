@@ -3,14 +3,15 @@
 // while it accepts them (`notif.policy`); the peer's show here as native notifications from
 // TwinDesk. Reading needs Full Disk Access (the helper reads the Notification Center database).
 //
-// Events: 'change' — this.view changed; 'click' ({app, appName, from, origin}) — one of the peer's
-// was clicked, with the device that posted it and originOf(m): who on the phone posted it.
+// Events: 'change' — this.view changed; 'click' ({app, appName, from, pairId, posterUser, origin}) —
+// one of the peer's was clicked, with the device that posted it, its pairing lifetime, the key's
+// user and originOf(m): who on the phone posted it.
 'use strict';
 
 const { Notification, nativeImage, globalShortcut } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
-const { originOf } = require('../shared/notif-origin.js');
+const { originOf, keyUser } = require('../shared/notif-origin.js');
 const { IconsOut, IconsIn } = require('../shared/notificon.js');
 const { actionsOf, messageIdentityOf, bindReply, replyHistory, withPhoneActions, hidden, present } = require('../shared/notifacts.js');
 const { richOf, popupOn } = require('../shared/notifpop.js');
@@ -76,7 +77,7 @@ class Notifs extends EventEmitter {
       this._watch();
       this.emit('change');
     });
-    server.on(`t:${T.NOTIF}`, (m, ctx, ws) => this._show(m, ctx?.deviceId, ws));
+    server.on(`t:${T.NOTIF}`, (m, ctx, ws) => this._show(m, ctx, ws));
     server.on('t:notif.gone', (m) => {
       const offer = m && typeof m.id === 'string' ? this.otp.findByNotif(m.id) : null;
       if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', offer.phoneId);
@@ -313,7 +314,8 @@ class Notifs extends EventEmitter {
     this.emit('change');
   }
 
-  _show(m, from, socket) {
+  _show(m, ctx, socket) {
+    const from = ctx && ctx.deviceId;
     if (!this.cfg.receive || hidden(this, m)) return; // an app set to Hide: not kept either
     if (m.sounded === true) this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
     const peer = this.server.current ? this.server.current.name : '';
@@ -327,6 +329,10 @@ class Notifs extends EventEmitter {
       if (this.historyIcons.size > 60) this.historyIcons.delete(this.historyIcons.keys().next().value);
     }
     if (from) item.from = from;
+    // The pairing and posting user this click was made under. The click handler compares the
+    // pairing with the live one, so a toast from before Forget + a fresh pairing refuses.
+    item.pairId = (ctx && ctx.pairId) || '';
+    item.posterUser = keyUser(m.id);
     bindReply(item, from, socket && socket === this.replySocket(from) ? socket : null, m, this.history);
     this.history = [item, ...(this.history || []).filter((x) => x.id !== item.id)].slice(0, 50);
     // A one-time code: a local-only expiring Copy button, plus short-lived Use code on authorized phone sessions.
@@ -406,7 +412,7 @@ class Notifs extends EventEmitter {
       drop(); // never shown: out of live, and its hold and timer go once, as on close
       this.emit('change');
     });
-    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, from, origin: originOf(m) }));
+    n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, from, pairId: item.pairId, posterUser: item.posterUser, origin: item.poster || originOf(m) }));
     soundTimer = setTimeout(drop, 60000);
     if (soundTimer && soundTimer.unref) soundTimer.unref();
     n.show();

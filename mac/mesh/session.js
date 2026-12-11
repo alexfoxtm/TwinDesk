@@ -121,6 +121,16 @@ class Session extends EventEmitter {
     return this.linkUp ? 'host' : 'guest';
   }
 
+  // The pairing lifetime of the live connection, as the host's ctx or the guest link's token
+  // gives it. A notification click carries it, so a click from before Forget + a fresh pairing
+  // refuses while a reconnect of the same pairing stays valid.
+  get pairId() {
+    if (this.linkUp && this.link && this.link.pairing && this.link.pairing.token) {
+      return P.sha256Hex('notif pair:' + this.link.pairing.token);
+    }
+    return this.hostUp && this.ctx.pairId ? this.ctx.pairId : '';
+  }
+
   // The device's OS: from the live connection, else from the stored pairing.
   get peerOs() {
     if (this.connected) {

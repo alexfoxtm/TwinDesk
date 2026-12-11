@@ -1334,11 +1334,18 @@ app.whenReady().then(() => {
   // A phone notification clicked here: its app in a window (on the phone it came from).
   svc.clipboard.on('popup', (kind, text) => hud && hud.show(kind, text)); // a picture from another device
   svc.notifs.on('click', (m) => {
-    const u = svc.phone.unit(m.originId);
-    if (!u || !u.link.current) return;
+    // Only the phone that delivered this notification, never the active one: a missing sender refuses.
+    const sender = m && m.from;
+    if (!sender) return;
+    const u = svc.phone.unit(sender);
+    if (!u || !u.link.current || u.link.current.deviceId !== sender) return;
+    // The pairing lifetime it arrived under: a click from before Forget + a fresh pairing refuses.
+    if (!m.pairId || svc.notifs.pairIdOf(sender) !== m.pairId) return;
+    // A relayed notification was not authenticated on this phone: it never opens.
+    if (m.direct !== true || m.originId !== sender) return;
     // Only the phone's own user: a work or cloned app's notification never opens its personal copy.
     if ((m.origin || {}).kind !== 'own') return hud && hud.show('away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' });
-    u.views.openNotified(m.app, m.appName);
+    u.views.openNotified(m.app, m.appName, { deviceId: sender, pairId: m.pairId, posterUser: m.posterUser });
   });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb, bridge: svc.phone.bridgeProxy, phone: svc.phone });
@@ -1671,16 +1678,23 @@ function setupNet() {
   svc.phoneViews.onNoAdb = (v) => {
     const c = netPeer.current;
     if (!c || c.transport !== 'ble' || c.os !== P.OS.ANDROID) return false;
-    pendingView = v;
+    // The phone and pairing that asked: a later handoff to another phone (or a fresh pairing)
+    // must not open this window there. The worker keeps its own stack, not the active proxy.
+    const owner = svc.phone.active;
+    pendingView = { v, owner, pairId: (owner && owner.link.current && owner.link.current.pairId) || '' };
     svc.net.need('phone').then((ok) => !ok && (pendingView = null));
     return true;
   };
   svc.phone.bridge.on('change', () => {
     if (!pendingView || !svc.phone.bridge.serial) return;
-    const v = pendingView;
+    const p = pendingView;
+    if (!p.owner || svc.phone.active !== p.owner || !p.owner.link.current || p.owner.link.current.pairId !== p.pairId) {
+      pendingView = null;
+      return;
+    }
     pendingView = null;
-    if (v.kind === 'app') svc.phoneViews.openApp(v.app, v.title);
-    else svc.phoneViews.openScreen();
+    if (p.v.kind === 'app') p.owner.views.openApp(p.v.app, p.v.title);
+    else p.owner.views.openScreen();
   });
   svc.phoneViews.on('change', () => {
     if (!svc.phoneViews.list().length && !pendingView) svc.net.release('phone');

@@ -234,6 +234,9 @@ class Pairing extends EventEmitter {
     if (!tokenOk || !tailOk) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
     }
+    // The pairing lifetime a notification click is bound to (shared/notif-origin.js users):
+    // stable across a reconnect, different after Forget and a fresh pairing.
+    ctx.pairId = P.sha256Hex('notif pair:' + e.tokenHash);
     let gate;
     if (msg.rc === 1) {
       if (e.os !== P.OS.ANDROID || msg.os !== P.OS.ANDROID) {

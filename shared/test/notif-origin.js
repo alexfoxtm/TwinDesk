@@ -5,7 +5,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { originOf, PROFILE } = require('../notif-origin.js');
+const { originOf, keyUser, PROFILE } = require('../notif-origin.js');
 
 const cases = [
   // The phone says who posted it.
@@ -22,9 +22,9 @@ const cases = [
   [{ user: 'other', profile: '2147483646' }, { kind: 'profile', key: '2147483646' }, 'a 10-digit serial'],
   [{ user: 'other', profile: '1' }, { kind: 'profile', key: '1' }, 'the smallest serial'],
 
-  // A phone from before `user`: only its own user's key proves ownership.
-  [{ id: '0|com.a|1|null|10123' }, { kind: 'own' }, 'legacy key for the phone owner'],
-  [{ id: '-1|android|2|null|1000' }, { kind: 'own' }, 'legacy key posted to all users'],
+  // A phone from before `user`: its key is not authority, whatever its first field says.
+  [{ id: '0|com.a|1|null|10123' }, { kind: 'unknown' }, 'legacy key for the phone owner is not proven'],
+  [{ id: '-1|android|2|null|1000' }, { kind: 'unknown' }, 'legacy key posted to all users names no launch user'],
   [{ id: '10|com.a|1|null|10123' }, { kind: 'unknown' }, 'legacy key for a work profile'],
   [{ id: '95|com.a|1|null|10123' }, { kind: 'unknown' }, 'legacy key for a clone'],
 
@@ -45,5 +45,20 @@ for (const [m, want, label] of cases) {
 
 assert.equal(PROFILE.test('12'), true);
 assert.equal(PROFILE.test('0'), false, 'user 0 is the phone owner, never a profile serial');
+
+// The key's user, used only to narrow an `own` click before its launch.
+const keyCases = [
+  ['0|com.a|1|null|10123', 0, 'the usual owner'],
+  ['10|com.a|1|null|10123', 10, 'a work user'],
+  ['95|com.a|1|null|10123', 95, 'a clone'],
+  ['-1|android|2|null|1000', null, 'all users names no one'],
+  ['010|com.a|1', null, 'a zero-padded field is not a user id'],
+  ['1e3|com.a|1', null, 'an exponent is not a user id'],
+  ['no-separator', null, 'no field'],
+  ['', null, 'empty'],
+  [undefined, null, 'no id'],
+  [10, null, 'not a string'],
+];
+for (const [id, want, label] of keyCases) assert.equal(keyUser(id), want, `key user: ${label}`);
 
 console.log('notif-origin: ok');

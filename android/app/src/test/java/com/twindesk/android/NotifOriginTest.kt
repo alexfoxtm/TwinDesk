@@ -31,7 +31,7 @@ class NotifOriginTest {
     fun ownUserIsOwn() {
         val me = handle(0)
         assertEquals("own", notifUser(me, me))
-        assertEquals("no user is never another user", "own", notifUser(null, me))
+        assertEquals("a missing user is unknown, never own", "other", notifUser(null, me))
     }
 
     @Test

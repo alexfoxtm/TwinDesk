@@ -1275,7 +1275,7 @@ app.whenReady().then(() => {
   // A phone notification clicked here: its app in a window, but only from the paired phone that
   // posted it and only when that phone's own user posted it. A work or cloned app's notification
   // opens nothing and sends no wake: it names the phone instead (shared/notif-origin.js).
-  svc.notifs.on('click', (m) => { const c = peer.current; if (!c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || c.deviceId !== m.from || !m.app) return; if ((m.origin || {}).kind !== 'own') return hud && hud.show('away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' }); svc.phoneViews.openNotified(m.app, m.appName); });
+  svc.notifs.on('click', (m) => { const c = peer.current; if (!m || !c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || m.from !== c.deviceId || !m.pairId || m.pairId !== c.pairId || !m.app) return; if ((m.origin || {}).kind !== 'own') return hud && hud.show('away', { key: 'This notification came from work or cloned apps on the phone. Open it on the phone.' }); svc.phoneViews.openNotified(m.app, m.appName, { deviceId: m.from, pairId: m.pairId, posterUser: m.posterUser }); });
   // The phone in Finder, through adb (the cable, else wireless debugging): only when Mount is clicked.
   svc.phoneDrive = new PhoneDrive({ adb: svc.phone.bridge.adb, bridge: svc.phone.bridge, phone: svc.phone });
   svc.phoneDrive.on('change', pushState);
