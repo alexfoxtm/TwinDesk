@@ -164,10 +164,14 @@ class HistKeep {
       return;
     }
     const texts = new Set(pinned.map((x) => x.text));
-    const kept = this.unlocked
-      .filter((x) => x && typeof x.text === 'string' && texts.has(x.text))
-      .map((x) => ({ ...x, pinned: true }));
-    this.unlocked = merge(pinned, kept, this.max);
+    const one = new Map(); // one saved row for each pinned text
+    for (const x of [...pinned, ...this.unlocked]) {
+      if (!x || typeof x.text !== 'string' || !texts.has(x.text)) continue;
+      const prev = one.get(x.text);
+      if (!prev || (x.pinned && !prev.pinned) || (!!x.pinned === !!prev.pinned && Number(x.at) > Number(prev.at))) one.set(x.text, x);
+    }
+    this.unlocked = [...one.values()].map((x) => ({ ...x, pinned: true }))
+      .sort((a, b) => Number(b.at) - Number(a.at)).slice(0, this.max);
     this._compact();
   }
 
