@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // mac/drop.js receives files without blocking the main thread: writes go in order on a chain,
 // file.end waits for them, fast files get backpressure past 8 MB, and an abort closes the file only
-// after its writes (its fd number can't go to another file under them).
+// after its writes (its fd number can't go to another file under them). Photo backup's batch goes
+// only into the album folder it asked for, answers 'backup', and is kept out of the view.
 // Run with: node shared/test/drop-async.js
 'use strict';
 
@@ -112,6 +113,30 @@ const until = async (fn, ms = 5000) => {
     assert.equal(fs.readFileSync(result.placed[0], 'utf8'), payloads[i]);
     assert.ok(sameFile(result.receipt, placedIdentity(result.placed[0])));
   }
+
+  // Photo backup: only the batch it asked for, into the album's folder, answered by 'backup', not shown.
+  const album = path.join(dir, 'Pictures', 'TwinDesk', 'Pixel', 'Camera');
+  const backedUp = [];
+  const shown = [];
+  drop.on('backup', (b) => backedUp.push(b));
+  drop.on('batch', (b) => { if (b.batch === 'bk1') shown.push(b); });
+  // Not asked for: refused, nothing accepted.
+  emit({ t: P.T.FILE_OFFER, id: 'bk0', name: 'IMG_0.jpg', size: 4, drop: 'backup', batch: 'bk0', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'bk0'));
+  assert.ok(!sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk0'), 'an unasked backup is refused');
+  drop.expectBackup('bk1', album);
+  const photo = Buffer.from('photo backup bytes');
+  emit({ t: P.T.FILE_OFFER, id: 'bk1', name: 'IMG_1.jpg', size: photo.length, drop: 'backup', batch: 'bk1', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk1'));
+  assert.ok(!drop.view.inBatches.some((b) => b.batch === 'bk1'), 'photo backup is not shown as a batch');
+  assert.deepEqual(drop.view.receiving, [], 'nor as a single file');
+  emit({ t: P.T.FILE_CHUNK, id: 'bk1', seq: 0, data: photo });
+  emit({ t: P.T.FILE_END, id: 'bk1', sha256: crypto.createHash('sha256').update(photo).digest('hex') });
+  await until(() => backedUp.length);
+  assert.deepEqual(backedUp.map((b) => [b.batch, b.ok]), [['bk1', true]]);
+  assert.equal(backedUp[0].placed[0], path.join(album, 'IMG_1.jpg'), 'into the configured album folder');
+  assert.ok(fs.readFileSync(backedUp[0].placed[0]).equals(photo));
+  assert.deepEqual(shown, [], 'no ordinary batch event for a backup');
 
   console.log('drop-async: ok');
 })().catch((e) => {

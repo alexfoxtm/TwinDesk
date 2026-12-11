@@ -815,7 +815,7 @@ class Drop extends EventEmitter {
     if (Object.hasOwn(m, 'to')) return refuse('not_allowed'); // explicit destinations must go through the Mesh relay
     if (m.drop === 'photo-save-as') return this._offerPhoto(m, ctx, ws);
     if (m.drop === 'folder-sync') return this._offerFolderSync(m, ctx, ws, refuse);
-    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ctx, ws); // rezume: a document taken here (shared/rezume.js)
+    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') return this._offerBatch(m, refuse, ctx, ws); // rezume: a document taken here (shared/rezume.js); backup: Photo backup's (shared/photo-backup.js)
     if (!this._accepts()) return refuse('not_allowed');
     const size = Number(m.size);
     if (!Number.isFinite(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
@@ -927,7 +927,12 @@ class Drop extends EventEmitter {
     }
     if (!b) {
       const expected = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
-      const pasted = expected?.owner === route.owner && (!expected.paste || (m.drop === 'paste' && expected.paste.live())) ? expected : null;
+      const pending = this.expected.get(m.batch);
+      // Only the file Photo backup asked for, into the album's folder; nothing else may use that batch.
+      if (m.drop === 'backup' ? !pending?.backup : pending?.backup) return refuse('not_allowed');
+      const pasted = m.drop === 'backup'
+        ? pending
+        : expected?.owner === route.owner && (!expected.paste || (m.drop === 'paste' && expected.paste.live())) ? expected : null;
       if ((retired && retired.kind !== m.drop) || ((m.drop === 'paste' || m.drop === 'rezume') && !pasted)) {
         return refuse('not_allowed');
       }
@@ -1235,6 +1240,10 @@ class Drop extends EventEmitter {
         return this._changed();
       }
       this._sendBatchDone({ t: P.T.FILES_DONE, batch, ok, where, files: b.ok });
+      if (b.kind === 'backup') { // quiet: Photo backup files it, with no Recent row or Finder window
+        if (authorized()) this.emit('backup', { batch, ok, placed });
+        return this._changed();
+      }
       if (placed.length && authorized() && (!b.paste || b.paste.live()) && !b.app && !b.to && (this.cfg.reveal || b.kind === 'paste')) shell.showItemInFolder(placed[0]);
       // Files › Put received files on the clipboard: Send files and shares, ready for ⌘V.
       if (placed.length && authorized() && !b.to && b.kind === 'send' && this.cfg.clipReceived) require('../shared/pastefiles.js').toClipboard(placed).catch(() => {});
@@ -1678,13 +1687,14 @@ class Drop extends EventEmitter {
   // Files on their way: a batch (Send files, a paste) as one entry, {count, done, bytes, got, at}; the
   // others one by one (the first few: a drag of 10,000 files isn't 10,000 lines).
   get view() {
-    const batches = new Map([...this.batches].map(([id, b]) => [id, { batch: id, kind: b.kind, count: b.count, done: b.done, bytes: b.bytes, got: b.doneBytes, at: b.at }]));
+    const batches = new Map([...this.batches].filter(([, b]) => b.kind !== 'backup').map(([id, b]) => [id, { batch: id, kind: b.kind, count: b.count, done: b.done, bytes: b.bytes, got: b.doneBytes, at: b.at }]));
     const receiving = [];
     let more = 0;
     for (const t of this.active.values()) {
       if (t.folderSync) continue;
       const b = t.batch && batches.get(t.batch);
       if (b) b.got += t.settled || t.discarded ? 0 : t.got;
+      else if (t.batch) continue; // Photo backup's, not shown
       else if (receiving.length < 5) receiving.push({ name: t.name, size: t.size, got: t.got });
       else more++;
     }
