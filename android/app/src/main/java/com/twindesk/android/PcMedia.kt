@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONObject
 import java.util.UUID
+import kotlin.math.roundToInt
 
 class PcMedia(core: Core) : Feature(core) {
     companion object {
@@ -26,6 +27,9 @@ class PcMedia(core: Core) : Feature(core) {
         private const val ID = 20
         private const val VOLUME_DOWN = "volumeDown"
         private const val VOLUME_UP = "volumeUp"
+        // The desktop only polls its output level while recently asked (shared/devctl.js). A report
+        // older than one poll interval plus margin may have changed on the computer since.
+        internal const val VOLUME_FRESH_MS = 65_000L
     }
 
     data class Now(
@@ -61,6 +65,12 @@ class PcMedia(core: Core) : Feature(core) {
     private var notificationId: String? = null
     private var nowConnection: Any? = null
     private var volumeTarget: Double? = null
+    // The last level sent (volumeTarget) stays the baseline while a report behind it arrives. A first
+    // step with no target needs a fresh report: a stale tap asks for one and waits for it instead of
+    // stepping five points from a level the computer may have left.
+    private var volumeLastAt = 0L
+    private var pendingVolume: Int? = null
+    private var pendingConnection: Any? = null
     private var volumeActionsShown = false
     private var asked = false
     @Volatile var pageOpen = false; private set
@@ -125,11 +135,26 @@ class PcMedia(core: Core) : Feature(core) {
     // Transport and volume actions go to the computer.
     fun control(a: String) {
         if (a == VOLUME_DOWN || a == VOLUME_UP) {
+            val direction = if (a == VOLUME_UP) 1 else -1
             val connection = nowConnection ?: return
-            val reported = reportedVolume() ?: return
-            val level = volumeTarget ?: reported
-            val next = nextComputerVolume(level, if (a == VOLUME_UP) 1 else -1) ?: return
-            if (next != level && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
+            if (connection !== core.link.sessionMarker()) return
+            // A quick second tap steps from what was just sent, even before its report arrives.
+            val target = volumeTarget
+            if (target != null) {
+                val next = nextComputerVolume(target, direction) ?: return
+                if (next != target && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
+                return
+            }
+            val reported = rawReportedVolume() ?: return
+            if (SystemClock.elapsedRealtime() - volumeLastAt > VOLUME_FRESH_MS) {
+                // Stale: no baseline. Ask for a fresh report and step from it when it arrives.
+                pendingVolume = direction
+                pendingConnection = connection
+                core.dev.refreshComputer()
+                return
+            }
+            val next = nextComputerVolume(reported, direction) ?: return
+            if (next != reported && core.dev.ask("volume", "level" to next, connection = connection)) volumeTarget = next
             return
         }
         core.send(msg(Proto.T.PC_MEDIA_CTL, "a" to a))
@@ -145,15 +170,45 @@ class PcMedia(core: Core) : Feature(core) {
         }
     }
 
-    private fun reportedVolume(): Double? {
+    private fun rawReportedVolume(): Double? {
         if (now == null || !notifOn || nowConnection !== core.link.sessionMarker()) return null
         val state = core.dev.computer ?: return null
         val level = state.optDouble("volume", -1.0)
         return reportedComputerVolume(core.link.connected, level, state.optJSONObject("can")?.optBoolean("volume", level >= 0))
     }
 
+    private fun reportedVolume(): Double? {
+        val raw = rawReportedVolume() ?: return null
+        // With a level just sent, that target is the baseline for a quick second tap. A first step
+        // needs a fresh report instead.
+        if (volumeTarget != null) return raw
+        if (SystemClock.elapsedRealtime() - volumeLastAt > VOLUME_FRESH_MS) return null
+        return raw
+    }
+
     internal fun computerVolumeChanged() {
-        volumeTarget = null
+        volumeLastAt = SystemClock.elapsedRealtime()
+        val reported = rawReportedVolume()
+        val pending = pendingVolume
+        val pendingConn = pendingConnection
+        if (pending != null && reported != null && pendingConn != null &&
+            pendingConn === core.link.sessionMarker() && nowConnection === pendingConn
+        ) {
+            val next = nextComputerVolume(reported, pending)
+            pendingVolume = null
+            pendingConnection = null
+            if (next != null && next != reported &&
+                core.dev.ask("volume", "level" to next, connection = pendingConn)
+            ) volumeTarget = next
+        } else {
+            // A report behind what was last sent is not the next baseline (ComputerVolume.report).
+            // Only its echo, or losing the level, clears the target.
+            if (reported == null || volumeTarget?.percent() == reported.percent()) volumeTarget = null
+            if (reported == null || pendingConn !== core.link.sessionMarker()) {
+                pendingVolume = null
+                pendingConnection = null
+            }
+        }
         if (session != null && volumeActionsShown != (reportedVolume() != null)) show()
     }
 
@@ -165,10 +220,14 @@ class PcMedia(core: Core) : Feature(core) {
     private fun releaseSession() {
         notificationId = null
         volumeTarget = null
+        pendingVolume = null
+        pendingConnection = null
         volumeActionsShown = false
         session?.run { isActive = false; release() }
         session = null
     }
+
+    private fun Double.percent(): Int = (this * 100).roundToInt()
 
     // ---- the media notification ----
 
