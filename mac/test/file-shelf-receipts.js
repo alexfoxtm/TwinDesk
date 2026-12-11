@@ -468,6 +468,12 @@ test('the latest backed-up photo is a shelf row in Direct and does not turn the 
     drop.recent = [];
     drop.emit('change');
     assert.equal(shelf.edge.isVisible(), false);
+    receipts.push(...wire.completedIncoming([{ id: 'photo-ls', dir: 'in', state: 'done', at: Date.now(), saved: [picture] }]));
+    shelf.refresh();
+    assert.equal(shelf.edge.isVisible(), true, 'the photo counts once a LocalSend receipt names it');
+    receipts.length = 0;
+    shelf.refresh();
+    assert.equal(shelf.edge.isVisible(), false);
     fs.writeFileSync(picture, 'edited after the backup');
     shelf.refresh();
     assert.deepEqual(rechecked, [photo], 'mac/main.js also hands over the recheck for a photo that changed');
