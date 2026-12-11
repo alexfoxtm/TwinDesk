@@ -128,10 +128,13 @@ class Clipboard extends EventEmitter {
       this.remote = !!ev.remote;
       // The app in front when the copy was seen: the first observation of a change count wins,
       // and an excluded (or unattributed) one is neither sent nor queued. An initial event (the
-      // item already there when watching started) and an empty id never attribute a copy.
+      // item already there when watching started) and an empty id never attribute a copy. A
+      // different app on the previous tick means a switch between ticks, so which app made the
+      // copy is unknown: it stays unattributed (an older helper sends no frontBefore).
       const front = typeof ev.front === 'string' ? ev.front : '';
+      const frontBefore = typeof ev.frontBefore === 'string' ? ev.frontBefore : front;
       if (Number.isInteger(ev.changeCount) && !ev.initial && front && ev.changeCount !== this.frontChangeCount) {
-        this.frontApp = front;
+        this.frontApp = frontBefore === front ? front : '';
         this.frontChangeCount = ev.changeCount;
       }
       if (!ev.initial && this._refused(ev.changeCount)) return;
