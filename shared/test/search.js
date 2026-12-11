@@ -119,6 +119,20 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     const templated = code.slice(0, brace) + '\n    val mimeLabel = "Accept: ${if (connection) "image/*" else "text/plain"}"\n' + code.slice(brace) + '\n/* end of file */\n';
     assert.deepStrictEqual(settings([], templated), settings([], code), 'a string template hid the code after it');
   }
+  // Kotlin nests block comments, and a raw string's ${...} may hold another raw string: each
+  // template must end at its own brace, not at the first delimiter inside it.
+  for (const [what, line, tail] of [
+    ['a nested block comment', 'val flag = "${connection /* old expression: /* flag */ { */}"', ''],
+    ['a nested raw string', 'val mimeLabel = """Accept: ${if (connection) """image/*""" else """text/plain"""}"""', '\n/* end of file */\n'],
+  ]) {
+    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+    const code = source();
+    const start = code.indexOf('fun OverviewPage(');
+    assert.ok(start >= 0, 'OverviewPage is in the Android sources');
+    const brace = code.indexOf('{', start) + 1;
+    const templated = code.slice(0, brace) + '\n    ' + line + '\n' + code.slice(brace) + tail;
+    assert.deepStrictEqual(settings([], templated), settings([], code), `${what} hid the code after it`);
+  }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
   // A title with a device's name in it ({name}) is still not a setting to look for.
   assert.ok(generated.includes('        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),'), 'ReZume’s send switch left phone search');
