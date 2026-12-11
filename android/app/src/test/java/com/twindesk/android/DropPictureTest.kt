@@ -121,6 +121,20 @@ class DropPictureTest {
         assertTrue(name.startsWith("a".repeat(196)))
     }
 
+    @Test fun aLongPictureNameKeepsOnlyAWholeEmojiBeforeJpg() = withCore { core ->
+        val png = noisePng(1500, 1500)
+        assertTrue(png.size > Drop.MAX_FILE)
+        val emoji = "\uD83D\uDE00"
+        val fits = "a".repeat(194) + emoji
+        val split = "b".repeat(195)
+        val sources = listOf(fits, split + emoji).map { stem ->
+            Uri.fromFile(File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(png) })
+        }
+        core.drop.postFiles("*", sources)
+        waitUntil { core.drop.view().count { it.file != null } == sources.size }
+        assertEquals(setOf("$fits.jpg", "$split.jpg"), core.drop.view().mapNotNull { it.file?.name }.toSet())
+    }
+
     private fun noisePng(w: Int, h: Int): ByteArray {
         val rnd = Random(1)
         val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }

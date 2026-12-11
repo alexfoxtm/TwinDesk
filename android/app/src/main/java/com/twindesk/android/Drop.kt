@@ -531,8 +531,15 @@ class Drop(core: Core) : Feature(core) {
                 if (read.size > MAX_FILE) {
                     // A picture over the limit, as the iPhone does: a JPEG that fits, else it can't be read.
                     bytes = jpeg(read) ?: run { bad.add(name); null } ?: continue
-                    // The stem is cut so ".jpg" still ends the name inside the 200 characters safeName keeps.
-                    name = safeName(name.substringBeforeLast('.', name).take(196)) + ".jpg"; mime = "image/jpeg"
+                    // Leave room for ".jpg" within safeName's 200 UTF-16 units and keep surrogate pairs whole.
+                    val stem = safeName(name.substringBeforeLast('.', name).take(196))
+                    var end = stem.length
+                    while (end > 0 && stem[end - 1].isSurrogate() &&
+                        (end < 2 || !Character.isSurrogatePair(stem[end - 2], stem[end - 1]))) {
+                        end--
+                    }
+                    name = stem.substring(0, end).ifEmpty { "file" } + ".jpg"
+                    mime = "image/jpeg"
                 }
                 val data = bytes
                 val info = FileInfo(safeName(name), data.size.toLong(), mime)
