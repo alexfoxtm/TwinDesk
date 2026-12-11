@@ -54,7 +54,9 @@ async function startApp(session, { adb, serial, maker, app, user = null, live = 
     const s = await adb.shell(serial, `am start${bound ? ` --user ${user}` : ''} --display ${id}${freeform ? ' --windowingMode 1' : ''} -n ${comp}`, { timeout: 8000 });
     if (!live()) return false;
     const text = `${(s && s.out) || ''}\n${(s && s.err) || ''}`;
-    const failed = /Error|Exception|not found/i.test(text) || (bound && /denied|not allowed|permission/i.test(text));
+    // Android's diagnostics, not the echoed intent ("Starting: Intent { cmp=com.example.permissionviewer/.Main }").
+    const diag = text.split('\n').filter((l) => !/^\s*Starting: Intent \{/.test(l)).join('\n');
+    const failed = /Error|Exception|not found/i.test(diag) || (bound && /denied|not allowed|permission/i.test(diag));
     if (!s || s.code !== 0 || failed) {
       if (bound) return false;
       return session.startApp(app);

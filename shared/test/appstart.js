@@ -38,6 +38,15 @@ const a = require('../appstart.js');
     'am start --user 10 --display 7 -n com.x.y/.Main',
   ], 'a bound launch names the user in both commands');
   assert.strictEqual(started, null, 'and never uses the unbound scrcpy start');
+  // A success that echoes the started component is not a refusal, even when its package says
+  // "permission": only Android's diagnostics count.
+  cmds.length = 0;
+  const echo = { shell: async (_s, c) => (cmds.push(c), c.startsWith('cmd') ? { code: 0, out: 'com.example.permissionviewer/.Main' } : { code: 0, out: 'Starting: Intent { cmp=com.example.permissionviewer/.Main }' }) };
+  assert.strictEqual(await a.startApp(s, { adb: echo, serial: 'x', maker: 'samsung', app: 'com.example.permissionviewer', user: 0 }), true,
+    'the echoed intent line is not a permission failure');
+  const denial = { shell: async (_s, c) => (c.startsWith('cmd') ? { code: 0, out: 'com.example.permissionviewer/.Main' } : { code: 0, out: 'Starting: Intent { cmp=com.example.permissionviewer/.Main }\nError: java.lang.SecurityException: Permission Denial: starting Intent' }) };
+  assert.strictEqual(await a.startApp(s, { adb: denial, serial: 'x', maker: 'samsung', app: 'com.example.permissionviewer', user: 0 }), false,
+    'a real denial still refuses');
   for (const failing of [
     { shell: async (_s, c) => (c.startsWith('cmd') ? { code: 0, out: 'com.x.y/.Main' } : { code: 0, out: 'java.lang.SecurityException: denied' }) },
     { shell: async (_s, c) => (c.startsWith('cmd') ? { code: 0, out: 'com.x.y/.Main' } : { code: 1, out: '' }) },

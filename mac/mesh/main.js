@@ -1112,9 +1112,12 @@ app.whenReady().then(() => {
         // when there is no stored entry.
         pairLive: (deviceId, pairId) => {
           const s = hub.sessions.get(deviceId);
-          if (!s || !s.connected) return false;
+          if (!s || !s.connected || !pairId || s.pairId !== pairId || !s.outbound()) return false;
           const stored = pairing && pairing.pairIdOf(deviceId);
-          return stored ? stored === pairId : s.pairId === pairId;
+          // The phone dialled us: only its stored entry proves the pairing (Forget removes it before the
+          // socket closes), and a released context is not live. No session fallback here.
+          if (s.hostUp) return !!stored && stored === pairId && s.ctx.released !== true;
+          return stored ? stored === pairId : true; // a guest link we dialled: unchanged
         } });
       return { phone: ph, bridge, views };
     },
@@ -1148,6 +1151,7 @@ app.whenReady().then(() => {
       // The phone's Keyboard page names this Mac's hotkey (double-tap = everything back here).
       u.link.on('client', () => u.link.sendToClient({ t: 'phone.mac', hotkey: P.hotkeyName(settings.keys.hotkey || P.HOTKEY_MAC) }));
       u.bridge.on('change', pushState);
+      u.bridge.on('change', () => svc.onPhoneBridge && svc.onPhoneBridge());
       u.views.on('change', pushState);
       if (svc.vcam) u.views.vcam = svc.vcam; // a phone's camera feeds the virtual camera too
       u.bridge.on('popup', (kind, text) => hud.show(kind, text));
@@ -1689,15 +1693,17 @@ function setupNet() {
   const pendingLive = (p) => {
     const c = p && p.owner && p.owner.link && p.owner.link.current;
     if (!c || c.deviceId !== p.deviceId) return false;
+    if (p.v.notified && p.owner.views.notified !== p.v.notified) return false; // that click already retired
     if (!p.pairId) return true; // an older session without a pairing value: still bound to the phone
-    // Forget removes the stored pairing before the socket closes: the wait retires then.
-    const stored = pairing && pairing.pairIdOf(p.deviceId);
-    return c.pairId === p.pairId && (!stored || stored === p.pairId);
+    return c.pairId === p.pairId && p.owner.views.pairLive(p.deviceId, p.pairId) === true; // the same proof as the click
   };
   svc.phoneViews.onNoAdb = (v) => {
     const owner = v && v.deviceId ? svc.phone.unit(v.deviceId) : null;
     const c = owner && owner.link && owner.link.current;
     if (!c || c.transport !== 'ble' || c.os !== P.OS.ANDROID) return false;
+    // svc.net asks netPeer's phone, so only that phone's own window may wait on it.
+    const nc = netPeer.current;
+    if (netPeer.id !== v.deviceId || !nc || nc.deviceId !== v.deviceId) return false;
     pendingView = { v, owner, deviceId: v.deviceId, pairId: c.pairId || '' };
     svc.net.need('phone').then((ok) => !ok && (pendingView = null));
     return true;
@@ -1719,7 +1725,7 @@ function setupNet() {
     if (pendingView && !pendingLive(pendingView)) pendingView = null;
     for (const u of svc.phone.all) u.views.recheckNotified();
   });
-  svc.phone.bridge.on('change', resumePending);
+  svc.onPhoneBridge = resumePending; // every phone's bridge (onUnit), not the one active at setup
   svc.phoneViews.on('change', () => {
     if (!svc.phoneViews.list().length && !pendingView) svc.net.release('phone');
   });

@@ -544,7 +544,7 @@ class PhoneViews extends EventEmitter {
     const user = bound ? bound.posterUser : null;
     const device = bound ? bound.deviceId || '' : '';
     const open = [...this.views.values()].find((v) => v.kind === 'app' && v.app === pkg
-      && (user === null || (v.appUser === user && v.appPhoneOwner && v.appPhoneOwner.id === device)));
+      && (user === null || (v.appUser === user && v.appPairId === (bound.pairId || '') && v.appPhoneOwner && v.appPhoneOwner.id === device)));
     if (open) {
       const dark = this.getSettings().phone?.keepPanelOff === true;
       if (!open.session?.closed && open.keepPanelOff === dark && !(open.started && !open.session?.videoStarted)) {
@@ -568,7 +568,7 @@ class PhoneViews extends EventEmitter {
     const [dw, dh] = require('../shared/appsize.js').appSize(w * scale, (h - PHONEVIEW_BAR) * scale); // a phone-like size (shared/appsize.js)
     const newDisplay = `${dw}x${dh}/${Math.round(160 * scale)}`;
     const view = this._open({ kind: 'app', app: pkg, title: name || pkg, width: w, height: h, opts: this.bridge.sessionOpts('app', { newDisplay }),
-      appUser: user, appDeviceId: device, appPairId: bound ? bound.pairId || '' : '' });
+      appUser: user, appDeviceId: device, appPairId: bound ? bound.pairId || '' : '', appSerial: bound ? bound.serial || '' : '' });
     if (view) view.phoneAspect = aspect;
   }
 
@@ -609,14 +609,16 @@ class PhoneViews extends EventEmitter {
       }
       return;
     }
+    const serial = this.bridge.serial;
     const state = await this._notifUserCurrent(n);
     if (this.notified !== n || n.launched) return;
+    if (this.bridge.serial !== serial) return; // the bridge change that moved it retries this step
     if (state === 'mismatch') return this._refuseNotif(n, 'user');
     if (state !== 'ok') { this._wakeNotif(n); return; } // unreadable: retry on a bridge change, refuse at the deadline
     if (!this._notifOwnerCurrent(n)) return this._notifDrop(n);
     if (this.getSettings().phone?.keepPanelOff) {
       n.launched = true;
-      const ident = this._notifIdent(n);
+      const ident = this._notifIdent(n, serial);
       const name = this._info(n.pkg, n.name).name;
       this._notifDrop(n);
       return this.openApp(n.pkg, name, ident);
@@ -646,8 +648,8 @@ class PhoneViews extends EventEmitter {
     if (this.notified && !this._notifOwnerCurrent(this.notified)) this._notifDrop();
   }
 
-  _notifIdent(n) {
-    return { deviceId: n.deviceId, pairId: n.pairId, posterUser: n.posterUser };
+  _notifIdent(n, serial = '') {
+    return { deviceId: n.deviceId, pairId: n.pairId, posterUser: n.posterUser, serial };
   }
 
   _wakeNotif(n) {
@@ -716,13 +718,16 @@ class PhoneViews extends EventEmitter {
       }
       return; // the bridge change, the awake answer or the deadline decides
     }
+    const serial = this.bridge.serial;
     this._notifUserCurrent(n).then((state) => {
       if (this.notified !== n || n.launched) return; // a newer click, Forget or a takeover owns the wait now
+      if (Date.now() - n.at > NOTIFIED_MS) return this._refuseNotif(n, 'user');
+      if (this.bridge.serial !== serial) return; // another transport answered nothing yet: its bridge change retries
       if (state === 'mismatch') return this._refuseNotif(n, 'user');
       if (state !== 'ok') return; // unreadable now: a bridge change retries, the deadline refuses
       if (!this._notifOwnerCurrent(n)) return this._notifDrop(n);
       n.launched = true;
-      const ident = this._notifIdent(n);
+      const ident = this._notifIdent(n, serial);
       const name = this._info(n.pkg, n.name).name;
       this._notifDrop(n);
       this.openApp(n.pkg, name, ident);
@@ -769,12 +774,12 @@ class PhoneViews extends EventEmitter {
     return I18n.create(I18n.resolveLanguage(settings.ui && settings.ui.language, app.getLocale()));
   }
 
-  _open({ kind, app, title, titleKey = '', titleName = '', width, height, opts, hidden = false, sink = '', native = false, net = false, usb = '', relay = null, ios = null, ipadOwner = null, appUser = null, appDeviceId = '', appPairId = '' }) {
+  _open({ kind, app, title, titleKey = '', titleName = '', width, height, opts, hidden = false, sink = '', native = false, net = false, usb = '', relay = null, ios = null, ipadOwner = null, appUser = null, appDeviceId = '', appPairId = '', appSerial = '' }) {
     if (!this.bridge.serial && kind !== 'netsound' && !net && !native && !usb && !relay) {
       // Through Bluetooth: the phone's hotspot first (main.js), then this window. The asking phone
       // is named, so the handoff can never be bound to whichever phone is active later.
       if (kind !== 'mic' && this.onNoAdb && this.onNoAdb({ kind, app, title, titleKey, titleName, width, height, opts, hidden,
-        deviceId: this.server.current?.deviceId || '', appUser, appDeviceId, appPairId })) return;
+        deviceId: this.server.current?.deviceId || '', appUser, appDeviceId, appPairId, appSerial })) return;
       return this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first');
     }
     const id = nextId++;
@@ -792,7 +797,7 @@ class PhoneViews extends EventEmitter {
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
     const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, hasNavigation, bottomNav,
-      appUser, appDeviceId, appPairId,
+      appUser, appDeviceId, appPairId, appSerial,
       session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
     this._send(v, 'phoneview:opts', this._opts(v));
     this.views.set(id, v);
@@ -893,7 +898,8 @@ class PhoneViews extends EventEmitter {
       // A click's window belongs to the exact phone and pairing it was opened for: a replaced session
       // or another phone never inherits it (its launch would name a stale identity).
       if (v.appUser !== null && v.appUser !== undefined
-          && (!phone || phone.deviceId !== v.appDeviceId || (v.appPairId && !this._notifOwnerCurrent({ deviceId: v.appDeviceId, pairId: v.appPairId }, phone)))) {
+          && (!phone || phone.deviceId !== v.appDeviceId || (v.appSerial && v.appSerial !== serial)
+            || (v.appPairId && !this._notifOwnerCurrent({ deviceId: v.appDeviceId, pairId: v.appPairId }, phone)))) {
         this.close(v.id);
         return;
       }
@@ -978,7 +984,12 @@ class PhoneViews extends EventEmitter {
     // names the user, and this keeps it from ever naming one for a retired pairing.
     if (v.appUser !== null && v.appUser !== undefined
         && !this._notifOwnerCurrent({ deviceId: v.appDeviceId, pairId: v.appPairId })) { s.stop(); return; }
-    const started = await startApp(s, { adb, serial, maker, app: v.app, user: v.appUser, live });
+    // A click's launch also re-proves its phone and pairing at each step inside the launcher: a Forget
+    // during activity resolution stops the start (startApp calls live() after each await).
+    const launchLive = v.appUser !== null && v.appUser !== undefined
+      ? () => live() && this._notifOwnerCurrent({ deviceId: v.appDeviceId, pairId: v.appPairId })
+      : live;
+    const started = await startApp(s, { adb, serial, maker, app: v.app, user: v.appUser, live: launchLive });
     if (!live()) { s.stop(); return; }
     if (v.appUser !== null && v.appUser !== undefined && started === false) {
       // The launch could not be bound to the posting user: open nothing rather than the copy that
@@ -1154,7 +1165,7 @@ class PhoneViews extends EventEmitter {
     // A black window has no app session to preserve. Retry it with the newly enabled wake path.
     for (const v of [...this.views.values()]) {
       if (v.kind === 'app' && !v.keepPanelOff && (v.session?.closed || (v.started && !v.session?.videoStarted))) {
-        this.openApp(v.app, v.title);
+        this.openApp(v.app, v.title, v.appUser != null ? { deviceId: v.appDeviceId, pairId: v.appPairId, posterUser: v.appUser } : null);
       }
     }
   }

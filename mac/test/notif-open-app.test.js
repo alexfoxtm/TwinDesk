@@ -328,7 +328,7 @@ test('openNotified wakes the phone, then calls openApp once unlocked', async () 
   f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
   await tick();
   assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls',
-    ident: { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 } }],
+    ident: { deviceId: 'phone-1', pairId: PAIR, posterUser: 0, serial: 'fixture-serial' } }],
   'the unlocked answer calls openApp with the clicked package and its bound identity');
   assert.deepStrictEqual(f.shell, ['am get-current-user', 'am get-current-user'],
     'the user is checked before the wake and again before the launch');
@@ -425,7 +425,7 @@ test('screen-off calls openApp without the wake', async () => {
   await tick();
   assert.equal(f.sent.length, 0, 'screen-off skips phone.wake');
   assert.deepStrictEqual(f.opened, [{ pkg: 'com.example.calls', name: 'Example Calls',
-    ident: { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 } }],
+    ident: { deviceId: 'phone-1', pairId: PAIR, posterUser: 0, serial: 'fixture-serial' } }],
   'screen-off calls openApp with the clicked package and its bound identity at once');
 });
 
@@ -451,7 +451,7 @@ test('a Bluetooth click wakes and waits; the Wi-Fi handoff resumes it, and only 
   assert.equal(f.opened.length, 0, 'still no launch before the unlock answer');
   f.server.emit(`t:${T.PHONE_AWAKE}`, { unlocked: true });
   await tick();
-  assert.deepStrictEqual(f.opened.map((o) => o.ident), [{ deviceId: 'phone-1', pairId: PAIR, posterUser: 0 }]);
+  assert.deepStrictEqual(f.opened.map((o) => o.ident), [{ deviceId: 'phone-1', pairId: PAIR, posterUser: 0, serial: 'fixture-serial' }]);
 });
 
 test('an older click cannot launch after a newer one replaced it', async () => {
@@ -514,7 +514,7 @@ test('a bound app window is reused only for its exact device and user', () => {
   assert.equal(opened.at(-1).appUser, 0);
   assert.equal(opened.at(-1).appDeviceId, 'phone-1');
   // The exact identity is reused.
-  f.views.views.set(2, mk(2, { appUser: 0, appPhoneOwner: { id: 'phone-1' } }));
+  f.views.views.set(2, mk(2, { appUser: 0, appPairId: PAIR, appPhoneOwner: { id: 'phone-1' } }));
   const count = opened.length;
   f.views.openApp('com.a', 'A', { deviceId: 'phone-1', pairId: PAIR, posterUser: 0 });
   assert.equal(opened.length, count, 'no second window for the same identity');
