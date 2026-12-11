@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -61,7 +62,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -368,7 +369,7 @@ fun PageHead(title: String, desc: String, master: Boolean? = null, onMaster: (Bo
 }
 
 @Composable
-fun MacSwitch(on: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) = Switch(
+fun MacSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = true) = Switch(
     checked = on, onCheckedChange = onChange, enabled = enabled,
     colors = SwitchDefaults.colors(
         checkedTrackColor = pal.accent, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
@@ -397,7 +398,7 @@ fun MacCard(title: String = "", modifier: Modifier = Modifier, action: (@Composa
 // A row: label and hint on the left, controls on the right; a hairline between rows. Controls too
 // wide to leave the label room (under ~half the row) go on their own line under it, at the right.
 @Composable
-fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: (() -> Unit)? = null, merge: Boolean = false, controls: @Composable RowScope.() -> Unit = {}) {
+fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, controls: @Composable RowScope.() -> Unit = {}) {
     Column {
         if (!first) Box(Modifier.padding(start = if (Modern.on) 20.dp else 16.dp, end = if (Modern.on) 20.dp else 0.dp).fillMaxWidth().height(if (Modern.on) 0.5.dp else 1.dp).background(pal.line))
         Layout(
@@ -410,9 +411,7 @@ fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: ((
             },
             modifier = Modifier.fillMaxWidth()
                 .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-                // One TalkBack node for a labelled control: the row's text names it and the control
-                // keeps its own state and action, so focusing it directly says which setting it changes.
-                .let { if (merge) it.semantics(mergeDescendants = true) {} else it }
+                .then(modifier)
                 .padding(horizontal = if (Modern.on) 20.dp else 16.dp, vertical = if (Modern.on) 14.dp else 12.dp),
         ) { ms, c ->
             val w = c.maxWidth
@@ -437,11 +436,13 @@ fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: ((
     }
 }
 
-// merge: one TalkBack node. The label names the switch, which keeps its native checked state and
-// toggle action. Off (the default) keeps every existing row as it was: label, hint and switch apart.
+// rowToggle: the whole row is the switch, for TalkBack. The row carries the label, the hint, the
+// checked state, the switch role and the toggle action, and the drawn Switch has none of its own.
+// Off (the default) keeps every existing row as it was: label, hint and switch apart.
 @Composable
-fun SwitchRow(label: String, hint: String, on: Boolean, first: Boolean = false, enabled: Boolean = true, merge: Boolean = false, onChange: (Boolean) -> Unit) =
-    MacRow(label, hint, first, merge = merge) { MacSwitch(on, onChange, enabled) }
+fun SwitchRow(label: String, hint: String, on: Boolean, first: Boolean = false, enabled: Boolean = true, rowToggle: Boolean = false, onChange: (Boolean) -> Unit) =
+    if (rowToggle) MacRow(label, hint, first, modifier = Modifier.toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onChange)) { MacSwitch(on, null, enabled) }
+    else MacRow(label, hint, first) { MacSwitch(on, onChange, enabled) }
 
 // Real displays the computer can mirror. Nothing when there is only one: Mirror already means that screen.
 // onDark: the full-screen viewer’s bar. selectedId empty means none of them is the picture (Extend).
