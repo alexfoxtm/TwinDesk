@@ -162,6 +162,9 @@ class PhoneInfo(core: Core) : Feature(core) {
             val m = msg(
                 Proto.T.PHONE_INFO, "model" to Build.MODEL, "maker" to Build.MANUFACTURER.replaceFirstChar { it.uppercase() },
                 "release" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT, "battery" to battery, "charging" to charging,
+                // The saved charging limit, so the computer can say when it is reached. 0 is off; an
+                // older computer ignores it.
+                "chargeLimit" to core.store.chargeLimit,
                 "colors" to jsonArray(colors()), "display" to display(),
                 // This app's version and what it can do that older ones can't (the computer picks by them).
                 "app" to BuildConfig.VERSION_NAME, "caps" to jsonArray(listOf("mirror.native", "debug.log")), // debug.log: DebugLog.kt

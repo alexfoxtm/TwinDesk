@@ -2647,6 +2647,8 @@
   "This space has as many pages as it can": "Bu alanda olabilecek en fazla sayfa var",
   "Not a TwinDesk Deck file": "Bir TwinDesk Deck dosyası değil",
   "Battery is at {percent}%": "Pil %{percent}",
+  "Battery reached {percent}%.": "Pil %{percent} seviyesine ulaştı.",
+  "Charging limit reached": "Şarj sınırına ulaşıldı",
   "Filled": "Dolduruldu",
   "Use code": "Kodu kullan",
   "One-time code shortcut": "Tek kullanımlık kod kısayolu",

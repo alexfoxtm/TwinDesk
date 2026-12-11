@@ -176,4 +176,52 @@ function kinds(list) {
   }
 }
 
+// Charging limit: one alert per charge while plugged, re-armed only after the level drops below it.
+{
+  const alerts = new BatteryAlerts({ enabled: true });
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 79, charging: true, chargeLimit: 80 }))), []);
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, chargeLimit: 80 }))), ['limit']);
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, chargeLimit: 80 }))), [], 'the same limit sample does not repeat');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 81, charging: true, chargeLimit: 80 }))), [], 'above the limit does not repeat either');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: false, chargeLimit: 80 }))), [], 'unplugged does not alert');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 79, charging: false, chargeLimit: 80 }))), [], 'below the limit re-arms quietly');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, chargeLimit: 80 }))), ['limit'], 'the next charge alerts again');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 90, charging: true, chargeLimit: 0 }))), [], 'a limit of 0 is off');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 90, charging: true }))), [], 'no limit is off');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 90, charging: true, chargeLimit: '80' }))), [], 'a string is not a limit');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 90, charging: true, chargeLimit: 101 }))), [], 'above 100 is not a limit');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 50, charging: true, chargeLimit: 80 }))), [], 'a lower level re-arms');
+  assert.deepStrictEqual(kinds(alerts.update(sample({ battery: 80, charging: true, chargeLimit: 80 }))), ['limit']);
+  const alert = alerts.update(sample({ battery: 85, charging: true, chargeLimit: 80 }));
+  assert.deepStrictEqual(kinds(alert), [], 'stays quiet above the limit after the crossing');
+  const again = new BatteryAlerts({ enabled: true });
+  const at = again.update(sample({ battery: 85, charging: true, chargeLimit: 80 }));
+  assert.deepStrictEqual(kinds(at), ['limit']);
+  assert.strictEqual(at[0].battery, 85, 'the notice names the level just read');
+  assert.strictEqual(at[0].limit, 80);
+}
+
+// The watch passes the saved limit from phone.info on to the alert.
+{
+  const seen = [];
+  const watch = createPhoneBatteryWatch({ getEnabled: () => true, notify: (a) => seen.push(a) });
+  const ctx = { deviceId: 'phone-a', sessionId: 'sess-1' };
+  watch.begin(ctx);
+  assert.deepStrictEqual(kinds(watch.info({ battery: 80, charging: true, chargeLimit: 80 }, ctx)), ['limit']);
+  assert.strictEqual(seen[0].limit, 80);
+}
+
+// The desktop notification speaks the phone's own charging-limit sentences.
+{
+  const shown = [];
+  function Note(opts) { this.opts = opts; shown.push(opts); }
+  Note.isSupported = () => true;
+  Note.prototype.show = function () {};
+  Note.prototype.on = function () {};
+  const t = (s, vars) => s.replace('{name}', vars && vars.name || '').replace('{percent}', vars && vars.percent != null ? String(vars.percent) : '');
+  assert.strictEqual(showDesktopNotification({ kind: 'limit', name: 'Galaxy', battery: 80 }, { Notification: Note, t }), true);
+  assert.strictEqual(shown[0].title, 'Charging limit reached');
+  assert.strictEqual(shown[0].body, 'Battery reached 80%.');
+}
+
 console.log('battery-alerts: ok');

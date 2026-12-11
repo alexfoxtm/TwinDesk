@@ -175,6 +175,8 @@
   "Battery {percent}%": "סוללה {percent}%",
   "Battery {percent}%, charging": "סוללה {percent}%, בטעינה",
   "Battery is at {percent}%": "הסוללה על {percent}%",
+  "Battery reached {percent}%.": "הסוללה הגיעה ל־{percent}%.",
+  "Charging limit reached": "הטעינה הגיעה לסף",
   "Best, 50 Mbps (wired)": "הטוב ביותר, 50 Mbps (קווי)",
   "Beta": "בטא",
   "Blocked": "חסום",
