@@ -126,12 +126,13 @@ class Clipboard extends EventEmitter {
       ++this.queuePasteEpoch;
       this.concealed = !!ev.concealed;
       this.remote = !!ev.remote;
-      // The app in front when the copy was seen: an excluded one is neither sent nor queued.
-      if (!ev.initial && Number.isInteger(ev.changeCount)) {
+      // The app in front when the copy was seen: the first observation of a change count wins,
+      // and an excluded (or unattributed) one is neither sent nor queued.
+      if (Number.isInteger(ev.changeCount) && ev.changeCount !== this.frontChangeCount) {
         this.frontApp = typeof ev.front === 'string' ? ev.front : '';
         this.frontChangeCount = ev.changeCount;
       }
-      if (!ev.initial && this._excluded(ev.changeCount)) return;
+      if (!ev.initial && this._refused(ev.changeCount)) return;
       if (!this.server.current && !ev.initial && !ev.remote) return this._queueNow(ev.changeCount); // nobody to send it to: queued
       // Instant mode sends new copies only, not what was already on the clipboard when it began.
       if (this.cfg.mode === 'instant' && !ev.initial) this.sendIfChanged('instant');
@@ -290,7 +291,7 @@ class Clipboard extends EventEmitter {
     const read = await readSample(this, why, valid, {
       picture: this.images.canSend, checkFiles: true,
       maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
-      excluded: (changeCount) => this._excluded(changeCount),
+      refused: (changeCount) => this._refused(changeCount),
     });
     if (!read || !valid()) return;
     if (read.timedOut) return this._skip('the copy from another Apple device took too long to read');
@@ -373,11 +374,17 @@ class Clipboard extends EventEmitter {
     }
   }
 
-  // The app in front at the moment this item was copied is on the person's skip list.
-  _excluded(changeCount) {
-    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return false;
+  _watchedApps() {
     const c = this.cfg;
-    return !!c && isSkippedApp(c.skipApps, this.frontApp);
+    return !!(c && Array.isArray(c.skipApps) && c.skipApps.length);
+  }
+
+  // No send or Recent row while the skip list is on and this item has no front app, or its
+  // front app is on the list. An empty list keeps the old behavior for unattributed copies.
+  _refused(changeCount) {
+    if (!this._watchedApps()) return false;
+    if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount) return true;
+    return isSkippedApp(this.cfg.skipApps, this.frontApp);
   }
 
   // Put a Recent item back on the clipboard (it then goes out by the normal rules).
@@ -451,7 +458,7 @@ class Clipboard extends EventEmitter {
       return epoch === this.queueEpoch && this.queueOwner && this._queueEnabled() && !this.server.current &&
         !this.remote && !!this.cfg.skipConcealed === skipConcealed && (!skipConcealed || !this.concealed);
     };
-    if (!Number.isSafeInteger(changeCount) || !valid() || this._excluded(changeCount)) return;
+    if (!Number.isSafeInteger(changeCount) || !valid() || this._refused(changeCount)) return;
     const allowedItem = (info) => info?.changeCount === changeCount && info.remote === false &&
       (!skipConcealed || info.concealed === false);
     // The watcher can lag a replacement. Check the actual item before asking Electron for text
