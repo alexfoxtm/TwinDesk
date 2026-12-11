@@ -35,7 +35,7 @@ Desktop `package.json` version and Android `versionName` in this tree are `3.3.2
 
 Discovery on the LAN is UDP **47801**. The session is TLS (WSS) on TCP **47800**, pinned to the paired device's certificate, including USB (adb) and Bluetooth LE. Control messages are JSON. The guest sends `hello`; the host answers `welcome`. A field the other side does not know is ignored. Wire detail: [protocol.md](protocol.md). What each field turns on: [capabilities.md](capabilities.md).
 
-On Android, while the session is on the USB cable and LAN discovery is running, Connection says the computer is not on Wi-Fi when that computer's id is absent from the discovery list. Unplugging the cable loses it until the phone joins the same Wi-Fi. A scan that is not running, including USB cable only, does not say so.
+On Android, while the session is on the USB cable and LAN discovery is running, Connection says the computer is not on Wi-Fi when that computer's id is absent from the discovery list. Unplugging the cable loses it until the phone joins the same Wi-Fi. A scan that is not running, including USB cable only, does not say so. A network Android has blocked for TwinDesk does not say so either: the phone may already be on that Wi-Fi, and the blocked-network note is the message for that state.
 
 On Android 17 (API 37) and later, pinned computer connections, LocalSend, WebDAV, and every socket the phone accepts from another phone prefer `X25519MLKEM768`, then `X25519` and `secp256r1`. That includes the host side of a first phone-to-phone pairing. The phone's own first pairing, as the client, stays on the platform defaults. A guest that offers only X25519 or P-256 still connects. If the platform rejects the preference, the socket keeps its previous TLS settings.
 
