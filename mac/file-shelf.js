@@ -73,6 +73,10 @@ class FileShelf {
 
   _identify(source) { return fileIdentity(source.path); }
 
+  // What the edge mark counts. Every item here; file-shelf-receipts.js leaves out a row that is
+  // only the latest backed-up photo.
+  _holds() { return this.items.size > 0; }
+
   _sources() {
     const seen = new Set(), found = [];
     for (const source of this._candidates()) {
@@ -123,7 +127,7 @@ class FileShelf {
   // The mark sits inside the work area (never over the menu bar) and ignores the mouse, so a
   // click that is not for the shelf reaches whatever is under it.
   _updateEdge() {
-    const wanted = !this.closed && this.items.size > 0;
+    const wanted = !this.closed && this._holds();
     if (!wanted) {
       if (this.edge && !this.edge.isDestroyed()) this.edge.hide();
       return;
@@ -145,7 +149,7 @@ class FileShelf {
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
-    win.once('ready-to-show', () => { if (this.edge === win && !win.isDestroyed() && this.items.size > 0) win.showInactive(); });
+    win.once('ready-to-show', () => { if (this.edge === win && !win.isDestroyed()) this._updateEdge(); });
     win.once('closed', () => { if (this.edge === win) this.edge = null; });
     win.loadFile(path.join(__dirname, 'file-shelf-edge.html')).catch(() => { if (!win.isDestroyed()) win.close(); });
   }

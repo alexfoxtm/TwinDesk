@@ -696,10 +696,11 @@ let lastTrayTitle = '';
 function ensureFileShelf() {
   if (!svc || modulesAtStart.includes('files')) return null;
   fileShelf ||= new (require('./file-shelf').FileShelf)({ drop: svc.drop, t });
-  // The receipt source is part of the shelf from its creation, so a completed LocalSend receipt
-  // leaves the edge mark even before the window ever opens. The latest backed-up photo is not
-  // attached: whether it counts for the mark is still unanswered.
-  require('./file-shelf-receipts').attachReceipts(fileShelf, () => (localsend && localsend.receipts) || []);
+  // The receipt source and Photo backup's latest photo are part of the shelf from its creation, so a
+  // completed LocalSend receipt leaves the edge mark even before the window ever opens. The photo is
+  // a row in the window and does not count for the mark (mac/file-shelf-receipts.js).
+  require('./file-shelf-receipts').attachReceipts(fileShelf, () => (localsend && localsend.receipts) || [],
+    () => photoBackup?.latest(), (receipt) => photoBackup?.recheckLatest(receipt));
   return fileShelf;
 }
 

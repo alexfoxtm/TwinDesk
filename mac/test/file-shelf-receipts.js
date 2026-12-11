@@ -408,3 +408,81 @@ test('shelf refuses foreign frames, revoked photo and replaced or symlinked loca
     assert.equal(handles.get('file-shelf:read')(ownEvent), null, 'retired contents cannot read shelf');
   } finally { shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ensureFileShelf() and showFileShelf() as each entry point wrote them, run against the production
+// shelf: the test sees the sources the app attaches, not the ones a fixture attaches for it.
+function entryShelf(rel, { drop, receipts, photoBackup }) {
+  const src = fs.readFileSync(path.join(root, rel), 'utf8');
+  const start = src.indexOf('function ensureFileShelf()');
+  const end = src.indexOf('\n}\n', src.indexOf('function showFileShelf()', start)) + 3;
+  assert.ok(start > 0 && end > start, `${rel} has ensureFileShelf and showFileShelf`);
+  const load = require('node:module').createRequire(path.join(root, rel));
+  const box = { fileShelf: null, svc: { drop }, modulesAtStart: [], t: (s) => s, localsend: { receipts }, photoBackup,
+    require: (name) => withElectron(() => load(name)) };
+  require('node:vm').runInNewContext(src.slice(start, end), box, { filename: rel });
+  return box;
+}
+
+test('the latest backed-up photo is a shelf row in Direct and does not turn the edge mark on by itself', () => {
+  const dir = tmp();
+  const picture = path.join(dir, 'IMG_0001.jpg'), file = path.join(dir, 'from-phone.txt');
+  fs.writeFileSync(picture, 'photo');
+  fs.writeFileSync(file, 'received');
+  const stat = fs.lstatSync(picture);
+  const photo = { path: picture, size: stat.size, at: stat.mtimeMs, identity: { dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs, folder: false } };
+  const received = () => wire.completedIncoming([{ id: 'ls', dir: 'in', state: 'done', at: Date.now(), saved: [file] }]);
+  const made = [];
+  try {
+    // Direct: mac/main.js hands the shelf Photo backup's latest photo when it creates the shelf.
+    const drop = new EventEmitter();
+    drop.recent = [];
+    const receipts = [], rechecked = [];
+    const direct = entryShelf('mac/main.js', { drop, receipts, photoBackup: { latest: () => photo, recheckLatest: (receipt) => rechecked.push(receipt) } });
+    direct.ensureFileShelf(); // service start
+    const shelf = direct.fileShelf;
+    made.push(shelf);
+    assert.equal(shelf.win, null, 'the shelf window never opened');
+    assert.equal(shelf.edge, null, 'a backed-up photo alone leaves no mark before the window opens');
+    direct.showFileShelf();
+    const state = read(shelf);
+    assert.deepEqual(state.items.map((item) => [item.name, item.kind, item.detail]), [['IMG_0001.jpg', 'photo', 'Latest backed-up photo']],
+      'Direct lists the latest backed-up photo, attached by mac/main.js');
+    assert.equal(shelf.edge, null, 'a backed-up photo alone leaves no mark with the window open');
+    ipcMain.emit('file-shelf:drag', event(shelf), state.items[0].id);
+    assert.equal(dragged.at(-1).file, picture, 'the photo row can be dragged out');
+    shelf.win.close();
+    assert.equal(shelf.edge, null, 'closing the window over the photo alone leaves no mark');
+    receipts.push(...received());
+    shelf.refresh();
+    assert.equal(shelf.edge.isVisible(), true, 'a received file beside the photo shows the mark');
+    direct.showFileShelf();
+    assert.deepEqual(read(shelf).items.map((item) => item.kind), ['photo', 'file']);
+    shelf.win.close();
+    assert.equal(shelf.edge.isVisible(), true, 'closing the window keeps the mark while a received file is there');
+    receipts.length = 0;
+    shelf.refresh();
+    assert.equal(shelf.edge.isVisible(), false, 'the photo does not hold the mark once the last received file is gone');
+    drop.recent = [{ path: picture, ok: true, at: Date.now() }];
+    drop.emit('change');
+    assert.equal(shelf.edge.isVisible(), true, 'a file in Recent counts even when it is also the latest backed-up photo');
+    drop.recent = [];
+    drop.emit('change');
+    assert.equal(shelf.edge.isVisible(), false);
+    fs.writeFileSync(picture, 'edited after the backup');
+    shelf.refresh();
+    assert.deepEqual(rechecked, [photo], 'mac/main.js also hands over the recheck for a photo that changed');
+
+    // Mesh: no Photo backup there, so no photo row; a LocalSend receipt before the first open still marks.
+    const meshDrop = new EventEmitter();
+    meshDrop.recent = [];
+    let asked = 0;
+    const mesh = entryShelf('mac/mesh/main.js', { drop: meshDrop, receipts: received(), photoBackup: { latest: () => { asked++; return photo; }, recheckLatest() {} } });
+    mesh.ensureFileShelf();
+    made.push(mesh.fileShelf);
+    assert.equal(mesh.fileShelf.win, null);
+    assert.equal(mesh.fileShelf.edge.isVisible(), true, 'Mesh: a LocalSend receipt before the first open leaves the mark');
+    mesh.showFileShelf();
+    assert.deepEqual(read(mesh.fileShelf).items.map((item) => item.kind), ['file']);
+    assert.equal(asked, 0, 'Mesh has no Photo backup to ask');
+  } finally { for (const shelf of made) shelf.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

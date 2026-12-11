@@ -6,7 +6,7 @@ const { sameIdentity } = require('../shared/localsend/wire');
 function attachReceipts(shelf, receipts, latestPhoto = () => null, recheckPhoto = () => {}) {
   if (shelf.receipts) return;
   shelf.receipts = receipts;
-  let photoPath;
+  let photoPath, photoReceived = false;
   const identify = shelf._identify.bind(shelf);
   shelf._identify = (source) => {
     const identity = identify(source);
@@ -34,10 +34,15 @@ function attachReceipts(shelf, receipts, latestPhoto = () => null, recheckPhoto 
     }
     ranked.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
     photoPath = typeof photo?.path === 'string' ? photo.path : null;
+    photoReceived = ranked.some(item => item.path === photoPath);
     return photoPath ? [{ path: photoPath, identity: photo.identity, photo }, ...ranked] : ranked;
   };
   const sources = shelf._sources.bind(shelf);
-  shelf._sources = () => sources().map(source => source.path === photoPath ? { ...source, kind: 'photo' } : source);
+  shelf._sources = () => sources().map(source => source.path === photoPath ? { ...source, kind: 'photo', received: photoReceived } : source);
+  // The mark says a file was received. The latest backed-up photo is a row, not a received file: while
+  // Photo backup is on there is nearly always one, so a mark that counted it would never go away. A
+  // photo row whose file is also in Recent or a LocalSend receipt was received, and counts.
+  shelf._holds = () => [...shelf.items.values()].some(item => item.kind !== 'photo' || item.received);
   const snapshot = shelf._snapshot.bind(shelf);
   shelf._snapshot = () => {
     const state = snapshot();
