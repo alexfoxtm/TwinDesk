@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 final class Drop: Feature {
     static let HI = "drop.hi", MSGS = "drop.msgs", MSG = "drop.msg", DEL = "drop.del", WHO = "drop.who", ACK = "drop.ack"
     static let maxFile = 5 * 1024 * 1024
+    static let maxPicture = 64 * 1024 * 1024
     static let maxText = 8000
     private static let keep = 300
     private static let keepBytes: Int64 = 100 * 1024 * 1024
@@ -406,21 +407,39 @@ final class Drop: Feature {
         return true
     }
 
-    // Files picked here (security-scoped URLs from the file picker).
+    // Files picked here (security-scoped URLs from the file picker). A picture over maxFile, up to
+    // maxPicture, goes as a JPEG that fits (Drop.jpeg, as the Photos picker does); anything else over
+    // maxFile is too large. Reads are capped (cap + 1), never the whole file.
     func postFiles(to: String, urls: [URL]) {
         guard on, chosen(to) else { return }
         var picked: [(String, Data?, Bool)] = [] // name, bytes, too big
         for u in urls.prefix(20) {
             let scoped = u.startAccessingSecurityScopedResource()
+            let name = u.lastPathComponent
+            let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            let picture = FileInfo(name: name, size: 0, mime: mime).image
+            let cap = picture ? Self.maxPicture : Self.maxFile
             let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
-            if size > Self.maxFile { picked.append((u.lastPathComponent, nil, true)) }
-            else {
+            if size > cap {
+                picked.append((name, nil, true))
+            } else {
                 var data: Data?
                 if let handle = try? FileHandle(forReadingFrom: u) {
-                    data = try? handle.read(upToCount: Self.maxFile + 1)
+                    data = try? handle.read(upToCount: cap + 1)
                     try? handle.close()
                 }
-                picked.append((u.lastPathComponent, data, (data?.count ?? 0) > Self.maxFile))
+                if let read = data, read.count <= cap, read.count > Self.maxFile {
+                    // Over the limit only a picture goes on (anything else caps at maxFile):
+                    // a JPEG that fits, else it couldn't be read.
+                    if let j = Self.jpeg(read), j.count <= Self.maxFile {
+                        let stem = (name as NSString).deletingPathExtension
+                        picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, false))
+                    } else {
+                        picked.append((name, nil, false))
+                    }
+                } else {
+                    picked.append((name, data, (data?.count ?? 0) > cap))
+                }
             }
             if scoped { u.stopAccessingSecurityScopedResource() }
         }
