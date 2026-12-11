@@ -102,4 +102,22 @@ for (const g of ['android/tools/gen-search.js', 'ios/tools/gen-search.js']) {
   const { make, OUT } = require(path.join(ROOT, g));
   assert.strictEqual(fs.readFileSync(OUT, 'utf8'), make(), `${path.basename(OUT)} is out of date: run node ${g}`);
 }
+
+// The iPhone's rows: a title's every branch, a literal card title and each tr() a title property
+// returns are indexed on the page that draws them; a title with a device's name is not.
+{
+  const ios = require(path.join(ROOT, 'ios/tools/gen-search.js')).make();
+  const line = (en) => `        Entry(en: ${JSON.stringify(en)}, title: { tr(${JSON.stringify(en)}) }, k: "", page: "connection", dir: ""),`;
+  for (const en of ['Not found on Wi-Fi yet', 'Not plugged in', 'Connected through the cable', 'Tailscale', 'Sign in required',
+    'Disconnecting from Tailscale…', 'Off', 'Starting Tailscale…', 'Waiting for Tailscale device approval',
+    'Tailscale is connected', 'Tailscale is unavailable']) assert.ok(ios.includes(line(en)), `${en}: expected page connection`);
+  for (const en of ['{computerName} is on the cable', '{name} isn’t paired yet']) {
+    assert.ok(!ios.includes(`Entry(en: ${JSON.stringify(en)},`), `${en} was indexed`);
+  }
+  // Overview can be the phone peer's, which has neither card: a row that needs a computer session
+  // is not on every Overview.
+  for (const en of ['Nothing copied yet', 'No notifications yet']) {
+    assert.ok(!ios.includes(`Entry(en: ${JSON.stringify(en)},`), `${en} is not on every Overview`);
+  }
+}
 console.log('search: ok');
