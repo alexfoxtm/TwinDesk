@@ -441,12 +441,16 @@ final class Drop: Feature {
                     }
                 } else if let read = data, read.count <= cap {
                     // A non-plain picture at or under the limit goes as a JPEG that fits, as the
-                    // Photos picker does; a plain png or jpeg stays as it is. A failed conversion
-                    // keeps the original bytes, which already fit.
+                    // Photos picker does; a plain png or jpeg stays as it is. When the encoder
+                    // cannot make a JPEG out of it, nothing is posted (no SVG rasterizer here).
                     let plain = ["jpg", "jpeg", "png", "gif"].contains((name as NSString).pathExtension.lowercased())
-                    if picture && !plain, let j = Self.jpeg(read), j.count <= Self.maxFile {
-                        let stem = (name as NSString).deletingPathExtension
-                        picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, false))
+                    if picture && !plain {
+                        if let j = Self.jpeg(read), j.count <= Self.maxFile {
+                            let stem = (name as NSString).deletingPathExtension
+                            picked.append((safeName(String(stem.prefix(196))) + ".jpg", j, false))
+                        } else {
+                            picked.append((name, nil, false))
+                        }
                     } else {
                         picked.append((name, data, (data?.count ?? 0) > cap))
                     }
