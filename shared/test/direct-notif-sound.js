@@ -62,6 +62,11 @@ try {
     got.length = 0;
     link.emit(P.T.NOTIF, { id: 'q1', app: 'mail', title: 'Quiet', body: 'no sound' }, socket);
     assert.deepStrictEqual(got, [], `${name} Direct never emits sound for a silent one`);
+    for (const sounded of ['true', 1]) {
+      got.length = 0;
+      link.emit(P.T.NOTIF, { id: `q-${String(sounded)}`, app: 'mail', title: 'Quiet', body: 'no sound', sounded }, socket);
+      assert.deepStrictEqual(got, [], `${name} Direct never emits sound when sounded is ${JSON.stringify(sounded)}`);
+    }
   }
   console.log('direct-notif-sound ok');
 } finally {
