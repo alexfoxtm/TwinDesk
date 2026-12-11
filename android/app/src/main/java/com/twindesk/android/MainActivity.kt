@@ -803,6 +803,18 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         }
     }
 
+    // On the cable and not in the live LAN scan: unplugging loses this computer until the same Wi-Fi.
+    // A scan that is not running (USB cable only stops it) must not warn; an empty list is both cases.
+    if (connection && host != null && showUsbWifiHint(link.wired, core.discovery.running, host.id, core.discovery.list().map { it.id })) {
+        MacCard {
+            MacRow(
+                tr("Not found on Wi-Fi yet"),
+                tr("Unplugging the cable loses {name} until you join the same Wi-Fi as {name}.", "name" to host.name),
+                first = true,
+            )
+        }
+    }
+
     // Android blocks TwinDesk from the network: say so and how to allow it, wherever Overview shows.
     if (core.discovery.lanBlocked) LanBlockedNote()
 
