@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The calls' sound stays on this Mac when the phone drops the voice link first: the
-// hands-free asks for it again instead of leaving the call on the phone. A move to the
-// phone made here stays there for this call, and the next call comes back here.
+// A phone-side voice link close never asks for the call's sound back: the handset/speaker
+// picker closes the link with the same { ev: 'sco', open: false } as a dropped link, without
+// a transfer(false), so a close only marks the sound away until the person moves it. A move
+// to the phone made here stays there for this call, and the next call comes back here.
 // Run: node shared/test/call-audio-hold.js
 'use strict';
 
@@ -16,16 +17,18 @@ function fake() {
   return { audio, sent };
 }
 
-// The phone drops the voice link while the sound is here: asked for again, on this call and the next drop.
+// The phone picks handset/speaker while the sound is here: the link closes, nothing is sent back.
 {
   const { audio, sent } = fake();
   audio.here = true;
   audio._line(JSON.stringify({ ev: 'sco', open: false }));
-  assert.deepStrictEqual(sent, [{ cmd: 'here' }], 'a dropped voice link is asked for again');
+  assert.strictEqual(audio.here, false);
+  assert.deepStrictEqual(sent, [], 'a phone-side close sends nothing');
   audio._line(JSON.stringify({ ev: 'sco', open: true }));
   assert.strictEqual(audio.here, true);
   audio._line(JSON.stringify({ ev: 'sco', open: false }));
-  assert.deepStrictEqual(sent, [{ cmd: 'here' }, { cmd: 'here' }], 'the next drop is held again');
+  assert.strictEqual(audio.here, false);
+  assert.deepStrictEqual(sent, [], 'the next phone-side close still sends nothing');
 }
 
 // Moved to the phone on purpose: a close stays there, with no ask for it back.
