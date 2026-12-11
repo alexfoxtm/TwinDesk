@@ -10,11 +10,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
@@ -152,6 +154,48 @@ class DropPictureTest {
         assertTrue("fixture must stay within the picture cap", tiff.size <= 64 * 1024 * 1024)
         assertNull("this runtime cannot decode TIFF, so only admission is asserted", Drop.jpeg(tiff, Int.MAX_VALUE))
         assertTrue("a TIFF is a picture Drop.jpeg may try", Drop.FileInfo("scan.tiff", 0, "image/tiff").image)
+    }
+
+    // The Attach files picker asks for */* and providers often report application/octet-stream. The filename
+    // still supplies the type: an in-range TIFF is admitted and read under the 64 MB picture cap (opening the
+    // stream proves both, since the 5 MB cap refuses it on size first). It does not decode in this runtime and
+    // a Galaxy decode has not been shown, so it is not posted and the note stays the too-large one for Files.
+    @Test fun aGenericProviderMimeAdmitsAnInRangeTiffThatThenKeepsTheTooLargeNote() = withCore { core ->
+        shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("tiff", "image/tiff")
+        val authority = "com.twindesk.test.genericmime"
+        val tiff = noiseTiff(1500, 1500)
+        assertTrue("fixture must exceed the limit", tiff.size > Drop.MAX_FILE)
+        val files = mapOf(
+            "scan.tiff" to File(core.ctx.cacheDir, "scan.tiff").apply { writeBytes(tiff) },
+            "notes.txt" to File(core.ctx.cacheDir, "notes.txt").apply { writeBytes(ByteArray(Drop.MAX_FILE + 1) { 'a'.code.toByte() }) },
+        )
+        val opened = mutableListOf<String>()
+        val provider = object : ContentProvider() {
+            private fun file(uri: Uri) = files.getValue(uri.lastPathSegment!!)
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?) =
+                MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                    addRow(arrayOf<Any?>(file(uri).name, file(uri).length()))
+                }
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                opened.add(uri.lastPathSegment!!)
+                return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            override fun getType(uri: Uri): String = "application/octet-stream"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+        }
+        provider.attachInfo(core.ctx, ProviderInfo().apply { this.authority = authority })
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        core.drop.postFiles("*", listOf(Uri.parse("content://$authority/scan.tiff"), Uri.parse("content://$authority/notes.txt")))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals("the TIFF is admitted and read, the text is refused on size", listOf("scan.tiff"), opened)
+        assertEquals(
+            tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", "names" to "scan.tiff, notes.txt"),
+            core.drop.note,
+        )
+        assertTrue(core.drop.view().none { it.file != null })
     }
 
     private fun noisePng(w: Int, h: Int): ByteArray {

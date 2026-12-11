@@ -44,6 +44,7 @@ class Drop(core: Core) : Feature(core) {
         // A picture is read whole even when it is over MAX_FILE (a camera photo), up to this; more is too large.
         private const val MAX_PICTURE = 64 * 1024 * 1024
         private val IMAGE = Regex("^image/(png|jpe?g|gif|webp|bmp|heic|tiff?)$")
+        private val TIFF = Regex("^image/tiff?$")
         private val LEADING_DOTS = Regex("^\\.+")
 
         // A picture as a JPEG of at most `max` bytes, as the iPhone does (ios/TwinDesk/Core/Drop.swift jpeg()):
@@ -511,7 +512,9 @@ class Drop(core: Core) : Feature(core) {
                 runCatching { cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                     if (c.moveToFirst()) { name = c.getString(0)?.takeIf { it.isNotBlank() } ?: name; size = c.getLong(1) }
                 } }
-                var mime = runCatching { cr.getType(u) }.getOrNull() ?: Files.mimeOf(name)
+                // A picker asked for */* often reports a generic type; the filename is the better hint then.
+                var mime = runCatching { cr.getType(u) }.getOrNull()
+                    ?.takeUnless { it.isBlank() || it == "application/octet-stream" } ?: Files.mimeOf(name)
                 // Over MAX_FILE only a picture goes on (as a JPEG that fits); anything else is too large.
                 val picture = FileInfo(name, 0, mime).image
                 val cap = if (picture) MAX_PICTURE else MAX_FILE
@@ -530,8 +533,15 @@ class Drop(core: Core) : Feature(core) {
                 if (read.size > cap) { big.add(name); continue }
                 var bytes: ByteArray = read
                 if (read.size > MAX_FILE) {
-                    // A picture over the limit, as the iPhone does: a JPEG that fits, else it can't be read.
-                    bytes = jpeg(read) ?: run { bad.add(name); null } ?: continue
+                    // A picture over the limit, as the iPhone does: a JPEG that fits. A TIFF that does not
+                    // convert stays too large: no phone has been shown to decode it, and that note points at
+                    // Files. Other pictures that do not convert are named as couldn't read.
+                    val small = jpeg(read)
+                    if (small == null) {
+                        if (mime.matches(TIFF)) big.add(name) else bad.add(name)
+                        continue
+                    }
+                    bytes = small
                     // Leave room for ".jpg" within safeName's 200 UTF-16 units and keep surrogate pairs whole.
                     // Replace any leading dots exposed by trimming before the extension separator is added.
                     val stem = safeName(name.substringBeforeLast('.', name).take(196))
