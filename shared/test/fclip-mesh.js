@@ -1,6 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// shared/fclip-mesh.js on a FileClip shaped as windows|linux/fclip.js: where each message goes, whom
-// each is taken from. (The whole copy and paste on real hubs: windows|linux/mesh/test/fclip-mesh.test.js.)
+// shared/fclip-mesh.js on a FileClip-shaped stub: where each message goes, whom each is taken from.
 'use strict';
 
 const assert = require('assert');
