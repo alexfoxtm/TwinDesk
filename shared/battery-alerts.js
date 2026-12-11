@@ -1,8 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Opt-in desktop alerts for a connected phone's battery. No protocol of its own: the phone already
-// sends battery and charging in phone.info. One alert per discharge cycle at or below 15% (not
-// charging), one per charge cycle when it reaches 100% while charging, and one per charge when it
-// reaches the phone's saved charging limit (chargeLimit, absent or 0 is off). Each cycle re-arms
+// sends battery, charging and (a newer app) plugged in phone.info. One alert per discharge cycle at
+// or below 15% (not charging), one per charge cycle when it reaches 100% while charging, and one per
+// charge when it reaches the phone's saved charging limit (chargeLimit, absent or 0 is off), which
+// follows plugged: a phone held at its limit may report NOT_CHARGING. An older phone sends no
+// plugged, and its charging stands in. Each cycle re-arms
 // only after the level has left that zone. State belongs to one authenticated session
 // (device id + session). A phone that connects already full, or already at its charging limit,
 // and plugged in does not alert.
@@ -34,6 +36,13 @@ function batteryOf(sample) {
 
 function chargingOf(sample) {
   return sample && typeof sample.charging === 'boolean' ? sample.charging : null;
+}
+
+// On a charger. A phone held at its charging limit may report NOT_CHARGING, so the limit alert
+// follows plugged; an older phone sends none, and its charging stands in.
+function pluggedOf(sample) {
+  if (sample && typeof sample.plugged === 'boolean') return sample.plugged;
+  return chargingOf(sample) === true;
 }
 
 // The phone's saved charging limit, 1..100. Absent, 0 and anything else is off.
@@ -128,7 +137,7 @@ class BatteryAlerts {
       if (battery < limit) {
         st.limitLatched = false;
         st.limitReady = true;
-      } else if (charging === true && st.limitReady && !st.limitLatched) {
+      } else if (pluggedOf(sample) && st.limitReady && !st.limitLatched) {
         st.limitLatched = true;
         st.limitReady = false;
         alerts.push(this._alert('limit', sample, battery, charging));
@@ -237,6 +246,7 @@ function createPhoneBatteryWatch({ getEnabled, notify } = {}) {
         name: s.name,
         battery: info && info.battery,
         charging: info && info.charging,
+        plugged: info && info.plugged,
         chargeLimit: info && info.chargeLimit,
       });
     },
