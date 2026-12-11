@@ -588,7 +588,10 @@ class Notifs extends EventEmitter {
       }
     };
     if (how !== 'native') {
-      if (how === 'popup') this.shown++;
+      if (how === 'popup') {
+        this.shown++;
+        if (m.sounded === true) this._holdPopupSound(item.id);
+      }
       closeReplaced();
       return void this.changed();
     }
@@ -637,7 +640,16 @@ class Notifs extends EventEmitter {
     n.tdSoundHeld = m.sounded === true;
     n.on('close', drop);
     n.on('show', () => { this.nativeFailure = false; this.shown++; this.emit('change'); });
-    n.on('failed', () => { this.nativeFailure = true; void this.nativePermission.refresh(); this.emit('change'); });
+    n.on('failed', () => {
+      this.nativeFailure = true;
+      void this.nativePermission.refresh();
+      if (n.tdSoundHeld) {
+        n.tdSoundHeld = false;
+        if (soundTimer) { try { clearTimeout(soundTimer); } catch (_) { /* already fired */ } soundTimer = null; }
+        this._noteSoundGone(id);
+      }
+      this.emit('change');
+    });
     n.on('click', () => this.emit('click', { app: str(m.app, 200), appName, originId: r.msg.o }));
     soundTimer = setTimeout(drop, 60000);
     if (soundTimer && soundTimer.unref) soundTimer.unref();
@@ -662,6 +674,64 @@ class Notifs extends EventEmitter {
     if (left > 0) { this._sounding.set(id, left); return; }
     if (!this._sounding.delete(id)) return;
     this.emit('sound-gone', id);
+  }
+
+  // A sounding TwinDesk pop-up holds media quiet while its window is up, the same as a
+  // system toast: pause while visible, resume when it closes. One hold per visible window,
+  // so an in-place update adds none and each close releases one. A 60 s timer frees a
+  // missed close, like a toast's.
+  _holdPopupSound(id) {
+    id = str(id, 200);
+    if (!id || !this.pop) return;
+    this._hookPopupClose();
+    if (!this._popupSound) this._popupSound = new Map();
+    if (!this._popupTimers) this._popupTimers = new Map();
+    const wins = Array.isArray(this.pop.wins) ? this.pop.wins.filter((w) => w && w.id === id).length : 1;
+    const held = this._popupSound.get(id) || 0;
+    if (wins <= held) return; // the same window updated in place: no new hold
+    for (let i = held; i < wins; i++) {
+      this._noteSoundShown(id);
+      const t = setTimeout(() => this._releasePopupTimer(id, t), 60000);
+      if (t && t.unref) t.unref();
+      const arr = this._popupTimers.get(id) || [];
+      arr.push(t);
+      this._popupTimers.set(id, arr);
+    }
+    this._popupSound.set(id, wins);
+  }
+
+  _releasePopupTimer(id, t) {
+    const arr = this._popupTimers ? this._popupTimers.get(id) : null;
+    if (arr) {
+      const i = arr.indexOf(t);
+      if (i >= 0) arr.splice(i, 1);
+      if (!arr.length) this._popupTimers.delete(id);
+    }
+    if (!this._popupSound || !(this._popupSound.get(id) || 0)) return;
+    this._popupSound.set(id, this._popupSound.get(id) - 1);
+    if (!this._popupSound.get(id)) this._popupSound.delete(id);
+    try { this._noteSoundGone(id); } catch (_) { /* never block */ }
+  }
+
+  _hookPopupClose() {
+    const pop = this.pop;
+    if (!pop || pop._soundHooked) return;
+    pop._soundHooked = true;
+    const origClose = pop._close.bind(pop);
+    pop._close = (w) => {
+      const wid = w && typeof w.id === 'string' ? w.id : '';
+      const had = !!(wid && this._popupSound && (this._popupSound.get(wid) || 0) > 0);
+      try { origClose(w); } finally {
+        if (!had) return;
+        const arr = this._popupTimers ? this._popupTimers.get(wid) : null;
+        let t = null;
+        if (arr && arr.length) { t = arr.shift(); if (!arr.length) this._popupTimers.delete(wid); }
+        if (t) { try { clearTimeout(t); } catch (_) { /* already fired */ } }
+        this._popupSound.set(wid, this._popupSound.get(wid) - 1);
+        if (!this._popupSound.get(wid)) this._popupSound.delete(wid);
+        try { this._noteSoundGone(wid); } catch (_) { /* never block closing */ }
+      }
+    };
   }
 
   get view() {

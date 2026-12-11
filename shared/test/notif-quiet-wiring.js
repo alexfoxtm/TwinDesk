@@ -2,7 +2,8 @@
 // A sounding notification shown on the Mac holds media quiet until it clears, in Direct
 // and Mesh: sound-shown -> onNotifShown, sound-gone -> onNotifGone. A later toast with the
 // same id keeps the hold until that later toast is gone; an old 60 s timer never decrements
-// the new toast. Silent toasts never hold.
+// the new toast. Silent toasts never hold. A TwinDesk pop-up holds the same way while its
+// window is up, and a failed system-toast delivery releases the hold at once.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -33,6 +34,17 @@ const electronStub = {
   nativeImage: {},
   globalShortcut: { register: () => true, unregister: () => {} },
   app: { getLocale: () => 'en' },
+  ipcMain: { handle() {}, on() {} },
+  screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
+  nativeTheme: {},
+};
+electronStub.BrowserWindow = class FakeWindow {
+  constructor() { this.webContents = { send() {}, focus() {} }; this._handlers = {}; }
+  setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} loadFile() {}
+  on(ev, fn) { (this._handlers[ev] = this._handlers[ev] || []).push(fn); }
+  close() { for (const fn of this._handlers.closed || []) { try { fn(); } catch {} } }
+  isDestroyed() { return false; }
+  setBounds() {} showInactive() {} setFocusable() {} focus() {}
 };
 const load = Module._load;
 Module._load = function (id, ...args) {
@@ -163,6 +175,69 @@ try {
     const nq = shownMesh[shownMesh.length - 1];
     nq.emit('close');
     assert.strictEqual(got.length, before, 'mesh silent close never emits sound-gone');
+  }
+
+  // Direct pop-up: a sounding TwinDesk window holds while it is up, silent never holds.
+  {
+    const { notifs, server } = directFixture();
+    notifs.getSettings().notifs.style = 'twindesk';
+    const got = [];
+    notifs.on('sound-shown', (id) => got.push(['shown', id]));
+    notifs.on('sound-gone', (id) => got.push(['gone', id]));
+    const T = require('../../shared/protocol.js').T;
+    server.emit(`t:${T.NOTIF}`, { id: 'p1', app: 'mail', title: 'Hello', body: 'world', sounded: true }, server.current, {});
+    assert.deepStrictEqual(got, [['shown', 'p1']], 'direct pop-up sounding emits sound-shown');
+    assert.ok(notifs.pop && Array.isArray(notifs.pop.wins) && notifs.pop.wins.some((w) => w.id === 'p1'), 'direct pop-up window is up');
+    notifs.pop.gone('p1');
+    assert.deepStrictEqual(got, [['shown', 'p1'], ['gone', 'p1']], 'direct pop-up close releases the hold');
+    const before = got.length;
+    server.emit(`t:${T.NOTIF}`, { id: 'pq', app: 'mail', title: 'Quiet', body: 'no sound' }, server.current, {});
+    assert.strictEqual(got.length, before, 'direct silent pop-up never emits sound-shown');
+    if (notifs.pop) notifs.pop.gone('pq');
+    assert.strictEqual(got.length, before, 'direct silent pop-up close never emits sound-gone');
+  }
+
+  // Mesh pop-up: same hold while the TwinDesk window is up.
+  {
+    const { notifs, bus, P } = meshFixture();
+    notifs.getSettings().notifs.style = 'twindesk';
+    const got = [];
+    notifs.on('sound-shown', (id) => got.push(['shown', id]));
+    notifs.on('sound-gone', (id) => got.push(['gone', id]));
+    bus.emit(P.T.NOTIF, { id: 'mp1', app: 'mail', title: 'Hello', body: 'world', sounded: true }, 'phone');
+    assert.deepStrictEqual(got, [['shown', 'mp1']], 'mesh pop-up sounding emits sound-shown');
+    assert.ok(notifs.pop && Array.isArray(notifs.pop.wins) && notifs.pop.wins.some((w) => w.id === 'mp1'), 'mesh pop-up window is up');
+    notifs.pop.gone('mp1');
+    assert.deepStrictEqual(got, [['shown', 'mp1'], ['gone', 'mp1']], 'mesh pop-up close releases the hold');
+  }
+
+  // A failed system-toast delivery never leaves media paused: Direct and Mesh clear it.
+  {
+    const { notifs, server } = directFixture();
+    const got = [];
+    notifs.on('sound-shown', (id) => got.push(['shown', id]));
+    notifs.on('sound-gone', (id) => got.push(['gone', id]));
+    const T = require('../../shared/protocol.js').T;
+    server.emit(`t:${T.NOTIF}`, { id: 'f1', app: 'mail', title: 'Hello', body: 'world', sounded: true }, server.current, {});
+    assert.deepStrictEqual(got, [['shown', 'f1']], 'direct sounding toast holds before delivery reports');
+    const n = shownDirect[shownDirect.length - 1];
+    n.emit('failed');
+    assert.deepStrictEqual(got, [['shown', 'f1'], ['gone', 'f1']], 'direct failed delivery releases the hold');
+    n.emit('close');
+    assert.deepStrictEqual(got, [['shown', 'f1'], ['gone', 'f1']], 'direct failed close does not release twice');
+  }
+  {
+    const { notifs, bus, shownMesh, P } = meshFixture();
+    const got = [];
+    notifs.on('sound-shown', (id) => got.push(['shown', id]));
+    notifs.on('sound-gone', (id) => got.push(['gone', id]));
+    bus.emit(P.T.NOTIF, { id: 'mf1', app: 'mail', title: 'Hello', body: 'world', sounded: true }, 'phone');
+    assert.deepStrictEqual(got, [['shown', 'mf1']], 'mesh sounding toast holds before delivery reports');
+    const n = shownMesh[shownMesh.length - 1];
+    n.emit('failed');
+    assert.deepStrictEqual(got, [['shown', 'mf1'], ['gone', 'mf1']], 'mesh failed delivery releases the hold');
+    n.emit('close');
+    assert.deepStrictEqual(got, [['shown', 'mf1'], ['gone', 'mf1']], 'mesh failed close does not release twice');
   }
 
   console.log('notif-quiet-wiring ok');
