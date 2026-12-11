@@ -7,7 +7,7 @@
 //     Albums (media.albums) and one album's items. Photo backup (the computer's shared/photo-backup.js):
 //     media.index, media.has, media.backup; the library is watched only while hub.policy says backup.
 //   Files: TwinDesk's own folder (Files › On My iPhone › TwinDesk), folder by folder (fs.list),
-//     New Folder / Rename / Delete (fs.do), to the computer (fs.save), from it into a folder (fs.expect).
+//     New Folder / Rename / Move / Delete (fs.do), to the computer (fs.save), from it into a folder (fs.expect).
 // Calls and Messages: iOS gives no app either, so they say so (perm "none").
 import Foundation
 import Photos
@@ -71,7 +71,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             "calls": ["perm": "none", "missing": ["iOS keeps calls to itself"]],
             "messages": ["perm": "none", "missing": ["iOS keeps messages to itself"]],
             "media": ["perm": PhotoAccess.now.wire, "remove": true, "backup": true],
-            "files": ["perm": "ok"],
+            "files": ["perm": "ok", "move": FsMove.supported],
             "bt": [String: Any](),
             "opens": false,
         ])
@@ -438,15 +438,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     private var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
-    private func at(_ path: String) -> URL? {
-        let parts = path.split(separator: "/").map(String.init).filter { !$0.isEmpty && $0 != "." }
-        if parts.contains(where: { $0 == ".." || $0.unicodeScalars.contains { $0.value < 32 } }) { return nil }
-        var u = root
-        for p in parts { u.appendPathComponent(p) }
-        let top = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let real = u.standardizedFileURL.resolvingSymlinksInPath().path
-        return real == top || real.hasPrefix(top + "/") ? u : nil
-    }
+    private func at(_ path: String) -> URL? { FsMove.at(root: root, path: path) }
 
     private func cleanName(_ n: String) -> String? {
         let t = n.trimmingCharacters(in: .whitespaces)
@@ -483,7 +475,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         return out
     }
 
-    // mkdir {path (the folder), name} | rename {path (the item), name} | delete {path (the folder), paths}.
+    // mkdir {path (the folder), name} | rename {path (the item), name} | move {path (the item), to (the folder)} | delete {path (the folder), paths}.
     private func fsDo(_ m: JSON) -> JSON {
         let a = m.str("a", max: 20), path = m.str("path", max: 1000)
         let done = { (ok: Bool, error: String, folder: String) -> JSON in
@@ -517,6 +509,16 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             let moved = (try? fm.moveItem(at: f, to: to)) != nil
             if moved && (affected || Files.affectsReceivedActivity(to)) { invalidateActivity() }
             return done(moved, "", parent)
+        case "move":
+            switch FsMove.plan(root: root, sourcePath: path, to: m.str("to", max: 1000)) {
+            case .refuse(let error, let parent):
+                return done(false, error, parent)
+            case .move(let from, let target, let parent):
+                let affected = Files.affectsReceivedActivity(from)
+                let moved = (try? fm.moveItem(at: from, to: target)) != nil
+                if moved && (affected || Files.affectsReceivedActivity(target)) { invalidateActivity() }
+                return done(moved, moved ? "" : "Couldn’t move \(from.lastPathComponent)", parent)
+            }
         case "delete":
             let gone = ((m["paths"] as? [String]) ?? []).compactMap { at($0) }.filter { $0.standardizedFileURL != root.standardizedFileURL }
             var failed = 0

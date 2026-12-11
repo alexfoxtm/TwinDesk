@@ -162,7 +162,7 @@ class PhoneHub extends EventEmitter {
           trash: !!(currentRoute && ctx.os === P.OS.ANDROID && m.media && m.media.remove && m.media.trash === true),
           alerts: !!(m.media && m.media.alerts),
         }, // remove: takes media.delete; trash: takes media.delete action:'trash' (Android 11+); alerts: can send media.new
-        files: { perm: perm(m.files) },
+        files: { perm: perm(m.files), move: !!(currentRoute && m.files && m.files.move === true) }, // move: takes fs.do move (an iPhone with FsMove)
         bt: {
           allowed: bt.allowed !== false, radio: bt.radio !== false, name: str(bt.name, 100), bonded: bt.bonded === true ? true : bt.bonded === false ? false : null,
           le: !!bt.le, bonding: !!bt.bonding, forget: !!bt.forget, // le: paired over Bluetooth LE only (no calls' sound through it)

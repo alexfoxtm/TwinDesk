@@ -12,7 +12,7 @@ const { test } = require('node:test');
 const source = fs.readFileSync(require.resolve('../ui-pfiles.js'), 'utf8');
 const shareLists = fs.readFileSync(require.resolve('../ui-share-lists.js'), 'utf8');
 
-function mountPfiles({ offline = false } = {}) {
+function mountPfiles({ offline = false, kind = 'android', move = false } = {}) {
   const received = new Map();
   const asked = [];
   const calls = [];
@@ -121,7 +121,7 @@ function mountPfiles({ offline = false } = {}) {
 
   let tab;
   const state = {
-    hub: { files: !offline, connected: !offline, perm: { files: { perm: 'ok' } }, name: 'Pixel' },
+    hub: { files: !offline, connected: !offline, perm: { files: move ? { perm: 'ok', move: true } : { perm: 'ok' } }, name: 'Pixel' },
     files: {},
     net: {},
   };
@@ -179,7 +179,7 @@ function mountPfiles({ offline = false } = {}) {
     fill: (s) => String(s || '').replace('{me}', 'Mac'),
     receivedName: () => 'Downloads',
     phoneName: (s) => (s && s.hub && s.hub.name) || 'your phone',
-    deviceKind: () => 'android',
+    deviceKind: () => kind,
     clock: () => '10:00',
     bytes: (n) => `${n} B`,
     hubOn: (type, fn) => received.set(type, fn),
@@ -305,6 +305,49 @@ test('Move to acts on one chosen item and accepts the storage top as a destinati
   f.clickNode(f.rowByName('b.txt').label);
   key(startMove(), 'Enter');
   assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs2', a: 'move', path: 'Inbox/b.txt', to: '' });
+});
+
+test('iPhone Move to appears only when the app advertises it, and a device without it retires a pending move', () => {
+  const moveInput = (f) => f.list.children.flatMap((row) => row.querySelector('.text')?.children || [])
+    .find((node) => node.getAttribute('aria-label') === 'Move to');
+
+  // Neither iPhone nor iPad handled move before this: one chosen item still hides it.
+  const legacy = mountPfiles({ kind: 'ios' });
+  legacy.deliverList('', [{ name: 'Inbox', dir: true }]);
+  legacy.clickNode(legacy.rowByName('Inbox').label);
+  legacy.deliverList('Inbox', [{ name: 'a.txt', dir: false }]);
+  legacy.clickNode(legacy.rowByName('a.txt').label);
+  assert.equal(legacy.moveBtn.hidden, true);
+
+  // hub.state files.move: the same page sends the move the Android page sends.
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Docs', dir: true }, { name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  assert.equal(f.moveBtn.hidden, false);
+  f.clickNode(f.moveBtn);
+  const input = moveInput(f);
+  assert.ok(input);
+  input.value = 'Docs';
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs' });
+
+  // The phone stops advertising move (another device, or an app without it): the button hides and
+  // the open move field is gone, not left sending for a device that cannot take it.
+  f.deliverList('Inbox', [{ name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('b.txt').label);
+  f.clickNode(f.moveBtn);
+  assert.ok(moveInput(f));
+  f.state.hub.perm.files.move = false;
+  f.changeDevice();
+  assert.equal(f.moveBtn.hidden, true);
+  assert.equal(moveInput(f), undefined);
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'c.txt', dir: false }]);
+  f.clickNode(f.rowByName('c.txt').label);
+  assert.equal(f.moveBtn.hidden, true, 'one chosen item still hides Move without the advertisement');
 });
 
 test('Shift-click selects inclusive sorted ranges across files/directories and preserves navigation, toggles, Save and two-step Delete', () => {

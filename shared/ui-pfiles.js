@@ -286,8 +286,9 @@ UI.tab({
         }));
       upBtn.disabled = !cwd;
       renameBtn.hidden = chosen.size !== 1;
-      // iPhone and iPad only handle mkdir, rename and delete on this request.
-      moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
+      // Android handles move; the iPhone and iPad only when the app advertises it (hub.state files.move).
+      const phoneMove = UI.state.hub && UI.state.hub.perm && UI.state.hub.perm.files && UI.state.hub.perm.files.move === true;
+      moveBtn.hidden = renameBtn.hidden || (UI.deviceKind(UI.state) !== 'android' && !phoneMove);
       if (editing?.a === 'move' && (moveBtn.hidden || !chosen.has(editing.name))) editing = null;
       list.replaceChildren(...items.map(row));
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
