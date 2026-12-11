@@ -10,7 +10,8 @@
 // The set is also the single `drop` the rest of the app grew up with: what the pointer does (armDrag,
 // release, dragIn.onDriven) goes to the device driving us, else to all; cancelDrag and dragIn.cancel to
 // all; a paste we asked for (expectBatch) to the selected device; Recent is one list for every device;
-// view merges them. Events: 'change', 'batch' (with `from`: the device it came from).
+// view merges them. Events: 'change', 'batch' (with `from`: the device it came from), and
+// 'backup' (Photo backup's file, passed on exactly as its Drop emitted it).
 'use strict';
 
 const { EventEmitter } = require('events');
@@ -41,6 +42,9 @@ class DropSet extends EventEmitter {
     d.on('pasteRouteChanged', () => this.emit('pasteRouteChanged'));
     d.on('batch', (b) => this.emit('batch', { ...b, from: id }));
     d.on('batchStopped', (b) => this.emit('batchStopped', { ...b, from: id }));
+    // Photo backup's one file: the completion is forwarded as the Drop emitted it, so the
+    // receiver (shared/photo-backup.js) resolves its own batch from whichever device took it.
+    d.on('backup', (b) => this.emit('backup', b));
     this.byId.set(id, d);
     peer.bind(id);
   }
