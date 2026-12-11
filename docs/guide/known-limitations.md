@@ -10,18 +10,6 @@ issue when there is one.
 - **Pairing tokens are files** protected by your account's file permissions, not the keychain
   ([SECURITY.md](../../SECURITY.md#known-limitations)).
 
-## Windows
-
-- **Not code-signed.** Windows asks once before opening TwinDesk (see
-  [Getting started](getting-started.md#2-first-launch)), and some antivirus engines flag the
-  unsigned installer (#12).
-- **UAC prompts and the lock screen** are on Windows' secure desktop, which normal apps can't reach.
-  The mouse from another computer stops there until you use the PC's own (#210).
-- **Windows on ARM: no Extend.** Windows' code integrity rejects the virtual display driver (#14).
-- **Smart App Control** blocks unsigned apps with no Run anyway.
-- **Call sound with a Bluetooth headset.** While a Bluetooth headset is connected to the PC, calls
-  stay on the phone: Windows plays a phone's calls only through wired or built-in speakers and microphone.
-
 ## Mac
 
 - **Notarization.** The DMG isn't notarized, so Gatekeeper asks once (#75).
@@ -29,14 +17,6 @@ issue when there is one.
   notification that sounded on the phone keeps the computer's media paused until that
   window closes. A Reply left open and a progress notification that has not finished stay
   in that pause. There is no time limit. A silent pop-up does not pause media.
-
-## Linux
-
-- **Wayland:** dragging files out of Linux and opening its apps in windows on the other computer
-  need an Xorg session.
-- **Extend on X11** needs a spare output from the graphics driver, which NVIDIA's driver doesn't have.
-- **KDE Plasma on Wayland:** the phone's touchpad can't reach a second monitor (#183).
-- **x86_64 only.**
 
 ## Android
 
@@ -60,12 +40,11 @@ issue when there is one.
 - **ReZume** works with one device at a time: pick it under ReZume with. Documents travel through Files,
   so the device you pick becomes the selected one while a document goes. App windows and documents edited
   in place are one-to-one only.
-- **Mouse and keyboard over Bluetooth** works between Macs and Windows PCs. A session the Mac dialled
-  has no Bluetooth path, and Linux joins other computers over the network only.
+- **Mouse and keyboard over Bluetooth** is limited by which side dialled. A session the Mac dialled has no Bluetooth path.
 - **TwinDesk iPhone** signs one iPhone at a time.
 - **Drop** reaches only devices with Drop on, and a computer with it off doesn't pass messages on. A
   phone joins through the computer it's connected to; files in Drop are 5 MB at most, except that an Android phone sends a larger picture as a smaller JPEG, and an iPhone does the same for pictures chosen in the Photos picker and for pictures picked in Files up to 64 MB, including a non-plain picture at or under 5 MB. A picture the encoder cannot convert, such as an SVG, is not posted. A Live Photo is converted only when the picker reports an image extension. Which extension it reports first has not been checked, because that would mean opening Photos and picking one. A multi-page picture becomes the first frame only (anything else the iPhone file picker picks is still refused over 5 MB; File Sharing has no limit).
-- **Jump to a device** shortcuts work at home as global shortcuts, so not on Linux under Wayland; while
+- **Jump to a device** shortcuts work at home as global shortcuts. While
   driving another computer they work everywhere.
 - **Controller sharing** sends only while a TwinDesk window is on screen (not minimized or hidden), to
   the computers picked under Share my controller with other computers (several in Multi-device). A computer plays one shared controller at a time. A Mac

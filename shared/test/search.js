@@ -14,15 +14,10 @@ const first = (q, app = 'mac') => (S.match(q, S.forApp(app))[0] || {}).t;
 assert.strictEqual(first('share pc audio to phone'), 'Play the computer’s sound on the phone');
 assert.strictEqual(first('phone audio on pc'), 'Play the phone’s sound on the computer');
 assert.strictEqual(first('laptop sound on my mobile', 'android'), 'Play the computer’s sound on the phone');
-assert.ok(S.match('share audio', S.forApp('windows')).slice(0, 3).every((e) => e.page === 'audio'));
 assert.strictEqual(first('phone mic'), 'Use the phone as a microphone');
 assert.strictEqual(first('webcam'), 'Use the phone as a webcam');
 assert.strictEqual(first('dark mode'), 'Dark mode');
 assert.strictEqual(first('proximity lock'), 'Lock Mac when the phone disconnects');
-for (const os of ['windows', 'linux']) {
-  assert.strictEqual(first('proximity lock', os), 'Lock this computer when the phone disconnects');
-  assert.ok(!S.forApp(os).some((e) => e.t === 'Lock Mac when the phone disconnects'));
-}
 assert.strictEqual(first('send file'), 'Send files');
 assert.strictEqual(first('mous'), 'One mouse and keyboard for both computers');
 assert.strictEqual(first('reorder tabs', 'ios'), 'Arrange the pages');
@@ -57,7 +52,7 @@ const deskIds = (os) => {
   }
   return ids;
 };
-for (const os of ['mac', 'windows', 'linux']) {
+for (const os of ['mac']) {
   const ids = deskIds(os);
   for (const e of S.forApp(os)) assert.ok(ids.has(e.id), `${os}: no page ${e.id} (${e.t})`);
 }

@@ -16,7 +16,7 @@ const P = require('../protocol.js');
 const { androidRelay } = require('../android-relay.js');
 const { PULL } = require('../phone-relay.js');
 const { HEADER } = require('../nativescreen.js');
-const { KeyState } = require('../../linux/android-keys.js');
+const { KeyState } = require('../../mac/android-keys.js');
 
 const T = P.T;
 const KEY = 'ab'.repeat(16);

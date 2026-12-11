@@ -51,25 +51,22 @@ function fixture(file, language, system = 'en-US') {
 
 for (const [preference, system, expected] of [['zh-CN', 'en-US', 'zh-CN'], ['en', 'zh-CN', 'en'], ['', 'zh-SG', 'zh-CN']]) {
   for (const [file, name, method] of [
-    ['windows/screen.js', '', '_create'],
-    ['windows/peerapps.js', '', '_create'], ['windows/peerapps.js', '', '_createPopup'],
     ['mac/pcview.js', 'PcView', '_open'],
     ['mac/pcapps.js', 'PcApps', '_create'], ['mac/pcapps.js', 'PcApps', '_createPopup'],
-    ['windows/phoneview.js', 'PhoneViews', '_open'], ['mac/phoneview.js', 'PhoneViews', '_open'],
+    ['mac/phoneview.js', 'PhoneViews', '_open'],
   ]) {
     const f = fixture(file, preference, system), Class = name ? f.exported[name] : f.exported;
     const owner = Object.create(Class.prototype);
     Object.assign(owner, {
       settings: f.settings, getSettings: () => f.settings, state: { width: 0, height: 0 }, test: true,
       server: { current: { name: 'Remote {name} $&' } }, link: { snapshot: () => ({ link: {} }) },
-      wins: new Map([[1, { win: new f.electron.BrowserWindow() }]]), views: new Map(), list: [], apps: file === 'windows/screen.js' ? null : [],
+      wins: new Map([[1, { win: new f.electron.BrowserWindow() }]]), views: new Map(), list: [], apps: [],
       bridge: { serial: 'test' }, _dress() {}, _limit() {}, _title: () => 'Remote {name} $&', _popupBounds: () => ({}),
       _send() {}, _opts: () => ({}), _start: async () => {}, emit() {}, onChange() {},
     });
     owner[method]({ wid: 2, owner: 1, id: 'app', w: 640, h: 480, scale: 1, kind: 'screen', title: 'Remote {name} $&', width: 640, height: 480 });
     const loaded = f.windows.at(-1).loaded;
     assert.strictEqual(loaded.query && loaded.query.language, expected, `${file} ${method} resolves local preference/system language`);
-    if (file === 'windows/screen.js') assert.strictEqual(loaded.query.test, '1', 'monitor test mode is preserved');
     if (file.includes('peerapps') || file.includes('pcapps') || file.includes('pcview')) {
       assert.strictEqual(loaded.query.title, 'Remote {name} $&', `${file} preserves its native literal title in the renderer`);
       assert.strictEqual(loaded.query.titleKey, '', 'remote titles never become translation keys');
@@ -82,12 +79,11 @@ for (const [preference, system, expected] of [['zh-CN', 'en-US', 'zh-CN'], ['en'
     if (file.includes('phoneview')) {
       assert.strictEqual(loaded.query.title, 'Remote {name} $&', 'remote title is literal');
       assert.strictEqual(loaded.query.kind, 'screen');
-      if (file.startsWith('windows/')) assert.strictEqual(loaded.query.controls, 'top');
     }
   }
 }
 
-for (const [file, exported, fallback] of [['windows/peerapps.js', '', 'App'], ['mac/pcapps.js', 'PcApps', 'PC app']]) {
+for (const [file, exported, fallback] of [['mac/pcapps.js', 'PcApps', 'PC app']]) {
   const f = fixture(file, 'zh-CN'), Class = exported ? f.exported[exported] : f.exported;
   const owner = Object.create(Class.prototype);
   Object.assign(owner, {
@@ -116,7 +112,7 @@ for (const [file, exported, fallback] of [['windows/peerapps.js', '', 'App'], ['
   assert.strictEqual(w.queue.at(-1).titleKey, fallback, 'missing remote titles restore the retained fallback key');
 }
 
-for (const file of ['windows/phoneview.js', 'mac/phoneview.js']) {
+for (const file of ['mac/phoneview.js']) {
   const f = fixture(file, 'zh-CN'), owner = Object.create(f.exported.PhoneViews.prototype);
   let opened;
   Object.assign(owner, {
@@ -202,7 +198,7 @@ for (const language of [undefined, 'en', 'zh-CN']) {
 
 // A new language restarts TwinDesk (windows load only their language's catalog): the real handler
 // bodies relaunch and quit cleanly (never exit, which would skip before-quit), and message no window.
-for (const file of ['windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js', 'mac/main.js', 'mac/mesh/main.js']) {
+for (const file of ['mac/main.js', 'mac/mesh/main.js']) {
   const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
   const start = source.indexOf('function changeLanguage() {');
   let depth = 0, end = start;
@@ -221,20 +217,4 @@ for (const file of ['windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 
   assert.deepStrictEqual(messages, [], `${file} messages no window`);
 }
 
-for (const file of ['windows/main.js', 'windows/mesh/main.js']) {
-  const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-  // One-to-one: the FileDrop's view(v); Multi-device: the set's merged view (shared/filedrop-mesh.js).
-  const callback = (source.match(/onProgress: (\(v\) => \{[^\r\n]+ \}) \}\);/) || source.match(/onProgress: (\(\) => \{ screen\.sendDropProgress[^\r\n]+ \}) \}\),/))[1];
-  let sent, pushes = 0;
-  const value = { current: { name: 'File {name} $&' }, last: { text: 'Native {me} error' } };
-  const update = vm.runInNewContext('(' + callback + ')', {
-    screen: { sendDropProgress: (v) => { sent = v; } }, peerName: () => 'Peer {name} $&', fileDrop: { view: () => value },
-    pushState: () => { pushes++; }, fillAll: () => { throw new Error('player data must stay literal'); },
-  });
-  update(value);
-  assert.strictEqual(sent.current, value.current);
-  assert.strictEqual(sent.last, value.last);
-  assert.strictEqual(sent.peerName, 'Peer {name} $&');
-  assert.strictEqual(pushes, 1);
-}
 console.log('player owner language forwarding and live broadcasts OK');

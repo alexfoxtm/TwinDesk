@@ -29,7 +29,7 @@ assert.ok(!f.locked('10.0.0.2'));
 f.fail('127.0.0.1');
 assert.ok(!f.locked('127.0.0.1'));
 
-// The six host implementations, driven with a fake server. Every one must lock out after MAX
+// The two Mac host implementations, driven with a fake server. Every one must lock out after MAX
 // failed attempts, and a cancel or a dropped socket after an accepted pair.start must count
 // (before the fix the two macOS hosts had no lockout at all, and no host counted a cancel or an
 // early close, so the lockout never armed against a peer that started and walked away).
@@ -40,8 +40,7 @@ const os = require('os');
 const path = require('path');
 const P = require('../protocol.js');
 
-// windows/hostpair.js and linux/hostpair.js read their store.js, which wants electron's userData
-// path; stub electron with a temp dir so the real classes load under plain node (same pattern as
+// Stub the userData path and with a temp dir so the real classes load under plain node (same pattern as
 // drop-async.js).
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pairfail-'));
 const load = Module._load;
@@ -50,10 +49,6 @@ Module._load = function (id, ...args) {
 };
 const { Pairing: MacHost } = require('../../mac/pairing.js');
 const { Pairing: MacMeshHost } = require('../../mac/mesh/pairing.js');
-const { Pairing: WinHost } = require('../../windows/hostpair.js');
-const { Pairing: WinMeshHost } = require('../../windows/mesh/hostpair.js');
-const { Pairing: LinuxHost } = require('../../linux/hostpair.js');
-const { Pairing: LinuxMeshHost } = require('../../linux/mesh/hostpair.js');
 Module._load = load;
 require('../../mac/store.js').init(path.join(dir, 'mac'));
 
@@ -65,10 +60,6 @@ const mem = () => {
 const hosts = {
   'mac/pairing.js': (s) => new MacHost(s, { macId: 'mac', macName: 'Mac', fp: FP }),
   'mac/mesh/pairing.js': (s) => new MacMeshHost(s, { macId: 'mac', macName: 'Mac', fp: FP }, { storage: mem() }),
-  'windows/hostpair.js': (s) => new WinHost(s, { id: 'pc', name: 'PC', fp: FP }),
-  'windows/mesh/hostpair.js': (s) => new WinMeshHost(s, { id: 'pc', name: 'PC', fp: FP }, { storage: mem() }),
-  'linux/hostpair.js': (s) => new LinuxHost(s, { id: 'pc', name: 'PC', fp: FP }),
-  'linux/mesh/hostpair.js': (s) => new LinuxMeshHost(s, { id: 'pc', name: 'PC', fp: FP }, { storage: mem() }),
 };
 
 // The server the pairing talks to: 'preauth' and 'closed' events, send/fail recorded.

@@ -6,8 +6,6 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const I18n = require('../i18n.js');
-const { normalize, apply } = require('../../windows/settings.js');
-const mesh = require('../../windows/mesh/settings.js');
 
 assert.strictEqual(I18n.resolveLanguage('', 'zh-CN'), 'zh-CN');
 assert.strictEqual(I18n.resolveLanguage('', 'zh_Hans_SG'), 'zh-CN');
@@ -50,18 +48,6 @@ assert.strictEqual(zh.t('toString'), 'toString');
 assert.strictEqual(I18n.create('en', catalogs).t('hello', { name: 'PC' }), 'Hello PC');
 assert.strictEqual(I18n.create('unknown', catalogs).locale, 'en');
 
-for (const settings of [normalize({}), mesh.normalize({})]) {
-  assert.strictEqual(settings.ui.language, '', 'a new profile follows the system language');
-}
-for (const model of [{ normalize, apply }, mesh]) {
-  const settings = model.normalize({ ui: { language: 'zh-CN' } });
-  assert.strictEqual(settings.ui.language, 'zh-CN');
-  model.apply(settings, 'ui', { tab: 'general' });
-  assert.strictEqual(settings.ui.language, 'zh-CN', 'unrelated UI changes preserve the preference');
-  assert.strictEqual(model.normalize({ ui: { language: 'xx' } }).ui.language, '');
-  assert.strictEqual(model.normalize({ ui: { language: { toString: () => 'zh-CN' } } }).ui.language, '');
-}
-
 const en = require('../lang/en.js');
 assert.ok(Object.keys(en).length > 50, 'the first pages have real translations');
 const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
@@ -95,7 +81,7 @@ assert.strictEqual(ptBR.t('{computer} can unlock this computer', { computer: 'PC
 
 // A translated sentence may already contain literal braces supplied by a device or clipboard.
 const kitWindow = { MacShareProtocol: require('../protocol.js') };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../windows/ui-kit.js'), 'utf8'), {
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../mac/control.js'), 'utf8'), {
   window: kitWindow, I18n: I18n.create('zh-CN'),
   document: { createElement: () => ({ dataset: {}, append() {}, setAttribute() {}, classList: { add() {} } }) },
 });
@@ -113,4 +99,4 @@ assert.strictEqual(note.textContent, 'Problem with {name} $&');
 assert.strictEqual(kitWindow.UI.monitorLabel('Built-in screen, 1920 × 1080 (main)'), '内置屏幕, 1920 × 1080（主屏幕）');
 assert.strictEqual(kitWindow.UI.monitorLabel('Monitor 2, 2560 × 1440'), '显示器 2, 2560 × 1440');
 assert.strictEqual(kitWindow.UI.monitorLabel('Dell $& {name}, 1920 × 1080 (main)'), 'Dell $& {name}, 1920 × 1080（主屏幕）');
-console.log(`i18n: language selection, fallback, interpolation, settings and ${Object.keys(en).length} catalog entries passed`);
+console.log(`i18n: language selection, fallback, interpolation and ${Object.keys(en).length} catalog entries passed`);

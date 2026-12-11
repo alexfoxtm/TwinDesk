@@ -1292,9 +1292,6 @@
     const L = [
       ['macOS', 'Apple silicon', f('TwinDesk-{v}-arm64.dmg')],
       ['macOS', 'Intel', f('TwinDesk-{v}-x64_Intel.dmg')],
-      ['Windows', tr('Installer (x64)'), f('TwinDesk-Setup-{v}.exe')],
-      ['Linux', 'Debian / Ubuntu (.deb)', f('TwinDesk-{v}-amd64.deb')],
-      ['Linux', 'AppImage', f('TwinDesk-{v}-x86_64.AppImage')],
       ['Android', 'APK', f('TwinDesk-{v}.apk')],
     ];
     // iPhone and iPad: the newest release on GitHub with an IPA (not every release has one yet).
@@ -2305,7 +2302,7 @@
       card(tr('Made by'), [
         row('Inuka Asith', tr('Designed and built TwinDesk · inukaasith.vercel.app'), [chev()], go('https://inukaasith.vercel.app')),
         row(tr('Source code'), 'github.com/InukaAsith/TwinDesk', [chev()], go('https://github.com/InukaAsith/TwinDesk')),
-        row(tr('All releases'), tr('Downloads for macOS, Windows, Linux, Android and iPhone'), [chev()], go('https://github.com/InukaAsith/TwinDesk/releases')),
+        row(tr('All releases'), tr('Free and open source under GPL-3.0'), [chev()], go('https://github.com/alexfoxtm/TwinDesk/releases')),
         row(tr('Report a problem'), tr('Issues on GitHub'), [chev()], go('https://github.com/InukaAsith/TwinDesk/issues')),
       ]),
       card(tr('This device'), [devName, devModel, devSys, devBrowser, devScreen]),

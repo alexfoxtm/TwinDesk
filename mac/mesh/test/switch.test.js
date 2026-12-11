@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 
 const MAC = path.resolve(__dirname, '..', '..');
 

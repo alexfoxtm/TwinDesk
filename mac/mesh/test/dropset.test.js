@@ -9,7 +9,7 @@ const { EventEmitter } = require('events');
 const P = require('../../../shared/protocol.js');
 const { DropSet } = require('../dropset.js');
 const { node, close, waitFor, pairPhone, helloPhone } = require('./lib/mesh.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 
 const T = P.T;
 const tests = [];

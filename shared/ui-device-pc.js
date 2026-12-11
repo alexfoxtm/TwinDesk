@@ -59,11 +59,9 @@
       // Made on the first render: ui-meshmgr.js loads after this file.
       const mgrSlot = UI.el('div');
       let mgr = null;
-      const airplay = D.airplay();
-      body.append(notConnected, hero.el, ...(airplay ? [airplay.el] : []), mgrSlot, quick.el, media.el, pcCard, ...(rezume ? [rezume.el] : []), lower.el);
+      body.append(notConnected, hero.el, mgrSlot, quick.el, media.el, pcCard, ...(rezume ? [rezume.el] : []), lower.el);
 
       return (s) => {
-        if (airplay) airplay.update(s);
         const on = D.linked(s);
         notConnected.set(on ? '' : t('Nothing is connected. Connect a phone or computer on the Connection page.'));
         for (const x of [hero.el, quick.el, media.el, pcCard, lower.el]) x.hidden = !on;

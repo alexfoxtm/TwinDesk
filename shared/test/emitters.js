@@ -10,7 +10,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const files = [];
-for (const dir of ['shared', 'windows', 'mac', 'linux', 'windows/mesh', 'mac/mesh', 'linux/mesh']) {
+for (const dir of ['shared', 'mac', 'mac/mesh']) {
   const d = path.join(ROOT, dir);
   if (!fs.existsSync(d)) continue;
   for (const f of fs.readdirSync(d)) if (f.endsWith('.js')) files.push(path.join(dir, f));
@@ -25,12 +25,10 @@ for (const f of files) {
   assert.ok(!m, `${f}: a getter or setter named ${m && m[1]} hides EventEmitter's method`);
 }
 
-// And the two that did, listened to.
+// And check the now-playing emitter with a real listener.
 const { EventEmitter } = require('events');
 const server = Object.assign(new EventEmitter(), { current: null, sendToClient: () => {} });
 const { NowPlaying } = require('../nowplaying.js');
-const { BtAudio } = require('../btaudio.js');
 assert.strictEqual(typeof new NowPlaying({ server, cfg: () => ({}) }).on('change', () => {}).emit, 'function');
-assert.strictEqual(typeof new BtAudio({ server, backend: { on: () => {} }, cfg: () => ({}), save: () => {} }).on('change', () => {}).emit, 'function');
 
 console.log(`emitters: passed (${emitters} EventEmitter classes)`);

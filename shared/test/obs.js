@@ -11,7 +11,7 @@ const { Obs, authOf } = require('../obs.js');
 const M = require('../deck-model.js');
 
 let WS;
-for (const p of ['ws', ...['mac', 'windows', 'linux'].map((d) => path.join(__dirname, '..', '..', d, 'node_modules', 'ws'))]) {
+for (const p of ['ws', ...['mac'].map((d) => path.join(__dirname, '..', '..', d, 'node_modules', 'ws'))]) {
   try { WS = require(p); break; } catch (_) {}
 }
 

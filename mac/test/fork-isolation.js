@@ -67,8 +67,6 @@ function main() {
   assert.ok(nameAt > 0 && logsAt > nameAt && applogAt > logsAt && meshAt > applogAt);
   assert.match(mainJs, /cacheDir: path\.join\(app\.getPath\('temp'\), 'AlexfoxtmTwinDesk ReZume'\)/);
   assert.doesNotMatch(mainJs, /'TwinDesk ReZume'/);
-  assert.match(read('windows/main.js'), /'TwinDesk ReZume'/);
-  assert.match(read('linux/main.js'), /'TwinDesk ReZume'/);
 
   for (const rel of ['mac/smb.js', 'mac/scripts/smb-share.sh', 'mac/scripts/smb-unshare.sh']) {
     const source = read(rel);
@@ -86,8 +84,6 @@ function main() {
   assert.doesNotMatch(unshare, /deleteUser macshare/);
   assert.match(read('mac/main.js'), /url: `smb:\/\/\$\{host\}\/\$\{SMB_SHARE\}`/);
   assert.match(read('mac/mesh/main.js'), /url: `smb:\/\/\$\{host\}\/\$\{SMB_SHARE\}`/);
-  assert.match(read('windows/smb.js'), /const SHARE = 'MacShare'/);
-  assert.match(read('linux/smb.js'), /const SHARE = 'MacShare'/);
 
   const ssh = read('mac/ssh-client.js');
   assert.match(ssh, /const SSH_SCOPE = 'fork'/);
@@ -139,10 +135,6 @@ function main() {
   assert.equal(rejected.repo, REPO);
   assert.match(mainJs, /repo: 'alexfoxtm\/TwinDesk'/);
   assert.match(read('mac/mesh/main.js'), /repo: 'alexfoxtm\/TwinDesk'/);
-  // A fork build on Windows or Linux follows the fork's releases too, in both modes.
-  for (const rel of ['windows/main.js', 'windows/mesh/main.js', 'linux/main.js', 'linux/mesh/main.js']) {
-    assert.match(read(rel), /repo: 'alexfoxtm\/TwinDesk'/, rel);
-  }
   assert.equal(LINKS.github, 'https://github.com/InukaAsith/TwinDesk');
   assert.equal(LINKS.releases, 'https://github.com/InukaAsith/TwinDesk/releases');
   for (const rel of ['mac/ipc.js', 'mac/mesh/ipc.js']) {
@@ -151,8 +143,6 @@ function main() {
     assert.match(ipc, /releases: 'https:\/\/github\.com\/alexfoxtm\/TwinDesk\/releases'/);
     assert.match(ipc, /upstream: 'https:\/\/github\.com\/InukaAsith\/TwinDesk\/releases'/);
   }
-  assert.match(read('windows/ipc.js'), /const \{ LINKS \} = require\('\.\.\/shared\/about\.js'\)/);
-  assert.match(read('linux/ipc.js'), /const \{ LINKS \} = require\('\.\.\/shared\/about\.js'\)/);
   const aboutCopy = 'InukaAsith/TwinDesk builds are a different app. They are not installed as updates.';
   assert.match(read('mac/ui-about.js'), new RegExp(aboutCopy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.match(read('android/app/src/main/java/com/twindesk/android/Updates.kt'), /REPO = "alexfoxtm\/TwinDesk"/);

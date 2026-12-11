@@ -98,18 +98,6 @@ for (const f of ['mac/ipc.js', 'mac/mesh/ipc.js']) {
   const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
   assert.ok(/phoneMedia: bool, playOne: bool,/.test(src), `${f}: playOne: bool beside phoneMedia`);
 }
-for (const f of ['windows/settings.js', 'linux/settings.js']) {
-  const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
-  assert.ok(/phoneMedia: bool\(audio\.phoneMedia, false\),\s*\n\s*playOne: bool\(audio\.playOne, false\),/.test(src), `${f}: playOne: bool(audio.playOne, false) beside phoneMedia`);
-}
-// windows/ and linux/settings.js normalize(): missing or not a boolean → false; true kept.
-for (const f of ['windows', 'linux']) {
-  const { normalize } = require(`../../${f}/settings.js`);
-  assert.strictEqual(normalize({ audio: {} }).audio.playOne, false, `${f}: missing → false`);
-  assert.strictEqual(normalize({}).audio.playOne, false, `${f}: no audio → false`);
-  assert.strictEqual(normalize({ audio: { playOne: 'yes' } }).audio.playOne, false, `${f}: not a boolean → false`);
-  assert.strictEqual(normalize({ audio: { playOne: true } }).audio.playOne, true, `${f}: true kept`);
-}
 
 // The switch: next to Media controls on the Phone page, in General and in the Audio tab's phone card,
 // hidden while those controls are off, shown off unless playOne is true.

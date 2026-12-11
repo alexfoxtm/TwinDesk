@@ -281,6 +281,8 @@ async function testMode(mode) {
     }
     assert.ok((await read('UI.peer(UI.state).thereScreen')).endsWith('的屏幕'), 'remote screen name has a translated suffix');
     await inspect('computer');
+    assert.ok(await read('document.querySelector("#page-about").textContent.includes("TwinDesk for Mac")'));
+    assert.ok(await read('!document.querySelector("#page-about").textContent.includes("TwinDesk Professional")'));
     assert.ok(await read('document.querySelector("#page-audio").textContent.includes("capture {me} $& failed")'));
     assert.ok(await read('document.querySelector("#page-files").textContent.includes("{name}/Ready")'));
     assert.ok(await read('document.querySelector("#page-notifications").textContent.includes("Ready {me} $&")'));

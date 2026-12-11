@@ -15,7 +15,7 @@ find it nearby. Without Tailscale, a phone and a computer near each other still 
 Bluetooth, and TwinDesk brings up Wi-Fi Direct for screens and big files.
 
 **Which devices work together?**
-Any two of Mac, Windows, Linux, Android, iPhone, iPad and a browser, and all of them at once with
+Any two of Mac, Android, iPhone, iPad and a browser, and all of them at once with
 [Multi-device](../multi-device.md). A Mac and a PC pair exactly like two Macs.
 
 **Do both devices need the same version?**
@@ -36,8 +36,7 @@ No. TwinDesk Web works in Safari at `twindesk.local`. The app adds Share Screen,
 connected over Bluetooth.
 
 **Can it control the login screen?**
-Not in the normal app. The operating system keeps the login screen, the lock screen and Windows'
-UAC prompts away from normal apps.
+macOS reserves control of its login and lock screens.
 
 **Is Electron heavy?**
 TwinDesk uses Electron for its windows and media. Input and files run in native code and a separate
@@ -48,5 +47,5 @@ Air ([more](../../README.md#electron)).
 See [Languages](../i18n.md). Translations are welcome as pull requests.
 
 **Where do I report a bug or a security problem?**
-Bugs in [Issues](https://github.com/InukaAsith/TwinDesk/issues), with the log from Open log folder.
+Bugs in [Issues](https://github.com/alexfoxtm/TwinDesk/issues), with the log from Open log folder.
 Security problems privately, as [SECURITY.md](../../SECURITY.md) says.

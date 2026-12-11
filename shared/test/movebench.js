@@ -18,10 +18,10 @@ const https = require('https');
 const { execFileSync, spawn } = require('child_process');
 
 const WebSocket = (() => {
-  for (const app of ['linux', 'mac', 'windows']) {
+  for (const app of ['mac']) {
     try { return require(path.join(__dirname, '..', '..', app, 'node_modules', 'ws')); } catch { /* next */ }
   }
-  throw new Error('ws not found: npm install in linux/, mac/ or windows/');
+  throw new Error('ws not found: npm install in mac/');
 })();
 const { KvmMoves } = require('../kvm-moves.js');
 

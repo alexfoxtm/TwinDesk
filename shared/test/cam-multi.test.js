@@ -1,44 +1,16 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// shared/cam-multi.js on a real three-device mesh (Linux hub), with a stand-in CamShare: A's camera goes to B
+// shared/cam-multi.js on a real three-device mesh (Mac hubs), with a stand-in CamShare: A's camera goes to B
 // and C at once, while A shows B's camera (picked at the top, not the sidebar's selection); a computer taken
 // off the picker stops at once and hears it isn't shared; Stop for one leaves the other.
 // Run: node shared/test/cam-multi.test.js
 'use strict';
 
 const assert = require('assert');
-const crypto = require('crypto');
 const P = require('../protocol.js');
-const { Mesh } = require('../mesh.js');
-const { Hub } = require('../../linux/mesh/hub.js');
-const { LinkManager } = require('../../linux/mesh/links.js');
-const { Server } = require('../../linux/mesh/server.js');
-const { Pairing } = require('../../linux/mesh/hostpair.js');
-const { waitFor, pair, memoryStorage, close } = require('../../linux/mesh/test/lib/mesh.js');
-const { loadTestCert } = require('../../linux/mesh/test/lib/testcert.js');
+const { node, close, waitFor, pair, linked } = require('../../mac/mesh/test/lib/mesh.js');
 const { CamMulti } = require('../cam-multi.js');
 
 const T = P.T;
-const linked = (a, b) => {
-  const sa = a.hub.sessions.get(b.id);
-  const sb = b.hub.sessions.get(a.id);
-  return !!(sa && sa.connected && sb && sb.connected);
-};
-
-async function node(name) {
-  const cert = loadTestCert();
-  const id = crypto.randomUUID();
-  const server = new Server({ key: cert.key, cert: cert.cert, port: 0 });
-  await new Promise((resolve) => server.once('listening', resolve));
-  const storage = memoryStorage();
-  const pairing = new Pairing(server, { id, name, fp: cert.fp }, { storage });
-  const links = new LinkManager({ device: { id, name }, storage, hostPairing: pairing });
-  links.bindServer(server);
-  const mesh = new Mesh({ selfId: id });
-  const hub = new Hub({ device: { id, name }, links, server, pairing, mesh });
-  hub.start();
-  return { name, id, port: server.port, server, links, pairing, hub };
-}
-
 // CamShare's outline (no Electron): the share, who may see it, its sender and viewer, the policy it hears.
 class FakeCam {
   constructor(o) {

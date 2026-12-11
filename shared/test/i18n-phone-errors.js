@@ -113,6 +113,6 @@ async function run(platform) {
 }
 
 (async () => {
-  for (const platform of ['windows', 'mac']) await run(platform);
+  for (const platform of ['mac']) await run(platform);
   console.log('i18n-phone-errors: both Session implementations preserve native details/legacy reasons and expose local message metadata; control bytes unchanged');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

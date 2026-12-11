@@ -30,11 +30,5 @@ const IL = require('../inputlane.js');
   lane.stop();
 
   // The setting itself: udp unless tcp was chosen, on every desktop.
-  for (const p of ['windows', 'linux']) {
-    const { normalize } = require(`../../${p}/settings.js`);
-    assert.strictEqual(normalize({}).app.inputProtocol, 'udp', `${p}: UDP by default`);
-    assert.strictEqual(normalize({ app: { inputProtocol: 'tcp' } }).app.inputProtocol, 'tcp', `${p}: TCP kept`);
-    assert.strictEqual(normalize({ app: { inputProtocol: 'x' } }).app.inputProtocol, 'udp', `${p}: junk is UDP`);
-  }
   console.log('inputlane-protocol: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

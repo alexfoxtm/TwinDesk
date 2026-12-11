@@ -294,10 +294,7 @@ function sys(platform, { helper, press }) {
           const r = await H('icons', { size: 64, paths: batch.map((a) => 'shell:AppsFolder\\' + a.id) }).catch(() => null);
           if (r && r.icons) batch.forEach((a, k) => { a.icon = r.icons[k] || ''; });
         }
-      } else {
-        const d = require('../linux/desktopapps.js');
-        list = await Promise.all(d.list().map(async (e) => ({ id: e.id, name: e.name, icon: await d.icon(e, 64).catch(() => ''), entry: e })));
-      }
+      } else list = [];
       appCache = list;
       appAt = Date.now();
       return list;
@@ -308,9 +305,7 @@ function sys(platform, { helper, press }) {
         return H('appLaunch', { appId: id }, 20000);
       }
       if (platform === 'win') return H('deckAppOpen', { dev: id }, 20000);
-      const a = (await api.apps()).find((x) => x.id === id);
-      if (!a) throw new Error('No such app on this computer');
-      require('../linux/desktopapps.js').launch(a.entry);
+      throw new Error('No such app on this computer');
     },
 
     // ---- Files, scripts, websites: opened as a double-click opens them ----

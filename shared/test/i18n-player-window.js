@@ -18,10 +18,7 @@ app.on('window-all-closed', () => {});
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const literal = 'Mirror {name} $& <script>raw</script>';
 const cases = [
-  { file: 'windows/monitor.html', preload: 'windows/preload-monitor.js', status: '#overlay', initial: 'Waiting for the other computer…', button: '#b-full', label: 'Full screen', channel: 'rtc', offer: { t: 'rtc.offer', session: 7, sdp: 'test' } },
-  { file: 'windows/appview.html', preload: 'windows/preload-appview.js', status: '#overlay', initial: 'Connecting…', channel: 'appview', offer: { t: 'offer', session: 7, sdp: 'test' } },
   { file: 'mac/pcview.html', preload: 'mac/preload-pcview.js', status: '#overlay', initial: 'Connecting to the PC…', button: '#b-full', label: 'Full screen', channel: 'pcview', offer: { t: 'offer', session: 7, sdp: 'test', volume: 1 } },
-  { file: 'windows/phoneview.html', preload: 'windows/preload-phoneview.js', status: '#status', initial: 'Connecting to the phone…', phone: true },
   { file: 'mac/phoneview.html', preload: 'mac/preload-phoneview.js', status: '#status', initial: 'Connecting to the phone…', phone: true },
   { file: 'shared/camera-view.html', preload: 'shared/preload-camera.js', status: '#status', initial: 'Asking for the camera…', button: '#again', label: 'Try again', channel: 'cam:in', offer: { t: 'offer', sdp: 'test' } },
 ];
@@ -45,7 +42,7 @@ async function run(c, locale) {
   };
   const query = { language: locale };
   if (c.phone) Object.assign(query, { kind: 'screen', title: literal });
-  if (['mac/pcview.html', 'windows/appview.html'].includes(c.file)) query.title = literal;
+  if (c.file === 'mac/pcview.html') query.title = literal;
   if (c.file.includes('camera-view')) query.name = literal;
   try {
     await win.loadFile(path.join(ROOT, c.file), { query });
@@ -55,7 +52,7 @@ async function run(c, locale) {
     if (locale === 'zh-CN') assert.match(await text(c.status), /[\u3400-\u9fff]/, 'status must have a Chinese translation');
     if (c.button) assert.equal(await text(c.button), t(c.label));
     await checkMarkers(locale);
-    if (['mac/pcview.html', 'windows/appview.html'].includes(c.file)) assert.equal(await read('document.title'), literal, 'remote window title is literal');
+    if (c.file === 'mac/pcview.html') assert.equal(await read('document.title'), literal, 'remote window title is literal');
     if (c.file.includes('camera-view')) assert.equal(await read('document.title'), t('{name}’s camera', { name: literal }), 'camera title retains device name');
     if (c.phone) {
       assert.equal(await text('#title'), literal, 'phone/app names are literal');
@@ -79,7 +76,6 @@ async function run(c, locale) {
     }; undefined;`);
     if (c.offer) { win.webContents.send(c.channel, c.offer); await delay(60); }
     const count = await read('window.__testPeers.length');
-    if (c.file === 'windows/monitor.html') { win.webContents.send('toggle-stats'); await delay(30); assert.ok((await text('#stats')).includes('1920×1080')); }
     const other = locale === 'en' ? 'zh-CN' : 'en';
     win.webContents.send('ui-language', other);
     await delay(60);
@@ -88,7 +84,7 @@ async function run(c, locale) {
     assert.equal(await read('window.__testPeers.reduce((n, p) => n + p.closed, 0)'), 0, 'language switch does not close media');
     if (c.button) assert.equal(await text(c.button), I18n.create(other).t(c.label));
     await checkMarkers(other);
-    if (['mac/pcview.html', 'windows/appview.html'].includes(c.file)) assert.equal(await read('document.title'), literal, 'remote title survives language change');
+    if (c.file === 'mac/pcview.html') assert.equal(await read('document.title'), literal, 'remote title survives language change');
     if (c.file.includes('camera-view')) assert.equal(await read('document.title'), I18n.create(other).t('{name}’s camera', { name: literal }), 'camera title updates without changing device name');
     if (c.phone) {
       assert.equal(await text('#status'), literal);
@@ -118,27 +114,8 @@ async function run(c, locale) {
       await delay(40);
       assert.equal(await text('#status'), I18n.create(other).t('Waiting for the picture…'));
     }
-    if (c.file === 'windows/monitor.html') {
-      assert.ok((await text('#stats')).includes('literal-decoder'), 'stats retain cached decoder information');
-      const drop = { peerName: literal, last: { name: literal, ok: false, messageKey: 'Not connected to {name}', messageVars: {} } };
-      win.webContents.send('drop-progress', drop); await delay(20);
-      assert.equal(await text('#drop-status'), literal + ': ' + I18n.create(other).t(drop.last.messageKey, { name: literal }));
-      win.webContents.send('ui-language', locale); await delay(20);
-      assert.equal(await text('#drop-status'), literal + ': ' + t(drop.last.messageKey, { name: literal }));
-      win.webContents.send('ui-language', other); await delay(20);
-      drop.last.itemCount = 2;
-      win.webContents.send('drop-progress', drop); await delay(20);
-      for (const language of [locale, other]) {
-        win.webContents.send('ui-language', language); await delay(20);
-        const current = I18n.create(language);
-        assert.equal(await text('#drop-status'), current.t('{count} items', { count: 2 }) + ': ' + current.t(drop.last.messageKey, { name: literal }));
-      }
-      win.webContents.send('rtc', { t: 'stream.stop' });
-      await delay(40);
-      assert.equal(await text('#overlay'), I18n.create(other).t('The other computer stopped sharing')); // no stream name sent here (#81: not "Mac")
-    }
-    if (c.file === 'windows/appview.html' || c.file === 'mac/pcview.html') {
-      const fallback = c.file.includes('appview') ? 'App' : 'PC app';
+    if (c.file === 'mac/pcview.html') {
+      const fallback = 'PC app';
       for (const titleMessage of [{ t: 'title', title: literal, titleKey: fallback }, { t: 'title', title: literal }]) {
         win.webContents.send(c.channel, titleMessage); await delay(20);
         for (const language of [locale, other]) {
@@ -180,17 +157,15 @@ async function run(c, locale) {
 
 async function fallbackTitles() {
   const configurations = [
-    { file: 'windows/appview.html', preload: 'windows/preload-appview.js', key: 'App', query: { titleKey: 'App' } },
     { file: 'mac/pcview.html', preload: 'mac/preload-pcview.js', key: 'PC', query: {} },
     { file: 'mac/pcview.html', preload: 'mac/preload-pcview.js', key: 'PC app', query: { titleKey: 'PC app' } },
     { file: 'shared/camera-view.html', preload: 'shared/preload-camera.js', key: 'Camera', query: {} },
-    { file: 'windows/phoneview.html', preload: 'windows/preload-phoneview.js', key: '{name} Camera', query: { kind: 'camera', titleKey: '{name} Camera', titleName: literal } },
     { file: 'mac/phoneview.html', preload: 'mac/preload-phoneview.js', key: 'Phone sound', query: { kind: 'audio', titleKey: 'Phone sound' } },
   ];
   for (const c of configurations) {
     const win = new BrowserWindow({ show: false, webPreferences: { preload: path.join(ROOT, c.preload), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     try {
-      // No language query: shared pages used by Linux keep their original English default.
+      // No language query: shared pages keep their English default.
       await win.loadFile(path.join(ROOT, c.file), { query: c.query });
       for (const language of ['en', 'zh-CN']) {
         if (language !== 'en') win.webContents.send('ui-language', language);

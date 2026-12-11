@@ -1,9 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Biometric unlock from this computer (docs/full-kvm.md): a Mac with Touch ID or a Windows PC with Windows
-// Hello unlocks another computer running Full KVM, as a phone does, when that computer allows computers
+// Biometric unlock from this Mac to a paired older host that advertises Full KVM and allows computers
 // (and, in Multi-device, made this one a mesh manager allowed to unlock). One-to-one: the partner;
 // Multi-device: every computer directly connected. Off on a new install (Unlock other computers).
-// It speaks the phone's side of shared/fullkvm/unlock-host.js:
+// The legacy peer messages are:
 //   → unlock.hi {key}, unlock.want {key}, unlock.sign {nonce, key, sig, k?}, unlock.no, unlock.key
 //   ← unlock.state, unlock.ask, unlock.done, unlock.end, unlock.enroll, unlock.saved, unlock.forget
 // The prompt names the computer as this one knows it (its pairing), never as a message says. Three no's

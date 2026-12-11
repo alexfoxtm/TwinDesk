@@ -7,7 +7,7 @@ const assert = require('assert');
 const crypto = require('crypto');
 const P = require('../../../shared/protocol.js');
 const I = require('../../../shared/intro.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 const { node, close, waitFor, pair, linked, socketCount, pairPhone, helloPhone, rawConnect } = require('./lib/mesh.js');
 const { AutoJoin } = require('../autojoin.js');
 

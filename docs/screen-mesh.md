@@ -6,8 +6,7 @@ shared layout in `shared/layout.js`). Protocol v1 stays; everything here is addi
 ## Problem
 
 Before Multi-device screen sharing, the Share screen page followed the selected device and showed one
-display of this computer to one peer. Mac and Windows used one virtual display for Extend
-(`mac/displays.js`, `windows/vdd.js`). With several devices connected at once, each device may want a different picture:
+display of this computer to one peer. The Mac used one virtual display for Extend (`mac/displays.js`). With several devices connected at once, each device may want a different picture:
 the Mac gets display 2, the phone gets a new virtual display, a tablet gets nothing.
 
 ## Goals
@@ -18,11 +17,10 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
    link. No global "the" screen-share state.
 2. **Display model.** Every device reports its displays: `{ id, name, x, y, w, h, scale, primary }`
    in its own physical pixels, positions relative to the primary display's top-left (so negative x and
-   y are normal). The page draws them as boxes arranged as the OS arranges them (like Windows display
-   settings). A virtual display is placed left, right, above or below an existing box, aligned to an
+   y are normal). The page draws them as boxes arranged as the OS arranges them. A virtual display is placed left, right, above or below an existing box, aligned to an
    edge, and never overlaps another box.
 3. **Compatibility.** A device that knows nothing about this keeps the one-to-one behaviour. New
-   messages are new types; new fields are optional. Mac and Windows keep working with older peers.
+   messages are new types; new fields are optional. The Mac keeps working with older peers.
 
 ## Model (shared/screen-mesh.js, pure, tested)
 
@@ -61,29 +59,20 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
 - (a) This document.
 - (b) `shared/screen-mesh.js` + `shared/test/screen-mesh.js`: display normalisation, arrange, place,
   overlap, the stream table. Covers this PC with three monitors (0,0 2560×1440 primary, two at x = -1920).
-- (c) Windows: the main process builds the display model from `screen.getAllDisplays()`, runs one
-  capture per active stream (a mirror of a display or the virtual display), and `ui-share.js` shows the
-  arrangement and a per-target choice. Tests: `windows/test/screen-mesh.test.js` with fakes.
-- (d) Mac: `mac/displays.js` reports the same model and `mac/stream.js` honours `screen.want`.
-- (e) Android: receiving side only (it shows a stream per source device); no display model needed.
+- Mac: `mac/displays.js` reports the same model and `mac/stream.js` honours `screen.want`.
+- Android: receiving side only (it shows a stream per source device); no display model needed.
 
 ## The sharing map (Share screen page, Multi-device)
 
 `shared/ui-sharemap.js` shows Mirror and Extend in one card, with a display or size picker and tiles for
 the remaining screens. Connected devices have assignment cards. Paired devices that are offline keep
 their Wake action. Dragging a screen onto a device, or selecting a screen and then the device, sets
-its own entry through `setPcScreenTarget` on Windows and Linux and `setStreamTarget` on Mac. The bar
+its own entry through `setStreamTarget`. The bar
 lists every active share and can stop all of them.
 
-On Windows and Linux X11, a viewer's Mirror request selects the main card's physical screen for that
-viewer. Changing the card's source leaves existing device assignments in place. A viewer assigned to
-another monitor or an added display has no mode switch. The Wayland compositor still asks which
-screen to capture. Windows and Mac can resize added displays from Virtual displays. Windows retires
-the resized slot's old assignment before restarting the driver. Mac retires the old capture and input
-grant before re-creating the display for that slot.
-
-Mac and Windows support up to four added virtual displays alongside the existing Extend display.
-Added displays are assigned like other screens.
+The Mac can resize added displays from Virtual displays. It retires the old capture and input
+grant before re-creating the display for that slot. Up to four added displays can be assigned alongside
+the existing Extend display.
 
 ## Extend on a phone or tablet (Mac, slot 0)
 

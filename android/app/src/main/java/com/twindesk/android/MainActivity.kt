@@ -1151,14 +1151,7 @@ private fun UnlockCard(core: Core, name: String) {
         }
         return
     }
-    // Turned on here, connected, and the computer says nothing of it: it isn't TwinDesk Professional.
-    if (s == null) {
-        if (!u.connected) return
-        MacCard(tr("Biometric unlock")) {
-            MacRow(name, tr("Unlock needs TwinDesk Professional on the computer (free)"), true)
-        }
-        return
-    }
+    if (s == null) return
     val line = u.note
     if (!s.set && !s.on && line.isEmpty()) return
     MacCard(tr("Biometric unlock")) {
@@ -2446,7 +2439,7 @@ private fun GeneralPage(core: Core, v: Int) {
         SettingsSection("unlock", tr("Unlock"), tr("Biometric unlock"), Ico.lock, listOf(Color(0xFFFFB340), Color(0xFFFF9500))),
         SettingsSection("security", tr("Security"), tr("Banking apps"), Ico.shield, listOf(Color(0xFFFF6961), Color(0xFFFF3B30))),
         SettingsSection("appearance", tr("Appearance"), tr("Theme, accent colour and language"), Ico.display, listOf(Color(0xFFBF5AF2), Color(0xFF5E5CE6))),
-    )
+    ).filter { it.id != "unlock" || core.unlock.on || core.unlock.state != null }
     if (tab.isEmpty() || sections.none { it.id == tab }) {
         PageHead(tr("General"), "")
         SettingsList(sections) { tab = it }
@@ -2628,12 +2621,13 @@ private fun GeneralPage(core: Core, v: Int) {
         BankCard(core, v) // banking apps: debugging off and TwinDesk closes (BankGuard.kt)
     }
     if (tab == "unlock") {
-        // Biometric unlock (Unlock.kt): off until turned on here; a computer adds this phone from its Full KVM tab.
+        // Keep the switch for paired older hosts and for disabling a saved opt-in.
         MacCard(tr("Biometric unlock")) {
             val u = core.unlock
             SwitchRow(tr("Biometric unlock"), when {
                 !u.supported() -> tr("Set up a fingerprint on this phone first")
-                u.on -> tr("Your fingerprint can unlock computers with Full KVM. Add this phone from the computer’s Full KVM tab")
+                u.on && u.state != null -> tr("Add this phone on the computer: Phone unlock › Add a device")
+                u.on -> ""
                 else -> tr("Off: computers can’t ask this phone to unlock them")
             }, u.on, first = true) { u.on = it }
         }

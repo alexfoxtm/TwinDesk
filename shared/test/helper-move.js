@@ -5,7 +5,7 @@ const assert = require('assert');
 const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
-for (const os of ['mac', 'windows', 'linux']) {
+for (const os of ['mac']) {
   const mod = require(path.join(root, os, 'helper.js'));
   const Helper = mod.Helper || mod;
   const h = Object.create(Helper.prototype);

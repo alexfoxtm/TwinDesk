@@ -8,7 +8,7 @@ const assert = require('assert');
 const path = require('path');
 const { test } = require('node:test');
 
-for (const os of ['mac', 'linux', 'windows']) {
+for (const os of ['mac']) {
   const { KeyState, ANDROID } = require(path.join(__dirname, '..', '..', os, 'android-keys.js'));
 
   test(`${os}: Mission Control goes to the phone as recent apps`, () => {

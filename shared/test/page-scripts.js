@@ -11,8 +11,6 @@ const path = require('path');
 const root = path.join(__dirname, '..', '..');
 const PAGES = [
   ['mac/control.html', 'mac/preload-control.js'], ['mac/mesh/control.html', 'mac/mesh/preload-control.js'],
-  ['windows/app.html', 'windows/preload-app.js'], ['windows/mesh/app.html', 'windows/mesh/preload-app.js'],
-  ['linux/app.html', 'linux/preload-app.js'], ['linux/mesh/app.html', 'linux/mesh/preload-app.js'],
 ];
 
 function scripts(page) {

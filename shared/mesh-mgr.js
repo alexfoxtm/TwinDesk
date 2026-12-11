@@ -378,15 +378,14 @@ class MeshMgr {
 // Windows, Linux and the Mac: from a mesh hub (*/mesh/hub.js) and this computer's parts.
 function onHub({ hub, mesh, selfId, name, settings, save, devLocal, wake, wakes, locked, onChange }) {
   const P = require('./protocol.js');
-  const pro = process.platform !== 'darwin' && require('./edition.js').fullKvm(); // TwinDesk Professional: the Full KVM build
   const peer = (id) => (hub.sessions && hub.sessions.get(id)) || null;
   return new MeshMgr({
-    bus: hub.bus, mesh, selfId, name, settings, save, onChange, wake, wakes, locked, pro,
-    canManage: pro || process.platform === 'darwin',
+    bus: hub.bus, mesh, selfId, name, settings, save, onChange, wake, wakes, locked,
+    canManage: process.platform === 'darwin',
     isPhone: (id) => { const s = peer(id); if (s) return P.isPhoneOs(s.peerOs); const d = hub.peers({ indirect: true }).find((x) => x.id === id); return !!d && P.isPhoneOs(d.os); },
     devices: () => hub.peers({ indirect: true }).filter((d) => !P.isPhoneOs(d.os)).map((d) => ({ id: d.id, name: d.name, online: !!d.connected || d.state === 'via' })),
     local: {
-      can: () => ({ ...devLocal.can(), ...devLocal.powerCan({ fullKvm: pro }) }),
+      can: () => ({ ...devLocal.can(), ...devLocal.powerCan({ fullKvm: false }) }),
       do: (act) => (act === 'lock' || act === 'sleep' ? devLocal.do({ do: act }) : devLocal.power(act)),
     },
   });

@@ -149,18 +149,15 @@ struct OverviewView: View {
 
 // When this TwinDesk stops opening (a sideloaded build's 7 days), and Refresh: through the computer
 // when App refresh is set up, else to its page to set it up.
-// Biometric unlock on Overview (Core/Unlock.swift): while a computer is connected the card and its Unlock button
-// are always here, as on the computers' Overview; Unlock works once everything is set, else the line says what's missing.
+// Overview shows biometric unlock when the connected peer advertises it.
 struct UnlockCard: View {
     @EnvironmentObject var core: Core
     var body: some View {
         let _ = core.tick
         let u = core.unlock
-        if u.connected {
-            let s = u.state
-            let ready = u.on && u.supported && s != nil && s!.set && s!.on
+        if u.connected, let s = u.state {
+            let ready = u.on && u.supported && s.set && s.on
             let detail: String = {
-                guard let s = s else { return tr("Unlock needs TwinDesk Professional on the computer (free)") }
                 if !u.supported { return tr("Set up Face ID or Touch ID on this iPhone first") }
                 if !s.on { return s.off.isEmpty ? tr("Turn on Allow phones on the computer: Biometric unlock") : tr(s.off) }
                 if !u.on { return tr("Unlock {computer} with Face ID or Touch ID", ["computer": s.name]) }
@@ -171,7 +168,7 @@ struct UnlockCard: View {
                 CardHeader(symbol: u.kind == "face" ? "faceid" : "touchid", color: TDColor.accent, title: tr("Biometric unlock"), detail: detail)
                 HStack(spacing: 10) {
                     // Off on this phone while the computer allows phones: Turn on here.
-                    if !u.on, u.supported, let s = s, s.on { Button(tr("Turn on")) { u.on = true }.secondaryButton() }
+                    if !u.on, u.supported, s.on { Button(tr("Turn on")) { u.on = true }.secondaryButton() }
                     Button(tr("Unlock")) { u.want() }.primaryButton().disabled(!ready).opacity(ready ? 1 : 0.5)
                 }
                 if !u.note.isEmpty { Text(u.note).font(.footnote).foregroundStyle(.secondary) }

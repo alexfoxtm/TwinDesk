@@ -132,11 +132,6 @@ test('Build state stays with its credential and the requesting Deck connection',
   assert.deepStrictEqual(api.gitHub('fixture-token'), { hasToken: true });
   assert.match(settings.deckGitHub, /^enc:/);
   assert.ok(!settings.deckGitHub.includes('fixture-token'));
-  for (const platform of ['linux', 'windows']) {
-    const { normalize } = require(`../../${platform}/settings`);
-    assert.strictEqual(normalize(settings).deckGitHub, settings.deckGitHub);
-    assert.strictEqual(normalize({ deckGitHub: 'legacy-fixture-plaintext' }).deckGitHub, '');
-  }
 
   let conn = {};
   Object.defineProperty(server, 'current', { get: () => ({ deviceId: 'fixture-peer', os: 'ios', conn }) });

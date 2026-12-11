@@ -21,9 +21,9 @@ const NEXT_GRANT = 'b'.repeat(32);
 const CABLE = '0123456789abcdef';
 const IFACES = { en0: [{ family: 'IPv4', address: '192.168.1.10', netmask: '255.255.255.0' }] };
 
-function desktop(id, platform, deliver) {
-  const { Session } = require(`../../${platform}/mesh/session.js`);
-  const { Hub } = require(`../../${platform}/mesh/hub.js`);
+function desktop(id, deliver) {
+  const { Session } = require('../../mac/mesh/session.js');
+  const { Hub } = require('../../mac/mesh/hub.js');
   const device = { id, name: id };
   const pairs = new Map();
   const server = { clients: new Map(), send: (p, m) => deliver(id, p.deviceId, m) };
@@ -93,9 +93,9 @@ function setup(requesterRole = OS.MAC) {
     }
     return true;
   };
-  nodes.A = desktop('A', 'mac', deliver);
-  nodes.B = desktop('B', requesterRole === OS.WIN ? 'windows' : requesterRole === OS.LINUX ? 'linux' : 'mac', deliver);
-  nodes.C = desktop('C', 'mac', deliver);
+  nodes.A = desktop('A', deliver);
+  nodes.B = desktop('B', deliver);
+  nodes.C = desktop('C', deliver);
   const { A, B, C } = nodes;
   A.connect('B', requesterRole);
   B.connect('A', OS.MAC);
@@ -261,8 +261,8 @@ test('the Mac owner refuses Windows and Linux phone logs on either pairing path 
 });
 
 test('phone log validation and queued sends reject malformed or retired grants, pairs and socket tenures', async () => {
-  for (const platform of ['mac', 'linux', 'windows']) {
-    const { Pairing } = require(`../../${platform}/mesh/${platform === 'mac' ? 'pairing' : 'hostpair'}.js`);
+  for (const platform of ['mac']) {
+    const { Pairing } = require('../../mac/mesh/pairing.js');
     const server = new EventEmitter();
     server.authenticate = () => {};
     const token = '42'.repeat(32);

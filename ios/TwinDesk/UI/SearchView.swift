@@ -74,6 +74,7 @@ extension Page {
     // Shown now: with a phone, only what it and this one can do; Messages only then; the Deck while offered.
     func shown(_ core: Core) -> Bool {
         Modules.isOn(self, core.store) && // General › Modules (ActivityView.swift)
+            (self != .unlock || core.unlock.on || core.unlock.state != nil) &&
             (core.peerMode ? peerShows(self, core.peer) : self != .messages && (self != .deck || core.deck.offered))
     }
 }

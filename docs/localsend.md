@@ -76,7 +76,7 @@ While it is off nothing is listened for, announced or accepted. On Android it ru
 
 Plain HTTP devices, protocol v1, the browser download API (protocol section 5), the HTTP address scan
 (section 3.2: use *Add a device by its address*), and text messages as messages (they arrive as a
-file, with the text shown in the question). Windows and Linux have no page for it yet.
+file, with the text shown in the question).
 
 ## For developers
 
@@ -89,9 +89,7 @@ file, with the text shown in the question). Windows and Linux have no page for i
 | `android/.../LocalSendCore.kt` | The same protocol in Kotlin, with nothing of Android. |
 | `android/.../LocalSend.kt`, `LocalSendUi.kt` | The phone around it: the switch, Downloads, the question, the cards. |
 
-Windows and Linux can wire it as `mac/localsend.js` does: `startLocalSend({...})` with their own
-`ask`, `choose`, `say` and `reveal`, its `actions` on their IPC, `state.localsend = ls.view()`, and
-`shared/ui-localsend.js` on their Files page.
+
 
 The two loopback suites use stand-in peers, including a receiver requiring a client certificate.
 Separately, both the Node and Kotlin cores exchanged files with the

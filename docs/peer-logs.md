@@ -2,7 +2,7 @@
 
 In Multi-device, every computer keeps a copy of each connected device's log in its own log folder, so
 what went wrong on one computer can be read at any of them (and a report can carry them all).
-`shared/peerlogs.js`, on Windows, Linux and the Mac.
+`shared/peerlogs.js`, on the Mac.
 
 ## Where
 

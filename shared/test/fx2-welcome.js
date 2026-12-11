@@ -7,14 +7,12 @@
 
 const assert = require('assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const os = require('os');
 const { EventEmitter } = require('events');
 const { execFileSync } = require('child_process');
 const { Fx2 } = require('../fx2.js');
 
-// A tree without every app's node_modules (linux/ here): ws from whichever app has it.
-process.env.NODE_PATH = ['mac', 'windows', 'linux'].map((a) => path.join(__dirname, '..', '..', a, 'node_modules')).join(path.delimiter);
 require('module').Module._initPaths();
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fx2w-'));
@@ -50,7 +48,7 @@ const until = async (cond, what, ms = 5000) => {
 };
 
 (async () => {
-  for (const file of ['../../mac/server.js', '../../windows/server.js', '../../linux/server.js']) {
+  for (const file of ['../../mac/server.js']) {
     const name = file.split('/')[2];
     // Not running: the welcome waits for its port, then carries it.
     const fx2 = new Fx2({ tls, idleMs: 60000 });

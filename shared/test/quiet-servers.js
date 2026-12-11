@@ -7,10 +7,8 @@
 'use strict';
 
 const assert = require('assert');
-const path = require('path');
 const { EventEmitter } = require('events');
 
-process.env.NODE_PATH = ['mac', 'windows', 'linux'].map((a) => path.join(__dirname, '..', '..', a, 'node_modules')).join(path.delimiter);
 require('module').Module._initPaths();
 
 const P = require('../protocol.js');
@@ -61,7 +59,7 @@ const second = (s, n = 1) => {
 };
 
 try {
-  for (const file of ['../../mac/server.js', '../../windows/server.js', '../../linux/server.js']) {
+  for (const file of ['../../mac/server.js']) {
     const name = file.split('/')[2];
 
     // An older client: never says idle, pinged every second for good (as before).

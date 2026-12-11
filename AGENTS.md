@@ -27,7 +27,7 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 ## 1.2 Delivery and signing
 
 - **Push and fast-forward merge only to the fork, `github.com/alexfoxtm/TwinDesk`.** Check `git remote -v` first and push to the remote with that URL: in the owner's checkout both `alexfoxtm` and `origin` point there, and in a fresh clone it is `origin`. Never push to `upstream` (`InukaAsith/TwinDesk`) or `duodesk` (`0xCodez/DuoDesk`). Never force-push.
-- **Keep every fork feature.** Losing one counts as High.
+- **Keep every fork feature.** Losing one counts as High. The owner retired Windows and Linux host features on 2026-12-11. See the standing exclusion in `UPSTREAMS.md`.
 - **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` signs ad-hoc only when `MAC_ADHOC=1` is set and `MAC_IDENTITY` is not; `MAC_ADHOC=1` skips the pinned certificate even when it is configured. Do not set it.
 - **Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise.** It is `CURRENT_PROJECT_VERSION`. macOS and iOS use it as `CFBundleVersion`. Android adds 100000 for `versionCode`.
 - **On the owner's build Mac, heavy builds share one compile slot:** `mkdir ~/orca/tmp/twindesk-compile-slot` takes it (retry every 30 s while it exists) and `rmdir` releases it, also after a failure.
@@ -36,7 +36,7 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 
 ## 1.3 Stack
 
-Electron desktops (`mac/`, `windows/`, `linux/`) and their native helpers, Android (`android/`, `android-tv/`), iOS (`ios/`), TwinDesk Web (`web/`), shared protocol and UI (`shared/`), and the embedded Tailscale engine (`network/`, Go). Depth: `docs/architecture.md`.
+Electron for macOS (`mac/`) and its native helpers, Android (`android/`, `android-tv/`), iOS (`ios/`), TwinDesk Web (`web/`), shared protocol and UI (`shared/`), and the embedded Tailscale engine (`network/`, Go). Depth: `docs/architecture.md`.
 
 This is one person's devices, paired to each other. There is no workspace table, no tenant role, and no billing feature flag. Deterministic code — pairing, the token check, the URL-scheme guard, the OS permission, the feature switch — decides anything that crosses a device boundary. A screen may propose. Secrets stay out of the repository, a URL, a log line, and a client bundle.
 
@@ -70,7 +70,7 @@ At the start of every new task, find the moment you are in — several can hold 
 | touching pairing, a permission, a URL scheme, or who may see a screen, files, clipboard, or input | The Mac registers and accepts `alexfoxtm-twindesk://` only. Leave upstream `macshare://` unregistered and unhandled. A control gates on the same permission its action checks. | `docs/permissions.md` |
 | changing hello, welcome, or a capability flag | A missing field means the old behaviour. Bump `PROTOCOL_VERSION` only when an older app cannot ignore the change. | `docs/protocol.md` · `docs/capabilities.md` |
 | changing Direct mode, Multi-device, layout, or auto-join | Multi-device off loads none of the mesh. Auto-join on lets an already paired device add another without a new code. | `docs/multi-device.md` · `docs/mesh.md` · `docs/mesh-graph.md` |
-| changing screen sharing across several devices, or Full KVM | | `docs/screen-mesh.md` · `docs/full-kvm.md` |
+| changing screen sharing across several devices | | `docs/screen-mesh.md` |
 | changing files, Drive, shared folders, or LocalSend | LocalSend, while on, talks to a non-TwinDesk peer with no TwinDesk pairing. | `docs/drive.md` · `docs/localsend.md` |
 | changing TwinDesk Network, a relay, or a path off the LAN | The embedded network is the owner's Tailscale account. A user-run relay only copies bytes of an already paired TLS session. | `network/README.md` · `docs/relay.md` |
 | changing ReZume | Off until that pair switches it on. | `docs/rezume.md` |
@@ -78,9 +78,7 @@ At the start of every new task, find the moment you are in — several can hold 
 | changing what a pair of devices may offer | Offer a control only when both sides can do it. | `docs/capabilities.md` |
 | debugging a mesh device, peer logs, or the Local API | Debug is off until that computer allows the asker. Local API listens on `127.0.0.1` and requires its bearer key. | `docs/debug.md` · `docs/local-api.md` · `docs/peer-logs.md` |
 | changing Android phone-to-phone | It runs beside the computer session. Its screen is view-only. | `docs/android-peer.md` |
-| building on NixOS | | `docs/nixos.md` |
-| building the Windows installer on Linux | | `docs/build-windows-docker.md` |
-| writing a setup, troubleshooting, or privacy answer | Fork installs come from `github.com/alexfoxtm/TwinDesk`. The guide still mentions upstream channels; follow this file when they disagree. | `docs/guide/` · `SECURITY.md` · `PRIVACY.md` · `UPSTREAMS.md` |
+| writing a setup, troubleshooting, or privacy answer | Fork installs come from `github.com/alexfoxtm/TwinDesk`. | `docs/guide/` · `SECURITY.md` · `PRIVACY.md` · `UPSTREAMS.md` |
 | writing or running a test, or claiming something is verified | Use the command in `docs/tests.md`. Read the exit code from the log. Mark a coverage row existing only when a test in the tree asserts that rule. | `docs/tests.md` · the `test-harness` skill |
 | a product's screens, or a mock of one | Apply `ui-design`. | the `ui-design` skill |
 | reviewing a diff you did not write, or de-slopping | The session that wrote the code never reviews it. Use the reviewers in § 1.1. | the `code-review` skill · the `independent-review` skill |
@@ -107,7 +105,7 @@ There is no root `budgets.json` yet. Add one, and a copy of `check_budgets.py`, 
 
 ## 2.1 What it is
 
-TwinDesk is cross-platform device continuity for one desk: **macOS, iPhone, iPad, Android phones and foldables, Windows, Linux, Android TV, and Web.** Pair the devices, then turn on the features those devices may share: pointer and keyboard, screens, files, clipboard, notifications, and phone apps. This repository is **alexfoxtm's fork** of InukaAsith/TwinDesk (`github.com/alexfoxtm/TwinDesk`), GPL-3.0. Fork device identities, the embedded network, and Apple device support live here; it has two upstreams, InukaAsith/TwinDesk and 0xCodez/DuoDesk, and takes the better of the two for each area. The rules for that and the adopted commits are in `UPSTREAMS.md`; read its Rules before porting anything.
+TwinDesk is cross-platform device continuity for one desk: **macOS, iPhone, iPad, Android phones and foldables, Android TV, and Web.** Pair the devices, then turn on the features those devices may share: pointer and keyboard, screens, files, clipboard, notifications, and phone apps. This repository is **alexfoxtm's fork** of InukaAsith/TwinDesk (`github.com/alexfoxtm/TwinDesk`), GPL-3.0. Fork device identities, the embedded network, and Apple device support live here; it has two upstreams, InukaAsith/TwinDesk and 0xCodez/DuoDesk, and takes the better of the two for each area. The rules for that and the adopted commits are in `UPSTREAMS.md`; read its Rules before porting anything.
 
 ## 2.2 Shape
 

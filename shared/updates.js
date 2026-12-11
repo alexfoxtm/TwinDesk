@@ -187,8 +187,7 @@ class Updates {
     this.repo = repo;
     this.api = `https://api.github.com/repos/${repo}/releases/latest`;
     this.releasesPage = `https://github.com/${repo}/releases`;
-    // The Full KVM build is the one that carries shared/fullkvm (shared/edition.js), even with its module off.
-    this.full = opts.full != null ? !!opts.full : require('fs').existsSync(require('path').join(__dirname, 'fullkvm', 'svc-link.js'));
+    this.full = !!opts.full;
     this.getSettings = opts.getSettings;
     this.save = opts.save || (() => {});
     this.notify = opts.notify || (() => {});

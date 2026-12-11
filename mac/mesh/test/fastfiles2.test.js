@@ -10,7 +10,7 @@ const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
 const P = require('../../../shared/protocol.js');
-const { runTests } = require('../../../windows/mesh/test/lib/run.js');
+const { runTests } = require('./lib/run.js');
 const { node, close, waitFor, pair, linked } = require('./lib/mesh.js');
 
 const T = P.T;

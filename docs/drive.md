@@ -4,7 +4,7 @@ One folder kept the same on every device that turns it on, like a cloud drive wi
 device keeps a full copy, so it works offline. When two devices meet in a session, they swap what
 changed since they last met.
 
-It's in **File Sharing › TwinDesk Drive** on the Mac, Windows and Linux, in one-to-one mode and in
+It's in **File Sharing › TwinDesk Drive** on the Mac in Direct mode and in
 Multi-device. The folder is `~/TwinDesk Drive` unless you choose another one.
 
 ## Shared folders, each with its own devices
@@ -75,7 +75,7 @@ device in the middle (A meets B, later B meets C).
 - Names Windows can't hold (`a:b.txt`, `con.txt`, a trailing dot or space) are skipped on Windows
   and stay on the devices that can hold them. The card counts them. A skip never comes back as a
   deletion.
-- On the Mac and Windows, two names that differ only in case can't both exist, so the second one
+- On a case-insensitive Mac volume, two names that differ only in case can't both exist, so the second one
   is skipped there the same way.
 
 One queue (`_run`) handles every change, so a scan, a merge and a download never race. A file still

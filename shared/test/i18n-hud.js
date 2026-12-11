@@ -7,7 +7,7 @@ const vm = require('vm');
 const { EventEmitter } = require('events');
 const I18n = require('../i18n');
 const literal = 'Notes {me} {name} $& <b>raw</b>';
-for (const platform of ['windows', 'mac']) {
+for (const platform of ['mac']) {
   const nodes = new Map();
   let languageChange, message;
   const node = (id) => nodes.get(id) || nodes.set(id, { textContent: '', className: '', offsetWidth: 0, classList: { add() {}, remove() {}, toggle() {} } }).get(id);
@@ -29,7 +29,7 @@ for (const platform of ['windows', 'mac']) {
   message({ kind: 'home', text: { key: '{result}: they’re on the clipboard, paste them with {keys}', vars: { result: { key: 'Pasted {count} files', vars: { count: 2 } }, keys: 'Ctrl+V' } } });
   assert.equal(node('text').textContent, I18n.create('zh-CN').t('{result}: they’re on the clipboard, paste them with {keys}', { result: I18n.create('zh-CN').t('Pasted {count} files', { count: 2 }), keys: 'Ctrl+V' }));
 }
-for (const platform of ['windows', 'mac']) for (const preference of ['', 'en', 'zh-CN']) {
+for (const platform of ['mac']) for (const preference of ['', 'en', 'zh-CN']) {
   const file = path.join(__dirname, '../../', platform, 'hud.js');
   let loaded;
   class FakeWindow {
@@ -49,7 +49,7 @@ for (const platform of ['windows', 'mac']) for (const preference of ['', 'en', '
   assert.equal(loaded.query.language, preference || 'zh-CN', 'HUD startup resolves system/saved preference');
 }
 // Test real producer callbacks in isolation: no native helper, files, or network is started.
-for (const platform of ['windows', 'mac']) {
+for (const platform of ['mac']) {
   const file = path.join(__dirname, '../../', platform, 'fclip.js');
   const source = fs.readFileSync(file, 'utf8');
   const captures = [];
@@ -85,7 +85,7 @@ for (const platform of ['windows', 'mac']) {
     Module.prototype.require = origRequire;
   }
 }
-for (const platform of ['windows', 'mac']) for (const mesh of [false, true]) {
+for (const platform of ['mac']) for (const mesh of [false, true]) {
   const file = path.join(__dirname, '../../', platform, mesh ? 'mesh/main.js' : 'main.js');
   const source = fs.readFileSync(file, 'utf8');
   const captured = [];
