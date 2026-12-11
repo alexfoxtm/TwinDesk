@@ -3,8 +3,19 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const Module = require('node:module');
 const { test } = require('node:test');
-const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, restoreHistory } = require('../clipboard-history.js');
+const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
+
+const electronLoad = Module._load;
+Module._load = function (id, ...args) {
+  if (id === 'electron') return { clipboard: { readText: async () => '', writeText() {} } };
+  return electronLoad.call(this, id, ...args);
+};
+const { Clipboard } = require('../clipboard.js');
+const { Clip } = require('../mesh/clipboard.js');
+test.after(() => { Module._load = electronLoad; });
 
 const clip = (text, at, dir = 'out') => ({ text, at, dir, size: Buffer.byteLength(text) });
 const idOf = (item) => historyItemView(item, 300).historyId;
@@ -31,6 +42,40 @@ test('Recent keeps pins outside its normal cap and reuses a pin when the text is
   const unpinned = pinHistoryItem(trimmed, { id, pinned: false });
   assert.equal(unpinned[2].pinned, false);
   assert.deepEqual(texts(trimHistory(unpinned, 2)), ['newest', 'second']);
+});
+
+test('Clear drops unpinned rows and keeps pinned ones', () => {
+  const picture = { image: true, at: 5, dir: 'in', pinned: true, text: 'picture' };
+  const pinA = clip('pin a', 4);
+  const loose = clip('loose', 3);
+  const pinB = clip('pin b', 2);
+  const explicit = clip('explicit off', 1);
+  explicit.pinned = false;
+  let history = [picture, pinA, loose, pinB, explicit];
+  history = pinHistoryItem(history, { id: idOf(pinA), pinned: true });
+  history = pinHistoryItem(history, { id: idOf(pinB), pinned: true });
+  const kept = history.filter((item) => item.pinned);
+  assert.deepEqual(texts(kept), ['picture', 'pin a', 'pin b']);
+  const cleared = clearUnpinned(history);
+  assert.equal(history.length, 5);
+  assert.equal(cleared.length, kept.length);
+  kept.forEach((item, i) => assert.equal(cleared[i], item));
+  assert.deepEqual(clearUnpinned([]), []);
+
+  const direct = new Clipboard(new EventEmitter(), new EventEmitter(), () => ({ clipboard: { historySize: 2 } }));
+  const mesh = new Clip({
+    bus: { on() {}, onPeer() {}, connectedIds: () => [], selectedId: () => null, send() { return false; } },
+    mesh: { selfId: 'mac', peers: () => [], get() { return null; } },
+    getSettings: () => ({ clipboard: { historySize: 2, enabled: false } }),
+    clipboard: { readText: async () => '', writeText() {} },
+  });
+  mesh.away.destroy();
+  for (const board of [direct, mesh]) {
+    board.history = history.slice();
+    board.clearHistory();
+    assert.equal(board.history.length, kept.length);
+    kept.forEach((item, i) => assert.equal(board.history[i], item));
+  }
 });
 
 test('a twenty-first pin leaves the history unchanged', () => {

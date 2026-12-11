@@ -52,4 +52,9 @@ function restoreHistory(current, merged, size) {
   return trimHistory(merged.filter((h) => h.pinned || !pinnedText.has(h.text)), size);
 }
 
-module.exports = { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory };
+// Clear drops unpinned rows and keeps every pinned row, in the same order.
+function clearUnpinned(history) {
+  return history.filter((item) => item.pinned);
+}
+
+module.exports = { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };

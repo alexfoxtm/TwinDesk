@@ -14,7 +14,7 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures } = require('../../shared/clipimage.js');
-const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory } = require('../clipboard-history.js');
+const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 
@@ -498,7 +498,7 @@ class Clip extends EventEmitter {
   }
 
   clearHistory() {
-    this.history = [];
+    this.history = clearUnpinned(this.history);
     this._changed();
   }
 
