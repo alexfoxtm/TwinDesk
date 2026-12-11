@@ -1,9 +1,15 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,8 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowContentResolver
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.Random
 import java.util.concurrent.ExecutorService
 
@@ -74,6 +82,28 @@ class DropPictureTest {
 
     @Test fun anUnreadableUriWithNoDisplayNameIsNamedByItsFilename() = withCore { core ->
         core.drop.postFiles("*", listOf(Uri.parse("content://com.twindesk.test.absent/docs/gone.jpg")))
+        waitUntil { core.drop.note.isNotEmpty() }
+        assertEquals(tr("Couldn’t read {names}.", "names" to "gone.jpg"), core.drop.note)
+        assertTrue(core.drop.view().none { it.file != null })
+    }
+
+    @Test fun anUnreadableUriWithABlankDisplayNameIsNamedByItsFilename() = withCore { core ->
+        val authority = "com.twindesk.test.blankname"
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?) =
+                MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                    addRow(arrayOf<Any?>("", 0L))
+                }
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = throw FileNotFoundException(uri.toString())
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+        }
+        provider.attachInfo(core.ctx, ProviderInfo().apply { this.authority = authority })
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        core.drop.postFiles("*", listOf(Uri.parse("content://$authority/docs/gone.jpg")))
         waitUntil { core.drop.note.isNotEmpty() }
         assertEquals(tr("Couldn’t read {names}.", "names" to "gone.jpg"), core.drop.note)
         assertTrue(core.drop.view().none { it.file != null })

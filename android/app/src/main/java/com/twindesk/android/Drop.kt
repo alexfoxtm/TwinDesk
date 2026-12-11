@@ -504,10 +504,11 @@ class Drop(core: Core) : Feature(core) {
             for (u in uris.take(20)) {
                 if (!on || generation != epoch || !destination(to) || owner != null && !current(owner)) return@execute
                 val cr = core.ctx.contentResolver
-                // The provider's display name; with none, the filename the URI ends in.
+                // The provider's display name when it has text. A blank or whitespace name is not a name:
+                // it must not replace the filename the URI ends in.
                 var name = u.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"; var size = -1L
                 runCatching { cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) { name = c.getString(0) ?: name; size = c.getLong(1) }
+                    if (c.moveToFirst()) { name = c.getString(0)?.takeIf { it.isNotBlank() } ?: name; size = c.getLong(1) }
                 } }
                 var mime = runCatching { cr.getType(u) }.getOrNull() ?: Files.mimeOf(name)
                 // Over MAX_FILE only a picture goes on (as a JPEG that fits); anything else is too large.
