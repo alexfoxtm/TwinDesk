@@ -74,6 +74,40 @@ function functions(code) {
 // What a title that says "this {device}" passes to tr() on the phone.
 const PHONE = ', "device" to "phone"';
 
+// The index of the bracket that closes the one at i ( or {), skipping strings and comments.
+function close(code, i) {
+  const open = code[i], shut = open === '(' ? ')' : '}';
+  let depth = 0;
+  for (; i < code.length; i++) {
+    const c = code[i];
+    if (c === '"') { i = skipString(code, i); continue; }
+    if (c === '/' && code[i + 1] === '/') { i = code.indexOf('\n', i); if (i < 0) return code.length; continue; }
+    if (c === '/' && code[i + 1] === '*') { i = code.indexOf('*/', i) + 1; continue; }
+    if (c === open) depth++;
+    else if (c === shut && !--depth) return i;
+  }
+  return code.length;
+}
+
+// The title of the MacCard whose block holds index in a function body, or '' for none or an
+// untitled one.
+function cardAt(body, index) {
+  let card = '';
+  const re = /\bMacCard\s*(\(|\{)/g;
+  let m;
+  while ((m = re.exec(body))) {
+    let open, title = '';
+    if (m[1] === '{') open = m.index + m[0].length - 1;
+    else {
+      open = body.indexOf('{', close(body, m.index + m[0].length - 1));
+      title = trArg(body, m.index + m[0].length) || '';
+    }
+    if (open < 0) continue;
+    if (m.index < index && index < close(body, open)) card = title;
+  }
+  return card;
+}
+
 // The tr("...") literal at i, or null when the first argument is not one. `at`, when given, gets
 // the index just after the literal's closing quote.
 function trArg(body, i, at) {
@@ -99,6 +133,7 @@ function settings(already) {
   const roots = [...code.matchAll(/Tab\.([A-Za-z]+)\s*->\s*([A-Z][A-Za-z0-9]*)\(/g)].map((m) => [m[1], m[2]]);
   const seen = new Set(already);
   const out = [];
+  const walked = []; // [page, body] for every function each page reaches
   const add = (t, page, card, args = '') => {
     // {device} alone, filled with "phone" in the call itself, is a fixed word, not a device's name.
     const phone = args === PHONE && /^[^{]*\{device\}[^{]*$/.test(t);
@@ -116,6 +151,7 @@ function settings(already) {
       visited.add(f);
       if (page === 'Overview' && CONNECTION_ONLY.has(f)) continue;
       const body = fns[f];
+      walked.push([page, body]);
       let card = '';
       const re = /\b(MacCard|SwitchRow|MacRow)\s*(\(|\{)/g;
       let m;
@@ -131,9 +167,17 @@ function settings(already) {
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
-  // A connection label the walk did not meet as a card or row title (a row's hint, a Note) is still
-  // what Connection says about the link, so file it there rather than leave it unfindable.
-  for (const t of CONNECTION_LABELS) if (!seen.has(t)) add(t, 'Connection', '');
+  // A connection label the walk did not meet as a card or row title (a row's hint, a Note) goes on
+  // the page whose code shows it, under the card that holds it there. A label no page reaches is
+  // left out: being somewhere in the sources is not the same as being on a page.
+  for (const t of CONNECTION_LABELS) {
+    if (seen.has(t)) continue;
+    const lit = 'tr(' + JSON.stringify(t) + ')';
+    const hits = walked.filter(([, body]) => body.includes(lit));
+    if (!hits.length) continue;
+    const [page, body] = hits.find(([p]) => p === 'Connection') || hits[0];
+    add(t, page, cardAt(body, body.indexOf(lit)));
+  }
   return out;
 }
 

@@ -90,6 +90,11 @@ for (const e of S.forApp('ios')) assert.ok(cases.has(e.id), `ios: no Page .${e.i
     assert.ok(!generated.includes(line(en, 'Pairing with {name}', 'Connection')), `${en} kept Pairing with {name}`);
     assert.ok(!generated.includes(line(en, 'Pairing with {name}', 'Overview')), `${en} kept Pairing with {name}`);
   }
+  // A row's hint and a Note are not titles: each is filed on the page that shows it, never Connection.
+  for (const [en, page] of [['Connected over USB', 'General'], ['Connected by USB, the fastest connection for games.', 'Remote']]) {
+    const pages = generated.split('\n').filter((l) => l.startsWith(`        Entry(${JSON.stringify(en)},`)).map((l) => l.match(/, "([^"]+)", ""\),$/)[1]);
+    assert.deepStrictEqual(pages, [page], `${en}: expected only page ${page}`);
+  }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
   // A title with a device's name in it ({name}) is still not a setting to look for.
   assert.ok(generated.includes('        Entry("Send from this {device}", { tr("Send from this {device}", "device" to "phone") }, "Sharing", "Rezume", ""),'), 'ReZume’s send switch left phone search');

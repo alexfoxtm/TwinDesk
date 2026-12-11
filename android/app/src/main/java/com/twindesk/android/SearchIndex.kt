@@ -256,8 +256,8 @@ object SearchIndex {
         Entry("Update from your Mac", { tr("Update from your Mac") }, "", "About", ""),
         Entry("Screen", { tr("Screen") }, "", "Overview", ""),
         Entry("Messages", { tr("Messages") }, "", "Overview", ""),
-        Entry("Connected over USB", { tr("Connected over USB") }, "", "Connection", ""),
-        Entry("Connected by USB, the fastest connection for games.", { tr("Connected by USB, the fastest connection for games.") }, "", "Connection", ""),
+        Entry("Connected over USB", { tr("Connected over USB") }, "Paired computers", "General", ""),
+        Entry("Connected by USB, the fastest connection for games.", { tr("Connected by USB, the fastest connection for games.") }, "", "Remote", ""),
     )
 
     val SYN = mapOf(
