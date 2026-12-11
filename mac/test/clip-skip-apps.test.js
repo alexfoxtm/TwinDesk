@@ -63,13 +63,21 @@ function directSetup({ skipApps = [], mode = 'instant', holdInfo = 0, connected 
     },
   });
   const settings = { clipboard: { enabled: true, send: true, receive: true, mode, skipConcealed: true, skipApps, maxKB: 256, historySize: 20, ...(queue === undefined ? {} : { queue }) } };
-  const clip = new Clipboard(server, helper, () => settings);
+  const pair = {};
+  const clip = new Clipboard(server, helper, () => settings, (peer) => peer === ctx ? pair : null);
   const seen = (n, front, extra) => {
     info = { changeCount: n, remote: false, concealed: !!extra?.concealed };
     helper.emit('event', 'clipboard', copy(n, front, extra));
   };
+  const pairAndDisconnect = () => {
+    server.current = ctx;
+    server.emit('client', ctx);
+    server.current = null;
+    server.emit('closed', ctx);
+  };
   return {
-    clip, seen, sent, settings, watches, connect: () => { server.current = ctx; }, infoCalls: () => infoCalls,
+    clip, seen, sent, settings, watches, pairAndDisconnect,
+    connect: () => { server.current = ctx; }, infoCalls: () => infoCalls,
     releaseInfo: () => { const release = releaseInfo; releaseInfo = null; if (release) release(); },
     sentTexts: () => sent.filter((m) => m.t === P.T.CLIP).map((m) => m.text),
   };
@@ -299,6 +307,21 @@ test('Direct: a copy from an app already in front on the previous tick is still 
   await s.clip.sendIfChanged('request');
   assert.deepEqual(s.sentTexts(), ['hello']);
   assert.equal(s.clip.history.length, 1);
+});
+
+test('Direct: Queue while away skips a front-app switch and keeps a stable allowed copy', async () => {
+  const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: true });
+  s.pairAndDisconnect();
+
+  clipText = 'copy between apps';
+  s.seen(55, 'com.b', { frontBefore: 'com.a' });
+  await settle();
+  assert.equal(s.clip.queue.size, 0, 'a copy between apps leaves the queue empty');
+
+  clipText = 'copy from a stable app';
+  s.seen(56, 'com.b', { frontBefore: 'com.b' });
+  await settle();
+  assert.deepEqual(s.clip.queue.take()?.items.map(({ text }) => text), ['copy from a stable app']);
 });
 
 test('Direct: a switch between two allowed apps leaves the copy unattributed', async () => {
