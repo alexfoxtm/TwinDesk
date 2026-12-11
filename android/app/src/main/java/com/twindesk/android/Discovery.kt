@@ -80,7 +80,11 @@ class Discovery(
     @Volatile var lanBlocked = false
         private set
     @Volatile private var sock: DatagramSocket? = null
-    @Volatile private var running = false
+    // True only while start() has not been matched by stop(). An empty list() is also what a
+    // scan that is not looking returns (USB cable only stops it). Callers that warn about a
+    // missing computer must read this, or a cable-only session looks the same as "not on Wi-Fi".
+    @Volatile var running = false
+        private set
     private var lock: WifiManager.MulticastLock? = null
     @Volatile private var screenOn = true
     private var screenWatch: BroadcastReceiver? = null
