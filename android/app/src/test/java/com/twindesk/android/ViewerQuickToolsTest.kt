@@ -1,7 +1,8 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The Mac viewer toolbar's one-tap tools: Fill, Fit and Actual size, and previous / next desktop, each one
 // action from the toolbar's one row while they fit, otherwise in View options and More
-// (MacViewerToolbar.kt draws ViewerQuickTools.tools on the row ViewerQuickTools.row plans).
+// (MacViewerToolbar.kt draws ViewerQuickTools.tools on the row ViewerQuickTools.row plans). Also the two
+// Screen-page switches: a group switched off is planned as one that did not fit, never removed.
 package com.twindesk.android
 
 import org.junit.Assert.assertEquals
@@ -52,9 +53,15 @@ class ViewerQuickToolsTest {
     private val english = mapOf("fill" to 48f, "fit" to 48f, "actual" to 58f)
     private val german = mapOf("fill" to 92f, "fit" to 95f, "actual" to 58f)
     private val wide = mapOf("fill" to 64f, "fit" to 56f, "actual" to 96f)
-    private fun row(pane: Float, labels: Map<String, Float> = english, buttons: Int = 5, line: List<QuickTool> = tools()) =
+    private fun row(pane: Float, labels: Map<String, Float> = english, buttons: Int = 5, line: List<QuickTool> = tools(),
+                    onRow: Set<String> = allowed()) =
         ViewerQuickTools.row(line, ViewerQuickTools.room(pane, buttons), { labels[it.id] ?: ViewerQuickTools.TOOL_DP },
-            ViewerQuickTools.GROUP_GAP_DP)
+            ViewerQuickTools.GROUP_GAP_DP, onRow)
+
+    // The Screen page's two switches, read the way ViewerActivity reads Store: `off` is saved false,
+    // every other key answers its default.
+    private fun saved(vararg off: String) = { key: String, default: Boolean -> if (key in off) false else default }
+    private fun allowed(vararg off: String) = ViewerQuickTools.allowed(saved(*off))
     private fun used(row: QuickRow, labels: Map<String, Float>): Float {
         val groups = row.inline.map { it.id in ViewerQuickTools.scalePresets }.distinct().size
         return row.inline.sumOf { (labels[it.id] ?: ViewerQuickTools.TOOL_DP).toDouble() }.toFloat() +
@@ -122,5 +129,86 @@ class ViewerQuickToolsTest {
         val presetsOnly = row(unfolded, line = tools(spaces = false))
         assertEquals(listOf("fill", "fit", "actual"), presetsOnly.inline.map { it.id })
         assertFalse(presetsOnly.spacesInMenu)
+    }
+
+    @Test
+    fun nothingSavedKeepsTodaysRow() {
+        // Both switches on: the same set row() had before the Screen page could change it.
+        assertEquals(setOf(ViewerQuickTools.GROUP_SCALE, ViewerQuickTools.GROUP_SPACES), allowed())
+        val r = row(unfolded)
+        assertEquals(listOf("fill", "fit", "actual", "prev", "next"), r.inline.map { it.id })
+        assertFalse(r.scaleInMenu)
+        assertFalse(r.spacesInMenu)
+    }
+
+    @Test
+    fun aSavedOffIsReadByItsKey() {
+        assertEquals(setOf(ViewerQuickTools.GROUP_SPACES), allowed(ViewerQuickTools.BAR_PRESETS))
+        assertEquals(setOf(ViewerQuickTools.GROUP_SCALE), allowed(ViewerQuickTools.BAR_DESKTOPS))
+        // Unfolded, English: each key takes only its own group off the row.
+        assertEquals(listOf("prev", "next"), row(unfolded, onRow = allowed(ViewerQuickTools.BAR_PRESETS)).inline.map { it.id })
+        assertEquals(listOf("fill", "fit", "actual"), row(unfolded, onRow = allowed(ViewerQuickTools.BAR_DESKTOPS)).inline.map { it.id })
+    }
+
+    @Test
+    fun aGroupTakenOffTheRowGoesToItsMenuNeverAway() {
+        val presetsOff = row(unfolded, onRow = allowed(ViewerQuickTools.BAR_PRESETS))
+        assertEquals(listOf("prev", "next"), presetsOff.inline.map { it.id })
+        assertTrue("presets wait in View options or More", presetsOff.scaleInMenu)
+        assertFalse(presetsOff.spacesInMenu)
+        val desktopsOff = row(unfolded, onRow = allowed(ViewerQuickTools.BAR_DESKTOPS))
+        assertEquals(listOf("fill", "fit", "actual"), desktopsOff.inline.map { it.id })
+        assertFalse(desktopsOff.scaleInMenu)
+        assertTrue("desktops wait in More or Displays & desktops", desktopsOff.spacesInMenu)
+        val bothOff = row(unfolded, onRow = allowed(ViewerQuickTools.BAR_PRESETS, ViewerQuickTools.BAR_DESKTOPS))
+        assertEquals(emptyList<String>(), bothOff.inline.map { it.id })
+        assertTrue(bothOff.scaleInMenu)
+        assertTrue(bothOff.spacesInMenu)
+    }
+
+    @Test
+    fun theOtherGroupGetsTheRoom() {
+        // Unfolded in German the presets win the row and the arrows spill; switched off, the arrows fit.
+        assertTrue(row(unfolded, german).spacesInMenu)
+        val presetsOff = row(unfolded, german, onRow = allowed(ViewerQuickTools.BAR_PRESETS))
+        assertEquals(listOf("prev", "next"), presetsOff.inline.map { it.id })
+        assertFalse(presetsOff.spacesInMenu)
+        assertTrue(presetsOff.scaleInMenu)
+    }
+
+    @Test
+    fun aChoiceNeverShowsWhatThisViewerCannotDo() {
+        val sets = listOf(allowed(), allowed(ViewerQuickTools.BAR_PRESETS), allowed(ViewerQuickTools.BAR_DESKTOPS),
+            allowed(ViewerQuickTools.BAR_PRESETS, ViewerQuickTools.BAR_DESKTOPS))
+        for (line in listOf(tools(canScale = false), tools(spaces = false), tools(canScale = false, spaces = false))) for (onRow in sets) {
+            val r = row(unfolded, line = line, onRow = onRow)
+            if (line.none { it.id in ViewerQuickTools.scalePresets }) {
+                assertTrue(r.inline.none { it.id in ViewerQuickTools.scalePresets })
+                assertFalse(r.scaleInMenu)
+            }
+            if (line.none { it.id !in ViewerQuickTools.scalePresets }) {
+                assertTrue(r.inline.none { it.id !in ViewerQuickTools.scalePresets })
+                assertFalse(r.spacesInMenu)
+            }
+        }
+    }
+
+    @Test
+    fun everySavedSetStaysInsideTheRowAndLosesNothing() {
+        val sets = listOf(allowed(), allowed(ViewerQuickTools.BAR_PRESETS), allowed(ViewerQuickTools.BAR_DESKTOPS),
+            allowed(ViewerQuickTools.BAR_PRESETS, ViewerQuickTools.BAR_DESKTOPS))
+        for (onRow in sets) for (labels in listOf(english, german, wide)) for (buttons in 3..5) for (pane in 260..1100) {
+            val r = row(pane.toFloat(), labels, buttons, onRow = onRow)
+            val room = ViewerQuickTools.room(pane.toFloat(), buttons)
+            assertTrue("pane $pane, $buttons buttons", used(r, labels) <= maxOf(room, 0f))
+            for (group in listOf(ViewerQuickTools.GROUP_SCALE, ViewerQuickTools.GROUP_SPACES)) {
+                val ids = if (group == ViewerQuickTools.GROUP_SCALE) ViewerQuickTools.scalePresets else listOf("prev", "next")
+                val inline = r.inline.any { it.id in ids }
+                val inMenu = if (group == ViewerQuickTools.GROUP_SCALE) r.scaleInMenu else r.spacesInMenu
+                // Present in tools(): exactly one of the row and its menu, never neither and never both.
+                assertTrue("$group at pane $pane is on the row or in its menu", inline != inMenu)
+                if (group !in onRow) assertFalse("$group is off but inline at pane $pane", inline)
+            }
+        }
     }
 }

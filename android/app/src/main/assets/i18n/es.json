@@ -1691,5 +1691,10 @@
   "Show Dock": "Mostrar Dock",
   "Hide Dock": "Ocultar Dock",
   "Reverse touchpad scrolling": "Invertir desplazamiento del touchpad",
-  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Desplazarse al revés: al bajar los dedos se baja, como con la rueda del ratón"
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Desplazarse al revés: al bajar los dedos se baja, como con la rueda del ratón",
+  "Fill, Fit and Actual size": "Rellenar, Ajustar y Tamaño real",
+  "One tap away when the bar has room. Off: under View options or More": "A un toque cuando la barra tiene espacio. Desactivado: en Opciones de visualización o Más",
+  "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "A un toque cuando la barra tiene espacio y el Mac permite que este teléfono cambie de escritorio. Desactivado: en Más o Pantallas y escritorios",
+  "Previous and next desktop": "Escritorio anterior y siguiente",
+  "Viewer controls": "Controles del visor"
 }

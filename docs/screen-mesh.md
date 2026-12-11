@@ -170,6 +170,7 @@ gives it an app display).
   away while sharing a Mac's screen: in the iOS bar, and on Android's one-row toolbar (Fill, Fit, 100%)
   when the pane has room for them, otherwise in View options (More when View options is not there). The
   choice is saved on the device (`screen.viewScale`); an app that sends no `viewScale` keeps viewer.js's Fit.
+  Android's Screen page can also keep the presets off that row (`screen.bar.presets`, on by default).
 - **The viewer's pointer overlay** (`shared/viewer-pointer.js`, `viewer.js`, `mac/pointer-feed.js`): while a
   phone or tablet viewer says its picture fills the screen (`screen.policy full`), the Mac sends its
   pointer as pointer-only `screen.state` updates, normalized to the display that viewer is shown (20 a
@@ -186,7 +187,11 @@ gives it an app display).
   button: the presets into View options (More without it), previous / next desktop into More (into the
   Displays & desktops menu when the Dock is not in use). On the Galaxy Z Fold unfolded (752 dp) all of
   them fit in English; on its cover (360 dp) the row holds the name and the five buttons. Buttons stay
-  48 dp. A desktop note under the bar is as wide as the bar.
+  48 dp. A desktop note under the bar is as wide as the bar. The Screen page's Viewer controls card has
+  one switch per group (`screen.bar.presets`, `screen.bar.desktops`, both on when nothing is saved): a
+  group switched off goes to that same menu, exactly as one that did not fit, and the other group can
+  take the room it frees. The switches only narrow the row; the viewer's own gates still decide what
+  exists.
 - **The keyboard after a tap in a Mac text field** (`mac/input.js` `textFocus`, mac-helper `TextFocus.swift`,
   `ios/TwinDesk/Core/TextFocus.swift`): after injecting a tap the Mac waits 150 ms, asks its helper whether
   a text field is focused (by its accessibility role only, never its text) and sends that viewer

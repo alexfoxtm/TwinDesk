@@ -1681,6 +1681,18 @@ private fun ScreenPage(core: Core, v: Int) {
         SwitchRow(tr("Play the computer's sound"), tr("Along with the screen"), core.store.flag("screen.sound", false)) { s.setOpt("screen.sound", it) }
         SwitchRow(tr("Smooth"), tr("Smoother playback with about one frame of added delay"), core.store.flag("screen.smooth", false)) { s.setOpt("screen.smooth", it) }
     }
+    // The Mac viewer's one-row toolbar: which quick-tool groups may take the row. Both on when nothing
+    // is saved. Off only narrows the row: the viewer's own gates still decide what exists, and the group
+    // waits in the menu it already spills into (ViewerQuickTools.row).
+    if (core.host?.os == "mac") MacCard(tr("Viewer controls")) {
+        @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
+        SwitchRow(tr("Fill, Fit and Actual size"), tr("One tap away when the bar has room. Off: under View options or More"), core.store.flag(ViewerQuickTools.BAR_PRESETS, true), first = true) {
+            core.store.setFlag(ViewerQuickTools.BAR_PRESETS, it); core.changed()
+        }
+        SwitchRow(tr("Previous and next desktop"), tr("One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops"), core.store.flag(ViewerQuickTools.BAR_DESKTOPS, true)) {
+            core.store.setFlag(ViewerQuickTools.BAR_DESKTOPS, it); core.changed()
+        }
+    }
 }
 
 @Composable

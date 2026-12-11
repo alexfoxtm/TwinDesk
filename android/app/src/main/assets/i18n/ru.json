@@ -1691,5 +1691,10 @@
   "Show Dock": "Показать Dock",
   "Hide Dock": "Скрыть Dock",
   "Reverse touchpad scrolling": "Обратная прокрутка тачпада",
-  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Прокрутка в другую сторону: пальцы вниз — прокрутка вниз, как колёсиком мыши"
+  "Scroll the other way: fingers down scroll down, as a mouse wheel": "Прокрутка в другую сторону: пальцы вниз — прокрутка вниз, как колёсиком мыши",
+  "Fill, Fit and Actual size": "Заполнить, вписать и фактический размер",
+  "One tap away when the bar has room. Off: under View options or More": "В одно касание, когда на панели есть место. Выкл.: в «Параметры просмотра» или «Ещё»",
+  "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "В одно касание, когда на панели есть место и Mac разрешает этому телефону переключать рабочие столы. Выкл.: в «Ещё» или «Дисплеи и рабочие столы»",
+  "Previous and next desktop": "Предыдущий и следующий рабочий стол",
+  "Viewer controls": "Элементы управления просмотром"
 }
