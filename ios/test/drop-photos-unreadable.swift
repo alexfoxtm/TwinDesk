@@ -1,5 +1,6 @@
 // TwinDesk — GPL-3.0, see LICENSE.
-// The Photos picker must not post a non-plain picture when the JPEG encoder returns nil.
+// A non-plain picture the JPEG encoder rejects posts nothing; a video keeps the parent's
+// behavior (posted as is at or under the limit, too large above).
 // Compiled with the production DropPhotos body: swiftc ios/TwinDesk/Core/DropPhotos.swift
 // ios/test/drop-photos-unreadable.swift -o /tmp/drop-photos && /tmp/drop-photos
 import Foundation
@@ -49,5 +50,13 @@ struct DropPhotosUnreadableTests {
         // A picture the encoder accepts is still posted as a JPEG.
         let converted = DropPhotos.prepared(ext: "heic", data: big, maxFile: maxFile, jpeg: { _ in tinyJpeg })
         check("convertiblePostsJpeg", converted.data == tinyJpeg && converted.tooBig == false && converted.ext == "jpg")
+
+        // A video keeps the parent's behavior: posted as is at or under the limit.
+        let mov = DropPhotos.prepared(ext: "mov", data: small, maxFile: maxFile, jpeg: nilJpeg)
+        check("videoUnderLimitStays", mov.data == small && mov.tooBig == false && mov.ext == "mov")
+
+        // A video over the limit is too large, not couldn't-read.
+        let movBig = DropPhotos.prepared(ext: "mov", data: big, maxFile: maxFile, jpeg: nilJpeg)
+        check("videoOverLimitIsTooLarge", movBig.data == nil && movBig.tooBig == true && movBig.ext == "mov")
     }
 }

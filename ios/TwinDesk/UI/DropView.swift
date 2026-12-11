@@ -140,9 +140,9 @@ struct DropView: View {
             Task {
                 var out: [(String, Data?, Bool)] = []
                 for (i, p) in list.enumerated() {
-                    var ext = p.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+                    let ext = p.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
                     // Not read (still in iCloud and not downloaded, say): said so (#448), not left out without a word.
-                    guard var d = try? await p.loadTransferable(type: Data.self) else { out.append(("Photo \(i + 1).\(ext)", nil, false)); continue }
+                    guard let d = try? await p.loadTransferable(type: Data.self) else { out.append(("Photo \(i + 1).\(ext)", nil, false)); continue }
                     // An iPhone's photos are HEIC, and a 48 MP one is often over 5 MB: a JPEG every computer shows, made to fit.
                     let ready = DropPhotos.prepared(ext: ext, data: d, maxFile: Drop.maxFile, jpeg: Drop.jpeg)
                     out.append(("Photo \(i + 1).\(ready.ext)", ready.data, ready.tooBig))
