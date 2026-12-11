@@ -107,6 +107,7 @@ class PhoneHub extends EventEmitter {
     this.muted = false;
     this.pulled = false; // this call was already moved here or to the phone on purpose
     this.hadHere = false; // this offhook call already had its sound on this computer
+    this.offhookRun = 0; // goes up each time a call goes off-hook: the call-start timer acts only for the run it was set in
     this.phoneSession = 0;
 
     server.on('client', (ctx) => isPhone(ctx) && this.started());
@@ -575,13 +576,15 @@ class PhoneHub extends EventEmitter {
     // on itself when the call started there), unless it was sent to the phone during this call.
     // Once the sound has reached here for this call, a later phone-side close (handset/speaker)
     // must not pull it back: the person left it on the phone on purpose.
+    // A later report for the same call (the number arriving) keeps the timer, and a timer set for
+    // an earlier call or an earlier phone session does nothing.
     if (st === 'offhook' && (!was || was.state !== 'offhook')) {
       this.pulled = false;
       this.hadHere = !!(this.audio && this.audio.view && this.audio.view.here);
-      const startedCall = this.call;
+      const run = ++this.offhookRun;
       setTimeout(() => {
         const v = this.audio && this.audio.view;
-        if (!this.call || this.call !== startedCall || this.call.state !== 'offhook' || this.pulled || this.hadHere || !v || v.state !== 'ready' || v.here || v.canMove === false) return;
+        if (!this.call || run !== this.offhookRun || this.call.state !== 'offhook' || this.pulled || this.hadHere || !v || v.state !== 'ready' || v.here || v.canMove === false) return;
         this.pulled = true;
         this.audio.transfer(true);
       }, 1200);
