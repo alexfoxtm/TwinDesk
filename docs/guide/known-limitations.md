@@ -25,7 +25,10 @@ issue when there is one.
 ## Mac
 
 - **Notarization.** The DMG isn't notarized, so Gatekeeper asks once (#75).
-- **Notification pop-up pause.** A TwinDesk notification pop-up that stays open keeps the computer's media paused until that window closes, including a Reply left open and a progress notification that has not finished, with no time limit on that pause.
+- **Notification pop-up pause.** While Calls › Pause is on, a TwinDesk pop-up for a
+  notification that sounded on the phone keeps the computer's media paused until that
+  window closes. A Reply left open and a progress notification that has not finished stay
+  in that pause. There is no time limit. A silent pop-up does not pause media.
 
 ## Linux
 
