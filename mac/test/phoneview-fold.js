@@ -40,10 +40,10 @@ Module._load = function (name, ...args) {
 const { PhoneViews } = require('../phoneview.js');
 after(() => { Module._load = realLoad; });
 
-function fixture() {
+function fixture({ reset = true } = {}) {
   // PhoneViews keeps the ipcMain it got at require time (mac/phoneview.js:18), so a new object
   // here would not reach it: clear the one it holds, so no listener carries over between fixtures.
-  electron.ipcMain.removeAllListeners();
+  if (reset) electron.ipcMain.removeAllListeners();
   const socket = { readyState: 1 };
   const peer = { os: 'android', authed: true, deviceId: 'fold', conn: socket };
   const server = Object.assign(new EventEmitter(), { current: peer });
@@ -56,13 +56,14 @@ function fixture() {
   const views = new PhoneViews({ bridge, phone, server, getSettings: () => settings });
   const bounds = { x: 10, y: 20, width: 400, height: 760 };
   const win = {
-    isDestroyed: () => false, isFullScreen: () => false, isMaximized: () => false,
+    isDestroyed: () => false, isFullScreen: () => false, isMaximized: () => false, close() {},
+    webContents: new EventEmitter(),
     getBounds: () => ({ ...bounds }), setBounds: (next) => Object.assign(bounds, next),
   };
   const resizes = [];
   const session = { serial: bridge.serial, closed: false, resizeDisplay: (...size) => resizes.push(size) };
   const view = {
-    kind: 'app', win, session, size: { width: 800, height: 1440 }, stage: { w: 400, h: 720 },
+    id: 1, kind: 'app', win, session, size: { width: 800, height: 1440 }, stage: { w: 400, h: 720 },
     phoneAspect: 1080 / 2424, appPhoneOwner: { id: peer.deviceId, socket, serial: bridge.serial },
   };
   views.views.set(1, view);
@@ -232,4 +233,28 @@ test('stale sockets, other phones and stopped streams cannot reshape the app', (
   f.bridge.serial = 'replacement-serial';
   f.info(inner);
   assert.deepEqual([f.bounds.width, f.bounds.height], [400, 760]);
+});
+
+test('terminal shutdown removes only its own ipc callbacks', () => {
+  const retired = fixture();
+  const live = fixture({ reset: false }); // the shared ipcMain now has both instances' callbacks
+  const count = (name) => electron.ipcMain.listenerCount(name);
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [2, 2]);
+  const got = [];
+  retired.views._input = (v, m) => got.push(['retired', v.id, m]);
+  live.views._input = (v, m) => got.push(['live', v.id, m]);
+  retired.views.saver.handle = () => false;
+  live.views.saver.handle = () => false;
+  retired.views.shutdown();
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]);
+  retired.views.shutdown(); // a second terminal call must not take the live instance's
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [1, 1]);
+  electron.ipcMain.emit('phoneview:in', { sender: retired.view.win.webContents }, { t: 'fixture' });
+  assert.deepEqual(got, []);
+  electron.ipcMain.emit('phoneview:in', { sender: live.view.win.webContents }, { t: 'fixture' });
+  assert.deepEqual(got, [['live', 1, { t: 'fixture' }]]);
+  electron.ipcMain.emit('phoneview:in', { sender: new EventEmitter() }, { t: 'other' });
+  assert.deepEqual(got, [['live', 1, { t: 'fixture' }]]);
+  live.views.shutdown();
+  assert.deepEqual([count('phoneview:in'), count('phoneview:drop')], [0, 0]);
 });
