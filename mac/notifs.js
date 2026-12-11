@@ -350,7 +350,7 @@ class Notifs extends EventEmitter {
     const how = present(this, item, m, { from: peer, code, icon: m.icon || this.historyIcons.get(item.app), otpId: otpOffer ? otpOffer.id : '', autoCopy: !isPhoneSource });
     if (how === 'popup') {
       this.shown++;
-      if (m.sounded === true) this._holdPopupSound(item.id);
+      if (m.sounded === true) this._holdPopupSound(item);
       return void this.emit('change');
     }
     if (how !== 'native' || !Notification.isSupported()) return void this.emit('change');
@@ -401,11 +401,7 @@ class Notifs extends EventEmitter {
     n.on('failed', () => {
       this.nativeFailure = true;
       void this.nativePermission.refresh();
-      if (n.tdSoundHeld) {
-        n.tdSoundHeld = false;
-        if (soundTimer) { try { clearTimeout(soundTimer); } catch (_) { /* already fired */ } soundTimer = null; }
-        this._noteSoundGone(item.id);
-      }
+      drop(); // never shown: out of live, and its hold and timer go once, as on close
       this.emit('change');
     });
     n.on('click', () => this.emit('click', { app: str(m.app, 200), appName }));
@@ -444,61 +440,38 @@ class Notifs extends EventEmitter {
     this.emit('sound-gone', id);
   }
 
-  // A sounding TwinDesk pop-up holds media quiet while its window is up, the same as a
-  // system toast: pause while visible, resume when it closes. One hold per visible window,
-  // so an in-place update adds none and each close releases one. A 60 s timer frees a
-  // missed close, like a toast's.
-  _holdPopupSound(id) {
-    id = str(id, 200);
-    if (!id || !this.pop) return;
+  // A sounding TwinDesk pop-up holds media quiet for as long as its window is up: hovered, with
+  // Reply open, or waiting out its own display timer (shared/notifpop.js _arm). The hold is a
+  // flag on that window's own record in pop.wins, never a count kept by id, so only the window
+  // that took it can give it back: a late second _close of an old record (Use code's 450 ms
+  // close) finds its flag already down and leaves a newer window with the same id alone. An
+  // update in place finds the flag up and adds nothing. No timer releases it: unlike a system
+  // toast, every way this window goes is seen here, through NotifPop._close or the window's
+  // own 'closed' (Cmd+W with Reply open).
+  _holdPopupSound(item) {
+    const pop = this.pop;
+    if (!pop || !Array.isArray(pop.wins)) return;
+    const w = pop.wins.find((x) => x && x.item === item); // the window showing this very post
+    if (!w || w.tdSoundHeld) return; // not shown (closed while it filled), or changed in place
     this._hookPopupClose();
-    if (!this._popupSound) this._popupSound = new Map();
-    if (!this._popupTimers) this._popupTimers = new Map();
-    const wins = Array.isArray(this.pop.wins) ? this.pop.wins.filter((w) => w && w.id === id).length : 1;
-    const held = this._popupSound.get(id) || 0;
-    if (wins <= held) return; // the same window updated in place: no new hold
-    for (let i = held; i < wins; i++) {
-      this._noteSoundShown(id);
-      const t = setTimeout(() => this._releasePopupTimer(id, t), 60000);
-      if (t && t.unref) t.unref();
-      const arr = this._popupTimers.get(id) || [];
-      arr.push(t);
-      this._popupTimers.set(id, arr);
-    }
-    this._popupSound.set(id, wins);
+    w.tdSoundHeld = true;
+    this._noteSoundShown(w.id);
+    if (w.win && typeof w.win.on === 'function') w.win.on('closed', () => this._releasePopupSound(w));
   }
 
-  _releasePopupTimer(id, t) {
-    const arr = this._popupTimers ? this._popupTimers.get(id) : null;
-    if (arr) {
-      const i = arr.indexOf(t);
-      if (i >= 0) arr.splice(i, 1);
-      if (!arr.length) this._popupTimers.delete(id);
-    }
-    if (!this._popupSound || !(this._popupSound.get(id) || 0)) return;
-    this._popupSound.set(id, this._popupSound.get(id) - 1);
-    if (!this._popupSound.get(id)) this._popupSound.delete(id);
-    try { this._noteSoundGone(id); } catch (_) { /* never block */ }
+  _releasePopupSound(w) {
+    if (!w || !w.tdSoundHeld) return;
+    w.tdSoundHeld = false;
+    try { this._noteSoundGone(w.id); } catch (_) { /* never block closing */ }
   }
 
   _hookPopupClose() {
     const pop = this.pop;
-    if (!pop || pop._soundHooked) return;
+    if (!pop || pop._soundHooked || typeof pop._close !== 'function') return;
     pop._soundHooked = true;
     const origClose = pop._close.bind(pop);
     pop._close = (w) => {
-      const wid = w && typeof w.id === 'string' ? w.id : '';
-      const had = !!(wid && this._popupSound && (this._popupSound.get(wid) || 0) > 0);
-      try { origClose(w); } finally {
-        if (!had) return;
-        const arr = this._popupTimers ? this._popupTimers.get(wid) : null;
-        let t = null;
-        if (arr && arr.length) { t = arr.shift(); if (!arr.length) this._popupTimers.delete(wid); }
-        if (t) { try { clearTimeout(t); } catch (_) { /* already fired */ } }
-        this._popupSound.set(wid, this._popupSound.get(wid) - 1);
-        if (!this._popupSound.get(wid)) this._popupSound.delete(wid);
-        try { this._noteSoundGone(wid); } catch (_) { /* never block closing */ }
-      }
+      try { origClose(w); } finally { this._releasePopupSound(w); }
     };
   }
 
