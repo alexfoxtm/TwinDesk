@@ -237,6 +237,7 @@ class Notifs extends EventEmitter {
     if (this.guard.repeat('in', m.app, m.title, m.body, noticeScope(m, r.msg.o))) return; // a repeat of what was just shown
     this._seen(r.msg.o || from, m); // the apps each device sends, for Who shares what › Notifications
     if (hidden(this, m, r.msg.o || from)) return; // an app set to Hide (Notifications, or from that device): not kept either
+    if (m.sounded === true) this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
     const origin = this._nameOf(r.msg.o, m.on, from);
     const appName = str(m.appName, 100);
     // The recent ones, for Overview and Messages' chat apps; buttons and Reply go back to the device.
