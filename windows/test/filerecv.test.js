@@ -445,6 +445,133 @@ for (const [label, Receiver] of [['Windows', FileRecv], ['Linux', LinuxFileRecv]
     assert.equal(g.sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === 'next').resume, undefined, 'no device id on either side');
   });
 
+  test(`${label}: backup progress has its own slot and regular batches keep the popup`, async (t) => {
+    const f = fixture(t, Receiver);
+    const popup = [], backup = [];
+    const route = {};
+    f.link.outbound = () => route;
+    f.recv.onBatchProgress = (b) => popup.push(b.got);
+    f.recv.onBackupProgress = (b) => backup.push(b.got);
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.offer('f1', 'one.jpg', 3, { drop: 'backup', batch: 'bk', count: 1, bytes: 3 });
+    f.chunk('f1', Buffer.from('a'));
+    f.chunk('f1', Buffer.from('bc'), 1);
+    await tick();
+    assert.deepEqual(popup, [], 'the receiving popup never sees a backup batch');
+    assert.deepEqual(backup, [1, 3], 'the backup slot gets its bytes');
+    f.offer('f2', 'two.txt', 2, { drop: 'send', batch: 'send1', count: 1 });
+    f.chunk('f2', Buffer.from('de'));
+    await tick();
+    assert.deepEqual(popup, [2], 'a regular batch still reports to the popup');
+    assert.deepEqual(backup, [1, 3], 'and never reaches the backup slot');
+  });
+
+  test(`${label}: a backup offer without an owner route is refused`, async (t) => {
+    const f = fixture(t, Receiver);
+    f.link.outbound = () => ({});
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'));
+    f.offer('f1', 'one.jpg', 3, { drop: 'backup', batch: 'bk', count: 1, bytes: 3 });
+    await tick();
+    assert.ok(f.sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'f1' && m.why === 'not_allowed'));
+    assert.equal(f.recv.batches.size, 0);
+  });
+
+  test(`${label}: backup progress stops when its route is no longer the live one`, async (t) => {
+    const f = fixture(t, Receiver);
+    const backup = [];
+    const route = {}, other = {};
+    let live = route;
+    f.link.outbound = () => live;
+    f.recv.onBackupProgress = (b) => backup.push(b.got);
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.offer('f1', 'one.jpg', 4, { drop: 'backup', batch: 'bk', count: 1, bytes: 4 });
+    f.chunk('f1', Buffer.from('a'));
+    live = other;
+    f.chunk('f1', Buffer.from('b'), 1);
+    live = route;
+    f.chunk('f1', Buffer.from('c'), 2);
+    await tick();
+    assert.deepEqual(backup, [1], 'the byte over another route is neither written nor Photo backup\'s');
+  });
+
+  test(`${label}: a backup is admitted for the authenticated Direct device, not link.id`, async (t) => {
+    const f = fixture(t, Receiver);
+    const route = {};
+    f.link.id = undefined; // Direct: the Peer adapter has no id
+    Object.defineProperty(f.link, 'current', { get: () => ({ deviceId: 'phone' }), configurable: true });
+    f.link.outbound = () => route;
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'phone', conn: route });
+    f.link.emit(P.T.FILE_OFFER, { id: 'f1', name: 'one.jpg', size: 1, drop: 'backup', batch: 'bk', count: 1, bytes: 1 }, route);
+    assert.ok(!f.sent.some((m) => m.t === P.T.FILE_REFUSE), 'the authenticated phone is the owner');
+    f.link.emit(P.T.FILE_CHUNK, { id: 'f1', seq: 0, data: Buffer.from('a') }, route);
+    f.link.emit(P.T.FILE_END, { id: 'f1', sha256: digest(Buffer.from('a')) }, route);
+    await until(() => f.sent.some((m) => m.t === P.T.FILE_DONE && m.id === 'f1'));
+    assert.ok(fs.existsSync(path.join(f.dir, 'album', 'one.jpg')));
+  });
+
+  test(`${label}: a backup with no authenticated device is refused`, async (t) => {
+    const f = fixture(t, Receiver);
+    const route = {};
+    f.link.id = undefined; // no id, no current session: the identity is empty
+    f.link.outbound = () => route;
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'phone', conn: route });
+    f.link.emit(P.T.FILE_OFFER, { id: 'f1', name: 'one.jpg', size: 1, drop: 'backup', batch: 'bk', count: 1, bytes: 1 }, route);
+    await tick();
+    assert.ok(f.sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'f1' && m.why === 'not_allowed'));
+    assert.equal(f.recv.batches.size, 0);
+  });
+
+  test(`${label}: backup bytes from another ingress socket are not written`, async (t) => {
+    const f = fixture(t, Receiver);
+    const route = {}, other = {};
+    const backup = [];
+    // Linux Mesh's scoped link names the authenticated socket screenSocket(), not outbound().
+    if (Receiver === LinuxFileRecv) f.link.screenSocket = () => route;
+    else f.link.outbound = () => route;
+    f.recv.onBackupProgress = (b) => backup.push(b.got);
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.link.emit(P.T.FILE_OFFER, { id: 'f1', name: 'one.jpg', size: 3, drop: 'backup', batch: 'bk', count: 1, bytes: 3 }, route);
+    f.link.emit(P.T.FILE_CHUNK, { id: 'f1', seq: 0, data: Buffer.from('a') }, other); // not the owner socket
+    f.link.emit(P.T.FILE_CHUNK, { id: 'f1', seq: 0, data: Buffer.from('a') }, route);
+    await tick();
+    assert.deepEqual(backup, [1], 'only the owner socket reports');
+    assert.equal(f.recv.bfiles.get('f1').got, 1, 'and only it wrote a byte');
+  });
+
+  test(`${label}: a backup request takes exactly one file`, async (t) => {
+    const f = fixture(t, Receiver);
+    const route = {};
+    f.link.outbound = () => route;
+    f.recv.expectBackup('bk', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.link.emit(P.T.FILE_OFFER, { id: 'f1', name: 'one.jpg', size: 1, drop: 'backup', batch: 'bk', count: 3, bytes: 3 }, route);
+    await tick();
+    assert.ok(f.sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'f1' && m.why === 'bad_message'));
+    assert.equal(f.recv.batches.size, 0);
+  });
+
+  test(`${label}: retireBackup withdraws exactly its pending or active request`, async (t) => {
+    const f = fixture(t, Receiver);
+    const route = {};
+    const done = [];
+    f.link.outbound = () => route;
+    f.recv.onBackup = (b) => done.push(b.batch);
+    f.recv.expectBackup('pending', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    assert.equal(f.recv.retireBackup('pending'), true);
+    f.link.emit(P.T.FILE_OFFER, { id: 'f1', name: 'one.jpg', size: 1, drop: 'backup', batch: 'pending', count: 1, bytes: 1 }, route);
+    assert.ok(f.sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'f1'), 'the pending request is gone');
+    f.recv.expectBackup('active', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.recv.expectBackup('other', path.join(f.dir, 'album'), { deviceId: 'pc', conn: route });
+    f.link.emit(P.T.FILE_OFFER, { id: 'f2', name: 'two.jpg', size: 2, drop: 'backup', batch: 'active', count: 1, bytes: 2 }, route);
+    f.link.emit(P.T.FILE_OFFER, { id: 'f3', name: 'three.jpg', size: 2, drop: 'backup', batch: 'other', count: 1, bytes: 2 }, route);
+    f.link.emit(P.T.FILE_CHUNK, { id: 'f2', seq: 0, data: Buffer.from('a') }, route);
+    assert.equal(f.recv.retireBackup('active'), true);
+    assert.equal(f.recv.batches.has('active'), false);
+    assert.equal(f.recv.bfiles.has('f2'), false);
+    assert.equal(f.recv.batches.has('other'), true, 'another request is untouched');
+    assert.deepEqual(done, [], 'a retired request does not complete');
+    assert.equal(f.recv.retireBackup('active'), false);
+  });
+
   test(`${label}: a Direct guest continues a paused batch in the same folder`, async (t) => {
     const f = fixture(t, Receiver);
     f.link.id = undefined;

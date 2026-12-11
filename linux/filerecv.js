@@ -37,7 +37,8 @@ class FileRecv {
           const b = f.batch && this.batches.get(f.batch);
           if (!b) return;
           b.got += n;
-          if (this.onBatchProgress) this.onBatchProgress(b);
+          if (b.kind === 'backup') this._backupProgress(b); // Photo backup's own slot, never the popup's
+          else if (this.onBatchProgress) this.onBatchProgress(b);
         },
         end: (f) => this._end({ t: T.FILE_END, id: f.id, sha256: '' }),
         fail: (f, why) => (f.batch ? this._batchFail(f, why) : this._finish(f, false, why)),
@@ -61,8 +62,8 @@ class FileRecv {
     });
     link.on(T.FILE_OFFER, (m, ws) => this._offer(m, ws));
     link.on(T.FILE_RESUME, (m, ws) => this._resume(m, ws));
-    link.on(T.FILE_CHUNK, (m, ws) => { this._batchSocket(m.id, ws); this._chunk(m); });
-    link.on(T.FILE_END, (m, ws) => { this._batchSocket(m.id, ws); this._end(m); });
+    link.on(T.FILE_CHUNK, (m, ws) => { if (this._batchSocket(m.id, ws)) this._chunk(m); });
+    link.on(T.FILE_END, (m, ws) => { if (this._batchSocket(m.id, ws)) this._end(m); });
     link.on(T.FILE_CANCEL, (m, ws) => {
       const f = this.bfiles.get(m.id);
       if (typeof m.batch === 'string' && m.batch) {
@@ -117,7 +118,7 @@ class FileRecv {
     if (typeof m.id !== 'string' || this.files.has(m.id) || this.bfiles.has(m.id) || m.drop === 'drag') return; // drags: dragrecv.js
     if (this.claims && this.claims(m)) return; // a paste Windows copies itself (dragrecv.js)
     const refuse = (why) => this.link.send({ t: T.FILE_REFUSE, id: m.id, why });
-    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ws); // rezume: a document taken here (shared/rezume.js)
+    if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') return this._offerBatch(m, refuse, ws); // rezume: a document taken here (shared/rezume.js); backup: Photo backup's (shared/photo-backup.js)
     if (!this._accepts()) return refuse('not_allowed');
     if (!(m.size >= 0) || m.size > P.FILE_MAX_BYTES) return refuse('too_big');
     const name = safeName(m.name);
@@ -135,8 +136,14 @@ class FileRecv {
   }
 
   _batchSocket(id, ws) {
-    const b = ws && this.batches.get(this.bfiles.get(id)?.batch);
-    if (b && b.conn !== ws) b.conn = null;
+    const b = this.batches.get(this.bfiles.get(id)?.batch);
+    if (!b) return true;
+    // A backup is owned by one socket: bytes from any other one are not written or counted at
+    // all (clearing a marker would let the next chunk continue unowned). Other batches keep the
+    // old marker behaviour (a route change ends the resume, not the transfer).
+    if (b.kind === 'backup') return !!b.route && this._ingress(ws) === b.route;
+    if (ws && b.conn !== ws) b.conn = null;
+    return true;
   }
 
   _chunk(m) {
@@ -166,7 +173,8 @@ class FileRecv {
     const b = f.batch && this.batches.get(f.batch);
     if (b) { // Copy/paste and Send files show progress like a drag
       b.got += buf.length;
-      if (this.onBatchProgress) this.onBatchProgress(b);
+      if (b.kind === 'backup') this._backupProgress(b); // Photo backup's own slot, never the popup's
+      else if (this.onBatchProgress) this.onBatchProgress(b);
     }
   }
 
@@ -264,10 +272,67 @@ class FileRecv {
   // manager window in front, where they appear anyway).
   // Photo backup asked the phone for one file (shared/photo-backup.js): it goes straight into `dir`,
   // without a window, Recent or a notification, and onBackup({batch, ok, placed}) tells it.
-  expectBackup(batch, dir) {
-    const e = { dir, bytes: 0, backup: true };
+  // route {deviceId, conn} is the asking phone's authenticated connection: an offer is taken only
+  // over it, and its bytes go only to onBackupProgress while it is still the live one.
+  expectBackup(batch, dir, route) {
+    const deviceId = route && typeof route.deviceId === 'string' ? route.deviceId : '';
+    const conn = route && route.conn;
+    // No named owner: nothing is registered, so no offer can be taken without one.
+    if (typeof batch !== 'string' || !batch || !deviceId || !conn) return false;
+    const e = { dir, bytes: 0, backup: true, deviceId, conn };
     this.expected.set(batch, e);
     setTimeout(() => { if (this.expected.get(batch) === e) this.expected.delete(batch); }, 10 * 60 * 1000).unref();
+    return true;
+  }
+
+  // Withdraw exactly this Photo backup request, pending or in flight (Stop, disable, timeout).
+  // True when something was withdrawn. The caller owns the batch id, so nothing is guessed.
+  retireBackup(batch) {
+    if (typeof batch !== 'string' || !batch) return false;
+    let retired = false;
+    const e = this.expected.get(batch);
+    if (e && e.backup) { this.expected.delete(batch); retired = true; }
+    const b = this.batches.get(batch);
+    if (b && b.kind === 'backup') {
+      this._retireBatch(batch, b);
+      for (const f of [...this.bfiles.values()]) if (f.batch === batch) this._batchFail(f, null);
+      retired = true;
+    }
+    return retired;
+  }
+
+  // The socket the link sends on now. Linux Mesh names the authenticated physical socket
+  // screenSocket(); Direct and the rest name it outbound().
+  _linkSocket() {
+    const l = this.link;
+    if (!l) return null;
+    if (typeof l.screenSocket === 'function') return l.screenSocket();
+    if (typeof l.outbound === 'function') return l.outbound();
+    return null;
+  }
+
+  // The authenticated device on this connection: the message's session when it carries one,
+  // else the link's current session. Never a name, and never empty for a backup.
+  _deviceId(ws) {
+    const ctx = ws && ws.ctx;
+    const id = (ctx && typeof ctx.deviceId === 'string' && ctx.deviceId) ||
+      (this.link && this.link.current && typeof this.link.current.deviceId === 'string' && this.link.current.deviceId) ||
+      (this.link && typeof this.link.id === 'string' ? this.link.id : '');
+    return id || '';
+  }
+
+  // The socket a message arrived on: the ingress socket when the transport gives it, else the
+  // link's current one (the fx2 progress path has no message).
+  _ingress(ws) {
+    return ws || this._linkSocket();
+  }
+
+  // Photo backup's bytes: only its live batch, over the connection it was accepted on. Its own
+  // slot keeps the receiving popup and its notice out of it.
+  _backupProgress(b) {
+    if (!this.onBackupProgress || this.batches.get(b.batch) !== b) return;
+    if (!b.route || this._linkSocket() !== b.route) return; // the route changed
+    this.onBackupProgress(b);
   }
 
   // Files of the person's own moving now (Photo backup waits for them).
@@ -285,6 +350,7 @@ class FileRecv {
     const size = Number(m.size);
     const count = Number(m.count);
     if (typeof m.batch !== 'string' || !m.batch || !Number.isInteger(count) || count < 1) return refuse('bad_message');
+    if (m.drop === 'backup' && count !== 1) return refuse('bad_message'); // one file per Photo backup request
     if (!(size >= 0) || size > P.FILE_MAX_BYTES) return refuse('too_big');
     const retired = this.cancelledBatches.get(m.batch);
     const rel = safeRel(m.rel || m.name);
@@ -292,10 +358,17 @@ class FileRecv {
     let b = this.batches.get(m.batch);
     if (receiveHistory.refuses(retired, b, m.id)) return refuse('not_allowed');
     if (!b) {
-      const pasted = (m.drop === 'paste' || m.drop === 'rezume') && this.expected.get(m.batch);
+      const pasted = (m.drop === 'paste' || m.drop === 'rezume' || m.drop === 'backup') && this.expected.get(m.batch);
       if (retired && retired.kind !== m.drop) return refuse('not_allowed');
       if ((m.drop === 'paste' || m.drop === 'rezume') && !pasted) return refuse('not_allowed'); // we never asked for it
-      if (m.drop === 'backup' && !(pasted && pasted.backup)) return refuse('not_allowed'); // only the file Photo backup asked for
+      if (m.drop === 'backup') {
+        // Only the one file Photo backup asked for, on the exact owner route: the asking
+        // phone's authenticated device and the socket it asked over. No route or no identity
+        // means no receiver (fail closed), never a fallback to another device.
+        if (!(pasted && pasted.backup && pasted.deviceId && pasted.conn)) return refuse('not_allowed');
+        if (this._deviceId(ws) !== pasted.deviceId) return refuse('not_allowed');
+        if (this._ingress(ws) !== pasted.conn) return refuse('not_allowed');
+      }
       if (m.drop !== 'backup' && pasted && pasted.backup) return refuse('not_allowed');
       if (m.drop === 'send' && !this._accepts() && !(Date.now() < this.askedUntil)) return refuse('not_allowed');
       // total: the whole batch's bytes (file.offer `bytes`, or what fclip.offer said); 0 = unknown.
@@ -308,9 +381,11 @@ class FileRecv {
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
       b = { batch: m.batch, ids: new Set(), conn: ws || null, from, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : pasted ? pasted.dir : receivedDir(this.settings, app.getPath('downloads'))), reveal: pasted ? pasted.reveal : true, count, done: 0, ok: 0, tops: was ? was.tops : new Map(), placed: was ? was.placed : [], receipts: was?.receipts || new Map(), reserved: new Set(), paths: new Set(), folders: new Map(), cont: was ? m.cont : '', previous: was, total, got: 0, at: Date.now() };
       this.batches.set(m.batch, b);
+      if (m.drop === 'backup') { b.route = pasted.conn; b.from = pasted.deviceId; } // the owner it was accepted from
       if (pasted) this.expected.delete(m.batch);
     }
     if (b.kind !== m.drop || b.ids.has(m.id)) return refuse('bad_message');
+    if (b.kind === 'backup' && b.ids.size >= b.count) return refuse('bad_message'); // one file per request
     b.ids.add(m.id);
     if (ws && b.conn !== ws) b.conn = null;
     const segs = rel.split('/');
@@ -367,17 +442,24 @@ class FileRecv {
     if (f.done) return;
     f.done = true;
     if (!f.out && !this._open(f)) return; // an empty file
+    const owner = this.batches.get(f.batch);
+    const route = owner && owner.kind === 'backup' ? owner.route : null; // a backup is placed only on its owner socket
     f.out.once('close', async () => {
       if (this.bfiles.get(f.id) !== f) return;
       const got = f.fx2 ? f.got : (f.base || 0) + f.got;
       if (got !== f.size) return this._batchFail(f, 'size mismatch');
       if (!f.verified && f.hash.digest('hex') !== m.sha256) return this._batchFail(f, 'checksum mismatch');
       const batch = this.batches.get(f.batch);
-      if (!batch) return this._batchFail(f, null);
+      if (!batch) return this._batchFail(f, null); // retired before placement
+      if (route && this._linkSocket() !== route) return this._batchFail(f, null); // the route changed before placement
       f.placing = true;
       try {
         const receipt = await placeFile(f, f.final);
         if (this.bfiles.get(f.id) !== f || this.batches.get(f.batch) !== batch) {
+          removePlaced(f.final, receipt);
+          return this._batchFail(f, null);
+        }
+        if (route && this._linkSocket() !== route) {
           removePlaced(f.final, receipt);
           return this._batchFail(f, null);
         }
