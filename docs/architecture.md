@@ -107,6 +107,7 @@ Each line is what the code does now.
 | [localsend.md](localsend.md) | LocalSend-compatible send and receive |
 | [relay.md](relay.md) | A relay you run yourself |
 | [rezume.md](rezume.md) | Continue a tab, document, or phone app on the other device |
+| [profile-windows.md](profile-windows.md) | Profile app identity, launch validation and integration requirements |
 | [local-api.md](local-api.md) | Loopback API and `twindesk-notify` |
 | [debug.md](debug.md) | Mesh Debug allow-list and the MCP client |
 | [peer-logs.md](peer-logs.md) | Copies of other devices' logs |
