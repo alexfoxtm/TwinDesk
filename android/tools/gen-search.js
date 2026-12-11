@@ -27,7 +27,7 @@ const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twi
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
 // Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
 const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSection', 'ConnectionDoctorCard', 'ConnectionDoctorDetails', 'ConnectionFeatureRows']);
-const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers']);
+const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers', 'Not found on Wi-Fi yet']);
 // PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
 const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
 

@@ -66,6 +66,7 @@ object SearchIndex {
         Entry("Continue watching", { tr("Continue watching") }, "", "Overview", ""),
         Entry("Bluetooth", { tr("Bluetooth") }, "", "Overview", ""),
         Entry("Do not disturb", { tr("Do not disturb") }, "", "Overview", ""),
+        Entry("Not found on Wi-Fi yet", { tr("Not found on Wi-Fi yet") }, "", "Connection", ""),
         Entry("Switch to", { tr("Switch to") }, "", "Connection", ""),
         Entry("USB cable only", { tr("USB cable only") }, "", "Connection", ""),
         Entry("Bluetooth with computers", { tr("Bluetooth with computers") }, "", "Connection", ""),
