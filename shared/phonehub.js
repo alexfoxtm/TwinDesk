@@ -267,7 +267,7 @@ class PhoneHub extends EventEmitter {
     const s = this.settings;
     this.server.sendToClient({
       t: T.HUB_POLICY, calls: !!s.calls, messages: !!s.messages, media: !!s.media, files: !!s.files, bt: !!(this.makeAudio && s.calls && s.callAudio), // bt: be this computer's hands-free (none on a Mac)
-      ...(this.photoMove && s.media ? { photoMove: true } : {}), // only the Mac Direct hub opts in
+      ...(this.photoMove && s.media ? { photoMove: true } : {}), // no production hub opts in: mac/main.js and mac/mesh/main.js pass no movePhotos
       ...(this.mediaAlert && s.media && s.mediaAlerts ? { mediaAlerts: true } : {}), // new camera photos and videos (media.new): only when switched on here
     });
   }
