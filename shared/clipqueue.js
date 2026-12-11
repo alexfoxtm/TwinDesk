@@ -141,6 +141,10 @@ class MeshClipQueue {
     let sample;
     try { sample = await this.readSample(allowed); } catch (_) { return; }
     if (!sample || !allowed()) return;
+    if (sample.refused === true) {
+      this.seen = ''; // a refused item is the baseline: the next allowed copy is new and queued
+      return;
+    }
     if (sample.remote === true) {
       this.seen ??= ''; // a baseline was observed without fetching its text
       return;

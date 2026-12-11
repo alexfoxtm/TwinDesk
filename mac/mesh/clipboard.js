@@ -282,7 +282,7 @@ class Clip extends EventEmitter {
     const valid = () => this.helper?.running && allowed();
     if (!valid()) return;
     const info = await clipboardInfo(this.helper);
-    if (this._refused(info?.changeCount)) return;
+    if (this._refused(info?.changeCount)) return { refused: true };
     const sample = bindSample(this, revision, info, undefined, (changeCount) => this._refused(changeCount));
     if (!valid() || !sample?.sameItem()) return;
     // A marker disappearing on the same generation doesn't make it a new local copy.
@@ -293,8 +293,8 @@ class Clip extends EventEmitter {
     }
     if (this.remote && !Number.isInteger(this.watchedChangeCount)) return;
     const text = await this._readText();
-    if (!await sample.confirm(valid)) return;
-    if (this._refused(info.changeCount)) return;
+    if (!await sample.confirm(valid)) return this._refused(info.changeCount) ? { refused: true } : undefined;
+    if (this._refused(info.changeCount)) return { refused: true };
     return { text, concealed: sample.concealed !== false };
   }
 

@@ -574,6 +574,34 @@ test('the Mesh away queue samples only a stable local item through helper downti
   assert.deepEqual(sent.map(item => item.text), [text]);
 });
 
+test('a refused away sample is a baseline, so the next allowed copy is queued once', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipApps = ['com.excluded'];
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let info = { changeCount: 1, remote: false, concealed: false };
+  helper.request = async () => info;
+  const queued = () => [...clip.away.queues.values()].flatMap((q) => q.items.map((x) => x.text));
+
+  clipboard.text = 'excluded note';
+  clip.onLocalCopy({ changeCount: 1, front: 'com.excluded' });
+  await clip.away._look();
+  assert.deepEqual(queued(), [], 'the refused copy is never queued');
+
+  info = { changeCount: 2, remote: false, concealed: false };
+  clipboard.text = 'allowed one';
+  clip.onLocalCopy({ changeCount: 2, front: 'com.allowed' });
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed one'], 'the first allowed copy after a refused one is queued, not dropped');
+
+  info = { changeCount: 3, remote: false, concealed: false };
+  clipboard.text = 'allowed two';
+  clip.onLocalCopy({ changeCount: 3, front: 'com.allowed' });
+  await clip.away._look();
+  assert.deepEqual(queued(), ['allowed one', 'allowed two'], 'each later allowed copy is queued once');
+});
+
 test('a watcher-confirmed Handoff baseline allows the first new local copy into Mesh Recent', async () => {
   const { clip, clipboard, bus, helper } = setup();
   clip.away.destroy();
