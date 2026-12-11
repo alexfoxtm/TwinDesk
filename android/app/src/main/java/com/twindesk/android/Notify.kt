@@ -285,14 +285,14 @@ object Notify {
         }
     }
 
-    // Photos moved to Trash on the computer (Android 11+): Android's own Trash confirmation,
-    // opened by tapping (distinct ID from ID_MEDIA_DEL and PcMedia's ID 20).
+    // Legacy Trash taps open Android's prompt. Direct Move taps return to TwinDesk first,
+    // so that retiring a Move can revoke its own action.
     fun mediaTrash(ctx: Context, name: String, count: Int, confirm: PendingIntent, move: Boolean = false): Boolean {
         val what = if (move) trCount(count, "item")
             else if (count == 1) tr("1 photo or video") else tr("{count} photos and videos", "count" to count)
         return runCatching {
             val notifications = nm(ctx)
-            if (move && !notifications.areNotificationsEnabled()) return false
+            if (move && (confirm.creatorPackage != ctx.packageName || !notifications.areNotificationsEnabled())) return false
             notifications.createNotificationChannel(NotificationChannel(CH_ASK, tr("Requests from your computer"), NotificationManager.IMPORTANCE_HIGH).apply {
                 description = tr("Access requested by your computer (Calls, Messages, Photos)")
             })

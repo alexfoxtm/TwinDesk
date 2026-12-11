@@ -2,6 +2,7 @@
 package com.twindesk.android
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentProvider
@@ -24,21 +25,36 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowPendingIntent
+
+@Implements(PendingIntent::class)
+class MovePendingIntentShadow : ShadowPendingIntent() {
+    @Implementation
+    override fun cancel() {
+        if (savedIntent.action == "fixture.TRASH") throw SecurityException("MediaProvider owns this token")
+        super.cancel()
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [TestEnvironmentShadow::class])
+@Config(sdk = [34], manifest = Config.NONE, shadows = [TestEnvironmentShadow::class, MovePendingIntentShadow::class])
 class MediaMoveTest {
     private class Photos(private val context: Context, private val bytes: File) : ContentProvider() {
         val requests = mutableListOf<List<Uri>>()
         var deleteCalls = 0
+        var providerToken: PendingIntent? = null
         var generation = 1L
         var visible = true
 
@@ -79,6 +95,8 @@ class MediaMoveTest {
                 } ?: error("no photo URIs")
             requests += uris
             val systemPrompt = PendingIntent.getActivity(context, requests.size, Intent("fixture.TRASH"), PendingIntent.FLAG_IMMUTABLE)
+            providerToken = systemPrompt
+            shadowOf(systemPrompt).setCreatorPackage("com.android.providers.media")
             return Bundle().apply { putParcelable("result", systemPrompt) }
         }
     }
@@ -94,7 +112,11 @@ class MediaMoveTest {
         val ids = JSONArray(listOf("i10", "i20"))
         val op = UUID.randomUUID().toString()
 
+        private val singleton = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
+        private val previous = singleton.get(null)
+
         init {
+            singleton.set(null, core)
             shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
             provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
             ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
@@ -148,7 +170,22 @@ class MediaMoveTest {
             send(msg(Proto.T.MEDIA_MOVE, "a" to "trash", "op" to op, "items" to JSONArray(items)), source)
         }
 
+        fun requestReview(): PendingIntent {
+            deliver(offer("i10"))
+            deliver(offer("i20"))
+            trash()
+            await { frames(Proto.T.MEDIA_MOVE).any { it.optInt("confirm") == 2 } }
+            return app.getSystemService(NotificationManager::class.java).activeNotifications
+                .single { it.id == 33 }.notification.contentIntent
+        }
+
+        fun tap(entry: Intent): Activity {
+            val activity = Class.forName(entry.component!!.className).asSubclass(Activity::class.java)
+            return Robolectric.buildActivity(activity, entry).setup().get()
+        }
+
         override fun close() {
+            singleton.set(null, previous)
             send(msg(Proto.T.HUB_POLICY, "media" to false))
             TestEnvironmentShadow.allFilesAccess = false
             core.bg.shutdownNow()
@@ -157,24 +194,46 @@ class MediaMoveTest {
         }
     }
 
-    @Test fun exactlyDeliveredPhotosUseTheNativeTrashPromptEvenWithAllFilesAccess() = Fixture().use { f ->
-        f.deliver(f.offer("i10"))
-        f.deliver(f.offer("i20"))
-        assertTrue(f.provider.requests.isEmpty())
-        TestEnvironmentShadow.allFilesAccess = true
-        f.trash()
-        f.await { f.frames(Proto.T.MEDIA_MOVE).any { it.optInt("confirm") == 2 } }
-        val expected = listOf(10L, 20L).map { ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), it) }
-        assertEquals(listOf(expected), f.provider.requests)
-        assertEquals(0, f.provider.deleteCalls)
-        val notifications = f.app.getSystemService(NotificationManager::class.java).activeNotifications
-        val notification = notifications.single {
-            it.notification.contentIntent?.let { prompt -> shadowOf(prompt).savedIntent.action == "fixture.TRASH" } == true
+    @Test fun stopAndRevocationRetireTheTapEvenWhenProviderTokensCannotBeCanceled() {
+        for (stop in listOf(true, false)) Fixture().use { f ->
+            val action = f.requestReview()
+            // Round one exposed this provider-owned token. Android refuses to cancel it.
+            val providerToken = f.provider.providerToken ?: PendingIntent.getActivity(f.app, 0,
+                Intent("fixture.TRASH"), PendingIntent.FLAG_IMMUTABLE)
+            shadowOf(providerToken).setCreatorPackage("com.android.providers.media")
+            assertThrows(SecurityException::class.java) { providerToken.cancel() }
+
+            val entry = shadowOf(action).savedIntent
+            if (stop) f.send(msg(Proto.T.MEDIA_MOVE, "a" to "end", "op" to f.op))
+            else f.send(msg(Proto.T.HUB_POLICY, "media" to false))
+            assertFalse(f.app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == 33 })
+            assertTrue(shadowOf(action).isCanceled)
+            assertThrows(PendingIntent.CanceledException::class.java) { action.send() }
+            // Simulate a launch Android already dispatched before cancellation reached it.
+            assertTrue(f.tap(entry).isFinishing)
+            assertTrue(f.provider.requests.isEmpty())
+            assertEquals(0, f.provider.deleteCalls)
         }
-        f.trash()
-        assertEquals(1, f.provider.requests.size)
-        f.send(msg(Proto.T.HUB_POLICY, "media" to false))
-        assertFalse(f.app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == notification.id })
+    }
+
+    @Test fun tapRechecksSameSizeEditsAndKeepsOriginalsWithoutVersionBoundConsent() {
+        for (edited in listOf(false, true)) Fixture().use { f ->
+            TestEnvironmentShadow.allFilesAccess = true
+            val action = f.requestReview()
+            if (edited) f.bytes.writeText("different bytes") // Same size and MediaStore generation.
+            assertTrue("provider consent must not be created at notification time", f.provider.requests.isEmpty())
+            assertEquals(f.app.packageName, action.creatorPackage)
+            assertTrue(shadowOf(action).isImmutable)
+            action.send()
+            assertThrows(PendingIntent.CanceledException::class.java) { action.send() }
+            val activity = f.tap(shadowOf(f.app).nextStartedActivity)
+            val why = if (edited) "changed" else "system"
+            f.await { f.frames(Proto.T.MEDIA_MOVE).any { it.optString("why") == why } }
+            assertTrue(activity.isFinishing)
+            assertFalse(f.app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == 33 })
+            assertTrue(f.provider.requests.isEmpty())
+            assertEquals(0, f.provider.deleteCalls)
+        }
     }
 
     @Test fun missingDeliveryWrongDigestAndChangedOriginalAllBlockTheEntireRequest() {

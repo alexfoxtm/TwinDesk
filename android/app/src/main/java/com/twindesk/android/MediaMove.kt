@@ -1,35 +1,38 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.ContentUris
-import android.database.ContentObserver
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns as C
 import okhttp3.WebSocket
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.Executors
 
 // The operation and the reply callbacks belong to the main thread. File reads are serial and
 // cancellable on a worker; the worker may report results only to the operation that started it.
 internal class MediaMove(private val core: Core, private val current: (WebSocket, Any) -> Boolean) {
     private data class Entry(val photo: MovePhoto, val sha256: String, val batch: String, var delivered: Boolean = false)
+    private data class Handoff(val token: String, val action: PendingIntent)
     private class Operation(val id: String, val source: WebSocket, val grant: Any, val ids: List<String>) {
         @Volatile var invalidated = false
+        @Volatile var deadline = Long.MAX_VALUE
         val entries = LinkedHashMap<String, Entry>()
         val batches = HashSet<String>()
         var transferring: String? = null
-        var checking = false
-        var pending: PendingIntent? = null
-        val trashed = HashSet<String>()
-        var observer: ContentObserver? = null
-        var reconcile: Runnable? = null
+        var trashRequested = false
+        var handoff: Handoff? = null
+        var review: Activity? = null
     }
 
     private val cr = core.ctx.contentResolver
@@ -39,12 +42,13 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
     private var retired: String? = null
     private var expiry: Runnable? = null
 
-    private fun live(op: Operation) = operation === op && !op.invalidated && current(op.source, op.grant)
+    private fun live(op: Operation) = operation === op && !op.invalidated &&
+        SystemClock.elapsedRealtime() < op.deadline && current(op.source, op.grant)
 
     fun onMessage(m: JSONObject, source: WebSocket, grant: Any) {
         if (!current(source, grant)) return
         val id = m.opt("op") as? String ?: return
-        if (!UUID.matches(id)) return
+        if (!WIRE_UUID.matches(id)) return
         val op = operation
         if (op != null && !live(op)) end(op)
         when (m.opt("a")) {
@@ -56,7 +60,7 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
 
     private fun get(m: JSONObject, id: String, source: WebSocket, grant: Any) {
         val batch = m.opt("batch") as? String ?: return
-        if (!UUID.matches(batch)) return
+        if (!WIRE_UUID.matches(batch)) return
         fun refused(why: String) = reply(source, id, "get", false, "batch" to batch, "why" to why)
         val ids = m.optJSONArray("ids")
         val selection = (0 until (ids?.length() ?: 0).coerceAtMost(MAX_PHOTOS + 1)).map { ids!!.opt(it) }
@@ -73,7 +77,7 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
             return
         }
         val op = active ?: Operation(id, source, grant, selection.filterIsInstance<String>()).also { operation = it }
-        if (op.transferring != null || op.checking || op.pending != null ||
+        if (op.transferring != null || op.trashRequested ||
             op.entries[photoId]?.delivered == true || !op.batches.add(batch)) {
             refused("busy")
             return
@@ -120,7 +124,7 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
             refused("stale")
             return
         }
-        if (op.checking || op.pending != null) return // a request for this operation is already in progress
+        if (op.trashRequested) return // a request for this operation is already in progress
         val items = m.optJSONArray("items")
         val offered = (0 until (items?.length() ?: 0).coerceAtMost(MAX_PHOTOS + 1)).map { items!!.optJSONObject(it) }
         val entries = op.ids.mapNotNull { photoId -> op.entries[photoId]?.let { photoId to it } }
@@ -136,44 +140,25 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
             end(op)
             return
         }
-        op.checking = true
+        op.trashRequested = true
         renew(op)
         worker.execute {
-            val unchanged = runCatching {
-                entries.all { (photoId, entry) ->
-                    live(op) && movePhoto(cr, photoId) == entry.photo &&
-                        movePhotoDigest(cr, entry.photo, { live(op) }) == entry.sha256
-                } && entries.all { (photoId, entry) -> live(op) && movePhoto(cr, photoId) == entry.photo }
-            }.getOrDefault(false)
+            val unchanged = originalsMatch(op, entries)
             main.post {
-                if (!live(op)) return@post
+                if (!live(op)) { end(op); return@post }
                 if (!unchanged) {
                     refused("changed")
                     end(op)
                     return@post
                 }
-                val pending = requestMediaTrash(cr, entries.map { it.second.photo.uri })
-                if (pending == null) {
-                    refused("system")
-                    end(op)
-                    return@post
-                }
-                op.pending = pending
+                val token = UUID.randomUUID().toString()
+                val intent = Intent(core.ctx, PhotoMoveReviewActivity::class.java)
+                    .setData(Uri.fromParts("twindesk-photo-move", token, null))
+                val action = PendingIntent.getActivity(core.ctx, 0, intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+                op.handoff = Handoff(token, action)
                 if (!live(op)) { end(op); return@post }
-                val run = Runnable { reconcile(op) }.also { op.reconcile = it }
-                val observer = object : ContentObserver(main) {
-                    override fun onChange(selfChange: Boolean) {
-                        main.removeCallbacks(run)
-                        main.postDelayed(run, 250L)
-                    }
-                }
-                op.observer = observer
-                val watching = runCatching {
-                    cr.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
-                    for ((_, entry) in entries) cr.registerContentObserver(entry.photo.uri, false, observer)
-                }.isSuccess
-                if (!watching || !Notify.mediaTrash(core.ctx, core.host?.name ?: tr("Your computer"),
-                        entries.size, pending, move = true)) {
+                if (!Notify.mediaTrash(core.ctx, core.host?.name ?: tr("Your computer"), entries.size, action, move = true)) {
                     refused("system")
                     end(op)
                     return@post
@@ -184,37 +169,40 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
         }
     }
 
-    private fun reconcile(op: Operation) {
-        if (!live(op) || op.pending == null) return
-        val entries = op.entries.filterKeys { it !in op.trashed }
+    fun review(token: String, activity: Activity): Boolean {
+        val op = operation ?: return false
+        if (op.handoff?.token != token || op.review != null) return false
+        if (!live(op)) { end(op); return false }
+        op.review = activity
+        val entries = op.ids.map { it to op.entries.getValue(it) }
         worker.execute {
-            val confirmed = entries.filterValues { entry -> live(op) && isPhotoTrashed(cr, entry.photo.uri) }.keys
-            val changed = entries.any { (id, entry) ->
-                id !in confirmed && live(op) && runCatching { movePhoto(cr, id) }.getOrNull() != entry.photo
-            }
+            val unchanged = originalsMatch(op, entries)
             main.post {
-                if (!live(op)) return@post
-                val added = confirmed.filter { op.trashed.add(it) }
-                if (added.isNotEmpty()) core.link.sendPhoto(msg(Proto.T.MEDIA_DELETE, "ids" to jsonArray(added),
-                    "failed" to 0, "confirm" to 0, "action" to "trash"), op.source)
-                if (op.trashed.size == op.ids.size) {
-                    reply(op.source, op.id, "trash", true, "trashed" to op.ids.size)
-                    end(op)
-                } else if (changed) {
-                    // An edit before notification tap invalidates the pending consent. Android
-                    // controls the outcome once its own consent activity has opened.
-                    reply(op.source, op.id, "trash", false, "why" to "changed")
-                    end(op)
+                if (live(op)) {
+                    // Public MediaStore Trash consent takes URIs only. It cannot bind the
+                    // verified revision to the mutation or withdraw consent after dispatch.
+                    // Even a matching final read must keep the originals with this API.
+                    reply(op.source, op.id, "trash", false, "why" to if (unchanged) "system" else "changed")
                 }
+                end(op)
             }
         }
+        return true
     }
+
+    private fun originalsMatch(op: Operation, entries: List<Pair<String, Entry>>) = runCatching {
+        entries.all { (photoId, entry) ->
+            live(op) && movePhoto(cr, photoId) == entry.photo &&
+                movePhotoDigest(cr, entry.photo, { live(op) }) == entry.sha256
+        } && entries.all { (photoId, entry) -> live(op) && movePhoto(cr, photoId) == entry.photo }
+    }.getOrDefault(false)
 
     private fun reply(source: WebSocket, id: String, action: String, ok: Boolean, vararg extra: Pair<String, Any?>): Boolean =
         core.link.sendPhoto(msg(Proto.T.MEDIA_MOVE, "a" to action, "op" to id, "ok" to ok, *extra), source)
 
     private fun renew(op: Operation, delay: Long = IDLE_MS) {
         expiry?.let(main::removeCallbacks)
+        op.deadline = SystemClock.elapsedRealtime() + delay
         expiry = Runnable { if (operation === op) end(op) }.also { main.postDelayed(it, delay) }
     }
 
@@ -224,13 +212,12 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
         retired = op.id
         expiry?.let(main::removeCallbacks)
         expiry = null
-        op.transferring?.let { core.files.cancelPhotoMove(it, op.source) }
-        op.reconcile?.let(main::removeCallbacks)
-        op.observer?.let { runCatching { cr.unregisterContentObserver(it) } }
-        op.pending?.let {
-            it.cancel()
+        op.handoff?.let {
             Notify.cancelMediaTrash(core.ctx, move = true)
+            runCatching { it.action.cancel() }
         }
+        op.review?.finish()
+        op.transferring?.let { core.files.cancelPhotoMove(it, op.source) }
     }
 
     fun routeChanged() {
@@ -240,15 +227,27 @@ internal class MediaMove(private val core: Core, private val current: (WebSocket
     }
 
     fun stop() {
-        operation?.let(::end)
-        worker.shutdownNow()
+        operation?.invalidated = true
+        val cleanup = Runnable {
+            operation?.let(::end)
+            worker.shutdownNow()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run() else main.post(cleanup)
     }
 
     companion object {
         private const val MAX_PHOTOS = 300
         private const val IDLE_MS = 15 * 60_000L
-        private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        private val WIRE_UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private val PHOTO = Regex("i[0-9]{1,18}")
+    }
+}
+
+class PhotoMoveReviewActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val token = intent.data?.takeIf { it.scheme == "twindesk-photo-move" }?.schemeSpecificPart
+        if (token == null || Core.running()?.hub?.reviewPhotoMove(token, this) != true) finish()
     }
 }
 
@@ -290,8 +289,3 @@ private fun movePhotoDigest(cr: ContentResolver, photo: MovePhoto, live: () -> B
     }
     return null
 }
-
-private fun isPhotoTrashed(cr: ContentResolver, uri: Uri): Boolean = runCatching {
-    val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
-    cr.query(uri, arrayOf(C.IS_TRASHED), args, null)?.use { c -> c.moveToFirst() && c.getInt(0) == 1 } == true
-}.getOrDefault(false)
