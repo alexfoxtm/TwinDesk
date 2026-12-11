@@ -24,6 +24,24 @@ function filePath(name) {
   return path.join(baseDir, name);
 }
 
+// Photo backup's album state has its own file: photo-backup.json belongs to the Android camera
+// ledger (mac/photobackup.js). An older profile may hold album state in that file instead; move it
+// once, and only when it really is album state and the new file is not there yet, so neither
+// format is overwritten. A camera ledger is left exactly where it is.
+const ALBUM_BACKUP = 'photo-albums.json';
+function albumBackupPath() {
+  const album = filePath(ALBUM_BACKUP);
+  const legacy = filePath('photo-backup.json');
+  try {
+    if (fs.existsSync(album) || !fs.existsSync(legacy)) return album;
+    const d = JSON.parse(fs.readFileSync(legacy, 'utf8'));
+    if (d && typeof d === 'object' && !Array.isArray(d) && d.phones && typeof d.phones === 'object' && !Array.isArray(d.phones) && !('v' in d)) {
+      fs.renameSync(legacy, album);
+    }
+  } catch (_) { /* unreadable: leave it, the camera ledger reports it */ }
+  return album;
+}
+
 function read(name, fallback) {
   try {
     return JSON.parse(fs.readFileSync(filePath(name), 'utf8'));
@@ -230,4 +248,4 @@ function saveSettings(s) {
   write('settings.json', s);
 }
 
-module.exports = { init, filePath, read, write, loadSettings, saveSettings, profilePath, validScrollSpeed };
+module.exports = { init, filePath, albumBackupPath, read, write, loadSettings, saveSettings, profilePath, validScrollSpeed };

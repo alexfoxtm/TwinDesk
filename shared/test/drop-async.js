@@ -168,6 +168,23 @@ const until = async (fn, ms = 5000) => {
   await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk7'));
   emit({ t: P.T.FILE_CANCEL, id: 'bk7', batch: 'bk7' });
 
+  // A withdrawn request takes nothing: a late offer is refused, and an active transfer is stopped.
+  drop.expectBackup('bk8', album);
+  drop.withdrawBackup('bk8');
+  emit({ t: P.T.FILE_OFFER, id: 'bk8', name: 'IMG_8.jpg', size: 4, drop: 'backup', batch: 'bk8', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_REFUSE && m.id === 'bk8'));
+  assert.ok(!sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk8'), 'a withdrawn request takes nothing');
+
+  drop.expectBackup('bk9', album);
+  emit({ t: P.T.FILE_OFFER, id: 'bk9', name: 'IMG_9.jpg', size: 4, drop: 'backup', batch: 'bk9', count: 1 });
+  await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'bk9'));
+  emit({ t: P.T.FILE_CHUNK, id: 'bk9', seq: 0, data: Buffer.from('with') });
+  drop.withdrawBackup('bk9');
+  emit({ t: P.T.FILE_END, id: 'bk9', sha256: crypto.createHash('sha256').update(Buffer.from('with')).digest('hex') });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(!backedUp.some((b) => b.batch === 'bk9'), 'a withdrawn active backup is not completed');
+  assert.ok(!fs.existsSync(path.join(album, 'IMG_9.jpg')), 'and its file is not kept');
+
   // A batch waiting for backup takes only the backup, and only one leaf item.
   drop.expectBackup('bk5', album);
   emit({ t: P.T.FILE_OFFER, id: 'bk5s', name: 'notes.txt', size: 4, drop: 'send', batch: 'bk5', count: 1 });

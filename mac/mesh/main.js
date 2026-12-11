@@ -679,6 +679,7 @@ app.whenReady().then(() => {
   // Dev runs show Electron's icon otherwise; the built app has it in its bundle.
   if (app.dock && !app.isPackaged) app.dock.setIcon(path.join(__dirname, '..', '..', 'shared', 'icon', 'teindesk-dark-mac.png'));
   store.init(app.getPath('userData'));
+  store.albumBackupPath(); // separate the album state from the camera ledger before either reads it
   settings = store.loadSettings();
   // Dock app bundles nothing keeps any more (#389): a while after start, off the start path.
   setTimeout(() => { try { require('../dockstub').sweep().catch(() => {}); } catch {} }, 20000);
@@ -1759,7 +1760,7 @@ function loadHub() {
     phoneNet: { sysProxy: null, stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
     // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
     backup: {
-      file: path.join(app.getPath('userData'), 'photo-backup.json'), pictures: app.getPath('pictures'), receiver: () => svc.drop,
+      file: store.albumBackupPath(), pictures: app.getPath('pictures'), receiver: () => svc.drop,
       trash: (p) => require('electron').shell.trashItem(p), reveal: (d) => require('electron').shell.openPath(d),
       chooseFolder: () => require('electron').dialog.showOpenDialog(win && !win.isDestroyed() ? win : undefined, { properties: ['openDirectory', 'createDirectory'] }).then((r) => (r.canceled ? '' : r.filePaths[0])),
     },

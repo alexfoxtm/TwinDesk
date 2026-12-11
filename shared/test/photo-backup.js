@@ -27,13 +27,15 @@ function world({ transport = 'wifi', backupCap = true } = {}) {
   const receiver = new EventEmitter();
   receiver.expected = new Map();
   receiver.routes = [];
+  receiver.withdrawn = [];
   receiver.expectBackup = (batch, dir, route) => { receiver.routes.push(route); receiver.expected.set(batch, dir); };
+  receiver.withdrawBackup = (batch) => { receiver.withdrawn.push(batch); receiver.expected.delete(batch); };
   receiver.busy = () => false;
   const sent = [];
   const trashed = [];
   const hub = {
     settings: { media: true },
-    state: { media: { backup: backupCap } },
+    state: { media: { backup: backupCap, perm: 'ok' } },
     phone: { deviceId: 'phone1', name: 'Pixel', transport, authed: true, ws: { readyState: 1 } },
     policy() { sent.push({ t: 'hub.policy' }); },
     server: {
@@ -179,6 +181,127 @@ const settle = (b) => new Promise((resolve) => {
   await g.backup.act({ a: 'set', on: true });
   await settle(g.backup);
   assert.ok(!g.sent.some((m) => m.t === T.MEDIA_BACKUP), 'a batch nobody can own is not asked for');
+
+  // Taking the album away while the person's own files move: that item is not asked for.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const h = world();
+  h.backup.opts.busyWaitMs = 5;
+  h.hub.phoneSession = 0;
+  await h.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  moves = 0;
+  h.backup.opts.receiver().busy = () => {
+    if (++moves === 1) setTimeout(() => { h.backup.data.phones.phone1.albums = {}; }, 1);
+    return moves < 2;
+  };
+  await h.backup.act({ a: 'set', on: true });
+  await settle(h.backup);
+  assert.ok(!h.sent.some((m) => m.t === T.MEDIA_BACKUP), 'album taken away while waiting: nothing is asked');
+  assert.strictEqual(h.backup.status.phone1.state, 'waiting');
+
+  // Turning backup off after the batch was issued withdraws it, and a late result is not taken.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const i = world();
+  await i.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  let issued = '';
+  const sendI = i.hub.server.sendToClient;
+  i.hub.server.sendToClient = (m) => {
+    if (m.t === T.MEDIA_BACKUP) { issued = m.batch; return; } // no answer yet
+    return sendI(m);
+  };
+  await i.backup.act({ a: 'set', on: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(issued, 'a batch was issued');
+  await i.backup.act({ a: 'set', on: false });
+  assert.deepStrictEqual(i.backup.opts.receiver().withdrawn, [issued], 'backup off withdraws the issued batch');
+  i.backup.opts.receiver().emit('backup', { batch: issued, ok: true, placed: [path.join(cam, 'IMG_1.jpg')] });
+  await settle(i.backup);
+  assert.ok(!i.backup.data.phones.phone1.done.i1, 'a late result is not accepted');
+
+  // A refused batch is withdrawn too.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const j = world();
+  await j.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  let refused = '';
+  const sendJ = j.hub.server.sendToClient;
+  j.hub.server.sendToClient = (m) => {
+    if (m.t === T.MEDIA_BACKUP) { refused = m.batch; setImmediate(() => j.backup.onAnswer({ t: T.MEDIA_BACKUP, batch: m.batch, ok: false })); return; }
+    return sendJ(m);
+  };
+  await j.backup.act({ a: 'set', on: true });
+  await settle(j.backup);
+  assert.deepStrictEqual(j.backup.opts.receiver().withdrawn, [refused], 'a refused batch is withdrawn');
+
+  // Stop withdraws the issued batch as well as draining the waits.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const k = world();
+  await k.backup.act({ a: 'set', albums: { 10: 'Camera' } });
+  let stopped = '';
+  const sendK = k.hub.server.sendToClient;
+  k.hub.server.sendToClient = (m) => {
+    if (m.t === T.MEDIA_BACKUP) { stopped = m.batch; return; }
+    return sendK(m);
+  };
+  await k.backup.act({ a: 'set', on: true });
+  await new Promise((r) => setTimeout(r, 20));
+  k.backup.stop();
+  assert.deepStrictEqual(k.backup.opts.receiver().withdrawn, [stopped], 'Stop withdraws the issued batch');
+  await settle(k.backup);
+
+  // Mirrored deletion needs full access: a limited selection hides items it still has.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const l = world();
+  l.hub.state.media.perm = 'partial';
+  await l.backup.act({ a: 'set', on: true, deletes: true, albums: { 10: 'Camera' } });
+  await settle(l.backup);
+  assert.ok(fs.existsSync(path.join(cam, 'IMG_1.jpg')), 'backed up with limited access');
+  l.library['10'] = [];
+  l.backup.kick(true);
+  await settle(l.backup);
+  assert.deepStrictEqual(l.trashed, [], 'limited access: a hidden item is not taken for a deleted one');
+  assert.ok(l.backup.data.phones.phone1.done.i1, 'its receipt stays');
+  l.hub.state.media.perm = 'ok';
+  l.backup.kick(true);
+  await settle(l.backup);
+  assert.deepStrictEqual(l.trashed, [path.join(cam, 'IMG_1.jpg')], 'full access: the removed item goes to the Trash');
+
+  // Access changing while media.has is asked: the answer may be partial, so nothing is removed.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const n = world();
+  await n.backup.act({ a: 'set', on: true, deletes: true, albums: { 10: 'Camera' } });
+  await settle(n.backup);
+  n.library['10'] = [];
+  const sendN = n.hub.server.sendToClient;
+  n.hub.server.sendToClient = (m) => {
+    if (m.t === T.MEDIA_HAS) n.hub.state.media.perm = 'partial';
+    return sendN(m);
+  };
+  n.backup.kick(true);
+  await settle(n.backup);
+  assert.deepStrictEqual(n.trashed, [], 'access changed while asking: nothing is trashed');
+  assert.ok(n.backup.data.phones.phone1.done.i1, 'the receipt stays');
+
+  // A replaced state object during the pass (even 'ok' again) is not trusted for deletion either.
+  fs.rmSync(file);
+  fs.rmSync(pictures, { recursive: true, force: true });
+  const o = world();
+  await o.backup.act({ a: 'set', on: true, deletes: true, albums: { 10: 'Camera' } });
+  await settle(o.backup);
+  o.library['10'] = [];
+  const sendO = o.hub.server.sendToClient;
+  o.hub.server.sendToClient = (m) => {
+    if (m.t === T.MEDIA_HAS) o.hub.state = { media: { backup: true, perm: 'ok' } };
+    return sendO(m);
+  };
+  o.backup.kick(true);
+  await settle(o.backup);
+  assert.deepStrictEqual(o.trashed, [], 'a new state object is not trusted mid-pass');
+  assert.ok(o.backup.data.phones.phone1.done.i1, 'the receipt stays');
 
   // Folder names: nothing a system refuses.
   assert.strictEqual(folderName('a/b:c*', 'X'), 'a b c');

@@ -2,11 +2,12 @@
 // Photo backup (Photos › settings, Mac, Windows and Linux, off by default): the albums picked on a
 // phone are copied into a folder here, each album in a folder of its own (Pictures/TwinDesk/<phone>/
 // <album> unless another folder is chosen), photos and, if picked, videos. Optional, also off: an
-// item removed on the phone goes to this computer's Trash too (only a file this backup made and
-// that wasn't changed here). Nothing else is ever deleted, and nothing here is sent to the phone.
+// item removed on the phone goes to this computer's Trash too (only a file this backup made, that
+// wasn't changed here, and only with full access to the phone's library: a limited selection hides
+// items it still has). Nothing else is ever deleted, and nothing here is sent to the phone.
 //
 // Light by design: this file is required only while backup is on for a phone (phonehub.js reads
-// photo-backup.json when a phone connects, nothing else) or its settings are open. It has no timer
+// photo-albums.json when a phone connects, nothing else) or its settings are open. It has no timer
 // of its own and never polls: a pass runs when the phone connects, when its settings change, or when
 // the phone says its library changed (media.changed, sent only while hub.policy says backup), at
 // most one pass at a time. It copies one file at a time over the phone's normal files path (never
@@ -65,6 +66,7 @@ class PhotoBackup extends EventEmitter {
     this.status = {}; // phone id -> {state: 'idle'|'looking'|'copying'|'waiting'|'error', left, error}
     this.waits = new Map(); // what an answer resolves: 'index:<album>:<before>' | 'has' | 'batch:<id>'
     this.wired = null; // the receiver whose 'backup' events we hear
+    this.current = null; // the batch this pass has issued and is waiting for ({batch, album})
     this.dirty = 0;
     this.stopped = false;
   }
@@ -146,6 +148,10 @@ class PhotoBackup extends EventEmitter {
         this._save();
         this.hub.policy(); // the phone watches its library only while this is on
         this.emit('change');
+        // Taking the album away or turning backup off retires what this pass already asked for,
+        // before a late export can use it.
+        if (!this.wanted) this._withdrawAll();
+        else if (r.albums && this.current && !Object.hasOwn(c.albums, this.current.album)) this._withdraw(this.current.batch);
         if (c.on) this.kick(true);
         return;
       }
@@ -256,11 +262,33 @@ class PhotoBackup extends EventEmitter {
     });
   }
 
-  // The phone went away or this computer quits: whatever waits gives up.
+  // The phone went away or this computer quits: whatever waits gives up, and a batch already
+  // issued is withdrawn from the receiver.
   stop() {
     if (this.later) { clearTimeout(this.later); this.later = null; }
+    this._withdrawAll();
     for (const w of this.waits.values()) w(null);
     this.waits.clear();
+  }
+
+  // The receiver's view of what this pass may still take. Drop has withdrawBackup(batch?);
+  // a facade without it (the Mesh DropSet in this tree) keeps its own registration, so this
+  // is a no-op there rather than a claimed stop.
+  _withdraw(batch) {
+    if (batch) this._resolve(`batch:${batch}`, { ok: false, withdrawn: true });
+    const r = this.wired;
+    if (!r || typeof r.withdrawBackup !== 'function') return;
+    try { r.withdrawBackup(batch); } catch (e) { console.error(`[backup] withdraw: ${e.message}`); }
+  }
+
+  _withdrawAll() {
+    this._withdraw(this.current ? this.current.batch : undefined);
+  }
+
+  // What the phone says about its photo access. Only 'ok' proves its library is fully visible;
+  // 'partial' is a limited selection that hides items it still has.
+  _permission(st = this.hub.state) {
+    return st && st.media && typeof st.media.perm === 'string' ? st.media.perm : '';
   }
 
   shutdown() {
@@ -284,6 +312,8 @@ class PhotoBackup extends EventEmitter {
   async _pass() {
     const id = this.phoneId;
     const session = this.hub.phoneSession; // a reconnect is a new session even for the same device id
+    const state = this.hub.state; // the access the album index is read under: a replaced state is not trusted for deletion
+    const perm = this._permission(state);
     // The route this pass started on: every later step must still be that phone and socket.
     const owner = connectionOf(this.phone);
     const route = owner && owner.deviceId === id ? { deviceId: id, conn: owner.conn } : null;
@@ -338,7 +368,7 @@ class PhotoBackup extends EventEmitter {
       // then, so nothing is asked for it and no batch is bound. A fresh lookup only revalidates
       // the captured route; it never replaces it.
       const current = route ? connectionOf(this.phone) : null;
-      if (!this._live(id) || !c.on || this.hub.phoneSession !== session ||
+      if (!this._live(id) || !c.on || !Object.hasOwn(c.albums, it.album) || this.hub.phoneSession !== session ||
           (route && (!current || current.deviceId !== route.deviceId || current.conn !== route.conn))) {
         return this._set(id, { state: 'waiting', left: todo.length - i });
       }
@@ -347,9 +377,15 @@ class PhotoBackup extends EventEmitter {
       // A receiver that cannot bind this batch to that route refuses it (false). An older one
       // (undefined) keeps working.
       if (receiver.expectBackup(batch, it.dir, route) === false) break;
+      this.current = { batch, album: it.album };
       const wait = this._wait(`batch:${batch}`, FILE_MS + Math.ceil(it.size / 1048576) * 2000);
       this._send({ t: T.MEDIA_BACKUP, id: it.id, batch });
       const r = await wait;
+      this.current = null;
+      // Withdrawn while waiting (album taken away, backup off, phone gone): take nothing, and
+      // do not hold the item failed, so the next pass may ask again.
+      if (r && r.withdrawn) return this._set(id, { state: 'waiting', left: todo.length - i });
+      if (!(r && r.ok)) this._withdraw(batch); // no answer or a refusal: the receiver may not keep it
       if (r && r.ok && Array.isArray(r.placed) && r.placed[0]) {
         c.done[it.key] = { p: path.relative(root, r.placed[0]), s: sizeOf(r.placed[0]), a: it.album };
         delete c.failed[it.key];
@@ -362,7 +398,7 @@ class PhotoBackup extends EventEmitter {
       }
       if (++this.dirty >= SAVE_EVERY) this._save();
     }
-    if (complete && c.deletes && this._live(id)) await this._deletes(id, c, root, seen);
+    if (complete && c.deletes && this._live(id)) await this._deletes(id, c, root, seen, perm, session, state);
     c.last = this.now();
     this.dirty++;
     this._set(id, { state: 'idle', copied });
@@ -371,15 +407,25 @@ class PhotoBackup extends EventEmitter {
   // Backed-up items of the picked albums that weren't in them: removed on the phone (media.has says
   // so; one moved to another album is still there) → this computer's Trash, when the file is still
   // the one this backup put there (same size). Either way the entry is forgotten.
-  async _deletes(id, c, root, seen) {
+  //
+  // Only full access proves an item missing from the index is really gone: with a limited selection
+  // PhotoKit hides items it still has, and both media.index and media.has answer from what it shows.
+  // So deletion needs 'ok' from the access the index was read under and 'ok' now, on the same state
+  // object, rechecked around the answer; otherwise nothing is removed and every receipt stays for a
+  // later full-access pass.
+  async _deletes(id, c, root, seen, perm, session, state) {
+    const held = () => this.hub.phoneSession === session && this.hub.state === state && this._permission() === 'ok';
+    if (perm !== 'ok' || !held()) return;
     const picked = new Set(Object.keys(c.albums));
     const missing = Object.keys(c.done).filter((k) => picked.has(c.done[k].a) && !seen.has(k));
     for (let i = 0; i < missing.length; i += 300) {
-      if (!this._live(id)) return;
+      if (!this._live(id) || !held()) return;
       const keys = missing.slice(i, i + 300);
       const wait = this._wait('has', ANSWER_MS);
       this._send({ t: T.MEDIA_HAS, keys });
       const m = await wait;
+      // Access changed while asking: the answer may be a partial view, so it proves nothing.
+      if (!held()) return;
       if (!m || !Array.isArray(m.keys)) return; // an older phone or no answer: nothing is removed
       const still = new Set(m.keys.filter((k) => typeof k === 'string'));
       for (const k of keys) {

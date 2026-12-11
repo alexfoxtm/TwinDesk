@@ -913,6 +913,20 @@ class Drop extends EventEmitter {
     return true;
   }
 
+  // Photo backup took its request back (album taken away, backup off, no answer or a refusal):
+  // the pending expectation and an active backup transfer go, so a late export is refused and a
+  // late completion is not taken. Without `batch`, every backup this Drop holds is withdrawn.
+  withdrawBackup(batch) {
+    if (batch === undefined) {
+      for (const [id, expected] of this.expected) if (expected.backup) this.expected.delete(id);
+      for (const [id, b] of this.batches) if (b.kind === 'backup') this._interruptBatch(id, b, { cancelled: true });
+      return;
+    }
+    if (this.expected.get(batch)?.backup) this.expected.delete(batch);
+    const b = this.batches.get(batch);
+    if (b?.kind === 'backup') this._interruptBatch(batch, b, { cancelled: true });
+  }
+
   // Files of the person's own moving now (Photo backup waits for them).
   busy() {
     return [...this.batches.values()].some((b) => b.kind !== 'backup') || [...this.active.values()].some((t) => !t.batch);
