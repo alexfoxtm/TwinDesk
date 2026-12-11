@@ -14,7 +14,8 @@
 // new HistKeep({dir, name, wrap: {encrypt(buf) → buf, decrypt(buf) → buf}})
 //   add(items): seals and appends (when on). unlock() → items (newest first) or throws.
 //   setOn(on, days): turning on makes the key pair (wrap.encrypt once); off removes the file and keys.
-//   clear(): the saved history goes. days: how long items are kept.
+//   clear(): the saved history goes. clearUnpinned(rows): it goes except the pinned items.
+//   days: how long items are kept.
 'use strict';
 
 const fs = require('fs');
@@ -148,6 +149,25 @@ class HistKeep {
   clear() {
     this.unlocked = this.on ? [] : null;
     try { fs.rmSync(this.file, { force: true }); } catch (_) { /* gone */ }
+  }
+
+  // Clear: the saved history goes except the pinned items. rows: the page's items, whose pin may
+  // be newer than the saved copy. With nothing opened this session they are all that can be kept,
+  // because a Clear never reads the safe storage.
+  clearUnpinned(rows = []) {
+    if (!this.on) return;
+    const pinned = rows.filter((x) => x && x.pinned);
+    if (!this.unlocked) {
+      this.clear();
+      this.add(pinned);
+      return;
+    }
+    const texts = new Set(pinned.map((x) => x.text));
+    const kept = this.unlocked
+      .filter((x) => x && (x.pinned || (typeof x.text === 'string' && texts.has(x.text))))
+      .map((x) => (x.pinned ? x : { ...x, pinned: true }));
+    this.unlocked = merge(pinned, kept, this.max);
+    this._compact();
   }
 
   // Off: the saved history and the keys go.

@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { HistKeep, merge, safeWrap, DAYS } = require('./histkeep.js');
 
-const pickClip = (h) => (h && !h.image && typeof h.text === 'string' ? { dir: h.dir, at: h.at, text: h.text.slice(0, 20000), size: h.size, ...(Array.isArray(h.to) ? { to: h.to } : {}) } : null);
+const pickClip = (h) => (h && !h.image && typeof h.text === 'string' ? { dir: h.dir, at: h.at, text: h.text.slice(0, 20000), size: h.size, ...(h.pinned ? { pinned: true } : {}), ...(Array.isArray(h.to) ? { to: h.to } : {}) } : null);
 const pickNotif = (n) => (n && n.at ? { id: n.id, app: n.app, appName: n.appName, title: n.title, subtitle: n.subtitle, body: n.body, at: n.at } : null);
 
 class HistoryKeeper {
@@ -38,7 +38,7 @@ class HistoryKeeper {
     if (notifs) this._hookNotifs(this.parts.notifs);
   }
 
-  // The clipboard: each item as _remember adds it; Clear clears what's kept too.
+  // The clipboard: each item as _remember adds it; Clear keeps the pinned ones and clears the rest.
   _hookClip(p) {
     const o = p.obj;
     if (typeof o._remember === 'function') {
@@ -78,7 +78,14 @@ class HistoryKeeper {
     const o = p.obj;
     if (typeof o.clearHistory !== 'function') return;
     const orig = o.clearHistory.bind(o);
-    o.clearHistory = (...a) => { p.keep.clear(); return orig(...a); };
+    // Clear keeps pinned rows where the app has pins (the Mac's clearHistory does), so their kept
+    // copies stay too. Pinned rows are read before the clear.
+    const pins = typeof o.pinHistory === 'function';
+    o.clearHistory = (...a) => {
+      if (pins) p.keep.clearUnpinned((o.history || []).map(p.pick).filter(Boolean));
+      else p.keep.clear();
+      return orig(...a);
+    };
   }
 
   _save() {
