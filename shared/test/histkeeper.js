@@ -85,6 +85,23 @@ k = new HistoryKeeper({ dir, clip, wrap });
 k.act({ do: 'unlock', what: 'clip' });
 assert.deepStrictEqual(clip.history, [], 'an unpinned row is not kept because its saved copy says pinned');
 
+// One saved row per pinned text: two saved copies of A come back as one pinned row.
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'set', save: true, days: 7 });
+clip._remember('in', 'A');
+clip._remember('in', 'A');
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+assert.strictEqual(clip.history.length, 2, 'both saved copies came back');
+clip.history = clip.history.map((h, i) => (i === 0 ? { ...h, pinned: true } : h));
+clip.clearHistory();
+clip = mkClip(true);
+k = new HistoryKeeper({ dir, clip, wrap });
+k.act({ do: 'unlock', what: 'clip' });
+assert.deepStrictEqual(clip.history.map((h) => [h.text, !!h.pinned]), [['A', true]], 'one saved row per pinned text');
+
 // Off: nothing kept, the files gone.
 k.act({ do: 'set', save: false });
 assert.ok(!fs.existsSync(path.join(dir, 'clipboard.hist')) && !fs.existsSync(path.join(dir, 'clipboard.key')));
