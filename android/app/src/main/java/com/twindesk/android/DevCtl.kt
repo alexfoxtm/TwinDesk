@@ -139,7 +139,10 @@ class DevCtl(core: Core) : Feature(core) {
                 }
                 refreshWatch()
                 core.changed()
-                main.post { onComputer?.invoke() }
+                main.post {
+                    core.pcMedia.computerVolumeChanged()
+                    onComputer?.invoke()
+                }
             }
             // Explorer's Capture from phone on the computer: the camera here, each photo there.
             CaptureActivity.T -> main.post {
@@ -162,14 +165,16 @@ class DevCtl(core: Core) : Feature(core) {
     // Ring and Stop show at once (as the computer's Overview does): the computer's dev.state corrects
     // it, but one that is late or never comes (another device selected there) must not leave Ring
     // up while it rings, so Stop stays reachable.
-    fun ask(cmd: String, vararg fields: Pair<String, Any?>) {
-        core.send(msg(DO, "do" to cmd, *fields))
-        val c = computer ?: return
-        if (cmd == "ring" || cmd == "ringStop") {
+    fun ask(cmd: String, vararg fields: Pair<String, Any?>, connection: Any? = null): Boolean {
+        val message = msg(DO, "do" to cmd, *fields)
+        val sent = if (connection == null) core.send(message) else core.link.sendFor(connection, message)
+        val c = computer
+        if (c != null && (cmd == "ring" || cmd == "ringStop")) {
             computer = JSONObject(c.toString()).put("ringing", cmd == "ring")
             core.changed()
             main.post { onComputer?.invoke() }
         }
+        return sent
     }
 
     // ---- what the computer asks ----

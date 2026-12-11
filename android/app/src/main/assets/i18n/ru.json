@@ -1093,6 +1093,8 @@
   "Voice typing": "Голосовой ввод",
   "Volume": "Громкость",
   "Volume control requires a newer version of TwinDesk on {name}.": "Для управления громкостью нужна более новая версия TwinDesk на {name}.",
+  "Volume down": "Тише",
+  "Volume up": "Громче",
   "Waiting for Allow on {name}…": "Ожидание разрешения на {name}…",
   "Waiting for the computer…": "Ожидание компьютера…",
   "Waiting for {name}…": "Ожидание {name}…",

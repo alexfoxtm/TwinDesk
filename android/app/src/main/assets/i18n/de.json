@@ -1425,6 +1425,8 @@
   "Voice typing": "Spracheingabe",
   "Volume": "Lautstärke",
   "Volume control requires a newer version of TwinDesk on {name}.": "Die Lautstärkeregelung braucht eine neuere TwinDesk-Version auf {name}.",
+  "Volume down": "Leiser",
+  "Volume up": "Lauter",
   "Waiting for Allow on {name}…": "Warte auf „Erlauben“ auf {name} …",
   "Waiting for Tailscale device approval": "Warte auf die Gerätefreigabe in Tailscale",
   "Waiting for TwinDesk Network media": "Warte auf die Medienverbindung über TwinDesk Network",

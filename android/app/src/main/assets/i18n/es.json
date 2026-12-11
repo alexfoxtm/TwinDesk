@@ -1425,6 +1425,8 @@
   "Voice typing": "Dictado",
   "Volume": "Volumen",
   "Volume control requires a newer version of TwinDesk on {name}.": "El control de volumen requiere una versión más reciente de TwinDesk en {name}.",
+  "Volume down": "Bajar volumen",
+  "Volume up": "Subir volumen",
   "Waiting for Allow on {name}…": "Esperando a que {name} permita…",
   "Waiting for Tailscale device approval": "Esperando la aprobación del dispositivo en Tailscale",
   "Waiting for TwinDesk Network media": "Esperando la conexión multimedia de TwinDesk Network",

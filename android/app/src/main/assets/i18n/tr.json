@@ -1093,6 +1093,8 @@
   "Voice typing": "Sesle yazma",
   "Volume": "Ses düzeyi",
   "Volume control requires a newer version of TwinDesk on {name}.": "Ses kontrolü için {name} üzerinde daha yeni bir TwinDesk sürümü gerekir.",
+  "Volume down": "Sesi azalt",
+  "Volume up": "Sesi artır",
   "Waiting for Allow on {name}…": "{name} üzerinde İzin ver bekleniyor…",
   "Waiting for the computer…": "Bilgisayar bekleniyor…",
   "Waiting for {name}…": "{name} bekleniyor…",
