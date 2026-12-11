@@ -155,11 +155,21 @@ class InputService : AccessibilityService() {
     }
 
     // Wheel steps (+ = up / left, like the wheel): a swipe the other way, as a finger scrolls.
+    // The leftover of an axis waits here: a slow trackpad's 1/64 notch is 1.875 px at density 2,
+    // under the 2 px floor, so one step alone swipes nothing (ScrollSteps).
+    private var scrollH = 0f
+    private var scrollV = 0f
+
     fun scroll(x: Float, y: Float, h: Double, v: Double) {
-        val px = resources.displayMetrics.density * 60
         val dm = resources.displayMetrics
-        val toX = (x + h * px).toFloat().coerceIn(1f, dm.widthPixels - 1f)
-        val toY = (y + v * px).toFloat().coerceIn(1f, dm.heightPixels - 1f)
+        val px = dm.density * 60
+        val sh = ScrollSteps.take(scrollH, (h * px).toFloat())
+        val sv = ScrollSteps.take(scrollV, (v * px).toFloat())
+        scrollH = sh.rest
+        scrollV = sv.rest
+        if (sh.send == 0f && sv.send == 0f) return
+        val toX = (x + sh.send).coerceIn(1f, dm.widthPixels - 1f)
+        val toY = (y + sv.send).coerceIn(1f, dm.heightPixels - 1f)
         if (abs(toX - x) < 2 && abs(toY - y) < 2) return
         gesture(Path().apply { moveTo(x, y); lineTo(toX, toY) }, 120)
     }
