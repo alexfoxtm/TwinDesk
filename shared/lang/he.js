@@ -910,6 +910,8 @@
   "Open {app} in a window (right-click to add it to the Dock)": "פתח את {app} בחלון (לחיצה ימנית להוספה ל-Dock)",
   "Open {app} in a window (right-click to pin it to Start)": "פתח את {app} בחלון (לחיצה ימנית להצמדה להתחל)",
   "Open {app} on {device}": "פתח את {app} ב-{device}",
+  "App info": "פרטי אפליקציה",
+  "Open {app}’s App info on the phone": "פתח את הפרטים של {app} בטלפון",
   "Open {app} · Right-click to add it to the Dock": "פתח את {app}. לחיצה ימנית להוספה ל-Dock",
   "Open {app} · Right-click to pin it to Start": "פתח את {app}. לחיצה ימנית להצמדה להתחל",
   "Open {me}’s apps on {name}": "פתח אפליקציות של {me} ב-{name}",

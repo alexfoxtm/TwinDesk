@@ -1010,6 +1010,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 return@post
             }
             if (!admitted) return@post
+            if (t == Proto.T.PHONE_APP_INFO) {
+                apps.openInfo(m, route)
+                return@post
+            }
             if (updates.fork.onMessage(t, m, route)) return@post
             if (t == "chat.want") {
                 notifs.chatWant(m, route)

@@ -85,6 +85,7 @@ object Proto {
         const val PHONE_DBG = "phone.dbg"
         const val PHONE_DBG_RES = "phone.dbg.res"
         const val PHONE_APPS_LIST = "phone.apps.list"
+        const val PHONE_APP_INFO = "phone.app.info"
         const val PHONE_APPS = "phone.apps"
         const val PHONE_POINTER = "phone.pointer"
         const val PHONE_IN = "phone.in"

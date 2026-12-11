@@ -921,6 +921,8 @@
   "Open {app} in a window (right-click to add it to the Dock)": "Open {app} in a window (right-click to add to the Dock)",
   "Open {app} in a window (right-click to pin it to Start)": "Open {app} in a window (right-click to pin to Start)",
   "Open {app} on {device}": "Open {app} on {device}",
+  "App info": "App info",
+  "Open {app}’s App info on the phone": "Open {app}’s App info on the phone",
   "Open {app} · Right-click to add it to the Dock": "Open {app}. Right-click to add to the Dock",
   "Open {app} · Right-click to pin it to Start": "Open {app}. Right-click to pin to Start",
   "Open {me}’s apps on {name}": "Open {me}’s apps on {name}",

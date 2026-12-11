@@ -1,11 +1,15 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
@@ -73,7 +77,35 @@ private fun logAppsError(stage: String, id: String, error: Throwable) {
     Log.e("PhoneApps", "Inventory error stage=$stage requestId=$id", safe)
 }
 
+private val appInfoPackage = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+
+private fun launcherAppsIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+
+internal fun phoneAppInfoIntent(value: Any?): Intent? {
+    val pkg = (value as? String)?.takeIf { it.length <= 200 && appInfoPackage.matches(it) } ?: return null
+    return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
+
 class Apps(core: Core) : Feature(core) {
+    fun openInfo(m: JSONObject, route: Link.TrustedRoute?) {
+        if (!core.link.accepts(route)) return
+        val intent = phoneAppInfoIntent(m.opt("package")) ?: return
+        val pkg = intent.data?.schemeSpecificPart ?: return
+        val ctx = core.ctx
+        if (pkg == ctx.packageName) return // The inventory excludes TwinDesk itself.
+        val pm = ctx.packageManager
+        val app = pm.queryIntentActivities(launcherAppsIntent().setPackage(pkg), 0).firstOrNull() ?: return
+        val settings = pm.queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY)
+            .firstOrNull()?.activityInfo ?: return
+        intent.component = ComponentName(settings.packageName, settings.name)
+        val opensDirectly = MainActivity.shown || Settings.canDrawOverlays(ctx)
+        val label = if (opensDirectly) null else runCatching { app.loadLabel(pm) }.getOrDefault(pkg)
+        if (!core.link.accepts(route)) return
+        if (label == null) runCatching { ctx.startActivity(intent) }
+        else Notify.appInfo(ctx, label, intent)
+    }
+
     private data class Request(val route: Link.TrustedRoute, val version: String?, val id: String?, val compact: Boolean) {
         val logId get() = phoneAppsLogId(id)
     }
@@ -129,8 +161,7 @@ class Apps(core: Core) : Feature(core) {
     private fun respond(request: Request) {
         if (!working(request, "worker")) return
         val pm = core.ctx.packageManager
-        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(main, 0)
+        val apps = pm.queryIntentActivities(launcherAppsIntent(), 0)
             .mapNotNull { app ->
                 val id = app?.activityInfo?.packageName ?: return@mapNotNull null
                 if (id == core.ctx.packageName || id.length > 200) null else id to app

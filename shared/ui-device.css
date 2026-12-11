@@ -78,6 +78,8 @@
 .papps-bar input[type=search] { flex: 1; max-width: 360px; }
 .papps-bar .btn { margin-left: auto; white-space: nowrap; } /* + Install Apps */
 #page-papps .app-grid { max-height: none; }
+#page-papps .phone-app-entry { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+#page-papps .phone-app-entry > .btn { justify-self: center; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 /* QR pairing (shared/ui-qrpair.js) and wireless debugging's QR (shared/ui-adbqr.js) */
 .qr-box { display: flex; gap: 20px; align-items: center; padding: 14px 16px; }
