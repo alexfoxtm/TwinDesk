@@ -301,6 +301,31 @@ test('Direct: a copy from an app already in front on the previous tick is still 
   assert.equal(s.clip.history.length, 1);
 });
 
+test('Direct: a switch between two allowed apps still attributes the copy', async () => {
+  const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: false });
+  s.clip._watch(true);
+  clipText = 'hello';
+  s.seen(52, 'com.allowed', { frontBefore: 'com.other' }); // both off the list
+  await settle();
+  s.connect();
+  await s.clip.sendIfChanged('request');
+  assert.deepEqual(s.sentTexts(), ['hello']);
+  assert.equal(s.clip.history.length, 1);
+});
+
+test('Direct: a skip list saved after a switched copy refuses it at use time', async () => {
+  const s = directSetup({ skipApps: [], connected: false, queue: false });
+  s.clip._watch(true);
+  clipText = 'private note';
+  s.seen(53, 'com.allowed', { frontBefore: 'com.excluded' }); // not on the list yet
+  await settle();
+  s.settings.clipboard.skipApps = ['com.excluded'];
+  s.connect();
+  await s.clip.sendIfChanged('request');
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
+});
+
 test('Direct: an empty skip list still watches only for a session or the queue', () => {
   const s = directSetup({ connected: false, queue: false });
   s.clip._watch(true);

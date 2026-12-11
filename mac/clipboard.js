@@ -43,6 +43,7 @@ class Clipboard extends EventEmitter {
     this.concealed = false; // last helper report for the current item
     this.remote = false; // … and whether it came from another Apple device (Universal Clipboard, #211)
     this.frontApp = ''; // the app in front when the current local copy was seen (mac/skip-apps.js)
+    this.frontBeforeApp = ''; // … the app in front on the tick before (a switch, not a copy)
     this.frontChangeCount = null; // … and that item's changeCount
     this.peerAccepts = true; // the PC's last clip.policy
     this.history = []; // newest first: {dir: 'out'|'in', at, text, size, to} or a picture (clipimage.js)
@@ -128,13 +129,14 @@ class Clipboard extends EventEmitter {
       this.remote = !!ev.remote;
       // The app in front when the copy was seen: the first observation of a change count wins,
       // and an excluded (or unattributed) one is neither sent nor queued. An initial event (the
-      // item already there when watching started) and an empty id never attribute a copy. A
-      // different app on the previous tick means a switch between ticks, so which app made the
-      // copy is unknown: it stays unattributed (an older helper sends no frontBefore).
+      // item already there when watching started) and an empty id never attribute a copy. The app
+      // on the previous tick is kept too: a switch between ticks may have copied from either one,
+      // so _refused checks both against the list (an older helper sends no frontBefore).
       const front = typeof ev.front === 'string' ? ev.front : '';
       const frontBefore = typeof ev.frontBefore === 'string' ? ev.frontBefore : front;
       if (Number.isInteger(ev.changeCount) && !ev.initial && front && ev.changeCount !== this.frontChangeCount) {
-        this.frontApp = frontBefore === front ? front : '';
+        this.frontApp = front;
+        this.frontBeforeApp = frontBefore;
         this.frontChangeCount = ev.changeCount;
       }
       if (!ev.initial && this._refused(ev.changeCount)) return;
@@ -393,10 +395,13 @@ class Clipboard extends EventEmitter {
 
   // No send or Recent row while the skip list is on and this item has no front app, or its
   // front app is on the list. An empty list keeps the old behavior for unattributed copies.
+  // The app in front on the previous tick counts too: after a switch either may have copied,
+  // and the list is read here, at use time, so one saved later still applies.
   _refused(changeCount) {
     if (!this._watchedApps()) return false;
     if (!Number.isInteger(changeCount) || changeCount !== this.frontChangeCount || !this.frontApp) return true;
-    return isSkippedApp(this.cfg.skipApps, this.frontApp);
+    if (isSkippedApp(this.cfg.skipApps, this.frontApp)) return true;
+    return isSkippedApp(this.cfg.skipApps, this.frontBeforeApp);
   }
 
   // Put a Recent item back on the clipboard (it then goes out by the normal rules).
