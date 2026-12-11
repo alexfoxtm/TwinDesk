@@ -184,3 +184,92 @@ test('a reconnected Mac session sends App info only after this session lists the
   assert.deepEqual(sent.filter((m) => m.t === P.T.PHONE_APP_INFO), [{ t: P.T.PHONE_APP_INFO, package: 'com.example.notes' }],
     'after the inventory arrives, a package in it may be sent');
 });
+
+test('a version-only reply publishes the cached catalog through the renderer loader', async () => {
+  const { Phone } = require('../../mac/phone.js');
+  const server = new EventEmitter();
+  server.current = null;
+  server.sendToClient = () => {};
+  server.send = () => true;
+  const phone = new Phone({ server, raw: {}, discovery: { list: () => [] }, pairing: { list: () => [] } });
+  phone.bridge = { server }; // mac/phone.js is given its bridge by services.js
+  const version = 'c'.repeat(64);
+  const open = () => ({ deviceId: 'fixture', name: 'Fixture phone', os: P.OS.ANDROID, authed: true, appsPair: 'pair-1', ws: { readyState: 1 } });
+  let ctx = open();
+  server.current = ctx;
+  server.emit('client', ctx);
+  server.emit(`t:${P.T.PHONE_APPS}`, { version, apps: [{ id: 'com.example.notes', name: 'Notes' }] }, ctx, ctx.ws);
+  assert.equal(phone.assetsView().deviceId, 'fixture');
+
+  server.current = null;
+  server.emit('closed');
+  ctx = open();
+  server.current = ctx;
+  server.emit('client', ctx);
+  assert.deepEqual(phone.assetsView().apps.map((a) => a.id), ['com.example.notes']);
+
+  const flushed = () => new Promise(setImmediate);
+  const UI = {
+    api: { phoneAssets: async () => phone.assetsView() },
+    el: (_tag, _attrs, children) => ({ children }),
+    button: () => ({}),
+    state: { phone: phone.view },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-device-parts.js'), 'utf8'),
+    { UI, window: {}, setTimeout, clearTimeout });
+  UI.deviceParts.syncPhoneAssets(UI.state.phone, () => {});
+  await flushed();
+  await flushed();
+
+  const sent = [];
+  server.sendToClient = (message) => sent.push(message);
+  require('../phone-app-info.js').openPhoneAppInfo(phone, { deviceId: 'fixture', package: 'com.example.notes' });
+  assert.deepEqual(sent.filter((m) => m.t === P.T.PHONE_APP_INFO), [], 'a cached package is not sent before this session lists it');
+
+  const assetsBefore = phone.view.assets;
+  server.emit(`t:${P.T.PHONE_APPS}`, { version }, ctx, ctx.ws);
+  assert.ok(phone.view.assets > assetsBefore, 'a version-only confirmation publishes a new asset revision');
+
+  UI.state.phone = phone.view;
+  UI.deviceParts.syncPhoneAssets(UI.state.phone, () => {});
+  await flushed();
+  await flushed();
+  assert.equal(UI.phoneAssetsLoad.status, 'ready', 'the loader accepts the version-only confirmation');
+  assert.deepEqual((UI.phoneAssets.apps || []).map((a) => a.id), ['com.example.notes']);
+  require('../phone-app-info.js').openPhoneAppInfo(phone, { deviceId: 'fixture', package: 'com.example.notes' });
+  assert.deepEqual(sent.filter((m) => m.t === P.T.PHONE_APP_INFO), [{ t: P.T.PHONE_APP_INFO, package: 'com.example.notes' }],
+    'after the confirmation, a cached package may be sent');
+  clearTimeout(UI.phoneAssetsLoad?.timer);
+});
+
+test('a connected iPad preview loads through the renderer loader with no apps session', async () => {
+  const { Phone } = require('../../mac/phone.js');
+  const server = new EventEmitter();
+  server.current = null;
+  const preview = { id: 'ipad-1', revision: 7, platform: 'ipados',
+    display: { w: 820, h: 1180 }, data: 'data:image/jpeg;base64,/9j/fixture' };
+  const pairing = { list: () => [], previews: { list: (images) => images ? [preview] : [{ id: preview.id, revision: preview.revision }] } };
+  const phone = new Phone({ server, raw: {}, discovery: { list: () => [] }, pairing });
+  const ctx = { deviceId: 'ipad-1', name: 'iPad', os: P.OS.IOS, authed: true };
+  server.current = ctx;
+  server.emit('client', ctx);
+  assert.equal(phone.assetsView().deviceId, 'ipad-1', 'the assets response stays owned by the connected phone');
+  assert.equal(phone.assetsView().appsDeviceId, null, 'an iPhone or iPad never lists an app inventory');
+
+  const flushed = () => new Promise(setImmediate);
+  const UI = {
+    api: { phoneAssets: async () => phone.assetsView() },
+    el: (_tag, _attrs, children) => ({ children }),
+    button: () => ({}),
+    state: { phone: phone.view },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-device-parts.js'), 'utf8'),
+    { UI, window: {}, setTimeout, clearTimeout });
+  UI.deviceParts.syncPhoneAssets(UI.state.phone, () => {});
+  await flushed();
+  await flushed();
+  assert.equal(UI.phoneAssetsLoad.status, 'ready', 'the loader keeps the connected iPad response');
+  assert.equal(UI.phoneAssets.deviceId, 'ipad-1');
+  assert.deepEqual(UI.phoneAssets.iosPreviews, [preview]);
+  clearTimeout(UI.phoneAssetsLoad?.timer);
+});

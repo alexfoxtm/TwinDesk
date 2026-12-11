@@ -132,8 +132,9 @@ class Phone extends EventEmitter {
           icon: typeof a.icon === 'string' && a.icon.startsWith('data:image/png;base64,') && a.icon.length < 60000 ? a.icon : '',
         })).sort((a, b) => a.name.localeCompare(b.name));
         this.appsCache = s.pair && appVersion(m.version) ? { pair: s.pair, version: m.version, apps: this.apps } : null;
-        this.assets++;
       }
+      // A version-only confirmation of the cached catalog publishes eligibility too.
+      this.assets++;
       console.log(`[phone-apps] received bytes=${bytes ?? Buffer.byteLength(JSON.stringify(m))} accepted=true requestId=${logRequestId(m.requestId)} device=${logId(s.id)} epoch=${s.epoch ?? '-'}`);
       this.emit('change');
     });
@@ -369,8 +370,11 @@ class Phone extends EventEmitter {
   }
 
   // Big things the state push leaves out (it goes out every second): fetched when `assets` bumps.
+  // deviceId owns the whole response (an iPhone preview loads with no apps session);
+  // appsDeviceId carries this session's App info eligibility separately.
   assetsView() {
-    return { deviceId: this.appsDeviceId, wallpaper: this.info?.wallpaper || '', apps: this.apps,
+    return { deviceId: this.server.current?.deviceId || null, appsDeviceId: this.appsDeviceId,
+      wallpaper: this.info?.wallpaper || '', apps: this.apps,
       iosPreviews: this.pairing.previews?.list(true) || [] };
   }
 

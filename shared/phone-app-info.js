@@ -11,7 +11,9 @@ function openPhoneAppInfo(phone, request) {
   const target = server?.current;
   if (target?.os !== P.OS.ANDROID || !target.deviceId || target.deviceId !== request.deviceId) return;
   const assets = phone.assetsView();
-  if (assets.deviceId !== target.deviceId || !assets.apps.some((app) => app.id === pkg)) return;
+  const eligible = assets && Object.prototype.hasOwnProperty.call(assets, 'appsDeviceId')
+    ? assets.appsDeviceId : assets.deviceId;
+  if (eligible !== target.deviceId || !assets.apps.some((app) => app.id === pkg)) return;
   server.sendToClient({ t: P.T.PHONE_APP_INFO, package: pkg });
 }
 
