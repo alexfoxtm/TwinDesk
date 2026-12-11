@@ -301,16 +301,32 @@ test('Direct: a copy from an app already in front on the previous tick is still 
   assert.equal(s.clip.history.length, 1);
 });
 
-test('Direct: a switch between two allowed apps still attributes the copy', async () => {
+test('Direct: a switch between two allowed apps leaves the copy unattributed', async () => {
+  // Sol r3: in com.a, switch to com.excluded, copy, switch to com.b before the next tick. The
+  // helper samples only the two ticks, so this looks the same as a plain switch from com.a to com.b.
   const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: false });
   s.clip._watch(true);
-  clipText = 'hello';
-  s.seen(52, 'com.allowed', { frontBefore: 'com.other' }); // both off the list
+  clipText = 'private note';
+  s.seen(52, 'com.b', { frontBefore: 'com.a' });
+  await settle();
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
+  s.connect();
+  await s.clip.sendIfChanged('request');
+  assert.deepEqual(s.sentTexts(), [], 'the unchanged item is not sent on a later request');
+  assert.deepEqual(s.clip.history, [], 'and adds no Recent row');
+});
+
+test('Direct: an empty previous-tick id leaves the copy unattributed', async () => {
+  const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: false });
+  s.clip._watch(true);
+  clipText = 'private note';
+  s.seen(54, 'com.allowed', { frontBefore: '' }); // the helper had no bundle id on the tick before
   await settle();
   s.connect();
   await s.clip.sendIfChanged('request');
-  assert.deepEqual(s.sentTexts(), ['hello']);
-  assert.equal(s.clip.history.length, 1);
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
 });
 
 test('Direct: a skip list saved after a switched copy refuses it at use time', async () => {
