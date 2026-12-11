@@ -114,7 +114,17 @@ function skipString(code, i, marks) {
     else if (code[i] === '$') {
       const open = templateAt(code, i, n);
       if (open >= 0) i = skipTemplate(code, open, marks);
-      else while (code[i + 1] === '$') i++;
+      else {
+        let j = i;
+        while (code[j] === '$') j++;
+        // A short template over a backtick-quoted name (`a"b}`) is one token: a quote or a brace
+        // inside the name belongs to the name, not to the string's end or a body. A dollar run
+        // shorter than the prefix is literal text, so its backtick stays text too.
+        if (j - i >= n && code[j] === '`') {
+          const end = code.indexOf('`', j + 1);
+          i = end < 0 ? code.length : end;
+        } else i = j - 1;
+      }
     } else if (code[i] === '"') return i;
   }
   return i;
