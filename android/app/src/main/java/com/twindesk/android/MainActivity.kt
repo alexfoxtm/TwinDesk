@@ -1686,10 +1686,10 @@ private fun ScreenPage(core: Core, v: Int) {
     // waits in the menu it already spills into (ViewerQuickTools.row).
     if (core.host?.os == "mac") MacCard(tr("Viewer controls")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Fill, Fit and Actual size"), tr("One tap away when the bar has room. Off: under View options or More"), core.store.flag(ViewerQuickTools.BAR_PRESETS, true), first = true, merge = true) {
+        SwitchRow(tr("Fill, Fit and Actual size"), tr("One tap away when the bar has room. Off: under View options or More"), core.store.flag(ViewerQuickTools.BAR_PRESETS, true), first = true, rowToggle = true) {
             core.store.setFlag(ViewerQuickTools.BAR_PRESETS, it); core.changed()
         }
-        SwitchRow(tr("Previous and next desktop"), tr("One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops"), core.store.flag(ViewerQuickTools.BAR_DESKTOPS, true), merge = true) {
+        SwitchRow(tr("Previous and next desktop"), tr("One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops"), core.store.flag(ViewerQuickTools.BAR_DESKTOPS, true), rowToggle = true) {
             core.store.setFlag(ViewerQuickTools.BAR_DESKTOPS, it); core.changed()
         }
     }
