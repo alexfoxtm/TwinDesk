@@ -1,10 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Each kind of device gets its own pages (shared/ui-kinds.js): the real Windows (or Linux) window,
-// both modes, with another computer, an Android phone, an iPhone and an iPad in session. Checks the
+// Each kind of device gets its own pages (shared/ui-kinds.js): the Mac's window, both modes, with
+// another computer, an Android phone, an iPhone and an iPad in session. Checks the
 // sidebar's pages for each, that Overview and Mirroring open the kind's own version (also when the
 // device changes with the page open), what each Overview shows, which way Camera starts, and that
 // no page throws.
-// The Mac's window, both modes (shared/test/kinds-window.js: the PC's and Linux's).
 // Run: mac/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron shared/test/kinds-mac-window.js
 // TWINDESK_AURORA_ONLY=1 runs the desktop shell scenario and skips the broader kind matrix.
 'use strict';

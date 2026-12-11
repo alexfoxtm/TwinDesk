@@ -1,7 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/filedrop-mesh.js: a FileDrop per device, one outbox for them all (each entry for its own
 // device), and the single fileDrop API: Send files to the selected device, a drag to the one crossed to.
-// (A crossing mid-send on real hubs: windows|linux/mesh/test/filedrop-mesh.test.js.)
 'use strict';
 
 const assert = require('assert');

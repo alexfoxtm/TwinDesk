@@ -1,5 +1,5 @@
 // TwinDesk — GPL-3.0, see LICENSE.
-// Called by kinds-window.js and kinds-mac-window.js against the real shell, preload and IPC.
+// Called by kinds-mac-window.js against the real shell, preload and IPC.
 'use strict';
 
 const assert = require('node:assert/strict');
