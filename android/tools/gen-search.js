@@ -27,7 +27,7 @@ const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twi
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
 // Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
 const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSection', 'ConnectionDoctorCard', 'ConnectionDoctorDetails', 'ConnectionFeatureRows']);
-const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers', 'Not found on Wi-Fi yet']);
+const CONNECTION_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers', 'Not found on Wi-Fi yet', 'Connected over USB', 'Connected by USB, the fastest connection for games.']);
 // PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
 const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
 
@@ -131,6 +131,9 @@ function settings(already) {
     }
   }
   for (const [t, page] of ALSO_ON) if (!out.some((e) => e.t === t && e.page === page)) out.push({ t, page, card: '' });
+  // A connection label the walk did not meet as a card or row title (a row's hint, a Note) is still
+  // what Connection says about the link, so file it there rather than leave it unfindable.
+  for (const t of CONNECTION_LABELS) if (!seen.has(t)) add(t, 'Connection', '');
   return out;
 }
 
