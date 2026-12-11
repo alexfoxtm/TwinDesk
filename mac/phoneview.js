@@ -18,6 +18,7 @@ const { existsSync } = require('node:fs');
 const { app, BrowserWindow, ipcMain, nativeImage, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const { iosPhoneWindow } = require('../shared/phone-scroll.js');
 const I18n = require('../shared/i18n.js');
 const { Session, ACTION, TYPE } = require('./scrcpy');
 const { NativeScreen, screenSize } = require('../shared/nativescreen.js');
@@ -612,6 +613,7 @@ class PhoneViews extends EventEmitter {
     }
     const id = nextId++;
     const iosScreen = ios || (usb && !opts?.control);
+    const iosPicture = iosPhoneWindow({ usb, ios, native: native && kind === 'screen', os: this.server.current?.os, relay });
     // View-only captures and windows without phone navigation have no bar to move.
     const hasNavigation = (kind === 'screen' || kind === 'app') && !iosScreen;
     const controls = this._controls(hasNavigation);
@@ -629,7 +631,7 @@ class PhoneViews extends EventEmitter {
     this.views.set(id, v);
     if (kind === 'app') setImmediate(() => this._stubs());
     const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
-    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, deviceId: this.server.current?.deviceId || '', ...(iosScreen ? { screenOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
+    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, deviceId: this.server.current?.deviceId || '', ...(iosScreen ? { screenOS: P.OS.IOS } : {}), ...(iosPicture ? { phoneOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => win.show());
     win.webContents.once('did-finish-load', () => {
       v.ready = true;

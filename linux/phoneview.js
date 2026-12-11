@@ -13,6 +13,7 @@ const path = require('path');
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const { iosPhoneWindow } = require('../shared/phone-scroll.js');
 const I18n = require('../shared/i18n.js');
 const chat = require('../shared/phonechat');
 const { Session, ACTION, TYPE } = require('./scrcpy');
@@ -435,6 +436,7 @@ class PhoneViews extends EventEmitter {
     }
     const id = nextId++;
     const nativeIos = native && kind === 'screen' && this.server.current?.os === P.OS.IOS;
+    const iosPicture = iosPhoneWindow({ usb, native: native && kind === 'screen', os: this.server.current?.os, relay });
     // Only phone screen and app windows with navigation need the extra row.
     const hasNavigation = this._hasNavigation({ kind, native, relay, usb, opts });
     const controls = this._controls(hasNavigation);
@@ -451,7 +453,7 @@ class PhoneViews extends EventEmitter {
     const v = { id, kind, app, title, win, sink, native, nativeIos, net, relay, usb, hasNavigation, bottomNav, toolbar,
       session: null, keys: new KeyState(), eaten: new Set(), size: null, ready: false, queue: [] };
     this.views.set(id, v);
-    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
+    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), ...(iosPicture ? { phoneOS: P.OS.IOS } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => win.show());
     const tellMinimized = () => this._send(v, 'phoneview:opts', { minimized: win.isMinimized() });
     win.webContents.once('did-finish-load', () => {
