@@ -153,7 +153,8 @@ class HistKeep {
 
   // Clear: the saved history goes except the pinned items. rows: the page's items, whose pin may
   // be newer than the saved copy. With nothing opened this session they are all that can be kept,
-  // because a Clear never reads the safe storage.
+  // because a Clear never reads the safe storage. After an unlock, the page decides: a saved row
+  // stays only when its text is pinned there now, so a row unpinned on the page is not kept.
   clearUnpinned(rows = []) {
     if (!this.on) return;
     const pinned = rows.filter((x) => x && x.pinned);
@@ -164,8 +165,8 @@ class HistKeep {
     }
     const texts = new Set(pinned.map((x) => x.text));
     const kept = this.unlocked
-      .filter((x) => x && (x.pinned || (typeof x.text === 'string' && texts.has(x.text))))
-      .map((x) => (x.pinned ? x : { ...x, pinned: true }));
+      .filter((x) => x && typeof x.text === 'string' && texts.has(x.text))
+      .map((x) => ({ ...x, pinned: true }));
     this.unlocked = merge(pinned, kept, this.max);
     this._compact();
   }
