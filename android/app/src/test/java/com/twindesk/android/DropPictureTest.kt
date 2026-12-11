@@ -135,6 +135,15 @@ class DropPictureTest {
         assertEquals(setOf("$fits.jpg", "$split.jpg"), core.drop.view().mapNotNull { it.file?.name }.toSet())
     }
 
+    @Test fun aPictureStemReducedToDotsKeepsItsJpgSeparator() = withCore { core ->
+        val stem = " " + ".".repeat(194) + "\uD83D\uDE00"
+        val source = File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(noisePng(1500, 1500)) }
+        assertTrue(source.length() > Drop.MAX_FILE)
+        core.drop.postFiles("*", listOf(Uri.fromFile(source)))
+        waitUntil { core.drop.view().any { it.file != null } }
+        assertEquals("_.jpg", core.drop.view().single { it.file != null }.file!!.name)
+    }
+
     private fun noisePng(w: Int, h: Int): ByteArray {
         val rnd = Random(1)
         val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }
