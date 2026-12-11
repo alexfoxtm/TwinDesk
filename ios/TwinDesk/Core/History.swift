@@ -68,10 +68,14 @@ final class History {
         write()
     }
 
-    func addNotif(id: String, app: String, title: String, body: String) {
+    func addNotif(id: String, app: String, title: String, body: String, postedMillis: Double?) {
+        let receivedAt = Date().timeIntervalSince1970
+        let postedAt = (postedMillis ?? 0) / 1_000
+        // Future timestamps would extend retention beyond the window measured from receipt.
+        let at = postedAt > 0 && postedAt <= receivedAt ? postedAt : receivedAt
         if save { load() }
         if !id.isEmpty { notifList.removeAll { $0.nid == id } }
-        notifList.insert(Entry(at: Date().timeIntervalSince1970, text: String(body.prefix(2000)), app: app, title: title, nid: id), at: 0)
+        notifList.insert(Entry(at: at, text: String(body.prefix(2000)), app: app, title: title, nid: id), at: 0)
         if notifList.count > History.max { notifList.removeLast(notifList.count - History.max) }
         write()
     }
