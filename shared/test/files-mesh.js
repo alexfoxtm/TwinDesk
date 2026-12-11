@@ -28,6 +28,7 @@ function unit(link) {
     askedSends: (ms) => calls.push('asked ' + ms),
     expectBatch: (...a) => calls.push('expect ' + a.join(',')),
     expectBackup: (batch, dir, route) => calls.push('expectBackup ' + batch + ',' + dir + ',' + (route && route.deviceId)),
+    retireBackup: (batch) => { calls.push('retireBackup ' + batch); return true; },
     view() { return { receiving: this.receiving, last: this.last }; },
   };
   const dragRecv = {
@@ -157,6 +158,30 @@ function unit(link) {
   hub.emit('peerRemoved', 'A');
   A.fileRecv.onBackupProgress({ batch: 'bp3', got: 4 });
   assert.strictEqual(got.length, n, 'a phone that left retires');
+
+  // Linux Mesh names the authenticated socket screenSocket(), not outbound(): registration still lands.
+  const linuxHub = new EventEmitter();
+  linuxHub.selectedId = 'L';
+  linuxHub.connected = ['L'];
+  linuxHub.sockets = new Map([['L', { id: 'L' }]]);
+  linuxHub._connectedIds = () => linuxHub.connected;
+  linuxHub.scoped = (id) => ({ id, screenSocket: () => linuxHub.sockets.get(id) || null });
+  const linuxSet = new FilesSet({ hub: linuxHub, make: (link) => unit(link) });
+  const L = linuxSet.byId.get('L');
+  const sockL = linuxHub.sockets.get('L');
+  assert.strictEqual(linuxSet.fileRecv.expectBackup('lb', '/album', { deviceId: 'L', conn: sockL }), true, 'screenSocket is the Linux outbound');
+  assert.ok(L.calls.includes('expectBackup lb,/album,L'));
+  linuxHub.sockets.set('L', { id: 'other' });
+  assert.strictEqual(linuxSet.fileRecv.expectBackup('lb2', '/album', { deviceId: 'L', conn: sockL }), false, 'not over another socket');
+  linuxHub.sockets.set('L', sockL);
+
+  // Stop withdraws exactly the registered request on its unit, once.
+  const retired = [];
+  L.fileRecv.retireBackup = (batch) => { retired.push(batch); return true; };
+  assert.strictEqual(linuxSet.fileRecv.retireBackup('lb'), true);
+  assert.deepStrictEqual(retired, ['lb']);
+  assert.strictEqual(linuxSet.fileRecv.retireBackup('lb'), false, 'retired once');
+  assert.strictEqual(linuxSet.fileRecv.retireBackup('nope'), false, 'unknown request');
 
   console.log('files-mesh: ok');
 })().catch((e) => {

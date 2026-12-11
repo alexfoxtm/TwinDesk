@@ -16,6 +16,15 @@
 // onBatchProgress, onBackupProgress, onPasted) get the batch with `from`: the device it came from.
 'use strict';
 
+// The socket a scoped link sends on now. Windows' and Direct's links name it outbound();
+// Linux Mesh's names the authenticated physical socket screenSocket().
+function linkSocket(link) {
+  if (!link) return null;
+  if (typeof link.outbound === 'function') return link.outbound();
+  if (typeof link.screenSocket === 'function') return link.screenSocket();
+  return null;
+}
+
 class FilesSet {
   // hub: hub.js (scoped, on 'peerAdded', _connectedIds, selectedId); make(link, id) -> {fileRecv, dragRecv}
   // partner() -> the device driving this computer, or null.
@@ -71,12 +80,12 @@ class FilesSet {
     if (typeof deviceId !== 'string' || !deviceId || !conn) return null;
     const u = this.byId.get(deviceId);
     const link = u && u.fileRecv.link;
-    return link && link.outbound && link.outbound() === conn ? u : null;
+    return link && linkSocket(link) === conn ? u : null;
   }
 
   _backupLive(p) {
     const link = p.unit.fileRecv.link;
-    return this.byId.get(p.deviceId) === p.unit && !!link && !!link.outbound && link.outbound() === p.conn;
+    return this.byId.get(p.deviceId) === p.unit && linkSocket(link) === p.conn;
   }
 
   _backupFor(unit, b) {
@@ -110,6 +119,18 @@ class FilesSet {
     for (const [batch, p] of this.backups) if (p.deviceId === id) this.backups.delete(batch);
   }
 
+  // Stop, disable or timeout: withdraw exactly this backup on its registered unit. The batch id is
+  // the caller's, so no other registration is touched. True when a registration existed.
+  _retireBackup(batch) {
+    if (typeof batch !== 'string' || !batch) return false;
+    const p = this.backups.get(batch);
+    if (!p) return false;
+    this.backups.delete(batch);
+    const r = p.unit.fileRecv;
+    if (r && typeof r.retireBackup === 'function') r.retireBackup(batch);
+    return true;
+  }
+
   // The device driving us when it has receivers, else every one (each does nothing without a drag or
   // a release of its own).
   _pointer() {
@@ -139,6 +160,8 @@ class FilesSet {
       expectBatch: (...args) => { const u = set.byId.get(set.hub.selectedId); if (u) u.fileRecv.expectBatch(...args); },
       // Photo backup's one file, on the phone that asked (route {deviceId, conn}): no route, no receiver.
       expectBackup: (batch, dir, route) => set._expectBackup(batch, dir, route),
+      // Stop, disable or timeout of that request: withdraw it (pending or active) on its unit.
+      retireBackup: (batch) => set._retireBackup(batch),
       busy: () => set.units.some((u) => u.fileRecv.busy()),
       set onBackup(fn) { set.cb.onBackup = fn; },
       set onBackupProgress(fn) { set.cb.onBackupProgress = fn; },
