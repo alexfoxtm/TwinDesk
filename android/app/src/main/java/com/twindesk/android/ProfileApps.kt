@@ -1,0 +1,73 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+package com.twindesk.android
+
+internal data class ProfileAppRow(val id: String, val name: String, val comp: String)
+internal data class ProfileRow(val key: String, val kind: String, val state: String, val apps: List<ProfileAppRow>)
+
+// A production source must use only handles exposed to the ordinary app by LauncherApps.
+internal interface ProfileSource<H> {
+    fun me(): H
+    fun profiles(): List<H>
+    fun serial(handle: H): Long
+    fun info(handle: H): Pair<String?, Long>?
+    fun quiet(handle: H): Boolean
+    fun unlocked(handle: H): Boolean
+    fun apps(handle: H): List<ProfileAppRow>
+}
+
+private const val MAX_PROFILE_SERIAL = 9_999_999_999L
+private val profilePackage = Regex("[A-Za-z]\\w*(\\.[A-Za-z_]\\w*)+")
+private val profileComponent = Regex("[\\w.]+/[\\w.$]+")
+
+internal fun profileKind(type: String?): String? = when (type) {
+    "android.os.usertype.profile.MANAGED" -> "managed"
+    "android.os.usertype.profile.CLONE" -> "clone"
+    else -> null // Private and vendor-specific profile types are outside the supported surface.
+}
+
+internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boolean, ownPackage: String): List<ProfileRow> {
+    if (sdk < 35 || !switchOn) return emptyList()
+    val (own, visible) = try {
+        src.me() to src.profiles()
+    } catch (_: Exception) {
+        return emptyList()
+    }
+    val handlesBySerial = visible.distinct().filter { it != own }.mapNotNull { handle ->
+        try {
+            src.serial(handle).takeIf { it in 1..MAX_PROFILE_SERIAL }?.let { it to handle }
+        } catch (_: Exception) {
+            null
+        }
+    }.groupBy({ it.first }, { it.second })
+    return handlesBySerial.asSequence().mapNotNull { (serial, handles) ->
+        val handle = handles.singleOrNull() ?: return@mapNotNull null
+        try {
+            val info = src.info(handle) ?: return@mapNotNull null
+            val kind = profileKind(info.first) ?: return@mapNotNull null
+            if (info.second != serial) return@mapNotNull null
+            val state = when {
+                src.quiet(handle) -> "paused"
+                !src.unlocked(handle) -> "locked"
+                else -> "ready"
+            }
+            val apps = if (state == "ready") src.apps(handle).asSequence()
+                .filter {
+                    it.id != ownPackage && it.id.length <= 200 && profilePackage.matches(it.id) &&
+                        it.comp.startsWith("${it.id}/") && profileComponent.matches(it.comp)
+                }
+                .distinctBy { it.id }
+                .take(2000)
+                .map { it.copy(name = it.name.take(100).ifEmpty { it.id }) }
+                .toList() else emptyList()
+            ProfileRow(serial.toString(), kind, state, apps)
+        } catch (_: Exception) {
+            null // Access can disappear between calls. Discard the profile without exposing exception text.
+        }
+    }.take(8).toList()
+}
+
+internal fun notifProfile(entries: List<ProfileRow>, posterSerial: Long?): String? {
+    if (posterSerial == null || posterSerial !in 1..MAX_PROFILE_SERIAL) return null
+    return entries.singleOrNull { it.key == posterSerial.toString() }
+        ?.takeIf { it.state == "ready" && (it.kind == "managed" || it.kind == "clone") }?.key
+}
