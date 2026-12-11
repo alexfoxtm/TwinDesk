@@ -158,8 +158,10 @@ test('embedded control and TURN require a current engine witness and TURN follow
   assert.equal(ticket.share, 'fixture-share');
   const headersDav = { 'X-TwinDesk-Dav': ticket.key };
   const reverse = dial('/embedded/dav', headersDav);
-  await once(reverse, 'open');
+  // Attach the stream before waiting for open: the child writes its TLS hello as soon as the
+  // upgrade lands, and a message emitted in the same tick as open would otherwise be lost.
   const reverseStream = createWebSocketStream(reverse);
+  await once(reverse, 'open');
   const localDav = net.connect({ host: '127.0.0.1', port: phonePort });
   reverseStream.pipe(localDav).pipe(reverseStream);
   reverseStream.on('error', () => localDav.destroy());
