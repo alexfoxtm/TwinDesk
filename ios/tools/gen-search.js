@@ -164,18 +164,42 @@ function maskRanges(src, ranges) {
   return a.join('');
 }
 
-// The views and properties a body uses, to follow: type inits and this owner's members.
+// The views and properties a body uses, to follow: type inits and this owner's members, with where
+// each appears.
 function references(text, owner, out) {
   const refs = [];
-  for (const m of text.matchAll(/\b([A-Z][A-Za-z0-9_]*)\s*\(/g)) if (out.structs.has(m[1])) refs.push({ kind: 'struct', name: m[1] });
-  if (owner) for (const m of text.matchAll(/\b([a-z][A-Za-z0-9_]*)\b/g)) if (out.members.has(owner + '.' + m[1])) refs.push({ kind: 'member', owner, name: m[1] });
+  for (const m of text.matchAll(/\b([A-Z][A-Za-z0-9_]*)\s*\(/g)) if (out.structs.has(m[1])) refs.push({ kind: 'struct', name: m[1], at: m.index });
+  if (owner) for (const m of text.matchAll(/\b([a-z][A-Za-z0-9_]*)\b/g)) if (out.members.has(owner + '.' + m[1])) refs.push({ kind: 'member', owner, name: m[1], at: m.index });
   return refs;
+}
+
+// The if blocks in a body: [start, end, condition]. `else if` counts as its own if.
+function guards(src) {
+  const out = [];
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"') { i = swiftString(src, i)[1] - 1; continue; }
+    if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
+    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i) + 1; continue; }
+    if (!src.startsWith('if', i) || /[\w.]/.test(src[i - 1] || '') || /[\w]/.test(src[i + 2] || '')) continue;
+    let j = i + 2, depth = 0;
+    for (; j < src.length; j++) {
+      const ch = src[j];
+      if (ch === '"') { j = swiftString(src, j)[1] - 1; continue; }
+      if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth--;
+      else if (ch === '{' && !depth) break;
+      else if (ch === '}' && !depth) { j = src.length; break; }
+    }
+    if (src[j] === '{') out.push([j, matchBrace(src, j), src.slice(i + 2, j)]);
+  }
+  return out;
 }
 
 // ---- The rows a body draws ----
 
-// The title of one DenseRow or DenseCard call, or null when it is not a tr("...") literal.
-function titleArg(args) {
+// The title expression of one DenseRow or DenseCard call, or null when it has none.
+function titleExpr(args) {
   let depth = 0;
   for (let i = 0; i < args.length; i++) {
     const c = args[i];
@@ -195,24 +219,78 @@ function titleArg(args) {
         else if (ch === ')' || ch === ']' || ch === '}') { if (!d) break; d--; }
         else if (ch === ',' && !d) break;
       }
-      const expr = args.slice(j, k).trim();
-      const lit = /^tr\(\s*"/.exec(expr);
-      if (!lit) return null;
-      return swiftString(expr, lit[0].length - 1)[0];
+      return args.slice(j, k).trim();
     }
   }
   return null;
 }
 
-function titles(body) {
+// A ternary at the top level: [then, else], or null. ?. and ?? are not ternaries.
+function splitTernary(expr) {
+  let depth = 0, q = -1;
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i];
+    if (c === '"') { i = swiftString(expr, i)[1] - 1; continue; }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && c === '?' && expr[i + 1] !== '?' && expr[i + 1] !== '.') { q = i; break; }
+  }
+  if (q < 0) return null;
+  let depth2 = 0, nested = 0;
+  for (let i = q + 1; i < expr.length; i++) {
+    const c = expr[i];
+    if (c === '"') { i = swiftString(expr, i)[1] - 1; continue; }
+    if (c === '(' || c === '[' || c === '{') depth2++;
+    else if (c === ')' || c === ']' || c === '}') depth2--;
+    else if (depth2 === 0 && c === '?') { if (expr[i + 1] === '?' || expr[i + 1] === '.') i++; else nested++; }
+    else if (depth2 === 0 && c === ':') {
+      if (nested) nested--;
+      else return [expr.slice(q + 1, i), expr.slice(i + 1)];
+    }
+  }
+  return null;
+}
+
+// The strings a title expression can show: every branch of a ternary, a tr("...") or a plain
+// literal, and every tr("...") a property it names returns.
+function titleValues(expr, owner, out, seen) {
+  expr = expr.trim();
+  if (!expr) return [];
+  const t = splitTernary(expr);
+  if (t) return [...titleValues(t[0], owner, out, seen), ...titleValues(t[1], owner, out, seen)];
+  const lit = /^tr\(\s*"/.exec(expr);
+  if (lit) { const s = swiftString(expr, lit[0].length - 1)[0]; return s === null ? [] : [s]; }
+  if (expr[0] === '"') { const s = swiftString(expr, 0)[0]; return s === null ? [] : [s]; }
+  if (/^[A-Za-z_]\w*$/.test(expr)) return propertyTitles(owner, expr, out, seen);
+  return [];
+}
+
+// The tr("...") strings a property's body returns, and those of the properties it names.
+function propertyTitles(owner, name, out, seen) {
+  const key = owner + '.' + name;
+  if (seen.has(key) || !out.members.has(key)) return [];
+  seen.add(key);
+  const body = stripComments(out.members.get(key).body);
+  const found = [];
+  for (const m of body.matchAll(/\btr\(\s*"/g)) {
+    const s = swiftString(body, m.index + m[0].length - 1)[0];
+    if (s !== null) found.push(s);
+  }
+  for (const m of body.matchAll(/\b([a-z][A-Za-z0-9_]*)\b/g)) {
+    if (m[1] !== name) found.push(...propertyTitles(owner, m[1], out, seen));
+  }
+  return found;
+}
+
+function titles(body, owner, out) {
   const src = stripComments(body);
-  const out = [];
+  const found = [];
   for (const m of src.matchAll(/\b(DenseRow|DenseCard)\s*\(/g)) {
     const open = m.index + m[0].length - 1;
-    const t = titleArg(src.slice(open + 1, matchParen(src, open)));
-    if (t !== null) out.push(t);
+    const expr = titleExpr(src.slice(open + 1, matchParen(src, open)));
+    if (expr !== null) found.push(...titleValues(expr, owner, out, new Set()));
   }
-  return out;
+  return found;
 }
 
 // ---- The pages and what they show ----
@@ -256,8 +334,15 @@ function settings(already) {
       }
       const node = out.members.get(n.owner + '.' + n.name);
       if (!node) continue;
-      for (const t of titles(node.body)) add(t, n.page);
-      for (const r of references(codeOnly(maskRanges(node.body, node.decls)), n.owner, out)) queue.push({ ...r, page: n.page });
+      for (const t of titles(node.body, n.owner, out)) add(t, n.page);
+      const text = codeOnly(maskRanges(node.body, node.decls));
+      const gs = guards(text);
+      for (const r of references(text, n.owner, out)) {
+        // A row that needs a live computer session is not the page's: in peer mode the same
+        // page shows PeerPageView instead, which does not have it.
+        if (gs.some(([a, b, cond]) => r.at >= a && r.at < b && /\bcore\.connected\b/.test(cond))) continue;
+        queue.push({ ...r, page: n.page });
+      }
     }
   }
   return found;
