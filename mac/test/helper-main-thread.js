@@ -65,8 +65,11 @@ test('blocking commands leave handle() on the main run loop', () => {
   assert.match(main, /if ms > 50 && finished - lastSlowHandle >= 5/);
 
   const textFocus = caseBody(main, 'textFocus');
-  assert.match(textFocus, /helperWorkQueue\.async \{ reply\(id, textFocus\(\)\) \}/);
-  assert.doesNotMatch(textFocus, /reply\(id, textFocus\(\)\)\s*$/m);
+  // The tap's point is cheap geometry, read on the main thread; the AX lookup is not.
+  assert.match(textFocus, /helperWorkQueue\.async \{ reply\(id, textFocus\(at: tap\)\) \}/);
+  // Exactly one textFocus reply, and the line above places it on the work queue: a second,
+  // direct call from handle(), or the dispatch removed, breaks one of these.
+  assert.equal((textFocus.match(/reply\(id, textFocus\(/g) ?? []).length, 1);
 
   const otpTarget = caseBody(main, 'otpTarget');
   assert.match(otpTarget, /helperWorkQueue\.async/);
