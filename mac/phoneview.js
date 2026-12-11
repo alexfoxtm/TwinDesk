@@ -128,21 +128,23 @@ class PhoneViews extends EventEmitter {
     this.mirrorDrag = new MirrorDrag({ nativeImage, icon: path.join(__dirname, 'assets/sidebar-icon@2x.png') });
     server.on(`t:${T.PHONE_DRAG_FILE}`, (m) => this.mirrorDrag.note(m));
     server.on('closed', () => this.mirrorDrag.clear());
-    ipcMain.on('phoneview:in', (e, m) => {
+    this._ipcIn = (e, m) => {
       const v = [...this.views.values()].find((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender);
       if (!v || (v.ipadOwner && (v.ending || e.senderFrame !== e.sender.mainFrame))) return;
       if (m && m.t === 'dragOut') { this.mirrorDrag.drag(v.win.webContents); return; }
       if (this.saver.handle(v.id, m)) return;
       if (m && typeof m === 'object') this._input(v, m);
-    });
+    };
+    ipcMain.on('phoneview:in', this._ipcIn);
     // Files dropped on a phone window go to the phone (its Downloads).
-    ipcMain.on('phoneview:drop', (e, paths) => {
+    this._ipcDrop = (e, paths) => {
       // Only this phone's windows: in Multi-device every phone has a PhoneViews listening here.
       if (![...this.views.values()].some((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender)) return;
       if (!Array.isArray(paths) || !paths.length || !this.server.current) return;
       const b = this.fileSend.sendBatch(paths.filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, 1000), 'send');
       if (b) this.bridge.emit('popup', 'away', `Sending ${b.name} to ${this.server.current.name}`);
-    });
+    };
+    ipcMain.on('phoneview:drop', this._ipcDrop);
   }
 
   // The phone's sound on its own (no screen window): an audio-only session in a hidden window.
@@ -1245,6 +1247,10 @@ class PhoneViews extends EventEmitter {
   }
 
   shutdown() {
+    // Terminal: both quit paths call this once and never reuse the instance, so this instance's two
+    // IPC callbacks leave ipcMain. Every other PhoneViews keeps its own (Multi-device has one per phone).
+    ipcMain.removeListener('phoneview:in', this._ipcIn);
+    ipcMain.removeListener('phoneview:drop', this._ipcDrop);
     this.closeAll();
     for (const st of this.stubs.values()) st.stop();
     this.stubs.clear();
