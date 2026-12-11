@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const { app, BrowserWindow, ipcMain, screen, shell, nativeImage, clipboard } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const { iosPhoneWindow } = require('../shared/phone-scroll.js');
 const I18n = require('../shared/i18n.js');
 const { Session, ACTION, TYPE } = require('./scrcpy');
 const { NativeScreen } = require('../shared/nativescreen.js');
@@ -425,6 +426,7 @@ class PhoneViews extends EventEmitter {
       return this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first');
     }
     const id = nextId++;
+    const iosPicture = iosPhoneWindow({ usb, native: native && kind === 'screen', os: this.server.current?.os, relay });
     const win = new BrowserWindow({
       width, height, minWidth: 220, minHeight: 300, title, show: false,
       titleBarStyle: 'hidden', titleBarOverlay: { color: '#1c1c1e', symbolColor: '#f5f5f7', height: 32 }, backgroundColor: '#000000',
@@ -436,7 +438,7 @@ class PhoneViews extends EventEmitter {
     const v = { id, kind, app, title, win, sink, native, net, relay, usb, nativeIos: native && kind === 'screen' && this.server.current?.os === P.OS.IOS, session: null, keys: new KeyState(), size: null, ready: false, queue: [], chrome: this._chrome(this._controls(), kind), screenOff: false, torch: false, eaten: new Set() };
     this.views.set(id, v);
     this._send(v, 'phoneview:opts', this._opts(v));
-    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), controls: this._controls(), language: this._i18n().locale } });
+    win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), ...(iosPicture ? { phoneOS: P.OS.IOS } : {}), controls: this._controls(), language: this._i18n().locale } });
     // The phone's screen: the window keeps the picture's shape, its bars added (snapped exact
     // when a resize ends: with the bars in, the right ratio changes a little with the size).
     if (kind === 'screen') win.on('resized', () => this._fit(v, 'height'));

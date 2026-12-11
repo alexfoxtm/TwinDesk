@@ -445,7 +445,13 @@
       }, 160);
       return;
     }
-    // Pixel notches smaller than one phone step add up (shared/phone-scroll.js). A line stays one notch.
+    // A controlled iPhone (phoneOS=ios) swipes on this event. Android waits until a pixel notch
+    // crosses one phone step (shared/phone-scroll.js). A line is one notch.
+    if (q.get('phoneOS') === 'ios') {
+      const k = e.deltaMode === 1 ? 1 : 1 / 100;
+      api.send({ t: 'scroll', ...p, hs: -e.deltaX * k, vs: -e.deltaY * k });
+      return;
+    }
     phoneScroll = phoneScroll || new window.PhoneScroll();
     const moved = phoneScroll.wheel(e.deltaX, e.deltaY, e.deltaMode, 1 / 100);
     if (moved.hs || moved.vs) api.send({ t: 'scroll', ...p, hs: moved.hs, vs: moved.vs });
