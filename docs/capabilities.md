@@ -153,6 +153,8 @@ Each is switched on by a field the computer sends; the messages themselves are d
 | Message | Field | Values | Used for |
 |---|---|---|---|
 | `phone.info` (phone to computer) | `caps` | `mirror.native`: the phone can share its own screen without wireless debugging | the Screen page offers mirroring in Limited mode |
+| `phone.info` (phone to computer) | `plugged` | `true` or `false`: on a charger, even when Android reports NOT_CHARGING | The charging limit alert (`shared/battery-alerts.js`); an older computer ignores it and keeps its `charging === true` check |
+| `phone.info` (phone to computer) | `chargeLimit` | The saved charging limit, `1`–`100`; `0` is off | The charging limit alert: an older computer ignores it, and a missing or `0` limit never alerts |
 | `phone.info` (TV to computer) | `caps` | `tv`: TwinDesk TV (`android-tv/`), a phone on the wire that takes only the screen, the sound, files and the cursor and keyboard | the computer shows it as a TV, with only those pages (below) |
 | `beacon` (TV) | `tv: 1` | the same, before it connects | a TV icon in the computers' lists |
 | `beacon` (TV) | `ap: 1`, `phost` | the TV hosts phones (Connect with Android, `android-tv/.../Phones.kt`) | phones list it, as a TV |
