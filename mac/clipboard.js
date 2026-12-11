@@ -175,9 +175,12 @@ class Clipboard extends EventEmitter {
   // with nobody connected nothing would be sent (sendIfChanged), so nothing wakes the Mac for it.
   // 0.25 s while that session is in use (a copy still lands as fast as before). 1 s while the
   // phone is idle. The queue, with no socket to be idle on, stays at 0.25 s.
+  // A skip list keeps it on even with nobody connected and the queue off: each copy's front app
+  // is learned from the watcher event, and a copy from an allowed app must be attributed so a
+  // later request can send it (mac/mesh/clipboard.js does the same for the away poll).
   _watch(force = false) {
     const c = this.cfg;
-    const on = !!(c.enabled && c.send && (this.server.current || (c.queue !== false && this.queueOwner))); // away: for the queue (shared/clipqueue.js)
+    const on = !!(c.enabled && c.send && (this.server.current || (c.queue !== false && this.queueOwner) || this._watchedApps()));
     const every = on && this._peerIdle() ? 1 : 0.25;
     if (!force && on === this.watching && every === this.watchEvery) return;
     this.watching = on;

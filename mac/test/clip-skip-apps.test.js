@@ -34,11 +34,12 @@ const until = async (check, n = 50) => {
 };
 const copy = (changeCount, front, extra = {}) => ({ changeCount, remote: false, concealed: false, initial: false, front, ...extra });
 
-function directSetup({ skipApps = [], mode = 'instant', holdInfo = 0 } = {}) {
+function directSetup({ skipApps = [], mode = 'instant', holdInfo = 0, connected = true, queue } = {}) {
   const sent = [];
   const socket = { readyState: 1 };
+  const ctx = { name: 'PC', os: P.OS.WINDOWS, ws: socket };
   const server = Object.assign(new EventEmitter(), {
-    current: { name: 'PC', os: P.OS.WINDOWS, ws: socket },
+    current: connected ? ctx : null,
     outbound: () => socket,
     sendToClient: (m) => { sent.push(m); return true; },
   });
@@ -46,9 +47,10 @@ function directSetup({ skipApps = [], mode = 'instant', holdInfo = 0 } = {}) {
   let info = { changeCount: 0, remote: false, concealed: false };
   let infoCalls = 0;
   let releaseInfo = null;
+  const watches = [];
   const helper = Object.assign(new EventEmitter(), {
     running: true,
-    send() {},
+    send(cmd, args) { if (cmd === 'clipboardWatch') watches.push(args); },
     async request(cmd) {
       if (cmd === 'clipboardInfo') {
         infoCalls++;
@@ -60,14 +62,14 @@ function directSetup({ skipApps = [], mode = 'instant', holdInfo = 0 } = {}) {
       return {};
     },
   });
-  const settings = { clipboard: { enabled: true, send: true, receive: true, mode, skipConcealed: true, skipApps, maxKB: 256, historySize: 20 } };
+  const settings = { clipboard: { enabled: true, send: true, receive: true, mode, skipConcealed: true, skipApps, maxKB: 256, historySize: 20, ...(queue === undefined ? {} : { queue }) } };
   const clip = new Clipboard(server, helper, () => settings);
   const seen = (n, front, extra) => {
     info = { changeCount: n, remote: false, concealed: !!extra?.concealed };
     helper.emit('event', 'clipboard', copy(n, front, extra));
   };
   return {
-    clip, seen, sent, settings, infoCalls: () => infoCalls,
+    clip, seen, sent, settings, watches, connect: () => { server.current = ctx; }, infoCalls: () => infoCalls,
     releaseInfo: () => { const release = releaseInfo; releaseInfo = null; if (release) release(); },
     sentTexts: () => sent.filter((m) => m.t === P.T.CLIP).map((m) => m.text),
   };
@@ -245,6 +247,50 @@ test('Direct: an empty bundle id does not attribute a copy', async () => {
   await clip.sendIfChanged('request');
   assert.deepEqual(sentTexts(), []);
   assert.deepEqual(clip.history, []);
+});
+
+test('Direct: with a skip list and nobody connected the watcher stays on, so a new allowed copy is attributed', async () => {
+  const s = directSetup({ skipApps: ['com.excluded'], connected: false, queue: false });
+  s.clip._watch(true);
+  assert.deepEqual(s.watches.at(-1), { on: true, every: 0.25 }, 'each copy must be seen to learn its front app');
+
+  clipText = 'existing secret';
+  s.seen(40, 'com.allowed', { initial: true }); // the item already there when watching started
+  s.seen(41, ''); // no bundle id
+  s.seen(42, 'com.excluded'); // an excluded app
+  await settle();
+  assert.deepEqual(s.sentTexts(), []);
+  assert.deepEqual(s.clip.history, []);
+
+  clipText = 'hello';
+  s.seen(43, 'com.allowed'); // a new copy from an allowed app, still away
+  await settle();
+  assert.deepEqual(s.sentTexts(), [], 'nothing is sent with nobody connected');
+
+  s.connect();
+  await s.clip.sendIfChanged('request');
+  assert.deepEqual(s.sentTexts(), ['hello'], 'the attributed copy goes on the next request');
+  assert.equal(s.clip.history.length, 1);
+});
+
+test('Direct: an empty skip list still watches only for a session or the queue', () => {
+  const s = directSetup({ connected: false, queue: false });
+  s.clip._watch(true);
+  assert.equal(s.watches.at(-1)?.on, false, 'nobody connected, no queue, no list');
+  s.settings.clipboard.skipApps = ['com.excluded'];
+  s.clip._watch(true);
+  assert.equal(s.watches.at(-1)?.on, true, 'the list needs the watcher to attribute copies');
+  s.settings.clipboard.skipApps = [];
+  s.clip._watch(true);
+  assert.equal(s.watches.at(-1)?.on, false, 'emptying the list restores the old rule');
+});
+
+test('Direct: saving the skip list keeps a queued copy', () => {
+  const s = directSetup();
+  assert.equal(s.clip.queue.add('held note', 256), true);
+  s.settings.clipboard.skipApps = ['com.excluded'];
+  s.clip.applySettings();
+  assert.equal(s.clip.queue.size, 1);
 });
 
 test('Multi-device: an initial watcher event does not attribute a copy already on the pasteboard', async () => {
