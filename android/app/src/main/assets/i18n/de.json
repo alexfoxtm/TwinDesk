@@ -316,6 +316,7 @@
   "Couldn’t make the PDF: {error}": "PDF konnte nicht erstellt werden: {error}",
   "Couldn’t reach GitHub": "GitHub war nicht erreichbar",
   "Couldn’t reach {name}": "{name} ist nicht erreichbar",
+  "Couldn’t read {names}.": "{names} konnten nicht gelesen werden.",
   "Couldn’t record": "Aufnahme nicht möglich",
   "Couldn’t save the recording": "Die Aufnahme konnte nicht gespeichert werden",
   "Couldn’t save {name}": "{name} konnte nicht gespeichert werden",

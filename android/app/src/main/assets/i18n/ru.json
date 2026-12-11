@@ -1476,6 +1476,7 @@
   "Add a device by its address": "Добавить устройство по адресу",
   "Asking to send you files": "Запросы на отправку файлов вам",
   "Couldn’t reach {name}": "Не удалось связаться с {name}",
+  "Couldn’t read {names}.": "Не удалось прочитать {names}.",
   "Decline": "Отклонить",
   "Declined on {name}": "Отклонено на {name}",
   "Encryption is off on that device: not supported": "На том устройстве отключено шифрование: не поддерживается",

@@ -41,6 +41,51 @@ class Drop(core: Core) : Feature(core) {
         private const val KEEP_BYTES = 100L * 1024 * 1024
         private const val HI_IDS = 300
         private const val BATCH = 6 * 1024 * 1024
+        // A picture is read whole even when it is over MAX_FILE (a camera photo), up to this; more is too large.
+        private const val MAX_PICTURE = 64 * 1024 * 1024
+        private val IMAGE = Regex("^image/(png|jpe?g|gif|webp|bmp|heic)$")
+
+        // A picture as a JPEG of at most `max` bytes, as the iPhone does (ios/TwinDesk/Core/Drop.swift jpeg()):
+        // the long side from 4096 down by a quarter at a time while it is at least 1024, quality 85, until it
+        // fits. The camera's rotation is applied and a transparent picture goes on white. null: the platform
+        // cannot decode it (HEIC on a phone without the codec, a damaged file, not a picture) or nothing fits.
+        internal fun jpeg(bytes: ByteArray, max: Int = MAX_FILE): ByteArray? = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            val turn = runCatching {
+                when (android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                    .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            }.getOrDefault(0f)
+            var side = 4096
+            while (side >= 1024) {
+                val long = maxOf(bounds.outWidth, bounds.outHeight)
+                var sample = 1
+                while (long / (sample * 2) >= side) sample *= 2
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: return@runCatching null
+                var bmp: Bitmap = decoded
+                val at = maxOf(bmp.width, bmp.height)
+                if (at > side) bmp = Bitmap.createScaledBitmap(bmp, maxOf(1, bmp.width * side / at), maxOf(1, bmp.height * side / at), true)
+                if (turn != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(turn) }, true)
+                if (bmp.hasAlpha()) {
+                    val flat = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(flat).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(bmp, 0f, 0f, null) }
+                    bmp = flat
+                }
+                val out = java.io.ByteArrayOutputStream()
+                val done = bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                if (!done) return@runCatching null
+                if (out.size() <= max) return@runCatching out.toByteArray()
+                side = side * 3 / 4
+            }
+            null
+        }.getOrNull()
         private const val CH = "drop"
         private const val NOTE_ID = 22
         private val ID = Regex("^[A-Za-z0-9_.:-]{1,64}$")
@@ -48,7 +93,7 @@ class Drop(core: Core) : Feature(core) {
     }
 
     class FileInfo(val name: String, val size: Long, val mime: String) {
-        val image get() = mime.matches(Regex("^image/(png|jpe?g|gif|webp|bmp|heic)$"))
+        val image get() = mime.matches(IMAGE)
     }
     class Item(val id: String, val from: String, val name: String, val os: String, val at: Long, val to: String,
                var text: String, var file: FileInfo?, var gone: Boolean, var hid: Boolean, val k: Long,
@@ -455,37 +500,54 @@ class Drop(core: Core) : Feature(core) {
         val epoch = generation
         core.bg.execute {
             val big = ArrayList<String>()
+            val bad = ArrayList<String>()
             for (u in uris.take(20)) {
                 if (!on || generation != epoch || !destination(to) || owner != null && !current(owner)) return@execute
                 val cr = core.ctx.contentResolver
-                var name = "file"; var size = -1L
+                var name = u.takeIf { it.scheme == "file" }?.lastPathSegment ?: "file"; var size = -1L
                 runCatching { cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                     if (c.moveToFirst()) { name = c.getString(0) ?: name; size = c.getLong(1) }
                 } }
-                if (size > MAX_FILE) { big.add(name); continue }
-                val bytes = runCatching { cr.openInputStream(u)?.use { java.io.ByteArrayOutputStream().also { out ->
+                var mime = runCatching { cr.getType(u) }.getOrNull() ?: Files.mimeOf(name)
+                // Over MAX_FILE only a picture goes on (as a JPEG that fits); anything else is too large.
+                val picture = FileInfo(name, 0, mime).image
+                val cap = if (picture) MAX_PICTURE else MAX_FILE
+                if (size > cap) { big.add(name); continue }
+                // A read that throws, or no stream, is a file that can't be read: named, not posted.
+                val read = runCatching { cr.openInputStream(u)?.use { java.io.ByteArrayOutputStream().also { out ->
                     val buffer = ByteArray(64 * 1024)
-                    while (out.size() <= MAX_FILE) {
-                        val n = it.read(buffer, 0, minOf(buffer.size, MAX_FILE + 1 - out.size()))
+                    while (out.size() <= cap) {
+                        val n = it.read(buffer, 0, minOf(buffer.size, cap + 1 - out.size()))
                         if (n < 0) break
                         if (n == 0) continue
                         out.write(buffer, 0, n)
                     }
-                }.toByteArray() } }.getOrNull() ?: continue
-                if (bytes.size > MAX_FILE) { big.add(name); continue }
-                val info = FileInfo(safeName(name), bytes.size.toLong(), cr.getType(u) ?: Files.mimeOf(name))
+                }.toByteArray() } }.getOrNull()
+                if (read == null) { bad.add(name); continue }
+                if (read.size > cap) { big.add(name); continue }
+                var bytes: ByteArray = read
+                if (read.size > MAX_FILE) {
+                    // A picture over the limit, as the iPhone does: a JPEG that fits, else it can't be read.
+                    bytes = jpeg(read) ?: run { bad.add(name); null } ?: continue
+                    name = name.substringBeforeLast('.', name) + ".jpg"; mime = "image/jpeg"
+                }
+                val data = bytes
+                val info = FileInfo(safeName(name), data.size.toLong(), mime)
                 val it = runCatching {
                     synchronized(this) {
                         if (!on || generation != epoch || !destination(to) || owner != null && !current(owner)) return@execute
                         newItem(to, "", info).also { x ->
-                            fileOf(x)!!.apply { parentFile?.mkdirs() }.writeBytes(bytes)
+                            fileOf(x)!!.apply { parentFile?.mkdirs() }.writeBytes(data)
                             insert(x); readK = k; save()
                         }
                     }
                 }.getOrElse { note(tr("Couldn’t send")); return@execute }
                 sendItem(it, owner)
             }
-            note = if (big.isEmpty()) "" else tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", "names" to big.joinToString(", "))
+            note = listOf(
+                if (big.isEmpty()) "" else tr("Too large for Drop (5 MB at most): {names}. Send it from Files instead.", "names" to big.joinToString(", ")),
+                if (bad.isEmpty()) "" else tr("Couldn’t read {names}.", "names" to bad.joinToString(", ")),
+            ).filter { it.isNotEmpty() }.joinToString(" ")
             core.changed()
         }
     }

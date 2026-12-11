@@ -1476,6 +1476,7 @@
   "Add a device by its address": "按地址添加设备",
   "Asking to send you files": "请求向你发送文件",
   "Couldn’t reach {name}": "无法连接到 {name}",
+  "Couldn’t read {names}.": "无法读取 {names}。",
   "Decline": "拒绝",
   "Declined on {name}": "{name} 已拒绝",
   "Encryption is off on that device: not supported": "该设备已关闭加密：不支持",
