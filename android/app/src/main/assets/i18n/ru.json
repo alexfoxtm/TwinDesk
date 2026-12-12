@@ -413,6 +413,7 @@
   "No computer selected": "Компьютер не выбран",
   "No connection event recorded": "События подключения ещё не записаны",
   "No reply measured yet": "Время ответа ещё не измерено",
+  "No reply within {seconds} seconds": "Нет ответа за {seconds} секунд",
   "No stream measured on this connection": "Для этого подключения ещё нет замеров трансляции",
   "Paired · {name}": "Сопряжено · {name}",
   "Pairing": "Сопряжение",

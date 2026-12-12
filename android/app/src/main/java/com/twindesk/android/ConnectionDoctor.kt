@@ -50,6 +50,81 @@ internal class ConnectionObservations {
         last?.takeIf { it.id == id && it.fingerprint == fingerprint }
 }
 
+// The Doctor's Check, at most this long (docs/protocol.md "Connection Doctor").
+internal const val ROUND_TRIP_CHECK_MS = 5000L
+
+// One user-requested Check on the live session: a ping whose ts is an opaque token, timed by the
+// pong that echoes it, on the exact socket that carried it. The computers do the same
+// (shared/connection-doctor-session.js). A token is a string, so a regular heartbeat's numeric ts
+// can never be mistaken for it, and no echo ever replaces the passive rttMs.
+internal class RoundTripCheck {
+    enum class Phase { IDLE, WAITING, MEASURED, FAILED }
+
+    @Volatile var phase = Phase.IDLE
+        private set
+    @Volatile var ms: Long? = null
+        private set
+
+    private var token = ""
+    private var socket: Any? = null
+    private var startedAt = 0L
+
+    // false while another Check is still waiting: one Check at a time.
+    @Synchronized fun start(socket: Any, token: String, now: Long): Boolean {
+        if (phase == Phase.WAITING || token.isEmpty()) return false
+        this.token = token
+        this.socket = socket
+        startedAt = now
+        ms = null
+        phase = Phase.WAITING
+        return true
+    }
+
+    // A pong's echoed ts on the socket it arrived on. Only this Check's token, on its pinned
+    // socket and inside the deadline, is a measurement. A stale, foreign or late echo changes
+    // nothing (a late one is the deadline's failure, already recorded).
+    @Synchronized fun pong(ts: Any?, socket: Any, now: Long): Boolean {
+        if (ts !is String || ts != token) return false
+        if (socket !== this.socket || phase != Phase.WAITING) return false
+        val elapsed = now - startedAt
+        if (elapsed < 0 || elapsed > ROUND_TRIP_CHECK_MS) {
+            phase = Phase.FAILED
+            return true
+        }
+        ms = elapsed
+        phase = Phase.MEASURED
+        return true
+    }
+
+    // The deadline fired: it owns the Check only if it is still the same one on the same socket.
+    @Synchronized fun expire(socket: Any, token: String): Boolean {
+        if (phase != Phase.WAITING || socket !== this.socket || token != this.token) return false
+        phase = Phase.FAILED
+        return true
+    }
+
+    // The Doctor left the screen: a waiting Check is dropped. A finished result stays.
+    @Synchronized fun cancel(): Boolean {
+        if (phase != Phase.WAITING) return false
+        phase = Phase.IDLE
+        socket = null
+        token = ""
+        return true
+    }
+
+    // The route is gone or replaced: nothing from it stays on screen.
+    @Synchronized fun clear() {
+        phase = Phase.IDLE
+        ms = null
+        socket = null
+        token = ""
+    }
+}
+
+// A pong's echoed ts for the passive round trip: only the heartbeat's number is a sample. An
+// opaque string is a Check's echo (this phone's or a computer's) and never replaces it.
+internal fun passiveRtt(receivedAt: Long, ts: Any?): Long? = (ts as? Number)?.let { maxOf(0, receivedAt - it.toLong()) }
+
 internal fun doctorTransport(core: Core): String {
     val link = core.link
     val endpoint = if (link.connected) link.endpoint() else null

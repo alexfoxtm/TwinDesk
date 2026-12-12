@@ -71,6 +71,13 @@ in flight. It reports the combined send and echo rate with an 8 s deadline and a
 Bluetooth and the user-run relay allow Check only. Changing the selected peer or socket invalidates
 the exchange. The check and sample start only from their respective buttons.
 
+Android offers **Check now** beside the round-trip row while an authenticated computer session is
+current, and no Measure. It sends one `ping` with the same opaque echo on that exact socket, shows
+"Checking…" for at most 5 s, then the measured round trip or "No reply within 5 seconds". Only its
+own token, echoed on the socket that sent it, counts: a late, stale or foreign echo changes
+nothing, and no opaque echo replaces the passive heartbeat RTT. One Check runs at a time; Stop, a
+disconnect, a route change, or leaving the card drops a waiting one.
+
 ### Quiet links (#143)
 
 Each side pings every **PING_MS** (1 s) and closes the socket after **TIMEOUT_MS** (8 s) of silence.

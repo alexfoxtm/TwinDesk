@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -1078,7 +1079,22 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
     MacRow(tr("Connection"), status)
     if (link.connected) {
         MacRow(tr("Transport"), doctorTransport(core))
-        MacRow(tr("Round-trip time"), link.rttMs?.let { "$it ms" } ?: tr("No reply measured yet"))
+        val route = link.currentTrustedRoute()
+        val check = link.roundTripCheck
+        val canCheck = route != null && link.accepts(route) && isComputer(core.host?.os)
+        val roundTrip = when (check.phase) {
+            RoundTripCheck.Phase.WAITING -> tr("Checking…")
+            RoundTripCheck.Phase.MEASURED -> check.ms?.let { "$it ms" } ?: tr("No reply measured yet")
+            RoundTripCheck.Phase.FAILED -> tr("No reply within {seconds} seconds", "seconds" to (ROUND_TRIP_CHECK_MS / 1000))
+            RoundTripCheck.Phase.IDLE -> link.rttMs?.let { "$it ms" } ?: tr("No reply measured yet")
+        }
+        // The same ping/pong the heartbeat uses, on this exact socket: one Check at a time, and
+        // leaving the card or the connection drops a waiting one (Link.checkRoundTrip).
+        DisposableEffect(Unit) { onDispose { link.dismissRoundTripCheck() } }
+        MacRow(tr("Round-trip time"), roundTrip) {
+            if (check.phase == RoundTripCheck.Phase.WAITING) CircularProgressIndicator(Modifier.size(18.dp), color = pal.accent, strokeWidth = 2.dp)
+            else if (canCheck) Secondary(tr("Check now")) { link.checkRoundTrip(route) }
+        }
     }
     if (selected != null) {
         val stamp = close?.let { android.text.format.DateFormat.getTimeFormat(LocalContext.current).format(java.util.Date(it.at)) }

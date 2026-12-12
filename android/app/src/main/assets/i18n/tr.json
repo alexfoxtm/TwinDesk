@@ -413,6 +413,7 @@
   "No computer selected": "Bilgisayar seçilmedi",
   "No connection event recorded": "Kaydedilmiş bağlantı olayı yok",
   "No reply measured yet": "Yanıt süresi henüz ölçülmedi",
+  "No reply within {seconds} seconds": "{seconds} saniye içinde yanıt yok",
   "No stream measured on this connection": "Bu bağlantıda yayın henüz ölçülmedi",
   "Paired · {name}": "Eşleştirildi · {name}",
   "Pairing": "Eşleştirme",

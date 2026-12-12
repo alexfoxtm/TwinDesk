@@ -94,6 +94,9 @@ class Link(
     @Volatile var pair: PairState? = null; private set
     @Volatile var host: Host? = null; private set
     @Volatile var rttMs: Long? = null; private set
+    // The Connection Doctor's Check (ConnectionDoctor.kt): one ping/pong on the live socket.
+    internal val roundTripCheck = RoundTripCheck()
+    private var roundTripTimer: ScheduledFuture<*>? = null
     // On a USB cable: the computer's port reached through adb reverse on this device's 127.0.0.1.
     @Volatile var wired = false; private set
     // USB-only. Loopback is also BLE, embedded and the relay, so a 127.0.0.1 address is not proof.
@@ -664,6 +667,40 @@ class Link(
     }
 
     internal fun currentTrustedRoute(): TrustedRoute? = ws?.let(::trustedRoute)
+
+    // The Doctor's Check: one ping with an opaque ts on the exact authenticated socket, timed by
+    // its pong. No new message type, no throughput, and the heartbeat's own timing is untouched.
+    // On a quiet link the ping is ordinary outgoing traffic, so the documented probe follows it.
+    internal fun checkRoundTrip(route: TrustedRoute?): Boolean {
+        val w = matches(route) ?: return false
+        val token = Proto.randomHex(16)
+        if (!roundTripCheck.start(w, token, SystemClock.elapsedRealtime())) return false
+        if (!sendOn(w, msg(Proto.T.PING, "ts" to token))) {
+            roundTripCheck.cancel()
+            events.onChange()
+            return false
+        }
+        roundTripTimer?.cancel(false)
+        roundTripTimer = exec.schedule({
+            if (roundTripCheck.expire(w, token)) events.onChange()
+        }, ROUND_TRIP_CHECK_MS, TimeUnit.MILLISECONDS)
+        events.onChange()
+        return true
+    }
+
+    // Leaving the Doctor drops a Check still waiting; a finished result stays until the route does.
+    internal fun dismissRoundTripCheck() {
+        roundTripTimer?.cancel(false)
+        roundTripTimer = null
+        if (roundTripCheck.cancel()) events.onChange()
+    }
+
+    // A new or gone socket: its Check's progress and result belong to the old route.
+    private fun clearRoundTripCheck() {
+        roundTripTimer?.cancel(false)
+        roundTripTimer = null
+        roundTripCheck.clear()
+    }
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
 
@@ -1322,6 +1359,7 @@ class Link(
         alt = ws
         altBle = ble
         ws = w
+        clearRoundTripCheck()
         lockTunnel.get()?.takeIf { it.marker === alt }?.cancel()
         ble = false
         requestMacNode()
@@ -1355,6 +1393,7 @@ class Link(
         val previous = ws
         alt = null
         ws = a
+        clearRoundTripCheck()
         lockTunnel.get()?.takeIf { it.marker === previous }?.cancel()
         ble = altBle
         requestMacNode()
@@ -1555,7 +1594,17 @@ class Link(
                 }
                 return
             }
-            Proto.T.PONG -> { if (m.has("ts")) rttMs = maxOf(0, lastRx - m.optLong("ts")); return }
+            Proto.T.PONG -> {
+                val ts = m.opt("ts")
+                if (ts is String) {
+                    // A Check's opaque echo: ours completes, any other leaves the passive round
+                    // trip as it was. Never a heartbeat sample.
+                    if (roundTripCheck.pong(ts, ingress, SystemClock.elapsedRealtime())) events.onChange()
+                    return
+                }
+                passiveRtt(lastRx, ts)?.let { rttMs = it }
+                return
+            }
             QUIET_IDLE -> {
                 if (state == "connected") {
                     val wasIdle = peerIdle
@@ -2105,6 +2154,7 @@ class Link(
         val discoveryMiss = wasEmbedded && embeddedHost?.embeddedNode == null && !helloSent
         if (wasEmbedded && parting) lastCode = "local"
         cancelBeat()
+        clearRoundTripCheck()
         quietSince = 0L
         helloTimer?.cancel(false)
         reclaimHello = false
@@ -2173,6 +2223,7 @@ class Link(
         val dial = embeddedDial
         val wasEmbedded = dial != null
         cancelBeat()
+        clearRoundTripCheck()
         helloTimer?.cancel(false)
         reclaimHello = false
         reclaimDeadline = 0L
