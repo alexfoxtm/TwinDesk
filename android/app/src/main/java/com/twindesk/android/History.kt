@@ -33,6 +33,28 @@ class History(private val core: Core) {
         private const val CLIP_LIMIT = 20_000
         private const val DAY = 86_400_000L
         private const val ALIAS = "twindesk.history"
+
+        internal fun insertNotif(list: MutableList<Entry>, entry: Entry) {
+            if (entry.id.isNotEmpty()) {
+                if (list.any { it.id == entry.id && it.at > entry.at }) return
+                list.removeAll { it.id == entry.id }
+            }
+            val index = list.indexOfFirst { it.at <= entry.at }
+            list.add(if (index < 0) list.size else index, entry)
+            if (list.size > MAX) list.removeAt(list.lastIndex)
+        }
+
+        internal fun mergeNotifs(list: MutableList<Entry>, kept: List<Entry>) {
+            // Anonymous posts use the saved-history fallback key only during restore.
+            fun key(e: Entry) = "${e.at}:${e.dir}:${e.sourceId}:${e.text}"
+            val anonymous = list.filter { it.id.isEmpty() }.mapTo(HashSet(), ::key)
+            list.addAll(kept.filter { it.id.isNotEmpty() || anonymous.add(key(it)) })
+            // Stable sorting keeps the session copy first on ties, even with an unordered old file.
+            list.sortByDescending { it.at }
+            val seen = HashSet<String>()
+            list.removeAll { it.id.isNotEmpty() && !seen.add(it.id) }
+            if (list.size > MAX) list.subList(MAX, list.size).clear()
+        }
     }
 
     private val clipList = ArrayList<Entry>()
@@ -78,12 +100,10 @@ class History(private val core: Core) {
     }
 
     fun addNotif(id: String, app: String, title: String, body: String, at: Long) {
-        synchronized(notifList) {
-            if (id.isNotEmpty()) notifList.removeAll { it.id == id }
-            notifList.add(0, Entry(if (at > 0) at else System.currentTimeMillis(), body.take(2000), app = app, title = title, id = id))
-            while (notifList.size > MAX) notifList.removeAt(notifList.lastIndex)
-        }
-        if (save) { load(); write() }
+        val entry = Entry(if (at > 0) at else System.currentTimeMillis(), body.take(2000), app = app, title = title, id = id)
+        if (save) load()
+        synchronized(notifList) { insertNotif(notifList, entry) }
+        write()
     }
 
     fun clear(what: String) {
@@ -107,6 +127,10 @@ class History(private val core: Core) {
                     Entry(it.optLong("at"), it.optString("text"), it.optString("dir"), it.optString("app"), it.optString("title"), it.optString("id"), it.optString("sourceId"), it.optString("sourceName"), if (it.isNull("truncated")) null else it.optBoolean("truncated"))
                 }
                 synchronized(list) {
+                    if (list === notifList) {
+                        mergeNotifs(list, kept)
+                        return@synchronized
+                    }
                     val seen = list.map { it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" } }.toHashSet()
                     list.addAll(kept.filter { seen.add(it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" }) })
                     list.sortByDescending { it.at }
