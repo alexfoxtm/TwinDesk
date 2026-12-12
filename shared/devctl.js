@@ -13,7 +13,7 @@
 // within ASKED_MS, instead of every POLL_MS for the whole session. A peer without asks (an older
 // TwinDesk or iOS): every POLL_MS as before.
 // link: on(type | 'welcome' | 'closed', fn), send(msg), current? (the session's ctx: os),
-// meshSession?() (the live session behind a per-device Mesh link)
+// outbound?(ctx), onMoved?(fn) (Direct), meshSession?() (the live session behind a per-device Mesh link)
 // local: DevLocal (shared/devlocal.js); adb() → {adb, serial} while a phone's wireless debugging is
 // ready (what an app can't switch on the phone goes that way: shared/devadb.js), else null.
 // Events: 'change'.
@@ -76,6 +76,7 @@ class DevCtl extends EventEmitter {
     this.told = new Set(); // device|version already told about this run
     this._reset(null);
     link.on('welcome', () => {
+      if (this.stopped) return;
       if (this.rang) this.local.stop();
       this.rang = false;
       this._reset(this._route());
@@ -83,12 +84,20 @@ class DevCtl extends EventEmitter {
       this.emit('change');
     });
     link.on('closed', (ctx) => {
+      if (this.stopped) return;
       // Direct can finish closing the displaced client after its replacement welcomed.
       if (ctx && ctx.ws && !('conn' in ctx) && link.current && ctx !== link.current) return;
       this._reset(null);
       if (!this.sharedLocal || this.rang) this.local.stop();
       this.rang = false;
       this.emit('change');
+    });
+    link.onMoved?.(() => {
+      const owner = this._owner();
+      if (!owner?.pendingReply || owner.waiting) return;
+      const { ask } = owner.pendingReply;
+      owner.pendingReply = null;
+      this._sendState(true, ask && this._looking());
     });
     link.on(T.STATE, (m, ctx, ws) => {
       if (!this._accepts(ctx, ws)) return;
@@ -110,7 +119,8 @@ class DevCtl extends EventEmitter {
     });
     if (local && !sharedLocal) local.onStop = () => this._sendState(true); // ringing stopped by itself
     this.timer = setInterval(() => {
-      if (!this._owner()) return;
+      const owner = this._owner();
+      if (!owner || owner.waiting) return;
       if (this.polls) this._sendState(false);
       if (this._looking()) this._ask();
     }, POLL_MS);
@@ -133,11 +143,14 @@ class DevCtl extends EventEmitter {
       const socket = require('./hub-route.js').outboundOf(peer);
       return { peer, socket, epoch: peer.outboundEpoch };
     }
-    if (c === null || c?.released || c?.authed === false) return null;
+    if (c === null || c?.released || c?.detached || c?.authed === false) return null;
     // Legacy links supply only metadata and signal each replacement with welcome.
     if (!c || !('ws' in c || 'conn' in c)) return { peer: c?.deviceId };
-    const socket = connectionOf(c)?.conn;
-    return { peer: c, socket: socket && !socket.detached ? socket : null };
+    // Server still delivers on alt while the primary is CLOSING, but socketFor
+    // cannot send until the close handler promotes that exact fallback.
+    const waiting = c.ws?.readyState === 2 && !!c.alt;
+    const socket = connectionOf(c, waiting ? c.alt : this.link.outbound?.(c))?.conn;
+    return { peer: c, socket: socket && !socket.detached ? socket : null, waiting };
   }
 
   _accepts(ctx, ws) {
@@ -165,7 +178,12 @@ class DevCtl extends EventEmitter {
       this._reset(null);
       return null;
     }
-    if (this.session.socket !== route.socket || this.session.epoch !== route.epoch) {
+    // Only promotion continues the fallback's work. A new primary can also
+    // select alt for non-input traffic when Bluetooth input is enabled.
+    const sameSocket = this.session.socket === route.socket;
+    if (sameSocket && this.session.waiting && !route.waiting && route.socket && route.peer.ws === route.socket) {
+      this.session.waiting = false;
+    } else if (!sameSocket || this.session.epoch !== route.epoch || this.session.waiting !== route.waiting) {
       this.session = route;
       this.mine = null;
       this.askedAt = -Infinity;
@@ -185,7 +203,8 @@ class DevCtl extends EventEmitter {
 
   // Ask the other side for a fresh state: ours again (as last sent, nothing read) with ask.
   _ask() {
-    if (!this._owner()) return;
+    const owner = this._owner();
+    if (!owner || owner.waiting) return;
     if (!this.mine) return this._sendState(true, true);
     this.link.send({ ...JSON.parse(this.mine), ask: true });
   }
@@ -199,7 +218,7 @@ class DevCtl extends EventEmitter {
   async do(cmd) {
     const c = cmd || {};
     const owner = this._owner();
-    if (!DOS.includes(c.do) || !owner) return;
+    if (!DOS.includes(c.do) || !owner || owner.waiting) return;
     const msg = { t: T.DO, do: c.do };
     if (typeof c.on === 'boolean') msg.on = c.on;
     if (c.level != null) msg.level = level(c.level);
@@ -254,6 +273,11 @@ class DevCtl extends EventEmitter {
   async _sendState(force, ask = false) {
     const owner = this._owner();
     if (!this.local || !owner) return;
+    if (owner.waiting) {
+      // Keep only the request. Read fresh after promotion, never on a replacement.
+      owner.pendingReply = { ask: ask || owner.pendingReply?.ask === true };
+      return;
+    }
     const st = await this.local.state();
     if (owner !== this._owner()) return;
     const msg = { t: T.STATE, can: this.local.can(), ...st, ...(this.version ? { app: { v: this.version, f: AppInfo.mine() } } : {}), ...(this.watching ? { asks: 1 } : {}) };
@@ -288,6 +312,7 @@ class DevCtl extends EventEmitter {
   }
 
   stop() {
+    this.stopped = true;
     clearInterval(this.timer);
     this._reset(null);
     if (this.local) this.local.stop();
