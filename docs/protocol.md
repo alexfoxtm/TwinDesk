@@ -73,10 +73,14 @@ the exchange. The check and sample start only from their respective buttons.
 
 Android offers **Check now** beside the round-trip row while an authenticated computer session is
 current, and no Measure. It sends one `ping` with the same opaque echo on that exact socket, shows
-"Checking…" for at most 5 s, then the measured round trip or "No reply within 5 seconds". Only its
-own token, echoed on the socket that sent it, counts: a late, stale or foreign echo changes
-nothing, and no opaque echo replaces the passive heartbeat RTT. One Check runs at a time; Stop, a
-disconnect, a route change, or leaving the card drops a waiting one.
+"Checking…" for at most 5 s, then the measured round trip, "No reply within 5 seconds", or that it
+couldn't send. The echo is timed by its monotonic arrival on the socket, before link work queues,
+and the 5 s wait runs independently of that queue; exactly 5 s is late, as on desktop. Only its own
+token, echoed on the socket that sent it, counts: a late, stale or foreign echo changes nothing,
+and no opaque echo replaces the passive heartbeat RTT. One Check runs at a time; Stop, a
+disconnect, a route change, leaving the card or the app leaving the foreground drops a waiting one,
+and a tap from before a route change starts nothing. A Check's progress is not a route change: it
+sends no heartbeat.
 
 ### Quiet links (#143)
 

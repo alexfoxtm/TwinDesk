@@ -223,6 +223,8 @@ class MainActivity : ComponentActivity() {
         if (!enteredForeground) return
         enteredForeground = false
         shown = false
+        // A Check waiting while the app goes away is dropped: its result must not land unseen.
+        Core.get(this).link.dismissRoundTripCheck()
         Core.get(this).background()
     }
 
@@ -1086,18 +1088,20 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
         MacRow(tr("Transport"), doctorTransport(core))
         val route = link.currentTrustedRoute()
         val check = link.roundTripCheck
+        val view by check.view.collectAsState()
         val canCheck = route != null && link.accepts(route) && isComputer(core.host?.os)
-        val roundTrip = when (check.phase) {
+        val roundTrip = when (view.phase) {
             RoundTripCheck.Phase.WAITING -> tr("Checking…")
-            RoundTripCheck.Phase.MEASURED -> check.ms?.let { "$it ms" } ?: tr("No reply measured yet")
-            RoundTripCheck.Phase.FAILED -> tr("No reply within {seconds} seconds", "seconds" to (ROUND_TRIP_CHECK_MS / 1000))
+            RoundTripCheck.Phase.MEASURED -> view.ms?.let { "$it ms" } ?: tr("No reply measured yet")
+            RoundTripCheck.Phase.FAILED -> if (view.failure == RoundTripCheck.Failure.SEND) tr("Couldn’t send")
+                else tr("No reply within {seconds} seconds", "seconds" to (ROUND_TRIP_CHECK_MS / 1000))
             RoundTripCheck.Phase.IDLE -> link.rttMs?.let { "$it ms" } ?: tr("No reply measured yet")
         }
-        // The same ping/pong the heartbeat uses, on this exact socket: one Check at a time, and
-        // leaving the card or the connection drops a waiting one (Link.checkRoundTrip).
+        // The same ping/pong the heartbeat uses, on this exact socket: one Check at a time. Leaving
+        // the card drops a waiting one; a paused app drops it too (MainActivity.onPause).
         DisposableEffect(Unit) { onDispose { link.dismissRoundTripCheck() } }
         MacRow(tr("Round-trip time"), roundTrip) {
-            if (check.phase == RoundTripCheck.Phase.WAITING) CircularProgressIndicator(Modifier.size(18.dp), color = pal.accent, strokeWidth = 2.dp)
+            if (view.phase == RoundTripCheck.Phase.WAITING) CircularProgressIndicator(Modifier.size(18.dp), color = pal.accent, strokeWidth = 2.dp)
             else if (canCheck) Secondary(tr("Check now")) { link.checkRoundTrip(route) }
         }
     }
