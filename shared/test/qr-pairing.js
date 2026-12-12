@@ -82,6 +82,7 @@ for (const mode of ['direct', 'mesh']) {
     Object.assign(socket, who, { authed: true });
     server.emit('client', socket);
     server.accepted = who.deviceId;
+    server.welcome = _welcome;
   };
   const pairing = new Pairing(server, { macId: 'host-id', macName: 'Mac', fp: '00' },
     { store: require('../../mac/store.js') });
@@ -140,6 +141,19 @@ for (const mode of ['direct', 'mesh']) {
   server.authenticate = authenticate;
   pairing._onMessage({ ...ingress }, iosHello);
   assert.equal(ios.tailNode, ingress.embeddedPeer, mode);
+  assert.equal(server.welcome.es, undefined);
+  const screen = { ...ingress };
+  pairing._onMessage(screen, { ...iosHello, es: 1, em: 1 });
+  assert.equal(server.welcome.es, 1, mode);
+  assert.equal(screen.embeddedScreenOnly, true);
+  assert.equal(screen.embeddedMediaWanted, false);
+  assert.equal(screen.ilWanted, null);
+  pairing._onMessage({ ...ctx }, { ...iosHello, es: 1 });
+  assert.equal(server.welcome.es, undefined);
+  if (mode === 'mesh') {
+    pairing._onMessage({ ...ingress }, { ...iosHello, es: 1, token: oldToken });
+    assert.equal(server.welcome.es, undefined);
+  }
   assert.throws(() => pairing._onMessage({ ...ctx, embeddedPeer: 'changed' }, iosHello), /Not paired/);
   assert.equal(ios.tailNode, ingress.embeddedPeer);
 

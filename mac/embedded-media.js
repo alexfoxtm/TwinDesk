@@ -19,7 +19,45 @@ const signaling = (type) => typeof type === 'string' && (type === 'screen.policy
   type.startsWith('rtc.') || type.startsWith('rtc2.') ||
   ['audio.offer', 'audio.answer', 'audio.ice', 'audio.policy'].includes(type));
 
-function embeddedMediaAllowed(ctx, type) {
+function embeddedMediaAllowed(ctx, msg, ws, incoming) {
+  const type = msg.t;
+  if (ctx.embeddedScreenOnly) {
+    if (type.startsWith('in.') || type.startsWith('cam.') || type.startsWith('audio.') ||
+        type.startsWith('phone.mirror.') || type.startsWith('rtc2.') || type === 'stream.input') return false;
+    if (type.startsWith('screen.') || type.startsWith('rtc.') || type.startsWith('stream.')) {
+      if (ws !== ctx.ws || msg.ch || msg.multi) return false;
+      // Initial state can precede TURN startup. It grants neither a viewer nor a media child.
+      if (!incoming && type === 'screen.state') {
+        if (msg.on === false) ctx.screenRelay?.retire();
+        return ctx.canShareMacRoute?.() === true;
+      }
+      const relay = ctx.screenRelay;
+      if (!relay?.current()) return false;
+      if (incoming && type === 'screen.policy' && typeof msg.accept === 'boolean') {
+        relay.viewing = msg.accept;
+        if (!msg.accept) relay.retire();
+        return true;
+      }
+      if (!incoming && type === 'stream.stop') { relay.retire(); return true; }
+      if (!relay.viewing) return false;
+      if (incoming && type === 'screen.ctl') {
+        if (msg.displayId != null || (msg.mode != null && !['mirror', 'extend'].includes(msg.mode))) return false;
+        if (msg.share === false) {
+          relay.viewing = false;
+          relay.retire();
+        }
+        return true;
+      }
+      if (!incoming && type === 'stream.info') return true;
+      if (!Number.isSafeInteger(msg.session) || msg.session <= 0) return false;
+      if (!incoming && type === T.RTC_OFFER) {
+        relay.retire();
+        relay.capture = msg.session;
+        return true;
+      }
+      return relay.capture === msg.session && (type === T.RTC_ICE || (incoming && type === T.RTC_ANSWER));
+    }
+  }
   return !ctx.embeddedPeer || !signaling(type) || ctx.embeddedMediaReady?.() === true;
 }
 
@@ -39,7 +77,8 @@ class EmbeddedMedia {
   }
 
   _current(session) {
-    return this.sessions.get(session.ctx) === session && this._owns(session.ctx, session.owner);
+    return this.sessions.get(session.ctx) === session && this._owns(session.ctx, session.owner) &&
+      session.peer === session.ctx.embeddedPeer && (!session.ctx.embeddedScreenOnly || session.ctx.canShareMacRoute?.() === true);
   }
 
   adbState(ctx, owner, msg) {
@@ -133,11 +172,11 @@ class EmbeddedMedia {
     });
   }
   async start(ctx) {
-    if (!ctx.embeddedPeer || !ctx.embeddedMediaWanted || this.sessions.size >= MAX_SESSIONS ||
+    if (!ctx.embeddedPeer || (!ctx.embeddedMediaWanted && !ctx.embeddedScreenOnly) || this.sessions.size >= MAX_SESSIONS ||
         this.sessions.has(ctx)) return;
     const owner = ctx.ws;
     const turn = new TurnThread({ port: 0, allocationsOnly: true });
-    const session = { ctx, owner, turn, key: randomBytes(32).toString('hex'), children: new Set(), pendingDav: new Map() };
+    const session = { ctx, owner, peer: ctx.embeddedPeer, turn, key: randomBytes(32).toString('hex'), children: new Set(), pendingDav: new Map() };
     this.sessions.set(ctx, session);
     owner.once('close', () => this.close(ctx));
     try {
@@ -145,8 +184,19 @@ class EmbeddedMedia {
       if (!this._current(session)) return this.close(ctx);
       turn.worker.once('exit', () => this.close(ctx));
       ctx.embeddedIce = turn.ice();
-      ctx.embeddedMediaReady = () => this._current(session);
-      ctx.openEmbeddedDav = (share, callback) => this._openDav(session, share, callback);
+      if (ctx.embeddedScreenOnly) {
+        ctx.screenRelay = {
+          current: () => this._current(session),
+          viewing: false, capture: null,
+          retire() {
+            this.capture = null;
+            for (const close of session.children) close();
+          },
+        };
+      } else {
+        ctx.embeddedMediaReady = () => this._current(session);
+        ctx.openEmbeddedDav = (share, callback) => this._openDav(session, share, callback);
+      }
       if (!this.server.send(ctx, { t: 'embedded.media', key: session.key })) this.close(ctx);
       else this.server.lockviewRefresh?.();
     } catch {
@@ -158,9 +208,11 @@ class EmbeddedMedia {
     const key = req.headers['x-twindesk-media'];
     if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) return socket.destroy();
     const session = [...this.sessions.values()].find((s) => s.ctx.embeddedPeer === peer && s.key === key);
-    if (!session || !session.ctx.embeddedMediaReady?.() || session.children.size >= MAX_CHILDREN) return socket.destroy();
+    if (!session || !this._current(session) || session.children.size >= MAX_CHILDREN) return socket.destroy();
+    const capture = session.ctx.screenRelay?.capture;
+    if (session.ctx.embeddedScreenOnly && !capture) return socket.destroy();
     this.wss.handleUpgrade(req, socket, head, (ws) => {
-      if (!this._current(session)) return ws.terminate();
+      if (!this._current(session) || capture !== session.ctx.screenRelay?.capture) return ws.terminate();
       this._pipe(session, ws);
     });
   }
@@ -181,7 +233,7 @@ class EmbeddedMedia {
 
   folder(req, res, peer) {
     for (const session of this.sessions.values()) {
-      if (session.ctx.embeddedPeer !== peer || !this._current(session) || session.children.size >= MAX_CHILDREN) continue;
+      if (session.ctx.embeddedScreenOnly || session.ctx.embeddedPeer !== peer || !this._current(session) || session.children.size >= MAX_CHILDREN) continue;
       if (!embeddedFolder(session.owner, req, res, () => this._current(session))) continue;
       const close = () => req.destroy();
       session.children.add(close);
@@ -245,6 +297,7 @@ class EmbeddedMedia {
     const session = this.sessions.get(ctx);
     if (!session) return;
     this.sessions.delete(ctx);
+    ctx.screenRelay = null;
     ctx.embeddedMediaReady = null;
     ctx.embeddedIce = null;
     ctx.openEmbeddedDav = null;

@@ -346,3 +346,35 @@ test('only the current paired local phone learns the serving Mac node, including
     host.close();
   }
 });
+
+test('iOS screen relay requires the exact viewer and never enables Android side channels', async (t) => {
+  const { EmbeddedMedia, embeddedMediaAllowed } = require('../embedded-media.js');
+  const ws = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
+  const ctx = { ws, authed: true, os: 'ios', embeddedPeer: 'fixture-node', embeddedScreenOnly: true,
+    canShareMacRoute: () => true };
+  const sent = [];
+  const media = new EmbeddedMedia({ current: ctx, send: (_, message) => !!sent.push(message) });
+  t.after(() => media.closeAll());
+  await media.start(ctx);
+  assert.equal(sent[0]?.t, 'embedded.media');
+  assert.equal(ctx.embeddedIce.iceTransportPolicy, 'relay');
+  assert.equal(ctx.openEmbeddedDav, undefined);
+  assert.equal(ctx.embeddedMediaReady, undefined);
+  const allow = (type, fields = {}, incoming = true, socket = ws) =>
+    embeddedMediaAllowed(ctx, { t: type, ...fields }, socket, incoming);
+  assert.equal(allow('rtc.offer', { session: 4 }, false), false);
+  assert.equal(allow('screen.policy', { accept: true }, true, {}), false);
+  assert.equal(allow('screen.policy', { accept: true }), true);
+  assert.equal(allow('rtc.offer', { session: 4 }, false), true);
+  assert.equal(allow('rtc.answer', { session: 4 }), true);
+  assert.equal(allow('rtc.ice', { session: 3 }), false);
+  for (const type of ['rtc.offer', 'rtc2.answer', 'in.mm', 'screen.space', 'phone.mirror.want', 'audio.policy', 'cam.offer']) {
+    assert.equal(allow(type), false, type);
+  }
+  assert.equal(allow('screen.ctl', { share: false }), true);
+  assert.equal(allow('rtc.offer', { session: 5 }, false), false);
+  assert.equal(allow('screen.policy', { accept: false }), true);
+  assert.equal(allow('rtc.answer', { session: 4 }), false);
+  ctx.canShareMacRoute = () => false;
+  assert.equal(allow('screen.policy', { accept: true }), false);
+});

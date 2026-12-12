@@ -175,7 +175,7 @@ class Server extends EventEmitter {
       if (route === 'reclaim' || route === 'preauth') return this.emit('preauth', ctx, msg);
       return this.fail(ctx, P.E.BAD_MESSAGE, `"${msg.t}" is not allowed before welcome`);
     }
-    if (!embeddedMediaAllowed(ctx, msg.t) || Quiet.seen(ws, msg)) return;
+    if (!embeddedMediaAllowed(ctx, msg, ws, true) || Quiet.seen(ws, msg)) return;
 
     if (msg.t === P.T.PING) return this.send(ctx, { t: P.T.PONG, ts: msg.ts });
     if (msg.t === P.T.BYE) { // Disconnect there: nothing to wait for
@@ -256,7 +256,7 @@ class Server extends EventEmitter {
 
   send(ctx, msg) {
     const ws = this.socketFor(ctx, msg);
-    if (!ws || !embeddedMediaAllowed(ctx, msg.t)) return false;
+    if (!ws || !embeddedMediaAllowed(ctx, msg, ws, false)) return false;
     // A phone on the USB cable: its WebRTC goes through the relay too (wired.js).
     const ice = (msg.t === P.T.RTC_OFFER && ctx.netemIce) || ctx.embeddedIce || ctx.ice;
     if (ice && ICE_OFFERS.has(msg.t)) msg = { ...msg, ice };

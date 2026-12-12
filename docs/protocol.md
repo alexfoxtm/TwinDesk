@@ -26,6 +26,15 @@ Mac welcome. The request is fresh for each transport and network run. Direct and
 Only that live socket and request may refresh the saved Mac route. Older versions ignore these messages.
 The phone’s identity on the Mac still comes from witnessed ingress.
 
+On a witnessed iOS connection, `es: 1` in hello and welcome negotiates Mac screen video.
+The Mac sends `embedded.media {key}` only after its per-session TURN worker starts. The open
+viewer sends `screen.policy` and may use `screen.ctl` under the existing sharing controls.
+The offer carries one relay-only loopback TURN/TCP server. iOS substitutes its offer's own
+loopback port and carries binary frames of up to 32 KiB over pinned WSS at `/embedded/turn`
+with the key in `X-TwinDesk-Media`. Each child uses a fresh bridge to the same Mac node.
+Answers and trickled candidates belong to the active capture. The local offer identifier
+never leaves iOS. There is no LAN media fallback.
+
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.
 

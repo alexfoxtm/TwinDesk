@@ -230,7 +230,7 @@ class Server extends EventEmitter {
       if (msg.t === P.T.HELLO || msg.t.startsWith('pair.')) return this.emit('preauth', ctx, msg);
       return this.fail(ctx, P.E.BAD_MESSAGE, `"${msg.t}" is not allowed before welcome`);
     }
-    if (!embeddedMediaAllowed(ctx, msg.t)) return;
+    if (!embeddedMediaAllowed(ctx, msg, ws, true)) return;
     if (ws?.netemTrace && ws === ctx.ws && this.clients.get(ctx.deviceId) === ctx) ws.netemTrace.control('rx', msg, data);
     if (ws && Quiet.seen(ws, msg)) return; // `idle {on}`: the other end's side of a quiet link
 
@@ -319,7 +319,7 @@ class Server extends EventEmitter {
 
   send(ctx, msg) {
     const ws = this.socketFor(ctx, msg);
-    if (!ws || !embeddedMediaAllowed(ctx, msg.t)) return false;
+    if (!ws || !embeddedMediaAllowed(ctx, msg, ws, false)) return false;
     // A phone on the USB cable: its WebRTC goes through the relay too (wired.js).
     const ice = (msg.t === P.T.RTC_OFFER && ctx.netemIce) || ctx.embeddedIce || ctx.ice;
     if (ice && ICE_OFFERS.has(msg.t)) msg = { ...msg, ice };

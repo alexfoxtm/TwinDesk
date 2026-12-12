@@ -79,6 +79,8 @@ extension Dictionary where Key == String, Value == Any {
     func str(_ key: String, max:Int = 0) -> String { self[key] as? String ?? "" }
 }
 class Link {
+    var embeddedScreen: Int?, screenKey: String?
+    func retireScreenTurn() {}
     var embeddedSocket: EmbeddedWebSocket?, helloTimer: DispatchWorkItem?, netemDial: Int?
     var nw = "", seenFp = "", pinFp = "", address = "", viaBle = false
     var hellos = 0

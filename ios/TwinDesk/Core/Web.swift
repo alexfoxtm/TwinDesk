@@ -125,7 +125,9 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         case "send":
             if let s = o["s"] as? String, let m = decodeJSON(s) {
                 if m.str("t") == "cam.state" { core.camera.pageStatus(m) }
-                if page == "viewer.html", m.str("t").hasPrefix("in.") { core.screen.sendViewerInput(m, from: self) }
+                if page == "viewer.html", m.str("t") == "rtc.answer" || m.str("t") == "rtc.ice" {
+                    if message.frameInfo.isMainFrame { core.screen.viewerReply(m, from: self) }
+                } else if page == "viewer.html", m.str("t").hasPrefix("in.") { core.screen.sendViewerInput(m, from: self) }
                 else { core.send(m) }
             }
         case "move":

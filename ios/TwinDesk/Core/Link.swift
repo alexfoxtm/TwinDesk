@@ -82,6 +82,10 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private var session: URLSession!
     private var ws: URLSessionWebSocketTask?
     private var embeddedSocket: EmbeddedWebSocket?
+    private var embeddedScreen: EmbeddedScreen?
+    private var screenKey: String?
+    private var screenTurn: EmbeddedTurn?
+    private var pendingIce: [JSON]?
     private var embeddedDial: UUID?
     private var savedDial: TailnetDial?
     private var embeddedTarget: (node: String, appID: String)?
@@ -507,6 +511,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func clearEmbeddedSocket() {
+        retireScreenTurn()
+        embeddedScreen = nil
+        screenKey = nil
         embeddedDial = nil
         embeddedTarget = nil
         embeddedSocket?.close()
@@ -619,6 +626,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         var hello = msg(Proto.T.hello, ["v": Proto.version, "id": store.deviceId, "name": store.deviceName, "os": Proto.os,
                                         "token": h.token, "fx": 1, "fx2": 1])
         if viaTailnet {
+            hello["es"] = 1
             hello.removeValue(forKey: "fx")
             hello.removeValue(forKey: "fx2")
         }
@@ -657,9 +665,14 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             return
         default: break
         }
-        if state == "connected", !viaTailnet || !Self.directLane(t) {
+        if t == "embedded.media" || (viaTailnet && Self.directLane(t)) {
+            if connected, viaTailnet, let screen = embeddedScreen { receiveScreen(m, screen) }
+            return
+        }
+        if state == "connected" {
             if t == "rtc.offer" {
                 var offer = m
+                offer.removeValue(forKey: "_embeddedOffer")
                 offer["_netemDial"] = netemDial?.serial
                 offer["_netemTurn"] = netemDial?.route.turnURL
                 events?.linkMessage(t, offer)
@@ -670,6 +683,94 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             } else {
                 events?.linkMessage(t, m)
             }
+        }
+    }
+
+    // The general send path still refuses all direct lanes. Only the current viewer can
+    // accept a screen or return signaling for the offer that reached its own WebView.
+    func sendScreen(_ m: JSON, session: UUID, viewer: UUID) {
+        q.async {
+            guard self.connected, self.sessionID == session, self.embeddedSocket != nil,
+                  let screen = self.embeddedScreen, self.screenKey != nil else { return }
+            if m.str("t") == "screen.policy", m.bool("accept") {
+                if screen.viewer != viewer { self.retireScreenTurn() }
+                screen.viewer = viewer
+                self.raw(m)
+                return
+            }
+            guard screen.viewer == viewer else { return }
+            switch m.str("t") {
+            case "screen.policy":
+                self.retireScreenTurn()
+                screen.viewer = nil
+                self.raw(msg("screen.policy", ["accept": false]))
+            case "screen.ctl":
+                if m["share"] as? Bool == false { self.retireScreenTurn() }
+                self.raw(m)
+            case "rtc.ice", "rtc.answer":
+                if let reply = screen.reply(m, viewer: viewer) { self.raw(reply) }
+            default: break
+            }
+        }
+    }
+
+    private func retireScreenTurn() {
+        screenTurn?.close()
+        screenTurn = nil
+        embeddedScreen?.retire()
+        pendingIce = nil
+    }
+
+    private func receiveScreen(_ m: JSON, _ screen: EmbeddedScreen) {
+        let type = m.str("t")
+        switch type {
+        case "embedded.media":
+            guard screenKey == nil, let key = m["key"] as? String, key.utf8.count == 64,
+                  Proto.isHex(key, min: 64, max: 64) else { return }
+            screenKey = key
+            events?.linkMessage(type, [:])
+        case "screen.state":
+            if m["on"] as? Bool == false { retireScreenTurn() }
+            events?.linkMessage(type, m)
+        case "stream.stop":
+            retireScreenTurn()
+            events?.linkMessage(type, m)
+        case "stream.info":
+            if screen.viewer != nil { events?.linkMessage(type, m) }
+        case "rtc.ice":
+            if let count = pendingIce?.count {
+                if count < 32, let bytes = encodeJSON(m), bytes.utf8.count <= 4096 { pendingIce?.append(m) }
+            } else if let ice = screen.candidate(m) { events?.linkMessage(type, ice) }
+        case "rtc.offer":
+            guard let viewer = screen.viewer, let key = screenKey, let owner = embeddedSocket,
+                  let target = embeddedTarget, let h = host, h.tailnetNode == target.node,
+                  h.id == target.appID, h.fp == seenFp, let session = sessionID else { return }
+            retireScreenTurn()
+            pendingIce = []
+            let current = { [weak self, weak owner, weak screen] in
+                guard let self, let owner, let screen else { return false }
+                return self.connected && self.sessionID == session && self.embeddedSocket === owner &&
+                    self.embeddedScreen === screen && screen.viewer == viewer && self.screenKey == key &&
+                    self.embeddedTarget?.node == target.node && self.host?.sameMacPair(h) == true
+            }
+            let failed = { [weak self] in
+                guard let self, current() else { return }
+                self.retireScreenTurn()
+                self.events?.linkMessage("stream.stop", ["_failedViewer": viewer])
+            }
+            do {
+                screenTurn = try EmbeddedTurn(queue: q, node: target.node, fingerprint: h.fp, key: key,
+                                              current: current, ready: { [weak self, weak screen] port in
+                    guard let self, let screen, current() else { return }
+                    guard var offer = screen.offer(m, port: port) else { return failed() }
+                    offer["_viewer"] = viewer
+                    self.events?.linkMessage(type, offer)
+                    let queued = self.pendingIce ?? []
+                    self.pendingIce = nil
+                    for ice in queued { self.receiveScreen(ice, screen) }
+                }, failed: failed)
+            } catch { failed() }
+        default: break
         }
     }
 
@@ -879,6 +980,10 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         requestMacNode()
         if let dial = netemDial {
             NSLog("TwinDeskNetem welcome_ms=%llu", (DispatchTime.now().uptimeNanoseconds - dial.started) / 1_000_000)
+        }
+        if viaTailnet, m["es"] as? Int == 1, list == "hosts", embeddedSocket != nil,
+           embeddedTarget?.appID == h.id, h.tailnetNode == embeddedTarget?.node, seenFp == h.fp {
+            embeddedScreen = EmbeddedScreen()
         }
         events?.linkWelcome(h, m)
     }

@@ -386,6 +386,7 @@ class Stream extends EventEmitter {
 
   inputTarget() {
     const c = this.server.current;
+    if (c?.embeddedPeer && c.os === P.OS.IOS) return null;
     if (!c?.conn || this.active?.socket !== c.conn || this.active.session !== this.session ||
         this.view.status !== 'live' || !this._sharing() || this.choice?.mode === 'none' ||
         this.viewer === false || this.waitingPolicy) return null;
@@ -511,7 +512,8 @@ class Stream extends EventEmitter {
       return this._stopWindow('off');
     }
     if (!this.server.current) return this._stopWindow('nothing connected');
-    if (this.server.current.embeddedPeer && !this.server.current.embeddedIce) return this._stopWindow('no viewer');
+    if (this.server.current.embeddedPeer && (!this.server.current.embeddedIce ||
+        (this.server.current.os === P.OS.IOS && this.viewer !== true))) return this._stopWindow('no viewer');
     if (this.viewer === false || this.waitingPolicy || (this.scopedScreen && this.viewer !== true)) {
       return this._stopWindow('no viewer');
     }
@@ -537,14 +539,15 @@ class Stream extends EventEmitter {
     try {
       // Sound goes with the screen only when "Share sound with the screen" is on (else: none, for latency):
       // 'loopback' (Chromium captures it; the helper's if it can't), else the helper's capture.
+      const videoOnly = this.server.current.embeddedPeer && this.server.current.os === P.OS.IOS;
       let audio = false;
-      if (this.getSettings().sharing.audio && this.audioOk() && loopback()) {
+      if (!videoOnly && this.getSettings().sharing.audio && this.audioOk() && loopback()) {
         screenAudioOwner.set(this.hub, this);
         this.hub.release('screen');
         this.hub.loopback('screen', true);
         this.audio.error = null;
         audio = 'loopback';
-      } else if (this.getSettings().sharing.audio && this.audioOk()) {
+      } else if (!videoOnly && this.getSettings().sharing.audio && this.audioOk()) {
         await this._ensureWindow();
         if (this.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
         if (this.audioOk()) {
@@ -579,6 +582,8 @@ class Stream extends EventEmitter {
       if (this.session !== s || this.active?.session !== s || !this._sharing() || this.server.current?.conn !== socket) return;
       if (!this._captures(this._target())) return this.restart('display changed');
       const set = this.getSettings();
+      // The TURN worker can retire while capture sources are being resolved.
+      if (this.server.current?.embeddedPeer && !this.server.current.embeddedIce) return this._stopWindow('no viewer');
       this._toWindow('start', {
         session: s, bitrateMbps: set.bitrateMbps, // Share screen › Quality, for phones too
         sourceId: src.id, width, height, audio,

@@ -735,7 +735,7 @@ private struct EmbeddedConnectionCard: View {
                 }
                 if core.link.viaTailnet && core.connected {
                     DenseRow(title: tr("Files use the TwinDesk connection"),
-                             hint: tr("Screen sharing, computer audio, camera and shared folders require a direct connection.")) { EmptyView() }
+                             hint: tr("View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection."), wrapsText: true) { EmptyView() }
                 }
             }
         }

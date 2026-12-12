@@ -3,7 +3,8 @@
 // (screen.state), Start/Stop and Mirror/Extend (screen.ctl), and the viewer page while it's open
 // (screen.policy {accept, width, height} tells the computer to stream, sized for Extend). The
 // picture comes as WebRTC (rtc.offer/ice into viewer.html); touches, the Pencil, a mouse or
-// trackpad and the keyboard go back as in.*. On the USB cable the computer adds its relay (TURN).
+// trackpad and the keyboard go back as in.* on direct links. Embedded Tailscale is video-only.
+// On the USB cable the computer adds its relay (TURN).
 //
 // And the computer's sound here (audio m2w) without the screen: audio.html in a hidden page.
 //
@@ -30,6 +31,10 @@ final class Screen: Feature {
     private var foldAware = false
     private var advertisedViewport: CGSize?
     private var lastInfo: JSON?
+    private var embeddedSupported = false
+    private var embeddedReady = false
+    private var embeddedViewer: (id: UUID, session: UUID)?
+    private var pictureTimeout: DispatchWorkItem?
     private var wantStart = false
     private var startedByUs = false
     private var pendingDisplayRequest = 0
@@ -47,7 +52,10 @@ final class Screen: Feature {
 
     var sharing: Bool { (state?["on"] as? Bool) == true }
     var mode: String { state?.str("mode") ?? "" }
-    var remote: Bool { (state?["remote"] as? Bool) ?? true }
+    var remote: Bool {
+        if core.link.viaTailnet { return embeddedReady && state?["remote"] as? Bool == true }
+        return (state?["remote"] as? Bool) ?? true
+    }
     var modes: [String] { (state?["modes"] as? [String]) ?? ["mirror", "extend"] }
     // This Mac shapes Extend's display like this pane and reshapes it in place (ScreenStart.swift).
     var extendFill: Bool { state?.bool("extendFill") == true }
@@ -55,6 +63,7 @@ final class Screen: Feature {
     private var desktopCatalog: JSON? { state?["desktops"] as? JSON }
     var viewedDisplay: String { desktopCatalog?.str("viewing") ?? "" }
     var displays: [Display] {
+        if core.link.viaTailnet { return [] }
         let legacy = (state?["displays"] as? [JSON] ?? []).map { $0.str("id") }
         let rows = desktopCatalog?["displays"] as? [JSON] ?? []
         return rows.prefix(displayPicker ? rows.count : 8).compactMap { row in
@@ -87,7 +96,7 @@ final class Screen: Feature {
     }
 
     func opts() -> JSON {
-        msg("opts", ["sound": sound, "pacing": smooth ? "smooth" : "fast", "name": core.host?.name ?? tr("the computer"),
+        msg("opts", ["sound": sound && !core.link.viaTailnet, "pacing": smooth ? "smooth" : "fast", "name": core.host?.name ?? tr("the computer"),
                      "viewGestures": core.host?.os == "mac", "viewScale": savedScale,
                      "touch": touchpad ? "pad" : "direct", "speed": core.remote.speed, "tap": core.remote.tapClick, "pen": pen, "penFast": penFast,
                      "tapMark": true]) // viewer.js marks a deliberate tap's release (`tap`); sendViewerInput removes it
@@ -97,6 +106,7 @@ final class Screen: Feature {
 
     // The computer uses the viewer's size at the start of Extend.
     func attach(_ h: WebHost, viewport: CGSize, foldAware: Bool) {
+        if embeddedViewer != nil { finishEmbeddedViewer() }
         retireViewerOffer()
         host = h
         viewerViewport = viewport
@@ -105,21 +115,83 @@ final class Screen: Feature {
         viewing = true
         h.view.keepsFocusAway = { [weak self] in self?.keepsKeyboard == true }
         h.onEvent = { [weak self, weak h] ev, data in
-            if ev == "playing", let d = data { self?.size = (d.int("w"), d.int("h")); self?.core.changed() }
-            if ev == "videoState", let h, let data { self?.viewerFrame(h, data) }
-            if ev == "netemSample", let h, let data { self?.netemSample(h, data) }
-            if ev.hasPrefix("viewer.scale."), let h { self?.viewScaleChanged(h, String(ev.dropFirst("viewer.scale.".count))) }
-            if ev == "viewer.touch", let h { self?.viewerTouch(h) }
+            guard let self, let h, self.host === h else { return }
+            if ev == "playing", let d = data { self.size = (d.int("w"), d.int("h")); self.core.changed() }
+            if ev == "videoState", let data { self.viewerFrame(h, data) }
+            if ev == "netemSample", let data { self.netemSample(h, data) }
+            if ev.hasPrefix("viewer.scale.") { self.viewScaleChanged(h, String(ev.dropFirst("viewer.scale.".count))) }
+            if ev == "viewer.touch" { self.viewerTouch(h) }
         }
         viewScale = savedScale
         h.post(opts())
         if let policy = inputPolicy { h.post(policy) }
         if let i = lastInfo { h.post(i) }
         if let s = state { h.post(s) }
-        sendViewerPolicy()
-        if state == nil { wantStart = true } else { startIfNeeded() }
+        if core.link.viaTailnet {
+            beginEmbeddedViewer(start: true)
+        } else {
+            sendViewerPolicy()
+            if state == nil { wantStart = true } else { startIfNeeded() }
+        }
         Awake.hold("viewer", true)
         core.changed()
+    }
+
+    private func beginEmbeddedViewer(start: Bool) {
+        guard let session = core.link.sessionID else { return }
+        embeddedViewer = (UUID(), session)
+        wantStart = start
+        guard embeddedSupported else { return unavailable(tr("Update TwinDesk on your Mac to view its screen over Tailscale.")) }
+        waitForPicture()
+        if embeddedReady {
+            sendViewerPolicy()
+            if state != nil && wantStart { startIfNeeded() }
+        }
+    }
+
+    private func waitForPicture() {
+        guard let viewer = embeddedViewer, pictureTimeout == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.embeddedViewer?.id == viewer.id, self.core.link.sessionID == viewer.session else { return }
+            self.unavailable(tr("No answer over Tailscale."))
+        }
+        pictureTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
+
+    private func cancelPictureTimeout() {
+        pictureTimeout?.cancel()
+        pictureTimeout = nil
+    }
+
+    private func unavailable(_ reason: String) {
+        finishEmbeddedViewer()
+        retireViewerOffer()
+        host?.post(msg("stream.stop"))
+        host?.post(msg("viewer.unavailable", ["reason": reason]))
+        core.changed()
+    }
+
+    private func finishEmbeddedViewer() {
+        cancelPictureTimeout()
+        guard let viewer = embeddedViewer else { return }
+        if startedByUs {
+            core.link.sendScreen(msg("screen.ctl", ["share": false]), session: viewer.session, viewer: viewer.id)
+        }
+        core.link.sendScreen(msg("screen.policy", ["accept": false]), session: viewer.session, viewer: viewer.id)
+        embeddedViewer = nil
+        startedByUs = false
+        wantStart = false
+    }
+
+    func viewerReply(_ m: JSON, from sender: WebHost) {
+        guard viewing, host === sender, viewerComputer == core.link.host?.id,
+              let capture = offerCapture, capture.link == core.link.sessionID, m.int("session") == capture.session else { return }
+        if let viewer = embeddedViewer, viewer.session == capture.link {
+            core.link.sendScreen(m, session: viewer.session, viewer: viewer.id)
+        } else if !core.link.viaTailnet && m["_embeddedOffer"] == nil {
+            core.link.send(m, session: capture.link)
+        }
     }
 
     /// Fill, Fit or Actual tapped in the viewer's bar: saved, and the next Mirror starts with it.
@@ -152,7 +224,8 @@ final class Screen: Feature {
         viewing = false
         size = nil
         wantStart = false
-        if core.connected && core.link.host?.id == computer {
+        if embeddedViewer != nil { finishEmbeddedViewer() }
+        else if !core.link.viaTailnet && core.connected && core.link.host?.id == computer {
             core.send(msg("screen.policy", ["accept": false]))
             if startedByUs && sharing { control(share: false) }
         }
@@ -186,25 +259,38 @@ final class Screen: Feature {
             (measures && viewerViewport.width > 0 && viewerViewport.height > 0 ? viewerViewport : nil)
         let px = measuredViewport ?? UIScreen.main.nativeBounds.size
         let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
-        if core.send(msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
-                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "inputEpoch": true, "displayPicker": true, "full": true])) {
-            advertisedViewport = measuredViewport
+        var policy = msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
+                                           "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "full": true])
+        if core.link.viaTailnet {
+            guard embeddedReady, let viewer = embeddedViewer else { return }
+            core.link.sendScreen(policy, session: viewer.session, viewer: viewer.id)
+        } else {
+            policy["inputEpoch"] = true
+            policy["displayPicker"] = true
+            guard core.send(policy) else { return }
         }
+        advertisedViewport = measuredViewport
     }
 
     override func onWelcome(_ computer: Computer, _ m: JSON) {
+        embeddedSupported = core.link.viaTailnet && m["es"] as? Int == 1
+        embeddedReady = false
+        inputOn = !core.link.viaTailnet
         guard viewing, host != nil, viewerComputer == computer.id,
               core.link.state == "connected", core.link.host?.id == computer.id else { return }
         // A surviving viewer must report its presence on the new session. A new remote
         // Start still requires a fresh viewer open or an explicit action in its toolbar.
         retireViewerOffer()
-        sendViewerPolicy()
+        if core.link.viaTailnet { beginEmbeddedViewer(start: false) }
+        else { sendViewerPolicy() }
     }
 
     // Extend by default on a Mac that reshapes in place; this viewer's own last Mirror or Extend
     // choice wins; an older Mac starts in Mirror as before.
     private func startIfNeeded() {
+        if core.link.viaTailnet && !embeddedReady { return }
         wantStart = false
+        if !sharing && !remote { cancelPictureTimeout() }
         guard viewing, viewerComputer == core.link.host?.id, !sharing, remote else { return }
         startedByUs = true
         control(share: true, mode: ScreenStart.mode(offered: modes, saved: core.store.string("screen.mode", ""), extendFill: extendFill))
@@ -217,14 +303,24 @@ final class Screen: Feature {
         if let md = mode { m["mode"] = md }
         if close { m["close"] = true }
         if share == false { startedByUs = false; retireViewerOffer(); core.changed() }
-        core.send(m)
+        if core.link.viaTailnet {
+            guard viewing, embeddedReady else { return }
+            if share == true && embeddedViewer == nil { beginEmbeddedViewer(start: false) }
+            guard let viewer = embeddedViewer else { return }
+            core.link.sendScreen(m, session: viewer.session, viewer: viewer.id)
+            if share == false {
+                // Stop withdraws acceptance too. A late offer cannot recreate the listener.
+                finishEmbeddedViewer()
+                host?.post(msg("stream.stop"))
+            } else if share == true { waitForPicture() }
+        } else { core.send(m) }
     }
 
     func pick(_ mode: String) {
         focusMayChange()
         if mode == "mirror" || mode == "extend" { core.store.setString("screen.mode", mode) } // the next start's mode
         if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
-        if sharing, displayPicker { sendDisplayPick(["mode": mode]) }
+        if sharing, displayPicker, !core.link.viaTailnet { sendDisplayPick(["mode": mode]) }
         else { control(share: true, mode: mode) }
     }
 
@@ -376,6 +472,7 @@ final class Screen: Feature {
         guard host === sender, viewing, let capture = offerCapture, capture.link == core.link.sessionID,
               m.int("generation") == viewerGeneration, m.int("session") == capture.session else { return }
         let decoded = m.bool("playing") ? capture.session : nil
+        if decoded != nil { cancelPictureTimeout() } else { waitForPicture() }
         if decodedCapture != decoded { decodedCapture = decoded; applyKeyboard(); core.changed() }
     }
 
@@ -383,6 +480,10 @@ final class Screen: Feature {
     func end() { if core.connected && sharing { control(share: false, close: true) } }
 
     override func onClosed() {
+        cancelPictureTimeout()
+        embeddedViewer = nil
+        embeddedReady = false
+        embeddedSupported = false
         state = nil
         inputOn = true
         inputPolicy = nil
@@ -398,6 +499,14 @@ final class Screen: Feature {
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
         switch t {
+        case "embedded.media":
+            guard embeddedSupported, core.link.viaTailnet else { return true }
+            embeddedReady = true
+            if embeddedViewer != nil {
+                sendViewerPolicy()
+                if state != nil && wantStart { startIfNeeded() }
+            }
+            core.changed()
         case "screen.state":
             // A pointer-only update (mac/pointer-feed.js) is the viewer's overlay, not a state
             // change: pass it on without replacing the Mac's state.
@@ -411,12 +520,18 @@ final class Screen: Feature {
             if viewing, ScreenStart.publishesPane(sharing: on, mode: mode, extendFill: extendFill) { flushViewport() }
             // Off → on, not asked for here: Share Screen on the computer. Open the viewer (in front)
             // or say so in a notification.
-            if let w = was, !w.bool("on"), on, !viewing, !startedByUs {
+            if !core.link.viaTailnet, let w = was, !w.bool("on"), on, !viewing, !startedByUs {
                 autoOpened = true
                 if UIApplication.shared.applicationState == .active { autoOpen = true }
                 else { Notifier.shared.screen(core.host?.name ?? tr("Your computer")) }
             }
+            if on && was?.bool("on") != true { waitForPicture() }
             if !on {
+                if core.link.viaTailnet, was?.bool("on") == true {
+                    startedByUs = false
+                    cancelPictureTimeout()
+                    host?.post(msg("stream.stop"))
+                }
                 retireViewerOffer()
                 Notifier.shared.cancel("screen")
                 if was?.bool("on") == true, !autoOpened { flushViewport() }
@@ -441,10 +556,15 @@ final class Screen: Feature {
         case "stream.info": lastInfo = m; host?.post(m)
         case "rtc.offer":
             guard let host, viewing, viewerComputer == core.link.host?.id, let link = core.link.sessionID else { return true }
+            if core.link.viaTailnet {
+                guard let viewer = embeddedViewer, viewer.session == link, m["_viewer"] as? UUID == viewer.id else { return true }
+                waitForPicture()
+            }
             retireViewerOffer()
             let session = m.int("session")
             guard session > 0 else { core.changed(); return true }
             var offer = m
+            offer.removeValue(forKey: "_viewer")
             if let dial = offer.removeValue(forKey: "_netemDial") as? Int {
                 guard core.link.netemElapsed(dial) != nil else { core.changed(); return true }
                 netemOffer = (dial, session, DispatchTime.now().uptimeNanoseconds, false)
@@ -455,6 +575,13 @@ final class Screen: Feature {
             host.post(offer)
             core.changed()
         case "stream.stop":
+            // Acknowledging the timeout's withdrawal must not erase its explanation.
+            if core.link.viaTailnet && embeddedViewer == nil { return true }
+            if let failed = m["_failedViewer"] as? UUID {
+                if embeddedViewer?.id == failed { unavailable(tr("Unavailable over Tailscale")) }
+                return true
+            }
+            if core.link.viaTailnet && sharing { waitForPicture() }
             retireViewerOffer()
             host?.post(m)
             core.changed()
@@ -543,7 +670,7 @@ final class Screen: Feature {
     }
 
     func sendViewerInput(_ m: JSON, from sender: WebHost) {
-        guard inputOn, host === sender, viewing, viewerComputer == core.link.host?.id,
+        guard !core.link.viaTailnet, inputOn, host === sender, viewing, viewerComputer == core.link.host?.id,
               let linkSession = core.link.sessionID else { return }
         if let policy = inputPolicy, policy["inputEpoch"] != nil {
             guard let epoch = policy["inputEpoch"] as? Int, let session = policy["session"] as? Int,

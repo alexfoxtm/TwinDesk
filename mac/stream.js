@@ -296,7 +296,8 @@ class Stream extends EventEmitter {
     if (reason !== 'retry') this._retryN = 0; // the user asked, the display changed, or the Mac woke
     if (!this.getSettings().sharing.on) return this.stop('off');
     if (!this.server.current) return this._stopWindow('nothing connected');
-    if (this.server.current.embeddedPeer && !this.server.current.embeddedIce) return this._stopWindow('no viewer');
+    if (this.server.current.embeddedPeer && (!this.server.current.embeddedIce ||
+        (this.server.current.os === P.OS.IOS && this.viewer !== true))) return this._stopWindow('no viewer');
     if (this.viewer === false || this.waitingPolicy) return this._stopWindow('no viewer');
     // Bluetooth can't carry the picture: it starts once the session is on Wi-Fi (netlink.js, 'transport').
     if (this.server.current.transport === 'ble') return this._stopWindow('waiting for Wi-Fi');
@@ -310,13 +311,14 @@ class Stream extends EventEmitter {
     try {
       // Sound goes with the screen only when "Share sound with the screen" is on (else: none, for latency):
       // 'loopback' (Chromium captures it; the helper's if it can't), else the helper's capture.
+      const videoOnly = this.server.current.embeddedPeer && this.server.current.os === P.OS.IOS;
       let audio = false;
-      if (this.getSettings().sharing.audio && loopback()) {
+      if (!videoOnly && this.getSettings().sharing.audio && loopback()) {
         this.hub.release('screen');
         this.hub.loopback('screen', true);
         this.audio.error = null;
         audio = 'loopback';
-      } else if (this.getSettings().sharing.audio) {
+      } else if (!videoOnly && this.getSettings().sharing.audio) {
         await this._ensureWindow();
         if (this.session !== s || this.server.current !== peer) return;
         audio = await this.hub.acquire('screen', this.win.webContents);
@@ -347,6 +349,8 @@ class Stream extends EventEmitter {
       // and never sends stats-gate (the previous window may have crashed on true).
       const stats = this._statsOn();
       this._statsGate = stats;
+      // The TURN worker can retire while capture sources are being resolved.
+      if (this.server.current?.embeddedPeer && !this.server.current.embeddedIce) return this._stopWindow('no viewer');
       this._toWindow('start', {
         session: s, bitrateMbps: set.bitrateMbps, // Share screen › Quality, for phones too
         sourceId: src.id, width, height, audio,

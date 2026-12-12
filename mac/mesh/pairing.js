@@ -271,6 +271,8 @@ class Pairing extends EventEmitter {
     ctx.ilWanted = !ctx.embeddedPeer && msg.il && typeof msg.il === 'object' ? msg.il : null; // the input lane (shared/inputlane.js)
     ctx.fx2Wanted = !ctx.embeddedPeer && msg.fx2 === 1; // … and the files engine (shared/meshfx2.js)
     if (!ctx.embeddedPeer && msg.netem === 1) ctx.netemRequested = true;
+    // Only the current paired iOS identity may request video. Android's broader em grant stays separate.
+    ctx.embeddedScreenOnly = !!ctx.embeddedPeer && os === P.OS.IOS && !!ctx.canShareMacRoute && msg.es === 1;
     ctx.embeddedMediaWanted = !!ctx.embeddedPeer && e.os === P.OS.ANDROID && msg.em === 1;
     if (e.os === P.OS.ANDROID && msg.pa === 1) {
       ctx.appsPair = P.sha256Hex(`phone apps:${e.id}:${e.tokenHash}`);
@@ -281,6 +283,7 @@ class Pairing extends EventEmitter {
     this.previews.authorize(ctx, e);
     this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN, cable: msg.cable }, {
       t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, mesh: 1,
+      ...(ctx.embeddedScreenOnly ? { es: 1 } : {}),
       ...(ctx.appsPair ? { pa: 1 } : {}),
       ...(e.os === P.OS.ANDROID ? { rc: 1 } : {}),
       tail: require('../../shared/tailnet.js').mine(), // its Tailscale addresses, for reconnecting away from this network (#161)

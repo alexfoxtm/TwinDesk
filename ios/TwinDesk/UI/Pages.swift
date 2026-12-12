@@ -43,34 +43,41 @@ struct ReceiveScreenView: View {
                 .glassCard()
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(tr("Touch")).font(.headline)
-                    Picker(tr("Touch"), selection: Binding(get: { core.screen.touchpad }, set: { core.screen.setOpt("screen.touchpad", $0) })) {
-                        Text(tr("Touch screen")).tag(false)
-                        Text(tr("Touchpad")).tag(true)
+                    if core.link.viaTailnet {
+                        Text(tr("View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(tr("Touch")).font(.headline)
+                        Picker(tr("Touch"), selection: Binding(get: { core.screen.touchpad }, set: { core.screen.setOpt("screen.touchpad", $0) })) {
+                            Text(tr("Touch screen")).tag(false)
+                            Text(tr("Touchpad")).tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        Text(core.screen.touchpad
+                             ? tr("Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers.")
+                             : tr("The pointer follows your finger: tap to click, drag to drag, touch and hold to right-click, and scroll with two fingers."))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Divider()
+                        ToggleRow(title: tr("Apple Pencil as a pen"), detail: tr("Pressure, tilt and eraser, as a drawing tablet on the computer. When off, Apple Pencil acts as a mouse"), on: opt("screen.pen", true))
+                        Divider()
+                        ToggleRow(title: tr("Fast writing"), detail: tr("Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting"), on: opt("screen.penFast", false))
+                        Divider()
+                        ToggleRow(title: tr("Play the computer’s sound"), detail: tr("Along with the screen"), on: opt("screen.sound", false))
+                        Divider()
                     }
-                    .pickerStyle(.segmented)
-                    Text(core.screen.touchpad
-                         ? tr("Slide to move the pointer, tap to click, touch and hold to right-click, and scroll with two fingers.")
-                         : tr("The pointer follows your finger: tap to click, drag to drag, touch and hold to right-click, and scroll with two fingers."))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Divider()
-                    ToggleRow(title: tr("Apple Pencil as a pen"), detail: tr("Pressure, tilt and eraser, as a drawing tablet on the computer. When off, Apple Pencil acts as a mouse"), on: opt("screen.pen", true))
-                    Divider()
-                    ToggleRow(title: tr("Fast writing"), detail: tr("Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting"), on: opt("screen.penFast", false))
-                    Divider()
-                    ToggleRow(title: tr("Play the computer’s sound"), detail: tr("Along with the screen"), on: opt("screen.sound", false))
-                    Divider()
                     ToggleRow(title: tr("Smooth"), detail: tr("Smoother playback with about one frame of added delay"), on: opt("screen.smooth", false))
                 }
                 .glassCard()
             } right: {
-                VStack(alignment: .leading, spacing: 10) {
-                    CardHeader(symbol: "keyboard", color: Color(white: 0.45), title: tr("Keyboard and mouse"))
-                    Text(tr("A keyboard, mouse or trackpad connected to this {device} controls the computer while its screen is shown. The Keyboard button in the bar opens the on-screen keyboard.", ["device": Device.word]))
-                        .font(.caption).foregroundStyle(.secondary)
+                if !core.link.viaTailnet {
+                    VStack(alignment: .leading, spacing: 10) {
+                        CardHeader(symbol: "keyboard", color: Color(white: 0.45), title: tr("Keyboard and mouse"))
+                        Text(tr("A keyboard, mouse or trackpad connected to this {device} controls the computer while its screen is shown. The Keyboard button in the bar opens the on-screen keyboard.", ["device": Device.word]))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassCard()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassCard()
                 VStack(alignment: .leading, spacing: 10) {
                     CardHeader(symbol: "cable.connector", color: TDColor.good, title: tr("Best over USB"))
                     Text(tr("When connected by USB, the screen is sent over the cable instead of Wi-Fi."))
@@ -226,7 +233,7 @@ struct ViewerScreen: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 Text(core.host?.name ?? tr("Computer")).font(.subheadline.weight(.semibold)).padding(.leading, 6)
-                Text(core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : "Wi-Fi").font(.caption2.weight(.semibold))
+                Text(core.link.viaTailnet ? "Tailscale" : core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : "Wi-Fi").font(.caption2.weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background((core.link.wired ? TDColor.good.opacity(0.35) : Color.white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 6))
                 if s.remote {
@@ -252,8 +259,10 @@ struct ViewerScreen: View {
                         dock = dock.toggle(ProcessInfo.processInfo.systemUptime)
                     }
                 }
-                barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
-                    s.setOpt("screen.touchpad", !s.touchpad)
+                if !core.link.viaTailnet {
+                    barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
+                        s.setOpt("screen.touchpad", !s.touchpad)
+                    }
                 }
                 // While this viewer's picture shows and it may control the Mac (Screen.keyboardAvailable).
                 if s.inputOn && s.keyboardAvailable {

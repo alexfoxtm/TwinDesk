@@ -74,6 +74,15 @@ The Mac can resize added displays from Virtual displays. It retires the old capt
 grant before re-creating the display for that slot. Up to four added displays can be assigned alongside
 the existing Extend display.
 
+## Receive screen over TwinDesk Network
+
+On iPhone and iPad, opening the viewer explicitly accepts video on the connected Mac's
+session. The Mac must be sharing or allow the viewer to start it. The same rule applies
+in Direct and to each Mesh target, including an unselected iOS device. The viewer offers
+the Mac's available Mirror or Extend modes and local scaling. Input and sound stay off.
+An older Mac gets an update hint. A 20-second wait for the relay or first frame ends
+with a visible error and withdraws acceptance. See [protocol.md](protocol.md).
+
 ## Extend on a phone or tablet (Mac, slot 0)
 
 TwinDesk's own virtual display (slot 0, Extend's) takes the shape of the device that views it, so the
