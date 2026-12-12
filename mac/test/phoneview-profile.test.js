@@ -61,6 +61,10 @@ class Session extends EventEmitter {
   async start() {}
   startApp() { this.packageStarts = (this.packageStarts || 0) + 1; }
   simple() {}
+  tap(k) { this.taps = (this.taps || []).concat(k); }
+  key(action, code) { this.keys = (this.keys || []).concat([[action, code]]); }
+  text(x) { this.texts = (this.texts || []).concat(x); }
+  setClipboard(x) { this.clips = (this.clips || []).concat(x); }
   stop() { this.closed = true; }
 }
 
@@ -182,7 +186,7 @@ function fixture(t, profileWindows = true) {
     return show.at(-1);
   };
   t.after(() => { phoneViews.shutdown(); ipcMain.removeAllListeners(); });
-  return { actions, assets, assetsEvent, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, selection,
+  return { actions, assets, assetsEvent, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, requests, selection, send,
     setPair(lifetime) { pair = lifetime; }, settings };
 }
 
@@ -513,4 +517,110 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   disabled.post().emit('click');
   assert.equal(disabled.commands.length, before);
   assert.equal(disabled.phoneViews.views.size, 0);
+});
+
+test('A profile window shows, docks and takes input only after a permitted frame follows placement', async (t) => {
+  const f = fixture(t);
+  const gate = Promise.withResolvers();
+  f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}` ? gate.promise : null;
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(f.commands.some(({ command }) => command === `dumpsys activity activities ${pkg}`)));
+  view.session.videoStarted = false; // the encoder has produced no frame yet
+  let taps = 0;
+  view.session.tap = () => taps++;
+  ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'nav', key: 'home' });
+  assert.equal(taps, 0, 'no input before the window is usable');
+  gate.resolve({ code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u10 ${comp} t1}` });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  // Placement succeeded, but with no permitted frame the window stays hidden, undocked and inert.
+  assert.equal(view.profileReady, undefined);
+  assert.equal(view.win.visible, undefined);
+  assert.equal(f.phoneViews.stubs.size, 0);
+  assert.equal([...view.win.sent, ...view.queue].some(([channel]) => channel === 'phoneview:video'), false);
+  view.session.emit('video', { config: false, key: true, data: Buffer.of(1) });
+  await eventually(() => assert.ok(view.profileReady && view.win.visible));
+  assert.equal(f.phoneViews.stubs.size, 1);
+  ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'nav', key: 'home' });
+  assert.equal(taps, 1, 'display input works once the window is usable');
+});
+
+test('A locked answer retires the open profile window and its published catalog', async (t) => {
+  const f = fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  assert.ok(f.assets().profileCatalog);
+  f.bridge.intercept = (command) => command === COMMANDS.trust ? { code: 0, out: trust(10, 1) } : null;
+  // The same row checked again now reports a device lock: the copy already open is not usable.
+  assert.equal(await f.actions.phoneOpenApp(f.selection('12')), false);
+  assert.equal(f.notes.at(-1).key, 'Unlock work apps on the phone to open this app.');
+  await eventually(() => assert.ok(view.win.closed));
+  assert.equal(f.assets().profileCatalog, undefined);
+  assert.equal(f.phoneViews.profileRow({ profile: 'stale-handle', profileSnapshot: 'stale' }), null);
+});
+
+test('A usable profile window keeps display input and refuses phone-wide, clipboard, file and export actions', async (t) => {
+  const f = fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  f.settings.phone.enterAll = true;
+  f.send(P.T.PHONE_ACTIVE_APP, { pkg: 'com.fixture.other', multi: true });
+  const send = (m) => ipcMain.emit('phoneview:in', { sender: view.win.webContents }, m);
+  send({ t: 'key', code: 'Enter', down: true });
+  assert.equal(f.peerMessages.some(({ t }) => t === P.T.PHONE_SEND), false, 'no phone-wide Send');
+  assert.ok(view.session.keys?.length, 'Enter still reaches the display as a key');
+  send({ t: 'text', text: '例' });
+  assert.equal(view.session.clips, undefined, 'no clipboard paste');
+  let files = 0;
+  f.phoneViews.fileSend = { sendBatch() { files++; } };
+  ipcMain.emit('phoneview:drop', { sender: view.win.webContents }, ['/tmp/fixture']);
+  assert.equal(files, 0, 'no file send');
+  let saves = 0;
+  f.phoneViews.saver._shot = () => saves++;
+  f.phoneViews.saver._rec = () => saves++;
+  send({ t: 'shot', save: true });
+  send({ t: 'rec', begin: true, id: '1', ext: 'mp4' });
+  assert.equal(saves, 0, 'no screenshot or recording');
+  send({ t: 'nav', key: 'home' });
+  assert.ok(view.session.taps?.length, 'navigation on the display still works');
+});
+
+test('Close cancels a scheduled swipe and discards queued media', async (t) => {
+  const f = fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  view.size = { width: 640, height: 800 };
+  let touches = 0;
+  view.session.touch = () => touches++;
+  const orig = global.setInterval;
+  let tick;
+  try {
+    global.setInterval = (fn) => { tick = fn; return 1; };
+    ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'swipe', dir: 'down' });
+  } finally { global.setInterval = orig; }
+  assert.equal(typeof tick, 'function');
+  view.session.emit('video', { config: false, data: Buffer.of(2) }); // queued for a page not loaded yet
+  assert.ok(view.queue.some(([channel]) => channel === 'phoneview:video'));
+  const at = touches;
+  f.phoneViews.close(view.id);
+  tick(); // a tick already scheduled before the Close
+  view.win.webContents.emit('did-finish-load'); // the page's late load flush
+  assert.equal(touches, at);
+  assert.equal([...view.win.sent, ...view.queue].filter(([channel]) => channel === 'phoneview:video').length, 0);
+});
+
+test('Profile window state and catalog rows never carry the package', async (t) => {
+  const f = fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  const rows = f.phoneViews.list();
+  assert.deepEqual(rows.map(({ app, title }) => ({ app, title })), [{ app: null, title: 'Work Chat' }]);
+  assert.equal(JSON.stringify(rows).includes(pkg), false);
+  // The accepted row's name falls back to its package: that row is left out of the catalog.
+  f.phone.captureAppsRefresh()();
+  f.send(P.T.PHONE_APPS, { requestId: f.requests.at(-1).requestId, profileRevision: revision, apps: personal,
+    profiles: [{ ...profiles[0], apps: [{ id: pkg, comp, name: '' }] }] });
+  const catalog = f.assets().profileCatalog;
+  assert.ok(catalog);
+  assert.deepEqual(catalog.groups.map(({ apps }) => apps.length), [0]);
+  assert.equal(JSON.stringify(catalog).includes(pkg), false);
 });

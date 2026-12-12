@@ -12,6 +12,9 @@
   I.translate();
   const q = new URLSearchParams(location.search);
   const kind = q.get('kind') || 'screen';
+  // A profile-aware app window shows one Android profile's app on its own display. It keeps the
+  // picture, pointer, keys and its own Back/Home/Recents, but no phone-wide action or export.
+  const isProfile = q.get('profile') === '1';
   const iosScreen = kind === 'screen' && q.get('screenOS') === 'ios';
   // A camera's window opens hidden: its picture goes to the Camera tab, and to the virtual camera
   // while that's on (shared/vcam-feed.js); Camera › Rotate turns it here too.
@@ -654,13 +657,13 @@
     e.preventDefault();
     document.body.classList.remove('drop');
     // As an array: a FileList reaches the preload as a plain object, which can't be iterated.
-    if (e.dataTransfer && e.dataTransfer.files.length) api.drop([...e.dataTransfer.files]);
+    if (!isProfile && e.dataTransfer && e.dataTransfer.files.length) api.drop([...e.dataTransfer.files]);
   });
 
   for (const k of ['back', 'home', 'recents', 'notifs', 'rotate']) {
     const el = document.getElementById(`b-${k}`);
     if (!el) continue;
-    if (iosScreen) el.hidden = true;
+    if (iosScreen || (isProfile && (k === 'notifs' || k === 'rotate'))) { el.hidden = true; el.disabled = true; }
     else el.onclick = () => api.send({ t: 'nav', key: k === 'notifs' ? 'notifications' : k });
   }
 
@@ -680,7 +683,7 @@
   // The phone's screen off (its picture stays here; right click: the power key), Return sends in
   // chat apps, the arrows swipe: lit while on (phoneview.js says, 'opts').
   const powerBtn = document.getElementById('b-power');
-  if (iosScreen && powerBtn) powerBtn.hidden = true;
+  if ((iosScreen || isProfile) && powerBtn) { powerBtn.hidden = true; powerBtn.disabled = true; }
   else if (powerBtn) {
     powerBtn.onclick = () => api.send({ t: 'nav', key: 'screenPower' });
     powerBtn.oncontextmenu = (e) => {
@@ -738,6 +741,17 @@
   // rail button shows or hides it. Not in the hidden sound and mic windows.
   if (window.MirrorRail && kind !== 'sound' && kind !== 'mic' && kind !== 'netsound') {
     rail = window.MirrorRail({ api, canvas, kind, deviceControls: !iosScreen, sound: () => (actx && player ? { actx, node: player } : null) });
+    // A profile window keeps Auto-rotate (a window setting) but not the phone-wide rail actions
+    // or the export of its picture. Main refuses them too, even if this page is stale.
+    if (isProfile) {
+      for (const c of rail.controls) {
+        if (['shot', 'rec', 'volumeUp', 'volumeDown', 'rotate', 'power', 'screenOff'].includes(c.k)) {
+          c.el.hidden = true;
+          c.el.disabled = true;
+          c.el.style.display = 'none'; // #rail .ctl sets display: grid over [hidden]
+        }
+      }
+    }
     // Screenshots and new recordings consume the canvas, including a static frame held while minimized.
     for (const control of rail.controls) {
       if (control.k === 'shot' || control.k === 'rec') {
