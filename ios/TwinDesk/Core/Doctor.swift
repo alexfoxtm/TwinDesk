@@ -43,17 +43,29 @@ final class RoundTripCheck: ObservableObject {
     private var token = ""
     private var startedAt: UInt64 = 0
     private var expiredAt: UInt64 = 0
+    // Every state change takes a newer number. A publication that reaches main after a newer
+    // state (a dismissal after a deadline, say) is dropped instead of drawing an obsolete view.
+    private var generation: UInt64 = 0
 
     var waiting: Bool {
         lock.lock(); defer { lock.unlock() }
         return phase == .waiting
     }
 
-    private func snapshot() -> RoundTripView { RoundTripView(phase: phase, ms: ms, failure: failure) }
+    // Called with the lock held: the view to show and the state it belongs to.
+    private func snapshot() -> (RoundTripView, UInt64) {
+        generation &+= 1
+        return (RoundTripView(phase: phase, ms: ms, failure: failure), generation)
+    }
 
     // Read by the Doctor's row on main. A Check's progress never goes through Link's events.
-    private func publish(_ v: RoundTripView) {
-        if Thread.isMainThread { view = v } else { DispatchQueue.main.async { [weak self] in self?.view = v } }
+    private func publish(_ v: RoundTripView, _ g: UInt64) {
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); let current = self.generation == g; self.lock.unlock()
+            if current { self.view = v }
+        }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }
 
     // false while another Check is still waiting: one Check at a time.
@@ -69,9 +81,9 @@ final class RoundTripCheck: ObservableObject {
         ms = nil
         failure = .none
         phase = .waiting
-        let v = snapshot()
+        let (v, g) = snapshot()
         lock.unlock()
-        publish(v)
+        publish(v, g)
         return true
     }
 
@@ -94,9 +106,9 @@ final class RoundTripCheck: ObservableObject {
                 failure = .none
                 phase = .measured
             }
-            let v = snapshot()
+            let (v, g) = snapshot()
             lock.unlock()
-            publish(v)
+            publish(v, g)
             return true
         }
         // The deadline runs on the main queue while this echo is correlated on Link's queue. An
@@ -107,9 +119,9 @@ final class RoundTripCheck: ObservableObject {
             ms = Int(delta / 1_000_000)
             failure = .none
             phase = .measured
-            let v = snapshot()
+            let (v, g) = snapshot()
             lock.unlock()
-            publish(v)
+            publish(v, g)
             return true
         }
         lock.unlock()
@@ -125,9 +137,9 @@ final class RoundTripCheck: ObservableObject {
         expiredAt = now
         phase = .failed
         failure = .timeout
-        let v = snapshot()
+        let (v, g) = snapshot()
         lock.unlock()
-        publish(v)
+        publish(v, g)
         return true
     }
 
@@ -138,13 +150,14 @@ final class RoundTripCheck: ObservableObject {
         guard phase == .waiting, route == self.route, token == self.token else { lock.unlock(); return false }
         phase = .failed
         failure = .send
-        let v = snapshot()
+        let (v, g) = snapshot()
         lock.unlock()
-        publish(v)
+        publish(v, g)
         return true
     }
 
-    // The Doctor left the screen: a waiting Check is dropped. A finished result stays.
+    // The Doctor left the screen: a waiting Check is dropped. A finished result stays. Safe from
+    // any thread, so a dismissal can invalidate ownership before a queued deadline runs.
     @discardableResult
     func cancel() -> Bool {
         lock.lock()
@@ -153,9 +166,9 @@ final class RoundTripCheck: ObservableObject {
         route = nil
         token = ""
         expiredAt = 0
-        let v = snapshot()
+        let (v, g) = snapshot()
         lock.unlock()
-        publish(v)
+        publish(v, g)
         return true
     }
 
@@ -168,9 +181,9 @@ final class RoundTripCheck: ObservableObject {
         route = nil
         token = ""
         expiredAt = 0
-        let v = snapshot()
+        let (v, g) = snapshot()
         lock.unlock()
-        publish(v)
+        publish(v, g)
     }
 }
 

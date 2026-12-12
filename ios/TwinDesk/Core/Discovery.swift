@@ -264,12 +264,25 @@ final class Discovery {
     struct Iface {
         let name: String
         let address: String
-        let net: UInt32 // the subnet, in host order
+        let net: UInt32 // the subnet, in host order, from the interface's own netmask
         let mask: UInt32
         let broadcast: String
-        let hosts: [String] // every other address of its subnet (at most a /22: 1022)
+        let hosts: [String] // the bounded discovery sweep of its subnet (at most a /22: 1022)
         var wired: Bool { !name.hasPrefix("en0") && name.hasPrefix("en") } // en0 is Wi-Fi; an Ethernet adapter is en2, en3…
         func contains(_ ip: UInt32) -> Bool { ip & mask == net }
+    }
+
+    // A discovery sweep never exceeds a /22 around this address, however wide the real subnet is.
+    static let sweepMask: UInt32 = 0xFFFF_FC00
+
+    // Every other address a sweep may try, bounded: a /16 or /8 network still sends at most a
+    // /22's worth. Attribution keeps the interface's actual netmask (Iface.contains).
+    static func sweepHosts(_ address: UInt32, _ mask: UInt32) -> [String] {
+        let bounded = mask < sweepMask ? sweepMask : mask
+        let net = address & bounded
+        let bc = net | ~bounded
+        guard bc > net + 1 else { return [] }
+        return ((net + 1)..<bc).map(ipString)
     }
 
     // Wi-Fi (en0), Ethernet adapters (en2…) and this phone's hotspot (bridge100), IPv4.
@@ -287,14 +300,12 @@ final class Discovery {
             let name = String(cString: i.pointee.ifa_name)
             guard name.hasPrefix("en") || name.hasPrefix("bridge") else { continue }
             let a = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
-            var mask = nm.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+            let mask = nm.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
             if mask == 0 { continue }
-            if mask < 0xFFFF_FC00 { mask = 0xFFFF_FF00 } // a bigger subnet: only our /24 of it
             let net = a & mask
             let bc = net | ~mask
-            var hosts: [String] = []
-            if bc > net + 1 { for h in (net + 1)..<bc { hosts.append(ipString(h)) } }
-            out.append(Iface(name: name, address: ipString(a), net: net, mask: mask, broadcast: ipString(bc), hosts: hosts))
+            out.append(Iface(name: name, address: ipString(a), net: net, mask: mask, broadcast: ipString(bc),
+                             hosts: sweepHosts(a, mask)))
         }
         return out
     }

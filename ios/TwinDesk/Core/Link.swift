@@ -117,16 +117,34 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     // is a new one, so a tap from before starts nothing.
     private var routeTenure: UInt64 = 0
     // A socket whose receive failed is terminal for the Doctor at once, before its close is
-    // queued. Keyed by identity: an old socket's late failure never blocks its replacement.
+    // queued. Held weakly, so the marker is the live socket itself, not an address: an old
+    // socket's late failure never blocks its replacement, and a reused allocation cannot
+    // inherit it because a deallocated socket's weak reference is already nil.
     private let terminalLock = NSLock()
-    private var terminalSocket: ObjectIdentifier?
+    private weak var terminalSocket: URLSessionWebSocketTask?
     private func markTerminal(_ t: URLSessionWebSocketTask) {
-        terminalLock.lock(); terminalSocket = ObjectIdentifier(t); terminalLock.unlock()
+        terminalLock.lock(); terminalSocket = t; terminalLock.unlock()
+    }
+    private func clearTerminal() {
+        terminalLock.lock(); terminalSocket = nil; terminalLock.unlock()
     }
     private func socketTerminated() -> Bool {
         terminalLock.lock(); defer { terminalLock.unlock() }
-        guard let id = terminalSocket, let ws else { return false }
-        return id == ObjectIdentifier(ws)
+        guard let terminalSocket, let ws else { return false }
+        return terminalSocket === ws
+    }
+
+    // The Doctor's route as the row draws it, published off Link's queue so a view never waits
+    // on it. Admission still rechecks the route on the queue; this only decides what to show.
+    private let routeViewLock = NSLock()
+    private var routeView: DoctorRoute?
+    private func publishRouteView() {
+        let v = doctorRouteOnQueue()
+        routeViewLock.lock(); routeView = v; routeViewLock.unlock()
+    }
+    var doctorRouteView: DoctorRoute? {
+        routeViewLock.lock(); defer { routeViewLock.unlock() }
+        return routeView
     }
     struct FileRoute: Equatable {
         let session: UUID
@@ -389,8 +407,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private func promote(_ t: URLSessionWebSocketTask) {
         guard let p = pending, p.task === t, state == "connected" else { return dropPending(false) }
         let old = ws
-        // A handoff, even to the same computer, is a new socket tenure: no Check from the old one.
+        // A handoff, even to the same computer, is a new socket tenure: no Check from the old one,
+        // and no passive reading under the new transport until this route samples its own.
         retireRoundTripCheck()
+        clearTerminal()
+        rttMs = nil
         fileTransport = UUID()
         ws = t
         address = p.address
@@ -488,6 +509,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         nw = ""
         seenFp = ""
         lastCode = nil
+        clearTerminal()
         pinFp = fp
         self.address = address
         let h = address.contains(":") ? "[\(address)]" : address
@@ -509,6 +531,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         nw = ""
         seenFp = ""
         lastCode = nil
+        clearTerminal()
         pinFp = fp
         address = ""
         viaBle = false
@@ -555,23 +578,25 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     private func receive(_ t: URLSessionWebSocketTask) {
         t.receive { [weak self] r in
-            // Monotonic arrival at the callback, before Link's queue: queue work between receipt and
-            // decoding must not count toward the Doctor's round trip (docs/protocol.md).
+            // Monotonic arrival at the callback, before any queue work: queue time between
+            // receipt and decoding must not count toward the Doctor's round trip
+            // (docs/protocol.md).
             let arrivedAt = DispatchTime.now().uptimeNanoseconds
             guard let self = self else { return }
-            // The failure is terminal at receipt: a tap already waiting behind this callback is
-            // refused even before the close reaches the queue.
-            if case .failure = r { self.markTerminal(t) }
-            self.q.async {
-                guard t === self.ws else { return }
-                switch r {
-                case .success(let m):
-                    if case .string(let s) = m { self.onText(s, arrivedAt: arrivedAt) }
-                    else if case .data(let d) = m, let s = String(data: d, encoding: .utf8) { self.onText(s, arrivedAt: arrivedAt) }
-                    self.receive(t)
-                case .failure(let e):
-                    self.onClose((e as NSError).domain == NSURLErrorDomain && (e as NSError).code == NSURLErrorServerCertificateUntrusted ? "identity" : e.localizedDescription)
-                }
+            // URLSession delivers this on Link's own queue (delegateQueue.underlyingQueue). The
+            // message is processed here, in receive order, so a Check tap queued behind it can
+            // never be admitted before its onText retires the route. The failure is terminal at
+            // receipt: a tap already waiting behind this callback is refused even before the
+            // close reaches the queue.
+            if case .failure = r { self.markTerminal(t); self.publishRouteView() }
+            guard t === self.ws else { return }
+            switch r {
+            case .success(let m):
+                if case .string(let s) = m { self.onText(s, arrivedAt: arrivedAt) }
+                else if case .data(let d) = m, let s = String(data: d, encoding: .utf8) { self.onText(s, arrivedAt: arrivedAt) }
+                self.receive(t)
+            case .failure(let e):
+                self.onClose((e as NSError).domain == NSURLErrorDomain && (e as NSError).code == NSURLErrorServerCertificateUntrusted ? "identity" : e.localizedDescription)
             }
         }
     }
@@ -707,7 +732,13 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             // A Check's echo is an opaque string on its own route. The heartbeat's number stays
             // the passive sample's alone.
             if roundTripCheck.pong(m["ts"], route: doctorRouteOnQueue(), arrivedAt: arrivedAt) { return }
-            if let ts = m["ts"] as? NSNumber { rttMs = max(0, Int(Date().timeIntervalSince1970 * 1000) - ts.intValue) }
+            if let ts = m["ts"] as? NSNumber {
+                // Publish the first sample of a route (a promotion cleared the old one); later
+                // heartbeats update the value without redrawing on every second.
+                let fresh = rttMs == nil
+                rttMs = max(0, Int(Date().timeIntervalSince1970 * 1000) - ts.intValue)
+                if fresh { changed() }
+            }
             return
         case Link.quietIdle:
             if state == "connected" { peerIdle = (m["on"] as? Bool) == true }
@@ -1182,29 +1213,25 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         return DoctorRoute(session: sessionID, tenure: routeTenure)
     }
 
-    // For the Doctor's row: what Check now would run on, from the main queue.
-    func doctorRoute() -> DoctorRoute? { q.sync { doctorRouteOnQueue() } }
-
     // One ping with an opaque ts on the exact authenticated socket, timed by its pong. No new
     // message type, no throughput, and the heartbeat's own timing is untouched. `route` is the one
-    // the button was shown for: a socket that left and came back is not the same route.
-    @discardableResult
-    func checkRoundTrip(_ route: DoctorRoute?) -> Bool {
-        return q.sync {
-            guard let route, doctorRouteOnQueue() == route else { return false }
+    // the button was shown for: a socket that left and came back is not the same route. The tap is
+    // enqueued, never waited on: Link's queue may be busy, and the route is rechecked there.
+    func checkRoundTrip(_ route: DoctorRoute?) {
+        q.async {
+            guard let route, self.doctorRouteOnQueue() == route else { return }
             let now = DispatchTime.now().uptimeNanoseconds
             let token = Proto.randomHex(16)
-            guard roundTripCheck.start(route: route, token: token, now: now) else { return false }
+            guard self.roundTripCheck.start(route: route, token: token, now: now) else { return }
             // Something is going out on a quiet link: it is the documented probe.
-            if quietSince != nil && probeAt == nil { probeAt = Date() }
-            guard ws != nil || embeddedSocket != nil, let text = encodeJSON(msg(Proto.T.ping, ["ts": token])) else {
-                roundTripCheck.sendFailed(route: route, token: token)
-                return false
+            if self.quietSince != nil && self.probeAt == nil { self.probeAt = Date() }
+            guard self.ws != nil || self.embeddedSocket != nil, let text = encodeJSON(msg(Proto.T.ping, ["ts": token])) else {
+                self.roundTripCheck.sendFailed(route: route, token: token)
+                return
             }
             // The write's own completion reports a refusal for this route and token only.
-            write(text, check: (route: route, token: token))
-            scheduleRoundTripDeadline(route: route, token: token, startedAt: now)
-            return true
+            self.write(text, check: (route: route, token: token))
+            self.scheduleRoundTripDeadline(route: route, token: token, startedAt: now)
         }
     }
 
@@ -1224,7 +1251,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     }
 
     // Leaving the Doctor drops a Check still waiting; a finished result stays until the route does.
-    func dismissRoundTripCheck() { q.async { self.roundTripCheck.cancel() } }
+    // Cancelled here, on the caller's thread, before any deadline queued on main can run: the
+    // deadline then owns nothing, so a dismissal never loses to the timeout.
+    func dismissRoundTripCheck() { roundTripCheck.cancel() }
 
     // A new or gone socket, a handoff, a disconnect: its Check belongs to the old route.
     private func retireRoundTripCheck() {
@@ -1238,7 +1267,10 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         changed()
     }
 
-    private func changed() { events?.linkChanged() }
+    private func changed() {
+        publishRouteView()
+        events?.linkChanged()
+    }
 
     // ---- fast files (fx): the file's bytes as one HTTPS stream on the session's port ----
 

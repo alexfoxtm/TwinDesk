@@ -88,15 +88,16 @@ heartbeat.
 iPhone and iPad offer the same **Check now** in Connection › Connection Doctor, for the paired
 computer: one existing `ping` with an opaque string `ts`, timed by the echoing `pong` on the socket
 that carried it, with the same 5 s bound, one Check at a time, and no Measure. Arrival is timed
-monotonically in the socket's receive callback, before the message is queued onto the link, and
-the wait runs on the main queue, so a busy link neither lengthens the measurement nor extends the
-wait. A late, stale or foreign echo changes nothing, and an echo that arrived before the deadline
+monotonically in the socket's receive callback, and the message is processed there in receive
+order on the link's own queue, so a Check tap queued behind it is never admitted first. The wait
+runs on the main queue, so a busy link neither lengthens the measurement nor extends the wait. A late, stale or foreign echo changes nothing, and an echo that arrived before the deadline
 still measures when it is correlated after it. A write completion that failed is shown as a send
 failure for its own route and token only. A terminal error on the current socket retires the
 Check when it is received, so an already shown tap starts nothing before the close; an old
 socket's late failure does not retire a replacement. Disconnecting, replacing or handing off the
 socket (even to the same computer), closing it, leaving the card or the app becoming inactive
-drops a waiting Check, and a tap from before a route change starts nothing. Its progress never
+drops a waiting Check before a deadline already queued on main can fire, and a tap from before a
+route change starts nothing. Its progress never
 sends a heartbeat, and no opaque echo replaces the passive RTT. The Doctor labels the route in use
 with the same rule as every other status line, Tailscale first, then USB, Bluetooth, Ethernet,
 Wi-Fi; with both wired and Wi-Fi up, the peer address's one matching subnet decides, so an

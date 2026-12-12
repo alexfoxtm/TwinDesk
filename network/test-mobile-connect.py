@@ -88,7 +88,7 @@ class Link {
     var nw = "", seenFp = "", pinFp = "", address = "", viaBle = false
     var hellos = 0
     func opened() { embeddedDial = nil; hellos += 1 }
-    func onText(_ text:String) {}
+    func onText(_ text:String, arrivedAt: UInt64) {}
     func findable(_ h:Computer) -> Computer { h }
     func welcome(_ id:String) { onWelcome(["os":"mac", "macId":id]) }
     var savedDial: TailnetDial?
@@ -103,6 +103,7 @@ class Link {
     func move(to:String, port:UInt16, ble:Bool, _ done:(Bool)->Void) { done(false) }
     func pairedNetemHost(_ h: Computer) -> Computer? { NetemRoute.configured?.peer == h.id ? h : nil }
     func closeSocket() {}
+    func clearTerminal() {}
     func setState(_ s:String, _ m:String) { state = s }
     var sessionID: UUID?, request = ""
     var wired: Bool { address == "127.0.0.1" && !viaBle }
