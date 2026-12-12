@@ -81,6 +81,7 @@ class Link(
 ) {
     interface Events {
         fun onChange()
+        fun onRouteResumed() = onChange()
         fun onWelcome(host: Host)
         fun onMessage(m: JSONObject, route: TrustedRoute?, source: WebSocket)
         fun onClosed(host: Host, code: String?)
@@ -1330,7 +1331,7 @@ class Link(
             h?.let { it.address = ip; it.port = port }
             Log.i("TwinDesk", "session moved to $ip")
         }
-        events.onChange()
+        events.onRouteResumed()
     }
 
     // On the same Wi-Fi as the computer (Core.bleTick): the Bluetooth fallback goes once this path
@@ -1359,7 +1360,7 @@ class Link(
         ble = altBle
         requestMacNode()
         Log.i("TwinDesk", "session back on ${if (ble) "Bluetooth" else "the network"}")
-        events.onChange()
+        events.onRouteResumed()
         return true
     }
 

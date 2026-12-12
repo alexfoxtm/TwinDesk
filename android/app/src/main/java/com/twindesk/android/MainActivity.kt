@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import android.Manifest
@@ -106,6 +107,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -1097,9 +1102,29 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
     }
 }
 
+// These columns and the shortcut strip compose offscreen items too. Count only
+// controls touching the clipped viewport in a focused, resumed window.
+@Composable
+internal fun Modifier.overviewControl(dev: DevCtl): Modifier {
+    val window = LocalWindowInfo.current
+    val view = LocalView.current
+    var visible by remember { mutableStateOf(false) }
+    if (visible && window.isWindowFocused) {
+        val session = dev.overviewSession
+        LifecycleResumeEffect(session, view) {
+            val stop = dev.observeOverview {
+                session === dev.overviewSession && visible && window.isWindowFocused &&
+                    view.isShown && view.windowVisibility == android.view.View.VISIBLE
+            }
+            onPauseOrDispose { stop() }
+        }
+    }
+    return onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
+}
+
 // The connected computer's controls, when it has them (an older TwinDesk says nothing: no card).
 @Composable
-private fun ComputerCard(core: Core, name: String) {
+internal fun ComputerCard(core: Core, name: String) {
     @Suppress("UNUSED_VARIABLE") val v = core.version.collectAsState().value // redraw on Core changes (Compose skips it otherwise: same core); read here, so it subscribes
     val c = core.dev.computer ?: return
     // Which TwinDesk the computer runs (its dev.state's app; none: older than 2.5): red when older than this one.
@@ -1109,7 +1134,7 @@ private fun ComputerCard(core: Core, name: String) {
         else tr("{name} has TwinDesk {theirs} and this phone has {version}. Update TwinDesk on {name} to use all features.", "name" to name, "theirs" to theirs, "version" to BuildConfig.VERSION_NAME), "warn")
     val can = c.optJSONObject("can") ?: return
     if (can.length() == 0) return
-    MacCard(name) {
+    MacCard(name, Modifier.overviewControl(core.dev)) {
         MacRow("TwinDesk", tr("On {name}", "name" to name), true) { Text(theirs.ifEmpty { tr("Older") }, color = if (older) pal.bad else pal.muted, fontSize = 14.sp) }
         // A laptop's battery (its dev.state, shared/devlocal.js); a desktop sends none.
         val batt = c.optInt("battery", -1)

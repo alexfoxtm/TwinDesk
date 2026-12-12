@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/devctl.js Looking: a computer reads its own volume, Bluetooth… (PowerShell on Windows) every
-// minute only while the other side looks at its controls; with an older peer or a phone, as before.
+// minute only while the other side looks at its controls; with a peer without asks, as before.
 // Run with: node shared/test/devctl-looking.js
 'use strict';
 
@@ -21,7 +21,7 @@ function side({ watching = null } = {}) {
   global.setInterval = (fn) => { t = fn; return 0; };
   const d = new DevCtl({ link, local, version: '3.2.2', watching });
   global.setInterval = realSet;
-  return { d, ev, sent, reads: () => reads, tick: t };
+  return { d, ev, sent, local, reads: () => reads, tick: t };
 }
 const flush = () => new Promise((r) => setImmediate(r));
 
@@ -89,6 +89,47 @@ const flush = () => new Promise((r) => setImmediate(r));
     hidden.ev.emit('dev.state', { can: {}, asks: 1 }); await flush();
     assert.strictEqual(hidden.sent.length, h + 1);
     assert.ok(!('ask' in hidden.sent[h]), 'hidden: the first reply omits ask');
+  }
+  // A replacement gets its own state, even if the old read and command timer finish last.
+  {
+    const s = side({ watching: () => false });
+    const phone = { asks: 1, can: { ring: true } };
+    const old = { os: 'android', deviceId: 'x', ws: {} };
+    s.d.link.current = old;
+    s.ev.emit('welcome'); await flush();
+    s.ev.emit('dev.state', phone); await flush();
+    const delayed = [];
+    const realTimeout = global.setTimeout;
+    s.local.do = async () => {};
+    try {
+      global.setTimeout = (fn) => delayed.push(fn);
+      s.ev.emit('dev.do', { do: 'volume' }); await flush();
+    } finally { global.setTimeout = realTimeout; }
+    assert.strictEqual(delayed.length, 1);
+    let finish;
+    s.local.state = () => new Promise((resolve) => { finish = resolve; });
+    s.ev.emit('dev.state', { ...phone, ask: true });
+    let finishAdb;
+    s.d.adb = () => ({ adb: { shell: () => new Promise((resolve) => { finishAdb = resolve; }) }, serial: 'fake' });
+    const pending = s.d.do({ do: 'lock' });
+    s.ev.emit('closed');
+    const oldCache = s.d.mine;
+    s.sent.length = 0;
+    let reads = 0;
+    s.local.state = async () => { reads++; return { battery: 49 }; };
+    s.d.link.current = { ...old, ws: {} };
+    s.ev.emit('welcome');
+    s.ev.emit('dev.state', phone); await flush();
+    s.tick();
+    delayed[0]();
+    finish({ battery: 61 }); await flush();
+    finishAdb({ code: 1 }); await pending;
+    s.ev.emit('dev.state', { ...phone, ask: true }, old, old.ws); await flush();
+    s.ev.emit('closed', old);
+    assert.deepStrictEqual(s.sent.map((m) => m.battery), [49, 49]);
+    assert.strictEqual(JSON.parse(s.d.mine).battery, 49);
+    assert.strictEqual(oldCache, null);
+    assert.strictEqual(reads, 2, 'old demand and timer cannot cause a read');
   }
   console.log('devctl-looking: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -242,8 +242,11 @@ fun TilesCard(core: Core) {
                 Box(Modifier.width(cell * cols + gap * (cols - 1)).height(cell * layout.rows + gap * (layout.rows - 1))) {
                     for (p in placed) {
                         val d = byId[p.item.id] ?: continue
+                        val available = d.has()
                         TileView(
-                            d, p, cell, gap, editing = editing, selected = sel == d.id, missing = !d.has(),
+                            d, p, cell, gap, editing = editing, selected = sel == d.id, missing = !available,
+                            modifier = if (available && d.id in listOf("ring", "bluetooth", "dnd"))
+                                Modifier.overviewControl(core.dev) else Modifier,
                             onTap = { if (editing) sel = if (sel == d.id) null else d.id else d.run() },
                             onRemove = { set(layout.copy(items = layout.items.filter { it.id != d.id })); if (sel == d.id) sel = null },
                         )
@@ -308,7 +311,7 @@ fun TilesCard(core: Core) {
 // One tile: small (the icon over its name), wide (the icon beside its name and line) or large (the
 // icon big at the top, the name and its line at the bottom). On: the accent behind it, in white.
 @Composable
-private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, onTap: () -> Unit, onRemove: () -> Unit) {
+private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, modifier: Modifier, onTap: () -> Unit, onRemove: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
     val on = d.on()
     val bg = if (on) pal.accent else if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
@@ -317,7 +320,7 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
     val w = cell * p.w + gap * (p.w - 1)
     val h = cell * p.h + gap * (p.h - 1)
     val state = d.state()
-    Box(Modifier.offset(x = (cell + gap) * p.col, y = (cell + gap) * p.row).size(w, h)) {
+    Box(Modifier.offset(x = (cell + gap) * p.col, y = (cell + gap) * p.row).size(w, h).then(modifier)) {
         Box(
             Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(bg)
                 .then(if (selected) Modifier.border(2.dp, pal.accent, RoundedCornerShape(22.dp)) else Modifier)

@@ -1,0 +1,171 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+package com.twindesk.android
+
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.time.Duration
+import java.util.concurrent.Executor
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class OverviewDemandTest {
+    private val main = shadowOf(Looper.getMainLooper())
+    private val host = Host("mac", "Mac", "mac", "192.0.2.1", 47800, "pin", "test", 0)
+    private val core = core()
+    private val socket = RecordingSocket()
+    private val worker = ArrayDeque<Runnable>()
+    private val phone = """{"t":"dev.state","can":{"ring":true},"asks":1,"qs":{"volume":0.5},"top":["test"]}"""
+
+    private fun RecordingSocket.asks() = frames.map(::JSONObject).filter { it.optBoolean("ask") }
+    private fun report(battery: Int) {
+        core.onMessage(JSONObject("""{"t":"dev.state","asks":1,"can":{"ring":true,"bluetooth":true},"bluetooth":true,"battery":$battery,"charging":false,"volume":0.2}"""),
+            core.link.currentTrustedRoute(), core.link.sessionMarker() as RecordingSocket)
+    }
+    private fun publish() {
+        worker.removeFirst().run()
+        main.idle()
+    }
+
+    @Before fun connect() {
+        val builds = core.dev.read("stateBuilds")!!
+        builds.write("executor", Executor { worker.add(it) })
+        val capture: (Boolean) -> () -> Pair<String, JSONObject> = { ask ->
+            { phone to JSONObject(phone).apply { if (ask) put("ask", true) } }
+        }
+        builds.write("capture", capture)
+        core.link.write("host", host)
+        core.link.write("ws", socket)
+        core.link.write("state", "connected")
+        core.dev.onWelcome(host)
+        report(61)
+        main.idle()
+        publish()
+        assertEquals(61, core.dev.computer?.optInt("battery"))
+    }
+
+    @After fun close() {
+        core.bg.shutdownNow()
+        core.timers.shutdownNow()
+    }
+
+    private fun withOverview(content: @Composable () -> Unit, check: (ActivityController<ComponentActivity>) -> Unit) {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+            // Robolectric leaves the window GONE even after it has focus.
+            val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
+            ReflectionHelpers.setField(info, "mWindowVisibility", android.view.View.VISIBLE)
+            activity.get().setContent(content = content)
+            main.idleFor(Duration.ofMillis(40))
+            activity.windowFocusChanged(true)
+            main.idleFor(Duration.ofMillis(100))
+            check(activity)
+        }
+    }
+
+    @Test fun visibleShortcutsShareOneClockAndReplayTheCompletePhoneReport() {
+        Tiles.save(core.store, Tiles.Layout(1, listOf(Tiles.Item("ring", "s"), Tiles.Item("bluetooth", "s"))))
+        val offscreen = mutableStateOf(false)
+        val showing = mutableStateOf(true)
+        val card = mutableStateOf(false)
+        withOverview({
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (offscreen.value) Spacer(Modifier.height(2000.dp))
+                if (showing.value) TilesCard(core)
+                if (card.value) ComputerCard(core, host.name)
+            }
+        }) { activity ->
+            fun advance(ms: Long, expected: Int) {
+                main.idleFor(Duration.ofMillis(ms))
+                assertEquals(expected, socket.asks().size)
+            }
+            assertEquals(1, socket.asks().size)
+            assertEquals(JSONObject(phone).put("ask", true).toString(), socket.asks().single().toString())
+            card.value = true
+            report(49)
+            advance(59_800, 1)
+            assertEquals(49, core.dev.computer?.optInt("battery"))
+            showing.value = false
+            advance(120_200, 4)
+            assertTrue(worker.isEmpty())
+            offscreen.value = true
+            advance(180_000, 4)
+            offscreen.value = false
+            advance(100, 5)
+            activity.windowFocusChanged(false)
+            advance(180_000, 5)
+            activity.windowFocusChanged(true)
+            advance(100, 6)
+            activity.pause()
+            advance(180_000, 6)
+            activity.resume()
+            advance(100, 7)
+            card.value = false
+            advance(180_000, 7)
+        }
+    }
+
+    @Config(sdk = [35], qualifiers = "w800dp-h1000dp-mdpi")
+    @Test fun handoffAndReplacementRetireQueuedMessagesBuildsAndDemand() {
+        val fallback = RecordingSocket()
+        withOverview({ ComputerCard(core, host.name) }) {
+            core.dev.refreshComputer()
+            main.idle() // independent media build in flight on the original socket
+            report(12)
+            core.link.write("alt", fallback)
+            assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(core.link, "fallBack"))
+            main.idle()
+            assertEquals(61, core.dev.computer?.optInt("battery"))
+            publish() // stale media build
+            assertTrue(fallback.asks().isEmpty())
+            publish() // first ordinary report on the resumed route
+            assertEquals(1, fallback.asks().size)
+            core.link.write("parting", true)
+            main.idleFor(Duration.ofMinutes(3))
+            assertEquals(1, fallback.asks().size)
+            assertEquals(1, socket.asks().size)
+
+            core.dev.onClosed()
+            core.link.write("parting", false)
+            val replacement = RecordingSocket()
+            core.link.write("ws", replacement)
+            core.link.write("widgetRouteRevision", Any())
+            core.dev.onWelcome(host)
+            main.idle()
+            publish()
+            assertNull(core.dev.computer)
+            assertTrue(replacement.asks().isEmpty())
+            core.onMessage(JSONObject("""{"t":"dev.state","can":{"ring":true}}"""),
+                core.link.currentTrustedRoute(), replacement)
+            main.idleFor(Duration.ofMinutes(2))
+            assertTrue(replacement.asks().isEmpty()) // legacy peer
+            report(35)
+            main.idleFor(Duration.ofMillis(100))
+            assertEquals(1, replacement.asks().size)
+            core.link.write("state", "idle")
+            core.dev.onClosed()
+            main.idleFor(Duration.ofMinutes(2))
+            assertEquals(1, replacement.asks().size)
+        }
+    }
+}
