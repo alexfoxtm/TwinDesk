@@ -307,27 +307,50 @@ struct DenseRow<Trailing: View>: View {
     var hintColor: Color = .secondary
     var divider = true
     var wrapsText = false
+    // A narrow column (a large text size on a 320 pt phone): the trailing control moves under the
+    // text instead of squeezing the title into an ellipsis.
+    var stacked = false
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
         VStack(spacing: 0) {
             if divider { Divider().overlay(TDColor.line) }
-            HStack(spacing: 12) {
-                if let s = symbol {
-                    Image(systemName: s).font(.system(size: 17, weight: .medium)).foregroundStyle(TDColor.text.opacity(0.85))
-                        .frame(width: 30)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(wrapsText ? nil : 1)
-                    if !hint.isEmpty {
-                        Text(hint).font(.caption).foregroundStyle(hintColor).lineLimit(wrapsText ? nil : 2)
+            Group {
+                if stacked {
+                    HStack(alignment: .top, spacing: 12) {
+                        icon
+                        VStack(alignment: .leading, spacing: 8) {
+                            text
+                            HStack(spacing: 8) { trailing() }.controlSize(.small).lineLimit(1)
+                        }
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        icon
+                        text
+                        Spacer(minLength: 8)
+                        // Buttons keep their size (two capsules beside a long hint were squeezed into
+                        // circles); the title and hint give way instead.
+                        HStack(spacing: 8) { trailing() }.controlSize(.small).lineLimit(1).fixedSize().layoutPriority(1)
                     }
                 }
-                Spacer(minLength: 8)
-                // Buttons keep their size (two capsules beside a long hint were squeezed into circles);
-                // the title and hint give way instead.
-                HStack(spacing: 8) { trailing() }.controlSize(.small).lineLimit(1).fixedSize().layoutPriority(1)
             }
             .padding(.vertical, 9)
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let symbol {
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(TDColor.text.opacity(0.85))
+                .frame(width: 30)
+        }
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(wrapsText ? nil : 1)
+            if !hint.isEmpty {
+                Text(hint).font(.caption).foregroundStyle(hintColor).lineLimit(wrapsText ? nil : 2)
+            }
         }
     }
 }

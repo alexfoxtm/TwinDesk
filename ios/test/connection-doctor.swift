@@ -61,6 +61,13 @@ struct ConnectionDoctorTest {
         expect(!left.pong("probe-3", route: route, arrivedAt: 1_000_000), "cancelled echo ignored")
         expect(!left.expire(route: route, token: "probe-3", now: 2_000_000), "cancelled timer ignored")
 
+        // A dismissal owns the Check before a deadline queued on main: the timeout changes nothing.
+        let dismissed = RoundTripCheck()
+        expect(dismissed.start(route: route, token: "probe-6", now: 0), "start dismissed")
+        expect(dismissed.cancel(), "dismiss")
+        expect(!dismissed.expire(route: route, token: "probe-6", now: 5_000_000_000), "a queued deadline owns nothing")
+        expect(dismissed.view.phase == .idle && dismissed.view.failure == .none, "still dismissed")
+
         // A refused send is a shown failure, not the passive reading.
         let refused = RoundTripCheck()
         expect(refused.start(route: route, token: "probe-4", now: 0), "start refused")

@@ -35,6 +35,20 @@ struct DiscoveryEthernetTest {
         expect(Discovery.ethernet(peer: "192.0.2.1", on: [wifi, wired, sameNetWired]),
                "two matching subnets are ambiguous: the old preference stands")
 
+        // Attribution uses the interface's own netmask; only the discovery sweep is bounded.
+        let wideWifi = iface("en0", "10.1.2.3", 0xFFFF_0000)
+        let wideWired = iface("en2", "10.2.2.3", 0xFFFF_0000)
+        expect(!Discovery.ethernet(peer: "10.1.3.5", on: [wideWifi, wired]),
+               "a /16 Wi-Fi peer stays Wi-Fi beside an unrelated wired adapter")
+        expect(!Discovery.ethernet(peer: "10.1.3.5", on: [wired, wideWifi]),
+               "the same, in the other order")
+        expect(Discovery.ethernet(peer: "10.2.3.5", on: [wifi, wideWired]),
+               "a /16 wired peer is Ethernet")
+        expect(Discovery.sweepHosts(Discovery.ipv4("10.1.2.3")!, 0xFFFF_0000).count == 1022,
+               "a /16 sweep is bounded to a /22")
+        expect(Discovery.sweepHosts(Discovery.ipv4("192.0.2.2")!, 0xFFFF_FF00).count == 254,
+               "a /24 sweep keeps its subnet")
+
         print("discovery-ethernet: peer subnet decides between wired and Wi-Fi; Tailscale stays first elsewhere.")
     }
 

@@ -28,6 +28,7 @@ private struct ConnectionDoctorDetails: View {
     // pairs, files, input) must redraw its rows.
     @ObservedObject var core: Core
     @ObservedObject var check: RoundTripCheck
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     // The pair being diagnosed: the current one, or the only paired computer. A host that was
     // just forgotten has no saved match, so the card cannot still call it paired.
@@ -126,7 +127,7 @@ private struct ConnectionDoctorDetails: View {
 
     var body: some View {
         // The route the button is shown for: a tap after a handoff or reconnect starts nothing.
-        let route = core.connected ? core.link.doctorRoute() : nil
+        let route = core.connected ? core.doctorRoute : nil
         let event = closeEvent
         DenseRow(symbol: "desktopcomputer", title: tr("Pairing"),
                  hint: selected.map { tr("Paired · {name}", ["name": $0.name]) } ?? tr("No computer selected"),
@@ -134,7 +135,10 @@ private struct ConnectionDoctorDetails: View {
         DenseRow(symbol: "link", title: tr("Connection"), hint: status) { EmptyView() }
         if core.connected {
             DenseRow(symbol: "arrow.triangle.branch", title: tr("Transport"), hint: transport) { EmptyView() }
-            DenseRow(symbol: "timer", title: tr("Round-trip time"), hint: roundTrip) {
+            // A 320 pt phone at a large text size: the title and the timeout description wrap, and
+            // the button moves under them rather than truncating "Round-trip time".
+            DenseRow(symbol: "timer", title: tr("Round-trip time"), hint: roundTrip,
+                     wrapsText: true, stacked: typeSize >= .xxLarge) {
                 if check.view.phase == .waiting { ProgressView().controlSize(.small) }
                 else if route != nil && core.link.host?.os != "ios" {
                     Button(tr("Check now")) { core.link.checkRoundTrip(route) }.secondaryButton()

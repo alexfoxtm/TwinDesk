@@ -61,6 +61,7 @@ final class Core: ObservableObject, LinkEvents {
     @Published private(set) var pair: PairState?
     @Published private(set) var host: Computer?
     @Published private(set) var rttMs: Int?
+    @Published private(set) var doctorRoute: DoctorRoute?
     @Published private(set) var lastDoctorEvent: DoctorCloseEvent?
     @Published private(set) var nearby: [Found] = []
     @Published private(set) var hosts: [Computer] = []
@@ -202,6 +203,7 @@ final class Core: ObservableObject, LinkEvents {
             self.pair = l.pair
             self.host = l.host
             self.rttMs = l.rttMs
+            self.doctorRoute = l.doctorRouteView
             self.lastDoctorEvent = l.lastDoctorEvent
             self.nearby = self.discovery.list()
             self.hosts = self.store.hosts().sorted { $0.lastSeen > $1.lastSeen }
