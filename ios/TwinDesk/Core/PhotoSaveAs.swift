@@ -47,6 +47,9 @@ enum PhotoSaveAs {
             fileprivate let owner: Grant
             fileprivate let generation: Int
             var valid: Bool { owner.valid(generation) }
+            // The last check and what it allows are one step: an invalidate on another queue
+            // either lands before it (nothing runs) or waits until the write is submitted.
+            func whileValid(_ body: () -> Bool) -> Bool { owner.whileValid(generation, body) }
         }
 
         private let lock = NSLock()
@@ -68,6 +71,15 @@ enum PhotoSaveAs {
             lock.lock()
             defer { lock.unlock() }
             return g == generation
+        }
+
+        // `body` runs under the lock: it must not ask this grant anything (the lock is not
+        // recursive), only do the work the grant authorizes.
+        fileprivate func whileValid(_ g: Int, _ body: () -> Bool) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard g == generation else { return false }
+            return body()
         }
     }
 

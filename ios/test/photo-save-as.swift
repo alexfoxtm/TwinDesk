@@ -51,6 +51,21 @@ struct PhotoSaveAsTest {
         check(later.valid, "switching back on is a new grant")
         check(!first.valid, "the old grant never comes back")
 
+        // The final check and the write it allows are one step under the grant's lock.
+        let g2 = PhotoSaveAs.Grant()
+        let live = g2.token()
+        var ran = 0
+        check(live.whileValid { ran += 1; return true }, "a live grant runs the write")
+        check(ran == 1, "the write ran once")
+        check(!live.whileValid { ran += 1; return false }, "the write's own answer is kept")
+        check(ran == 2, "a refused write still ran once")
+        g2.invalidate()
+        check(!live.whileValid { ran += 1; return true }, "an ended grant runs nothing")
+        check(ran == 2, "nothing ran after the switch-off")
+        let back = g2.token()
+        check(back.whileValid { true }, "a later switch-on runs again")
+        check(!live.whileValid { true }, "the old token stays ended")
+
         let answer = PhotoSaveAs.failed(batch)
         check(answer["batch"] as? String == batch, "the answer names the batch")
         check(answer["ok"] as? Bool == false, "the answer says no")
