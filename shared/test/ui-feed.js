@@ -90,7 +90,7 @@ function mount() {
     receiveLabel: 'Receive',
     settings: [],
   });
-  return { body, render: page.render };
+  return { body, render: page.render, api: UI.api };
 }
 
 function paint(dir) {
@@ -121,12 +121,20 @@ test('one clipboard Recent row paints out for dir out and in for dir in', () => 
   assert.equal(incoming[0].class, 'hub-bubble in');
 });
 
-test('Recent refreshes Copy when only completeness changes and keeps Pin', () => {
-  const { body, render } = mount();
+test('Recent refreshes Copy when completeness or identity changes and keeps Pin', () => {
+  const { body, render, api } = mount();
+  const copies = [];
+  api.copyHistory = (request) => copies.push(structuredClone(request));
   for (const truncated of [false, true, false]) {
     render({ clipboard: { history: [{ historyId: 1, at: 1, text: 'preview', truncated }] } });
     const actions = bubblesOf(body)[0].children.at(-1).children;
     assert.equal(actions.some((a) => a.title === 'Copy'), !truncated);
     assert.ok(actions.some((a) => a.text === 'Pin'));
   }
+  for (const historyId of [1, 2]) {
+    render({ clipboard: { history: [{ historyId, at: 1, text: 'preview', truncated: false }] } });
+    const actions = bubblesOf(body)[0].children.at(-1).children;
+    actions.find((a) => a.title === 'Copy').onclick({ stopPropagation() {} });
+  }
+  assert.deepEqual(copies, [{ id: 1 }, { id: 2 }]);
 });

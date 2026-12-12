@@ -97,7 +97,7 @@
       return item({
         id: `clip:image:${at}:${i}:${finite(image.w)}x${finite(image.h)}:${image.shot ? 1 : 0}`,
         kind: 'clip', at, title: '', peer, copyText: '',
-        meta: { image: true, shot: !!image.shot, w: finite(image.w), h: finite(image.h), copy: image.copy !== false, dir },
+        meta: { image: true, shot: !!image.shot, w: finite(image.w), h: finite(image.h), copy: image.copy === true, historyId: h.historyId, dir },
       });
     }
     const file = h.file && typeof h.file === 'object' ? h.file : null;

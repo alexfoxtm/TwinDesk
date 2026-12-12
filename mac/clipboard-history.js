@@ -43,6 +43,17 @@ function historyItemView(item, preview) {
   return { ...itemView(item, preview), truncated, historyId: item[historyId], pinned: !!item.pinned };
 }
 
+// Only local callers can pass an index. A control-window request always names
+// the row it displayed, even if a newer clip has taken its place by delivery.
+function historyCopyItem(history, target) {
+  let item;
+  if (Number.isSafeInteger(target)) item = history[target];
+  else if (Number.isSafeInteger(target?.id)) item = history.find((h) => h?.[historyId] === target.id);
+  if (!item) return;
+  if (item.image) return item.png ? item : undefined;
+  if (typeof item.text === 'string' && !historyTextTruncated(item)) return item;
+}
+
 function pinHistoryItem(history, request) {
   if (!request || !Number.isSafeInteger(request.id) || typeof request.pinned !== 'boolean') return history;
   const { id, pinned } = request;
@@ -65,4 +76,4 @@ function clearUnpinned(history) {
   return history.filter((item) => item.pinned);
 }
 
-module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };
+module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, historyCopyItem, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };

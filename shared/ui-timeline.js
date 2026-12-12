@@ -146,12 +146,9 @@ UI.tab({
       if (it.kind === 'clip' && !m.file) {
         const hist = UI.state?.clipboard?.history;
         if (m.copy === false || typeof api.copyHistory !== 'function' || !Array.isArray(hist)) return;
-        const i = hist.findIndex((h) => {
-          if (!h || h.at !== it.at || h.truncated) return false;
-          if (m.image) return !!h.image;
-          return m.historyId != null ? h.historyId === m.historyId : !h.image && h.text === it.copyText;
-        });
-        if (i >= 0) api.copyHistory(i);
+        if (!Number.isSafeInteger(m.historyId)) return;
+        const h = hist.find((row) => row?.historyId === m.historyId);
+        if (h && (m.image ? h.image?.copy : !h.image && !h.truncated)) api.copyHistory({ id: m.historyId });
         return;
       }
       const text = it.copyText;

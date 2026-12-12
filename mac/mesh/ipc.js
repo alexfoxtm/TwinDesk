@@ -880,8 +880,8 @@ function setupIpc(ctx) {
       setGroup('clipboard', partial);
       ctx.clipboard.applySettings();
     },
-    copyHistory(index) {
-      ctx.clipboard.copyHistory(Number(index));
+    copyHistory(request) {
+      if (request && typeof request === 'object') ctx.clipboard.copyHistory(request);
     },
     pinHistory(request) {
       ctx.clipboard.pinHistory(request);
@@ -1125,7 +1125,7 @@ function setupIpc(ctx) {
     ipcMain.on(name, (event, arg) => {
       if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if (name === 'iosSign' && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
+      if ((name === 'iosSign' || name === 'copyHistory') && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
       fn(arg);
     });
   }

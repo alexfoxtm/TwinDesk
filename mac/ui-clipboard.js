@@ -127,7 +127,7 @@ UI.tab({
       skipNote.set(c.enabled && c.lastSkip ? I18n.t('Last copy not sent: {reason}.', { reason }) : '');
       handoffNote.set(c.enabled ? I18n.t('Handoff also shares the clipboard between Apple devices. If switching or pasting stalls right after a copy, turn off Handoff on this Mac in System Settings › General › AirDrop & Handoff.') : '');
       clearBtn.disabled = !c.history.length;
-      const key = JSON.stringify(c.history.map((h) => [h.at, h.dir, h.truncated, !!(h.image && h.image.copy)])) + Math.floor(Date.now() / 15000);
+      const key = JSON.stringify(c.history.map((h) => [h.historyId, h.at, h.dir, h.truncated, !!(h.image && h.image.copy)])) + Math.floor(Date.now() / 15000);
       if (key === lastKey) return;
       lastKey = key;
       list.replaceChildren(...(c.history.length
@@ -144,7 +144,7 @@ UI.tab({
             const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
             return a ? UI.button(I18n.t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i), 'small') : null;
           })(),
-          (h.image ? h.image.copy : !h.truncated) ? UI.button(I18n.t('Copy'), () => api.copyHistory(i), 'small') : null,
+          (h.image ? h.image.copy : !h.truncated) ? UI.button(I18n.t('Copy'), () => api.copyHistory({ id: h.historyId }), 'small') : null,
         ]))
         : [UI.row(c.historySize ? I18n.t('Nothing yet') : I18n.t('Recent items are off'), '')]));
     };

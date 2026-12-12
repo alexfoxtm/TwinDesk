@@ -797,8 +797,8 @@ function setupIpc(ctx) {
       setGroup('clipboard', partial);
       ctx.clipboard.applySettings();
     },
-    copyHistory(index) {
-      ctx.clipboard.copyHistory(Number(index));
+    copyHistory(request) {
+      if (request && typeof request === 'object') ctx.clipboard.copyHistory(request);
     },
     pinHistory(request) {
       ctx.clipboard.pinHistory(request);
@@ -1054,7 +1054,7 @@ function setupIpc(ctx) {
       if ((name === 'phoneOpenApp' || name === 'phoneAppMenu') && arg && Object.hasOwn(arg, 'profile')
           && !fromCurrentControl(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if (name === 'iosSign' && !fromCurrentControl(event)) return;
+      if ((name === 'iosSign' || name === 'copyHistory') && !fromCurrentControl(event)) return;
       fn(arg);
     });
   }

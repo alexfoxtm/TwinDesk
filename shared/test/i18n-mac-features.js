@@ -12,7 +12,7 @@ function load(file, language = I18n) {
   const rows = [];
   const nodes = [];
   const node = (tag, opts = {}, children = []) => {
-    const n = { value: '', ...opts, tag, children, dataset: {}, style: { setProperty() {}, removeProperty() {} }, classList: { add() {}, toggle() {}, remove() {} },
+    const n = { value: '', ...opts, tag, children, dataset: {}, style: { setProperty() {}, removeProperty() {} }, classList: { contains() { return false; }, add() {}, toggle() {}, remove() {} },
       append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
       prepend(...items) { this.children.unshift(...items); },
       querySelector() { return node('div'); }, set(v) { this.value = v; }, disable(v) { this.disabled = v; },
@@ -22,7 +22,7 @@ function load(file, language = I18n) {
     return n;
   };
   const UI = {
-    tab(v) { tab = v; }, el: node, api: new Proxy({}, { get: () => () => {} }),
+    tab(v) { tab = v; }, el: node, api: new Proxy({}, { get: (obj, key) => obj[key] || (() => {}) }),
     row(label, hint, controls = [], opts) { const n = node('row', { literal: opts && opts.literal, literalHint: opts && opts.literalHint }, controls); n.label = node('label', { text: label }); n.hint = node('hint', { text: hint }); rows.push(n); return n; },
     note(kind, text, opts) { const n = node('note', { kind, text, literal: opts && opts.literal }); n.set = (v) => { n.textContent = v; }; return n; },
     button(text, click) { return node('button', { text, onclick: click }); },
@@ -40,9 +40,9 @@ function load(file, language = I18n) {
   };
   const sources = ['shared/ui-adb.js', 'shared/ui-device-parts.js', file];
   vm.runInNewContext(sources.map((source) => fs.readFileSync(path.join(__dirname, '../..', source), 'utf8')).join('\n'),
-    { UI, I18n: language, window: { I18n: language, addEventListener() {} } }, { filename: file });
+    { UI, I18n: language, window: { I18n: language, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) } }, { filename: file });
   const render = tab.build(node('body'), node('page'));
-  return { tab, render(s) { UI.state = s; render(s); }, rows, nodes };
+  return { UI, tab, render(s) { UI.state = s; render(s); }, rows, nodes };
 }
 
 const audio = load('mac/ui-audio.js');
@@ -86,6 +86,19 @@ assert.ok(clipboard.nodes.some((n) => n.textContent === '上次复制未发送�
 copyState.clipboard.lastSkip = `${device} doesn’t take the clipboard`;
 clipboard.render(copyState);
 assert.ok(clipboard.nodes.some((n) => n.textContent === `上次复制未发送：${device} 不接收剪贴板。`));
+// A replacement at the same timestamp must refresh both Copy buttons.
+const copies = [];
+clipboard.UI.api.copyHistory = (request) => copies.push(structuredClone(request));
+const overview = clipboard.UI.deviceParts.lower(clipboard.UI.row);
+const lists = clipboard.nodes.filter((n) => n.class === 'history');
+assert.strictEqual(lists.length, 2);
+for (const historyId of [11, 12]) {
+  copyState.clipboard.history = [{ historyId, at: 1, dir: 'in', text: 'preview' }];
+  clipboard.render(copyState);
+  overview.update(copyState, { devName: device });
+  for (const list of lists) list.children[0].children.find((n) => n?.text === 'Copy').onclick();
+}
+assert.deepStrictEqual(copies, [{ id: 11 }, { id: 11 }, { id: 12 }, { id: 12 }]);
 const receive = load('mac/ui-display-pc.js');
 const receiveState = { client: { name: device }, receive: { status: 'live', stats: { decoder: 'VideoToolbox (hw)' } } };
 receive.render(receiveState);

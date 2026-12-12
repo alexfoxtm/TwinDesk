@@ -349,7 +349,7 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
   const unlocked = () => calls.map((m) => ({ do: String(m.do), what: String(m.what) }));
   const api = {
     history: (m) => calls.push(m),
-    copyHistory: (i) => calls.push(['hist', i]),
+    copyHistory: (request) => calls.push(['hist', structuredClone(request)]),
     copyLiteral: (t) => calls.push(['lit', t]),
     copyText: (t) => calls.push(['short', t]),
     revealDrop: (i) => calls.push(['reveal', i]),
@@ -373,9 +373,9 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
 
   const sample = {
     clipboard: { history: [
-      { at: 20, dir: 'in', text: 'alpha {me}' },
-      { at: 30, text: '', image: { w: 8, h: 9, copy: true } },
-      { at: 28, text: '', image: { w: 1, h: 1, copy: false } },
+      { at: 20, historyId: 31, dir: 'in', text: 'alpha {me}' },
+      { at: 30, historyId: 32, text: '', image: { w: 8, h: 9, copy: true } },
+      { at: 28, historyId: 33, text: '', image: { w: 1, h: 1, copy: false } },
     ] },
     notifs: { history: [{ id: 'z', at: 40, appName: 'Chat', title: 'Ping', body: 'hello {name}' }] },
     files: {
@@ -401,11 +401,11 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
   assert.ok(!rows.find((r) => titleOf(r) === 'Picture · 8 × 9').children[1].children[0].attrs['data-literal']);
   calls.length = 0;
   alpha.children.find((c) => c.tag === 'button').onclick();
-  assert.deepStrictEqual(calls, [['hist', 0]]);
+  assert.deepStrictEqual(calls, [['hist', { id: 31 }]]);
   const pic = rows.find((r) => titleOf(r) === 'Picture · 8 × 9');
   calls.length = 0;
   pic.children.find((c) => c.tag === 'button').onclick();
-  assert.deepStrictEqual(calls, [['hist', 1]]);
+  assert.deepStrictEqual(calls, [['hist', { id: 32 }]]);
   const locked = rows.find((r) => titleOf(r) === 'Picture · 1 × 1');
   assert.ok(!buttons(locked).includes('Copy'));
   const note = rows.find((r) => titleOf(r).startsWith('Ping'));
@@ -444,8 +444,8 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
 {
   const calls = [];
   const h = harness({
-    copyHistory: (i) => calls.push(i),
-    copyLiteral: () => calls.push('literal'),
+    copyHistory: (request) => calls.push(structuredClone(request)),
+    copyLiteral: (text) => calls.push(['literal', text]),
     copyText: () => calls.push('text'),
   });
   const clip = { at: 1, historyId: 7, text: 'same preview' };
@@ -460,7 +460,17 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
   assert.deepStrictEqual(calls, [], 'never fall back to copying a stale preview');
   h.render({ clipboard: { history: [{ ...clip, historyId: 8, truncated: true }, clip] } });
   h.list.children[1].children.find((c) => c.tag === 'button').onclick();
-  assert.deepStrictEqual(calls, [1], 'same time and preview, different history rows');
+  assert.deepStrictEqual(calls, [{ id: 7 }], 'same time and preview, different history rows');
+
+  const pic = { at: 1, historyId: 9, image: { w: 4, h: 4, copy: true } };
+  h.render({ clipboard: { history: [pic] } });
+  const oldPicture = button();
+  h.render({ clipboard: { history: [{ ...pic, historyId: 10 }] } });
+  oldPicture.onclick();
+  button().onclick();
+  h.render({ clipboard: { history: [{ at: 1, file: { name: 'label.txt' } }] } });
+  button().onclick();
+  assert.deepStrictEqual(calls, [{ id: 7 }, { id: 10 }, ['literal', 'label.txt']]);
 }
 
 {

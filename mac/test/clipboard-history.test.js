@@ -10,13 +10,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { HistoryKeeper } = require('../../shared/histkeeper.js');
 const { test } = require('node:test');
+const { pathToFileURL } = require('node:url');
 const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 
 const writes = [];
 const clipboard = { readText: async () => '', writeText(text) { writes.push(text); } };
+const electron = { clipboard };
 const electronLoad = Module._load;
 Module._load = function (id, ...args) {
-  if (id === 'electron') return { clipboard };
+  if (id === 'electron') return electron;
   return electronLoad.call(this, id, ...args);
 };
 const { Clipboard } = require('../clipboard.js');
@@ -82,7 +84,7 @@ test('Direct and Mesh copy whole live and restored clips, never a saved prefix',
     new HistoryKeeper({ dir, clip: restored, wrap }).act({ do: 'unlock', what: 'clip' });
     assert.equal(restored.history[0].text, exact);
     assert.equal(restored.history[0].size, Buffer.byteLength(longer));
-    restored.copyHistory(0); // A stale renderer can still request this index.
+    restored.copyHistory(0); // Local index callers also reject a saved prefix.
     assert.equal(writes.length, 0, restored.constructor.name);
     assert.equal(restored.view.history[0].truncated, true);
 
@@ -97,6 +99,65 @@ test('Direct and Mesh copy whole live and restored clips, never a saved prefix',
     restored.restoreHistory([{ text: 'legacy', dir: 'in', at: Date.now() }]);
     restored.copyHistory(0);
     assert.equal(writes.pop(), 'legacy');
+  }
+});
+
+test('Direct and Mesh dispatch Copy for the selected row even when history moves before delivery', () => {
+  for (const board of boards()) {
+    const root = board instanceof Clip ? '../mesh' : '..';
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    const senderFrame = { url: pathToFileURL(path.resolve(__dirname, root, 'control.html')).href };
+    const sender = { mainFrame: senderFrame };
+    const event = { sender, senderFrame };
+    let api, deliver;
+    Object.assign(electron, {
+      ipcMain,
+      contextBridge: { exposeInMainWorld(_, methods) { api = methods; } },
+      ipcRenderer: { send(name, request) { deliver = () => ipcMain.emit(name, event, request); } },
+    });
+    require(root + '/preload-control.js');
+    require(root + '/ipc.js').setupIpc({
+      clipboard: board, server: new EventEmitter(), state: { connect: {} }, getControlWindow: () => ({ webContents: sender }),
+    });
+
+    const prefix = 'x'.repeat(300);
+    board._remember('in', prefix + 'selected');
+    const id = board.view.history[0].historyId;
+    api.copyHistory({ id });
+    board._remember('in', prefix + 'new');
+    deliver();
+    assert.deepEqual(writes.splice(0), [prefix + 'selected']);
+
+    event.senderFrame = { ...senderFrame };
+    deliver();
+    event.senderFrame = senderFrame;
+    event.sender = { mainFrame: senderFrame };
+    deliver();
+    event.sender = sender;
+    board.history[1].text = 'x'.repeat(20000); // Same ID, no longer complete.
+    deliver();
+    board.history[1].text = null;
+    deliver();
+    board._remember('in', 'replacement');
+    deliver();
+    for (const bad of [0, '0', null, {}, { index: 0 }, { id: String(board.view.history[0].historyId) }, { id, index: 0 }]) {
+      api.copyHistory(bad);
+      deliver();
+    }
+    assert.deepEqual(writes, []);
+
+    const picture = { image: true, png: Buffer.from([1]), dir: 'in', at: 5 };
+    board.history = [picture];
+    const copies = [];
+    board.images.copy = async (item, dir) => copies.push([item, dir]);
+    api.copyHistory({ id: board.view.history[0].historyId });
+    board.history.unshift({ image: true, png: Buffer.from([2]), dir: 'in', at: 5 });
+    deliver();
+    picture.png = null;
+    deliver();
+    assert.deepEqual(copies, [[picture, 'in']]);
+    assert.deepEqual(writes, []);
   }
 });
 
