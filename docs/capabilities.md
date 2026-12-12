@@ -13,8 +13,9 @@ This page goes with the wire protocol in [protocol.md](protocol.md). New capabil
 in the same change that adds them to the code.
 
 Mac Direct recognizes `apps.profiles` in `phone.info` for a separate, pairing-scoped Android
-inventory. Android keeps the capability off until [profile windows](profile-windows.md) pass
-native acceptance. Mac profile launches are also disabled. The existing Apps grid uses the personal inventory.
+inventory. Android keeps the capability off until the phone's owner grants it for this Mac, and
+[profile windows](profile-windows.md) still need native acceptance before distribution. The Mac's
+catalog and launch stay empty without that grant. The existing Apps grid uses the personal inventory.
 
 ## Versions
 

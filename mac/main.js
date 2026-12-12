@@ -1186,7 +1186,7 @@ app.whenReady().then(() => {
   svc.wired.on('change', pushState);
   svc.phone.bridge.wired = svc.wired;
   svc.phone.wired = svc.wired;
-  svc.phoneViews = new PhoneViews({ bridge: svc.phone.bridge, phone: svc.phone, getSettings: () => settings, server: peer, fileSend: svc.fileSend,
+  svc.phoneViews = new PhoneViews({ bridge: svc.phone.bridge, phone: svc.phone, getSettings: () => settings, server: peer, fileSend: svc.fileSend, profileWindows: true,
     // The pairing store, not the closing socket: Forget retires a waiting click at once, and a
     // reconnect of the same credential keeps it.
     pairLive: (deviceId, pairId) => pairing.pairIdOf(deviceId) === pairId });
@@ -1283,14 +1283,13 @@ app.whenReady().then(() => {
   svc.loadCamera();
   svc.phoneViews.on('change', pushState);
   // A phone notification clicked here: its app in a window, but only from the paired phone that
-  // posted it and only when that phone's own user posted it. A work or cloned app's notification
-  // opens nothing and sends no wake: it names the phone instead (shared/notif-origin.js).
-  svc.notifs.profileRequest = (...args) => svc.phoneViews.profileWindows && svc.phone.profileNotification(...args);
+  // posted it and only when that phone's own user posted it. Profile notifications stay closed in
+  // this grid-only scope: no profile request is bound, and a work or clone click names the phone.
+  svc.notifs.profileRequest = null;
   svc.notifs.on('click', (m) => {
     const c = peer.current;
     if (!m || !c || c.os !== P.OS.ANDROID || c.authed !== true || c.released || m.from !== c.deviceId || !m.pairId || m.pairId !== c.pairId || !m.app) return;
     const k = m.origin?.kind;
-    if (k === 'profile' && m.profileOpen) return svc.phoneViews.openProfileApp(m.profileOpen);
     if (k !== 'own') return hud && hud.show('away', { key: k === 'other' || k === 'profile'
       ? 'This notification came from work or cloned apps on the phone. Open it on the phone.'
       : 'Couldn’t confirm the Android user for this app. Open it on the phone.' });

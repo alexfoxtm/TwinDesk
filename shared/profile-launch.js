@@ -18,7 +18,11 @@ const COMMANDS = Object.freeze({
   trust: 'dumpsys trust',
   resolve: 'cmd package resolve-activity --brief --user ${N} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${pkg}',
   start: 'am start --user ${N} --display ${D}${mode} -n ${comp}',
+  activities: 'dumpsys activity activities ${pkg}',
 });
+const PLACE_MS = 6000;
+const PLACE_POLL_MS = 275;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function validId(id, min = 0) {
   return Number.isInteger(id) && id >= min && id <= MAX_ID;
@@ -189,6 +193,59 @@ async function startAppAs({ preflight, displayId, maker, live = () => true }) {
   return started === comp ? 'ok' : 'failed';
 }
 
+// The activity dump is Android's text inventory, not a stable public grammar. Only a record that
+// names the exact component inside the session display's block, for the checked user, counts.
+function displayBlocks(out) {
+  const blocks = [];
+  let block = null;
+  for (const line of out.split(/\r?\n/)) {
+    const header = /^[ \t]*Display #(\d+)\b/.exec(line);
+    if (header) blocks.push(block = { id: Number(header[1]), lines: [] });
+    else if (block) block.lines.push(line);
+  }
+  return blocks;
+}
+
+function componentNames(comp, pkg) {
+  const names = [comp];
+  if (comp.startsWith(`${pkg}/.`)) names.push(`${pkg}/${pkg}.${comp.slice(pkg.length + 2)}`);
+  return names;
+}
+
+function placedOnDisplay(out, { displayId, user, comp, pkg }) {
+  if (typeof out !== 'string' || !validId(displayId, 1) || !validId(user, 1) || !validComponent(comp, pkg)) return false;
+  const blocks = displayBlocks(out).filter((block) => block.id === displayId);
+  if (!blocks.length) return false;
+  const names = componentNames(comp, pkg);
+  const records = blocks.flatMap((block) => block.lines)
+    .filter((line) => line.includes('ActivityRecord{') && names.some((name) => line.includes(name)));
+  if (!records.length) return false;
+  const token = new RegExp(`(?:^|[\\s{])u${user}(?:[\\s}]|$)`);
+  // A same-package record of another user on this display leaves the placement unproven.
+  return records.every((line) => token.test(line));
+}
+
+// After the one-shot launch, prove the exact app and Android user are on the display this scrcpy
+// session created before the caller reveals frames or enables input. The display id comes from the
+// session's own server log, and the user from the same checked profile mapping as the launch.
+async function verifyPlaced({ ident: input, kind, comp, displayId, shell, live = () => true, waitMs = PLACE_MS }) {
+  const ident = makeIdent(input);
+  if (!ident?.profile || typeof shell !== 'function' || typeof live !== 'function' ||
+      typeof kind !== 'string' || !Object.hasOwn(TYPES, kind) || !validId(displayId, 1) ||
+      !validComponent(comp, ident.pkg)) return 'unsupported';
+  const checked = await checkApp({ shell, ident, kind, comp, live });
+  if (checked.result !== 'ok') return checked.result;
+  const command = COMMANDS.activities.replace('${pkg}', ident.pkg);
+  const deadline = Date.now() + waitMs;
+  while (live() && Date.now() < deadline) {
+    const read = await run(shell, live, command, 5000, 'failed');
+    if (read.result !== 'ok') return read.result;
+    if (placedOnDisplay(read.out, { displayId, user: checked.user, comp, pkg: ident.pkg })) return 'ok';
+    await pause(PLACE_POLL_MS);
+  }
+  return live() ? 'failed' : 'stale';
+}
+
 function sentenceOf(result) {
   switch (result) {
     case 'paused': return 'Work apps are paused on the phone.';
@@ -199,4 +256,4 @@ function sentenceOf(result) {
   }
 }
 
-module.exports = { checkProfile, startAppAs, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };
+module.exports = { checkProfile, startAppAs, verifyPlaced, placedOnDisplay, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };

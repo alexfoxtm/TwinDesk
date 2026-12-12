@@ -50,17 +50,16 @@ launcher app’s system App info. Older phones ignore the message.
 
 Mac Direct recognizes the reserved `apps.profiles` capability and its opaque `profileRevision`
 in Android's `phone.info`. With those fields, API 35 or later and request-ID support on the same
-Apps pairing, it can ask for `phone.apps.list {requestId, profiles: true, profileRevision}`.
+Apps pairing, it can ask for `phone.apps.list {requestId, profileWindows: 1, profileRevision}`.
 Profile inventory replies echo both the request ID and the revision and carry a full snapshot in
 `profiles: [{key, kind, state, apps?}]`. A ready row's apps carry
 `{id, name, comp}`. The key is the Android user serial. It has no place in a package string or
 the App info request. The Mac keeps this snapshot outside the personal inventory cache and
 retires it when its authenticated owner announces a different revision or withdraws the capability.
-Android's capability advertising is disabled pending the [native profile checks](profile-windows.md).
-In the staged route, a forwarded `notif` with `user: 'other'` may carry `profile` and
-`profileRevision` when Android already published a profile catalog on that trusted route before
-reading the notification and the same grant is current at queue time. Direct binds the explicit
-origin to the ready app in the catalog it held when the notification arrived.
+Android's capability advertising is disabled until the phone's owner grants it, and the
+[Mac catalog and launch](profile-windows.md) stay empty without that grant.
+Profile notification opening is disabled on the Mac in this grid-only scope: a work or clone
+notification click names the phone. The personal notification path is unchanged.
 
 ### Connection Doctor
 

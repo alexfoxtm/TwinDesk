@@ -45,7 +45,7 @@ test('Direct accepts only the paired, requested snapshot and resolves the exact 
   frameReady();
   const request = requests.at(-1);
   assert.ok(request, 'the authenticated capability starts a profile inventory request');
-  assert.equal(request.profiles, true);
+  assert.equal(request.profileWindows, 1);
   assert.equal(request.profileRevision, firstRevision);
   assert.equal(request.version, undefined);
   reply(request, { profiles });
@@ -77,7 +77,7 @@ test('off, unsupported and retired routes cannot restore an old profile snapshot
   const ident = makeIdent({ device: current.deviceId, pair: current.appsPair, profile: '12', pkg });
   info({ sdk: 35, caps: [] });
   assert.equal(phone.profileApps, null);
-  assert.equal(requests.at(-1).profiles, undefined);
+  assert.equal(requests.at(-1).profileWindows, undefined);
   reply(requests.at(-1), { profiles });
   assert.equal(phone.profileApps, null, 'an unrequested profile catalog is ignored');
   info({ ...caps, profileRevision: nextRevision });
@@ -99,7 +99,7 @@ test('off, unsupported and retired routes cannot restore an old profile snapshot
   mesh.info(caps);
   assert.equal(mesh.requests.length, 0);
   mesh.phone.captureAppsRefresh()();
-  assert.equal(mesh.requests.at(-1).profiles, undefined);
+  assert.equal(mesh.requests.at(-1).profileWindows, undefined);
   mesh.reply(mesh.requests.at(-1), { profiles });
   assert.equal(mesh.phone.profileApps, null);
 });

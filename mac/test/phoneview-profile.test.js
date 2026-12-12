@@ -23,14 +23,15 @@ const profiles = [ ['12', 'managed', 'Work Chat'], ['95', 'clone', 'Clone Chat']
   .map(([key, kind, name]) => ({ key, kind, state: 'ready', apps: [{ id: pkg, comp, name }] }));
 const show = [];
 const app = Object.assign(new EventEmitter(), { getLocale: () => 'en', focus() {} });
-const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
+const ipcMain = Object.assign(new EventEmitter(), { handlers: new Map(), handle(name, fn) { this.handlers.set(name, fn); } });
 let contextMenu;
 let lastDisplay = 6;
 
 class Window extends EventEmitter {
   constructor() {
     super();
-    this.webContents = Object.assign(new EventEmitter(), { send() {} });
+    this.sent = [];
+    this.webContents = Object.assign(new EventEmitter(), { send: (channel, message) => this.sent.push([channel, message]) });
   }
   loadFile() { setImmediate(() => { if (!this.closed) this.emit('ready-to-show'); }); }
   isDestroyed() { return !!this.closed; }
@@ -100,9 +101,9 @@ const wire = (svc, peer, hud) => {
   new Function('svc', 'peer', 'hud', 'P', main.slice(clickAt, end + '\n  });'.length))(svc, peer, hud, P);
 };
 
-async function eventually(assertion) {
+async function eventually(assertion, attempts = 50) {
   let error;
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < attempts; i++) {
     try { return assertion(); } catch (err) { error = err; }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -130,17 +131,24 @@ function fixture(t, profileWindows = true) {
   });
   const notes = [];
   bridge.on('popup', (_mode, note) => notes.push(note));
+  const placed = new Map(); // display id -> Android user last launched there (a fake display inventory)
   bridge.adb = { shell: async (serial, command) => {
     commands.push({ serial, command });
     const refusal = await bridge.intercept?.(command);
     if (refusal) return refusal;
     const user = Number(/--user (10|11)\b/.exec(command)?.[1] || 10);
-    const out = command === COMMANDS.current ? '0'
+    let out = command === COMMANDS.current ? '0'
       : command === COMMANDS.users ? users(work, clone)
       : command === COMMANDS.trust ? trust(10) + '\n' + trust(11).split('\n').at(-1)
       : command.startsWith('cmd package resolve-activity ') ? comp
-      : (command.startsWith(`am start --user ${user} --display `) || command.startsWith('am start --display ')) && command.endsWith(comp)
-        ? 'Starting: Intent { cmp=' + comp + ' }' : null;
+      : null;
+    if (command.startsWith('am start ') && command.endsWith(comp)) {
+      const display = Number(/--display (\d+)\b/.exec(command)?.[1]);
+      if (display) placed.set(display, command.includes(`--user ${user} `) ? user : 0);
+      out = 'Starting: Intent { cmp=' + comp + ' }';
+    } else if (command === `dumpsys activity activities ${pkg}`) {
+      out = [...placed].map(([display, user]) => `Display #${display} (activities from top to bottom):\n  * Task{1 #1 type=standard A=10123:${pkg} u${user}}\n    * ActivityRecord{abc u${user} ${comp} t1}`).join('\n');
+    }
     return out == null ? { code: 1, out: '' } : { code: 0, out };
   } };
   bridge.control = { adb: bridge.adb, serial: bridge.serial, tap() {} };
@@ -150,8 +158,10 @@ function fixture(t, profileWindows = true) {
   if (clickAt !== -1) wire({ notifs, phone, phoneViews }, peer, { show: (_mode, note) => notes.push(note) });
   const controlURL = pathToFileURL(resolve(__dirname, '../control.html')).href;
   const control = { webContents: { mainFrame: { url: controlURL } } };
-  const actions = setupIpc({ settings, phoneViews, pushState() {}, server: peer, state: { connect: {} },
+  const actions = setupIpc({ settings, phone, phoneViews, pushState() {}, server: peer, state: { connect: {} },
     getControlWindow: () => control });
+  const assetsEvent = () => ({ sender: control.webContents, senderFrame: control.webContents.mainFrame });
+  const assets = (event = assetsEvent()) => ipcMain.handlers.get('phoneAssets')(event);
   const send = (type, message, context = current, socket = current.ws) => peer.emit(`t:${type}`, message, context, socket);
   peer.emit('client', current);
   const catalog = (profileRevision) => {
@@ -161,14 +171,18 @@ function fixture(t, profileWindows = true) {
     send(P.T.PHONE_APPS, { requestId: requests.at(-1).requestId, profileRevision, apps: personal, profiles });
   };
   catalog(revision);
-  const selection = (profile) => ({ id: pkg, profile, profileSnapshot: phone.profileApps?.requestId });
+  const selection = (key = '12') => {
+    const view = phoneViews.profileCatalog();
+    const index = phone.profileApps?.profiles.findIndex((row) => row.key === key) ?? -1;
+    return { profile: index >= 0 ? view?.groups[index]?.apps[0]?.handle : null, profileSnapshot: view?.snapshot };
+  };
   const post = (profileRevision = revision, user = 10, context = current, socket = current.ws) => {
     send(P.T.NOTIF, { id: `${user}|${pkg}|1|null|10001`, app: pkg, title: 'Fixture notification',
       user: 'other', profile: '12', profileRevision }, context, socket);
     return show.at(-1);
   };
   t.after(() => { phoneViews.shutdown(); ipcMain.removeAllListeners(); });
-  return { actions, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, selection,
+  return { actions, assets, assetsEvent, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, selection,
     setPair(lifetime) { pair = lifetime; }, settings };
 }
 
@@ -179,14 +193,9 @@ test('Direct keeps personal, work and clone windows distinct through open, reuse
   const personal = [...phoneViews.views.values()][0];
   await eventually(() => assert.ok(commands.some(({ command }) => command.startsWith('am start --display '))));
   f.settings.phone.keepPanelOff = true;
-  const workNotice = f.post();
   assert.equal(Object.hasOwn(f.phone.assetsView(), 'profileApps'), false);
-  workNotice.emit('click');
-  const workView = await eventually(() => {
-    const v = [...phoneViews.views.values()].find((v) => v.appIdent?.profile === '12');
-    assert.ok(v?.profileReady);
-    return v;
-  });
+  const workView = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(workView.profileReady));
   actions.phoneAppMenu(f.selection('95'));
   assert.deepEqual(contextMenu.map((item) => item.label), ['Open in a Window']);
   const cloneView = await contextMenu[0].click();
@@ -217,6 +226,60 @@ test('Direct keeps personal, work and clone windows distinct through open, reuse
   f.catalog(later);
   await eventually(() => assert.ok(reopened.win.closed));
   assert.equal(personal.win.closed, undefined);
+});
+
+test('Direct publishes an opaque profile catalog only to the current control window', async (t) => {
+  const f = fixture(t);
+  const catalog = f.assets().profileCatalog;
+  assert.ok(catalog);
+  assert.equal(catalog.snapshot, f.phone.profileApps.requestId);
+  assert.deepEqual(catalog.groups.map(({ kind, state }) => ({ kind, state })), [
+    { kind: 'managed', state: 'ready' }, { kind: 'clone', state: 'ready' },
+  ]);
+  const rows = catalog.groups.flatMap((group) => group.apps);
+  assert.equal(rows.length, 2);
+  assert.equal(new Set(rows.map((app) => app.handle)).size, 2);
+  for (const app of rows) {
+    assert.deepEqual(Object.keys(app).sort(), ['handle', 'name']);
+    assert.match(app.handle, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  }
+  assert.equal(catalog.groups.some((group) => Object.hasOwn(group, 'key')), false);
+  assert.equal(JSON.stringify(catalog).includes('apps-pair'), false);
+  // Another renderer, even at the same page URL, and a control page at another URL get the ordinary assets.
+  const other = { webContents: { mainFrame: { ...f.control.webContents.mainFrame } } };
+  assert.equal(f.assets({ sender: other.webContents, senderFrame: other.webContents.mainFrame }).profileCatalog, undefined);
+  const frame = { ...f.control.webContents.mainFrame, url: 'about:blank' };
+  assert.equal(f.assets({ sender: f.control.webContents, senderFrame: frame }).profileCatalog, undefined);
+  // Withdrawn consent removes the projection at once.
+  f.peer.emit(`t:${P.T.PHONE_INFO}`, { sdk: 35, caps: [] }, f.current, f.current.ws);
+  assert.equal(f.assets().profileCatalog, undefined);
+});
+
+test('A profile window shows nothing until the app is placed on its own display for its user', async (t) => {
+  const f = fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  assert.ok(f.commands.some(({ command }) => command === `dumpsys activity activities ${pkg}`));
+  assert.ok(view.queue.some(([channel]) => channel === 'phoneview:status'));
+  // The same display with another user's copy of the app is not this launch.
+  f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}`
+    ? { code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u11 ${comp} t1}` } : null;
+  const refused = await f.actions.phoneOpenApp(f.selection('95'));
+  await eventually(() => assert.ok(refused.win.closed), 700); // the placement witness polls to its deadline
+  assert.equal(refused.profileReady, undefined);
+  assert.equal([...refused.win.sent, ...refused.queue].some(([channel]) => channel === 'phoneview:video'), false);
+  assert.equal(f.notes.at(-1).key, "This phone can't open this kind of app in a window.");
+  assert.equal(f.phoneViews.views.size, 1); // the work window's own lifetime is untouched
+  assert.equal(view.win.closed, undefined);
+  f.bridge.intercept = null;
+});
+
+test('A profile notification click names the phone and opens nothing', async (t) => {
+  const f = fixture(t);
+  f.post().emit('click');
+  assert.equal(f.notes.at(-1).key, 'This notification came from work or cloned apps on the phone. Open it on the phone.');
+  assert.equal(f.phoneViews.views.size, 0);
+  assert.equal(f.commands.length, 0);
 });
 
 for (const scope of ['Android', 'Mac']) {
@@ -393,7 +456,7 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   f.post(revision, 10, { ...current }, current.ws).emit('click');
   assert.equal(commands.length, 0);
   f.post(revision, 11).emit('click');
-  await eventually(() => assert.equal(commands.filter(({ command }) => command.includes('resolve-activity')).length, 1));
+  assert.equal(commands.length, 0);
   assert.equal(phoneViews.views.size, 0);
 
   const staleToast = f.post();

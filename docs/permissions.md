@@ -55,10 +55,11 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 
 Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
 
-Direct keeps the [profile inventory](profile-windows.md) separate from personal apps. Its staged
-profile open requires the current authenticated pairing, consent revision, catalog and ADB route.
-Android policy can refuse the explicit-user launch. The desktop launch and Android capability
-remain disabled pending native verification. Mesh, App info and permanent Dock pins refuse profile requests.
+Direct keeps the [profile inventory](profile-windows.md) separate from personal apps. Its profile
+open requires the current authenticated pairing, consent revision, catalog and ADB route, and the
+exact app and Android user must be placed on the scrcpy display before the window shows anything.
+Android policy can refuse the explicit-user launch. Native acceptance remains outstanding before
+distribution. Mesh, App info and permanent Dock pins refuse profile requests.
 
 On Mac, **Notifications › One-time code shortcut** is off until the person records a key combination with Control, Option, or Command. Clear turns it off. Pressing it uses the newest authorized code offer through the same checked local fill or expiring local copy as **Use code**. An absent, expired, or cleared offer has no effect. The setting stores only the key combination on that Mac.
 

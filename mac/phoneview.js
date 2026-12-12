@@ -32,7 +32,7 @@ const { DockStub, addToDock } = require('./dockstub');
 const { AppPanel } = require('./app-panel.js');
 const { displayIdOf, startApp } = require('../shared/appstart.js');
 const { identKey, makeIdent, sameIdent, stubId } = require('../shared/app-window-ident.js');
-const { checkProfile, sentenceOf, startAppAs } = require('../shared/profile-launch.js');
+const { checkProfile, sentenceOf, startAppAs, verifyPlaced } = require('../shared/profile-launch.js');
 const { pairedIPad, matchesIPad, stopIPad, handleIPad, installIPadQuitDrain } = require('./phoneview-ipad');
 const { runnerTemplate } = require('./iosctl-xctest');
 
@@ -589,10 +589,53 @@ class PhoneViews extends EventEmitter {
     this.profileFences.set(key, (this.profileFences.get(key) || 0) + 1);
   }
 
-  profileRow({ id, profile, profileSnapshot }) {
+  // A sanitized projection for the current control page only: display names, kind/state and an
+  // opaque handle per exact row. No package, profile serial or device identifier crosses here, and
+  // nothing is published unless the phone's consented catalog is still live on this pairing.
+  profileCatalog() {
+    if (!this.profileWindows) return null;
     const inventory = this.phone.profileApps;
-    if (!this.profileWindows || typeof profileSnapshot !== 'string' || inventory?.requestId !== profileSnapshot) return null;
-    return this.phone.profileRequest(inventory, id, profile);
+    if (!this.phone.profileLive(inventory)) return null;
+    if (this._catalog?.inventory !== inventory) {
+      const byHandle = new Map();
+      const byRow = new Map();
+      for (const profile of inventory.profiles) {
+        for (const app of profile.apps) {
+          const key = identKey({ device: inventory.device, pair: inventory.pair, profile: profile.key, pkg: app.id });
+          if (byRow.has(key)) continue;
+          const handle = randomUUID();
+          byRow.set(key, handle);
+          byHandle.set(handle, Object.freeze({ profile: profile.key, pkg: app.id }));
+        }
+      }
+      this._catalog = { inventory, byHandle, byRow };
+    }
+    const catalog = this._catalog;
+    return {
+      snapshot: inventory.requestId,
+      groups: inventory.profiles.map((profile) => ({
+        kind: profile.kind,
+        state: profile.state,
+        apps: profile.state === 'ready' ? profile.apps.map((app) => ({
+          name: app.name,
+          handle: catalog.byRow.get(identKey({ device: inventory.device, pair: inventory.pair, profile: profile.key, pkg: app.id })),
+        })).filter((app) => app.handle) : [],
+      })),
+    };
+  }
+
+  // Only the two catalog-bound fields: no caller-supplied package, component, profile serial or
+  // name. The handle must belong to the snapshot still accepted for this pairing.
+  profileRow(arg) {
+    const inventory = this.phone.profileApps;
+    if (!this.profileWindows || !arg || typeof arg !== 'object' || Array.isArray(arg) ||
+        typeof arg.profile !== 'string' || !arg.profile || arg.profile.length > 64 ||
+        typeof arg.profileSnapshot !== 'string' || inventory?.requestId !== arg.profileSnapshot ||
+        Object.keys(arg).some((key) => key !== 'profile' && key !== 'profileSnapshot') ||
+        !this.phone.profileLive(inventory)) return null;
+    const row = this._catalog?.inventory === inventory ? this._catalog.byHandle.get(arg.profile) : null;
+    if (!row) return null;
+    return this.phone.profileRequest(inventory, row.pkg, row.profile);
   }
 
   async openProfileApp(request, originalRoute = null) {
@@ -1080,9 +1123,18 @@ class PhoneViews extends EventEmitter {
         if (live()) this._profileResult('failed');
         return this.close(v.id);
       }
-      const result = await startAppAs({ preflight: profile.preflight, displayId: displayIdOf(s.log), maker: profile.maker, live });
+      const displayId = displayIdOf(s.log);
+      const shell = (command, options) => profile.route.adb.shell(profile.route.serial, command, options);
+      const result = await startAppAs({ preflight: profile.preflight, displayId, maker: profile.maker, live });
       if (result !== 'ok' || !live()) {
         if (live()) this._profileResult(result);
+        return this.close(v.id);
+      }
+      // "Starting" proves neither placement nor capture: the exact app and Android user must be on
+      // this session's own display before the window shows a frame or takes input.
+      const placed = await verifyPlaced({ ident: v.appIdent, kind: profile.request.kind, comp: profile.request.comp, displayId, shell, live });
+      if (placed !== 'ok' || !live()) {
+        if (live()) this._profileResult(placed);
         return this.close(v.id);
       }
       v.started = v.profileReady = true;

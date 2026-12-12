@@ -213,7 +213,8 @@ function setupIpc(ctx) {
     },
     phoneOpenApp(arg) {
       if (arg && Object.hasOwn(arg, 'profile')) {
-        return ctx.phoneViews.openProfileApp?.(ctx.phoneViews.profileRow(arg)) ?? false;
+        const request = ctx.phoneViews.profileRow?.(arg);
+        return request ? ctx.phoneViews.openProfileApp(request) : false;
       }
       if (typeof arg?.id === 'string' && /^[\w.]{1,200}$/.test(arg.id)) ctx.phoneViews.openApp(arg.id, String(arg.name || '').slice(0, 100));
     },
@@ -228,14 +229,14 @@ function setupIpc(ctx) {
     },
     // Right-click on a phone app: open it, or keep it in the Dock (phoneview.js).
     phoneAppMenu(arg) {
-      if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;
-      if (Object.hasOwn(arg, 'profile')) {
+      if (arg && Object.hasOwn(arg, 'profile')) {
         const request = ctx.phoneViews.profileRow?.(arg);
         if (request) Menu.buildFromTemplate([
           { label: t('Open in a Window'), click: () => ctx.phoneViews.openProfileApp(request) },
         ]).popup();
         return;
       }
+      if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;
       const name = String(arg.name || arg.id).slice(0, 100);
       Menu.buildFromTemplate([
         { label: t('Open in a Window'), click: () => ctx.phoneViews.openApp(arg.id, name) },
@@ -1010,7 +1011,14 @@ function setupIpc(ctx) {
     if (!fromDeckWindow(event) || !require('../shared/obs.js').validObsSettings(v)) return { on: false };
     return ctx.deck?.setObs(v) ?? { on: false };
   });
-  ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
+  ipcMain.handle('phoneAssets', (event) => {
+    const assets = ctx.phone.assetsView();
+    // The profile projection is Direct's current control page only: never the personal cache, a
+    // state broadcast, Mesh or another window.
+    if (!fromCurrentControl(event)) return assets;
+    const profileCatalog = ctx.phoneViews?.profileCatalog?.();
+    return profileCatalog ? { ...assets, profileCatalog } : assets;
+  });
   ipcMain.handle('phoneRetryApps', (event, id) => fromControl(event) && ctx.phone.retryApps(id));
   ipcMain.handle('qrPair', (event, route) => {
     if (!ctx.qrPair || (route === 'embedded-tailnet' && !fromControl(event))) return { url: '' };

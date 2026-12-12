@@ -197,11 +197,17 @@ class Phone extends EventEmitter {
       c.route === s.route && c.id === s.id && c.epoch === s.epoch && c.auth.appsPair === s.pair;
   }
 
+  // The accepted catalog is still the live one for this authenticated Apps pairing.
+  profileLive(inventory = this.profileApps) {
+    const s = this.appsSession;
+    return !!this.profileInventory && !!inventory && inventory === this.profileApps &&
+      !!s?.profileRevision && inventory.revision === s.profileRevision && this._liveApps(s);
+  }
+
   // A fresh snapshot is a new authority even if it has the same rows.
   profileApp(inventory, ident, expected) {
     const s = this.appsSession;
-    if (!this.profileInventory || !inventory || inventory !== this.profileApps || !s?.profileRevision || inventory.revision !== s.profileRevision || !this._liveApps(s) ||
-        !ident?.profile || !identLive(ident, s.auth)) return null;
+    if (!this.profileLive(inventory) || !ident?.profile || !identLive(ident, s.auth)) return null;
     return findProfileApp(inventory, ident, expected);
   }
 
@@ -293,7 +299,7 @@ class Phone extends EventEmitter {
     const version = !profileRevision && s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
     const compact = s.attempts === APPS_ATTEMPTS;
     const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}),
-      ...(profileRevision ? { profiles: true, profileRevision } : {}) };
+      ...(profileRevision ? { profileWindows: 1, profileRevision } : {}) };
     const route = s.route ? 'mesh' : 'direct';
     const via = ['ble', 'ip', 'usb'].includes(target.transport) ? target.transport : 'other';
     console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))} requestId=${msg.requestId} compact=${compact} device=${logId(s.id)} platform=${target.os} route=${route}/${via} epoch=${s.epoch ?? '-'}`);

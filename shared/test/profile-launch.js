@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const { userBlock, work, clone, users, trust } = require('./lib/profile-launch-fixtures');
-const { checkProfile, startAppAs, sentenceOf, COMMANDS } = require('../profile-launch');
+const { checkProfile, startAppAs, verifyPlaced, sentenceOf, COMMANDS } = require('../profile-launch');
 const { displayIdOf } = require('../appstart');
 const { makeIdent } = require('../app-window-ident');
 
@@ -47,6 +47,7 @@ test('matching serial, parent, type, unlocked state and component permit one typ
     current, users: dumpUsers, trust: dumpTrust,
     resolve: 'cmd package resolve-activity --brief --user ${N} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${pkg}',
     start: 'am start --user ${N} --display ${D}${mode} -n ${comp}',
+    activities: 'dumpsys activity activities ${pkg}',
   });
   const preflight = await checkProfile({ ...request, shell, live });
   assert.deepEqual(preflight, { result: 'ok', ident, kind: 'managed', comp: 'com.app/.Main' });
@@ -182,4 +183,37 @@ test('refuses policy, stale ownership, ambiguous evidence and unsafe launch argu
   assert.equal(sentenceOf('stale'), '');
   assert.equal(sentenceOf('denied'), "The phone's work policy doesn't allow opening this app from a computer.");
   assert.doesNotMatch(readFileSync(require.resolve('../profile-launch'), 'utf8'), /['"]\.\/appstart['"]|\bSTART_APP\b|\bsession\./);
+});
+
+const activities = 'dumpsys activity activities com.app';
+const records = (display, user, component, extra = '') =>
+  `Display #${display} (activities from top to bottom):\n  * Task{1 #1 type=standard A=10123:com.app u${user}}\n    * ActivityRecord{abc u${user} ${component} t1}\n${extra}`;
+
+test('the placement witness needs the exact app and user on the session display', async () => {
+  const { shell, replies } = fakeShell();
+  const verify = (options) => verifyPlaced({ waitMs: 20, ...options });
+  replies[activities] = records(7, 10, 'com.app/.Main');
+  assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId, shell }), 'ok');
+  replies[activities] = records(7, 10, 'com.app/com.app.Main'); // the full component spelling
+  assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId, shell }), 'ok');
+  for (const [out, result] of [
+    [records(8, 10, 'com.app/.Main'), 'failed'], // another display
+    [records(7, 11, 'com.app/.Main'), 'failed'], // another user
+    [records(7, 10, 'com.app/.Other'), 'failed'], // another app
+    [records(0, 10, 'com.app/.Main'), 'failed'], // the physical display
+    [`Display #7 (activities from top to bottom):\n    * ActivityRecord{a u10 com.app/.Main t1}\n    * ActivityRecord{b u11 com.app/.Main t2}`, 'failed'], // ambiguous
+    ['', 'failed'],
+  ]) {
+    replies[activities] = out;
+    assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId, shell }), result, out);
+  }
+  replies[activities] = records(7, 10, 'com.app/.Main');
+  for (const change of [{ displayId: 0 }, { displayId: null }, { kind: 'other' }, { comp: 'com.app/.Main;sh' }, { ident: { ...ident, profile: null } }]) {
+    const calls = [];
+    assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId, shell: (c, o) => { calls.push(c); return shell(c, o); }, ...change }), 'unsupported');
+    assert.deepEqual(calls, []);
+  }
+  let live = true;
+  assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId,
+    shell: (c, o) => { const r = shell(c, o); if (c === activities) live = false; return r; }, live: () => live }), 'stale');
 });
