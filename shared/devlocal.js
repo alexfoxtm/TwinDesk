@@ -66,36 +66,48 @@ async function macBattery(seen) {
   return m ? battery(Number(m[1]), !/discharging/i.test(m[2]) && /AC Power/.test(p.out)) : null;
 }
 
-// The strict sample the low laptop battery alert uses (shared/laptop-power.js): one InternalBattery
-// line and a known source header, with a consistent state. A UPS, a peripheral, a partial read or a
-// contradiction is null. startedAt is when the read began (a pre-watch read is refused later), atMs
-// when it finished (the sample time the phone checks).
+// The strict sample the low laptop battery alert uses (shared/laptop-power.js): exactly one
+// InternalBattery record and one known source header, with a recognised, consistent state. A UPS, a
+// peripheral whose name contains InternalBattery, a partial read, an explicit `present: false` or a
+// contradiction is null. startedAt is when the read began; atMs is the sample time the phone checks
+// (the caller passes the start, the conservative wire time, so a late callback cannot look fresh).
 function macPowerSample(out, startedAt, atMs) {
   const text = String(out || '');
-  const src = /Now drawing from '([^']+)'/.exec(text);
-  if (!src) return null;
+  const src = [...text.matchAll(/Now drawing from '([^']+)'/g)];
+  if (src.length !== 1) return null; // no source, or conflicting headers
   const lines = text.split(/\r?\n/).filter((l) => /InternalBattery/i.test(l));
   if (lines.length !== 1) return null; // no battery, or more than one: ambiguous
-  const m = /(\d+)%;\s*([a-z ]+)/i.exec(lines[0]);
+  const line = lines[0];
+  // Exactly the internal record, not a peripheral whose name merely contains InternalBattery.
+  if (!/^\s*-InternalBattery-\d+\b/.test(line)) return null;
+  if (/\bpresent:\s*false\b/i.test(line)) return null; // explicitly absent
+  // An integer percentage with a boundary: 95.2% and -12% are not 2% and 12%.
+  const m = /(?:^|[\s(])(\d{1,3})%;/.exec(line);
   if (!m) return null;
   const level = Number(m[1]);
   if (!Number.isInteger(level) || level < 0 || level > 100) return null;
-  const state = m[2].trim().toLowerCase();
-  const charging = /^charging/.test(state);
+  const sm = /%;\s*([^;]*)/.exec(line);
+  const state = sm ? sm[1].trim().toLowerCase() : '';
+  const charging = /^(charging|finishing charge)/.test(state);
   const discharging = /^discharging/.test(state);
-  if (/^AC Power$/i.test(src[1])) {
+  const known = charging || discharging || /^(charged|not charging|ac attached)$/.test(state);
+  if (!known) return null; // an unknown state is not a guess
+  const source = src[0][1];
+  if (/^AC Power$/i.test(source)) {
     if (discharging) return null;
     return { level, source: 'ac', charging, discharging: false, startedAt, atMs };
   }
-  if (!/^Battery Power$/i.test(src[1])) return null;
+  if (!/^Battery Power$/i.test(source)) return null;
   if (charging || !discharging) return null;
   return { level, source: 'battery', charging: false, discharging: true, startedAt, atMs };
 }
 
-// A successful read with a source but no internal battery: a desktop, never probed again.
+// A successful read on AC with no internal battery at all: a desktop, never probed again. A
+// Battery Power header alone is not a desktop (a laptop's battery line may just be unreadable).
 function macNoBattery(out) {
   const text = String(out || '');
-  return /Now drawing from '[^']+'/.test(text) && !/InternalBattery/i.test(text);
+  const src = [...text.matchAll(/Now drawing from '([^']+)'/g)];
+  return src.length === 1 && /^AC Power$/i.test(src[0][1]) && !/InternalBattery/i.test(text);
 }
 
 // Linux: the kernel's power_supply files (no process): the first battery's capacity and status.
@@ -123,13 +135,14 @@ class DevLocal {
     this.macBatteryRead = 0;
     this.macBatteryConfirmed = 0;
     // The low laptop battery sample (shared/laptop-power.js): the last strict reading, the owners
-    // watching it, and the minute that bounds a battery-only read.
+    // watching it, and the minute that bounds a battery-only read. powerGen rises at every read
+    // start; only the newest started read may install a sample (powerApplied is the last one that
+    // did). That orders reads by start, independent of wall time and of completion order.
     this.power = null;
     this.powerAt = 0;
-    this.powerBusy = false;
-    this.powerRead = 0;
-    this.powerDone = 0;
-    this.powerWatch = new Map(); // owner -> when its watch began
+    this.powerGen = 0;
+    this.powerApplied = 0;
+    this.powerWatch = new Map(); // owner -> {since, gen}: when its watch began, and the read floor
     this.caps = this._caps();
   }
 
@@ -158,12 +171,16 @@ class DevLocal {
     this.battAt = now;
     if (this.os === 'linux') { this._battSeen(linuxBattery()); return this.batt || {}; }
     this.battBusy = true;
-    const read = this.os === 'darwin' ? ++this.macBatteryRead : null;
-    this._readBattery().then((b) => {
+    const darwin = this.os === 'darwin';
+    const read = darwin ? ++this.macBatteryRead : null;
+    const gen = darwin ? this._beginPower() : 0;
+    this._readBattery(gen).then((b) => {
       if (read === null || this._acceptMacBattery(read)) this._battSeen(b);
     }, () => {
-      // A failed pmset tells us nothing. Keep the last sample until the next scheduled read.
-      if (this.os !== 'darwin') this._battSeen({});
+      // A failed pmset tells us nothing for the display. Keep the last sample until the next
+      // scheduled read, but retire the in-flight low-battery read.
+      if (darwin) this._endPower(gen, '', 0, false);
+      else this._battSeen({});
     }).finally(() => { this.battBusy = false; });
     return this.batt || {};
   }
@@ -182,10 +199,10 @@ class DevLocal {
     this.batt = has ? { battery: b.battery, charging: !!b.charging } : {};
   }
 
-  async _readBattery() {
+  async _readBattery(gen) {
     if (this.os === 'darwin') {
       const started = Date.now();
-      return macBattery((out) => this._seePmset(out, started));
+      return macBattery((out) => this._endPower(gen, out, started, true));
     }
     if (this.os === 'win32') {
       const r = await ps('$b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; if ($b) { "$([int]$b.EstimatedChargeRemaining) $([int]$b.BatteryStatus)" }', 15000);
@@ -195,11 +212,17 @@ class DevLocal {
     return linuxBattery();
   }
 
-  // The low laptop battery watch (shared/laptop-power.js): one owner per route. With none, the
-  // minute tick below starts no battery-only read.
+  // The low laptop battery watch (shared/laptop-power.js): one owner per route. Its read floor is
+  // the generation current when it began, so a read already in flight for an earlier watch cannot
+  // supply this one, even in the same millisecond. With no watch, the minute tick starts no
+  // battery-only read.
   watchPower(owner, on, since) {
-    if (on) this.powerWatch.set(owner, Number.isFinite(since) ? since : Date.now());
-    else this.powerWatch.delete(owner);
+    if (on) this.powerWatch.set(owner, { since: Number.isFinite(since) ? since : Date.now(), gen: this.powerGen });
+    else {
+      this.powerWatch.delete(owner);
+      // The last watch is gone: no in-flight read should repopulate its sample.
+      if (!this.powerWatch.size) this.powerChanged();
+    }
   }
 
   // Whether a ping may advertise laptopPowerV: a Mac whose internal battery is known. A confirmed
@@ -210,16 +233,55 @@ class DevLocal {
     return this.hasBattery === true || !!this.power;
   }
 
-  // A synchronous copy of the last strict sample, never restamped. A caller checks its age.
+  // A synchronous copy of the last strict sample, never restamped. A caller checks its age. A read
+  // is in flight, or one began before a live watch, makes it ineligible: an uncertain sample is
+  // left out rather than risk a superseded low.
   batterySnapshot() {
-    return this.power ? { ...this.power } : null;
+    if (!this.power) return null;
+    if (this.powerGen > this.powerApplied) return null;
+    for (const w of this.powerWatch.values()) if (this.power.gen <= w.gen) return null;
+    return { ...this.power };
+  }
+
+  // The next read's generation. Every read that can feed the sample takes one at its start.
+  _beginPower() {
+    return ++this.powerGen;
+  }
+
+  // Complete one read. Only the newest started read may change the sample or the hardware
+  // verdict, so a late callback never overwrites a newer failure, sleep or replacement. A
+  // successful pmset is the minute's read; a failure tells us nothing about the hardware.
+  _endPower(gen, out, started, ok) {
+    if (gen !== this.powerGen) return; // a newer read started
+    this.powerApplied = gen;
+    if (!ok) { this.power = null; return; }
+    this.powerAt = Date.now();
+    const sample = macPowerSample(out, started, started); // the start is the conservative wire time
+    if (sample) {
+      sample.gen = gen;
+      this.hasBattery = true;
+      this.power = sample;
+      return;
+    }
+    this.power = null;
+    if (macNoBattery(out)) this.hasBattery = false;
+    // Else inconclusive: hardware stays unknown (or as known), so it can be read again.
+  }
+
+  // AC plugged or unplugged, or the Mac slept: a sample taken before is not trustworthy, and a
+  // read in flight is retired. The watch itself is consent and stays until its route goes.
+  powerChanged() {
+    this.power = null;
+    this.powerGen++;
+    this.powerApplied = this.powerGen;
   }
 
   // The existing DevCtl minute tick (shared/devctl.js): while watched, fill a gap with at most one
   // battery-only read; while a phone is connected and hardware is still unknown, learn it once.
-  // A confirmed desktop and an unwatched battery start nothing.
+  // A confirmed desktop, an unwatched battery and a read already in flight start nothing.
   powerTick(phoneConnected) {
-    if (this.os !== 'darwin' || this.powerBusy) return;
+    if (this.os !== 'darwin') return;
+    if (this.powerGen > this.powerApplied) return; // one read at a time
     const now = Date.now();
     if (now - (this.powerAt || 0) < 60000) return;
     const watched = this.powerWatch.size > 0;
@@ -230,42 +292,25 @@ class DevLocal {
     this._readPower();
   }
 
-  // Fresh for every live watch: acquired after the newest watch began, and not too old.
+  // Fresh for every live watch: from after the newest watch began, and not too old.
   _powerFresh(now) {
+    if (!this.power || this.powerGen > this.powerApplied) return false;
     let since = 0;
-    for (const t of this.powerWatch.values()) if (t > since) since = t;
-    return !!this.power && now - this.power.atMs <= 75000 && this.power.startedAt >= since;
+    let floor = 0;
+    for (const w of this.powerWatch.values()) {
+      if (w.since > since) since = w.since;
+      if (w.gen > floor) floor = w.gen;
+    }
+    return this.power.gen > floor && now - this.power.atMs <= 75000 && this.power.startedAt >= since;
   }
 
-  // A battery-only pmset read, ordered by start: an older completion never replaces a newer one.
+  // A battery-only pmset read. Its generation orders it against every other read.
   _readPower() {
     const started = Date.now();
-    const read = ++this.powerRead;
-    this.powerBusy = true;
+    const gen = this._beginPower();
     run('pmset', ['-g', 'batt']).then((p) => {
-      if (read < this.powerDone) return;
-      this.powerDone = read;
-      if (!p.ok) { this.power = null; return; } // a failure tells us nothing: no stale sample stays
-      this._seePmset(p.out, started);
-    }, () => {
-      if (read >= this.powerDone) { this.powerDone = read; this.power = null; }
-    }).finally(() => { this.powerBusy = false; });
-  }
-
-  // A successful pmset output (Overview, the roster or a battery-only read) is the minute's read and
-  // the strict sample, so a watch does not cost a second process. A failed or contradictory read
-  // clears the sample rather than restamping an old one.
-  _seePmset(out, started) {
-    const now = Date.now();
-    this.powerAt = now;
-    const sample = macPowerSample(out, started, now);
-    if (sample) {
-      this.hasBattery = true;
-      if (!this.power || sample.startedAt >= this.power.startedAt) this.power = sample;
-      return;
-    }
-    if (macNoBattery(out)) this.hasBattery = false;
-    this.power = null;
+      this._endPower(gen, p.out, started, p.ok);
+    }, () => this._endPower(gen, '', started, false));
   }
 
   get ringing() {
@@ -299,10 +344,16 @@ $o | ConvertTo-Json -Compress`, 15000);
         if (this.hasBattery !== false) {
           const read = ++this.macBatteryRead;
           const started = Date.now();
-          const b = await macBattery((out) => this._seePmset(out, started));
+          const gen = this._beginPower();
+          let b;
+          try {
+            b = await macBattery((out) => this._endPower(gen, out, started, true));
+          } catch (e) {
+            this._endPower(gen, '', started, false);
+            throw e;
+          }
           if (b) Object.assign(s, b);
           if (!this._acceptMacBattery(read)) return s; // Reply to this caller without changing the newer cache.
-          this.hasBattery = b !== null;
         }
       } else {
         if (this.caps.volume) {
@@ -404,10 +455,16 @@ $o | ConvertTo-Json -Compress`, 15000);
     }
   }
 
-  stop() {
+  // The ring alone (a Mesh device that rang goes, while other phones still watch the sampler).
+  stopRing() {
     this._ring(false);
+  }
+
+  // Everything: the ring, every watch, and any read still in flight.
+  stop() {
+    this.stopRing();
     this.powerWatch.clear();
-    this.power = null;
+    this.powerChanged();
   }
 
   // A mesh manager's power actions (shared/mesh-mgr.js), apart from Overview's dev.do: restart and shut

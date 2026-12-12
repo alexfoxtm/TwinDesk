@@ -6,8 +6,10 @@
 // notification are the phone's (shared/devlocal.js supplies the strict sample).
 //
 // One watch belongs to one socket: a resume, a promotion, a replacement, Stop or a close drops it and
-// the phone negotiates again. A pong only counts when its ts matches the ping this socket last sent.
-// Nothing here waits: a ping is never delayed.
+// the phone negotiates again. A pong counts only for a ping this socket sent, and answers are taken in
+// the order those pings went out: a late answer to an older ping never undoes a newer withdrawal or a
+// newer grant (an ordered link can hold a pong longer than the ping interval). Nothing here waits: a
+// ping is never delayed.
 'use strict';
 
 const P = require('./protocol.js');
@@ -15,6 +17,7 @@ const P = require('./protocol.js');
 const V = 1;
 const SAMPLE_MAX_AGE_MS = 75000; // a sample older than this is not attached (clock skew can suppress it)
 const EPOCH_MAX = 64;
+const PENDING_MAX = 64; // bounded: at 1 s pings this is far past the 20 s Bluetooth timeout
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isInt = (v, lo, hi) => Number.isSafeInteger(v) && v >= lo && v <= hi;
@@ -55,16 +58,17 @@ function readSample(m, now = Date.now()) {
 }
 
 class LaptopPower {
-  // local: DevLocal (shared/devlocal.js): powerSupported(), batterySnapshot(), watchPower(owner, on).
+  // local: DevLocal (shared/devlocal.js): powerSupported(), batterySnapshot(), watchPower(owner, on, since).
   constructor({ local, now = () => Date.now() } = {}) {
     this.local = local || null;
     this._now = now;
-    this._routes = new WeakMap(); // socket -> {watch, pingTs, seq, sampleAt}
+    this._routes = new WeakMap(); // socket -> {watch, pending, lastOrder, seq, sampleAt}
+    this._order = 0; // one local send order across every route
   }
 
   _route(ws) {
     let r = this._routes.get(ws);
-    if (!r) { r = { watch: null, pingTs: null, seq: 0, sampleAt: 0 }; this._routes.set(ws, r); }
+    if (!r) { r = { watch: null, pending: [], lastOrder: 0, seq: 0, sampleAt: 0 }; this._routes.set(ws, r); }
     return r;
   }
 
@@ -77,13 +81,15 @@ class LaptopPower {
   }
 
   // An outgoing numeric ping: advertise support once a battery is known, and attach one new sample
-  // per watch. Synchronous, so the heartbeat is never delayed.
+  // per watch. Synchronous, so the heartbeat is never delayed. Every numeric ping on this route is
+  // remembered (bounded) so its answer can still be matched after a newer ping went out.
   ping(ctx, ws, msg) {
     if (!msg || msg.t !== P.T.PING || typeof msg.ts !== 'number') return msg;
     const r = this._route(ws);
-    r.pingTs = msg.ts;
-    r.advertised = this._live(ctx, ws) && this.local.powerSupported();
-    if (!r.advertised) return msg;
+    const advertised = this._live(ctx, ws) && this.local.powerSupported();
+    r.pending.push({ ts: msg.ts, order: ++this._order, advertised });
+    if (r.pending.length > PENDING_MAX) r.pending.shift();
+    if (!advertised) return msg;
     const out = { ...msg, laptopPowerV: V };
     const w = r.watch;
     if (!w) return out;
@@ -105,18 +111,22 @@ class LaptopPower {
     return out;
   }
 
-  // The pong to our last ping: grant or renew a watch, or withdraw it. A pong for another ping, a
-  // malformed grant or a route that is no longer live changes nothing (a non-live route is dropped).
+  // The pong to one of our pings: grant or renew a watch, or withdraw it. A pong for a ping this
+  // route never sent changes nothing. Answers are consumed once, in send order: an answer to an
+  // older ping cannot undo a newer one. A grant only counts when that ping advertised.
   pong(ctx, ws, msg) {
     if (!msg || msg.t !== P.T.PONG || typeof msg.ts !== 'number') return false;
     const r = this._route(ws);
-    if (r.pingTs !== msg.ts) return false;
-    r.pingTs = null;
+    const i = r.pending.findIndex((e) => e.ts === msg.ts);
+    if (i < 0) return false;
+    const entry = r.pending.splice(i, 1)[0];
+    if (entry.order <= r.lastOrder) return true; // superseded by a newer answer
+    r.lastOrder = entry.order;
     if (!this._live(ctx, ws)) { this.drop(ws); return true; }
     const m = msg.laptopWatch;
     const grant = readWatch(m);
     if (grant) {
-      if (!r.advertised) return true; // it answered a ping that offered nothing
+      if (!entry.advertised) return true; // it answered a ping that offered nothing
       if (!r.watch || r.watch.epoch !== grant.epoch) {
         r.watch = { epoch: grant.epoch, since: this._now() };
         r.seq = 0;
@@ -136,8 +146,8 @@ class LaptopPower {
     if (!r) return;
     if (r.watch && this.local && this.local.watchPower) this.local.watchPower(ws, false);
     r.watch = null;
-    r.pingTs = null;
-    r.advertised = false;
+    r.pending.length = 0;
+    r.lastOrder = 0;
     r.seq = 0;
     r.sampleAt = 0;
   }
@@ -146,6 +156,12 @@ class LaptopPower {
     if (!ctx) return;
     this.drop(ctx.ws);
     this.drop(ctx.alt);
+  }
+
+  // The Mac's power source changed (AC plugged or unplugged) or it slept: a sample from before
+  // is no longer trustworthy, so it is not attached until a fresh read.
+  powerChanged() {
+    if (this.local && this.local.powerChanged) this.local.powerChanged();
   }
 }
 

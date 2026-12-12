@@ -127,6 +127,59 @@ const fresh = (level) => ({ level, source: 'battery', charging: false, dischargi
   assert.strictEqual(sent.filter((m) => m.t === 'ping' && m.ts > quietPing.ts).length, 0, 'Direct quiet: no extra ping');
 }
 
+// --- Direct: Bye withdraws before the close event -------------------------------------------------
+{
+  const { Server } = require('../../mac/server.js');
+  const s = Object.create(Server.prototype);
+  EventEmitter.call(s);
+  Object.assign(s, { sockets: new Set(), current: null, blePorts: new Map(), closed: false });
+  const local = sampler();
+  s.laptopPower = new LaptopPower({ local, now: () => clock });
+  const sent = [];
+  const ws = { OPEN: 1, readyState: 1, transport: 'ip', address: '10.0.0.2', lastRx: clock, send: (m) => sent.push(JSON.parse(m)), close: () => { ws.readyState = 3; } };
+  ws.terminate = () => { ws.readyState = 3; };
+  const ctx = { ws, alt: null, authed: true, deviceId: 'd1', name: 'Phone', os: P.OS.ANDROID, address: '10.0.0.2', transport: 'ip', lastRx: clock, connectedAt: clock };
+  ws.ctx = ctx;
+  s.sockets.add(ctx);
+  s.current = ctx;
+  const from = (msg) => s._onMessage(ctx, Buffer.from(JSON.stringify(msg)), false, ws);
+  Q._reset();
+  s._liveness();
+  from({ t: 'pong', ts: sent.filter((m) => m.t === 'ping').pop().ts, laptopWatch: { v: 1, on: true, epoch: E } });
+  assert.deepStrictEqual(local.watches, [[true, clock]]);
+  from({ t: 'bye' });
+  assert.deepStrictEqual(local.watches.pop(), [false, undefined], 'Direct: bye withdraws at once');
+  assert.strictEqual(ctx.released, true);
+}
+
+// --- Mesh: the heartbeat's real destination ------------------------------------------------------
+{
+  const { Server } = require('../../mac/mesh/server.js');
+  const s = Object.create(Server.prototype);
+  EventEmitter.call(s);
+  Object.assign(s, {
+    sockets: new Set(), clients: new Map(), busyFlags: new Map(), blePorts: new Map(), closed: false,
+    bleInput: require('../bleinput.js'), _now: () => clock,
+  });
+  const local = sampler();
+  s.laptopPower = new LaptopPower({ local, now: () => clock });
+  const pSent = [];
+  const aSent = [];
+  const primary = { OPEN: 1, readyState: 1, transport: 'ble', address: 'ble:1', lastRx: clock, lastTx: 0, lastPing: 0, send: (m) => pSent.push(JSON.parse(m)), terminate() {} };
+  const alt = { OPEN: 1, readyState: 1, transport: 'ip', address: '10.0.0.9', lastRx: clock, lastTx: 0, lastPing: 0, send: (m) => aSent.push(JSON.parse(m)), terminate() {} };
+  const ctx = { ws: primary, alt, authed: true, deviceId: 'd1', os: P.OS.IOS, lastRx: clock, lastTx: 0, connectedAt: clock };
+  primary.ctx = ctx;
+  alt.ctx = ctx;
+  s.sockets.add(ctx);
+  s.clients.set('d1', ctx);
+  s.busyFlags.set('d1', true);
+  s.send = function (ctx, msg) { const ws = this.socketFor(ctx, msg); ws.send(JSON.stringify(msg)); ws.lastTx = clock; ctx.lastTx = clock; return true; };
+  Q._reset();
+  s.liveness(clock);
+  assert.ok(aSent.some((m) => m.t === 'ping'), 'the heartbeat went over the fallback');
+  assert.strictEqual(pSent.concat(aSent).filter((m) => m.t === 'ping' && m.laptopPowerV).length, 0, 'Mesh: never advertises on the fallback');
+}
+
 // --- Mesh ---------------------------------------------------------------------------------------
 {
   const { Server } = require('../../mac/mesh/server.js');

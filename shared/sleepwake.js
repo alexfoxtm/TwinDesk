@@ -13,6 +13,13 @@ const INVITE_EVERY_MS = 2000; // … inviting it each time it's seen (UDP may dr
 function sleepWake({ powerMonitor, server, discovery, canInvite = () => true }) {
   let guests = []; // the device ids connected when we went to sleep
   let timer = null;
+  // AC plugged or unplugged: a low-battery sample from the other source is no longer trustworthy.
+  const powerChanged = () => {
+    const lp = server() && server().laptopPower;
+    if (lp && lp.powerChanged) lp.powerChanged();
+  };
+  powerMonitor.on('on-ac', powerChanged);
+  powerMonitor.on('on-battery', powerChanged);
   powerMonitor.on('suspend', () => {
     clearInterval(timer);
     const s = server();

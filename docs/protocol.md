@@ -110,16 +110,20 @@ No new packet: the low battery alert rides the ordinary numeric heartbeat. A Mac
 battery adds `laptopPowerV: 1` to its `ping` (`shared/laptop-power.js`). A phone that offers the alert
 answers that ping's `pong` with `laptopWatch {v: 1, on: true, epoch}`; `epoch` is a fresh opaque UUID
 for that route and consent, echoed literally. On a matching pong, a missing field or
-`{v: 1, on: false}` withdraws the watch. The pong's numeric `ts` must equal the ping that socket last
-sent, and the watch belongs to that one socket: a resume, a promotion, a replacement, a release, Stop
-or a close drops it, and the phone negotiates again.
+`{v: 1, on: false}` withdraws the watch. The pong's numeric `ts` must equal a ping that socket sent,
+and answers are taken once each, in the order those pings went out: on an ordered link a pong can
+arrive later than the next ping, so a late answer to an older ping never undoes a newer withdrawal or
+a newer grant. The watch belongs to that one socket: a resume, a promotion, a replacement, a release,
+Stop or a close drops it, and the phone negotiates again.
 
 While the watch is live, a ping that was due anyway may carry
 `laptopPower {v: 1, epoch, seq, atMs, level, source, charging, discharging}`: a positive safe-integer
-sequence per watch, the acquisition time in Unix ms, an integer level 0–100, `source` `battery` or
-`ac`, and explicit Booleans. `battery` requires `charging: false` and `discharging: true`; `ac`
-requires `discharging: false`. A sample that is older than 75 s, in the future, from before the
-watch, or already attached is left out, never restamped. The phone checks every field again at
+sequence per watch, the acquisition start in Unix ms (the read's start, never its late callback), an
+integer level 0–100, `source` `battery` or `ac`, and explicit Booleans. `battery` requires
+`charging: false` and `discharging: true`; `ac` requires `discharging: false`. A sample that is older
+than 75 s, in the future, from before the watch, or already attached is left out, never restamped. A
+read that started before a newer read, an AC/battery source change or a sleep is discarded, so an old
+answer never follows a newer one. The phone checks every field again at
 receipt and before it posts. An older phone ignores the extras, an older Mac sends none, and
 `PROTOCOL_VERSION` does not change.
 
