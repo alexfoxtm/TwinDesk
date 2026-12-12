@@ -196,6 +196,7 @@ Richer notifications and messages (3.2.1). Each is a field an older app ignores:
 | `media.index` (ask and answer) | `{album, before, n, videos}` / `{items: [{key, id, name, at, size, video}], more, next}` | One album's items, light; `key` stays the same across sessions | not sent: the phone didn't say `media.backup` |
 | `media.has` (ask and answer) | `keys` | Which backed-up items are still in the library (Remove here what's removed on the phone) | nothing is removed here |
 | `media.backup` | `{id, batch}`; answer `{batch, ok: false, gone}` when it can't be read | One file as `file.offer` drop `backup` of that batch: accepted only for a batch the computer asked for, into the album's folder, without a window, Recent or notifications | not sent |
+| `media.saveAs` (computer to phone) | `{id, batch}`; answer `{batch, ok: false}` when it can't be read | One original photo as `file.offer` drop `photo-save-as` of that batch, saved where the computer's Save As dialog points. Only for a photo this session listed, and only on the route and session it was asked on | not sent: the viewer's Save As… stays hidden |
 
 A phone that sends no `caps` is older. For phone to phone, an older Android phone is taken to have
 all of them, and an older iPhone has no `messages`, `fs` or `sound`.
