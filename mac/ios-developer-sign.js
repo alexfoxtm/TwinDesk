@@ -127,7 +127,9 @@ function completeCause(text, truncated, max = CAUSE_LIMIT, provisioning = false)
     if (provisioning && (line.startsWith('/') || line.includes("from project 'TwinDeskProvision'"))) {
       const reason = missingProfileCause(line);
       if (reason && reason.length <= max && plainCause(line.replace(/^\//, ''))) return reason;
-      continue;
+      // Never echo a project path or an unverified profile ID. A target suffix alone
+      // also occurs on ordinary build diagnostics, which use the normal filters below.
+      if (line.includes('/') || /\bNo profiles for\b/i.test(line)) continue;
     }
     if (line.length > max || !plainCause(line)) continue;
     candidates.push(line);

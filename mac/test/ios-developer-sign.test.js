@@ -1657,6 +1657,19 @@ test('Xcode renewal keeps a known missing profile ahead of the build banner in e
   }
 });
 
+test('Xcode renewal keeps ordinary pathless target errors and warnings on either stream', () => {
+  const build = { executable: 'xcodebuild', operation: 'build', code: 65 };
+  const suffix = " (in target 'App' from project 'TwinDeskProvision')";
+  for (const line of [
+    "error: Signing for 'App' requires a development team." + suffix,
+    'warning: The iOS deployment target is set to 9.0' + suffix,
+  ]) {
+    const expected = 'xcodebuild build failed (exit 65): ' + line;
+    assert.equal(commandFailure({ ...build, stdout: line }), expected);
+    assert.equal(commandFailure({ ...build, stderr: line }), expected);
+  }
+});
+
 test('Xcode renewal withholds untrusted, embedded and incomplete project diagnostics', () => {
   const build = { executable: 'xcodebuild', operation: 'build', code: 65 };
   const head = 'xcodebuild build failed (exit 65)';
@@ -1666,6 +1679,8 @@ test('Xcode renewal withholds untrusted, embedded and incomplete project diagnos
     line + " (in target 'Share' from project 'TwinDeskProvision')",
     line + ': private@example.invalid', line.replace('/tmp/', '/token/'),
     "error: No profiles for 'private@example.invalid' were found (in target 'App' from project 'TwinDeskProvision')",
+    `error: No profiles for '${APP}' were found (in target 'Share' from project 'TwinDeskProvision')`,
+    "error: Cannot open '/tmp/TwinDeskProvision.xcodeproj' (in target 'App' from project 'TwinDeskProvision')",
     `Authorization: Bearer\n  ${line}`, `{\n${line}\n}`, `<dict>\n${line}\n</dict>`,
   ]) assert.equal(commandFailure({ ...build, stdout }), head);
   assert.equal(commandFailure({ ...build, stdout: line, truncated: true }), head);
