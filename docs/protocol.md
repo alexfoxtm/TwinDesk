@@ -104,6 +104,29 @@ sleep (`shared/quiet.js`, `Link.kt`, `Link.swift`):
 - Leaving quiet, the 8 s limit counts from then. Bluetooth sockets never go quiet.
 - The input lane (tdv2) between computers keeps its own 1 s idle ping.
 
+### Low laptop battery
+
+No new packet: the low battery alert rides the ordinary numeric heartbeat. A Mac with an internal
+battery adds `laptopPowerV: 1` to its `ping` (`shared/laptop-power.js`). A phone that offers the alert
+answers that ping's `pong` with `laptopWatch {v: 1, on: true, epoch}`; `epoch` is a fresh opaque UUID
+for that route and consent, echoed literally. On a matching pong, a missing field or
+`{v: 1, on: false}` withdraws the watch. The pong's numeric `ts` must equal the ping that socket last
+sent, and the watch belongs to that one socket: a resume, a promotion, a replacement, a release, Stop
+or a close drops it, and the phone negotiates again.
+
+While the watch is live, a ping that was due anyway may carry
+`laptopPower {v: 1, epoch, seq, atMs, level, source, charging, discharging}`: a positive safe-integer
+sequence per watch, the acquisition time in Unix ms, an integer level 0–100, `source` `battery` or
+`ac`, and explicit Booleans. `battery` requires `charging: false` and `discharging: true`; `ac`
+requires `discharging: false`. A sample that is older than 75 s, in the future, from before the
+watch, or already attached is left out, never restamped. The phone checks every field again at
+receipt and before it posts. An older phone ignores the extras, an older Mac sends none, and
+`PROTOCOL_VERSION` does not change.
+
+The Mac starts no timer, ping or phone poll for this. It reuses successful Overview and roster
+reads, and adds at most one battery-only read a minute on the existing controls tick while watched.
+A confirmed desktop is never probed again, and the heartbeat is never delayed.
+
 ## Input
 
 ### tdv1: everything on the session

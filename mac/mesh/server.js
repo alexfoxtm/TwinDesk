@@ -162,17 +162,22 @@ class Server extends EventEmitter {
     if (ctx.authed && (ctx.ws === ws || ctx.alt === ws)) CloseInfo.log(ws, code, reason, this._now());
     if (ctx.alt === ws) {
       ctx.alt = null;
+      this.laptopPower?.drop(ws); // this path's watch goes; the primary keeps its own
       return this.emit('transport', ctx);
     }
     if (ctx.ws !== ws) return;
     // The session's socket went, its other one is still there: carry on through that one.
     const alt = ctx.alt;
     if (alt && alt.readyState === alt.OPEN) {
+      const old = ctx.ws;
       ctx.alt = null;
       Object.assign(ctx, { ws: alt, transport: alt.transport, address: alt.address });
+      this.laptopPower?.drop(old); // the route changed: the phone negotiates again
+      this.laptopPower?.drop(alt);
       console.log(`[server] ${ctx.name}: back on ${alt.transport === 'ble' ? 'Bluetooth' : alt.address}`);
       return this.emit('transport', ctx);
     }
+    this.laptopPower?.dropCtx(ctx);
     this.sockets.delete(ctx);
     const wasCurrent = ctx.authed && this.clients.get(ctx.deviceId) === ctx;
     if (wasCurrent) this.clients.delete(ctx.deviceId);
@@ -188,6 +193,7 @@ class Server extends EventEmitter {
       return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
     }
     this.sockets.delete(tmp);
+    this.laptopPower?.dropCtx(c); // the session moved: both old sockets lose their watch
     const ws = tmp.ws;
     if (c.alt) { // already moved once: the newest path replaces the current one
       c.ws.detached = true;
@@ -254,6 +260,7 @@ class Server extends EventEmitter {
         ctx.rttMs = Math.max(0, this._now() - msg.ts);
         this.emit('rtt', ctx);
       }
+      if (this.clients.get(ctx.deviceId) === ctx) this.laptopPower?.pong(ctx, ws, msg); // laptopWatch: grant, renewal or withdrawal
       return;
     }
     this.emit('message', msg, ctx, ws); // ws: the socket that received it. peer.js / session.js route it by type
@@ -278,7 +285,7 @@ class Server extends EventEmitter {
             const q = Quiet.tick(ws, now, rx, (m) => this._raw(ws, m), this.busyFlags.get(ctx.deviceId) === true);
             if (q.quiet) {
               if (q.dead) { console.log(`[server] ${ctx.name || ctx.address} silent on a quiet link, closing`); CloseInfo.mark(ws, 'quiet-timeout'); ws.terminate(); }
-              else if (q.ping) { ws.lastPing = now; this._raw(ws, { t: P.T.PING, ts: now }); }
+              else if (q.ping) { ws.lastPing = now; this._raw(ws, this._ping(ctx, ws, now)); }
               continue;
             }
             rx = q.rx;
@@ -294,14 +301,21 @@ class Server extends EventEmitter {
             // A busy link pings on its own every PING_MS (both ends measure the round trip, which the
             // window shows); an idle one only when nothing was sent for IDLE_PING_MS.
             ws.lastPing = now;
-            if (primary) this.send(ctx, { t: P.T.PING, ts: now });
-            else this._raw(ws, { t: P.T.PING, ts: now });
+            if (primary) this.send(ctx, this._ping(ctx, ws, now));
+            else this._raw(ws, this._ping(ctx, ws, now));
           }
         }
       } else if (now - ctx.connectedAt > P.UNAUTH_TIMEOUT_MS) {
         ctx.ws.terminate();
       }
     }
+  }
+
+  // A numeric heartbeat ping, with the low laptop battery advertisement and sample on this route
+  // (shared/laptop-power.js). Synchronous: liveness is never delayed.
+  _ping(ctx, ws, ts) {
+    const msg = { t: P.T.PING, ts };
+    return this.laptopPower && this.clients.get(ctx.deviceId) === ctx ? this.laptopPower.ping(ctx, ws, msg) : msg;
   }
 
   _raw(ws, msg) {
@@ -411,6 +425,7 @@ class Server extends EventEmitter {
   release(ctx = this.current) {
     if (ctx) {
       ctx.released = true;
+      this.laptopPower?.dropCtx(ctx);
       if (ctx.os === P.OS.ANDROID && this.clients.get(ctx.deviceId) === ctx) this.emit('noreclaim', ctx.deviceId);
       this.fail(ctx, P.E.RELEASED, 'The Mac disconnected');
       setTimeout(() => ctx.ws.terminate(), 1000); // an older app never answers the close
@@ -423,6 +438,7 @@ class Server extends EventEmitter {
     for (const c of this.clients.values()) {
       if (!P.isPhoneOs(c.os) || (ctx && c.deviceId !== ctx.deviceId)) continue;
       c.released = true;
+      this.laptopPower?.dropCtx(c);
       if (c.os === P.OS.ANDROID) this.emit('noreclaim', c.deviceId);
       this.fail(c, P.E.RELEASED, 'The Mac disconnected the phone');
       setTimeout(() => c.ws.terminate(), 1000); // an older phone app never answers the close
@@ -440,6 +456,7 @@ class Server extends EventEmitter {
       if (this.clients.get(ctx.deviceId) !== ctx && !waiting) continue;
       const { ws, alt } = ctx;
       ctx.released = true;
+      this.laptopPower?.dropCtx(ctx);
       if (!ctx.expectedClose) this.fail(ctx, P.E.ASLEEP, 'Asleep');
       // End the session even if the guest never answers the Close frame.
       if (this.sockets.has(ctx)) this._onSocketClose(ws);
@@ -455,7 +472,7 @@ class Server extends EventEmitter {
   // Close every socket that belongs to a device id (used by Forget).
   closeDevice(deviceId, code, message) {
     this.emit('forget', deviceId);
-    for (const ctx of this.sockets) if (ctx.deviceId === deviceId) this.fail(ctx, code, message);
+    for (const ctx of this.sockets) if (ctx.deviceId === deviceId) { this.laptopPower?.dropCtx(ctx); this.fail(ctx, code, message); }
   }
 
   close() {
@@ -465,6 +482,7 @@ class Server extends EventEmitter {
     this.ilPool.close();
     clearTimeout(this.graceTimer);
     for (const ctx of this.sockets) {
+      this.laptopPower?.dropCtx(ctx);
       if (ctx.alt) {
         CloseInfo.mark(ctx.alt, 'shutdown');
         ctx.alt.terminate();

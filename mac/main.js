@@ -1095,6 +1095,9 @@ app.whenReady().then(() => {
       return br && br.state === 'ready' && br.serial ? { adb: br.adb, serial: br.serial } : null;
     },
   });
+  // Low laptop battery on a connected phone (shared/laptop-power.js): the same DevLocal samples,
+  // and the server decorates its ordinary pings from it.
+  if (server) server.laptopPower = new (require('../shared/laptop-power.js').LaptopPower)({ local: svc.devctl.local });
   svc.devctl.on('change', pushState);
   // Notifications › Silence together (shared/silence.js): this Mac's Focus and an Android phone's
   // Do not disturb, each way only where its person switched it on for that pair. This Mac's part

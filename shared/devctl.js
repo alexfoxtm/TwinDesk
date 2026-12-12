@@ -121,6 +121,11 @@ class DevCtl extends EventEmitter {
     this.timer = setInterval(() => {
       const owner = this._owner();
       if (!owner || owner.waiting) return;
+      // The low laptop battery watch fills its gaps here, at most once a minute (shared/devlocal.js).
+      if (this.local && this.local.powerTick) {
+        const cur = this.link.current;
+        this.local.powerTick(!!(cur && (cur.os === 'android' || cur.os === 'ios')));
+      }
       if (this.polls) this._sendState(false);
       if (this._looking()) this._ask();
     }, POLL_MS);

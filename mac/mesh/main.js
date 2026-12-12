@@ -810,6 +810,9 @@ app.whenReady().then(() => {
     const { ScopedPhonePeer } = require('./phones');
     const watching = () => !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()); // Overview may show the other side's controls (shared/devctl.js Looking)
     const devLocal = new DevLocal();
+    // Low laptop battery on connected phones (shared/laptop-power.js): one sampler, one delivery
+    // route per socket. The server's ordinary pings carry it.
+    if (server) server.laptopPower = new (require('../../shared/laptop-power.js').LaptopPower)({ local: devLocal });
     devctl = require('../../shared/devctl-mesh.js').devCtlSet({
       selectedId: () => hub.selectedId, local: devLocal,
       make: (pid) => {
