@@ -638,6 +638,11 @@
   // Both Mac shells fetch the same assets out of band. Fence the result to this read, including
   // switching away from and back to a device before an earlier IPC resolves.
   P.syncPhoneAssets = (ph, changed, retry = false) => {
+    // A covered window paints nothing, and a read started there can settle with a profile list
+    // the phone withdraws or locks before the window is shown: the stored revision would then
+    // look current on return. Start none while covered and keep the pending refresh for the
+    // first visible render, which reads again. invalidatePhoneAssets already fenced older reads.
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const deviceId = ph.connected?.id || null;
     const key = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
     const previous = UI.phoneAssetsLoad;
