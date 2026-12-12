@@ -372,7 +372,7 @@ class PhoneHub extends EventEmitter {
 
   get photoConnection() {
     const phone = this.phone;
-    if (!phone || phone.os !== P.OS.ANDROID) return null;
+    if (!phone || (phone.os !== P.OS.ANDROID && phone.os !== P.OS.IOS)) return null;
     const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
     return connectionOf(phone, socket);
   }

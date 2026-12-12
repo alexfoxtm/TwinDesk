@@ -30,6 +30,12 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     private var nextId = 1
     private var want: [String] = [] // thumbnails still to send, the computer's order
     private var pumping = false
+    // Save As accepts only the ids this computer's own listing issued on its current route: the
+    // phone-to-phone session fills the same id table (page), but its listing is not theirs to save.
+    private var listedRoute: Link.FileRoute?
+    private var listedIds: Set<String> = []
+    // Save As's Photos switch: an export or send started under it stops if Photos is switched off.
+    private let photoGrant = PhotoSaveAs.Grant()
 
     var photos: PhotoAccess { PhotoAccess.now }
 
@@ -41,16 +47,22 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         mediaOn = false
         filesOn = false
         backupOn = false
+        photoGrant.invalidate()
         watchLibrary()
         lastState = ""
         ids.removeAll()
+        listedRoute = nil
+        listedIds.removeAll()
         want.removeAll()
     }
 
     // Switched here: the computer keeps the setting.
     func set(_ what: String, _ on: Bool) {
         switch what {
-        case "media": mediaOn = on; if on { askPhotos() }
+        case "media":
+            if mediaOn && !on { photoGrant.invalidate() }
+            mediaOn = on
+            if on { askPhotos() }
         case "files": filesOn = on
         default: return
         }
@@ -85,7 +97,9 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         switch t {
         case "hub.policy":
             peer = true
-            mediaOn = m.bool("media")
+            let media = m.bool("media")
+            if mediaOn && !media { photoGrant.invalidate() }
+            mediaOn = media
             filesOn = m.bool("files")
             backupOn = m.bool("backup")
             watchLibrary()
@@ -235,7 +249,18 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     }
 
     // One page, newest first. `before` is where the last page ended (a creation time in ms).
-    private func list(_ m: JSON) { core.send(msg("media.list", page(m))) }
+    private func list(_ m: JSON) {
+        let route = core.link.fileRoute()
+        let p = page(m)
+        // Remember what this computer's route was shown: Save As reads only from that set.
+        if let route {
+            if listedRoute != route { listedRoute = route; listedIds = [] }
+            for item in (p["items"] as? [JSON]) ?? [] {
+                if let id = item["id"] as? String { listedIds.insert(id) }
+            }
+        }
+        core.send(msg("media.list", p))
+    }
 
     // One page (also for a phone, Peer.swift): {kind, before, items, more, next}.
     func page(_ m: JSON) -> JSON {
@@ -372,16 +397,26 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     private func saveAs(_ m: JSON) {
         guard let route = m["_filesRoute"] as? Link.FileRoute else { return }
         let id = m.str("id", max: 40)
+        let listed = listedRoute == route && listedIds.contains(id)
         switch PhotoSaveAs.plan(id: id, batch: m.str("batch", max: 64),
-                                routeCurrent: core.link.fileRouteCurrent(route), photo: asset(id) != nil) {
+                                routeCurrent: core.link.fileRouteCurrent(route), photo: asset(id) != nil,
+                                listed: listed) {
         case .ignore:
             return
         case .fail(let batch):
             _ = core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(batch)), route: route)
         case .send(let r):
+            // The Photos switch this started under: off (or a new session) withdraws both the export
+            // and the file already being offered, and a later switch-on needs a fresh request.
+            let grant = photoGrant.token()
             let done = keepUp("TwinDesk photos")
-            originals([r.id]) { urls in
-                if urls.isEmpty || !self.core.files.send(urls, kind: "photo-save-as", route: route, batchID: r.batch) {
+            originals([r.id], originalOnly: true) { urls in
+                // Handoff: same Photos grant, photo still in the library, and the route still live
+                // (the send checks it again for every message).
+                let current = grant.valid && self.mediaOn && self.asset(r.id) != nil
+                if urls.isEmpty || !current ||
+                    !self.core.files.send(urls, kind: "photo-save-as", route: route, batchID: r.batch,
+                                          fence: { grant.valid }) {
                     _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
                 }
                 done()
@@ -391,8 +426,10 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     // The originals of these, as files in a temporary folder (main). Each: its original resource
     // (downloaded from iCloud if need be), else, for a photo, its image data as Photos hands it out.
+    // `originalOnly` (Save As) never accepts that fallback: Photos' image data is the adjusted
+    // rendering for an edited photo, not the original, so a failed original export yields nothing.
     // Always calls back (an empty list when none could be read).
-    func originals(_ list: [String], _ done: @escaping ([URL]) -> Void) {
+    func originals(_ list: [String], originalOnly: Bool = false, _ done: @escaping ([URL]) -> Void) {
         let assets = list.prefix(500).compactMap { asset($0) }
         guard !assets.isEmpty else { return done([]) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photos-" + UUID().uuidString, isDirectory: true)
@@ -403,8 +440,13 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         let lock = NSLock()
         for (n, a) in assets.enumerated() {
             let res = PHAssetResource.assetResources(for: a)
-            let r = res.first(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo })
-                ?? res.first(where: { $0.type == .photo || $0.type == .video }) ?? res.first
+            let r: PHAssetResource?
+            if originalOnly {
+                r = res.first(where: { $0.type == .photo }) ?? res.first(where: { $0.type == .fullSizePhoto })
+            } else {
+                r = res.first(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo })
+                    ?? res.first(where: { $0.type == .photo || $0.type == .video }) ?? res.first
+            }
             var name = r?.originalFilename ?? ""
             if name.isEmpty { name = "IMG_\(n + 1)" + (a.mediaType == .video ? ".mov" : ".jpg") }
             if !names.insert(name).inserted { name = "\(n + 1)-" + name; names.insert(name) }
@@ -412,7 +454,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             let got = { (ok: Bool) in if ok { lock.lock(); urls.append(to); lock.unlock() }; group.leave() }
             group.enter()
             let viaData = {
-                guard a.mediaType == .image else { return got(false) }
+                guard !originalOnly, a.mediaType == .image else { return got(false) }
                 let o = PHImageRequestOptions()
                 o.isNetworkAccessAllowed = true
                 o.deliveryMode = .highQualityFormat

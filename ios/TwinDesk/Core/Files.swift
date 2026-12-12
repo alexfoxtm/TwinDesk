@@ -115,6 +115,7 @@ final class Files: Feature {
         }
         let route: Link.FileRoute?
         let deadline: TimeInterval?
+        let fence: (() -> Bool)? // a live grant (Save As's Photos switch) this file may not outlive
 
         private var active: Bool {
             transferState != "cancelled" && (deadline.map { ProcessInfo.processInfo.systemUptime < $0 } ?? true)
@@ -124,7 +125,7 @@ final class Files: Feature {
         func whileActive(_ send: () -> Bool) -> Bool {
             sendLock.lock()
             defer { sendLock.unlock() }
-            return active && send()
+            return active && (fence?() ?? true) && send()
         }
         var cleanup: (() -> Void)? // ownership of a temporary capture, through the last read
         func cleanUpData() {
@@ -133,8 +134,8 @@ final class Files: Feature {
         }
         deinit { cleanUpData() }
         var stop: (() -> Void)? // the transfer under way (fx2's ranges, fx's upload)
-        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?, deadline: TimeInterval?) {
-            self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route; self.deadline = deadline
+        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?, deadline: TimeInterval?, fence: (() -> Bool)? = nil) {
+            self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route; self.deadline = deadline; self.fence = fence
         }
     }
 
@@ -665,9 +666,10 @@ final class Files: Feature {
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.
     @discardableResult
-    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, deadline: TimeInterval? = nil, cleanup: (() -> Void)? = nil) -> Bool {
+    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, deadline: TimeInterval? = nil, fence: (() -> Bool)? = nil, cleanup: (() -> Void)? = nil) -> Bool {
         guard core.connected, !urls.isEmpty, cleanup == nil || urls.count == 1 else { return false }
         if let route, !core.link.fileRouteCurrent(route) { return false }
+        if let fence, !fence() { return false }
         if !to.isEmpty {
             guard kind == "send", let route, advertisedRoute == route,
                   shareTargets.contains(where: { $0.id == to }) else { return false }
@@ -696,7 +698,7 @@ final class Files: Feature {
         for (index, it) in items.enumerated() {
             let id = UUID().uuidString
             let leaf = (it.1 as NSString).lastPathComponent
-            let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route, deadline: deadline)
+            let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route, deadline: deadline, fence: fence)
             file.cleanup = cleanup
             outgoing.append(file)
             var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,

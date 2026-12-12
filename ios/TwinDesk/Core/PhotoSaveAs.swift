@@ -29,13 +29,47 @@ enum PhotoSaveAs {
 
     // What to do with a request on the route it came on. The route is checked again when the answer
     // is sent (Link.sendFile), so a stale one is ignored here and the answer is dropped there too.
-    static func plan(id: String, batch: String, routeCurrent: Bool, photo: Bool) -> Plan {
+    // `listed` is that route's own listing: a phone-to-phone session fills the same id table
+    // (Hub.page), so a photo id alone does not prove this computer was shown it.
+    static func plan(id: String, batch: String, routeCurrent: Bool, photo: Bool, listed: Bool) -> Plan {
         guard let r = request(id: id, batch: batch), routeCurrent else { return .ignore }
-        return photo ? .send(r) : .fail(r.batch)
+        return photo && listed ? .send(r) : .fail(r.batch)
     }
 
     // The answer when the photo could not be read or its file offer could not be sent.
     static func failed(_ batch: String) -> [String: Any] { ["batch": batch, "ok": false] }
+
+    // The Photos switch a Save As started under. Turning Photos off (or a new session) ends it, so an
+    // export or file send that began before cannot finish after; a later switch-on is a new grant.
+    // The token is read from the file-sending queue too, so the generation is behind a lock.
+    final class Grant {
+        struct Token {
+            fileprivate let owner: Grant
+            fileprivate let generation: Int
+            var valid: Bool { owner.valid(generation) }
+        }
+
+        private let lock = NSLock()
+        private var generation = 0
+
+        func invalidate() {
+            lock.lock()
+            generation += 1
+            lock.unlock()
+        }
+
+        func token() -> Token {
+            lock.lock()
+            defer { lock.unlock() }
+            return Token(owner: self, generation: generation)
+        }
+
+        fileprivate func valid(_ g: Int) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return g == generation
+        }
+    }
 
     private static func isBatch(_ s: String) -> Bool {
         let bytes = Array(s.utf8)
