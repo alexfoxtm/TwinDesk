@@ -42,6 +42,29 @@ struct SettingsView: View {
                 Text(tr("Apps can’t check Local Network access. If no computer appears, check Settings › TwinDesk › Local Network. Set Paste from Other Apps to Allow so iOS doesn’t ask each time the clipboard is sent."))
                     .font(.caption).foregroundStyle(.secondary)
 
+                // A saved low-laptop-battery choice can be revoked even when its page has no row:
+                // with Notifications off, while disconnected, or for a Mac that is not the one
+                // connected now. The Notifications page already shows the connected Mac's switch,
+                // so only the saved Macs it cannot show are listed here.
+                let liveHost = Modules.isOn(.notifications, core.store) && core.connected ? core.link.host : nil
+                let savedMacs = core.hosts.filter { h in
+                    core.laptopPower.savedChoice(h) && (liveHost?.id != h.id || !core.laptopPower.canOffer(h))
+                }
+                if !savedMacs.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(savedMacs.enumerated()), id: \.element.id) { i, h in
+                            if i > 0 { Divider().padding(.leading, 46) }
+                            ToggleRow(title: tr("Low laptop battery"),
+                                      detail: Modules.isOn(.notifications, core.store)
+                                          ? tr("Saved for {name}. Alerts only while connected.", ["name": h.name])
+                                          : tr("Saved for {name}. Turn it off to stop its alerts.", ["name": h.name]),
+                                      on: Binding(get: { _ = core.tick; return core.laptopPower.savedChoice(h) },
+                                                  set: { core.laptopPower.setEnabled($0, host: h, route: nil) }))
+                        }
+                    }
+                    .glassCard()
+                }
+
                 // Modules: a page that's off isn't shown (ActivityView.swift's Modules).
                 SectionTitle(text: tr("Modules"))
                 VStack(spacing: 0) {
@@ -52,7 +75,7 @@ struct SettingsView: View {
                         if i > 0 { Divider().padding(.leading, 46) }
                         Toggle(isOn: Binding(get: { Modules.isOn(p, core.store) }, set: { on in
                             Modules.set(p, on, core.store)
-                            if p == .notifications { core.taskAlerts.sendPolicy() }
+                            if p == .notifications { core.taskAlerts.sendPolicy(); core.laptopPower.refresh() }
                             if p == .camera { core.capture.moduleChanged(); core.info.send() }
                             core.changed()
                         })) {
@@ -177,7 +200,7 @@ struct SettingsView: View {
         }
         .onAppear { refreshNotifs() }
         .onDisappear { if name != core.store.deviceName { core.rename(name) } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshNotifs(); core.changed() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshNotifs(); core.laptopPower.refresh(); core.changed() }
     }
 
     private func sync(_ f: String, _ d: String) -> Binding<Bool> {

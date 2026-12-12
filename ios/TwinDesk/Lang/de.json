@@ -1179,5 +1179,15 @@
   "Receiving": "Empfangen",
   "Sending": "Senden",
   "Receiving files": "Dateien werden empfangen",
-  "Transferring files": "Dateien werden übertragen"
+  "Transferring files": "Dateien werden übertragen",
+  "Low laptop battery": "Laptop-Akku schwach",
+  "Alerts once at 20% or below while connected to {name}. It arms again at 25%.": "Meldet sich einmal bei 20 % oder weniger, solange eine Verbindung zu {name} besteht. Erst ab 25 % ist es wieder scharf.",
+  "Needs a live connection: iOS may delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "Braucht eine aktive Verbindung: iOS kann ihn bei einer ruhenden Verbindung verzögern, und während TwinDesk angehalten ist, kann er nicht ankommen.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "Erlaube TwinDesk in den Einstellungen Mitteilungen, um diesen Hinweis zu erhalten.",
+  "Low battery on {name}": "Akku schwach auf {name}",
+  "{level}%. Connect it to power.": "{level} %. Schließe es an das Ladegerät an.",
+  "Notifications are off. The saved choice stays until you turn it off here.": "Mitteilungen sind aus. Die gespeicherte Auswahl bleibt, bis du sie hier ausschaltest.",
+  "Saved for {name}. Alerts only while connected.": "Für {name} gespeichert. Meldet nur, solange verbunden.",
+  "Saved for {name}. Turn it off to stop its alerts.": "Für {name} gespeichert. Ausschalten, um die Meldungen zu beenden.",
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk kann diese Meldung ohne Ton anzeigen: erlaube in den Einstellungen Töne, um sie auch zu hören."
 }

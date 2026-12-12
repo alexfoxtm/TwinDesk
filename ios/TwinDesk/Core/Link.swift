@@ -162,6 +162,18 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     func fileRoute() -> FileRoute? { q.sync { fileRouteOnQueue() } }
     func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
 
+    // The laptop battery's last decision runs on this queue only while the session is still live
+    // for that route: no terminal error and no move since. It keeps a post or rearm from slipping
+    // in between the check and the effect during teardown.
+    @discardableResult
+    func laptopPowerCommit(_ route: FileRoute, _ act: @escaping () -> Void) -> Bool {
+        q.sync {
+            guard fileRouteOnQueue() == route, lastCode == nil else { return false }
+            act()
+            return true
+        }
+    }
+
     @discardableResult
     func sendFile(_ message: JSON, route: FileRoute, authorize: ((() -> Bool) -> Bool)? = nil) -> Bool {
         guard let text = encodeJSON(message) else { return false }
@@ -211,6 +223,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     static let quietPing: TimeInterval = 5 * 60
     static let quietTimeout: TimeInterval = 11 * 60
     var busyHere: () -> Bool = { false }
+    // Low laptop battery (LaptopPower.swift): what a numeric pong adds for this route, read here.
+    var laptopWatch: (FileRoute?) -> JSON? = { _ in nil }
+    // A terminal error or a transport move ends the old route's battery authority before the close.
+    var laptopPowerEnded: () -> Void = {}
+    var laptopPowerMoved: () -> Void = {}
     var keepPinging = false
     private var peerIdle = false
     private var saidIdle = false
@@ -413,6 +430,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         clearTerminal()
         rttMs = nil
         fileTransport = UUID()
+        // The old transport's watch, pending work and card are retired; the fired bit stays.
+        laptopPowerMoved()
         ws = t
         address = p.address
         viaBle = p.ble
@@ -726,7 +745,27 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         case "embedded.route": return onMacNode(m)
         case Proto.T.error: return onError(m)
         case Proto.T.ping:
-            if state == "connected" { raw(msg(Proto.T.pong, ["ts": m["ts"] ?? NSNull()])) }
+            if state == "connected" {
+                // Immediate echo, as before. A numeric heartbeat may carry the Mac's laptop battery
+                // fields (LaptopPower.swift); an opaque Doctor probe is echoed untouched.
+                var pong = msg(Proto.T.pong, ["ts": m["ts"] ?? NSNull()])
+                let numeric = (m["ts"] as? NSNumber).map { CFGetTypeID($0) != CFBooleanGetTypeID() } ?? false
+                // After a terminal error the route is no longer the session's, even before main
+                // has retired the watch: the echo carries no watch then. The echo itself is never
+                // delayed.
+                if numeric, lastCode == nil, let watch = laptopWatch(fileRouteOnQueue()) { pong["laptopWatch"] = watch }
+                raw(pong)
+                // A strict numeric advertisement (version 1) is dispatched even before the first
+                // reading: LaptopPower learns support from it and can offer consent. A reading is
+                // validated inside it. The receipt time is captured here, before the hop to main,
+                // so a delayed sample cannot look fresher than it is.
+                if numeric, lastCode == nil, LaptopPowerRules.whole(m["laptopPowerV"], 1...1) == 1 {
+                    var note = m
+                    note["_filesRoute"] = fileRouteOnQueue()
+                    note["_receivedAtMs"] = Int64(Date().timeIntervalSince1970 * 1000)
+                    events?.linkMessage("laptop.power", note)
+                }
+            }
             return
         case Proto.T.pong:
             // A Check's echo is an opaque string on its own route. The heartbeat's number stays
@@ -904,7 +943,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             if let saved = store.host(id, list), saved.fp == h.fp, saved.token == h.token {
                 h.tailnetNode = saved.tailnetNode
             }
-        } else if list == "hosts" { store.setString(TaskAlerts.preferenceKey(id), "") }
+        } else if list == "hosts" {
+            store.setString(TaskAlerts.preferenceKey(id), "")
+            store.setString(LaptopPower.preferenceKey(id), "")
+            store.setString(LaptopPower.firedKey(id), "")
+        }
         pair = nil
         mode = "session"
         host = h
@@ -1106,6 +1149,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         case Proto.E.asleep: message = tr("{name} is asleep", ["name": name])
         default: message = tr("Closed ({code})", ["code": code])
         }
+        // The session is over, but the socket may stay open briefly: retire the laptop battery's
+        // authority now so a held callback cannot post or rearm for it.
+        laptopPowerEnded()
         if viaTailnet, [Proto.E.badToken, Proto.E.busy, Proto.E.replaced, Proto.E.released, Proto.E.asleep].contains(code) {
             onClose(nil)
         }

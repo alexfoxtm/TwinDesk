@@ -1179,5 +1179,15 @@
   "Receiving": "מתקבל",
   "Sending": "שולח",
   "Receiving files": "מקבל קבצים",
-  "Transferring files": "מעביר קבצים"
+  "Transferring files": "מעביר קבצים",
+  "Low laptop battery": "סוללת המחשב הנייד נמוכה",
+  "Alerts once at 20% or below while connected to {name}. It arms again at 25%.": "התראה פעם אחת ב-20% או פחות כשמחוברים אל {name}. היא מתחמשת שוב ב-25%.",
+  "Needs a live connection: iOS may delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "דורש חיבור פעיל: כשהוא רדום iOS עשויה לעכב אותו, וכשה-TwinDesk מושהה הוא לא יגיע.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "אפשרו התראות ל-TwinDesk בהגדרות כדי לקבל את ההתראה הזו.",
+  "Low battery on {name}": "סוללה נמוכה ב-{name}",
+  "{level}%. Connect it to power.": "{level}%. חברו אותו לחשמל.",
+  "Notifications are off. The saved choice stays until you turn it off here.": "ההתראות כבויות. הבחירה השמורה נשארת עד שתכבה אותה כאן.",
+  "Saved for {name}. Alerts only while connected.": "נשמר עבור {name}. מתריע רק כשמחובר.",
+  "Saved for {name}. Turn it off to stop its alerts.": "נשמר עבור {name}. כבה כדי להפסיק את ההתראות.",
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk עשוי להציג התראה זו בלי צליל: אפשר צלילים בהגדרות כדי לשמוע אותה גם כן."
 }

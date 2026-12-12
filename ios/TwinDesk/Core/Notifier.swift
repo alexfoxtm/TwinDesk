@@ -6,7 +6,7 @@ import Foundation
 import UserNotifications
 import UIKit
 
-final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+final class Notifier: NSObject, UNUserNotificationCenterDelegate, LaptopPowerAlerting {
     static let shared = Notifier()
     private let c = UNUserNotificationCenter.current()
 
@@ -90,6 +90,61 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func cancel(_ id: String) { c.removeDeliveredNotifications(withIdentifiers: [id]) }
 
+    // ---- low laptop battery (LaptopPower.swift) ----
+
+    // One stable id, so a newer alert replaces an older one; an owner token in userInfo tells a
+    // retired request from its replacement. The Mac's local name and the level only, never
+    // anything the Mac sent as text.
+    private static let laptopID = "laptop.power"
+    private let laptopLock = NSLock()
+    private var laptopOwner: UInt64 = 0
+
+    private func laptopCurrent(_ owner: UInt64) -> Bool {
+        laptopLock.lock(); defer { laptopLock.unlock() }
+        return owner >= laptopOwner
+    }
+
+    // What the OS currently allows: a visual alert can be shown, and whether it may also sound.
+    // A visual alert does not require sound.
+    func laptopPowerAllowed(_ done: @escaping (LaptopPowerAuthorization) -> Void) {
+        c.getNotificationSettings { settings in
+            let status: Bool
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: status = true
+            default: status = false
+            }
+            let visual = status && settings.alertSetting != .disabled
+            let sound = status && settings.soundSetting != .disabled
+            DispatchQueue.main.async { done(LaptopPowerAuthorization(allowed: visual, sound: sound)) }
+        }
+    }
+
+    func laptopPower(computer: String, level: Int, sound: Bool, owner: UInt64, done: @escaping (Bool) -> Void) {
+        laptopLock.lock(); laptopOwner = max(laptopOwner, owner); laptopLock.unlock()
+        let n = UNMutableNotificationContent()
+        n.title = tr("Low battery on {name}", ["name": computer])
+        n.body = tr("{level}%. Connect it to power.", ["level": level])
+        n.userInfo = ["laptop.owner": String(owner)]
+        n.threadIdentifier = Self.laptopID
+        if sound { n.sound = .default }
+        if #available(iOS 15.0, *) { n.interruptionLevel = .active }
+        // The center's answer, not the request: a rejected submission must not consume the
+        // discharge. LaptopPower still checks the owner before latching.
+        c.add(UNNotificationRequest(identifier: Self.laptopID, content: n, trigger: nil)) { error in
+            let accepted = error == nil
+            DispatchQueue.main.async { done(accepted) }
+        }
+    }
+
+    func cancelLaptopPower(owner: UInt64) {
+        laptopLock.lock()
+        guard owner >= laptopOwner else { laptopLock.unlock(); return }
+        laptopOwner = owner
+        laptopLock.unlock()
+        c.removePendingNotificationRequests(withIdentifiers: [Self.laptopID])
+        c.removeDeliveredNotifications(withIdentifiers: [Self.laptopID])
+    }
+
     // Anything else (a one-off line from a feature).
     func note(_ id: String, _ title: String, _ body: String, sound: Bool = false) { post(id, title, body, sound: sound) }
 
@@ -123,8 +178,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        // In front: the app shows these itself; the computer's own notifications still show.
+        // In front: the app shows these itself; the computer's own notifications still show, and the
+        // laptop battery alert is worth a banner even while another page is open.
         let id = notification.request.identifier
+        if id == Self.laptopID {
+            // Only the current owner's request is presented; a retired one stays silent.
+            let owner = UInt64(notification.request.content.userInfo["laptop.owner"] as? String ?? "") ?? 0
+            guard laptopCurrent(owner) else { return done([]) }
+            var options: UNNotificationPresentationOptions = [.banner, .list]
+            if notification.request.content.sound != nil { options.insert(.sound) }
+            return done(options)
+        }
         if id.hasPrefix("n.") { done([.banner, .sound, .list]) } else { done([]) }
     }
 

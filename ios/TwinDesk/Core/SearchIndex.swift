@@ -26,6 +26,7 @@ enum SearchIndex {
         Entry(en: "Keep history, encrypted", title: { tr("Keep history, encrypted") }, k: "save clipboard history, save notifications history, remember, keep, encrypted, restart", page: "clipboard", dir: ""),
         Entry(en: "Phone notifications on the computer", title: { tr("Phone notifications on the computer") }, k: "notifications on pc, alerts, mirror notifications, messages on computer", page: "notifications", dir: "p2c"),
         Entry(en: "Computer notifications on the phone", title: { tr("Computer notifications on the phone") }, k: "pc notifications on phone, alerts", page: "notifications", dir: "c2p"),
+        Entry(en: "Low laptop battery", title: { tr("Low laptop battery") }, k: "low battery, laptop power, macbook battery, charging, 20 percent, 25 percent, battery alert", page: "notifications", dir: ""),
         Entry(en: "Notification history", title: { tr("Notification history") }, k: "past notifications, missed, old alerts, history", page: "notifications", dir: ""),
         Entry(en: "Activity", title: { tr("Activity") }, k: "activity timeline, recent activity, what happened, newest first", page: "activity", dir: ""),
         Entry(en: "Send files", title: { tr("Send files") }, k: "send file, transfer, share file, airdrop, drag and drop, upload, photos to pc", page: "files", dir: ""),

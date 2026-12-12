@@ -21,6 +21,7 @@ assert.strictEqual(first('proximity lock'), 'Lock Mac when the phone disconnects
 assert.strictEqual(first('send file'), 'Send files');
 assert.strictEqual(first('mous'), 'One mouse and keyboard for both computers');
 assert.strictEqual(first('reorder tabs', 'ios'), 'Arrange the pages');
+assert.strictEqual(first('low laptop battery', 'ios'), 'Low laptop battery');
 assert.deepStrictEqual(S.match('', S.forApp('mac')), []);
 assert.deepStrictEqual(S.match('zzzz qqqq', S.forApp('mac')), []);
 assert.strictEqual(S.direction('phone audio on pc'), 'p2c');
