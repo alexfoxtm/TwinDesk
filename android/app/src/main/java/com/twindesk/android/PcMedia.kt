@@ -141,8 +141,10 @@ class PcMedia(core: Core) : Feature(core) {
         return true
     }
 
-    // Transport and volume actions go to the computer.
-    fun control(a: String) {
+    // Transport and volume actions go to the computer. A caller that shows one paired session
+    // (Desk mode) passes its captured route, so a transport action is sent only on that exact
+    // session; the notification and the phone's volume keys keep the unbound path.
+    fun control(a: String, route: Link.TrustedRoute? = null) {
         if (a == VOLUME_DOWN || a == VOLUME_UP) {
             val direction = if (a == VOLUME_UP) 1 else -1
             val connection = nowConnection ?: return
@@ -186,7 +188,9 @@ class PcMedia(core: Core) : Feature(core) {
             core.dev.refreshComputer()
             return
         }
-        core.send(msg(Proto.T.PC_MEDIA_CTL, "a" to a))
+        val sent = if (route == null) core.send(msg(Proto.T.PC_MEDIA_CTL, "a" to a))
+            else core.link.sendFor(route, msg(Proto.T.PC_MEDIA_CTL, "a" to a))
+        if (!sent) return
         // Shown at once (the computer's answer follows in a moment).
         val n = now ?: return
         if (a == "toggle" || a == "play" || a == "pause") main.post {

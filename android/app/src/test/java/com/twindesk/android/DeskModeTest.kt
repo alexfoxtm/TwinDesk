@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import java.time.Duration
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -96,23 +97,60 @@ class DeskModeTest {
         assertEquals("Mac A", DeskActions.mediaSubtitle(playing.copy(artist = "", app = ""), "Mac A"))
     }
 
-    // Each transport control sends its own command, and only for the computer it was drawn for.
-    @Test fun eachTransportTapSendsItsOwnCommandOnlyForTheShownComputer() {
-        val sent = mutableListOf<String>()
-        fun tap(command: String, shown: String? = "mac-a", current: String? = "mac-a", connected: Boolean = true, mediaOn: Boolean = true) =
-            DeskActions.mediaCommand(shown, current, connected, mediaOn, command) { sent += it }
+    // Each transport control sends its own command through the route captured for the shown
+    // computer, and only while that computer is still the one in front.
+    @Test fun eachTransportTapCarriesTheShownRouteOnly() {
+        val route = Link.TrustedRoute(Any(), "mac-a", "fp-a")
+        val sent = mutableListOf<Pair<Link.TrustedRoute, String>>()
+        fun tap(command: String, shown: String? = "mac-a", current: String? = "mac-a", connected: Boolean = true, mediaOn: Boolean = true, shownRoute: Link.TrustedRoute? = route) =
+            DeskActions.mediaCommand(shown, current, connected, mediaOn, shownRoute, command) { r, c -> sent += r to c; true }
 
         assertTrue(tap("previous"))
         assertTrue(tap("toggle"))
         assertTrue(tap("next"))
-        assertEquals(listOf("previous", "toggle", "next"), sent)
+        assertEquals(listOf("previous", "toggle", "next"), sent.map { it.second })
+        assertTrue("the captured route is carried, not re-read", sent.all { it.first === route })
         sent.clear()
         assertFalse("another computer", tap("next", current = "mac-b"))
         assertFalse("disconnected", tap("next", connected = false))
         assertFalse("Media off", tap("next", mediaOn = false))
         assertFalse("no computer", tap("next", shown = null))
+        assertFalse("no route", tap("next", shownRoute = null))
         assertTrue(sent.isEmpty())
     }
+
+    // The race the review found: Desk shows Mac A, then a paired Mac B takes the link before
+    // the tap is dispatched. The unbound send reaches B; the shown route's command does not.
+    @Test fun aTransportTapForTheShownComputerNeverReachesItsReplacement() {
+        val core = core()
+        try {
+            val first = RecordingSocket()
+            val second = RecordingSocket()
+            core.link.write("ws", first)
+            core.link.write("host", Host("mac-a", "Mac A", "mac", "192.0.2.1", 47800, "fp-a", "token-a", 0))
+            core.link.write("state", "connected")
+            val shown = requireNotNull(core.link.currentTrustedRoute())
+            // The shown route still owns the link: its command goes out once.
+            core.pcMedia.control("next", shown)
+            assertEquals(1, mediaCommands(first).size)
+            // A paired replacement takes the link.
+            core.link.write("ws", second)
+            core.link.write("host", Host("mac-b", "Mac B", "mac", "192.0.2.2", 47800, "fp-b", "token-b", 0))
+            // The previous unbound send would reach the replacement...
+            core.pcMedia.control("previous")
+            assertEquals(1, mediaCommands(second).size)
+            // ...but the shown route's command is refused.
+            core.pcMedia.control("toggle", shown)
+            assertEquals(1, mediaCommands(second).size)
+            assertEquals(1, mediaCommands(first).size)
+        } finally {
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    private fun mediaCommands(socket: RecordingSocket): List<JSONObject> =
+        socket.frames.map { JSONObject(it) }.filter { it.optString("t") == Proto.T.PC_MEDIA_CTL }
 
     // The failure case: a tap for another computer, a lost connection or a feature turned off
     // sends nothing.
@@ -197,6 +235,15 @@ class DeskModeTest {
             val fill = Color(accent)
             val ratio = contrast(DeskActions.onAccent(fill), fill)
             assertTrue("accent ${accent.toString(16)} is $ratio:1", ratio >= 3.0)
+        }
+    }
+
+    // The Open Deck label is small text: 3:1 is not enough, every accent needs 4.5:1.
+    @Test fun theAccentTextStaysReadableOnEverySelectableAccent() {
+        for (accent in Look.ACCENTS) {
+            val fill = Color(accent)
+            val ratio = contrast(DeskActions.onAccentText(fill), fill)
+            assertTrue("accent ${accent.toString(16)} is $ratio:1", ratio >= 4.5)
         }
     }
 }
