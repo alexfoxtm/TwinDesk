@@ -47,6 +47,24 @@ const until = async (fn, ms = 5000) => {
   assert.strictEqual(pressures.length, 1, 'registered with fast files');
   const emit = (m) => sendFrom(server, m);
 
+  // Shortening a peer name must not leave half an emoji in the stem or extension.
+  const stem = 'a'.repeat(195);
+  const folder = 'b'.repeat(198) + '📄';
+  const ext = '.' + 'x'.repeat(18);
+  const leaf = 'c'.repeat(181) + ext;
+  for (const offer of [
+    { id: 'stem', drop: 'point', name: stem + '📄.pdf' },
+    { id: 'ext', drop: 'send', name: 'ignored', batch: 'names', count: 1, rel: folder + 'x/' + leaf + '📄' },
+  ]) {
+    const { id } = offer;
+    emit({ t: P.T.FILE_OFFER, size: 0, ...offer });
+    await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === id));
+    emit({ t: P.T.FILE_END, id, sha256: crypto.createHash('sha256').digest('hex') });
+    await until(() => sent.some((m) => m.t === P.T.FILE_DONE && m.id === id && m.ok));
+  }
+  assert.deepStrictEqual([fs.readdirSync(dir).sort(), fs.readdirSync(path.join(dir, folder))],
+    [[stem + '.pdf', folder], [leaf]]);
+
   // A batch file of 40 MB in 1 MB chunks: the handler never waits for the disk.
   const data = crypto.randomBytes(40 * 1024 * 1024);
   const sha256 = crypto.createHash('sha256').update(data).digest('hex');

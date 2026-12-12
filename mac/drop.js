@@ -72,12 +72,18 @@ function writeAll(fd, buf, position = null) {
 }
 const INCOMING = path.join(os.tmpdir(), 'macshare-incoming');
 
-function cleanName(name) {
+function cleanName(name, forPhotoMove = false) {
   let n = path.basename(String(name || '')).replace(/[\u0000-\u001f/:\\]/g, '_').trim();
   if (!n || n === '.' || n === '..') n = 'file';
   if (n.length > 200) {
-    const ext = path.extname(n).slice(0, 20);
-    n = n.slice(0, 200 - ext.length) + ext;
+    // A non-BMP code point starting at the last allowed unit needs two.
+    // Photo Move is disabled and keeps its original naming rules.
+    const prefix = (s, limit) => {
+      if (!forPhotoMove && s.codePointAt(limit - 1) > 0xffff) --limit;
+      return s.slice(0, limit);
+    };
+    const ext = prefix(path.extname(n), 20);
+    n = prefix(n, 200 - ext.length) + ext;
   }
   return n;
 }
@@ -590,7 +596,7 @@ class Drop extends EventEmitter {
       if (r.move && !r.file && m.batch === r.batch) this._finishPhoto(r, 'invalid offer');
       return;
     }
-    const name = r.move ? cleanName(m.name) : path.basename(r.target.final);
+    const name = r.move ? cleanName(m.name, true) : path.basename(r.target.final);
     try {
       if (r.move) {
         photoMove.checkDirectory(r.target);
@@ -1043,7 +1049,7 @@ class Drop extends EventEmitter {
     b.seen.add(m.id);
     b.offered++;
     const rel = String(m.rel || m.name);
-    const segs = rel.split('/').filter(Boolean).map(cleanName);
+    const segs = rel.split('/').filter(Boolean).map((part) => cleanName(part));
     if (!segs.length) segs.push(cleanName(m.name));
     const folder = segs.length > 1 ? segs[0] : '';
     let top, topKey, key, staged;
