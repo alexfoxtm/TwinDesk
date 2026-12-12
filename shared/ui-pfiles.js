@@ -151,16 +151,20 @@ UI.tab({
     // The phone and session this page is showing: a Move carries it, so a delayed one is refused by
     // a replacement phone instead of acting on its same-named item.
     const phoneOf = () => (UI.state && UI.state.hub ? { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session } : null);
-    const ownerKey = (o) => (o ? `${o.deviceId}\n${o.session}` : '');
+    const ownerKey = (o) => (o ? `${o.deviceId || ''}\n${o.session ?? ''}` : '');
     const act = (m) => UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
 
     function open(path) {
-      if (path !== cwd) items = []; // the old rows belong to a different folder
+      const next = phoneOf();
+      // The old rows belong to the folder and the phone and session that asked for them. A page
+      // that comes back after a device change (its owner emptied) or a new session never hands
+      // them to the next owner, even when it reopens the same folder.
+      if (path !== cwd || ownerKey(next) !== ownerKey(owner)) items = [];
       cwd = path;
       asking = path;
       clearSelection();
       newRow.hidden = true;
-      owner = phoneOf(); // the rows this listing returns, and any field opened on them, belong to it
+      owner = next; // the rows this listing returns, and any field opened on them, belong to it
       UI.hubAsk({ t: 'fs.list', path, hidden });
       paint();
     }
@@ -321,6 +325,9 @@ UI.tab({
 
     UI.hubOn('fs.list', (m) => {
       if ((m.path || '') !== cwd) return; // an answer for a folder left since
+      // The answer belongs to the phone and session it was asked from (the hub stamps it): a
+      // late one from an owner this page has left is not its rows to show, nor to open a field on.
+      if (!owner || !m.phone || ownerKey(m.phone) !== ownerKey(owner)) return;
       asking = '';
       if (m.error) {
         items = [];

@@ -201,4 +201,31 @@ block('quiet', () => {
   console.log('  quiet: unchanged, Galaxy and Files off ask nothing extra');
 });
 
+// A Files answer is attributed to the authenticated phone and session that sent it, and one from
+// a replaced socket is dropped: the page can then take a listing only for the owner it asked.
+block('listing', () => {
+  const f = fixture();
+  const got = [];
+  f.hub.on('data', (m) => got.push(m));
+  const list = (ws = f.ctx.ws) => f.server.emit(`t:${T.FS_LIST}`, { t: T.FS_LIST, path: '', items: [{ name: 'a.txt', dir: false }] }, f.ctx, ws);
+  list();
+  assert.strictEqual(got.length, 1);
+  assert.deepStrictEqual(got.at(-1).phone, { deviceId: 'iphone', session: 1 }, 'a listing carries its phone and session');
+  f.server.emit(`t:${T.FS_DONE}`, { t: T.FS_DONE, ok: true, path: '' }, f.ctx, f.ctx.ws);
+  assert.deepStrictEqual(got.at(-1).phone, { deviceId: 'iphone', session: 1 }, 'a done carries them too');
+  f.server.emit('client', f.ctx); // a new session
+  list();
+  assert.deepStrictEqual(got.at(-1).phone, { deviceId: 'iphone', session: 2 }, 'the stamp is the current session');
+  const old = f.ctx.ws;
+  f.ctx.alt = old;
+  f.ctx.ws = { readyState: 1 };
+  f.server.emit('transport', f.ctx);
+  const n = got.length;
+  list(old);
+  assert.strictEqual(got.length, n, 'a reply from the replaced socket is dropped');
+  list(f.ctx.ws);
+  assert.strictEqual(got.length, n + 1, 'the current socket’s reply goes on');
+  console.log('  listing: the phone and session are stamped, and a replaced socket is dropped');
+});
+
 if (failed) process.exitCode = 1;

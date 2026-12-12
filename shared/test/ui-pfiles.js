@@ -249,18 +249,23 @@ function mountPfiles({ offline = false, kind = 'android', move = false } = {}) {
   const checkOf = (r) => r.querySelector('input');
   const chosenNames = () => rows().filter((r) => r.classList.contains('chosen')).map((r) => r.label.textContent);
   const checkedNames = () => rows().filter((r) => checkOf(r).checked).map((r) => r.label.textContent);
-  const deliverList = (path, items, extra = {}) => received.get('fs.list')({ path, items, ...extra });
+  // The Mac hub stamps every Files answer with the phone and session that sent it; a test can
+  // override that (a late answer from a phone the page has left) with extra.phone.
+  const deliverList = (path, items, extra = {}) => received.get('fs.list')({
+    path, items, phone: { deviceId: state.hub.deviceId, session: state.hub.session }, ...extra,
+  });
   const changeDevice = () => {
     // Check the reset itself before showing the page can request another listing.
     page.hidden = true;
     for (const fn of deviceListeners) fn();
   };
+  const showPage = () => { page.hidden = false; render(state); };
 
   return {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn,
     status: browser.children[3], deliverDone: (m) => received.get('fs.done')(m),
     state, render: () => render(state), body, document, browser,
-    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
+    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice, showPage,
   };
 }
 
@@ -347,6 +352,7 @@ test('iPhone Move to appears only when the app advertises it, and a device witho
   f.changeDevice();
   assert.equal(f.moveBtn.hidden, true);
   assert.equal(moveInput(f), undefined);
+  f.showPage(); // shown again: it lists from the current owner
   f.deliverList('', [{ name: 'Inbox', dir: true }]);
   f.clickNode(f.rowByName('Inbox').label);
   f.deliverList('Inbox', [{ name: 'c.txt', dir: false }]);
@@ -528,6 +534,10 @@ test('navigation, refresh and device changes retire stale selection and pending 
   assert.equal(f.rows().length, 0);
   assert.equal(f.selBar.hidden, true);
   assert.equal(f.deleteBtn.textContent, 'Delete');
+  // Shown again on the next phone: its own listing (the hub stamps its phone and session).
+  f.state.hub.deviceId = 'phone-2';
+  f.state.hub.session = 2;
+  f.showPage();
   f.deliverList('', [
     { name: 'b.txt', dir: false, size: 2 },
     { name: 'd.txt', dir: false, size: 4 },
@@ -682,6 +692,83 @@ test('The Move names the listing owner, not a later equal hub object', () => {
   input.value = 'Docs';
   input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
   assert.deepEqual(f.asked.at(-1).phone, { deviceId: 'phone-1', session: 1 });
+});
+
+test('A hidden page keeps no rows from the phone it left, and reopening waits for the new owner', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  assert.ok(moveInput(f));
+
+  // The sidebar moves to another device while the Files page is hidden: owner and field go.
+  f.changeDevice();
+  assert.equal(f.rows().length, 0);
+  assert.equal(moveInput(f), undefined);
+
+  // The phone that was served answers Storage late; there is no owner here for it to fill.
+  f.deliverList('', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }], { phone: { deviceId: 'phone-1', session: 1 } });
+  assert.equal(f.rows().length, 0, 'a late listing does not reappear on the hidden page');
+
+  // The next phone is active and Files is shown again: nothing old is adopted.
+  f.state.hub.deviceId = 'phone-2';
+  f.state.hub.session = 3;
+  f.showPage();
+  assert.equal(f.rows().length, 0, 'reopening assigns no earlier phone’s rows');
+  assert.equal(f.list.children[0].textContent, 'Loading…');
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false });
+
+  // A late answer from the previous owner still does not fill it...
+  f.deliverList('', [{ name: 'a.txt', dir: false }], { phone: { deviceId: 'phone-1', session: 1 } });
+  assert.equal(f.rows().length, 0, 'only the owner that asked gets rows');
+
+  // ...but the new owner’s own listing does, and its Move names the new owner.
+  f.deliverList('', [{ name: 'Docs', dir: true }, { name: 'b.txt', dir: false }]);
+  assert.deepEqual(f.rows().map((r) => r.label.textContent), ['Docs', 'b.txt']);
+  f.clickNode(f.rowByName('b.txt').label);
+  f.clickNode(f.moveBtn);
+  const input = moveInput(f);
+  assert.ok(input);
+  input.value = 'Docs';
+  input._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'b.txt', to: 'Docs', phone: { deviceId: 'phone-2', session: 3 } });
+});
+
+test('A listing for the same phone and session is kept across renders, as a same-session resume keeps them', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'Inbox', dir: true }]);
+  f.clickNode(f.rowByName('Inbox').label);
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  const input = moveInput(f);
+  assert.ok(input);
+  f.render();
+  f.render(); // an ordinary render: a same-session resume keeps the device and the session
+  assert.equal(f.rows().length, 2, 'the rows stay');
+  assert.ok(f.rowByName('Docs'));
+  assert.equal(moveInput(f), input, 'the same field stays');
+  f.deliverList('Inbox', [{ name: 'Docs', dir: true }, { name: 'a.txt', dir: false }]);
+  assert.equal(f.rows().length, 2, 'the same owner’s listing is accepted');
+  assert.ok(f.rowByName('Docs'));
+  const again = moveInput(f);
+  assert.ok(again);
+  again.value = 'Docs';
+  again._listeners.keydown.forEach((fn) => fn({ key: 'Enter' }));
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'Inbox/a.txt', to: 'Docs', phone: { deviceId: 'phone-1', session: 1 } });
+});
+
+test('A late listing from a replaced session of the same phone is not shown', () => {
+  const f = mountPfiles({ kind: 'ios', move: true });
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.rows().length, 1);
+  f.state.hub.session = 2;
+  f.render(); // a new session: rows go, and the folder is listed again for the new one
+  assert.equal(f.rows().length, 0);
+  f.deliverList('', [{ name: 'a.txt', dir: false }], { phone: { deviceId: 'phone-1', session: 1 } });
+  assert.equal(f.rows().length, 0, 'the old session’s answer is dropped');
+  f.deliverList('', [{ name: 'a.txt', dir: false }], { phone: { deviceId: 'phone-1', session: 2 } });
+  assert.equal(f.rows().length, 1, 'the new session’s answer fills it');
 });
 
 test('Android keeps its Move: Escape sends nothing and keeps the item chosen', () => {

@@ -727,7 +727,10 @@ class PhoneHub extends EventEmitter {
 
   onAnswer(m, ctx, ws) {
     if (!this.settings[ANSWERS[m.t]]) return;
-    if (ANSWERS[m.t] === 'media') {
+    // Photos and Files answers carry the authenticated phone and session they came from: a page
+    // takes a listing only for the owner it asked, and a late answer from a phone or session it
+    // has left is dropped here, before it reaches the window.
+    if (ANSWERS[m.t] === 'media' || ANSWERS[m.t] === 'files') {
       const phone = this.phone;
       if (!phone || !ctx || ctx.deviceId !== phone.deviceId) return;
       const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
