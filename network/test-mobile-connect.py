@@ -10,10 +10,13 @@ ios = root / 'ios/TwinDesk/Core'
 android = root / 'android/app/src/main/java/com/twindesk/android'
 
 
-def section(path, start, end):
+def section(path, start, end, *, through_line=False):
     text = path.read_text()
     i = text.index(start)
-    return text[i:text.index(end, i)]
+    j = text.index(end, i)
+    if through_line:
+        j = text.index('\n', j) + 1
+    return text[i:j]
 
 
 swift = '''import Foundation
@@ -402,6 +405,8 @@ class LocalLink {
     fun hosts() = listOfNotNull(saved?.copy())
     fun saveHosts(hosts:List<Host>) { saved = hosts.single() }
     var ws:Any? = Any(); var parting = false; var state = "connected"; var request = ""
+    // This fixture creates a fresh socket on every move, so it also identifies the route revision.
+    private val widgetRouteRevision get() = ws
     val embedded = false; var ble = true; val wired = false; val lastCode:String? = null
     fun cableOnly() = false
     fun endpoint():Pair<String,Int>? = "192.168.1.5" to 47800
@@ -414,7 +419,7 @@ class LocalLink {
     fun move() { ws = Any(); ble = false; requestMacNode() }
     fun receive(socket:Any, key:String, node:String, id:String = "mac") =
         onMacNode(socket, JSONObject(mapOf("request" to key, "node" to node, "macId" to id)))
-''' + section(android/'Link.kt', '    class TrustedRoute', '    fun accepts(route:') + section(
+''' + section(android/'Link.kt', '    class TrustedRoute', '    internal fun currentTrustedRoute()', through_line=True) + section(
     android/'Link.kt', '    internal var routeNetwork:', '    private fun onEmbeddedMedia') + section(
     android/'Store.kt', '    internal fun refreshMacNode', '    @Synchronized\n    fun forgetHost') + '''
 }
@@ -445,7 +450,9 @@ fun main() {
         check(saved!!.embeddedNode == "bound")
         val old = ws!!; val previous = request
         check(previous.isNotEmpty())
+        val beforeMove = checkNotNull(currentTrustedRoute()?.revision)
         move()
+        check(checkNotNull(currentTrustedRoute()?.revision) !== beforeMove)
         receive(old, request, "late"); receive(ws!!, previous, "late"); receive(ws!!, request, "bad/")
         receive(ws!!, request, "wrong", "other")
         check(saved!!.embeddedNode == "bound")
