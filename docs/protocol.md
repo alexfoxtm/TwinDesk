@@ -279,7 +279,9 @@ input for the same event loop. A file was one stream, and verifying it meant rea
 - **Hardening.** A file stops at its offered size, a full disk fails cleanly, and a sender can't name
   a temporary file.
 - **Fallback.** Anything wrong before the first byte went sends that file, and the rest of the
-  session's, the fx way, then as `file.chunk`. `TWINDESK_NO_FX2=1` turns fx2 off.
+  session's, the fx way, then as `file.chunk`. A receiver that wrote bytes and cannot verify its
+  staging is empty again retires that file instead of replaying chunks into it. `TWINDESK_NO_FX2=1`
+  turns fx2 off.
 
 Historical measurement: 10,000 files of 10 KB went from a Windows PC to a Mac in 47.6 s.
 

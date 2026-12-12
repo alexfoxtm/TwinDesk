@@ -396,7 +396,9 @@ final class Files: Feature {
 
     private func chunk(_ m: JSON) {
         guard let f = incoming[m.str("id", max: 128)] else { return }
-        if f.pulling && f.stop2 != nil && f.got == 0 { drop2(f) } // the computer gave up on fx2 (no bytes in time): its chunks instead
+        // The computer gave up on fx2 (no bytes in time): its chunks instead, but only from a
+        // verified empty file (drop2 aborts otherwise).
+        if f.pulling && f.stop2 != nil && f.got == 0, !drop2(f) { return }
         if f.pulling { return abort(f.id, "out of order", tell: true) }
         guard let d = Data(base64Encoded: m.str("data", max: Proto.fileChunkBytes * 2)), m.int("seq") == f.seq,
               f.got + Int64(d.count) <= f.size else { return abort(f.id, "out of order", tell: true) }
@@ -465,7 +467,8 @@ final class Files: Feature {
     private func pull(_ m: JSON) {
         let id = m.str("id", max: 128)
         if m.has("fx2") { return pull2(id, m.int64("size", -1)) }
-        if let f = incoming[id], f.pulling, f.stop2 != nil, f.got == 0 { drop2(f) } // fx2 given up on by the computer: fx now
+        // fx2 given up on by the computer: fx now, but only from a verified empty file.
+        if let f = incoming[id], f.pulling, f.stop2 != nil, f.got == 0, !drop2(f) { return }
         guard let f = incoming[id], !fxBroken, !f.pulling, f.got == 0, f.seq == 0,
               let req = core.link.fxRequest(id, method: "GET") else {
             core.send(msg(Proto.T.filePull, ["id": id, "failed": true]))
@@ -484,21 +487,26 @@ final class Files: Feature {
                 if (try? FileManager.default.moveItem(at: tmp, to: k)) != nil { kept = k } else { error = "move failed" }
             }
             self.io.async {
-            var hashed: (SHA256, Int64)?
-            if let k = kept { hashed = Self.copy(k, into: f.handle); try? FileManager.default.removeItem(at: k) }
+            var outcome = CopyOutcome.retry
+            if let k = kept { outcome = Self.copy(k, into: f.handle); try? FileManager.default.removeItem(at: k) }
             DispatchQueue.main.async {
                 f.pulling = false
                 guard self.incoming[f.id] === f else { return }
-                guard let (h, n) = hashed, error == nil else {
+                switch outcome {
+                case .done(let h, let n):
+                    f.hash = h
+                    f.got = n
+                    self.addGot(f.batch, n)
+                    if let e = f.heldEnd { f.heldEnd = nil; self.end(e) }
+                case .retire:
+                    // The staging could not be restored to empty: the chunk way must not append to
+                    // it, and no receipt may claim the partial file. Retire this transfer instead.
+                    self.abort(f.id, "fast file: \(error ?? "the write could not be restored")", tell: true)
+                case .retry:
                     NSLog("TwinDesk: fast file %@: %@", f.name, error ?? "failed")
                     self.fxBroken = true
                     self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true]))
-                    return
                 }
-                f.hash = h
-                f.got = n
-                self.addGot(f.batch, n)
-                if let e = f.heldEnd { f.heldEnd = nil; self.end(e) }
             }
             }
         }
@@ -508,7 +516,8 @@ final class Files: Feature {
     // The computer gave up on the fx2 fetch before a byte came (fastfile.js PULL_MS) and went the fx or
     // the chunk way: that fetch is stopped and forgotten, the file afresh for the new way. Before,
     // a still-waiting fetch made the fallback fail too ("out of order"): the first send failed.
-    private func drop2(_ f: Incoming) {
+    // Returns false, and retires the file, when the restore for another way failed.
+    private func drop2(_ f: Incoming) -> Bool {
         NSLog("TwinDesk: fast file (fx2) %@: the computer went another way", f.name)
         f.tries += 1
         let stop = f.stop2
@@ -516,8 +525,19 @@ final class Files: Feature {
         f.pulling = false
         fx2Broken = true // as the computer: the fx way for the rest of the session
         stop?()
-        try? f.handle.truncate(atOffset: 0)
-        try? f.handle.seek(toOffset: 0)
+        guard rewind(f) else {
+            abort(f.id, "fast file (fx2): the file could not be restored", tell: true)
+            return false
+        }
+        return true
+    }
+
+    // A fallback replays from byte 0, so it may start only from a verified empty file. A failed
+    // restore would leave partial bytes that end() could still acknowledge as the whole content.
+    private func rewind(_ f: Incoming) -> Bool {
+        guard (try? f.handle.truncate(atOffset: 0)) != nil, (try? f.handle.seek(toOffset: 0)) != nil,
+              (try? f.handle.offset()) == 0 else { return false }
+        return true
     }
 
     // file.pull {fx2, size}: its ranges fetched at once, each written at its offset. {failed, fx2}
@@ -547,8 +567,9 @@ final class Files: Feature {
             case .failure(let e) where e.early:
                 NSLog("TwinDesk: fast file (fx2) %@: %@: the fx way for this session", f.name, e.why)
                 self.fx2Broken = true
-                try? f.handle.truncate(atOffset: 0)
-                try? f.handle.seek(toOffset: 0)
+                guard self.rewind(f) else {
+                    return self.abort(f.id, "fast file (fx2): the file could not be restored", tell: true)
+                }
                 self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true, "fx2": 1]))
             case .failure(let e):
                 self.abort(f.id, "fast file (fx2): \(e.why)", tell: true)
@@ -556,26 +577,36 @@ final class Files: Feature {
         }
     }
 
-    // The downloaded file's bytes into ours, hashed as they go.
-    private static func copy(_ from: URL, into: FileHandle) -> (SHA256, Int64)? {
-        guard let r = try? FileHandle(forReadingFrom: from) else { return nil }
+    // What a fast-file copy left behind: the complete bytes, a verified empty file the chunk way may
+    // replay, or staging that could not be verified and must retire the transfer.
+    private enum CopyOutcome {
+        case done(SHA256, Int64)
+        case retry
+        case retire
+    }
+
+    // The downloaded file's bytes into ours, hashed as they go. A failed write may fall back to
+    // chunks only from a verified empty file at byte 0: end() trusts the chunks' count and hash, not
+    // the file, so a stale prefix would be acknowledged as the whole content.
+    private static func copy(_ from: URL, into: FileHandle) -> CopyOutcome {
+        guard let r = try? FileHandle(forReadingFrom: from) else { return .retry }
         defer { try? r.close() }
         var h = SHA256()
         var n: Int64 = 0
-        let start = (try? into.offset()) ?? 0
         while true {
             let d = r.readData(ofLength: 1 << 20)
             if d.isEmpty { break }
             do { try into.write(contentsOf: d) } catch {
-                // Keep what was already there: the caller falls back to chunks at this offset.
-                try? into.truncate(atOffset: start)
-                try? into.seek(toOffset: start)
-                return nil
+                // The chunk way replays from byte 0, so restore and verify that, or retire the file:
+                // an unverified destination must never be acknowledged as complete.
+                guard (try? into.truncate(atOffset: 0)) != nil, (try? into.seek(toOffset: 0)) != nil,
+                      (try? into.offset()) == 0 else { return .retire }
+                return .retry
             }
             h.update(data: d)
             n += Int64(d.count)
         }
-        return (h, n)
+        return .done(h, n)
     }
 
     private func addGot(_ batch: String, _ n: Int64) {
