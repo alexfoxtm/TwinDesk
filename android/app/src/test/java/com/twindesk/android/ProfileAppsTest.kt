@@ -21,6 +21,8 @@ class ProfileAppsTest {
 
     private class Source(private val entries: Map<String, Entry>) : ProfileSource<String> {
         val readApps = mutableListOf<String>()
+        var foreground = true
+        var authorized = true
         override fun me() = "own"
         override fun profiles() = entries.keys.toList()
         override fun serial(handle: String) = entries.getValue(handle).serial
@@ -31,6 +33,8 @@ class ProfileAppsTest {
         override fun quiet(handle: String) = entries.getValue(handle).quiet
         override fun unlocked(handle: String) = entries.getValue(handle).unlocked
         override fun running(handle: String) = entries.getValue(handle).running
+        override fun foreground() = foreground
+        override fun authorized() = authorized
         override fun apps(handle: String): List<ProfileAppRow> {
             readApps.add(handle)
             val secondLauncher = ProfileAppRow("com.app1", "Second launcher", "com.app1/.Other")
@@ -93,11 +97,27 @@ class ProfileAppsTest {
         assertTrue(source.readApps.isEmpty())
 
         val rows = profileEntries(source, 35, true, "com.twindesk.android",
-            mapOf("12" to "managed", "95" to "clone", "22" to "clone"))
+            mapOf("12" to "managed", "95" to "clone", "22" to "clone", "23" to "managed"))
         assertEquals(listOf("12", "22", "23", "95"), rows.map { it.key })
-        // 22 is visible and unlocked but its kind does not match the verified entry; 23 is not listed.
+        // 22 is visible and unlocked but its kind does not match the verified entry; 23 is verified
+        // but not running, so the stopped-user check (not the filter) keeps it locked.
         assertEquals(listOf("ready", "locked", "locked", "ready"), rows.map { it.state })
         assertEquals(listOf("work", "clone"), source.readApps)
+    }
+
+    @Test fun parentForegroundAndLiveAuthorityGateAppDetails() {
+        val source = Source(linkedMapOf("work" to Entry(12)))
+        source.foreground = false
+        assertTrue("a user switch away omits the catalog", profileEntries(source, 35, true,
+            "com.twindesk.android", mapOf("12" to "managed")).isEmpty())
+        assertTrue(source.readApps.isEmpty())
+
+        source.foreground = true
+        source.authorized = false
+        val retired = profileEntries(source, 35, true, "com.twindesk.android", mapOf("12" to "managed"))
+        assertEquals(listOf("locked"), retired.map { it.state })
+        assertTrue(retired.all { it.apps.isEmpty() })
+        assertTrue("no launcher read for a retired grant", source.readApps.isEmpty())
     }
 
     @Test fun refusesUnavailableAmbiguousAndExcludedProfiles() {

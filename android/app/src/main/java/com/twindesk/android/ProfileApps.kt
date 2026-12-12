@@ -14,6 +14,14 @@ internal interface ProfileSource<H> {
     fun unlocked(handle: H): Boolean
     fun running(handle: H): Boolean
     fun apps(handle: H): List<ProfileAppRow>
+
+    // The parent user (the one this process runs in) is the visible one. A user switch away
+    // leaves its profiles running and readable, so it invalidates an earlier eligibility sample.
+    fun foreground(): Boolean = true
+
+    // The grant this read was authorized under still holds. Checked before every app read,
+    // because consent, route tenure or the saved pair can change while the catalog is read.
+    fun authorized(): Boolean = true
 }
 
 private const val MAX_PROFILE_SERIAL = 9_999_999_999L
@@ -31,7 +39,13 @@ internal fun profileKind(type: String?): String? = when (type) {
 internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boolean, ownPackage: String,
     allowed: Map<String, String> = emptyMap()): List<ProfileRow> {
     if (sdk < 35 || !switchOn) return emptyList()
+    fun parentReady(): Boolean = try {
+        src.foreground()
+    } catch (_: Exception) {
+        false
+    }
     val (own, visible) = try {
+        if (!parentReady()) return emptyList()
         src.me() to src.profiles()
     } catch (_: Exception) {
         return emptyList()
@@ -50,8 +64,9 @@ internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boole
             val kind = profileKind(info.first) ?: return@mapNotNull null
             if (info.second != serial) return@mapNotNull null
             // Storage unlock is not a separate work-challenge unlock, so the Mac's verified
-            // filter and a running user are required as well before app details are read.
-            val verified = allowed[serial.toString()] == kind
+            // filter, a running user, the parent user's foreground state and the live grant are
+            // required as well before app details are read.
+            val verified = allowed[serial.toString()] == kind && parentReady() && src.authorized()
             val state = when {
                 src.quiet(handle) -> "paused"
                 !src.unlocked(handle) -> "locked"
@@ -59,7 +74,9 @@ internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boole
                 !verified -> "locked"
                 else -> "ready"
             }
-            val apps = if (state == "ready") src.apps(handle)
+            // Re-ask immediately before the costly enumeration: consent or the route can be
+            // retired after this row's state was classified.
+            val apps = if (state == "ready" && src.authorized()) src.apps(handle)
                 .filter { it.id != ownPackage && it.id.length <= 200 && profilePackage.matches(it.id) }
                 .groupBy { it.id }
                 .values.asSequence()

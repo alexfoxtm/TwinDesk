@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.app.ActivityManager
 import android.content.pm.LauncherApps
 import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageManager
@@ -29,6 +30,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val PROFILE_APPS_CAP = "apps.profiles"
 
@@ -54,43 +56,50 @@ private val profileAccessKey = Regex("[1-9][0-9]{0,9}")
 internal fun profileAccessFilter(value: Any?): Map<String, String> {
     val array = value as? JSONArray ?: return emptyMap()
     if (array.length() > 8) return emptyMap()
-    val allowed = LinkedHashMap<String, String>()
-    val rejected = HashSet<String>()
+    // Count canonical keys before validating a kind: a key with a valid entry and a second
+    // malformed one is ambiguous and must authorize nothing, in either order.
+    val entries = ArrayList<Pair<String, String?>>()
     for (i in 0 until array.length()) {
         val entry = array.optJSONObject(i) ?: continue
         val key = entry.opt("key") as? String ?: continue
-        val kind = entry.opt("kind") as? String ?: continue
-        if (!profileAccessKey.matches(key) || (kind != "managed" && kind != "clone") || key in rejected) continue
-        if (allowed.containsKey(key)) {
-            allowed.remove(key)
-            rejected.add(key)
-        } else allowed[key] = kind
+        if (!profileAccessKey.matches(key)) continue
+        entries.add(key to (entry.opt("kind") as? String))
+    }
+    val counts = entries.groupingBy { it.first }.eachCount()
+    val allowed = LinkedHashMap<String, String>()
+    for ((key, kind) in entries) {
+        if (counts[key] != 1 || (kind != "managed" && kind != "clone")) continue
+        allowed[key] = kind
     }
     return allowed
 }
 
-// A pause can arrive while app details are read. Sample again when an observed event landed
-// during the read, and withhold the catalog rather than publish rows that may already be stale.
-internal fun stableProfileSample(read: () -> List<ProfileRow>, generation: () -> Long, attempts: Int = 3): List<ProfileRow>? {
+// A pause can arrive while app details are read. Repeat a read that raced an event and withhold
+// the catalog rather than publish rows that may already be stale. Authority is checked around
+// each attempt: a retired grant reads nothing more. The returned generation is the one the rows
+// were validated at, so a caller about to send can compare once more.
+internal data class ProfileRead(val rows: List<ProfileRow>, val generation: Long)
+
+internal fun stableProfile(read: () -> List<ProfileRow>, generation: () -> Long,
+    authorized: () -> Boolean = { true }, attempts: Int = 3): ProfileRead? {
     repeat(attempts) {
+        if (!authorized()) return null
         val before = generation()
         val rows = read()
-        if (generation() == before) return rows
+        val after = generation()
+        if (!authorized()) return null
+        if (after == before) return ProfileRead(rows, after)
     }
     return null
 }
 
-// A dirty bit set while one check runs gets its own trailing read instead of being dropped.
-internal fun stableProfileCheck(read: () -> List<ProfileRow>, dirty: () -> Boolean, attempts: Int = 3): List<ProfileRow>? {
-    repeat(attempts) {
-        val rows = read()
-        if (!dirty()) return rows
-    }
-    return null
-}
+internal fun stableProfileSample(read: () -> List<ProfileRow>, generation: () -> Long,
+    authorized: () -> Boolean = { true }, attempts: Int = 3): List<ProfileRow>? =
+    stableProfile(read, generation, authorized, attempts)?.rows
 
 @RequiresApi(35)
-private class LauncherProfileSource(ctx: Context, private val pkg: String? = null) : ProfileSource<UserHandle> {
+private class LauncherProfileSource(ctx: Context, private val pkg: String? = null,
+    private val stillAuthorized: () -> Boolean = { true }) : ProfileSource<UserHandle> {
     private val launcher = checkNotNull(ctx.getSystemService(LauncherApps::class.java))
     private val users = checkNotNull(ctx.getSystemService(UserManager::class.java))
 
@@ -102,10 +111,26 @@ private class LauncherProfileSource(ctx: Context, private val pkg: String? = nul
     override fun quiet(handle: UserHandle): Boolean = users.isQuietModeEnabled(handle)
     override fun unlocked(handle: UserHandle): Boolean = users.isUserUnlocked(handle)
     override fun running(handle: UserHandle): Boolean = users.isUserRunning(handle)
-    override fun apps(handle: UserHandle): List<ProfileAppRow> = launcher.getActivityList(pkg, handle).map {
-        ProfileAppRow(it.componentName.packageName, it.label.toString(), it.componentName.flattenToShortString())
+    override fun authorized(): Boolean = stillAuthorized()
+    // The parent user is the one this process runs in. Android gives a foreground or
+    // foreground-service importance only while that user is the visible one; after a user
+    // switch the process is cached even though its profiles stay running and readable.
+    override fun foreground(): Boolean = runCatching {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+    }.getOrDefault(false)
+    override fun apps(handle: UserHandle): List<ProfileAppRow> {
+        if (!stillAuthorized()) throw ProfileAuthorityLost()
+        return launcher.getActivityList(pkg, handle).map {
+            ProfileAppRow(it.componentName.packageName, it.label.toString(), it.componentName.flattenToShortString())
+        }
     }
 }
+
+// Thrown just before a costly read whose grant was retired; profileEntries drops that profile
+// and the sampler's authority check abandons the catalog.
+private class ProfileAuthorityLost : Exception()
 
 // Metadata and resources are read off the UI and link threads. Matching versions need no bitmaps.
 internal fun phoneAppsVersion(configuration: List<String>, packages: List<List<String>>): String {
@@ -193,37 +218,43 @@ internal fun phoneAppInfoIntent(value: Any?): Intent? {
 
 class Apps(core: Core) : Feature(core) {
     internal class ProfileGrant(val route: Link.TrustedRoute, val revision: String, val access: Map<String, String>)
+    // One published catalog, named by its exact grant object. A check, a withdrawal and an event
+    // all carry it, so work for a retired grant can neither read nor retire its replacement.
+    private class ProfileCheck(val grant: ProfileGrant)
     @Volatile private var profileGrant: ProfileGrant? = null
     @Volatile private var profileRows: List<ProfileRow> = emptyList()
-    @Volatile private var profileGeneration = 0L
-    private var profileCheckPending = false
-    private var profileCheckDirty = false
+    // Incremented by every event before it waits for the catalog lock, so a read can see that an
+    // event raced it even while that event is still queued behind the lock.
+    private val profileGeneration = AtomicLong()
+    private var profileCheck: ProfileCheck? = null
     private var profileWatch: ProfileWatch? = null
 
     internal fun captureNotificationProfile(): ProfileGrant? {
         val grant = profileGrant ?: return null
         return core.store.withProfileConsent(core.link.host) { revision ->
-            grant.takeIf { it === profileGrant && it.revision == revision && core.link.accepts(it.route) }
+            grant.takeIf { it === profileGrant && it.revision == revision && core.link.holds(it.route) }
         }
     }
 
     // General › Permissions: one switch, bound to the Mac, saved pairing and socket tenure that
     // were displayed when it was drawn. A callback delivered after a handoff is refused. "Off"
-    // removes only the grant that was on screen, never a replacement one, and still works while
-    // disconnected.
-    fun setProfileConsent(on: Boolean, host: Host?, route: Link.TrustedRoute?, shownRevision: String?) {
+    // removes only the consent that was on screen, never a replacement one, and still works while
+    // disconnected. The consent identity survives a catalog rotation, so a package change cannot
+    // strand the switch in a state its own Off tap cannot revoke.
+    fun setProfileConsent(on: Boolean, host: Host?, route: Link.TrustedRoute?, shownConsent: String?) {
         val changed = if (on) {
             core.link.onHeldRoute(route) {
                 if (host == null || route == null || route.id != host.id || route.fp != host.fp) false
                 else core.store.setProfileAppsConsent(true, host)
             } ?: false
-        } else core.store.setProfileAppsConsent(false, host, shownRevision)
-        if (!changed) return
-        synchronized(this) {
-            profileGrant = null
-            profileRows = emptyList()
-            stopProfileWatch()
+        } else core.store.setProfileAppsConsent(false, host, shownConsent)
+        if (!changed) {
+            // The row may name a grant that has since rotated or been replaced. Redraw from the
+            // store instead of leaving a switch whose taps cannot reach the current grant.
+            core.changed()
+            return
         }
+        synchronized(this) { releaseProfileLocked() }
         core.changed()
         core.info.sendInfo(false)
     }
@@ -231,28 +262,31 @@ class Apps(core: Core) : Feature(core) {
     // A promotion or fallback changes the socket tenure: old catalog work is retired and the Mac
     // hears phone.info again on the new tenure so it can request a fresh catalog.
     fun onRouteResumed() {
-        synchronized(this) {
-            profileGrant = null
-            profileRows = emptyList()
-            stopProfileWatch()
-        }
+        synchronized(this) { releaseProfileLocked() }
     }
 
     override fun onClosed() {
-        synchronized(this) {
-            profileGrant = null
-            profileRows = emptyList()
-            stopProfileWatch()
-        }
+        synchronized(this) { releaseProfileLocked() }
+    }
+
+    // Caller holds this monitor. The running check, if any, sees a mismatched publication and
+    // discards its read instead of touching the next grant's state.
+    private fun releaseProfileLocked() {
+        profileGrant = null
+        profileRows = emptyList()
+        profileCheck = null
+        stopProfileWatch()
     }
 
     internal fun sendNotification(marker: Any, payload: JSONObject, poster: UserHandle?, pkg: String,
         grant: ProfileGrant?, allowed: () -> Boolean): Boolean {
-        if (grant != null && grant.route.marker === marker && core.link.accepts(grant.route) &&
+        if (grant != null && grant.route.marker === marker && core.link.holds(grant.route) &&
             profileNotificationAvailable() && Build.VERSION.SDK_INT >= 35 && payload.opt("user") == "other" && poster != null &&
             core.store.withProfileConsent(core.link.host) { it == grant.revision && profileGrant === grant }) {
             val key = runCatching {
-                val source = LauncherProfileSource(core.ctx, pkg)
+                val source = LauncherProfileSource(core.ctx, pkg) {
+                    profileGrant === grant && core.link.holds(grant.route)
+                }
                 val rows = profileEntries(source, Build.VERSION.SDK_INT, true, core.ctx.packageName, grant.access)
                 notifProfile(rows, source.serial(poster))?.takeIf { serial -> // grid-only: never activates
                     rows.any { it.key == serial && it.apps.any { app -> app.id == pkg } }
@@ -260,7 +294,7 @@ class Apps(core: Core) : Feature(core) {
             }.getOrNull()
             if (key != null) {
                 val sent = core.store.withProfileConsent(core.link.host) { revision ->
-                    if (revision != grant.revision || profileGrant !== grant || !core.link.accepts(grant.route)) {
+                    if (revision != grant.revision || profileGrant !== grant || !core.link.holds(grant.route)) {
                         return@withProfileConsent null
                     }
                     if (!allowed()) return@withProfileConsent false
@@ -366,42 +400,16 @@ class Apps(core: Core) : Feature(core) {
             if (!working(request, "metadata")) return
             app.metadata(id)
         }
-        val profiles = request.profileRevision?.let { revision ->
-            if (!profileCatalogAvailable() || core.store.profileConsent(core.link.host) != revision ||
-                !working(request, "profiles")) return
-            val ctx = core.ctx
-            // Observe before sampling: an event during the read bumps the generation and the
-            // sample is repeated, so a pause between enumeration and publication cannot slip by.
-            if (!ensureProfileWatch()) {
-                withdrawProfileCatalog(revision, "watch-unavailable")
-                return@let null
-            }
-            val entries = stableProfileSample(
-                read = {
-                    runCatching {
-                        profileEntries(LauncherProfileSource(ctx), Build.VERSION.SDK_INT, true, ctx.packageName,
-                            request.profileAccess)
-                    }.getOrDefault(emptyList())
-                },
-                generation = { profileGeneration },
-            )
-            if (entries == null) {
-                withdrawProfileCatalog(revision, "unstable")
-                return@let null
-            }
-            if (!working(request, "profiles-final") || core.store.profileConsent(core.link.host) != revision) return
-            ProfileAppsInventory(revision, profileAppsPayload(entries), entries)
-        }
-        if (profiles == null && request.profileRevision != null) synchronized(this) {
-            if (profileGrant == null) stopProfileWatch()
-        }
         val configuration = listOf("budget-v1", config.locales.toLanguageTags(), config.uiMode.toString(),
             config.densityDpi.toString(), config.colorMode.toString(), icons.toString())
-        val version = phoneAppsVersion(if (profiles == null) configuration else configuration + listOf("profiles-v1", profiles.rows.toString()), metadata)
+        val personalVersion = phoneAppsVersion(configuration, metadata)
         var labelFailure = false
         var iconFailure = false
         var aborted = false
-        val response = phoneAppsResponse(version, request.version, request.id, rows = {
+        // The personal half is prepared before profiles are sampled: the sample is as late as
+        // possible, and its send is serialized with the event handler on this monitor.
+        val response = phoneAppsResponse(personalVersion,
+            if (request.profileRevision != null) null else request.version, request.id, rows = {
             apps.map { (id, app) ->
                 if (!working(request, "labels")) {
                     aborted = true
@@ -424,25 +432,94 @@ class Apps(core: Core) : Feature(core) {
                 iconFailure = true
                 ""
             } else ""
-        }, profiles = profiles)
+        })
         if (aborted || !working(request, "send")) return
-        val sent = if (profiles == null) core.link.sendFor(request.route, response) else synchronized(this) {
-            if (!working(request, "profile-send")) return
-            core.store.publishProfileApps(core.link.host, profiles.revision) {
-                if (!core.link.sendFor(request.route, response)) return@publishProfileApps false
-                profileGrant = ProfileGrant(request.route, profiles.revision, request.profileAccess)
-                profileRows = profiles.entries
-                true
-            }
+        if (request.profileRevision != null) {
+            serveProfiles(request, response, personalVersion, configuration, metadata)
+            return
         }
-        if (!sent) {
-            synchronized(this) { if (profileGrant == null) stopProfileWatch() }
-            Log.w("PhoneApps", "Inventory dropped reason=publication-rejected requestId=${request.logId} routeAccepted=${core.link.accepts(request.route)}")
+        if (!core.link.sendFor(request.route, response)) {
+            Log.w("PhoneApps", "Inventory dropped reason=send-rejected requestId=${request.logId}")
         }
     }
 
-    // Observe before sampling and keep observing while a catalog is published. Every event bumps
-    // the generation a sample checks, and a published grant gets one bounded re-read.
+    // One sample, its publication and its send happen under this monitor. An event therefore
+    // either lands before the sample (and the sample sees it) or waits and becomes a check of
+    // the published grant; it cannot slip between the read and the send.
+    private fun serveProfiles(request: Request, response: JSONObject, personalVersion: String,
+        configuration: List<String>, metadata: List<List<String>>) {
+        val revision = request.profileRevision ?: return
+        var sent = false
+        var failure: String? = null
+        synchronized(this) {
+            if (!working(request, "profiles")) return
+            if (!profileCatalogAvailable() || core.store.profileConsent(core.link.host) != revision) {
+                // No publication is retired here: a rotation or an Off already retired it.
+            } else if (!ensureProfileWatch()) {
+                failure = "watch-unavailable"
+            } else {
+                val source = LauncherProfileSource(core.ctx, core.ctx.packageName) { requestAuthorized(request) }
+                val sample = stableProfile(
+                    read = {
+                        runCatching {
+                            profileEntries(source, Build.VERSION.SDK_INT, true, core.ctx.packageName,
+                                request.profileAccess)
+                        }.getOrDefault(emptyList())
+                    },
+                    generation = { profileGeneration.get() },
+                    authorized = { requestAuthorized(request) },
+                )
+                val entries = sample?.rows
+                val rows = entries?.let { profileAppsPayload(it) }
+                when {
+                    sample == null -> failure = "unstable"
+                    // An event counted after the sample's own check but before this send.
+                    profileGeneration.get() != sample.generation -> failure = "unstable"
+                    !requestAuthorized(request) -> failure = "authority-lost"
+                    rows == null || (entries?.isNotEmpty() == true && rows.length() == 0) -> failure = "oversize"
+                    else -> {
+                        val ready = checkNotNull(entries)
+                        response.put("profiles", rows).put("profileRevision", revision)
+                        response.put("version",
+                            phoneAppsVersion(configuration + listOf("profiles-v1", rows.toString()), metadata))
+                        val grant = ProfileGrant(request.route, revision, request.profileAccess)
+                        sent = core.store.publishProfileApps(core.link.host, revision) {
+                            if (!requestAuthorized(request)) return@publishProfileApps false
+                            if (!core.link.sendFor(request.route, response)) return@publishProfileApps false
+                            profileGrant = grant
+                            profileRows = ready
+                            // A check still pending for the previous publication must not consume
+                            // an event that belongs to this one.
+                            profileCheck = null
+                            true
+                        }
+                        if (!sent) failure = "publication-rejected"
+                    }
+                }
+            }
+        }
+        if (sent) return
+        failure?.let { reason ->
+            withdrawProfileCatalog(request, reason)
+            Log.i("PhoneApps", "Profile catalog withheld reason=$reason requestId=${request.logId}")
+        }
+        // The personal catalog is independent of the profile half; still answer it.
+        if (!working(request, "profiles-fallback")) return
+        response.remove("profiles")
+        response.remove("profileRevision")
+        response.put("version", personalVersion)
+        if (!core.link.sendFor(request.route, response)) {
+            Log.w("PhoneApps", "Inventory dropped reason=fallback-rejected requestId=${request.logId}")
+        }
+    }
+
+    private fun requestAuthorized(request: Request): Boolean =
+        core.link.holds(request.route) &&
+            core.store.profileConsent(core.link.host) == request.profileRevision
+
+    // Observe before sampling and keep observing while a catalog is published. Every event
+    // counts before it waits for this monitor, a read that raced one repeats, and a published
+    // grant gets its own check.
     private fun ensureProfileWatch(): Boolean = synchronized(this) {
         profileWatch?.let {
             if (it.healthy()) return true
@@ -465,73 +542,89 @@ class Apps(core: Core) : Feature(core) {
     }
 
     private fun profileEvent(reason: String) {
-        profileGeneration++
-        profileGrant?.let { checkProfiles(it, reason) }
+        // Count the event before waiting for the monitor: a read that raced it repeats even
+        // while this handler is still queued behind the read's lock.
+        profileGeneration.incrementAndGet()
+        val check = synchronized(this) {
+            val grant = profileGrant ?: return
+            // A pending or running check reads after this event and consumes it.
+            if (profileCheck != null) return
+            ProfileCheck(grant).also { profileCheck = it }
+        }
+        dispatchProfileCheck(check, reason)
     }
 
-    private fun checkProfiles(grant: ProfileGrant, reason: String) {
-        synchronized(this) {
-            if (profileCheckPending) {
-                // A trailing read after the running check instead of dropping this event.
-                profileCheckDirty = true
-                return
-            }
-            profileCheckPending = true
-        }
+    private fun dispatchProfileCheck(check: ProfileCheck, reason: String) {
         try {
-            core.bg.execute {
-                try {
-                    val rows = stableProfileCheck(
-                        read = {
-                            synchronized(this) { profileCheckDirty = false }
-                            runCatching {
-                                profileEntries(LauncherProfileSource(core.ctx), Build.VERSION.SDK_INT, true,
-                                    core.ctx.packageName, grant.access)
-                            }.getOrDefault(emptyList())
-                        },
-                        dirty = { synchronized(this) { profileCheckDirty } },
-                    )
-                    // The exact grant object and its tenure, not just the revision: a newer
-                    // publication under the same revision must not be retired by this read.
-                    if (!profileCatalogAvailable() || profileGrant !== grant || !core.link.holds(grant.route) ||
-                        core.store.profileConsent(core.link.host) != grant.revision) return@execute
-                    if (rows == null) retireProfileCatalog(grant, "$reason-busy")
-                    else if (profileCatalogChanged(profileRows, rows)) retireProfileCatalog(grant, reason)
-                } finally {
-                    synchronized(this) {
-                        profileCheckPending = false
-                        if (profileCheckDirty) profileGrant?.let { checkProfiles(it, "$reason-trailing") }
-                    }
+            core.bg.execute { runProfileCheck(check, reason) }
+        } catch (_: RejectedExecutionException) {
+            synchronized(this) { if (profileCheck === check) profileCheck = null }
+        }
+    }
+
+    private fun runProfileCheck(check: ProfileCheck, reason: String) {
+        var retire: ProfileGrant? = null
+        var retireReason = reason
+        try {
+            synchronized(this) {
+                if (profileCheck !== check) return
+                val grant = check.grant
+                if (!live(grant)) return
+                val source = LauncherProfileSource(core.ctx, core.ctx.packageName) { live(grant) }
+                val rows = stableProfileSample(
+                    read = {
+                        runCatching {
+                            profileEntries(source, Build.VERSION.SDK_INT, true, core.ctx.packageName, grant.access)
+                        }.getOrDefault(emptyList())
+                    },
+                    generation = { profileGeneration.get() },
+                    authorized = { live(grant) },
+                )
+                if (!live(grant)) return
+                if (rows == null) {
+                    retire = grant
+                    retireReason = "$reason-busy"
+                } else if (profileCatalogChanged(profileRows, rows)) {
+                    retire = grant
+                    retireReason = reason
                 }
             }
-        } catch (_: RejectedExecutionException) {
-            synchronized(this) { profileCheckPending = false }
+        } finally {
+            synchronized(this) { if (profileCheck === check) profileCheck = null }
+            retire?.let { retireProfileCatalog(it, retireReason) }
         }
     }
 
-    private fun withdrawProfileCatalog(revision: String, reason: String) {
-        synchronized(this) {
-            if (profileGrant?.revision == revision) {
-                profileGrant = null
-                profileRows = emptyList()
-                stopProfileWatch()
+    // The caller holds this monitor: the grant is the published one, its tenure still holds
+    // and the store still carries its revision.
+    private fun live(grant: ProfileGrant): Boolean = profileGrant === grant && profileCatalogAvailable() &&
+        core.link.holds(grant.route) && core.store.profileConsent(core.link.host) == grant.revision
+
+    // Retire only the publication this failed request was authorized for, on its exact route.
+    private fun withdrawProfileCatalog(request: Request, reason: String) {
+        val grant = synchronized(this) {
+            profileGrant?.takeIf {
+                it.revision == request.profileRevision && it.route.marker === request.route.marker &&
+                    it.route.revision === request.route.revision
             }
-        }
-        if (core.store.profileConsent(core.link.host) == revision && core.store.rotateProfileAppsConsent(core.link.host) != null) {
-            Log.i("PhoneApps", "Profile catalog withdrawn reason=$reason")
-            core.info.sendInfo(false)
-        }
+        } ?: return
+        retireProfileCatalog(grant, reason)
     }
 
-    internal fun retireProfileCatalog(grant: ProfileGrant, reason: String): Boolean = synchronized(this) {
-        if (profileGrant !== grant || !core.link.holds(grant.route)) return@synchronized false
-        if (core.store.rotateProfileAppsConsent(core.link.host) == null) return@synchronized false
-        profileGrant = null
-        profileRows = emptyList()
-        stopProfileWatch()
+    internal fun retireProfileCatalog(grant: ProfileGrant, reason: String): Boolean {
+        val retired = synchronized(this) {
+            if (profileGrant !== grant || !core.link.holds(grant.route)) return false
+            // Compare and rotate the expected revision as one operation: a concurrent Off and On
+            // creates a replacement grant that this retired read must not invalidate.
+            if (core.store.rotateProfileAppsConsent(core.link.host, grant.revision) == null) return false
+            releaseProfileLocked()
+            true
+        }
+        if (!retired) return false
         Log.i("PhoneApps", "Profile catalog retired reason=$reason")
+        core.changed()
         core.info.sendInfo(false)
-        true
+        return true
     }
 
     @Suppress("DEPRECATION")
@@ -557,9 +650,10 @@ class Apps(core: Core) : Feature(core) {
     }
 }
 
-// While a profile catalog is published, a package or profile change only asks for one bounded
-// re-read. Registration runs on a known Looper and its success is checked: with no observation
-// at all the caller withdraws the catalog instead of leaving stale rows up.
+// While a profile catalog is published, a package, profile or user change asks for one bounded
+// re-read. Registration runs on a known Looper and its success is checked: a watch that covers
+// only one event class is not enough, because the other class would then be missed silently.
+// With no complete observation the caller withholds the catalog instead of leaving stale rows up.
 private class ProfileWatch(ctx: Context, private val event: (String) -> Unit) {
     private val app = ctx.applicationContext
     private val launcher = app.getSystemService(LauncherApps::class.java)
@@ -581,7 +675,7 @@ private class ProfileWatch(ctx: Context, private val event: (String) -> Unit) {
     private var callbackRegistered = false
     private var receiverRegistered = false
 
-    fun healthy(): Boolean = callbackRegistered || receiverRegistered
+    fun healthy(): Boolean = callbackRegistered && receiverRegistered
 
     fun start(): Boolean {
         if (started) return healthy()
@@ -598,6 +692,9 @@ private class ProfileWatch(ctx: Context, private val event: (String) -> Unit) {
             addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
             addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
             addAction(Intent.ACTION_USER_UNLOCKED)
+            // The parent user can be switched while its profiles stay running and readable.
+            addAction(Intent.ACTION_USER_FOREGROUND)
+            addAction(Intent.ACTION_USER_BACKGROUND)
         }
         receiverRegistered = runCatching {
             if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)

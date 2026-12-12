@@ -2609,13 +2609,15 @@ private fun GeneralPage(core: Core, v: Int) {
         if (profileCatalogAvailable()) {
             @Suppress("UNUSED_EXPRESSION") v // the grant and the connection change with Core
             // Name, state and callback are captured together from one displayed connection. The
-            // callback revalidates that exact saved pair and socket tenure before writing.
+            // callback revalidates that exact saved pair and socket tenure before writing. A
+            // grant that outlives the connection is still shown, so it can always be turned off.
             val target = core.link.consentTarget()
-            val host = target.host
-            val route = target.route
+            val grantHost = core.store.profileGrantHost()
+            val host = grantHost ?: target.host
+            val route = target.route?.takeIf { host != null && it.id == host.id && it.fp == host.fp }
             val shownName = host?.name ?: name
-            val shownRevision = core.store.profileConsent(host)
-            val shared = shownRevision != null
+            val shownConsent = core.store.profileConsentId(host)
+            val shared = shownConsent != null
             val trusted = route != null
             SwitchRow(
                 tr("Apps from work and clone profiles"),
@@ -2627,7 +2629,7 @@ private fun GeneralPage(core: Core, v: Int) {
                 shared,
                 enabled = trusted || shared,
                 rowToggle = true,
-            ) { core.apps.setProfileConsent(it, host, route, shownRevision) }
+            ) { core.apps.setProfileConsent(it, host, route, shownConsent) }
         }
         // Without a computer (Elevate.kt): the same grants through Shizuku, if the person has it.
         val el = remember(v) { Elevate.state(ctx) }

@@ -135,6 +135,7 @@ class Store(private val ctx: Context) {
 
     companion object {
         private const val PREFS = "twindesk"
+        private const val PROFILE_APPS_CONSENT = "profileApps.consent"
         private const val PROFILE_APPS_REVISION = "profileApps.revision"
         private const val PROFILE_APPS_HOST = "profileApps.host"
         private const val PROFILE_APPS_FP = "profileApps.fp"
@@ -187,14 +188,15 @@ class Store(private val ctx: Context) {
     fun setFlag(key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
 
     // General › Permissions › Apps from work and clone profiles: one grant for the saved Mac pair
-    // it was given on. A regrant keeps the revision, and a changed pair needs a new grant. The
-    // grant records the whole saved-pair identity (not just id and fingerprint), so a re-pair with
-    // the same id and fingerprint but a fresh token cannot inherit it. `shownRevision` binds an
-    // "off" tap to the grant that was actually on screen.
-    internal fun setProfileAppsConsent(on: Boolean, host: Host?, shownRevision: String? = null): Boolean = synchronized(profileAppsLock) {
-        val revision = prefs.getString(PROFILE_APPS_REVISION, null)
+    // it was given on. A new grant gets a fresh consent identity and revision, and a changed pair
+    // needs a new grant. The grant records the whole saved-pair identity (not just id and
+    // fingerprint), so a re-pair with the same id and fingerprint but a fresh token cannot
+    // inherit it. A consent identity stays put while the catalog revision rotates, so
+    // `shownConsent` binds an "off" tap to the grant that was actually on screen even after a
+    // package change, but not to a later replacement.
+    internal fun setProfileAppsConsent(on: Boolean, host: Host?, shownConsent: String? = null): Boolean = synchronized(profileAppsLock) {
         if (!on) {
-            if (shownRevision == null || revision != shownRevision) return@synchronized false
+            if (shownConsent == null || consentIdLocked() != shownConsent) return@synchronized false
             if (!storedPairMatchesLocked(host)) return@synchronized false
             clearProfileConsentLocked()
             return@synchronized true
@@ -204,7 +206,8 @@ class Store(private val ctx: Context) {
         // Only the exact saved pairing may gain consent: Forget and re-pair leave no match.
         if (hosts().none { it.sameSavedPair(host) }) return@synchronized false
         if (profileConsentLocked(host) != null) return@synchronized false
-        prefs.edit().putString(PROFILE_APPS_REVISION, Proto.randomHex(16))
+        prefs.edit().putString(PROFILE_APPS_CONSENT, Proto.randomHex(16))
+            .putString(PROFILE_APPS_REVISION, Proto.randomHex(16))
             .putString(PROFILE_APPS_HOST, host.id).putString(PROFILE_APPS_FP, host.fp)
             .putString(PROFILE_APPS_PAIR, pairKey(host)).apply()
         true
@@ -230,16 +233,40 @@ class Store(private val ctx: Context) {
         return revision.takeIf { storedPairMatchesLocked(host) }
     }
 
+    // The identity of one consent, unchanged by a catalog rotation. A grant saved before this
+    // identity existed adopts its first revision once, so its switch still turns off.
+    private fun consentIdLocked(): String? {
+        val revision = prefs.getString(PROFILE_APPS_REVISION, null) ?: return null
+        prefs.getString(PROFILE_APPS_CONSENT, null)?.let { return it }
+        return revision.also { prefs.edit().putString(PROFILE_APPS_CONSENT, it).apply() }
+    }
+
+    internal fun profileConsentId(host: Host?): String? = synchronized(profileAppsLock) {
+        if (!storedPairMatchesLocked(host)) return@synchronized null
+        consentIdLocked()
+    }
+
+    // The saved Mac that owns the current grant, even while disconnected or while another Mac is
+    // connected: the person must always be able to turn a saved grant off.
+    internal fun profileGrantHost(): Host? = synchronized(profileAppsLock) {
+        val id = prefs.getString(PROFILE_APPS_HOST, null) ?: return@synchronized null
+        val fp = prefs.getString(PROFILE_APPS_FP, null) ?: return@synchronized null
+        val pair = prefs.getString(PROFILE_APPS_PAIR, null) ?: return@synchronized null
+        hosts().firstOrNull { it.id == id && it.fp == fp && pairKey(it) == pair }
+    }
+
     private fun clearProfileConsentLocked() {
-        prefs.edit().remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST).remove(PROFILE_APPS_FP)
-            .remove(PROFILE_APPS_PAIR).apply()
+        prefs.edit().remove(PROFILE_APPS_CONSENT).remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST)
+            .remove(PROFILE_APPS_FP).remove(PROFILE_APPS_PAIR).apply()
     }
 
     internal fun profileConsent(host: Host?): String? = synchronized(profileAppsLock) { profileConsentLocked(host) }
 
-    // A profile or package change retires the published catalog without a new grant.
-    internal fun rotateProfileAppsConsent(host: Host?): String? = synchronized(profileAppsLock) {
-        if (profileConsentLocked(host) == null) return@synchronized null
+    // A profile or package change retires the published catalog without a new grant. The expected
+    // revision makes compare and rotate one operation: a replacement grant is left alone.
+    internal fun rotateProfileAppsConsent(host: Host?, expectedRevision: String? = null): String? = synchronized(profileAppsLock) {
+        val current = profileConsentLocked(host) ?: return@synchronized null
+        if (expectedRevision != null && current != expectedRevision) return@synchronized null
         Proto.randomHex(16).also { prefs.edit().putString(PROFILE_APPS_REVISION, it).apply() }
     }
 

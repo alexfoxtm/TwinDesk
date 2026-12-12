@@ -50,9 +50,10 @@ class PhoneAppsDispatchTest {
     @Implements(className = "com.twindesk.android.ProfileAppsKt", isInAndroidSdk = false)
     internal class FixtureProfileEntries {
         companion object {
+            @JvmStatic var paused = false
             @JvmStatic @Implementation fun profileEntries(source: ProfileSource<*>, sdk: Int, switchOn: Boolean,
                 ownPackage: String, allowed: Map<String, String>): List<ProfileRow> {
-                val ready = allowed["12"] == "managed"
+                val ready = allowed["12"] == "managed" && !paused
                 return listOf(ProfileRow("12", "managed", if (ready) "ready" else "locked",
                     if (ready) (1..3).map { ProfileAppRow("fixture.app$it", "Fixture", "fixture.app$it/.Main") } else emptyList()))
             }
@@ -80,6 +81,16 @@ class PhoneAppsDispatchTest {
         override fun cancel() {}
     }
 
+    // A rotation also nudges the link, which may queue an idle message before phone.info.
+    private fun Socket.await(type: String): JSONObject {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            val m = replies.poll(100, TimeUnit.MILLISECONDS) ?: continue
+            if (m.optString("t") == type) return m
+        }
+        throw AssertionError("no $type reply")
+    }
+
     @Test fun profileConsentOffThenOnRetiresAnInFlightPublication() = withCore { core ->
         val store = core.store
         val otherStore = Store(core.ctx)
@@ -99,7 +110,7 @@ class PhoneAppsDispatchTest {
             core.link.sendFor(route, phoneAppsResponse("version", null, id, rows = { emptyList() },
                 profiles = ProfileAppsInventory(revision, rows)))
         }
-        otherStore.setProfileAppsConsent(false, host, revision())
+        otherStore.setProfileAppsConsent(false, host, requireNotNull(store.profileConsentId(host)))
         assertNull(revision())
         assertFalse(publish(original, "retired"))
         otherStore.setProfileAppsConsent(true, host)
@@ -173,7 +184,7 @@ class PhoneAppsDispatchTest {
         assertEquals("12", stable.getString("profile"))
         assertEquals(original, stable.getString("profileRevision"))
         val changed = post(2) {
-            core.store.setProfileAppsConsent(false, host, original)
+            core.store.setProfileAppsConsent(false, host, requireNotNull(core.store.profileConsentId(host)))
             assertNotEquals(original, publishGrant())
         }
         core.apps.write("profileGrant", null)
@@ -339,19 +350,27 @@ class PhoneAppsDispatchTest {
         store.putHost(host)
         assertTrue(store.setProfileAppsConsent(true, host))
         val first = requireNotNull(store.profileConsent(host))
+        val consent = requireNotNull(store.profileConsentId(host))
         assertFalse(store.setProfileAppsConsent(true, host))
         assertEquals(first, store.profileConsent(host))
         assertNull(store.profileConsent(host.copy(fp = "other")))
         assertNull(store.profileConsent(host.copy(id = "other")))
         assertNull(store.rotateProfileAppsConsent(host.copy(fp = "other")))
+        // The catalog revision rotates for the same consent, so the switch's Off still works.
         val fresh = requireNotNull(store.rotateProfileAppsConsent(host))
         assertNotEquals(first, fresh)
         assertEquals(fresh, store.profileConsent(host))
-        // A tap that showed the old grant cannot remove the replacement one.
-        assertFalse(store.setProfileAppsConsent(false, host, first))
-        assertEquals(fresh, store.profileConsent(host))
-        assertTrue(store.setProfileAppsConsent(false, host, fresh))
+        assertEquals(consent, store.profileConsentId(host))
+        assertFalse("a stale catalog revision is not a consent identity", store.setProfileAppsConsent(false, host, first))
+        assertTrue(store.setProfileAppsConsent(false, host, consent))
         assertNull(store.profileConsent(host))
+        // A fresh grant is a new consent: an Off drawn for the previous one keeps it.
+        assertTrue(store.setProfileAppsConsent(true, host))
+        val replacement = requireNotNull(store.profileConsentId(host))
+        assertNotEquals(consent, replacement)
+        assertFalse(store.setProfileAppsConsent(false, host, consent))
+        assertEquals(replacement, store.profileConsentId(host))
+        assertTrue(store.setProfileAppsConsent(false, host, replacement))
         // Re-pairing the same id and fingerprint with a fresh token inherits nothing.
         assertTrue(store.setProfileAppsConsent(true, host))
         store.putHost(host.copy(token = "fresh-token"))
@@ -380,9 +399,17 @@ class PhoneAppsDispatchTest {
         assertNotEquals(revision, fresh)
         assertNull(core.apps.read("profileGrant"))
         core.bg.submit {}.get(5, TimeUnit.SECONDS)
-        val info = requireNotNull(socket.replies.poll(5, TimeUnit.SECONDS))
-        assertEquals(Proto.T.PHONE_INFO, info.getString("t"))
+        val info = socket.await(Proto.T.PHONE_INFO)
         assertEquals(fresh, info.getString("profileRevision"))
+
+        // A rotation for the same consent is a replacement revision: the old publication cannot
+        // retire it, even though its grant object is still the one named in the check.
+        val grant2 = Apps.ProfileGrant(route, fresh, emptyMap())
+        core.apps.write("profileGrant", grant2)
+        val rotated = requireNotNull(core.store.rotateProfileAppsConsent(host))
+        assertFalse(core.apps.retireProfileCatalog(grant2, "fixture-rotated"))
+        assertEquals(rotated, core.store.profileConsent(host))
+        assertNotNull(core.apps.read("profileGrant"))
     }
 
     @Test
@@ -401,7 +428,7 @@ class PhoneAppsDispatchTest {
             core.onMessage(request, route, socket)
             shadowOf(Looper.getMainLooper()).idle()
         }
-        fun reply(): JSONObject = requireNotNull(socket.replies.poll(5, TimeUnit.SECONDS))
+        fun reply(): JSONObject = socket.await(Proto.T.PHONE_APPS)
         ask("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") { put("profileWindows", "1") }
         assertFalse(reply().has("profiles"))
         ask("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb") { remove("profileWindows") }
@@ -465,7 +492,7 @@ class PhoneAppsDispatchTest {
     }
 
     @Test
-    fun aStaleOffKeepsAReplacementGrantAndOffWorksDisconnected() = withCore { core ->
+    fun aRotationKeepsOffWorkingAndADisconnectedGrantStaysRevocable() = withCore { core ->
         val link = core.link
         val store = core.store
         connect(link, Socket())
@@ -473,15 +500,29 @@ class PhoneAppsDispatchTest {
         val shownHost = requireNotNull(link.host)
         val shownRoute = requireNotNull(link.currentTrustedRoute())
         core.apps.setProfileConsent(true, shownHost, shownRoute, null)
-        val first = requireNotNull(store.profileConsent(shownHost))
-        val replacement = requireNotNull(store.rotateProfileAppsConsent(shownHost))
+        val consent = requireNotNull(store.profileConsentId(shownHost))
+        // A package change rotates the catalog revision under the same consent.
+        val rotated = requireNotNull(store.rotateProfileAppsConsent(shownHost))
+        core.apps.setProfileConsent(false, shownHost, shownRoute, consent)
+        assertNull("the rotated grant is still the displayed consent", store.profileConsent(shownHost))
 
-        core.apps.setProfileConsent(false, shownHost, shownRoute, first)
-        assertEquals(replacement, store.profileConsent(shownHost))
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+        val replacement = requireNotNull(store.profileConsentId(shownHost))
+        // An Off drawn for the earlier consent cannot remove the replacement.
+        core.apps.setProfileConsent(false, shownHost, shownRoute, consent)
+        assertEquals(replacement, store.profileConsentId(shownHost))
 
+        // A cancelled pairing leaves no displayed host. The saved grant still has an owner, so the
+        // person can turn it off, while a new grant needs the live route.
+        setLinkField(link, "host", null)
         setLinkField(link, "state", "idle")
-        core.apps.setProfileConsent(false, shownHost, shownRoute, replacement)
-        assertNull(store.profileConsent(shownHost))
+        val owner = requireNotNull(store.profileGrantHost())
+        assertEquals(shownHost.id, owner.id)
+        core.apps.setProfileConsent(true, owner, null, null)
+        assertNotNull(store.profileConsent(owner))
+        core.apps.setProfileConsent(false, owner, null, replacement)
+        assertNull(store.profileConsent(owner))
+        assertNull(store.profileGrantHost())
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -501,6 +542,56 @@ class PhoneAppsDispatchTest {
         assertNull(store.profileConsent(shownHost))
         assertNull(store.profileConsent(repaired))
         assertFalse("the store refuses a late write for a forgotten pair", store.setProfileAppsConsent(true, shownHost))
+    }
+
+    @Test
+    @Config(sdk = [35], shadows = [FixtureProfileEntries::class, InventoryPackageManager::class])
+    fun anEventBeforePublicationCannotLeaveReadyRows() = withCore { core ->
+        FixtureProfileEntries.paused = false
+        try {
+            val socket = Socket()
+            connect(core.link, socket)
+            core.store.putHost(host)
+            assertTrue(core.store.setProfileAppsConsent(true, host))
+            val revision = requireNotNull(core.store.profileConsent(host))
+            val route = requireNotNull(core.link.currentTrustedRoute())
+            val event = Apps::class.java.getDeclaredMethod("profileEvent", String::class.java)
+                .apply { isAccessible = true }
+            // The pause event lands while personal labels are prepared, before the profile sample.
+            Shadow.extract<InventoryPackageManager>(core.ctx.packageManager).catalog = {
+                listOf(launcher("first") {
+                    FixtureProfileEntries.paused = true
+                    event.invoke(core.apps, "packages-unavailable")
+                })
+            }
+            val request = msg(Proto.T.PHONE_APPS_LIST,
+                "requestId" to "99999999-9999-4999-8999-999999999999", "compact" to true, "profiles" to true,
+                "profileRevision" to revision, "profileWindows" to 1,
+                "profileAccess" to JSONArray().put(JSONObject().put("key", "12").put("kind", "managed")))
+            core.onMessage(request, route, socket)
+            shadowOf(Looper.getMainLooper()).idle()
+            val reply = socket.await(Proto.T.PHONE_APPS)
+            val profile = reply.getJSONArray("profiles").getJSONObject(0)
+            assertEquals("locked", profile.getString("state"))
+            assertFalse(profile.has("apps"))
+        } finally {
+            FixtureProfileEntries.paused = false
+        }
+    }
+
+    @Test
+    fun aTerminalSocketCannotApproveAGrant() = withCore { core ->
+        val socket = Socket()
+        connect(core.link, socket)
+        core.store.putHost(host)
+        val shownHost = requireNotNull(core.link.host)
+        val shownRoute = requireNotNull(core.link.currentTrustedRoute())
+        setLinkField(core.link, "closingOwner", socket)
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+        assertNull("a terminal socket owns no grant", core.store.profileConsent(shownHost))
+        setLinkField(core.link, "closingOwner", null)
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+        assertNotNull(core.store.profileConsent(shownHost))
     }
 
     private val host = Host("mac", "Mac", "mac", "192.0.2.1", 4321, "fp", "token", 0)
@@ -528,7 +619,7 @@ class PhoneAppsDispatchTest {
         setSocket(link, socket)
     }
 
-    private fun setLinkField(link: Link, name: String, value: Any) =
+    private fun setLinkField(link: Link, name: String, value: Any?) =
         Link::class.java.getDeclaredField(name).apply { isAccessible = true }.set(link, value)
 
     private fun setSocket(link: Link, socket: Socket) {

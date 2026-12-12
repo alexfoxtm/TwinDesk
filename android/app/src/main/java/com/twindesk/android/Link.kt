@@ -100,6 +100,10 @@ class Link(
     // Admission and retirement of a Check are serialized on this, so a tap cannot start one on a
     // route tenure that a promotion, fallback or disconnect just retired.
     private val roundTripLock = Any()
+    // A short final queue operation: a socket send verifies the primary tenure and terminal
+    // retirement under this lock, and both of those changes bump the epoch while holding it.
+    private val queueLock = Any()
+    @Volatile private var queueEpoch = 0L
     // On a USB cable: the computer's port reached through adb reverse on this device's 127.0.0.1.
     @Volatile var wired = false; private set
     // USB-only. Loopback is also BLE, embedded and the relay, so a 127.0.0.1 address is not proof.
@@ -119,8 +123,9 @@ class Link(
     // tenure is separate for widget input, even when the socket object is the same.
     @Volatile internal var widgetRouteRevision = Any(); private set
     // The primary socket whose terminal callback arrived but whose queued teardown has not run
-    // yet: it can own no Check any more. Guarded by roundTripLock.
-    private var closingOwner: WebSocket? = null
+    // yet: it can own no Check any more. Written under roundTripLock and read as a volatile
+    // witness by admission and send paths.
+    @Volatile private var closingOwner: WebSocket? = null
     // The primary socket, its tenure and the Doctor's Check change as one transition under
     // roundTripLock. Admission (checkRoundTrip) and terminal callbacks serialize on that same
     // lock, so no tap can start between retiring the old owner and publishing the new one.
@@ -133,6 +138,7 @@ class Link(
                 field = value
                 if (closingOwner !== value) closingOwner = null
                 roundTripCheck.clear()
+                synchronized(queueLock) { queueEpoch++ }
             }
         }
     private data class NetemDial(val route: NetemRoute, val socket: WebSocket, val started: Long) {
@@ -743,6 +749,7 @@ class Link(
             if (webSocket !== ws) return
             closingOwner = webSocket
             roundTripCheck.clear()
+            synchronized(queueLock) { queueEpoch++ }
         }
     }
 
@@ -750,14 +757,16 @@ class Link(
 
     // accepts, plus the socket tenure the route was captured on. A Bluetooth -> Wi-Fi -> Bluetooth
     // round trip can return to the same socket: the socket, id and fingerprint match, but the
-    // tenure does not, so work captured before it must not be queued or published after it.
+    // tenure does not, so work captured before it must not be queued or published after it. A
+    // terminal callback also ends the route at once, before its queued teardown runs.
     internal fun holds(route: TrustedRoute?): Boolean = route != null && route.revision != null &&
-        route.revision === widgetRouteRevision && matches(route) != null
+        route.marker !== closingOwner && route.revision === widgetRouteRevision && matches(route) != null
 
     // Validate the displayed route and run one state change under the same lock that publishes a
-    // new socket tenure, so a handoff cannot land between the check and the write.
+    // new socket tenure, so a handoff or terminal callback cannot land between the check and the
+    // write.
     internal fun <T> onHeldRoute(route: TrustedRoute?, block: () -> T): T? = synchronized(roundTripLock) {
-        if (!holds(route)) null else block()
+        if (route == null || closingOwner === route.marker || !holds(route)) null else block()
     }
 
     internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
@@ -826,6 +835,10 @@ class Link(
     private fun sendOn(w: WebSocket, m: JSONObject): Boolean {
         if (w !== ws || (cableOnly() && !wired)) return false
         if (embedded && (parting || !embeddedMessageAllowed(m, outgoing = true))) return false
+        // Serialization can be long. Capture the session's queue epoch first and revalidate under
+        // queueLock right before the send: a promotion, fallback or terminal callback in between
+        // bumps the epoch, so these bytes never land on the retired socket.
+        val epoch = queueEpoch
         val raw = m.toString()
         val t = m.optString("t")
         val apps = t == Proto.T.PHONE_APPS
@@ -839,7 +852,9 @@ class Link(
             drag -> MirrorDrag.fitsSocket(bytes, w.queueSize())
             else -> true
         }
-        val sent = fitsQueue && w.send(raw)
+        val sent = fitsQueue && synchronized(queueLock) {
+            queueEpoch == epoch && w === ws && w !== closingOwner && w.send(raw)
+        }
         if (apps) {
             val reason = if (sent) "ok" else if (fitsQueue) "socket-rejected" else "queue-budget"
             Log.i("PhoneApps", "Inventory response requestId=${phoneAppsLogId(m)} bytes=$bytes queued=$sent reason=$reason")

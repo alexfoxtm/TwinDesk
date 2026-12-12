@@ -95,6 +95,13 @@ class PhoneAppsRecoveryTest {
         assertTrue(filter(entry("-1", "managed")).isEmpty())
         assertTrue(filter(entry("12", "private")).isEmpty())
         assertTrue("a duplicate authorizes neither kind", filter(entry("12", "managed"), entry("12", "clone")).isEmpty())
+        assertTrue("a malformed duplicate rejects the valid entry in either order",
+            filter(entry("12", "managed"), entry("12", "private")).isEmpty())
+        assertTrue("a malformed duplicate rejects the valid entry in either order",
+            filter(entry("12", "private"), entry("12", "managed")).isEmpty())
+        assertTrue("a missing kind still counts as the same key",
+            filter(entry("12", "managed"), JSONObject().put("key", "12")).isEmpty())
+        assertEquals(mapOf("12" to "managed"), filter(entry("12", "managed")))
         assertTrue("more than eight entries authorize nothing",
             filter(*Array(9) { entry("${it + 1}", "managed") }).isEmpty())
     }
@@ -109,18 +116,12 @@ class PhoneAppsRecoveryTest {
         reads = 0
         assertNull(stableProfileSample(read = { reads++; generation++; rows }, generation = { generation }))
         assertEquals(3, reads)
-    }
 
-    @Test fun aDirtyCheckGetsATrailingRead() {
-        val rows = listOf(ProfileRow("12", "managed", "ready", emptyList()))
-        var dirty = true
-        var reads = 0
-        assertEquals(rows, stableProfileCheck(read = { reads++; dirty = reads == 1; rows }, dirty = { dirty }))
-        assertEquals(2, reads)
-
+        // A retired grant stops the retries before the next read, not after it.
         reads = 0
-        assertNull(stableProfileCheck(read = { reads++; dirty = true; rows }, dirty = { dirty }))
-        assertEquals(3, reads)
+        assertNull(stableProfileSample(read = { reads++; rows }, generation = { generation },
+            authorized = { false }))
+        assertEquals(0, reads)
     }
 
     @Test fun viewerRetriesAreBoundedAndCannotSurviveRevocationOrReplacement() {
