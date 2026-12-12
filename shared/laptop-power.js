@@ -8,8 +8,9 @@
 // One watch belongs to one socket: a resume, a promotion, a replacement, Stop or a close drops it and
 // the phone negotiates again. A pong counts only for a ping this socket sent, and answers are taken in
 // the order those pings went out: a late answer to an older ping never undoes a newer withdrawal or a
-// newer grant (an ordered link can hold a pong longer than the ping interval). Nothing here waits: a
-// ping is never delayed.
+// newer grant (an ordered link can hold a pong longer than the ping interval). A withdrawal clears
+// only the watch: a grant for a later ping already sent still counts. Nothing here waits: a ping is
+// never delayed.
 'use strict';
 
 const P = require('./protocol.js');
@@ -93,7 +94,8 @@ class LaptopPower {
     const out = { ...msg, laptopPowerV: V };
     const w = r.watch;
     if (!w) return out;
-    const sample = this.local.batterySnapshot();
+    // Only this recipient's watch floor applies: another phone's newer watch must not suppress it.
+    const sample = this.local.batterySnapshot(ws);
     if (!sample) return out;
     const now = this._now();
     // A read that started before this watch, an already attached sample, and a stale or future one
@@ -135,21 +137,28 @@ class LaptopPower {
       }
       return true;
     }
-    if (m === undefined || watchOff(m)) this.drop(ws);
+    if (m === undefined || watchOff(m)) this._withdraw(r, ws);
     return true;
   }
 
-  // One socket's watch goes: a close, a resume, a promotion, Stop or a release.
+  // A withdrawal clears the consent and the lease only. Pings already sent stay outstanding, and
+  // the send order stays: a later grant for a newer ping still counts, and an answer to an older
+  // ping is still superseded by the newer one.
+  _withdraw(r, ws) {
+    if (r.watch && this.local && this.local.watchPower) this.local.watchPower(ws, false);
+    r.watch = null;
+    r.seq = 0;
+    r.sampleAt = 0;
+  }
+
+  // One socket's watch and route go: a close, a resume, a promotion, Stop or a release.
   drop(ws) {
     if (!ws) return;
     const r = this._routes.get(ws);
     if (!r) return;
-    if (r.watch && this.local && this.local.watchPower) this.local.watchPower(ws, false);
-    r.watch = null;
+    this._withdraw(r, ws);
     r.pending.length = 0;
     r.lastOrder = 0;
-    r.seq = 0;
-    r.sampleAt = 0;
   }
 
   dropCtx(ctx) {

@@ -241,6 +241,35 @@ const fresh = (level) => ({ level, source: 'battery', charging: false, dischargi
   s.release(ctx);
   assert.deepStrictEqual(local.watches.pop(), [false, undefined], 'Mesh: a release drops it');
 }
+
+// --- Mesh: a socket that times out retires its watch at once -------------------------------------
+{
+  const { Server } = require('../../mac/mesh/server.js');
+  const s = Object.create(Server.prototype);
+  EventEmitter.call(s);
+  Object.assign(s, {
+    sockets: new Set(), clients: new Map(), busyFlags: new Map(), blePorts: new Map(), closed: false,
+    _now: () => clock,
+    _raw(ws, m) { ws.send(JSON.stringify(m)); ws.lastTx = clock; },
+    send(ctx, msg) { this._raw(ctx.ws, msg); ctx.lastTx = ctx.ws.lastTx; },
+  });
+  const local = sampler();
+  s.laptopPower = new LaptopPower({ local, now: () => clock });
+  const sent = [];
+  const ws = { OPEN: 1, readyState: 1, transport: 'ip', address: '10.0.0.2', lastRx: clock, lastTx: 0, lastPing: 0, send: (m) => sent.push(JSON.parse(m)), terminate() { this.readyState = 3; } };
+  const ctx = { ws, alt: null, authed: true, deviceId: 'd1', name: 'Phone', os: P.OS.ANDROID, address: '10.0.0.2', transport: 'ip', lastRx: clock, lastTx: 0, connectedAt: clock };
+  ws.ctx = ctx;
+  s.sockets.add(ctx); s.clients.set('d1', ctx); s.busyFlags.set('d1', true);
+  Q._reset();
+  clock += P.PING_MS; ctx.lastRx = ws.lastRx = clock; s.liveness(clock);
+  const p = sent.filter((m) => m.t === 'ping').pop();
+  s._onMessage(ctx, Buffer.from(JSON.stringify({ t: 'pong', ts: p.ts, laptopWatch: { v: 1, on: true, epoch: E } })), false, ws);
+  assert.deepStrictEqual(local.watches, [[true, clock]]);
+  clock += P.TIMEOUT_MS + 1; // no receive: the socket times out
+  s.liveness(clock);
+  assert.strictEqual(ws.readyState, 3, 'the silent socket was terminated');
+  assert.deepStrictEqual(local.watches.pop(), [false, undefined], 'Mesh: a timeout retires the watch before the close event');
+}
 Q._reset();
 Date.now = realNow;
 console.log('laptop-power-servers: ok');

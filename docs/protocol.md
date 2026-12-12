@@ -113,8 +113,10 @@ for that route and consent, echoed literally. On a matching pong, a missing fiel
 `{v: 1, on: false}` withdraws the watch. The pong's numeric `ts` must equal a ping that socket sent,
 and answers are taken once each, in the order those pings went out: on an ordered link a pong can
 arrive later than the next ping, so a late answer to an older ping never undoes a newer withdrawal or
-a newer grant. The watch belongs to that one socket: a resume, a promotion, a replacement, a release,
-Stop or a close drops it, and the phone negotiates again.
+a newer grant. A withdrawal clears only that watch and its sequence: pings already sent stay
+outstanding, so a grant that answers a later one still counts. The watch belongs to that one socket:
+a resume, a promotion, a replacement, a release, Stop or a close drops it, and the phone negotiates
+again.
 
 While the watch is live, a ping that was due anyway may carry
 `laptopPower {v: 1, epoch, seq, atMs, level, source, charging, discharging}`: a positive safe-integer
@@ -123,13 +125,22 @@ integer level 0–100, `source` `battery` or `ac`, and explicit Booleans. `batte
 `charging: false` and `discharging: true`; `ac` requires `discharging: false`. A sample that is older
 than 75 s, in the future, from before the watch, or already attached is left out, never restamped. A
 read that started before a newer read, an AC/battery source change or a sleep is discarded, so an old
-answer never follows a newer one. The phone checks every field again at
-receipt and before it posts. An older phone ignores the extras, an older Mac sends none, and
-`PROTOCOL_VERSION` does not change.
+answer never follows a newer one. Eligibility is per watching socket: a sample must have started
+after that socket's own watch began, so one phone's newer watch does not suppress another's sample.
+The phone checks every field again at receipt and before it posts. An older phone ignores the extras,
+an older Mac sends none, and `PROTOCOL_VERSION` does not change.
 
 The Mac starts no timer, ping or phone poll for this. It reuses successful Overview and roster
 reads, and adds at most one battery-only read a minute on the existing controls tick while watched.
-A confirmed desktop is never probed again, and the heartbeat is never delayed.
+That tick also refreshes a sample that would expire before the next one, so a quiet client's due ping
+still finds a sample under 75 s old. A confirmed desktop is never probed again, and the heartbeat is
+never delayed.
+
+In Mesh, the Mac's primary heartbeat goes to the selected device's session, and a busy or selected
+link can leave another device's route with no Mac ping at all: it answers the Mac's pings and sends
+its own, but nothing carries `laptopPowerV` to it, so it cannot be offered the watch. The alert is
+then unavailable on that device without any change to the idle cadence: nothing here adds a ping,
+timer or wakeup to reach it, and the phone can still withdraw or revoke its local consent.
 
 ## Input
 

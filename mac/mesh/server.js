@@ -285,7 +285,7 @@ class Server extends EventEmitter {
           if (!ble && ws.readyState === ws.OPEN) {
             const q = Quiet.tick(ws, now, rx, (m) => this._raw(ws, m), this.busyFlags.get(ctx.deviceId) === true);
             if (q.quiet) {
-              if (q.dead) { console.log(`[server] ${ctx.name || ctx.address} silent on a quiet link, closing`); CloseInfo.mark(ws, 'quiet-timeout'); ws.terminate(); }
+              if (q.dead) { console.log(`[server] ${ctx.name || ctx.address} silent on a quiet link, closing`); CloseInfo.mark(ws, 'quiet-timeout'); this.laptopPower?.drop(ws); ws.terminate(); }
               else if (q.ping) { ws.lastPing = now; this._raw(ws, this._ping(ctx, ws, now)); }
               continue;
             }
@@ -297,6 +297,7 @@ class Server extends EventEmitter {
           if (now - rx > timeout) {
             console.log(`[server] ${ctx.name || ctx.address} silent for ${timeout} ms on ${ble ? 'Bluetooth' : ws.address}, closing`);
             CloseInfo.mark(ws, 'silence-timeout');
+            this.laptopPower?.drop(ws); // the route is going: retire its watch now, not at the close event
             ws.terminate();
           } else if (ws.readyState === ws.OPEN && (busy ? now - (ws.lastPing || 0) >= every : now - tx >= every)) {
             // A busy link pings on its own every PING_MS (both ends measure the round trip, which the

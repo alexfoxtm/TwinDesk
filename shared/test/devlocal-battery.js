@@ -41,12 +41,16 @@ ev.emit('dev.state', { can: {}, battery: 400 });
 assert.strictEqual(d.view.battery, undefined);
 d.stop();
 
-// Run Darwin state() and batteryNow() with a controlled clock and no host processes.
-function mac(readings) {
+// Run Darwin state() and batteryNow() with a controlled clock and no host processes. onCommand may
+// answer a command itself (return true) instead of the defaults.
+function mac(readings, onCommand) {
   const mod = {};
   let reads = 0;
   let now = 1_000_000;
+  const cmds = [];
   function execFile(cmd, args, opts, done) {
+    cmds.push([cmd, ...args]);
+    if (onCommand && onCommand(cmd, args, done)) return;
     if (cmd === 'osascript') return done(null, '30');
     if (cmd === 'pmset' && args.join(' ') === '-g batt') {
       const reading = readings[reads++];
@@ -58,7 +62,7 @@ function mac(readings) {
   require('vm').runInNewContext(fs.readFileSync(require.resolve('../devlocal.js'), 'utf8'), {
     module: mod, process: { platform: 'darwin', env: {} }, require: (name) => imports[name], Date: { now: () => now },
   });
-  return { local: new mod.exports.DevLocal(), reads: () => reads, advance: (ms) => { now += ms; } };
+  return { local: new mod.exports.DevLocal(), reads: () => reads, advance: (ms) => { now += ms; }, commands: () => cmds };
 }
 
 (async () => {
@@ -266,6 +270,109 @@ function mac(readings) {
     assert.strictEqual(reads(), 2, 'a pre-watch read does not satisfy the watch');
     assert.strictEqual(local.batterySnapshot().level, 39);
     local.stop();
+  }
+
+  // The parser needs one complete record: an exact internal record (pmset's id is allowed), one
+  // level, and complete, consistent states.
+  const idLine = (n, st = 'discharging', src = 'Battery') => `Now drawing from '${src} Power'\n -InternalBattery-0 (id=4653155)\t${n}%; ${st}; 0:00 remaining present: true`;
+  assert.deepStrictEqual(macPowerSample(idLine(20), 1, 2), { level: 20, source: 'battery', charging: false, discharging: true, startedAt: 1, atMs: 2 }, 'pmset id is allowed');
+  assert.strictEqual(macPowerSample(bat(19).replace('-InternalBattery-0', '-InternalBattery-0-Peripheral'), 1, 2), null, 'a suffixed record is not the internal battery');
+  assert.strictEqual(macPowerSample(bat(19).replace('discharging', 'discharging unknown'), 1, 2), null, 'a suffixed state is ambiguous');
+  assert.strictEqual(macPowerSample(bat(19).replace('discharging', 'charging?'), 1, 2), null, 'a prefixed state is ambiguous');
+  assert.strictEqual(macPowerSample(ac(25, 'AC attached; discharging'), 1, 2), null, 'states that disagree');
+  assert.strictEqual(macPowerSample("Now drawing from 'Battery Power'\n -InternalBattery-0\t95.2%; discharging; 19%; charging;", 1, 2), null, 'a spliced level');
+
+  // The display roster's latch is not the hardware verdict: an inconclusive read is not a desktop,
+  // a later strict sample still advertises, and unknown hardware is retried.
+  {
+    const { local, reads, advance } = mac([[null, "Now drawing from 'Battery Power'"], [new Error('timeout'), '']]);
+    local.batteryNow(); await flush();
+    assert.strictEqual(local.powerSupported(), false, 'nothing strict is known yet');
+    advance(60_000); local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'unknown hardware is retried with a connected phone');
+    local.stop();
+  }
+  {
+    const { local } = mac([[null, "Now drawing from 'Battery Power'"], [null, bat(19)]]);
+    local.batteryNow(); await flush();
+    await local.state();
+    assert.strictEqual(local.powerSupported(), true, 'a strict sample wins over the display latch');
+    local.stop();
+  }
+  {
+    const { local, reads, advance } = mac([[null, "Now drawing from 'AC Power'"]]);
+    await local.state();
+    advance(1);
+    local.batteryNow(); await flush();
+    assert.strictEqual(reads(), 1, 'the roster skips a desktop Overview confirmed');
+  }
+
+  // Eligibility is per recipient: a watch that began after a read waits for its own, while an
+  // earlier watch still gets that read.
+  {
+    const { local, advance } = mac([[null, bat(19)]]);
+    advance(10);
+    local.watchPower('A', true, Date.now());
+    await local.state();
+    advance(10);
+    local.watchPower('B', true, Date.now());
+    assert.ok(local.batterySnapshot('A'), 'an earlier watch still gets the sample');
+    assert.strictEqual(local.batterySnapshot('B'), null, 'a newer watch waits for its own read');
+    local.stop();
+  }
+
+  // A closing owner holds no lease: its route is going, so the tick starts no gap read for it.
+  {
+    const { local, advance, reads } = mac([[null, bat(19)], [null, bat(18)]]);
+    await local.state();
+    const closing = { OPEN: 1, readyState: 2 };
+    local.watchPower(closing, true, Date.now());
+    advance(60_000); local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 1, 'a closing owner holds no lease');
+    local.stop();
+  }
+
+  // The minute tick keeps a watched sample fresh through the next tick: the wire refuses one over
+  // 75 s, so a quiet client's due ping must not find a sample about to expire.
+  {
+    const { local, advance, reads } = mac([[null, bat(30)], [null, bat(29)], [null, bat(28)]]);
+    await local.state();
+    local.watchPower('A', true, Date.now());
+    advance(60_000); local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'a sample that would expire before the next tick is refreshed');
+    advance(60_000); local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 3, 'and again at the next tick');
+    local.stop();
+  }
+
+  // The Mesh manager adapter dispatches restart and shutdown through the real power(act) method,
+  // before and after a reading. The sample field must never share the method's name.
+  {
+    const { onHub } = require('../mesh-mgr.js');
+    const { local, commands } = mac([[null, bat(19)]], (cmd, args, done) => {
+      if (cmd !== 'osascript') return false;
+      done(null, /restart|shut down/.test(args[1] || '') ? '' : '30');
+      return true;
+    });
+    const replies = [];
+    const bus = { on() {}, onPeer() {}, connectedIds: () => ['A'], send: (_id, msg) => replies.push(msg.ok) };
+    const hub = { bus, sessions: new Map(), peers: () => [{ id: 'A', name: 'A', os: 'mac', connected: true }] };
+    const settings = () => ({ mgr: { on: true, grants: { A: { power: true } } } });
+    const mgr = onHub({ hub, mesh: { peers: () => [] }, selfId: 'B', name: () => 'B', settings, save() {}, devLocal: local, onChange() {} });
+    mgr.by.set('A', { mgr: true });
+    const queued = [];
+    const realSetTimeout = global.setTimeout;
+    global.setTimeout = (cb, ms) => { assert.strictEqual(ms, 1500); queued.push(cb); return 0; };
+    try {
+      await mgr._heardCmd({ do: 'restart', rid: 'r1' }, 'A');
+      await local.state(); // a reading between the two actions
+      await mgr._heardCmd({ do: 'shutdown', rid: 'r2' }, 'A');
+    } finally { global.setTimeout = realSetTimeout; }
+    assert.deepStrictEqual(replies, [true, true], 'both actions were acknowledged');
+    for (const go of queued.splice(0)) await go();
+    assert.strictEqual(typeof local.power, 'function', 'power(act) is still the method');
+    const ran = commands().filter((c) => /restart|shut down/.test(c[2] || ''));
+    assert.deepStrictEqual(ran.map((c) => c[2]), ['tell application "System Events" to restart', 'tell application "System Events" to shut down'], 'both actions ran');
   }
 
   console.log('devlocal-battery: ok');
