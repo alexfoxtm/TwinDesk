@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // A laptop's battery in dev.state (shared/devlocal.js, shared/devctl.js): Linux's power_supply files
-// (a mouse's battery isn't the computer's), the range, and what dev.state keeps of it.
+// (a mouse's battery isn't the computer's), Mac read failures, the range, and what dev.state keeps of it.
 // Run with: node shared/test/devlocal-battery.js
 'use strict';
 
@@ -39,4 +39,42 @@ assert.strictEqual(d.view.charging, true);
 ev.emit('dev.state', { can: {}, battery: 400 });
 assert.strictEqual(d.view.battery, undefined);
 d.stop();
-console.log('devlocal-battery: ok');
+
+// Run the real Darwin state() path without probing the host or starting any processes.
+function mac(readings) {
+  const mod = {};
+  let reads = 0;
+  function execFile(cmd, args, opts, done) {
+    if (cmd === 'osascript') return done(null, '30');
+    if (cmd === 'pmset' && args.join(' ') === '-g batt') return done(...readings[reads++]);
+    throw new Error('Unexpected command: ' + cmd);
+  }
+  const imports = { child_process: { execFile }, fs: { existsSync: () => false, statSync: () => ({ isFile: () => false }) }, path };
+  require('vm').runInNewContext(fs.readFileSync(require.resolve('../devlocal.js'), 'utf8'), {
+    module: mod, process: { platform: 'darwin', env: {} }, require: (name) => imports[name],
+  });
+  return { local: new mod.exports.DevLocal(), reads: () => reads };
+}
+
+(async () => {
+  const sample = (n) => `Now drawing from 'Battery Power'\n -InternalBattery-0\t${n}%; discharging;`;
+  for (const partial of ['', sample(19)]) {
+    const { local, reads } = mac([[null, sample(21)], [new Error('timeout'), partial], [null, sample(14)]]);
+    const first = await local.state();
+    assert.deepStrictEqual([first.battery, first.charging], [21, false]);
+    const failed = await local.state();
+    assert.ok(!('battery' in failed) && !('charging' in failed), 'ignore even parseable output on failure');
+    assert.strictEqual(reads(), 2, 'no immediate retry');
+    const next = await local.state();
+    assert.deepStrictEqual([next.battery, next.charging], [14, false], 'the next read recovers');
+    assert.strictEqual(reads(), 3);
+  }
+
+  const desktop = mac([[null, "Now drawing from 'AC Power'"]]);
+  for (let i = 0; i < 2; i++) {
+    const state = await desktop.local.state();
+    assert.ok(!('battery' in state) && !('charging' in state));
+  }
+  assert.strictEqual(desktop.reads(), 1, 'a successful desktop read is cached');
+  console.log('devlocal-battery: ok');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
