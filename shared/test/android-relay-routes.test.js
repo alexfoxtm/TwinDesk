@@ -303,8 +303,14 @@ test('the Android screen relay stays independent of diagnostic log sharing', () 
   }
   const protocol = read('shared', 'protocol.js');
   assert.match(protocol, /PHONE_DBG:\s*'phone\.dbg'/);
-  const phoneInfo = read('android', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android', 'PhoneInfo.kt');
-  assert.match(phoneInfo, /debug\.log/);
+  assert.match(protocol, /PHONE_DBG_GRANT:\s*'phone\.dbg\.grant'/);
+  // The phone's log is authorized by the live grant DebugLog.kt publishes on the primary socket,
+  // not by a phone.info capability: caps carries only what an older computer can act on, and a
+  // legacy advertisement alone cannot authorize a read (shared/test/phone-debug.test.js).
+  const android = (...p) => read('android', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android', ...p);
+  assert.doesNotMatch(android('PhoneInfo.kt'), /debug\.log/);
+  assert.match(android('DebugLog.kt'), /PHONE_DBG_GRANT/);
+  assert.match(android('DebugLog.kt'), /fun onRequest\(/);
   assert.strictEqual(T.PHONE_SCREENS, 'phone.screens');
 });
 
