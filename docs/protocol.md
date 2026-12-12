@@ -120,14 +120,15 @@ and Shift. These messages are ordered and fenced with pointer movement on tdv2, 
 key events. If the driver does not advertise the capability, the receiver leaves the return edge
 ungated so older peers cannot trap the pointer.
 
-The receiver uses those bits for the return through the portal it came through, never to shorten an
-ordinary edge. A portal return with a modifier still held crosses without resistance lag, and after
-8 pt of inward travel the same portal may settle after 40 ms (`min(cooldown, 0.04)`) instead of the
-full cooldown, while another edge or an outward flick stays guarded. The settle follows the arrival
-side and inward travel; it does not depend on the bits. An ordinary edge keeps the full cooldown and
-its own resistance whatever the bits. The bits are applied from the driver's watch snapshot after
-the accept, not from the take, so a modifier released while the accept was in flight is not applied
-to the return. Multi-device checks that chord on the Mac's physical keyboard, or asks the driver
+An ordinary edge keeps the initial modifier bits from a compatible driver, the full cooldown
+and its configured resistance. For a Direct portal, the receiver waits for the driver's first
+`k.mod` snapshot after acceptance before using a held modifier to bypass resistance. This
+keeps a key released during placement from speeding up the return.
+
+After at least 8 points of inward travel, an explicit portal on the arrival side can reopen
+after 40 ms, or sooner if the configured cooldown is shorter. Other edges and outward flicks
+remain guarded. A portal with a required chord still checks that chord.
+Multi-device checks that chord on the Mac's physical keyboard, or asks the driver
 (`kvm.portal.check` / `kvm.portal.chord`), instead of streaming modifier state.
 
 That's simple and reliable, but TCP delivers bytes strictly in order. On Wi-Fi:
