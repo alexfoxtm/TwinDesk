@@ -495,7 +495,11 @@ class Kvm extends EventEmitter {
     this.lane.reset(this.route);
     this._setMode('driving', '');
     this.input.releaseAll();
-    const take = { t: P.T.KVM_TAKE, route: this.route, mouse: !!fields.mouse, keyboard: !!k.keyboard, crossingModifierV1: true, crossingFlags: fields.crossingFlags || 0, ...fields.where };
+    // A portal's way back is gated by the post-accept watch, never by the bits held at crossing
+    // time: the key can be released while the placement is in flight, and a receiver without the
+    // pending snapshot would apply the stale bit to its return arm. Ordinary edges keep their bits.
+    const crossingFlags = fields.where && fields.where.portal ? 0 : fields.crossingFlags || 0;
+    const take = { t: P.T.KVM_TAKE, route: this.route, mouse: !!fields.mouse, keyboard: !!k.keyboard, crossingModifierV1: true, crossingFlags, ...fields.where };
     const plan = fields.paths && fields.paths.length ? this.fileSend.planDrag(fields.paths) : null;
     if (plan) take.drag = { count: plan.items.length };
     this._drive(take);

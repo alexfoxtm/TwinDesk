@@ -114,8 +114,10 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
   await tick();
   assert.equal(A.kvm.mode, 'driving');
   assert.equal(B.kvm.mode, 'driven');
-  assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 1,
-    'KVM_TAKE carries the crossing modifiers held on the driver');
+  assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 0,
+    'a portal take asserts no held bits, so an older receiver cannot apply a key released during placement');
+  assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingModifierV1, true,
+    'the portal take still advertises the post-accept watch');
   assert.equal(A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length, watchesBeforeHold + 1,
     'the accept starts the driver watch');
   assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0, pending: true },
@@ -186,6 +188,8 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
     await tick();
     assert.equal(B.kvm.mode, 'driven');
+    assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 0,
+      'the portal take carries no held bits to a receiver that predates the watch');
     assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0, pending: true },
       'the take bits are not trusted before the accept watch snapshot, but the stop stays armed');
     assert.ok(accept, 'the accept was withheld');
