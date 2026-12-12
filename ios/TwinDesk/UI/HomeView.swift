@@ -598,7 +598,7 @@ struct ConnectionView: View {
     }
 }
 
-// The system Camera app opens the original TwinDesk. Keep the QR payload inside this copy.
+// The in-app scanner uses the same pairing handler as links opened by Camera.
 private struct PairScanButton: View {
     @EnvironmentObject var core: Core
     @State private var showing = false

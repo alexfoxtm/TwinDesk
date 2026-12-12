@@ -25,16 +25,16 @@ rl.on('line', (l) => { if (wait) { const w = wait; wait = null; w(JSON.parse(l))
 const next = () => new Promise((r) => (lines.length ? r(lines.shift()) : (wait = r)));
 (async () => {
   const req = await next();
-  if (req.op === 'info') out({ ev: 'info', anyIpa: false, anisette: 'https://a.example', version: '1' });
+  if (req.op === 'info') out({ ev: 'info', twindeskId: 'io.github.alexfoxtm.twindesk.ios', anyIpa: false, anisette: 'https://a.example', version: '1' });
   else if (req.op === 'devices') out({ ev: 'devices', devices: [{ udid: '${UDID}', name: 'An iPhone', usb: false, ip: '' }] });
-  else if (req.op === 'apps') out({ ev: 'apps', apps: [{ bundleId: 'com.twindesk.ios.ABCDEF1234', name: 'TwinDesk', version: '3.0.0', team: 'ABCDEF1234', teamName: 'T', expires: ${Math.floor(Date.now() / 1000) + 5 * 86400} }] });
+  else if (req.op === 'apps') out({ ev: 'apps', apps: [{ bundleId: 'com.twindesk.ios', expires: 1 }, { bundleId: 'com.twindesk.ios.ABCDEF1234', expires: 1 }, { bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', version: '3.0.0', team: 'ABCDEF1234', teamName: 'T', expires: ${Math.floor(Date.now() / 1000) + 5 * 86400} }] });
   else if (req.sealed) {
     out({ ev: 'key', pub: 'aGVscGVy' });
     const first = await next();
     if (!first.pub || !first.box) return out({ ev: 'error', kind: 'other', message: 'no box' });
     out({ ev: 'step', step: 'sign' });
     out({ ev: 'state', box: 'c2VhbGVk' });
-    out({ ev: 'done', expires: 99, bundleId: 'com.twindesk.ios.ABCDEF1234', device: 'An iPhone' });
+    out({ ev: 'done', expires: 99, bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', device: 'An iPhone' });
   } else if (req.refresh_all) {
     out({ ev: 'step', step: 'profile' });
     for (const a of req.refresh_all) out({ ev: 'item', bundleId: a.bundle, status: 'profile' });
@@ -79,8 +79,18 @@ const until = async (what, fn) => {
   assert.deepStrictEqual(cleanState({ a: 'b' }), { a: 'b' });
   assert.strictEqual(stateFacts({ xcode_token: 't', xcode_token_expiry: '1' }).signedIn, false);
 
+  // A helper left by a prior build would still download the original app.
+  let r = rig({ on: false });
+  r.sign._once = async () => ({ ev: 'info', anyIpa: true });
+  r.sign._look = r.sign._release = () => {};
+  r.sign.setCfg({ on: true });
+  r.sign._boot();
+  await new Promise(setImmediate);
+  assert.strictEqual(r.sign.view.appleReady, false);
+  r.sign.close();
+
   // What it finds
-  let r = rig();
+  r = rig();
   await until('the device and its apps', () => r.sign.view.apps.length === 1);
   assert.strictEqual(r.sign.view.udid, UDID);
   assert.strictEqual(r.sign.view.apps[0].twindesk, true);
@@ -237,7 +247,7 @@ const until = async (what, fn) => {
   r.sign._start = (run, req) => reqs2.push(req);
   r.sign.kept[UDID] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   r.sign.refreshKept();
-  assert.strictEqual(reqs2[0].profile_only, 'com.twindesk.ios.ABCDEF1234');
+  assert.strictEqual(reqs2[0].profile_only, 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234');
   // Another app without its IPA: refreshed with new profiles only, no download, no TwinDesk
   r.sign.info.anyIpa = true;
   r.sign.apps[UDID].push({ bundleId: 'com.example.App', name: 'App', expires: 1, twindesk: false });
@@ -246,6 +256,11 @@ const until = async (what, fn) => {
   assert.ok(reqs2[1].no_ipa === true && !reqs2[1].ipa && !reqs2[1].twindesk_ipa && !reqs2[1].save_ipa);
   r.sign.refreshApp('com.not.there');
   assert.strictEqual(reqs2.length, 2, 'only an app that is on the device');
+  const manual = path.join(dir, 'third-party.ipa');
+  fs.writeFileSync(manual, 'fixture');
+  r.sign.setIpa(manual);
+  r.sign.refreshKept();
+  assert.strictEqual(reqs2[2].ipa, fs.realpathSync(manual));
   r.sign.close();
 
   // Refresh all: one run for every app (TwinDesk with its IPA, others with theirs when kept)
@@ -263,7 +278,7 @@ const until = async (what, fn) => {
   r.sign.refreshAll();
   assert.strictEqual(reqs3.length, 1, 'one run, not one per app');
   assert.deepStrictEqual(reqs3[0].req.refresh_all, [
-    { bundle: 'com.twindesk.ios.ABCDEF1234', twindesk: true },
+    { bundle: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', twindesk: true },
     { bundle: 'com.example.Kept', ipa: path.join(cacheDir, 'com.example.Kept.ipa') },
     { bundle: 'com.example.Bare' },
   ]);
@@ -271,7 +286,7 @@ const until = async (what, fn) => {
   // Without other-IPA installs: TwinDesk only
   r.sign.info.anyIpa = false;
   r.sign.refreshAll();
-  assert.deepStrictEqual(reqs3[1].req.refresh_all.map((a) => a.bundle), ['com.twindesk.ios.ABCDEF1234']);
+  assert.deepStrictEqual(reqs3[1].req.refresh_all.map((a) => a.bundle), ['io.github.alexfoxtm.twindesk.ios.ABCDEF1234']);
   r.sign.info.anyIpa = true;
   // The run itself, with the stand-in helper: each app's progress, then how it all went
   r.sign._start = start0;
@@ -296,7 +311,7 @@ const until = async (what, fn) => {
   await r.sign._phoneStart({ all: true });
   assert.strictEqual(reqs4[0].run.from, 'phone');
   assert.strictEqual(reqs4[0].req.sealed, true);
-  assert.deepStrictEqual(reqs4[0].req.refresh_all.map((a) => a.bundle), ['com.twindesk.ios.ABCDEF1234']);
+  assert.deepStrictEqual(reqs4[0].req.refresh_all.map((a) => a.bundle), ['io.github.alexfoxtm.twindesk.ios.ABCDEF1234']);
   r.sign.close();
 
   // Automatic refresh with several apps due: one Refresh all

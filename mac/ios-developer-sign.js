@@ -8,11 +8,11 @@ const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const { DEVELOPER_APP: APP } = require('../shared/iossign.js');
 const { compare, parse } = require('../shared/updates.js');
 
 const TEAM = '5H4D7574Z4';
 const IDENTITY = '80F731EE19E02914C4634D57E8F7B1ADDDD63FD2';
-const APP = 'com.twindesk.ios';
 const VERSION = /^\d+(?:\.\d+){0,3}$/;
 const EXTENSIONS = [APP + '.broadcast', APP + '.share'];
 const UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;

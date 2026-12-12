@@ -316,7 +316,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.twindesk.ios.share;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexfoxtm.twindesk.ios.share;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -333,7 +333,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.twindesk.ios.share;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexfoxtm.twindesk.ios.share;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -418,7 +418,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.twindesk.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexfoxtm.twindesk.ios;
 				PRODUCT_NAME = TwinDesk;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -436,7 +436,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.twindesk.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexfoxtm.twindesk.ios;
 				PRODUCT_NAME = TwinDesk;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -453,7 +453,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.twindesk.ios.broadcast;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexfoxtm.twindesk.ios.broadcast;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -470,7 +470,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.twindesk.ios.broadcast;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexfoxtm.twindesk.ios.broadcast;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";

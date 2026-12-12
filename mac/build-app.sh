@@ -94,6 +94,7 @@ if [ -n "${TWINDESK_IOS_DEVELOPER_IPA:-}" ]; then
   esac
   mkdir -p "$STAGE/mac/ios-developer"
   cp "$TWINDESK_IOS_DEVELOPER_IPA" "$STAGE/mac/ios-developer/TwinDesk.ipa"
+  node ios-developer-sign.js --verify "$STAGE/mac/ios-developer/TwinDesk.ipa"
 fi
 cp "$ROOT"/mac-helper/.build/release/twindesk-gmessages "$ROOT"/mac-helper/.build/release/twindesk-gmessages-transport "$ROOT"/mac-helper/.build/release/twindesk-network "$STAGE/mac-helper/.build/release/"
 cp "$ROOT"/mac-helper/.build/embedded-network/TwinDeskNetworkNotices.txt "$STAGE/mac/"

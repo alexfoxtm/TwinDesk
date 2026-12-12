@@ -27,7 +27,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: TwinDesk
-        PRODUCT_BUNDLE_IDENTIFIER: com.twindesk.ios
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alexfoxtm.twindesk.ios
         GENERATE_INFOPLIST_FILE: "YES"
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
   Broadcast:
@@ -36,7 +36,7 @@ targets:
     sources: [Broadcast]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.twindesk.ios.broadcast
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alexfoxtm.twindesk.ios.broadcast
         INFOPLIST_FILE: Broadcast/Info.plist
         GENERATE_INFOPLIST_FILE: "YES"
         SKIP_INSTALL: "YES"
@@ -46,7 +46,7 @@ targets:
     sources: [Share]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.twindesk.ios.share
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alexfoxtm.twindesk.ios.share
         INFOPLIST_FILE: Share/Info.plist
         GENERATE_INFOPLIST_FILE: "YES"
         SKIP_INSTALL: "YES"

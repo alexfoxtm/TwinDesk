@@ -196,14 +196,39 @@ function checkInfoPlist(file, source) {
   } catch (err) {
     return [problem(file, err.line, err.message)];
   }
-  // Only the original app should receive Camera's twindesk:// links.
-  const dict = root.children[0]?.children[0];
-  if (root.children.length !== 1 || root.children[0].name !== 'plist' || dict?.name !== 'dict') {
+  const app = root.children[0]?.children[0];
+  if (root.children.length !== 1 || root.children[0].name !== 'plist' || app?.name !== 'dict') {
     return [problem(file, null, 'expected an app plist dictionary')];
   }
-  return elements(dict)
-    .filter((entry) => entry.name === 'key' && ['CFBundleURLTypes', 'CFBundleURLSchemes'].includes(entry.text.trim()))
-    .map((entry) => problem(file, entry.line, 'TwinDesk Alt must not register URL schemes'));
+  const problems = [];
+  let found = 0;
+  const types = app.children.findIndex(entry => entry.name === 'key' && entry.text.trim() === 'CFBundleURLTypes');
+  if (types < 0 || app.children[types + 1]?.name !== 'array') return [problem(file, null, 'missing CFBundleURLTypes array')];
+  for (const dict of app.children[types + 1].children) {
+    if (localName(dict.name) !== 'dict') continue;
+    for (let i = 0; i < dict.children.length; i++) {
+      const child = dict.children[i];
+      if (localName(child.name) !== 'key' || child.text.trim() !== 'CFBundleURLSchemes') continue;
+      const next = dict.children[i + 1];
+      if (!next || localName(next.name) !== 'array') {
+        problems.push(problem(file, child.line, 'CFBundleURLSchemes is not followed by an array'));
+        continue;
+      }
+      for (const entry of next.children) {
+        if (localName(entry.name) !== 'string') {
+          problems.push(problem(file, entry.line, 'CFBundleURLSchemes contains a non-string'));
+          continue;
+        }
+        found++;
+        const scheme = normalise(entry.text);
+        if (scheme !== FORK_SCHEME) {
+          problems.push(problem(file, entry.line, `registers scheme ${JSON.stringify(entry.text.trim())}`));
+        }
+      }
+    }
+  }
+  if (found !== 1) problems.push(problem(file, null, 'expected exactly one pairing scheme'));
+  return unique(problems);
 }
 
 // ---------------------------------------------------------------- the files
@@ -250,9 +275,9 @@ if (require.main === module) {
   const project = read('ios/project.yml');
   const base = 'io.github.alexfoxtm.twindesk.ios';
   for (const [target, suffix, label] of [
-    ['TwinDesk', '', 'TwinDesk Alt'],
-    ['Share', '.share', 'TwinDesk Alt · Send to Computer'],
-    ['Broadcast', '.broadcast', 'TwinDesk Alt · Broadcast'],
+    ['TwinDesk', '', 'TwinDesk'],
+    ['Share', '.share', 'Send to Computer'],
+    ['Broadcast', '.broadcast', 'TwinDesk'],
   ]) {
     const block = project.split(`\n  ${target}:\n`)[1].split(/\n  \w+:/)[0];
     assert.strictEqual(block.match(/^ +PRODUCT_BUNDLE_IDENTIFIER: (.+)$/m)[1], base + suffix);
@@ -260,23 +285,30 @@ if (require.main === module) {
     assert.strictEqual(plist.match(/<key>CFBundleDisplayName<\/key>\s*<string>([^<]+)<\/string>/)[1], label);
     assert.match(plist, /<key>CFBundleIdentifier<\/key>\s*<string>\$\(PRODUCT_BUNDLE_IDENTIFIER\)<\/string>/);
   }
+  const provision = read('mac/ios-provision/project.yml');
+  const xcode = read('mac/ios-provision/TwinDeskProvision.xcodeproj/project.pbxproj');
+  const expected = [base, base + '.broadcast', base + '.share'];
+  assert.deepStrictEqual([...provision.matchAll(/PRODUCT_BUNDLE_IDENTIFIER: (.+)/g)].map(m => m[1]).sort(), expected);
+  assert.deepStrictEqual([...xcode.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);/g)].map(m => m[1]).sort(), [...expected, ...expected].sort());
   for (const [sender, receiver, port] of [['Broadcast/SampleHandler', 'Mirror', 47832], ['Share/ShareViewController', 'ShareIn', 47833]]) {
     assert.ok(read(`ios/${sender}.swift`).includes(`NWConnection(host: "127.0.0.1", port: ${port}, using: .tcp)`));
     const listener = read(`ios/TwinDesk/Core/${receiver}.swift`);
     assert.ok(listener.includes(`static let port: UInt16 = ${port}`));
     assert.ok(listener.includes('requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!)'));
   }
+  assert.ok(read('ios/TwinDesk/App/TwinDeskApp.swift').includes('.onOpenURL { core.openURL($0) }'));
+  assert.ok(read('ios/TwinDesk/Core/Core.swift').includes('guard url.scheme == "twindesk", url.host == "pair"'));
   const home = read('ios/TwinDesk/UI/HomeView.swift');
   assert.match(home, /guard showing, core\.openURL\(url\) else/);
   assert.match(home, /url\.scheme == "twindesk", url\.host == "pair" else \{ continue \}/);
   assert.ok(home.includes('core.pairAddress(trimmedAddress)'));
 
-  // Android still registers the pairing scheme. Alt must leave it to the original.
+  // Reject extra schemes and missing registration.
   mustFail('12 android MacShare', check('android/app/src/main/AndroidManifest.xml', insertAfter(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', "\n                <data android:scheme='MacShare' />")));
   mustFail('12 android intent-filter package', check('android/app/src/main/AndroidManifest.xml', insertAfter(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', '\n                <data android:scheme="package" />')));
   mustFail('12 android removed', check('android/app/src/main/AndroidManifest.xml', replaceOnce(androidSrc, '<data android:scheme="twindesk" android:host="pair" />', '')));
-  mustFail('Alt claims the original scheme', check('ios/TwinDesk/Info.plist', insertAfter(plistSrc, '<dict>',
-    '<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>twindesk</string></array></dict></array>')));
+  mustFail('12 plist added', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '<string>\n\t\t\t\tMACSHARE\n\t\t\t</string>')));
+  mustFail('12 plist removed', check('ios/TwinDesk/Info.plist', replaceOnce(plistSrc, '<string>twindesk</string>', '')));
 
   // A file that does not parse fails with its file name, and is not skipped.
   const PARSE_ERRORS = [

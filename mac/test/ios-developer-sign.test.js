@@ -104,7 +104,7 @@ async function fixture(t) {
       for (const [i, bundle] of bundles.entries()) {
         await fs.mkdir(bundle, { recursive: true });
         await fs.writeFile(path.join(bundle, 'Info.plist'), JSON.stringify({
-          CFBundleIdentifier: ids[i], CFBundleShortVersionString: f.version ?? '3.2.1', ...(f.build ? { CFBundleVersion: f.build } : {}), UIDeviceFamily: [1, 2],
+          CFBundleIdentifier: f.ipaIds?.[i] ?? ids[i], CFBundleShortVersionString: f.version ?? '3.2.1', ...(f.build ? { CFBundleVersion: f.build } : {}), UIDeviceFamily: [1, 2],
         }));
       }
     }
@@ -127,7 +127,8 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
   assert.equal(receipt.expires, f.ends);
   assert.equal(receipt.team, TEAM);
   assert.equal(receipt.identity, IDENTITY);
-  assert.equal(receipt.components.length, 3);
+  assert.equal(receipt.bundleId, 'io.github.alexfoxtm.twindesk.ios');
+  assert.deepEqual(receipt.components.map(c => c.bundleId), ids);
   const signs = f.calls.filter((c) => c[0] === '/usr/bin/codesign' && c.includes('--sign'));
   assert.equal(signs.length, 3);
   assert.ok(signs.every((c) => c[c.indexOf('--sign') + 1] === IDENTITY));
@@ -443,6 +444,31 @@ test('profile-only renewal runs within cfg.days or on Refresh now and never bloc
   await assert.rejects(developer.install(target, controller.signal), { name: 'AbortError' });
 });
 
+test('a legacy or unidentified receipt cannot establish a fork install or set its renewal floor', async (t) => {
+  const f = await fixture(t);
+  f.version = '3.3.4';
+  f.build = '159';
+  const original = 'com.twindesk.ios';
+  const stale = { bundleId: original, version: f.version, build: f.build, expires: f.ends };
+  let cfg = { on: false, mode: 'developer', localDevice: IPAD, localInstalls: { [IPAD]: stale } };
+  const sign = f.service = new IosSign({ link: new EventEmitter(), developer: f.developer, cfg: () => cfg,
+    setCfg: (patch) => { cfg = { ...cfg, ...patch }; } });
+  cfg.on = true;
+  sign.devices = [target];
+  for (const bundleId of [original, undefined]) {
+    cfg.localInstalls[IPAD] = { ...stale, bundleId };
+    assert.equal(sign.view.devices[0].installed, false);
+    sign._auto();
+    assert.equal(sign.devJob, undefined);
+  }
+  cfg.localInstalls[IPAD] = { ...stale, expires: f.ends + 86400 * 7 };
+  f.apps = () => [{ bundleIdentifier: APP, version: f.version, bundleVersion: f.build }];
+  await sign._look();
+  assert.equal((await sign.devJob.promise).bundleId, APP, 'matching version and build cannot preserve an original receipt');
+  assert.equal(cfg.localInstalls[IPAD].expires, f.ends);
+  assert.ok(f.calls.filter(c => c[4] === 'apps').every(c => c.includes(`bundleIdentifier == "${APP}"`)));
+});
+
 test('automatic developer refresh refuses a stale IPA after receipt loss and honors a joined manual request', async (t) => {
   const f = await fixture(t);
   f.version = '3.3.4';
@@ -452,7 +478,7 @@ test('automatic developer refresh refuses a stale IPA after receipt loss and hon
   const developer = create({ exec: f.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
     renewer: { async renew() { renewals++; return { state: 'failed' }; } } });
   let cfg = { on: false, mode: 'developer', localDevice: IPAD, auto: true,
-    localInstalls: { [IPAD]: { version: f.version, build: f.build, expires: f.ends } } };
+    localInstalls: { [IPAD]: { bundleId: APP, version: f.version, build: f.build, expires: f.ends } } };
   const sign = new IosSign({ link: new EventEmitter(), developer, cfg: () => cfg,
     setCfg: (x) => { cfg = { ...cfg, ...x }; } });
   f.service = sign;
@@ -467,7 +493,7 @@ test('automatic developer refresh refuses a stale IPA after receipt loss and hon
   assert.match(sign.view.devices[0].result.error.message, /older/);
 
   // An older receipt without a build survives the scan. It cannot vouch for the device.
-  const legacy = { version: f.version, expires: f.ends - 1 };
+  const legacy = { bundleId: APP, version: f.version, expires: f.ends - 1 };
   cfg.localInstalls = { [IPAD]: legacy };
   sign.tried.clear();
   sign._auto();
@@ -494,7 +520,11 @@ test('automatic developer refresh compares one unpacked copy to fresh device ver
     renewer: { async renew() { renewals++; f.build = '1'; return { state: 'current' }; } } });
   f.version = '3.3.4';
   f.build = '155';
-  for (const app of [null, { ...installed, bundleVersion: undefined }, { ...installed, bundleVersion: '155x' },
+  f.ipaIds = ids.map(id => id.replace(APP, 'com.twindesk.ios'));
+  f.apps = () => [installed];
+  await assert.rejects(developer.install(target, signal, automatic), /app IDs are invalid/);
+  f.ipaIds = ids;
+  for (const app of [null, { ...installed, bundleIdentifier: 'com.twindesk.ios' }, { ...installed, bundleVersion: undefined }, { ...installed, bundleVersion: '155x' },
     { ...installed, version: '3.3.4-beta' }, { ...installed, version: '3.10', bundleVersion: '1' },
     { ...installed, version: '9007199254740992' }]) {
     f.apps = () => app ? [app] : [];
@@ -545,7 +575,7 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   const second = { udid: other, coreId: 'CCC00000-1000-4000-8000-000000000000', klass: 'iPad', name: 'Second' };
   const at = (days) => Math.floor(now / 1000) + days * 86400;
   let cfg = { on: true, mode: 'developer', localDevice: IPAD, auto: true,
-    localInstalls: { [IPAD]: { expires: at(4) }, [other]: { expires: at(3.5) } } };
+    localInstalls: { [IPAD]: { bundleId: APP, expires: at(4) }, [other]: { bundleId: APP, expires: at(3.5) } } };
   const installs = [];
   const developer = { bundled: () => true, list: async () => [], storedInfo: () => ({ kind: 'stored', version: '3.2.1', valid: true }),
     async install(d, s, opts) {
@@ -1073,7 +1103,7 @@ test('guarded automatic renewal: pinned arguments, profiles moved aside, fresh p
 test('guarded automatic renewal restores the moved profiles on failure, abort, bad profiles or a new certificate', async (t) => {
   const NEW = 'B'.repeat(40);
   const cases = {
-    failure: async () => { throw Object.assign(new Error('Command failed'), { code: 65, stdout: 'error: No profiles for com.twindesk.ios' }); },
+    failure: async () => { throw Object.assign(new Error('Command failed'), { code: 65, stdout: 'error: No profiles for io.github.alexfoxtm.twindesk.ios' }); },
     'no device': async (rig) => { await rig.fresh({ ProvisionedDevices: [IPHONE] }); return { stdout: '' }; },
     'other certificate': async (rig) => { await rig.fresh({ DeveloperCertificates: '<array><data>YQ==</data></array>' }); return { stdout: '' }; },
     'new certificate': async (rig) => {
@@ -1281,11 +1311,11 @@ test('no receipt: the selected paired iPad with TwinDesk installed arms automati
   assert.equal(await fires(), 1, 'armed again on the next scan of the same pairing');
 
   // A receipt of an install made here keeps priority.
-  cfg = { ...cfg, localInstalls: { [IPAD]: { expires: expiry + 30 * 86400 } } };
+  cfg = { ...cfg, localInstalls: { [IPAD]: { bundleId: APP, expires: expiry + 30 * 86400 } } };
   assert.equal(await fires(), 0, 'a later receipt wins over the cached profiles');
   assert.equal(lines.at(-1), `[ios-developer] automatic refresh armed for ${IPAD} from install receipt: `
     + 'profiles until 2027-01-02T11:43:35.000Z, due 2026-12-30T11:43:35.000Z (3 days before), retry every 6 h');
-  cfg = { ...cfg, localInstalls: { [IPAD]: { expires: expiry - 86400, version: '3.2.1' } } };
+  cfg = { ...cfg, localInstalls: { [IPAD]: { bundleId: APP, expires: expiry - 86400, version: '3.2.1' } } };
   assert.equal(await fires(), 1);
   assert.equal(installs.at(-1).minExpiry, expiry - 86400, 'the receipt still sets the floor');
   assert.equal(lines.at(-1), `${prefix} (install receipt): failed: Connect or unlock the iPad`);
@@ -1362,7 +1392,7 @@ test('a saved install receipt logs its arming once: the actual expiry, due time 
     profileExpiry: async (u) => { reads.push(u); return expiry + 86400; },
     install: async (d, s, opts) => { installs.push(opts); return null; },
   };
-  let cfg = { on: true, mode: 'developer', localDevice: IPAD, auto: true, localInstalls: { [IPAD]: { expires: expiry, version: '3.2.1' } } };
+  let cfg = { on: true, mode: 'developer', localDevice: IPAD, auto: true, localInstalls: { [IPAD]: { bundleId: APP, expires: expiry, version: '3.2.1' } } };
   const lines = [];
   const link = Object.assign(new EventEmitter(), { send() {} });
   const sign = new IosSign({ link, developer, log: (l) => lines.push(l), cfg: () => cfg, setCfg: (x) => { cfg = { ...cfg, ...x }; } });
@@ -1670,7 +1700,7 @@ test('late inventory, active jobs and queued work cannot cross removal, re-add o
 
 test('a command failure keeps one plain cause and withholds credentials, records, and truncation', () => {
   const secret = 'SECRETTOKEN-do-not-leak';
-  const cause = 'error: No profiles for com.twindesk.ios';
+  const cause = 'error: No profiles for io.github.alexfoxtm.twindesk.ios';
   const pathCause = "error: Build input file cannot be found: '/Users/alex/App.swift'.";
   assert.deepEqual(commandLabel('/usr/bin/xcrun', ['devicectl', 'device', 'install', 'app', '--device', 'ID', '/tmp/PlugIns/Broadcast.appex']),
     { executable: 'devicectl', operation: 'device' });
@@ -1810,7 +1840,7 @@ test('Refresh now skips xcodebuild only inside the recorded check', async (t) =>
   const now = Date.parse('2026-06-01T00:00:00Z');
   t.mock.method(Date, 'now', () => now);
   const r = await renewRig(t, async () => {
-    throw Object.assign(new Error('Command failed'), { code: 65, stdout: 'error: No profiles for com.twindesk.ios' });
+    throw Object.assign(new Error('Command failed'), { code: 65, stdout: 'error: No profiles for io.github.alexfoxtm.twindesk.ios' });
   });
   const window = 3 * 86400;
   const later = Math.floor(now / 1000) + 30 * 86400;
@@ -1865,7 +1895,7 @@ test('Refresh now skips xcodebuild only inside the recorded check', async (t) =>
 
 test('cached profiles still name the failed command and a later command is separate', async (t) => {
   const secret = 'SECRETTOKEN-do-not-leak';
-  const cause = 'error: No profiles for com.twindesk.ios';
+  const cause = 'error: No profiles for io.github.alexfoxtm.twindesk.ios';
   const signature = 'error: the signature is invalid';
   const r = await renewRig(t, async () => {
     throw Object.assign(new Error(`Command failed: /usr/bin/xcrun xcodebuild -project /tmp/Broadcast.appex ${secret}`), {
@@ -1909,7 +1939,7 @@ test('cached profiles still name the failed command and a later command is separ
   assert.equal(r.logs.some((line) => line.includes(secret)), false);
 
   const again = [];
-  const repeated = 'xcodebuild build failed (exit 65): error: No profiles for com.twindesk.ios';
+  const repeated = 'xcodebuild build failed (exit 65): error: No profiles for io.github.alexfoxtm.twindesk.ios';
   const bare = { bundled: () => true, list: async () => [target], async install(device, signal, opts) {
     opts.onRenewal({ state: 'failed', message: r.renew.FAILED, command: repeated });
     throw Object.assign(new Error(`ENOENT: /tmp/${secret}`), { code: 'ENOENT', command: repeated });

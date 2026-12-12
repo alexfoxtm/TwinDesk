@@ -60,7 +60,7 @@ const visible = (n) => !(n.tag === 'dialog' && !n.open) && !n.hidden && (!n.pare
 const button = (label) => find(body, (n) => n.tag === 'button' && n.textContent === label && visible(n))[0];
 const base = { on: true, available: true, anyIpa: true, anisette: 'https://a.example', auto: true, days: 3, how: 'self', which: 'all', retry: 6, retries: [1, 3, 6, 12, 24], keep: false, canKeep: true, devices: [{ udid: 'U1', name: 'An iPhone', usb: false, wifi: true }], udid: 'U1', near: [], session: null, apps: [], phone: null, kept: null, pending: false, ipa: '', run: null, last: null };
 const soon = Math.floor(Date.now() / 1000) + 3600;
-const td = { bundleId: 'com.twindesk.ios.T', name: 'TwinDesk', version: '3', teamName: 'T', expires: soon, twindesk: true };
+const td = { bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', version: '3', teamName: 'T', expires: soon, twindesk: true };
 const states = [
   {}, { iosSign: { available: false } }, { iosSign: { ...base, on: false } }, { iosSign: base },
   { iosSign: { ...base, devices: [], udid: '' } },
@@ -135,7 +135,7 @@ assert.ok(/Keep a copy of the Apple developer session/.test(keep.text));
 update({ iosSign: { ...base, keep: true, kept: { email: 'a@b.c', until: 1, signedIn: true } } });
 button('View app IDs').click();
 assert.deepStrictEqual(sent.pop(), { a: 'appids' });
-update({ iosSign: { ...base, keep: true, kept: { email: 'a@b.c', until: 1, signedIn: true }, ids: { list: [{ id: 'com.twindesk.ios.T', name: 'TwinDesk', expires: soon }], available: 9, teamName: 'Me' } } });
+update({ iosSign: { ...base, keep: true, kept: { email: 'a@b.c', until: 1, signedIn: true }, ids: { list: [{ id: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: soon }], available: 9, teamName: 'Me' } } });
 assert.ok(/Reload/.test(keep.text) && /TwinDesk/.test(keep.text), keep.text);
 const localDevice = { ...base.devices[0], name: 'Tablet', klass: 'iPad', coreId: 'paired', managed: true, connection: 'wifi', developerMode: 'on', recordedExpiry: soon, expires: soon, installed: true };
 const localView = { ...base, mode: 'developer', developer: true, bundled: true, stored: { valid: true }, devices: [localDevice] };
@@ -179,10 +179,10 @@ assert.match(banner().join(' '), /Sign in to Xcode › Settings › Accounts.*Xc
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true }, renewal: { state: 'current', message: '', at: 1 } } });
 assert.deepStrictEqual(banner(), []);
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true },
-  renewal: { state: 'renewed', message: '', command: 'xcodebuild build failed (exit 65): error: No profiles for com.twindesk.ios', at: 1 } } });
-assert.match(banner().join('\n'), /xcodebuild build failed \(exit 65\): error: No profiles for com.twindesk\.ios/);
+  renewal: { state: 'renewed', message: '', command: 'xcodebuild build failed (exit 65): error: No profiles for io.github.alexfoxtm.twindesk.ios', at: 1 } } });
+assert.match(banner().join('\n'), /xcodebuild build failed \(exit 65\): error: No profiles for io\.github\.alexfoxtm\.twindesk\.ios/);
 update({ iosSign: { ...localView, stored: { kind: 'stored', version: '3.2.1', valid: true },
-  renewal: { state: 'failed', message: 'Xcode could not renew TwinDesk’s profiles', command: 'xcodebuild build failed (exit 65): error: No profiles for com.twindesk.ios', at: 1 } } });
+  renewal: { state: 'failed', message: 'Xcode could not renew TwinDesk’s profiles', command: 'xcodebuild build failed (exit 65): error: No profiles for io.github.alexfoxtm.twindesk.ios', at: 1 } } });
 assert.match(banner().join('\n'), /Xcode could not renew TwinDesk’s profiles/);
 assert.match(banner().join('\n'), /xcodebuild build failed \(exit 65\)/);
 update({ iosSign: { ...localView, mode: 'apple', renewal: { state: 'account', message: 'Sign in to Xcode › Settings › Accounts', at: 1 } } });

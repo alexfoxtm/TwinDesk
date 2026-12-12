@@ -51,9 +51,10 @@ const T = {
   STATE: 'sign.state', INFO: 'sign.info', START: 'sign.start', KEY: 'sign.key', BOX: 'sign.box',
   EV: 'sign.ev', WANT: 'sign.want', KEEP: 'sign.keep', STOP: 'sign.stop', SET: 'sign.set',
 };
-const TWINDESK = /^com\.twindesk\.ios\.[A-Z0-9]{6,20}$/; // as signed: its bundle id and the team's
+const ORIGINAL_APP = /^com\.twindesk\.ios(?:\.|$)/;
+const TWINDESK = /^io\.github\.alexfoxtm\.twindesk\.ios\.[A-Z0-9]{6,20}$/; // as signed: its bundle id and the team's
 const TWINDESK_IPA = 'TwinDesk.ipa'; // TwinDesk's own IPA in the kept IPAs (cacheDir)
-const DEVELOPER_APP = 'com.twindesk.ios'; // developer mode's TwinDesk, as CoreDevice lists it
+const DEVELOPER_APP = 'io.github.alexfoxtm.twindesk.ios'; // developer mode's TwinDesk, as CoreDevice lists it
 const LOOK_MS = 30 * 60 * 1000; // how often the devices and their apps are looked at
 const RETRY_HOURS = [1, 3, 6, 12, 24]; // an automatic refresh isn't tried again sooner (cfg.retry)
 const INVITE_MS = 60 * 1000; // an iPhone near over Bluetooth is invited at most this often for a refresh
@@ -61,7 +62,7 @@ const DEVICE_WAIT_MS = 30 * 1000; // a refresh the iPhone asked for waits this l
 const MAX_LINE = 256 * 1024;
 const MAX_STATE = 64 * 1024;
 const MAX_IPA = 4 * 1024 * 1024 * 1024;
-const RELEASE_API = 'https://api.github.com/repos/InukaAsith/TwinDesk/releases/latest';
+const RELEASE_API = 'https://api.github.com/repos/alexfoxtm/TwinDesk/releases/latest';
 const RELEASE_MS = 6 * 60 * 60 * 1000;
 const { compare } = require('./updates.js');
 const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
@@ -201,7 +202,8 @@ class IosSign extends EventEmitter {
     if (this.bin && !this.booted) {
       this.booted = true;
       this._once({ op: 'info' }).then((v) => {
-        if (v && v.ev === 'info') this.info = { anyIpa: v.anyIpa === true, anisette: str(v.anisette), version: str(v.version, 20) };
+        // An older helper can still download the original app when its cache misses.
+        if (v?.ev === 'info' && v.twindeskId === DEVELOPER_APP) this.info = { anyIpa: v.anyIpa === true, anisette: str(v.anisette), version: str(v.version, 20) };
         else this.booted = false; // tried again when switched on again
         this._changed();
         this._look();
@@ -327,14 +329,20 @@ class IosSign extends EventEmitter {
     this.link.send(m);
   }
 
+  // Receipts predate the fork ID. Even a matching version and build can belong to the original.
+  _receipt(udid) {
+    const receipt = this.cfg().localInstalls?.[udid];
+    return receipt?.bundleId === DEVELOPER_APP ? receipt : undefined;
+  }
+
   _roster() {
     const c = this.cfg();
     if (c.localDevices) return c.localDevices;
     const roster = {};
     for (const id of [...Object.keys(c.localInstalls || {}), c.localDevice]) {
-      if (!DEVICE_UDID.test(id)) continue;
+      if (!DEVICE_UDID.test(id) || (id !== c.localDevice && !this._receipt(id))) continue;
       const udid = id.toUpperCase();
-      roster[udid] = { udid, name: c.localInstalls?.[id]?.device || '', klass: '', coreId: '', addedAt: 0 };
+      roster[udid] = { udid, name: this._receipt(id)?.device || '', klass: '', coreId: '', addedAt: 0 };
     }
     return roster;
   }
@@ -438,7 +446,7 @@ class IosSign extends EventEmitter {
     }
     return [...rows.values()].map((d) => {
       const id = d.udid;
-      const receipt = this.cfg().localInstalls?.[id];
+      const receipt = this._receipt(id);
       const app = this.localApps[id];
       const reachable = d.connection === 'usb' || d.connection === 'wifi';
       const current = reachable && app;
@@ -536,7 +544,7 @@ class IosSign extends EventEmitter {
   // The IPA kept for an app, by its bundle id as installed ('' none).
   _cached(bundleId, udid) {
     const dir = this._cacheDirectory(udid);
-    if (!dir || !/^[A-Za-z0-9.-]{1,200}$/.test(bundleId || '')) return '';
+    if (!dir || ORIGINAL_APP.test(bundleId) || !/^[A-Za-z0-9.-]{1,200}$/.test(bundleId || '')) return '';
     const f = path.join(dir, `${bundleId}.ipa`);
     try { return fs.statSync(f).isFile() ? f : ''; } catch { return ''; }
   }
@@ -750,7 +758,7 @@ class IosSign extends EventEmitter {
               const version = str(installed?.version, 40);
               const build = str(installed?.bundleVersion, 40);
               this.localApps[d.udid] = { state: installed ? 'installed' : 'missing', version, build };
-              if (checked && (!installed || (version && checked.version && version !== checked.version) || (build && checked.build && build !== checked.build))) {
+              if (checked && (checked.bundleId !== DEVELOPER_APP || !installed || (version && checked.version && version !== checked.version) || (build && checked.build && build !== checked.build))) {
                 const receipts = { ...this.cfg().localInstalls };
                 delete receipts[d.udid];
                 this.setCfg({ localInstalls: receipts });
@@ -765,7 +773,8 @@ class IosSign extends EventEmitter {
           if (!d.muxUdid) return;
           const a = await this._once({ op: 'apps', udid: d.muxUdid });
           if (signal.aborted || !Array.isArray(a?.apps)) return;
-          this.apps[d.udid] = a.apps.slice(0, 50).filter((x) => x && typeof x.bundleId === 'string').map((x) => ({
+          // A retired copy must not re-enter Refresh all as an ordinary cached app.
+          this.apps[d.udid] = a.apps.slice(0, 50).filter((x) => x && typeof x.bundleId === 'string' && !ORIGINAL_APP.test(x.bundleId)).map((x) => ({
             bundleId: str(x.bundleId), name: str(x.name, 100), version: str(x.version, 40), team: str(x.team, 20), teamName: str(x.teamName, 100),
             expires: Number(x.expires) || 0, twindesk: TWINDESK.test(x.bundleId),
           })).sort((p, q) => p.expires - q.expires);
@@ -800,22 +809,21 @@ class IosSign extends EventEmitter {
   }
 
   // No receipt yet (TwinDesk installed some other way, or by an earlier build): a managed device,
-  // with com.twindesk.ios just seen on it, is refreshed on the schedule of the profiles an install
+  // with the fork just seen on it, is refreshed on the schedule of the profiles an install
   // would use (developer.profileExpiry). Never written to localInstalls: only an install made here is.
   async _arm(d, installed, signal) {
-    const c = this.cfg();
     const epoch = this.devEpoch.get(d.udid);
     const here = !!installed && installed.bundleIdentifier === DEVELOPER_APP;
     let armed = null;
-    if (here && !c.localInstalls?.[d.udid] && d.coreId
+    if (here && !this._receipt(d.udid) && d.coreId
         && this._roster()[d.udid] && typeof this.developer.profileExpiry === 'function') {
       const expires = await this.developer.profileExpiry(d.udid, signal).catch(() => 0);
-      if (signal.aborted || epoch !== this.devEpoch.get(d.udid) || this.run?.udid === d.udid || this.cfg().localInstalls?.[d.udid]) return;
+      if (signal.aborted || epoch !== this.devEpoch.get(d.udid) || this.run?.udid === d.udid || this._receipt(d.udid)) return;
       if (Number.isInteger(expires) && expires * 1000 > Date.now()) armed = { expires, coreId: d.coreId };
     }
     // The schedule follows the earliest profiles this device was armed with: profiles renewed without
     // an install made here (a refresh that failed after its renewal) never move it later.
-    if (!here || c.localInstalls?.[d.udid] || this.armFloor[d.udid]?.coreId !== d.coreId) delete this.armFloor[d.udid];
+    if (!here || this._receipt(d.udid) || this.armFloor[d.udid]?.coreId !== d.coreId) delete this.armFloor[d.udid];
     if (!armed) { delete this.localArm[d.udid]; return; }
     const since = Math.min(armed.expires, this.armFloor[d.udid]?.expires || armed.expires);
     this.armFloor[d.udid] = { expires: since, coreId: d.coreId };
@@ -825,10 +833,9 @@ class IosSign extends EventEmitter {
   // The armed fallback for this device, while it still holds: no receipt, the same paired device,
   // still managed, still seen installed, profiles not yet run out.
   _armed(udid) {
-    const c = this.cfg();
     const a = this.localArm[udid];
     const d = this.devices.find((x) => x.udid === udid);
-    if (!a || c.localInstalls?.[udid] || this.localApps[udid]?.state !== 'installed' || !d?.coreId || d.coreId !== a.coreId
+    if (!a || this._receipt(udid) || this.localApps[udid]?.state !== 'installed' || !d?.coreId || d.coreId !== a.coreId
         || !this._roster()[udid] || !(a.expires * 1000 > Date.now())) return null;
     return a;
   }
@@ -1082,7 +1089,7 @@ class IosSign extends EventEmitter {
     if (!this._local() || !this.cfg().on || this.stopped) return;
     if (this.batchTask) return this.batchTask;
     this.devBatch = Object.values(this._roster()).map(({ udid, name }) => ({ udid, name: name || udid, status: 'wait',
-      installed: !!this.cfg().localInstalls?.[udid] || this.localApps[udid]?.state === 'installed' }));
+      installed: !!this._receipt(udid) || this.localApps[udid]?.state === 'installed' }));
     this.batchTask = Promise.all(this.devBatch.map((item) => this.installDeveloper(item.udid, false, item)))
       .finally(() => { this.batchTask = null; });
     return this.batchTask;
@@ -1135,7 +1142,7 @@ class IosSign extends EventEmitter {
     const c = this.cfg();
     if (!this._local() || !c.on || this.stopped || !this._roster()[udid] || epoch !== this.devEpoch.get(udid)) return null;
     const selected = this.devices.find((d) => d.udid === udid);
-    const previous = c.localInstalls?.[udid];
+    const previous = this._receipt(udid);
     const armed = automatic && !previous ? this._armed(udid) : null;
     if (automatic && (!(previous || armed) || c.auto === false || c.deviceAuto?.[udid] === false)) return null;
     this.tried.set(`developer ${udid}`, Date.now());
@@ -1366,16 +1373,16 @@ class IosSign extends EventEmitter {
     const again = (RETRY_HOURS.includes(c.retry) ? c.retry : 6) * 3600 * 1000;
     const rested = (key) => Date.now() - (this.tried.get(key) || 0) >= again;
     if (this._local()) {
-      if (!this.developer.bundled()) return;
+      if (!this.developer.bundled() || this.developer.storedInfo?.()?.valid === false) return;
       // A receipt of an install made here comes first; without one, the armed cached profiles.
-      const expiresOf = (u) => c.localInstalls?.[u]?.expires || this._armed(u)?.since || 0;
+      const expiresOf = (u) => this._receipt(u)?.expires || this._armed(u)?.since || 0;
       // What is armed is logged once per device, source and schedule (again after a restart).
       const days = c.days || 3;
       const hours = again / 3600000;
       const iso = (seconds) => new Date(seconds * 1000).toISOString();
       for (const d of this.devices) {
         if (!this._roster()[d.udid] || !d.coreId || c.deviceAuto?.[d.udid] === false) continue;
-        const receipt = c.localInstalls?.[d.udid];
+        const receipt = this._receipt(d.udid);
         const a = receipt ? null : this._armed(d.udid);
         const expires = receipt ? receipt.expires : a?.expires;
         if (!Number.isInteger(expires) || expires <= 0) continue;
@@ -1582,4 +1589,4 @@ class IosSign extends EventEmitter {
   }
 }
 
-module.exports = { IosSign, T, cleanState, stateFacts, mergeDevices };
+module.exports = { DEVELOPER_APP, IosSign, T, cleanState, stateFacts, mergeDevices };

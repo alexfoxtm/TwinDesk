@@ -7,7 +7,7 @@
 #                             network=<embedded network tree>, sha256 and version of that TwinDesk.ipa
 # It rebuilds only when the iOS, embedded web, or embedded network trees differ, or the staged IPA
 # or stamp is missing, mismatched or invalid. A new IPA is checked with the same inventory rules
-# as installs (Payload/TwinDesk.app com.twindesk.ios, iPhone and iPad, exactly .share and
+# as installs (Payload/TwinDesk.app io.github.alexfoxtm.twindesk.ios, iPhone and iPad, exactly .share and
 # .broadcast) before it atomically replaces the old one; on any failure the cached IPA stays.
 # It never downloads releases and never touches the app bundle.
 #

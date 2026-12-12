@@ -2,7 +2,7 @@
 // The iOS signing helper. One run does one thing, asked for by one line of JSON on stdin and
 // answered by lines of JSON on stdout (the app's shared/iossign.js is the other end):
 //
-//   {"op":"info"}                  what this build does (anyIpa) and its default anisette server
+//   {"op":"info"}                  the fork ID, anyIpa and the default anisette server
 //   {"op":"devices"}               the iPhones and iPads usbmuxd sees
 //   {"op":"apps","udid":…}         the sideloaded apps on a device and when each expires
 //   {"op":"appids","state":{…}}    the Apple ID's app IDs, with a kept developer session (no password)
@@ -38,7 +38,7 @@
 //
 // Without the any-ipa feature the only app this signs is TwinDesk's own, which it downloads itself
 // from the project's releases; a path from outside is refused. twindesk_ipa: a copy of TwinDesk the
-// app keeps (checked: its main app must be com.twindesk.ios), used in place of the download;
+// app keeps (checked: its main app must be io.github.alexfoxtm.twindesk.ios), used in place of the download;
 // save_ipa: where a download is copied to, so the next refresh needn't download it again.
 // profile_only: the app is installed and this is a refresh. As AltStore does, only new provisioning
 // profiles are installed (the app and its data stay as they are) when Apple's new profiles still hold
@@ -88,7 +88,8 @@ use tokio::{
 use zeroize::Zeroizing;
 
 const MACHINE_NAME: &str = "TwinDesk";
-const TWINDESK_IPA: &str = "https://github.com/InukaAsith/TwinDesk/releases/latest/download/TwinDesk.ipa";
+const TWINDESK_ID: &str = "io.github.alexfoxtm.twindesk.ios";
+const TWINDESK_IPA: &str = "https://github.com/alexfoxtm/TwinDesk/releases/latest/download/TwinDesk.ipa";
 const MAX_IPA: u64 = 1 << 30;
 const MAX_LINE: usize = 64 * 1024;
 const ASK_SECS: u64 = 10 * 60;
@@ -534,7 +535,7 @@ enum Source {
     TwinDesk { cached: Option<PathBuf>, save: Option<PathBuf> },
 }
 
-// An IPA whose main app is TwinDesk: com.twindesk.ios as built, or com.twindesk.ios.TEAMID signed before.
+// Only the fork, as built or with a signing team suffix, can supply TwinDesk for refresh.
 fn is_twindesk(path: &Path) -> bool {
     let check = || -> Option<bool> {
         let file = std::fs::File::open(path).ok()?;
@@ -549,9 +550,10 @@ fn is_twindesk(path: &Path) -> bool {
         let mut raw = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(zip.by_name(&name).ok()?, 4 << 20), &mut raw).ok()?;
         let info: plist::Dictionary = plist::from_bytes(&raw).ok()?;
-        // As built (com.twindesk.ios), or a copy signed before (com.twindesk.ios.TEAMID).
         let id = info.get("CFBundleIdentifier").and_then(|v| v.as_string()).unwrap_or("");
-        Some(id == "com.twindesk.ios" || id.strip_prefix("com.twindesk.ios.").is_some_and(|t| !t.is_empty() && !t.contains('.')))
+        Some(id == TWINDESK_ID || id.strip_prefix(TWINDESK_ID).and_then(|rest| rest.strip_prefix('.')).is_some_and(|team| {
+            (6..=20).contains(&team.len()) && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        }))
     };
     check().unwrap_or(false)
 }
@@ -871,6 +873,9 @@ async fn sign_one<C: MaxCertsCallback, E: ExtensionsBehaviorCallback>(
             emit(json!({"ev": "step", "step": "download"}));
             let to = tmp.join("TwinDesk.ipa");
             download(&to).await.context("Couldn't download TwinDesk for iPhone")?;
+            if !is_twindesk(&to) {
+                bail!("The downloaded IPA is not this fork of TwinDesk");
+            }
             if let Some(save) = save {
                 // Kept for the next refresh; a failed copy only means downloading again then.
                 let part = save.with_extension("part");
@@ -1144,6 +1149,7 @@ async fn run(tmp: &Path) -> Result<Value, Report> {
         "info" => Ok(json!({
             "ev": "info",
             "version": env!("CARGO_PKG_VERSION"),
+            "twindeskId": TWINDESK_ID,
             "anyIpa": cfg!(feature = "any-ipa"),
             "anisette": DEFAULT_ANISETTE_V3_URL,
         })),
@@ -1230,7 +1236,7 @@ mod tests {
         let mut z = zip::ZipWriter::new(std::fs::File::create(&src).unwrap());
         let o = zip::write::SimpleFileOptions::default();
         let mut d = plist::Dictionary::new();
-        d.insert("CFBundleIdentifier".into(), plist::Value::String("com.twindesk.ios".into()));
+        d.insert("CFBundleIdentifier".into(), plist::Value::String("io.github.alexfoxtm.twindesk.ios".into()));
         let mut b = Vec::new();
         plist::to_writer_xml(&mut b, &d).unwrap();
         z.start_file("Payload/TwinDesk.app/Info.plist", o).unwrap();
