@@ -604,7 +604,9 @@ struct Sidebar: View {
     private var statusLine: String {
         switch core.state {
         case "connected":
-            return [core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : Discovery.hasEthernet ? tr("Ethernet") : "Wi-Fi", core.rttMs.map { "\($0) ms" }].compactMap { $0 }.joined(separator: " · ")
+            let via = Transport.of(tailnet: core.link.viaTailnet, usb: core.link.wired,
+                                   bluetooth: core.link.viaBle, ethernet: Discovery.hasEthernet).label
+            return [via, core.rttMs.map { "\($0) ms" }].compactMap { $0 }.joined(separator: " · ")
         case "connecting": return tr("Connecting…")
         default: return core.hosts.isEmpty ? tr("Tap to pair a computer") : tr("Not connected · Tap to connect")
         }

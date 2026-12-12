@@ -279,7 +279,8 @@ struct Hero: View {
         if let pair = core.pair { return pair.phase == "failed" ? pair.error : tr("Pairing…") }
         switch core.state {
         case "connected":
-            let via = core.link.viaTailnet ? "Tailscale" : core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : Discovery.hasEthernet ? tr("Ethernet") : "Wi-Fi"
+            let via = Transport.of(tailnet: core.link.viaTailnet, usb: core.link.wired,
+                                   bluetooth: core.link.viaBle, ethernet: Discovery.hasEthernet).label
             return [core.rttMs.map { "\($0) ms" }, via].compactMap { $0 }.joined(separator: " · ")
         case "connecting": return tr("Connecting…")
         default: return tr("Not connected")

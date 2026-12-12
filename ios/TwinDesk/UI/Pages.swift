@@ -236,7 +236,8 @@ struct ViewerScreen: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 Text(core.host?.name ?? tr("Computer")).font(.subheadline.weight(.semibold)).padding(.leading, 6)
-                Text(core.link.viaTailnet ? "Tailscale" : core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : "Wi-Fi").font(.caption2.weight(.semibold))
+                Text(Transport.of(tailnet: core.link.viaTailnet, usb: core.link.wired,
+                                  bluetooth: core.link.viaBle, ethernet: Discovery.hasEthernet).label).font(.caption2.weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background((core.link.wired ? TDColor.good.opacity(0.35) : Color.white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 6))
                 if s.remote {
