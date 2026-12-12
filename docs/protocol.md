@@ -121,12 +121,15 @@ key events. If the driver does not advertise the capability, the receiver leaves
 ungated so older peers cannot trap the pointer.
 
 An ordinary edge keeps the initial modifier bits from a compatible driver, the full cooldown
-and its configured resistance. For a Direct portal, the receiver waits for the driver's first
-`k.mod` snapshot after acceptance before using a held modifier to bypass resistance. While it
-waits, the return edge still lies in front of the pointer, so it cannot step onto a neighboring
-display, but the take's bits never authorize the return. A snapshot that confirms the key is
-released lets the pointer continue onto that display. This keeps a key released during
-placement from speeding up the return.
+and its configured resistance. A Direct portal's take carries no held bits, whatever the driver
+holds at crossing time. The receiver waits for the driver's first `k.mod` snapshot after
+acceptance before using a held modifier to bypass resistance. While it waits, the return edge
+still lies in front of the pointer, so it cannot step onto a neighboring display, but the take's
+bits never authorize the return. A receiver without the pending snapshot uses the take's bits
+for its return arm, so the neutral take also keeps it from applying a key released during
+placement. A
+snapshot that confirms the key is released lets the pointer continue onto that display. This
+keeps a key released during placement from speeding up the return.
 
 After at least 8 points of inward travel, an explicit portal on the arrival side can reopen
 after 40 ms, or sooner if the configured cooldown is shorter. Other edges and outward flicks
