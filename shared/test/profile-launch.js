@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const { userBlock, work, clone, users, trust } = require('./lib/profile-launch-fixtures');
-const { checkProfile, startAppAs, verifyPlaced, readProfileAccess, sentenceOf, COMMANDS } = require('../profile-launch');
+const { checkProfile, startAppAs, verifyPlaced, placedOnDisplay, readProfileAccess, sentenceOf, COMMANDS } = require('../profile-launch');
 const { displayIdOf } = require('../appstart');
 const { makeIdent } = require('../app-window-ident');
 
@@ -229,6 +229,29 @@ test('the placement witness needs the exact app and user on the session display'
   let live = true;
   assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId,
     shell: (c, o) => { const r = shell(c, o); if (c === activities) live = false; return r; }, live: () => live }), 'stale');
+});
+
+test('foreground and history must agree on the active record within this display', () => {
+  const record = 'ActivityRecord{a u10 com.app/.Main t1}';
+  const resumed = '  mResumedActivity: ' + record;
+  const history = '  * Hist #0: ' + record;
+  const placed = (...lines) => placedOnDisplay(['Display #7 (activities from top to bottom):', ...lines].join('\n'),
+    { displayId, user: 10, comp: request.comp, pkg: ident.pkg });
+  assert.ok(placed(resumed, history, '    mState=RESUMED visible=true finishing=false'));
+  assert.ok(placed(resumed, history.replace('{a ', '{b '), '    mState=STOPPED visible=false'));
+  for (const flag of ['mState=STOPPED', 'state=PAUSED', 'visible=false', 'mVisibleRequested=false',
+    'hidden=true', 'finishing=true', 'mFinishing=true']) {
+    const detail = '    ' + flag;
+    assert.equal(placed(resumed, detail), false, flag);
+    assert.equal(placed(resumed, history, detail), false, flag);
+    assert.equal(placed(history, detail, resumed), false, flag);
+    assert.equal(placed(resumed.replace('}', ' ' + flag + '}')), false, flag);
+  }
+  assert.equal(placed('  mFocusedApp=' + record), false, 'focus alone does not establish resume');
+  assert.equal(placed(resumed, '  mFocusedApp=' + record.replace('{a ', '{b ')), false);
+  assert.equal(placed('  mFocusedApp=' + record, history, '    mState=STOPPED visible=false'), false);
+  assert.equal(placed(history, '', 'RootWindowContainer:', resumed), false);
+  assert.equal(placed('  mResumedActivity: ActivityRecord{a t1} u10 com.app/.Main'), false);
 });
 
 test('the placement poll never accepts a read that ends after its deadline', async () => {

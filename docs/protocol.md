@@ -58,10 +58,11 @@ window-aware request. `profileAccess` is the Mac's fresh availability filter, at
 session: a canonical positive decimal serial string and the catalog's kind name. Duplicate,
 ambiguous or invalid entries authorize nothing. A missing or empty filter never grants app
 metadata; it cannot grant phone consent or select an app either. Without verified evidence the
-Mac sends the ordinary personal request, never the profile markers alone. The filter is bound to
-one consent revision and one ADB serial, rechecked while a catalog is live, and retired on loss
-or expiry. Profile rows in a reply are accepted only for the request ID, revision and filter
-that request carried; uncovered rows are dropped while personal apps are accepted.
+Mac sends the ordinary personal request, never the profile markers alone. Each retry or refresh starts a fresh availability check.
+A personal request can precede a verified request with a new ID in the same attempt. Profile
+replies require the original request ID, consent revision, verified filter and continuously live
+ADB control. Loss or expiry requires another request even on the same serial. Uncovered ready
+rows are dropped while personal apps are accepted.
 Profile inventory replies echo both the request ID and the revision and carry a full snapshot in
 `profiles: [{key, kind, state, apps?}]`. A ready row's apps carry
 `{id, name, comp}`. The key is the Android user serial. It has no place in a package string or

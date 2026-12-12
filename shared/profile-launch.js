@@ -25,7 +25,7 @@ const PLACE_POLL_MS = 275;
 const PLACE_READ_MS = 5000;
 const ACCESS_MAX = 8;
 // A resumed/top record is the foreground witness. Its presence must agree with the target.
-const FOREGROUND = /(?:^|[\s{*])(?:mResumedActivity|topResumedActivity|mFocusedApp|ResumedActivity|mFocusedActivity)\s*[=:]/;
+const FOREGROUND = /\b(mResumedActivity|topResumedActivity|mFocusedApp|ResumedActivity|mFocusedActivity)\s*[=:]/;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function validId(id, min = 0) {
@@ -204,8 +204,16 @@ function displayBlocks(out) {
   let block = null;
   for (const line of out.split(/\r?\n/)) {
     const header = /^[ \t]*Display #(\d+)\b/.exec(line);
-    if (header) blocks.push(block = { id: Number(header[1]), lines: [] });
-    else if (block) block.lines.push(line);
+    if (header) {
+      blocks.push(block = { id: Number(header[1]), indent: line.search(/\S/), lines: [] });
+    } else if (block && line.trim()) {
+      // A root summary can repeat the foreground of a different display. Some dumps put
+      // the foreground field itself flush with the display header.
+      if (/^\s*RootWindowContainer\b/.test(line) ||
+          (line.search(/\S/) <= block.indent && !FOREGROUND.test(line) &&
+           !line.includes('ActivityRecord{') && !inactiveRecord(line))) block = null;
+      else block.lines.push(line);
+    }
   }
   return blocks;
 }
@@ -216,56 +224,63 @@ function componentNames(comp, pkg) {
   return names;
 }
 
-// Whitespace and brace separated fields of one record line. A component or user is an exact
-// field, never a substring of a longer one (.MainAlias, u110).
-function tokens(line) {
-  return line.split(/[\s{}]+/).map((token) => token.replace(/[),;]+$/, '')).filter(Boolean);
+// The identity fields must be inside a single complete record. Keep the record id so a
+// separate history entry can contradict the foreground, regardless of their order.
+function activityRecord(line) {
+  const match = /\bActivityRecord\{(\w+)\s+u(0|[1-9]\d*)\s+([\w.]+\/[\w.$]+)\s+t(\d+)(?:\s+[^{}]*)?\}/.exec(line);
+  if (!match || /[{}]/.test(line.replace(match[0], ''))) return null;
+  const fields = line.split(/[\s{}(),;]+/);
+  if (fields.filter((field) => /^u\d+$/.test(field)).length !== 1 ||
+      fields.filter((field) => /^[\w.]+\/[\w.$]+$/.test(field)).length !== 1 ||
+      fields.filter((field) => /^t\d+$/.test(field)).length !== 1) return null;
+  return { id: match[1], user: Number(match[2]), component: match[3], task: match[4] };
 }
 
-const recordUsers = (line) => tokens(line)
-  .map((token) => /^u(0|[1-9]\d*)$/.exec(token)?.[1]).filter((id) => id !== undefined).map(Number);
-const recordNames = (line, names) => tokens(line).filter((token) => names.includes(token));
-
-const COMPONENT_FIELD = /^[\w.]+\/[\w.$]+$/;
-
-// One well-formed activity record per line. A second activity or a second component field on
-// the same line is ambiguous, and an unbalanced brace is an incomplete record.
-function wellFormedRecord(line) {
-  if ((line.match(/ActivityRecord\{/g) || []).length !== 1) return false;
-  let depth = 0;
-  for (const ch of line) {
-    if (ch === '{') depth++;
-    else if (ch === '}' && --depth < 0) return false;
-  }
-  if (depth !== 0) return false;
-  return tokens(line).filter((token) => COMPONENT_FIELD.test(token)).length === 1;
-}
-
-// A record the system says is stopped, finishing or not visible is not evidence of placement.
 function inactiveRecord(line) {
-  return /(?:^|[\s{])(?:state|mState)=(?:STOPPED|STOPPING|FINISHING|DESTROYED)\b/.test(line) ||
-    /(?:^|[\s{])(?:visible|nowVisible|mVisible|isVisible)=false\b/.test(line);
+  return /\bm?state\s*[=:]\s*(?!RESUMED\b)\w+/i.test(line) ||
+    /\b(?:m|is)?(?:visible|nowVisible|visibleRequested|clientVisible|reportedVisible)\s*[=:]\s*(?:false|0)\b/i.test(line) ||
+    /\b(?:m|is)?(?:finishing|hidden|stopped|appStopped|destroyed|forceHidden|hiddenRequested)\s*[=:]\s*(?:true|1)\b/i.test(line) ||
+    /\bt\d+\s+f\b/.test(line);
 }
 
 function placedOnDisplay(out, { displayId, user, comp, pkg }) {
   if (typeof out !== 'string' || DUMP_ERROR.test(out) || !validId(displayId, 1) || !validId(user, 1) || !validComponent(comp, pkg)) return false;
-  // One session display. A duplicate header is ambiguous, and another display proves nothing.
   const blocks = displayBlocks(out).filter((block) => block.id === displayId);
   if (blocks.length !== 1) return false;
-  const lines = blocks[0].lines;
-  const records = lines.filter((line) => line.includes('ActivityRecord{'));
-  if (!records.length || records.some((line) => !wellFormedRecord(line))) return false;
   const names = componentNames(comp, pkg);
-  const named = records.filter((line) => recordNames(line, names).length === 1);
-  if (!named.length) return false;
-  // Every record naming this component must also name exactly the checked Android user.
-  if (named.some((line) => recordUsers(line).length !== 1 || recordUsers(line)[0] !== user)) return false;
-  // Active foreground evidence is required. History alone, a stopped or hidden record, or a
-  // foreground record for anything else is not placement.
-  const foreground = lines.filter((line) => FOREGROUND.test(line));
-  if (!foreground.length) return false;
-  return foreground.every((line) => named.includes(line) && !inactiveRecord(line) &&
-    recordUsers(line).length === 1 && recordUsers(line)[0] === user);
+  const records = new Map();
+  let current = null;
+  let foreground = null;
+  let resumed = false;
+  for (const line of blocks[0].lines) {
+    const focus = FOREGROUND.exec(line);
+    if (focus && (!/^\s*\*?\s*$/.test(line.slice(0, focus.index)) ||
+        !line.slice(focus.index + focus[0].length).trimStart().startsWith('ActivityRecord{'))) return false;
+    if (line.includes('ActivityRecord{')) {
+      const record = activityRecord(line);
+      if (!record) return false;
+      const target = names.includes(record.component);
+      if (target && record.user !== user) return false;
+      current = records.get(record.id);
+      if (!current) {
+        current = { ...record, target, inactive: false };
+        records.set(record.id, current);
+      } else if (current.user !== record.user || current.task !== record.task ||
+          (current.component !== record.component && !(current.target && target))) return false;
+      if (focus) {
+        if (!target || (foreground && foreground !== current)) return false;
+        foreground = current;
+        if (focus[1].endsWith('ResumedActivity')) resumed = true;
+      }
+    }
+    // Details often follow the record on separate lines. An unrelated older activity
+    // may be stopped even while this one is resumed.
+    if (inactiveRecord(line)) {
+      if (!current) return false;
+      current.inactive = true;
+    }
+  }
+  return resumed && !foreground.inactive;
 }
 
 // The availability filter: one entry per profile the bound route proves eligible right now.

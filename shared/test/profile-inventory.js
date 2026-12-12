@@ -50,11 +50,15 @@ function attachBridge(phone, current, overrides = {}) {
     shell: async (_serial, command, { timeout } = {}) => {
       calls.push(command);
       if (bridge.hang && command === COMMANDS.trust) return new Promise(() => {});
-      const out = replies[command];
+      const out = await replies[command];
       return out === undefined ? { code: 99, out: '' } : { code: 0, out };
     },
-    captureProfileRoute: (peer) => peer === current && bridge.live
-      ? { adb: { shell: bridge.shell }, serial: 'fixture-serial', live: () => bridge.live } : null,
+    control: {},
+    captureProfileRoute(peer) {
+      const control = this.control;
+      return peer === current && this.live
+        ? { adb: { shell: this.shell }, serial: this.serial, live: () => this.live && control === this.control } : null;
+    },
   });
   phone.bridge = bridge;
   return bridge;
@@ -177,6 +181,7 @@ test('a new consent revision retires the original exact-app preflight without an
   reply(fresh, { profiles: rows, profileRevision: firstRevision });
   assert.equal(phone.profileApps, null, 'even the new request ID cannot publish the old revision');
   phone.captureAppsRefresh()();
+  await flush();
   reply(requests.at(-1), { profiles: rows });
   assert.equal(phone.profileApp(phone.profileApps, ident, { kind: 'managed', comp: app.comp }).comp, app.comp);
   assert.equal(await startAppAs({ preflight, displayId: 7 }), 'stale');
@@ -265,6 +270,118 @@ test('a reply with no bound route never exposes profile rows', async () => {
   reply(request, { profiles });
   assert.equal(phone.profileApps, null);
   assert.deepEqual(phone.apps.map(({ name }) => name), ['Personal Chat']);
+});
+
+test('each retry and refresh needs its own access read while personal inventory stays available', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { current, phone, requests, info, reply, frameReady } = fixture();
+  const bridge = attachBridge(phone, current);
+  info(caps);
+  frameReady();
+  await flush();
+  assert.equal(requests.at(-1).profileAccess.length, 1);
+  bridge.replies[COMMANDS.trust] = trust(10, 1);
+  for (const attempt of [2, 3]) {
+    t.mock.timers.tick(8000);
+    assert.equal(requests.at(-1).profileWindows, undefined);
+    await flush();
+    assert.deepEqual(requests.at(-1).profileAccess, []);
+    assert.equal(!!requests.at(-1).compact, attempt === 3);
+  }
+  t.mock.timers.tick(8000);
+  await flush();
+  assert.equal(phone.appsSession.status, 'timeout');
+  const exhausted = requests.length;
+  bridge.emit('change');
+  bridge.emit('change');
+  t.mock.timers.tick(90000);
+  await flush();
+  assert.equal(requests.length, exhausted, 'unchanged controls cannot restart exhausted retries');
+  for (const refresh of [() => phone.retryApps(current.deviceId), phone.captureAppsRefresh(), () => phone.refreshApps()]) {
+    const held = Promise.withResolvers();
+    bridge.replies[COMMANDS.trust] = held.promise;
+    const previous = requests.at(-1);
+    refresh();
+    assert.equal(phone.profileApps, null);
+    t.mock.timers.tick(4000);
+    await flush();
+    const immediate = requests.at(-1);
+    assert.notEqual(immediate.requestId, previous.requestId);
+    assert.equal(immediate.profileAccess, undefined);
+    reply(immediate, { profiles });
+    assert.equal(phone.profileApps, null);
+    assert.equal(phone.apps[0].name, 'Personal Chat');
+    held.resolve(trust());
+    await flush();
+    assert.deepEqual(requests.at(-1).profileAccess, [{ key: '12', kind: 'managed' }]);
+    reply(requests.at(-1), { profiles });
+    assert.ok(phone.profileLive());
+  }
+  const stale = Promise.withResolvers();
+  bridge.replies[COMMANDS.trust] = stale.promise;
+  phone.retryApps(current.deviceId);
+  await flush();
+  bridge.replies[COMMANDS.trust] = trust(10, 1);
+  phone.captureAppsRefresh()();
+  await flush();
+  const latest = requests.at(-1);
+  assert.deepEqual(latest.profileAccess, []);
+  stale.resolve(trust());
+  await flush();
+  assert.equal(requests.at(-1), latest, 'a superseded read cannot replace the locked filter');
+  reply(latest, { profiles });
+  assert.equal(phone.profileApps, null);
+});
+
+test('control replacement, loss and expiry cannot renew the previous request or snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { current, phone, requests, info, reply, frameReady } = fixture();
+  const bridge = attachBridge(phone, current);
+  info(caps);
+  frameReady();
+  await flush();
+  for (const announceLoss of [true, false]) {
+    const old = requests.at(-1);
+    if (announceLoss) {
+      bridge.live = false;
+      bridge.emit('change');
+      bridge.live = true;
+    }
+    bridge.control = {};
+    bridge.emit('change');
+    await flush();
+    reply(old, { profiles });
+    assert.equal(phone.profileApps, null);
+    assert.notEqual(requests.at(-1).requestId, old.requestId);
+  }
+  reply(requests.at(-1), { profiles });
+  const original = phone.profileApps;
+  assert.ok(phone.profileLive(original));
+  const count = requests.length;
+  bridge.live = false;
+  bridge.emit('change');
+  bridge.live = true;
+  bridge.emit('change');
+  await flush();
+  assert.equal(requests.length, count + 1);
+  reply(requests.at(-1), { profiles });
+  assert.equal(phone.profileLive(original), false);
+  const restored = phone.profileApps;
+  assert.ok(phone.profileLive(restored));
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.equal(requests.length, count + 1);
+  assert.ok(phone.profileLive(restored));
+  const held = Promise.withResolvers();
+  bridge.replies[COMMANDS.trust] = held.promise;
+  t.mock.timers.tick(30000);
+  await flush();
+  t.mock.timers.setTime(phone._accessExpires);
+  assert.equal(phone.profileLive(restored), false);
+  held.resolve(trust());
+  await flush();
+  assert.equal(phone.profileLive(restored), false);
+  assert.equal(phone.profileApps, null);
 });
 
 test('a new revision never reuses old access, and a changed verified set reconciles once', async () => {
