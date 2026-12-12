@@ -40,10 +40,11 @@ ev.emit('dev.state', { can: {}, battery: 400 });
 assert.strictEqual(d.view.battery, undefined);
 d.stop();
 
-// Run the real Darwin state() path without probing the host or starting any processes.
+// Run Darwin state() and batteryNow() with a controlled clock and no host processes.
 function mac(readings) {
   const mod = {};
   let reads = 0;
+  let now = 1_000_000;
   function execFile(cmd, args, opts, done) {
     if (cmd === 'osascript') return done(null, '30');
     if (cmd === 'pmset' && args.join(' ') === '-g batt') return done(...readings[reads++]);
@@ -51,9 +52,9 @@ function mac(readings) {
   }
   const imports = { child_process: { execFile }, fs: { existsSync: () => false, statSync: () => ({ isFile: () => false }) }, path };
   require('vm').runInNewContext(fs.readFileSync(require.resolve('../devlocal.js'), 'utf8'), {
-    module: mod, process: { platform: 'darwin', env: {} }, require: (name) => imports[name],
+    module: mod, process: { platform: 'darwin', env: {} }, require: (name) => imports[name], Date: { now: () => now },
   });
-  return { local: new mod.exports.DevLocal(), reads: () => reads };
+  return { local: new mod.exports.DevLocal(), reads: () => reads, advance: (ms) => { now += ms; } };
 }
 
 (async () => {
@@ -76,5 +77,42 @@ function mac(readings) {
     assert.ok(!('battery' in state) && !('charging' in state));
   }
   assert.strictEqual(desktop.reads(), 1, 'a successful desktop read is cached');
+
+  const refresh = 120_000;
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  for (const partial of ['', sample(19)]) {
+    const { local, reads, advance } = mac([
+      [new Error('timeout'), partial], [null, "Now drawing from 'AC Power'\n -InternalBattery-0\t50%; charging;"],
+      [new Error('timeout'), sample(19)], [null, sample(14)],
+    ]);
+    const roster = () => ({ ...local.batteryNow() });
+    assert.deepStrictEqual(roster(), {});
+    await flush();
+    advance(refresh - 1);
+    assert.deepStrictEqual(roster(), {}, 'no partial reading on first failure');
+    assert.strictEqual(reads(), 1, 'wait for the refresh interval');
+    advance(1);
+    roster();
+    assert.strictEqual(reads(), 2, 'retry after a failed first read');
+    await flush();
+    const charging = { battery: 50, charging: true };
+    assert.deepStrictEqual(roster(), charging);
+    advance(refresh);
+    assert.deepStrictEqual(roster(), charging);
+    advance(refresh);
+    roster();
+    assert.strictEqual(reads(), 3, 'no overlapping refresh while busy');
+    await flush();
+    assert.deepStrictEqual(roster(), charging, 'a failed refresh keeps the last confirmed reading');
+    await flush();
+    assert.deepStrictEqual(roster(), { battery: 14, charging: false });
+  }
+
+  const tower = mac([[null, "Now drawing from 'AC Power'"]]);
+  tower.local.batteryNow();
+  await flush();
+  tower.advance(refresh);
+  assert.deepStrictEqual({ ...tower.local.batteryNow() }, {});
+  assert.strictEqual(tower.reads(), 1, 'the roster skips a confirmed desktop');
   console.log('devlocal-battery: ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

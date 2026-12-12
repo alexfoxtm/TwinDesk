@@ -56,6 +56,14 @@ function battery(level, charging) {
   return Number.isFinite(n) && n >= 0 && n <= 100 ? { battery: n, charging: !!charging } : {};
 }
 
+// Only a successful pmset can identify a desktop (null). A failure can leave partial output.
+async function macBattery() {
+  const p = await run('pmset', ['-g', 'batt']);
+  if (!p.ok) throw p.err;
+  const m = /InternalBattery[^\n]*?(\d+)%;\s*([a-z ]+)/i.exec(p.out);
+  return m ? battery(Number(m[1]), !/discharging/i.test(m[2]) && /AC Power/.test(p.out)) : null;
+}
+
 // Linux: the kernel's power_supply files (no process): the first battery's capacity and status.
 function linuxBattery(root = '/sys/class/power_supply') {
   try {
@@ -106,7 +114,10 @@ class DevLocal {
     this.battAt = now;
     if (this.os === 'linux') { this._battSeen(linuxBattery()); return this.batt || {}; }
     this.battBusy = true;
-    this._readBattery().then((b) => this._battSeen(b), () => this._battSeen({})).finally(() => { this.battBusy = false; });
+    this._readBattery().then((b) => this._battSeen(b), () => {
+      // A failed pmset tells us nothing. Keep the last sample until the next scheduled read.
+      if (this.os !== 'darwin') this._battSeen({});
+    }).finally(() => { this.battBusy = false; });
     return this.batt || {};
   }
 
@@ -117,11 +128,7 @@ class DevLocal {
   }
 
   async _readBattery() {
-    if (this.os === 'darwin') {
-      const p = await run('pmset', ['-g', 'batt']);
-      const m = /InternalBattery[^\n]*?(\d+)%;\s*([a-z ]+)/i.exec(p.out || '');
-      return m ? battery(Number(m[1]), !/discharging/i.test(m[2]) && /AC Power/.test(p.out)) : {};
-    }
+    if (this.os === 'darwin') return macBattery();
     if (this.os === 'win32') {
       const r = await ps('$b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; if ($b) { "$([int]$b.EstimatedChargeRemaining) $([int]$b.BatteryStatus)" }', 15000);
       const m = /^(\d+) (\d+)/.exec((r.ok && r.out) || '');
@@ -158,14 +165,10 @@ $o | ConvertTo-Json -Compress`, 15000);
           const b = await run(this._blueutil(), ['-p']);
           if (b.ok) s.bluetooth = b.out === '1';
         }
-        // Only a successful read can identify a desktop. A failed pmset can leave partial output.
         if (this.hasBattery !== false) {
-          const p = await run('pmset', ['-g', 'batt']);
-          if (p.ok) {
-            const m = /InternalBattery[^\n]*?(\d+)%;\s*([a-z ]+)/i.exec(p.out || '');
-            this.hasBattery = !!m;
-            if (m) Object.assign(s, battery(Number(m[1]), !/discharging/i.test(m[2]) && /AC Power/.test(p.out)));
-          }
+          const b = await macBattery();
+          this.hasBattery = b !== null;
+          if (b) Object.assign(s, b);
         }
       } else {
         if (this.caps.volume) {
