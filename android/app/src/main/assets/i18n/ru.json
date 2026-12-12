@@ -1422,7 +1422,7 @@
   "When your paired Mac’s battery is low while it runs on it": "Когда заряд батареи вашего сопряжённого Mac низкий, пока он работает от неё",
   "Allow notifications in Android settings to receive battery alerts.": "Разрешите уведомления в настройках Android, чтобы получать оповещения о батарее.",
   "Shows once {name} reports a laptop battery on this connection.": "Появится, когда {name} сообщит о батарее ноутбука в этом подключении.",
-  "Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.": "Сообщит один раз, когда заряд батареи {name} упадёт до 20%, пока он работает от неё, и снова только после зарядки до 25%. Работает при подключении; при простое связи это может занять несколько минут.",
+  "Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.": "Одно уведомление, когда заряд {name} достигнет 20% при работе от батареи. Зарядка до 25% сбрасывает уведомление. При простое связи оно может задержаться.",
   "Laptop battery low": "Низкий заряд батареи ноутбука",
   "{name}: {percent}% left. Plug it in.": "{name}: осталось {percent}%. Подключите зарядку.",
   "Task completed": "Задача завершена",

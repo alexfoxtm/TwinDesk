@@ -80,16 +80,18 @@ class LaptopPowerTest {
     @Test
     fun theContractJourneyAlertsExactlyTwice() {
         var fired = false
-        val latch = LaptopPowerLatch({ fired }, { fired = it })
+        val latch = LaptopPowerLatch { fired }
         val journey = listOf(
             21 to "battery", 20 to "battery", 19 to "battery", 18 to "battery",
             20 to "ac", 24 to "ac", 25 to "ac", 20 to "battery",
         )
         val alerts = journey.count { (level, source) ->
-            val action = latch.decide(level, source)
-            // The caller commits the fired bit only after the OS accepted the alert.
-            if (action == LaptopPowerAction.ALERT) fired = true
-            action == LaptopPowerAction.ALERT
+            when (latch.decide(level, source)) {
+                // The caller commits the rearm or the fired bit at the effect boundary.
+                LaptopPowerAction.ALERT -> { fired = true; true }
+                LaptopPowerAction.REARM -> { fired = false; false }
+                else -> false
+            }
         }
         assertEquals(2, alerts)
         assertTrue("the last 20 is a new episode", fired)
@@ -98,7 +100,7 @@ class LaptopPowerTest {
     @Test
     fun aFailedPostLeavesTheEpisodeOpen() {
         var fired = false
-        val latch = LaptopPowerLatch({ fired }, { fired = it })
+        val latch = LaptopPowerLatch { fired }
         assertEquals(LaptopPowerAction.ALERT, latch.decide(20, "battery"))
         // The post failed, so the caller did not set the bit: the next low sample is the same episode.
         assertEquals(LaptopPowerAction.ALERT, latch.decide(19, "battery"))
@@ -108,16 +110,27 @@ class LaptopPowerTest {
     @Test
     fun aPlugInAloneJitterOrAnUnknownLevelNeverRearms() {
         var fired = false
-        val latch = LaptopPowerLatch({ fired }, { fired = it })
+        val latch = LaptopPowerLatch { fired }
         assertEquals(LaptopPowerAction.ALERT, latch.decide(20, "battery"))
         fired = true
         assertEquals(LaptopPowerAction.CANCEL, latch.decide(20, "ac"))
         assertEquals("still latched after AC at 20", LaptopPowerAction.NONE, latch.decide(20, "battery"))
         assertEquals("jitter up does not rearm", LaptopPowerAction.NONE, latch.decide(24, "battery"))
         assertEquals("same low again is silent", LaptopPowerAction.NONE, latch.decide(19, "battery"))
-        assertEquals(LaptopPowerAction.CANCEL, latch.decide(25, "ac"))
-        assertFalse("a fresh 25 rearmed", fired)
+        assertEquals("a fresh 25 asks for a committed rearm", LaptopPowerAction.REARM, latch.decide(25, "ac"))
+        fired = false // the boundary committed it
         assertEquals(LaptopPowerAction.ALERT, latch.decide(20, "battery"))
+    }
+
+    @Test
+    fun aRearmIsOnlyRequestedWhenTheBitIsSet() {
+        var fired = false
+        val latch = LaptopPowerLatch { fired }
+        // 25 with nothing latched still cancels any card, but has no bit to clear.
+        assertEquals(LaptopPowerAction.CANCEL, latch.decide(25, "battery"))
+        fired = true
+        assertEquals(LaptopPowerAction.REARM, latch.decide(25, "battery"))
+        assertTrue("deciding alone does not write the bit", fired)
     }
 
     @Test

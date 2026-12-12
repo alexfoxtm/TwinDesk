@@ -1422,7 +1422,7 @@
   "When your paired Mac’s battery is low while it runs on it": "Eşleştirdiğiniz Mac'in pili üzerinde çalışırken düşük olduğunda",
   "Allow notifications in Android settings to receive battery alerts.": "Pil uyarılarını almak için Android ayarlarında bildirimlere izin verin.",
   "Shows once {name} reports a laptop battery on this connection.": "{name} bu bağlantıda dizüstü pili bildirdiğinde görünür.",
-  "Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.": "{name} pili üzerinde çalışırken %20'ye düştüğünde bir kez haber verir, yeniden yalnızca %25'e şarj olduktan sonra haber verir. Bağlıyken çalışır; bağlantı boştayken birkaç dakika sürebilir.",
+  "Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.": "Pildeyken {name} %20'ye düşünce tek bir uyarı. %25'e kadar şarj uyarıyı sıfırlar. Boşta kalan bağlantılar geciktirebilir.",
   "Laptop battery low": "Dizüstü pili düşük",
   "{name}: {percent}% left. Plug it in.": "{name}: %{percent} kaldı. Şarja takın.",
   "Task completed": "Görev tamamlandı",

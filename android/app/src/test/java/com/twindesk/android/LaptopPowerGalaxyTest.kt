@@ -31,9 +31,12 @@ class LaptopPowerGalaxyTest {
 
     private class FakeSink : LaptopPowerSink {
         var fail = false
+        // Runs inside post(), before it returns: a terminal callback or pair removal in flight.
+        var duringPost: (() -> Unit)? = null
         val posts = mutableListOf<Pair<String, Int>>()
         var cancels = 0
         override fun post(name: String, percent: Int): Boolean {
+            duringPost?.invoke()
             if (fail) return false
             posts += name to percent
             return true
@@ -45,6 +48,7 @@ class LaptopPowerGalaxyTest {
     private lateinit var sink: FakeSink
     private lateinit var laptop: LaptopPower
     private lateinit var socket: RecordingSocket
+    private var clockSkew = 0L
 
     private val hostA = Host("mac-a", "Studio", "mac", "127.0.0.1", 5000, "fp-a", "token-a", 0)
     private val hostB = Host("mac-b", "Library", "mac", "127.0.0.1", 5000, "fp-b", "token-b", 0)
@@ -60,7 +64,8 @@ class LaptopPowerGalaxyTest {
         Notify.channels(context)
         c = core(context)
         sink = FakeSink()
-        laptop = LaptopPower(c, sink, System::currentTimeMillis)
+        clockSkew = 0L
+        laptop = LaptopPower(c, sink) { System.currentTimeMillis() + clockSkew }
         c.link.laptopPower = laptop
         socket = RecordingSocket()
     }
@@ -299,5 +304,129 @@ class LaptopPowerGalaxyTest {
         assertTrue(laptop.setEnabled(b, hostB, true))
         idle()
         assertTrue("the previous pair's card is withdrawn", sink.cancels > before)
+    }
+
+    @Test
+    fun usbOnlyRetiresTheWirelessWatchBeforeAnyQueuedFrame() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        val e = requireNotNull(epoch())
+
+        // The policy is committed, then its own turn retires the watch. A ping already in flight
+        // must neither renew the watch nor reach the alert decision.
+        c.store.setFlag(Core.CABLE_ONLY, true)
+        laptop.transportChanged()
+        assertNull("authority is cleared synchronously", epoch())
+        socket.frames.clear()
+        deliver(ping(epoch = e, seq = 1, level = 20))
+        idle()
+        assertTrue("no watch rides the pong", socket.frames.none { it.contains("laptopWatch") })
+        assertEquals(0, sink.posts.size)
+        assertFalse(fired("mac-a"))
+        // And the saved grant may still be revoked, while no new one is admitted.
+        assertFalse(laptop.setEnabled(a, hostA, true))
+        assertTrue(laptop.setEnabled(a, hostA, false))
+    }
+
+    @Test
+    fun anExpiredSampleCannotPostWhenTheBoundaryArrivesLate() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        val e = requireNotNull(epoch())
+        val at = System.currentTimeMillis()
+
+        deliver(ping(epoch = e, seq = 1, level = 20, atMs = at))
+        // The reading was fresh at receipt; the effect boundary is reached past the budget.
+        clockSkew = LaptopPowerProtocol.MAX_AGE_MS + 1
+        idle()
+        assertEquals(0, sink.posts.size)
+        assertFalse(fired("mac-a"))
+    }
+
+    @Test
+    fun aTerminalCallbackDuringThePostWithdrawsTheCardButKeepsTheLatch() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        val e = requireNotNull(epoch())
+        val before = sink.cancels
+        sink.duringPost = {
+            Link::class.java.getDeclaredMethod("terminalPrimary", WebSocket::class.java)
+                .apply { isAccessible = true }.invoke(c.link, socket)
+        }
+
+        deliver(ping(epoch = e, seq = 1, level = 20))
+        idle()
+        assertEquals("the OS did take the post", 1, sink.posts.size)
+        assertTrue("a valid post keeps the latch through a normal disconnect", fired("mac-a"))
+        assertTrue("but its card is withdrawn with the tenure", sink.cancels > before)
+    }
+
+    @Test
+    fun aPairRemovalDuringThePostCannotRecreateTheLatch() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        val e = requireNotNull(epoch())
+        sink.duringPost = { c.store.forgetHost("mac-a") }
+
+        deliver(ping(epoch = e, seq = 1, level = 20))
+        idle()
+        assertEquals(1, sink.posts.size)
+        assertFalse("the removed pair's latch is not written back", fired("mac-a"))
+    }
+
+    @Test
+    fun aSamePairReconnectCancelsTheOldTenuresCard() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        deliver(ping(epoch = requireNotNull(epoch()), seq = 1, level = 20))
+        idle()
+        assertEquals(1, sink.posts.size)
+        val before = sink.cancels
+
+        connect(hostA) // same saved pair, new socket tenure
+        laptop.linkChanged()
+        idle()
+        assertTrue("the old tenure's card is withdrawn even for the same Mac", sink.cancels > before)
+        assertTrue("the fired bit survives the reconnect", fired("mac-a"))
+    }
+
+    @Test
+    fun aModuleOffClearsTheWatchSynchronously() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        requireNotNull(epoch())
+
+        Modules.set(c.store, "notifications", false)
+        laptop.modulesChanged()
+        assertNull("cleared before the main queue drains", epoch())
+        socket.frames.clear()
+        deliver(ping())
+        assertTrue(socket.frames.none { it.contains("laptopWatch") })
+        idle()
+    }
+
+    @Test
+    fun aKnownChannelDenialRetiresEvenWithoutASample() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        requireNotNull(epoch())
+
+        Notify.nm(context).deleteNotificationChannel(Notify.CH_LAPTOP_POWER)
+        deliver(ping()) // advertised, no sample: the eligibility refresh must still run
+        idle()
+        assertNull("a known denial retires the watch", epoch())
+    }
+
+    @Test
+    fun aBadTokenRemovalStopsRenewalBeforeTeardown() {
+        val a = connect(hostA)
+        advertiseAndEnable(hostA, a)
+        requireNotNull(epoch())
+
+        val onError = Link::class.java.getDeclaredMethod("onError", JSONObject::class.java)
+            .apply { isAccessible = true }
+        onError.invoke(c.link, JSONObject().put("t", Proto.T.ERROR).put("code", Proto.E.BAD_TOKEN))
+        assertNull("authority is cleared with the saved pair", epoch())
+        assertEquals("", c.store.prefsString("laptopPower.mac-a", ""))
     }
 }

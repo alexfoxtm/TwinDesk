@@ -749,6 +749,12 @@ class Link(
         return widgetRouteRevision === route.revision && matches(route) != null
     }
 
+    // The transport a laptop feature may act on: the same live primary route, and a wireless path
+    // only while USB cable only is off (or this session is on the cable). sendOn() applies the
+    // same cable rule to ordinary frames; a feature that adds fields to a pong or works after it
+    // must not bypass it.
+    internal fun admitted(route: TrustedRoute?): Boolean = live(route) && !(cableOnly() && !wired)
+
     internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
         val w = matches(route) ?: return false
         // The ADB reverse endpoint cannot attest which transport owns its mapping.
@@ -2187,8 +2193,14 @@ class Link(
             Proto.E.ASLEEP -> tr("{name} is asleep", "name" to (host?.name ?: tr("The computer")))
             else -> tr("Closed ({code})", "code" to code)
         }
-        if (!embedded && code == Proto.E.BAD_TOKEN) synchronized(store) {
-            host?.takeIf { store.savedPair(it, hostsKey) != null }?.let { store.forgetHostClearingCredentials(it.id, hostsKey) }
+        if (!embedded && code == Proto.E.BAD_TOKEN) {
+            val removed = synchronized(store) {
+                host?.takeIf { store.savedPair(it, hostsKey) != null }?.also {
+                    store.forgetHostClearingCredentials(it.id, hostsKey)
+                }
+            }
+            // The saved pair is gone now: the laptop watch must stop renewing before teardown.
+            removed?.let { laptopPower?.pairRemoved(it.id) }
         }
     }
 

@@ -1422,7 +1422,7 @@
   "When your paired Mac’s battery is low while it runs on it": "当已配对的 Mac 在使用电池且电量低时",
   "Allow notifications in Android settings to receive battery alerts.": "请在 Android 设置中允许通知，以接收电池提醒。",
   "Shows once {name} reports a laptop battery on this connection.": "当 {name} 在此连接上报告笔记本电脑电池时显示。",
-  "Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.": "当 {name} 使用电池且电量降到 20% 时提醒一次，之后仅在充电到 25% 后才会再次提醒。连接时有效；连接空闲时可能需要几分钟。",
+  "Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.": "当 {name} 在使用电池时电量降到 20% 时提醒一次。充到 25% 会重置提醒。连接空闲时可能延迟。",
   "Laptop battery low": "笔记本电脑电量低",
   "{name}: {percent}% left. Plug it in.": "{name}：剩余 {percent}%。请插上电源。",
   "Task completed": "任务已完成",
