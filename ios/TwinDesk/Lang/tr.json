@@ -1157,8 +1157,6 @@
   "No computer selected": "Bilgisayar seçilmedi",
   "Connection failed": "Bağlantı başarısız",
   "Transport": "Bağlantı türü",
-  "USB": "USB",
-  "Wi-Fi": "Wi-Fi",
   "Round-trip time": "Gidiş dönüş süresi",
   "No reply measured yet": "Yanıt süresi henüz ölçülmedi",
   "No reply within {seconds} seconds": "{seconds} saniye içinde yanıt yok",
@@ -1179,5 +1177,7 @@
   "Input": "Giriş",
   "Sending files": "Dosyalar gönderiliyor",
   "Receiving": "Alınıyor",
-  "Sending": "Gönderiliyor"
+  "Sending": "Gönderiliyor",
+  "Receiving files": "Dosyalar alınıyor",
+  "Transferring files": "Dosyalar aktarılıyor"
 }

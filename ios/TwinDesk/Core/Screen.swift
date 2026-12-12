@@ -53,6 +53,9 @@ final class Screen: Feature {
     var autoOpen = false
 
     var sharing: Bool { (state?["on"] as? Bool) == true }
+    // The Doctor's Input row: the current viewer's grant, or nil when no stream is up. inputOn's
+    // default (true) is not a grant, so it is not shown as one.
+    var inputGrant: Bool? { viewing && inputPolicy != nil ? inputOn : nil }
     var mode: String { state?.str("mode") ?? "" }
     var remote: Bool {
         if core.link.viaTailnet { return embeddedReady && state?["remote"] as? Bool == true }

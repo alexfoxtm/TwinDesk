@@ -1157,8 +1157,6 @@
   "No computer selected": "Компьютер не выбран",
   "Connection failed": "Не удалось подключиться",
   "Transport": "Тип подключения",
-  "USB": "USB",
-  "Wi-Fi": "Wi-Fi",
   "Round-trip time": "Время отклика (RTT)",
   "No reply measured yet": "Время ответа ещё не измерено",
   "No reply within {seconds} seconds": "Нет ответа за {seconds} секунд",
@@ -1179,5 +1177,7 @@
   "Input": "Ввод",
   "Sending files": "Отправка файлов",
   "Receiving": "Получение",
-  "Sending": "Отправка"
+  "Sending": "Отправка",
+  "Receiving files": "Получение файлов",
+  "Transferring files": "Передача файлов"
 }

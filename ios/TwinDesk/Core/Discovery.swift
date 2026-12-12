@@ -264,9 +264,12 @@ final class Discovery {
     struct Iface {
         let name: String
         let address: String
+        let net: UInt32 // the subnet, in host order
+        let mask: UInt32
         let broadcast: String
         let hosts: [String] // every other address of its subnet (at most a /22: 1022)
         var wired: Bool { !name.hasPrefix("en0") && name.hasPrefix("en") } // en0 is Wi-Fi; an Ethernet adapter is en2, en3…
+        func contains(_ ip: UInt32) -> Bool { ip & mask == net }
     }
 
     // Wi-Fi (en0), Ethernet adapters (en2…) and this phone's hotspot (bridge100), IPv4.
@@ -291,13 +294,29 @@ final class Discovery {
             let bc = net | ~mask
             var hosts: [String] = []
             if bc > net + 1 { for h in (net + 1)..<bc { hosts.append(ipString(h)) } }
-            out.append(Iface(name: name, address: ipString(a), broadcast: ipString(bc), hosts: hosts))
+            out.append(Iface(name: name, address: ipString(a), net: net, mask: mask, broadcast: ipString(bc), hosts: hosts))
         }
         return out
     }
 
     static func ipString(_ v: UInt32) -> String { "\(v >> 24 & 255).\(v >> 16 & 255).\(v >> 8 & 255).\(v & 255)" }
 
-    // A wired Ethernet adapter is up: shown on the Overview ("Ethernet"), and preferred for the session.
-    static var hasEthernet: Bool { interfaces().contains { $0.wired } }
+    static func ipv4(_ s: String) -> UInt32? {
+        var a = in_addr()
+        guard inet_pton(AF_INET, s, &a) == 1 else { return nil }
+        return UInt32(bigEndian: a.s_addr)
+    }
+
+    // A wired Ethernet adapter is up, and is the one the session's peer is on. With both wired
+    // and Wi-Fi up, exactly one matching subnet decides, so an unrelated wired adapter cannot
+    // rename a Wi-Fi session. An unknown or ambiguous peer keeps the old wired preference.
+    // Transport.of decides Tailscale first, so this never replaces that label.
+    static func ethernet(peer: String?, on interfaces: [Iface]) -> Bool {
+        guard interfaces.contains(where: { $0.wired }) else { return false }
+        guard interfaces.contains(where: { !$0.wired }), let peer, let ip = ipv4(peer) else { return true }
+        let matching = interfaces.filter { $0.contains(ip) }
+        return matching.count == 1 ? matching[0].wired : true
+    }
+
+    static func ethernet(peer: String?) -> Bool { ethernet(peer: peer, on: interfaces()) }
 }

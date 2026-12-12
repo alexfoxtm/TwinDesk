@@ -24,13 +24,16 @@ struct ConnectionDoctorCard: View {
 }
 
 private struct ConnectionDoctorDetails: View {
-    let core: Core
+    // Observed, not just held: while the card is open, a Core-only change (status, host, saved
+    // pairs, files, input) must redraw its rows.
+    @ObservedObject var core: Core
     @ObservedObject var check: RoundTripCheck
 
-    // The pair being diagnosed: the current one, or the only paired computer.
+    // The pair being diagnosed: the current one, or the only paired computer. A host that was
+    // just forgotten has no saved match, so the card cannot still call it paired.
     private var selected: Computer? {
         guard core.pair == nil else { return nil }
-        if let h = core.host { return core.hosts.first { $0.id == h.id && $0.fp == h.fp } ?? h }
+        if let h = core.host { return core.hosts.first { $0.id == h.id && $0.fp == h.fp } }
         return core.hosts.count == 1 ? core.hosts.first : nil
     }
 
@@ -42,15 +45,12 @@ private struct ConnectionDoctorDetails: View {
         return tr("Not connected")
     }
 
+    // The one transport rule every status line uses (Transport.swift). Tailscale is decided
+    // first, so LAN interface detection can never rename an embedded session.
     private var transport: String {
-        switch doctorTransport(viaTailnet: core.link.viaTailnet, wired: core.link.wired,
-                               viaBle: core.link.viaBle, ethernet: Discovery.hasEthernet) {
-        case .tailscale: return "Tailscale"
-        case .usb: return tr("USB")
-        case .bluetooth: return tr("Bluetooth")
-        case .ethernet: return tr("Ethernet")
-        case .wifi: return tr("Wi-Fi")
-        }
+        Transport.of(tailnet: core.link.viaTailnet, usb: core.link.wired,
+                     bluetooth: core.link.viaBle,
+                     ethernet: Discovery.ethernet(peer: core.link.address)).label
     }
 
     private var closeEvent: DoctorCloseEvent? {
@@ -80,12 +80,19 @@ private struct ConnectionDoctorDetails: View {
 
     private var inputText: String {
         if !core.connected { return tr("Not connected") }
-        return core.screen.inputOn ? tr("On") : tr("Off")
+        // Only a current viewer's grant counts; the fresh-session default is not "On".
+        guard let grant = core.screen.inputGrant else { return tr("Off") }
+        return grant ? tr("On") : tr("Off")
     }
 
     private var filesText: String {
         if !core.connected { return tr("Not connected") }
-        return core.files.busy ? tr("Sending files") : tr("Ready")
+        switch (core.files.receiving, core.files.sending) {
+        case (true, true): return tr("Transferring files")
+        case (true, false): return tr("Receiving files")
+        case (false, true): return tr("Sending files")
+        case (false, false): return tr("Ready")
+        }
     }
 
     private var clipboardText: String {

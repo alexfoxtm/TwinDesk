@@ -74,12 +74,7 @@ struct ConnectionDoctorTest {
         cleared.clear()
         expect(cleared.view.phase == .idle && cleared.view.ms == nil, "cleared")
 
-        // The route label's precedence: Tailscale, USB, Bluetooth, Ethernet, Wi-Fi.
-        expect(doctorTransport(viaTailnet: true, wired: true, viaBle: true, ethernet: true) == .tailscale, "Tailscale first")
-        expect(doctorTransport(viaTailnet: false, wired: true, viaBle: true, ethernet: true) == .usb, "then USB")
-        expect(doctorTransport(viaTailnet: false, wired: false, viaBle: true, ethernet: true) == .bluetooth, "then Bluetooth")
-        expect(doctorTransport(viaTailnet: false, wired: false, viaBle: false, ethernet: true) == .ethernet, "then Ethernet")
-        expect(doctorTransport(viaTailnet: false, wired: false, viaBle: false, ethernet: false) == .wifi, "then Wi-Fi")
+        // The route label is Transport.swift's one rule (ios/test/transport-name.swift).
 
         // The last event reads the computers' close codes.
         expect(DoctorCloseReason.from(code: "replaced", identity: false) == .replaced, "replaced")

@@ -66,11 +66,11 @@ final class EmbeddedWebSocket {
         }
     }
 
-    func send(_ text: String, complete: @escaping () -> Void) {
+    func send(_ text: String, complete: @escaping (Error?) -> Void) {
         let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
         let context = NWConnection.ContentContext(identifier: "twindesk", metadata: [metadata])
         connection.send(content: Data(text.utf8), contentContext: context, isComplete: true,
-                        completion: .contentProcessed { _ in complete() })
+                        completion: .contentProcessed { error in complete(error) })
     }
 
     // One in-flight write per direction. Each completion releases exactly one more read.
