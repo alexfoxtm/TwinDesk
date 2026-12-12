@@ -1156,5 +1156,9 @@
   "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "Для оповещения нужна активная связь: при простое iOS может задержать его, а пока TwinDesk приостановлен, оно не придёт.",
   "Allow notifications for TwinDesk in Settings to get this alert.": "Разрешите уведомления TwinDesk в Настройках, чтобы получать это оповещение.",
   "Low battery on {name}": "Низкий заряд на {name}",
-  "{level}%. Connect it to power.": "{level} %. Подключите устройство к питанию."
+  "{level}%. Connect it to power.": "{level} %. Подключите устройство к питанию.",
+  "Notifications are off. The saved choice stays until you turn it off here.": "Уведомления выключены. Сохранённый выбор остаётся, пока вы не отключите его здесь.",
+  "Saved for {name}. Alerts only while connected.": "Сохранено для {name}. Оповещения только при подключении.",
+  "Saved for {name}. Turn it off to stop its alerts.": "Сохранено для {name}. Отключите, чтобы прекратить оповещения.",
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk может показать это оповещение без звука: разрешите звуки в Настройках, чтобы его услышать."
 }

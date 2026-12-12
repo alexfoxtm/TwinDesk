@@ -2,8 +2,8 @@
 // Low laptop battery (docs: the shared battery contract): a Mac running low says so on the
 // ordinary numeric heartbeat, and this iPhone decides locally whether to alert. Per saved Mac and
 // off by default; at most one alert for each discharge, rearmed only by a fresh reading at 25% or
-// more. A phone that is not connected, not paired or not allowed has nothing to decide: this adds
-// no wake-up, background mode or extra ping.
+// more while the OS still allows it. A phone that is not connected, not paired or not allowed has
+// nothing to decide: this adds no wake-up, background mode or extra ping.
 import Foundation
 import UserNotifications
 
@@ -18,6 +18,15 @@ struct LaptopPowerSample: Equatable {
     let discharging: Bool
 }
 
+// What the OS currently allows for the alert: a visual alert can be posted, and whether it may
+// also make a sound. A visual alert does not require sound.
+struct LaptopPowerAuthorization: Equatable {
+    let allowed: Bool
+    let sound: Bool
+
+    static let none = LaptopPowerAuthorization(allowed: false, sound: false)
+}
+
 enum LaptopPowerRules {
     static let staleMs: Int64 = 75_000
     static let alertLevel = 20
@@ -25,6 +34,8 @@ enum LaptopPowerRules {
     static let maxSafe: Int64 = 9_007_199_254_740_991
 
     // JSON numbers all arrive as NSNumber: a Boolean or a fraction is not a whole number here.
+    // The decoder is the one lossy step (a value like 20.0000000000000001 may already read as 20);
+    // the range check below still rejects a negative, an overflow or a Boolean.
     static func whole(_ value: Any?, _ range: ClosedRange<Int64>) -> Int64? {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         let d = n.doubleValue
@@ -65,6 +76,11 @@ enum LaptopPowerRules {
                                  charging: charging, discharging: discharging)
     }
 
+    // The reading is still inside its 75 s window: checked again after any queueing or callback.
+    static func fresh(_ s: LaptopPowerSample, nowMs: Int64) -> Bool {
+        s.atMs <= nowMs && nowMs - s.atMs <= staleMs
+    }
+
     enum Decision: Equatable { case none, alert, rearm, clear }
 
     // One alert for each discharge: a low reading alerts only while the latch is clear; 25% or
@@ -79,10 +95,12 @@ enum LaptopPowerRules {
 
 // What posts the alert. Notifier does in the app; a fixture supplies its own.
 protocol LaptopPowerAlerting: AnyObject {
-    // Answers on the main queue.
-    func laptopPowerAllowed(_ done: @escaping (Bool) -> Void)
-    func laptopPower(computer: String, level: Int)
-    func cancelLaptopPower()
+    // Answers on the main queue with what the OS currently allows.
+    func laptopPowerAllowed(_ done: @escaping (LaptopPowerAuthorization) -> Void)
+    // Posts under an owner token; the completion says whether the notification center accepted it.
+    func laptopPower(computer: String, level: Int, sound: Bool, owner: UInt64, done: @escaping (Bool) -> Void)
+    // Removes the shown and any queued alert of this owner, never a newer owner's.
+    func cancelLaptopPower(owner: UInt64)
 }
 
 final class LaptopPower: Feature {
@@ -97,27 +115,45 @@ final class LaptopPower: Feature {
     // The reading's clock, in Unix ms (a fixture sets its own).
     var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     private(set) var osAllowed = false
+    private(set) var osSound = false
     private(set) var permissionChecked = false
 
-    // The watch is decided on main but read on the link's queue for the immediate pong.
-    private let watchLock = NSLock()
+    // One lock for every field below: the watch is read on the link's queue for the immediate pong,
+    // the decision runs on main, and a terminal error retires on the link's queue. No callback into
+    // Link, Store or the notifier is made while it is held.
+    private let lock = NSLock()
     private var watch: (json: JSON, epoch: String, route: Link.FileRoute)?
     private var supportRoute: Link.FileRoute?
     private var lastSeq: Int64 = 0
-    private var generation = 0
-    private var pending = false
-    private var checking = false
+    // Bumped by every retirement, every newer valid sample and every watch change: a late callback
+    // whose generation no longer matches is dropped.
+    private var generation: UInt64 = 0
+    private var pending: (gen: UInt64, sample: LaptopPowerSample, rearm: Bool,
+                          host: Computer, route: Link.FileRoute, authWant: UInt64)?
+
+    // The authorization request in flight. A newer request supersedes it; its late answer is lost.
+    private var authWanted: UInt64 = 0
+    private var authInFlight = false
 
     override init(_ core: Core) {
         super.init(core)
         core.link.laptopWatch = { [weak self] route in self?.pongWatch(route) }
+        core.link.laptopPowerEnded = { [weak self] in self?.tenureEnded() }
+        core.link.laptopPowerMoved = { [weak self] in self?.routeMoved() }
     }
 
     // ---- consent ----
 
+    // The saved choice for this Mac, independent of delivery eligibility: it can be revoked while
+    // disconnected or with the Notifications module off.
+    func savedChoice(_ host: Computer?) -> Bool {
+        guard let h = host, h.os == "mac" else { return false }
+        return core.store.string(Self.preferenceKey(h.id), "") == h.fp
+    }
+
     func enabled(_ host: Computer?) -> Bool {
         guard let h = host, h.os == "mac", Modules.isOn(.notifications, core.store), paired(h) else { return false }
-        return core.store.string(Self.preferenceKey(h.id), "") == h.fp
+        return savedChoice(h)
     }
 
     private func paired(_ h: Computer) -> Bool {
@@ -126,113 +162,236 @@ final class LaptopPower: Feature {
     }
 
     // The Mac advertised the laptop fields on this route.
-    var supported: Bool { supportRoute != nil && supportRoute == core.link.fileRoute() }
-
-    func canOffer(_ host: Computer?) -> Bool {
-        guard let h = host else { return false }
-        return paired(h) && (supported || enabled(h))
+    var supported: Bool {
+        lock.lock()
+        let known = supportRoute
+        lock.unlock()
+        return known != nil && known == core.link.fileRoute()
     }
 
-    func setEnabled(_ on: Bool) {
-        guard let h = core.link.host, core.connected, paired(h) else { return }
-        core.store.setString(Self.preferenceKey(h.id), on ? h.fp : "")
-        reconcile()
-        if !on { alerts?.cancelLaptopPower() }
-        refreshAuthorization()
-        core.changed()
+    // The row shows for a paired Mac that advertised support, or holds a saved choice to revoke.
+    func canOffer(_ host: Computer?) -> Bool {
+        guard let h = host else { return false }
+        return paired(h) && (supported || savedChoice(h))
+    }
+
+    // A switch for the pair the page displayed: the saved pair and route it showed are checked
+    // again, so a host switch behind the page can never write the new Mac's preference. Enabling
+    // also needs that same live route, support and module; disabling only needs the saved pair.
+    func setEnabled(_ on: Bool, host shown: Computer?, route: Link.FileRoute?) {
+        guard let h = shown, h.os == "mac" else { return }
+        if on {
+            guard let route, core.connected, Modules.isOn(.notifications, core.store),
+                  paired(h), supported, core.link.fileRouteCurrent(route) else { return }
+        }
+        let wrote = clearSaved(h, on: on)
+        if wrote {
+            reconcile()
+            if !on { cancel() }
+            refreshAuthorization()
+            core.changed()
+        }
+    }
+
+    // Clear a saved choice the user can see, even while blocked: the saved Mac's own preference is
+    // removed only if it still holds this exact pair's fingerprint, never another Mac's.
+    @discardableResult
+    func clearSaved(_ h: Computer, on: Bool) -> Bool {
+        guard h.os == "mac" else { return false }
+        if on {
+            // A grant needs the module: with Notifications off there is nothing to alert with.
+            guard Modules.isOn(.notifications, core.store),
+                  core.store.host(h.id)?.fp == h.fp, core.store.host(h.id)?.token == h.token else { return false }
+            core.store.setString(Self.preferenceKey(h.id), h.fp)
+            return true
+        }
+        return core.store.clearString(Self.preferenceKey(h.id), ifValue: h.fp)
     }
 
     // Settings or the Notifications page changed: follow the module, consent and OS permission.
     func refresh() {
         reconcile()
-        if !enabled(core.link.host) { alerts?.cancelLaptopPower() }
+        if !enabled(core.link.host) { cancel() }
         refreshAuthorization()
     }
 
     func forget(_ id: String) {
         Self.clear(id)
-        if core.link.host?.id == id { reconcile(); alerts?.cancelLaptopPower() }
+        if core.link.host?.id == id {
+            retire(clearPermission: true)
+            cancel()
+        }
     }
 
     // ---- the session ----
 
     override func onWelcome(_ host: Computer, _ m: JSON) {
-        retire()
+        retire(clearPermission: true)
         refreshAuthorization()
     }
 
     override func onClosed() {
-        retire()
-        alerts?.cancelLaptopPower()
+        retire(clearPermission: true)
+        cancel()
     }
 
-    private func retire() {
-        generation += 1
-        pending = false
+    // A terminal error (released, replaced, …) arrives before the socket closes: retire the watch
+    // and the in-flight work now, so a held callback cannot post or rearm for the dead session.
+    // Called on the link's queue; the state change and the OS cancellation happen on main, so the
+    // link queue never waits on our lock while main waits on the link queue.
+    private func tenureEnded() {
+        DispatchQueue.main.async {
+            self.retire(clearPermission: true)
+            self.cancel()
+        }
+    }
+
+    // The session moved to another transport: the old route's watch, pending work and card are
+    // retired; the per-pair fired bit stays, so the same discharge does not alert twice.
+    private func routeMoved() {
+        DispatchQueue.main.async {
+            self.retire(clearPermission: false)
+            self.cancel()
+        }
+    }
+
+    // Under the lock: drop the watch, the newest sequence and any pending post. The generation bump
+    // makes every callback that outlived this drop a no-op.
+    private func retire(clearPermission: Bool) {
+        lock.lock()
+        generation &+= 1
+        pending = nil
         supportRoute = nil
         lastSeq = 0
-        watchLock.lock(); watch = nil; watchLock.unlock()
+        watch = nil
+        if clearPermission { osAllowed = false; permissionChecked = false }
+        lock.unlock()
     }
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
         guard t == "laptop.power" else { return false }
         guard let route = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) else { return true }
-        if LaptopPowerRules.whole(m["laptopPowerV"], 1...1) == 1, supportRoute != route {
-            // A new route after one already watched is a handoff: the old alert belonged there.
-            let handoff = supportRoute != nil
+        // Only a strict outer advertisement establishes support; a nested reading alone never does.
+        if LaptopPowerRules.whole(m["laptopPowerV"], 1...1) == 1 {
+            lock.lock()
+            let known = supportRoute
+            let handoff = known != nil && known != route
             supportRoute = route
-            reconcile()
-            if handoff { alerts?.cancelLaptopPower() }
-            refreshAuthorization()
-            core.changed()
+            lock.unlock()
+            if known != route {
+                reconcile()
+                if handoff { cancel() }
+                refreshAuthorization()
+                core.changed()
+            }
         }
-        if let p = m.obj("laptopPower") { consider(p, route: route) }
+        if let p = m.obj("laptopPower") { consider(p, route: route, outerAdvertised: LaptopPowerRules.whole(m["laptopPowerV"], 1...1) == 1) }
         return true
     }
 
-    private func consider(_ m: JSON, route: Link.FileRoute) {
-        guard let host = core.link.host, paired(host), enabled(host),
-              let s = LaptopPowerRules.sample(m, nowMs: now()) else { return }
-        watchLock.lock()
-        let current = watch
-        watchLock.unlock()
-        guard let w = current, w.route == route, w.epoch.lowercased() == s.epoch.lowercased(), s.seq > lastSeq else { return }
+    private func consider(_ m: JSON, route: Link.FileRoute, outerAdvertised: Bool) {
+        // A sample is only read on a route whose Mac advertised support in this same ping, and
+        // only for the saved, consented, module-on pair.
+        guard outerAdvertised, let host = core.link.host, paired(host), enabled(host) else { return }
+        // The receipt time Link captured before queuing, not the time this runs: a delayed sample
+        // is not fresher than it is.
+        let receivedAt = (m["_receivedAtMs"] as? NSNumber)?.int64Value ?? now()
+        guard let s = LaptopPowerRules.sample(m, nowMs: receivedAt) else { return }
+
+        lock.lock()
+        guard let w = watch, w.route == route, w.epoch == s.epoch, s.seq > lastSeq else { lock.unlock(); return }
+        // A newer valid reading supersedes any older work still waiting on the OS, even if it is
+        // already too old to act on itself.
         lastSeq = s.seq
-        switch LaptopPowerRules.decide(s, fired: isFired(host) || pending) {
-        case .alert:
-            generation += 1
-            let gen = generation
-            pending = true
-            alerts?.laptopPowerAllowed { [weak self] ok in
-                guard let self, self.generation == gen, self.core.link.fileRouteCurrent(route) else { return }
-                let at = self.now()
-                self.pending = false
-                guard ok, self.enabled(host), at >= s.atMs, at - s.atMs <= LaptopPowerRules.staleMs else { return }
-                self.alerts?.laptopPower(computer: host.name, level: s.level)
-                self.setFired(host, true)
-            }
-        case .rearm:
-            generation += 1
-            pending = false
-            setFired(host, false)
-            alerts?.cancelLaptopPower()
+        guard LaptopPowerRules.fresh(s, nowMs: now()) else {
+            pending = nil
+            lock.unlock()
+            return
+        }
+        let fired = core.store.string(Self.firedKey(host.id), "") == host.fp
+        let decision = LaptopPowerRules.decide(s, fired: fired || pending != nil)
+        switch decision {
+        case .alert, .rearm:
+            // A latch change never trusts a cached permission: the OS is asked now, and the post
+            // or rearm happens only from its answer. Every newer sample replaces this work.
+            generation &+= 1
+            pending = (gen: generation, sample: s, rearm: decision == .rearm,
+                       host: host, route: route, authWant: 0)
+            lock.unlock()
+            // The check made for this decision: a later sample starts its own.
+            let want = refreshAuthorization()
+            lock.lock()
+            pending?.authWant = want
+            lock.unlock()
+            return
         case .clear:
-            generation += 1
-            pending = false
-            alerts?.cancelLaptopPower()
+            generation &+= 1
+            pending = nil
+            lock.unlock()
+            cancel()
+            return
         case .none:
-            break
+            // A newer reading that cannot alert invalidates the older one, but changes no latch.
+            pending = nil
+            lock.unlock()
+            return
         }
     }
 
-    private func isFired(_ h: Computer) -> Bool { core.store.string(Self.firedKey(h.id), "") == h.fp }
+    // After the OS's authorization answer: act only if this is still the newest pending sample, on
+    // the same watch and route, and still fresh.
+    private func runPending() {
+        let at = now()
+        lock.lock()
+        guard let p = pending, let w = watch, w.route == p.route, w.epoch == p.sample.epoch,
+              LaptopPowerRules.fresh(p.sample, nowMs: at) else { lock.unlock(); return }
+        pending = nil
+        let sound = osSound
+        let rearm = p.rearm
+        let host = p.host
+        let route = p.route
+        let s = p.sample
+        let gen = p.gen
+        lock.unlock()
+        if rearm {
+            commit(host: host, route: route) { [weak self] in self?.setFired(host, false) }
+            cancel()
+            return
+        }
+        _ = commit(host: host, route: route) {
+            self.alerts?.laptopPower(computer: host.name, level: s.level, sound: sound, owner: gen) { accepted in
+                self.lock.lock()
+                let current = self.generation == gen
+                self.lock.unlock()
+                // Latch only an accepted submission of the owner that is still current.
+                guard accepted, current else { return }
+                self.setFired(host, true)
+            }
+        }
+    }
+
+    // The last decision for a sample: run it on the link's queue only while that exact route is
+    // still the live session, so a close or promotion cannot slip in between the check and the
+    // effect. The closure runs without our lock.
+    @discardableResult
+    private func commit(host: Computer, route: Link.FileRoute, _ act: @escaping () -> Void) -> Bool {
+        // This runs on the link's queue, so it reads only the store and never calls back into Link
+        // (a q.sync there would deadlock); the route and session were already checked by the queue.
+        core.link.laptopPowerCommit(route) { [weak self] in
+            guard let self, let saved = self.core.store.host(host.id), saved.fp == host.fp,
+                  saved.token == host.token, Modules.isOn(.notifications, self.core.store),
+                  self.core.store.string(Self.preferenceKey(host.id), "") == host.fp else { return }
+            act()
+        }
+    }
+
     private func setFired(_ h: Computer, _ on: Bool) { core.store.setString(Self.firedKey(h.id), on ? h.fp : "") }
 
     // ---- the pong ----
 
     // What this phone answers with on the link's queue: the watch only for the route it was made on.
     func pongWatch(_ route: Link.FileRoute?) -> JSON? {
-        watchLock.lock(); defer { watchLock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         guard let w = watch, let route, w.route == route else { return nil }
         return w.json
     }
@@ -242,7 +401,7 @@ final class LaptopPower: Feature {
     private func reconcile() {
         let route = core.link.fileRoute()
         let on = core.connected && enabled(core.link.host) && supported && osAllowed
-        watchLock.lock()
+        lock.lock()
         let old = watch
         var next: (json: JSON, epoch: String, route: Link.FileRoute)?
         if on, let route {
@@ -250,28 +409,70 @@ final class LaptopPower: Feature {
             next = (json: ["v": 1, "on": true, "epoch": epoch], epoch: epoch, route: route)
         }
         watch = next
-        watchLock.unlock()
+        // A new epoch is a new owner: the old one's sequence numbers say nothing about it.
         if old?.epoch != next?.epoch {
-            generation += 1
-            pending = false
+            generation &+= 1
+            pending = nil
             lastSeq = 0
         }
+        lock.unlock()
     }
 
-    // Asked on welcome, consent changes, module changes and the app coming forward. The result is
-    // cached so the pong can stay immediate.
-    private func refreshAuthorization() {
-        guard !checking else { return }
-        checking = true
-        alerts?.laptopPowerAllowed { [weak self] ok in
+    // ---- the OS permission ----
+
+    // Asked on welcome, support, consent, the app coming forward and before a latch change. The
+    // answer is cached so the pong stays immediate; a request made while a check is out makes that
+    // answer stale, so it is discarded and a fresh check is issued.
+    @discardableResult
+    private func refreshAuthorization() -> UInt64 {
+        lock.lock()
+        authWanted &+= 1
+        let want = authWanted
+        if authInFlight { lock.unlock(); return want }
+        authInFlight = true
+        lock.unlock()
+        alerts?.laptopPowerAllowed { [weak self] auth in
             guard let self else { return }
-            self.checking = false
-            self.permissionChecked = true
-            guard self.osAllowed != ok else { return }
-            self.osAllowed = ok
-            self.reconcile()
-            if !ok { self.alerts?.cancelLaptopPower() }
-            self.core.changed()
+            self.lock.lock()
+            let current = self.authWanted == want
+            self.authInFlight = false
+            self.lock.unlock()
+            guard current else {
+                // Superseded while it was out: ask again, then let only the fresh answer act on
+                // whatever decision is newest by then.
+                self.refreshAuthorization()
+                return
+            }
+            self.authorization(auth)
+            self.lock.lock()
+            let forThis = self.pending?.authWant == want
+            self.lock.unlock()
+            if auth.allowed, forThis { self.runPending() }
         }
+        return want
+    }
+
+    // Cancel the shown alert and any queued one, under the current owner: a late callback of an
+    // older owner cannot remove a newer alert, and a newer owner's cancel removes this one.
+    private func cancel() {
+        lock.lock()
+        let owner = generation
+        lock.unlock()
+        alerts?.cancelLaptopPower(owner: owner)
+    }
+
+    // Apply an OS answer on main: a denial withdraws the watch and the card at once; a grant lets a
+    // saved choice re-establish it.
+    private func authorization(_ auth: LaptopPowerAuthorization) {
+        lock.lock()
+        let changed = osAllowed != auth.allowed || osSound != auth.sound
+        osAllowed = auth.allowed
+        osSound = auth.sound
+        permissionChecked = true
+        lock.unlock()
+        guard changed else { return }
+        reconcile()
+        if !auth.allowed { cancel() }
+        core.changed()
     }
 }

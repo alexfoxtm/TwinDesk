@@ -189,6 +189,14 @@ final class Store {
     func setFlag(_ key: String, _ on: Bool) { d.set(on, forKey: key) }
     func string(_ key: String, _ def: String) -> String { d.string(forKey: key) ?? def }
     func setString(_ key: String, _ v: String) { d.set(v, forKey: key) }
+    // Clears a setting only if it still holds this exact value, indivisible with a pair replacement
+    // under the same lock, so a stale screen never clears another Mac's saved choice.
+    func clearString(_ key: String, ifValue: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard d.string(forKey: key) == ifValue else { return false }
+        d.removeObject(forKey: key)
+        return true
+    }
 
     // Two-way switches remembered per pair (pair.sync), as JSON by host id.
     func pairSync(_ hostId: String) -> JSON? { d.dictionary(forKey: "sync.\(hostId)") }

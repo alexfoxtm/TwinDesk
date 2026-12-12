@@ -10,6 +10,7 @@ import Foundation
 struct LaptopPowerTests {
     static let now: Int64 = 1_797_109_200_000
     static let mac = Computer(id: "mac-1", name: "MacBook", os: "mac", fp: String(repeating: "ab", count: 32), token: "token-1")
+    static let other = Computer(id: "mac-2", name: "Other Mac", os: "mac", fp: String(repeating: "cd", count: 32), token: "token-2")
 
     final class Harness {
         let store = Store.shared
@@ -17,18 +18,17 @@ struct LaptopPowerTests {
         let power: LaptopPower
         let sink = Notifier.shared
         var route = Link.FileRoute(session: UUID(), transport: UUID())
+        var clock = LaptopPowerTests.now
 
         init() {
             store.values = [:]
             store.saved = [:]
-            sink.allow = true
-            sink.alerts = []
-            sink.cancels = 0
+            sink.reset()
             core.link.route = route
             core.link.host = LaptopPowerTests.mac
             store.saved[LaptopPowerTests.mac.id] = LaptopPowerTests.mac
             power = LaptopPower(core)
-            power.now = { LaptopPowerTests.now }
+            power.now = { [unowned self] in self.clock }
         }
 
         func advertise(_ p: LaptopPower? = nil, _ at: Link.FileRoute? = nil) {
@@ -37,7 +37,7 @@ struct LaptopPowerTests {
             _ = (p ?? power).onMessage("laptop.power", ["t": "ping", "laptopPowerV": 1, "_filesRoute": r])
         }
 
-        func enable() { power.setEnabled(true) }
+        func enable() { power.setEnabled(true, host: core.link.host, route: route); drain() }
 
         func epoch(_ p: LaptopPower? = nil, _ at: Link.FileRoute? = nil) -> String? {
             (p ?? power).pongWatch(at ?? route)?["epoch"] as? String
@@ -45,7 +45,8 @@ struct LaptopPowerTests {
 
         func sample(_ p: LaptopPower? = nil, level: Int, seq: Int64, source: String = "battery",
                     charging: Bool? = nil, discharging: Bool? = nil, epoch: String? = nil,
-                    atMs: Int64? = nil, v: Any = 1, overrides: JSON = [:], drop: [String] = [], on: Link.FileRoute? = nil) {
+                    atMs: Int64? = nil, receivedAt: Int64? = nil, v: Any = 1, outer: Any? = 1,
+                    overrides: JSON = [:], drop: [String] = [], on: Link.FileRoute? = nil) {
             let r = on ?? route
             var m: JSON = [
                 "v": v, "epoch": epoch ?? self.epoch(p, r) ?? "", "seq": seq, "atMs": atMs ?? LaptopPowerTests.now,
@@ -55,7 +56,10 @@ struct LaptopPowerTests {
             ]
             for (k, value) in overrides { m[k] = value }
             for k in drop { m.removeValue(forKey: k) }
-            _ = (p ?? power).onMessage("laptop.power", ["t": "ping", "laptopPowerV": 1, "laptopPower": m, "_filesRoute": r])
+            var ping: JSON = ["t": "ping", "laptopPower": m, "_filesRoute": r, "_receivedAtMs": receivedAt ?? LaptopPowerTests.now]
+            if let o = outer { ping["laptopPowerV"] = o }
+            _ = (p ?? power).onMessage("laptop.power", ping)
+            if !sink.gate { drain() }
         }
 
         // A new app process with the same saved Mac and route state.
@@ -70,7 +74,7 @@ struct LaptopPowerTests {
             return p
         }
 
-        func resetSink() { sink.alerts = []; sink.cancels = 0; sink.allow = true }
+        func resetSink() { sink.reset() }
     }
 
     static func main() {
@@ -99,6 +103,7 @@ struct LaptopPowerTests {
 
             // Reconnect at 18%: a new route and epoch, the latch kept.
             h.route = Link.FileRoute(session: UUID(), transport: UUID())
+            h.core.link.route = h.route
             h.advertise()
             check(h.epoch() != e, "a new route makes a new epoch")
             h.sample(level: 18, seq: 1)
@@ -166,6 +171,33 @@ struct LaptopPowerTests {
             check(h.sink.alerts.count == 2, "a fresh 25% rearms")
         }
 
+        // ---- finding 6: a malformed envelope never alerts or rearms ----
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sample(level: 20, seq: 1, outer: nil)
+            check(h.sink.alerts.isEmpty, "a nested reading with no outer laptopPowerV does not alert")
+            h.sample(level: 25, seq: 2, source: "ac", outer: true)
+            h.sample(level: 20, seq: 3)
+            check(h.sink.alerts.count == 1, "the refused boolean outer did not rearm either")
+        }
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sample(level: 20, seq: 1, outer: 2)
+            check(h.sink.alerts.isEmpty, "outer version 2 does not alert")
+        }
+        // The epoch is matched literally, not case-folded.
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            let e = h.epoch()!
+            h.sample(level: 20, seq: 1, epoch: e.uppercased())
+            check(h.sink.alerts.isEmpty, "a changed epoch literal is refused even if it differs only in case")
+            h.sample(level: 20, seq: 2, epoch: e)
+            check(h.sink.alerts.count == 1, "the exact epoch still alerts")
+        }
+
         // ---- a superseded reading changes nothing ----
         do {
             let h = Harness()
@@ -176,6 +208,41 @@ struct LaptopPowerTests {
             check(h.sink.alerts.count == 1, "a lower sequence is superseded")
         }
 
+        // ---- finding 5: a newer reading supersedes an older post waiting on the OS ----
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sink.gate = true
+            h.sample(level: 20, seq: 1)          // asks the OS; its answer is held
+            h.sample(level: 22, seq: 2)          // newer, valid, not an alert
+            h.sink.flush()                      // the held answer for the 20 arrives late
+            check(h.sink.alerts.isEmpty, "a newer reading leaves the obsolete 20 unposted")
+            check(h.sink.flushAdds(), "no stale submission was queued")
+            h.sample(level: 19, seq: 3)
+            check(h.sink.alerts.count == 1, "the next low still alerts once")
+        }
+        // The receipt time, not the processing time, bounds freshness.
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sample(level: 20, seq: 1, atMs: now - 1_000, receivedAt: now - 74_000)
+            check(h.sink.alerts.count == 1, "a sample received inside 75 s still alerts")
+            let g = Harness()
+            g.advertise(); g.enable()
+            g.sample(level: 20, seq: 1, atMs: now - 80_000, receivedAt: now - 76_000)
+            check(g.sink.alerts.isEmpty, "a sample received outside 75 s does not alert later")
+        }
+        // Fresh at receipt, stale by the time the OS answers: checked again immediately before posting.
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sink.gate = true
+            h.sample(level: 20, seq: 1, atMs: now - 2_000, receivedAt: now - 2_000)
+            h.clock = now + 80_000
+            h.sink.flush()
+            check(h.sink.alerts.isEmpty, "a sample that aged past 75 s while queued is not posted")
+        }
+
         // ---- owner replacement: the old epoch is retired ----
         do {
             let h = Harness()
@@ -184,6 +251,7 @@ struct LaptopPowerTests {
             h.sample(level: 20, seq: 1)
             check(h.sink.alerts.count == 1, "the old owner alerted")
             h.route = Link.FileRoute(session: UUID(), transport: UUID())
+            h.core.link.route = h.route
             h.advertise()
             h.sample(level: 20, seq: 9, epoch: oldEpoch)
             check(h.sink.alerts.count == 1, "a sample for the replaced epoch is refused")
@@ -192,43 +260,146 @@ struct LaptopPowerTests {
             check(h.sink.alerts.count == 2, "the new owner rearms and alerts")
         }
 
-        // A move without a new welcome retires the pong at once.
+        // ---- finding 7: a move retires the watch, the pending work and the card, but not the latch ----
         do {
             let h = Harness()
             h.advertise(); h.enable()
-            check(h.epoch() != nil, "a watch before the move")
+            h.sample(level: 20, seq: 1)
+            check(h.sink.alerts.count == 1, "the alert before the move")
             let moved = Link.FileRoute(session: h.route.session, transport: UUID())
             h.core.link.route = moved
+            h.core.link.moved()               // Link's promote()
+            drain()
             check(h.power.pongWatch(moved) == nil, "the moved transport's pong carries no watch")
-            h.sample(level: 20, seq: 1, on: h.route)
-            check(h.sink.alerts.isEmpty, "a sample on the replaced transport is refused")
+            check(h.sink.cancels >= 1, "the move retires the shown card")
+            h.advertise(nil, moved)
+            h.sample(level: 19, seq: 2, on: moved)
+            check(h.sink.alerts.count == 1, "the same discharge does not alert twice after the move")
+            h.sample(level: 25, seq: 3, source: "ac", on: moved)
+            h.sample(level: 20, seq: 4, on: moved)
+            check(h.sink.alerts.count == 2, "a rearm on the new route alerts again")
         }
 
-        // ---- a denied post does not alert and does not latch ----
+        // ---- finding 3: a released session cannot post before the socket closes ----
         do {
             let h = Harness()
             h.advertise(); h.enable()
-            h.sink.allow = false
-            h.sample(level: 20, seq: 1)
-            check(h.sink.alerts.isEmpty, "the OS refusal posts nothing")
-            h.sink.allow = true
-            h.sample(level: 19, seq: 2)
-            check(h.sink.alerts.count == 1, "a later allowed reading still alerts")
+            h.sink.gate = true
+            h.sample(level: 20, seq: 1)        // asks the OS; held
+            h.core.link.ended()               // the Mac's RELEASED arrives before close
+            drain()
+            h.sink.flush()                    // permission returns before the close event
+            check(h.sink.alerts.isEmpty, "a released session posts nothing from a held callback")
+            check(h.power.pongWatch(h.route) == nil, "the watch is withdrawn on the terminal error")
         }
 
-        // ---- consent withdraws the watch ----
+        // ---- finding 4: a rejected submission does not consume the discharge ----
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sink.reject = true
+            h.sample(level: 20, seq: 1)
+            h.sink.flushAdds()                 // the center rejects the add
+            h.sample(level: 19, seq: 2)
+            check(h.sink.alerts.count == 2, "a failed post leaves the discharge unlatched")
+            h.sink.reject = false
+        }
+        // A queued card retired after submission is never presented, and its late acceptance
+        // cannot latch over a retirement.
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sink.holdAdds = true
+            h.sample(level: 20, seq: 1)
+            h.power.setEnabled(false, host: h.core.link.host, route: h.route)
+            h.sink.flushAdds(accepted: true)
+            h.advertise()
+            h.power.setEnabled(true, host: h.core.link.host, route: h.route)
+            h.sample(level: 19, seq: 1)
+            check(h.sink.alerts.count == 1, "the late acceptance did not latch, so 19 is still the same discharge")
+            h.sample(level: 25, seq: 2, source: "ac")
+            h.sample(level: 20, seq: 3)
+            check(h.sink.alerts.count == 2, "a later rearm alerts again: the discharge was never consumed")
+        }
+
+        // ---- finding 2: a denial withdraws the watch and blocks a rearm ----
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sample(level: 20, seq: 1)
+            check(h.sink.alerts.count == 1, "the first alert")
+            h.sink.allow = false
+            h.sample(level: 19, seq: 2)        // the latch holds, so this asks nothing
+
+            h.sample(level: 25, seq: 3, source: "ac")
+            check(h.power.pongWatch(h.route) == nil, "a denial withdraws the watch")
+            h.sample(level: 19, seq: 4)
+            check(h.sink.alerts.count == 1, "while denied, no alert repeats and no rearm happens")
+            h.sink.allow = true
+            h.power.refresh()
+            drain()
+            check(h.power.pongWatch(h.route) != nil, "a restored permission re-establishes the watch")
+            h.sample(level: 25, seq: 5, source: "ac")
+            h.sample(level: 20, seq: 6)
+            check(h.sink.alerts.count == 2, "an authorized recovery rearms the next alert")
+        }
+
+        // ---- finding 1: the switch writes only the pair it displayed ----
+        do {
+            let h = Harness()
+            h.advertise()
+            let shown = h.core.link.host
+            // A saved B takes the link while the page still shows A's toggle.
+            h.core.link.host = LaptopPowerTests.other
+            h.store.saved[LaptopPowerTests.other.id] = LaptopPowerTests.other
+            h.core.link.route = Link.FileRoute(session: UUID(), transport: UUID())
+            h.power.setEnabled(true, host: shown, route: h.route)
+            check(h.store.values[LaptopPower.preferenceKey(LaptopPowerTests.mac.id)] == nil, "A was not changed")
+            check(h.store.values[LaptopPower.preferenceKey(LaptopPowerTests.other.id)] == nil, "B was never granted from A's toggle")
+        }
+        // A host switch after the displayed consent still cannot redirect the write.
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            let shown = h.core.link.host
+            h.core.link.host = LaptopPowerTests.other
+            h.power.setEnabled(false, host: shown, route: h.route)
+            check(!h.power.savedChoice(LaptopPowerTests.mac), "the captured pair's saved choice was cleared")
+            check(!h.power.savedChoice(LaptopPowerTests.other), "the other Mac was never written")
+        }
+
+        // ---- finding 9: a saved choice can be revoked while disconnected or module-off ----
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.core.link.route = nil
+            check(h.power.canOffer(h.core.link.host), "the saved Mac still offers its switch while disconnected")
+            h.power.setEnabled(false, host: h.core.link.host, route: nil)
+            check(!h.power.savedChoice(h.core.link.host), "the saved choice is cleared while disconnected")
+            h.advertise(); h.enable()
+            Modules.on = false
+            check(h.power.canOffer(h.core.link.host), "the saved Mac still offers its switch with the module off")
+            h.power.setEnabled(false, host: h.core.link.host, route: nil)
+            check(!h.power.savedChoice(h.core.link.host), "the saved choice is cleared with the module off")
+            Modules.on = true
+        }
+
+        // ---- the module withdraws and restores the saved choice ----
         do {
             let h = Harness()
             h.advertise(); h.enable()
             check(h.epoch() != nil, "the watch is on")
-            h.power.setEnabled(false)
-            check(h.power.pongWatch(h.route) == nil, "turning it off withdraws the watch")
             Modules.on = false
-            h.power.setEnabled(true)
-            check(h.power.pongWatch(h.route) == nil, "the Notifications module off keeps the watch withdrawn")
+            h.power.refresh()
+            check(h.power.pongWatch(h.route) == nil, "the Notifications module off withdraws the watch")
+            let saved = h.power.savedChoice(h.core.link.host)
+            h.power.setEnabled(true, host: h.core.link.host, route: h.route)
+            check(h.power.savedChoice(h.core.link.host) == saved, "the module off refuses a new grant")
             Modules.on = true
             h.power.refresh()
             check(h.power.pongWatch(h.route) != nil, "the module back on restores the saved choice")
+            h.power.setEnabled(false, host: h.core.link.host, route: h.route)
+            check(h.power.pongWatch(h.route) == nil, "turning it off withdraws the watch")
         }
 
         // ---- the pure decisions ----
@@ -243,7 +414,7 @@ struct LaptopPowerTests {
         }
 
         if failures > 0 { exit(1) }
-        print("PASS: laptop battery watch, strict reading, one alert per discharge, rearm, owner replacement and consent")
+        print("PASS: laptop battery watch, strict reading and envelope, one alert per discharge, rearm, supersede, owner replacement, move, release, denial, consent")
     }
 }
 
@@ -262,8 +433,19 @@ final class Link {
     var route: FileRoute?
     var host: Computer?
     var laptopWatch: (FileRoute?) -> JSON? = { _ in nil }
+    var laptopPowerEnded: () -> Void = {}
+    var laptopPowerMoved: () -> Void = {}
     func fileRoute() -> FileRoute? { route }
     func fileRouteCurrent(_ captured: FileRoute) -> Bool { route == captured }
+    // The fixture runs the closure at once, as the live queue would for a current route.
+    @discardableResult
+    func laptopPowerCommit(_ route: FileRoute, _ act: @escaping () -> Void) -> Bool {
+        guard self.route == route else { return false }
+        act()
+        return true
+    }
+    func ended() { laptopPowerEnded() }
+    func moved() { laptopPowerMoved() }
 }
 
 final class Store {
@@ -273,6 +455,11 @@ final class Store {
     func host(_ id: String) -> Computer? { saved[id] }
     func string(_ key: String, _ fallback: String) -> String { values[key] ?? fallback }
     func setString(_ key: String, _ value: String) { values[key] = value }
+    func clearString(_ key: String, ifValue: String) -> Bool {
+        guard values[key] == ifValue else { return false }
+        values[key] = nil
+        return true
+    }
 }
 
 enum Page { case notifications }
@@ -297,14 +484,47 @@ class Feature {
     func onMessage(_ type: String, _ message: JSON) -> Bool { false }
 }
 
+// The fake sink: it can hold the OS's answer, hold or reject the submission, and records what
+// was posted or cancelled.
 final class Notifier: LaptopPowerAlerting {
     static let shared = Notifier()
     var allow = true
-    var alerts: [(computer: String, level: Int)] = []
+    var sound = true
+    var gate = false                 // hold the authorization answer until flush()
+    var reject = false               // the notification center rejects the add
+    var holdAdds = false             // hold the add completion until flushAdds()
+    var alerts: [(computer: String, level: Int, owner: UInt64)] = []
     var cancels = 0
-    func laptopPowerAllowed(_ done: @escaping (Bool) -> Void) { done(allow) }
-    func laptopPower(computer: String, level: Int) { alerts.append((computer, level)) }
-    func cancelLaptopPower() { cancels += 1 }
+    private var held: [() -> Void] = []
+    private var heldAdds: [(Bool) -> Void] = []
+
+    func reset() {
+        allow = true; sound = true; gate = false; reject = false; holdAdds = false
+        alerts = []; cancels = 0; held = []; heldAdds = []
+    }
+    func laptopPowerAllowed(_ done: @escaping (LaptopPowerAuthorization) -> Void) {
+        let answer = LaptopPowerAuthorization(allowed: allow, sound: sound)
+        if gate { held.append { done(answer) } } else { DispatchQueue.main.async { done(answer) } }
+    }
+    func laptopPower(computer: String, level: Int, sound: Bool, owner: UInt64, done: @escaping (Bool) -> Void) {
+        alerts.append((computer, level, owner))
+        if reject { done(false); return }
+        if holdAdds { heldAdds.append(done) } else { done(true) }
+    }
+    func cancelLaptopPower(owner: UInt64) { cancels += 1 }
+    func flush() { gate = false; let h = held; held = []; h.forEach { $0() } }
+    var heldCount: Int { held.count }
+    @discardableResult
+    func flushAdds(accepted: Bool = true) -> Bool {
+        let h = heldAdds; heldAdds = []; h.forEach { $0(accepted) }
+        return h.isEmpty
+    }
 }
 
 func tr(_ text: String, _ vars: [String: Any] = [:]) -> String { text }
+
+// Let the main queue run every block the app dispatched (a move, a terminal error or an
+// authorization answer lands on main). Several passes, as one answer can schedule the next.
+func drain() {
+    for _ in 0..<20 { RunLoop.main.run(until: Date()) }
+}

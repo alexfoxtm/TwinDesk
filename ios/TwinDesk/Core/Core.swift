@@ -117,6 +117,8 @@ final class Core: ObservableObject, LinkEvents {
         inFront = on
         if !on, tailnetDial?.automatic == true { tailnetDial?.restrict(to: []) }
         if on { offScreenWork?.cancel(); offScreenWork = nil; unfocused = false; Notifier.shared.cancel("net.need") }
+        // Back in front: revalidate the OS permission, wherever the return happens.
+        if on { laptopPower.refresh() }
         quietCheck()
         if on {
             autoConnectTailnet()

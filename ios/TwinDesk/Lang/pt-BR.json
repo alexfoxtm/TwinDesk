@@ -1156,5 +1156,9 @@
   "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "O aviso precisa de uma conexão ativa: o iOS pode atrasá-lo numa conexão ociosa, e ele não chega enquanto o TwinDesk estiver suspenso.",
   "Allow notifications for TwinDesk in Settings to get this alert.": "Permita as notificações do TwinDesk nos Ajustes para receber este aviso.",
   "Low battery on {name}": "Bateria fraca em {name}",
-  "{level}%. Connect it to power.": "{level}%. Conecte-o à energia."
+  "{level}%. Connect it to power.": "{level}%. Conecte-o à energia.",
+  "Notifications are off. The saved choice stays until you turn it off here.": "As notificações estão desligadas. A escolha salva permanece até você desligá-la aqui.",
+  "Saved for {name}. Alerts only while connected.": "Salvo para {name}. Alerta apenas enquanto conectado.",
+  "Saved for {name}. Turn it off to stop its alerts.": "Salvo para {name}. Desligue para interromper os alertas.",
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "O TwinDesk pode mostrar este alerta sem som: permita Sons em Ajustes para ouvi-lo também."
 }

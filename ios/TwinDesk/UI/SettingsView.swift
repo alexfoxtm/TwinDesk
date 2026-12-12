@@ -42,6 +42,22 @@ struct SettingsView: View {
                 Text(tr("Apps can’t check Local Network access. If no computer appears, check Settings › TwinDesk › Local Network. Set Paste from Other Apps to Allow so iOS doesn’t ask each time the clipboard is sent."))
                     .font(.caption).foregroundStyle(.secondary)
 
+                // A saved low-laptop-battery choice can be revoked while Notifications is off:
+                // its page is hidden then, so the switch is offered here for each saved Mac.
+                let savedMacs = core.hosts.filter { !Modules.isOn(.notifications, core.store) && core.laptopPower.savedChoice($0) }
+                if !savedMacs.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(savedMacs.enumerated()), id: \.element.id) { i, h in
+                            if i > 0 { Divider().padding(.leading, 46) }
+                            ToggleRow(title: tr("Low laptop battery"),
+                                      detail: tr("Saved for {name}. Turn it off to stop its alerts.", ["name": h.name]),
+                                      on: Binding(get: { _ = core.tick; return core.laptopPower.savedChoice(h) },
+                                                  set: { core.laptopPower.setEnabled($0, host: h, route: nil) }))
+                        }
+                    }
+                    .glassCard()
+                }
+
                 // Modules: a page that's off isn't shown (ActivityView.swift's Modules).
                 SectionTitle(text: tr("Modules"))
                 VStack(spacing: 0) {
