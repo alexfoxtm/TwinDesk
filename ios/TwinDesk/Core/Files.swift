@@ -394,7 +394,9 @@ final class Files: Feature {
         guard let d = Data(base64Encoded: m.str("data", max: Proto.fileChunkBytes * 2)), m.int("seq") == f.seq,
               f.got + Int64(d.count) <= f.size else { return abort(f.id, "out of order", tell: true) }
         f.seq += 1
-        f.handle.write(d)
+        // FileHandle.write(_:) raises on failure, which ends the app: a throwing write goes
+        // through the transfer's own abort instead (partial file removed, batch marked failed).
+        do { try f.handle.write(contentsOf: d) } catch { return abort(f.id, "write: \(error.localizedDescription)", tell: true) }
         f.hash.update(data: d)
         f.got += Int64(d.count)
         addGot(f.batch, Int64(d.count))
@@ -553,10 +555,16 @@ final class Files: Feature {
         defer { try? r.close() }
         var h = SHA256()
         var n: Int64 = 0
+        let start = (try? into.offset()) ?? 0
         while true {
             let d = r.readData(ofLength: 1 << 20)
             if d.isEmpty { break }
-            into.write(d)
+            do { try into.write(contentsOf: d) } catch {
+                // Keep what was already there: the caller falls back to chunks at this offset.
+                try? into.truncate(atOffset: start)
+                try? into.seek(toOffset: start)
+                return nil
+            }
             h.update(data: d)
             n += Int64(d.count)
         }
