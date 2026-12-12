@@ -285,6 +285,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     func stopTailnet() {
         q.async {
+            self.routeNetwork = false
+            self.routeRequest = nil
             if self.store.flag("lastHostTailnet", false) { self.store.lastHostId = nil }
             guard self.viaTailnet else { return }
             self.pair = nil
@@ -344,7 +346,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 var text: String?
                 if case .string(let s) = m { text = s } else if case .data(let d) = m { text = String(data: d, encoding: .utf8) }
                 guard let o = text.flatMap(decodeJSON) else { return self.receivePending(t) }
-                if o.str("t") == Proto.T.welcome, (o["resumed"] as? Bool) == true { return self.promote(t) }
+                if o.str("t") == Proto.T.welcome, (o["resumed"] as? Bool) == true {
+                    if (o["macId"] != nil && o["macId"] as? String != self.host?.id) ||
+                        (o["os"] != nil && o["os"] as? String != "mac") { self.macWelcomed = false }
+                    return self.promote(t)
+                }
                 if o.str("t") == Proto.T.error { return self.dropPending(false) }
                 self.receivePending(t)
             }
@@ -359,6 +365,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         ws = t
         address = p.address
         viaBle = p.ble
+        requestMacNode()
         lastRx = Date()
         quietSince = nil
         saidIdle = false
@@ -637,6 +644,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         case Proto.T.pairOk: return onPairOk(m)
         case Proto.T.pairCancel: return pairFailed(tr("Pairing was cancelled on the computer."))
         case Proto.T.welcome: return onWelcome(m)
+        case "embedded.route": return onMacNode(m)
         case Proto.T.error: return onError(m)
         case Proto.T.ping:
             if state == "connected" { raw(msg(Proto.T.pong, ["ts": m["ts"] ?? NSNull()])) }
@@ -697,11 +705,15 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             return pairFailed(tr("The Mac does not match the QR code."))
         }
         let name = m.str("macName", max: 64)
-        let h = Computer(id: id, name: name.isEmpty ? p.name : name, os: m.str("os").isEmpty ? "mac" : m.str("os"),
+        var h = Computer(id: id, name: name.isEmpty ? p.name : name, os: m.str("os").isEmpty ? "mac" : m.str("os"),
                      address: viaTailnet ? "" : p.address, port: viaTailnet ? Proto.port : p.port,
                      fp: seenFp, token: token, lastSeen: Date().timeIntervalSince1970, tailnetNode: embeddedTarget?.node)
-        if !viaTailnet { store.putHost(findable(h), list, newPairing: true) }
-        else if list == "hosts" { store.setString(TaskAlerts.preferenceKey(id), "") }
+        if !viaTailnet {
+            store.putHost(findable(h), list, newPairing: true)
+            if let saved = store.host(id, list), saved.fp == h.fp, saved.token == h.token {
+                h.tailnetNode = saved.tailnetNode
+            }
+        } else if list == "hosts" { store.setString(TaskAlerts.preferenceKey(id), "") }
         pair = nil
         mode = "session"
         host = h
@@ -726,6 +738,42 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         return w
     }
 
+    private var macWelcomed = false
+    private var routeNetwork = false
+    private var routeRequest: String?
+
+    func setRouteNetwork(_ running: Bool) {
+        q.async {
+            guard self.routeNetwork != running else { return }
+            self.routeNetwork = running
+            self.requestMacNode()
+        }
+    }
+
+    // Receive checks the exact WebSocket on this queue. Renew the request even on a resumed transport.
+    private func requestMacNode() {
+        routeRequest = nil
+        guard routeNetwork, macWelcomed, connected, sessionID != nil, ws != nil, !viaTailnet, lastCode == nil else { return }
+        let octets = address.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+        guard octets.count == 4, address == octets.map(String.init).joined(separator: "."),
+              wired || viaBle || octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
+                octets.starts(with: [192, 168]) || octets.starts(with: [169, 254]) else { return }
+        let request = Proto.randomHex(16)
+        routeRequest = request
+        raw(msg("embedded.route.want", ["request": request]))
+    }
+
+    private func onMacNode(_ m: JSON) {
+        guard routeNetwork, macWelcomed, connected, sessionID != nil, ws != nil, !viaTailnet, lastCode == nil,
+              let routeRequest, m["request"] as? String == routeRequest, var h = host,
+              m["macId"] as? String == h.id, let node = m["node"] as? String, node != h.tailnetNode,
+              node.range(of: #"^[A-Za-z0-9_-]{1,128}\z"#, options: .regularExpression) != nil,
+              store.refreshMacNode(h, node: node) else { return }
+        h.tailnetNode = node
+        host = h
+        changed()
+    }
+
     private func onWelcome(_ m: JSON) {
         guard mode == "session", state != "connected", var h = host else { return }
         helloTimer?.cancel()
@@ -748,6 +796,12 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                   store.welcomeTailnet(h, node: node) else { return onClose(nil) }
             h.tailnetNode = node
             savedDial = nil
+        } else if !viaTailnet, list == "hosts", h.os == "mac" {
+            guard store.welcomeLocalMac(findable(h)) else {
+                lastCode = "local"
+                ws?.cancel(with: .goingAway, reason: nil)
+                return onClose(nil)
+            }
         } else {
             // QR pairing has a new, explicitly approved token and no prior saved dial.
             store.putHost(viaTailnet ? h : findable(h), list)
@@ -819,7 +873,10 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         t.resume()
         pinger = t
         sessionID = UUID()
+        macWelcomed = list == "hosts" && !viaTailnet && netemDial == nil && h.os == "mac" &&
+            m["macId"] as? String == h.id && m["os"] as? String == "mac" && pinFp == h.fp && seenFp == h.fp
         setState("connected", "")
+        requestMacNode()
         if let dial = netemDial {
             NSLog("TwinDeskNetem welcome_ms=%llu", (DispatchTime.now().uptimeNanoseconds - dial.started) / 1_000_000)
         }
@@ -886,6 +943,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         ws = nil
         netemDial = nil
         sessionID = nil
+        macWelcomed = false
+        routeRequest = nil
         fileTransport = UUID()
         fxToken = ""
         fx2Port = 0
@@ -925,6 +984,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         ws = nil
         netemDial = nil
         sessionID = nil
+        macWelcomed = false
+        routeRequest = nil
         fileTransport = UUID()
         fxToken = ""
         fx2Port = 0

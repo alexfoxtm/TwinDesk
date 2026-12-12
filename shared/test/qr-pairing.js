@@ -124,7 +124,14 @@ for (const mode of ['direct', 'mesh']) {
   const ingress = { ...ctx, embeddedPeer: 'witnessed-ios' };
   assert.throws(() => pairing._onMessage({ ...ingress }, { ...iosHello, token: oldToken }), /Not paired/);
   assert.throws(() => pairing._onMessage({ ...ingress }, { ...iosHello, os: P.OS.ANDROID }), /Not paired/);
-  pairing._onMessage({ ...ctx }, { ...iosHello, embeddedPeer: 'claimed-by-phone' });
+  const localPhone = { ...ctx };
+  pairing._onMessage(localPhone, { ...iosHello, embeddedPeer: 'claimed-by-phone' });
+  assert.equal(localPhone.canShareMacRoute(), true);
+  if (mode === 'mesh') {
+    const retained = { ...ctx };
+    pairing._onMessage(retained, { ...iosHello, token: oldToken });
+    assert.equal(retained.canShareMacRoute, null);
+  }
   assert.equal(ios.tailNode, undefined, 'a LAN hello cannot supply an ingress witness');
   const authenticate = server.authenticate;
   server.authenticate = () => {};
@@ -135,6 +142,9 @@ for (const mode of ['direct', 'mesh']) {
   assert.equal(ios.tailNode, ingress.embeddedPeer, mode);
   assert.throws(() => pairing._onMessage({ ...ctx, embeddedPeer: 'changed' }, iosHello), /Not paired/);
   assert.equal(ios.tailNode, ingress.embeddedPeer);
+
+  pairing.paired = pairing.paired.filter((entry) => entry !== ios);
+  assert.equal(localPhone.canShareMacRoute(), false, 'forgotten before the Mac became ready');
 
   const lanToken = P.randomHex(32);
   const lanPair = { id: 'lan-phone', name: 'LAN Phone', os: P.OS.ANDROID, tokenHash: P.sha256Hex(lanToken) };

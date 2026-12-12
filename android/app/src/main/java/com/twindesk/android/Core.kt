@@ -54,6 +54,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val discovery = Discovery(ctx, { JSONObject().put("id", store.deviceId).put("name", store.deviceName) }, ::changed, ::onInvite)
     val link = Link(store, this, context = ctx)
     internal val embeddedNetwork = EmbeddedNetwork(ctx, store) {
+        link.networkChanged()
         changed()
         if (started && link.connected) adb.sendState()
         if (MainActivity.shown && returnHost()?.let { embeddedCandidates(it).isNotEmpty() } == true) {
@@ -70,6 +71,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // … and PCs that connect to us: this phone advertises (BleServe.kt), as a PC's Bluetooth often can't.
     val serve = BleServe(ctx, { JSONObject().put("id", store.deviceId).put("name", store.deviceName).put("os", Proto.OS) }, ::changed, ::onServeOpen)
     init {
+        link.routeNetwork = embeddedNetwork
+        link.macNodeChanged = ::changed
         link.cableOnly = { store.flag(CABLE_ONLY, false) }
         link.bleRx = { maxOf(ble.lastDown, serve.lastRx) }
         discovery.onBeaconCycle = { link.checkBeatDeadline(); peer.link.checkBeatDeadline() }

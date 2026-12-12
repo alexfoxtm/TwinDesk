@@ -18,7 +18,11 @@ def section(path, start, end):
 
 swift = '''import Foundation
 func tr(_ key: String) -> String { key }
-enum Proto { static let phoneGrace: TimeInterval = 30 }
+enum Proto {
+    static let phoneGrace: TimeInterval = 30
+    static func randomHex(_ n: Int) -> String { UUID().uuidString }
+}
+func msg(_ type: String, _ fields: JSON) -> JSON { fields }
 enum State { case running, starting, stopped }
 class NWPathMonitor {
     enum Status { case satisfied, unsatisfied }
@@ -67,9 +71,12 @@ class EmbeddedWebSocket {
     }
     func close() {}
 }
-typealias JSON = [String:String]
-extension Dictionary where Key == String, Value == String {
-    func str(_ key: String, max:Int = 0) -> String { self[key] ?? "" }
+class FixtureSocket {
+    func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?) {}
+}
+typealias JSON = [String:Any]
+extension Dictionary where Key == String, Value == Any {
+    func str(_ key: String, max:Int = 0) -> String { self[key] as? String ?? "" }
 }
 class Link {
     var embeddedSocket: EmbeddedWebSocket?, helloTimer: DispatchWorkItem?, netemDial: Int?
@@ -81,7 +88,7 @@ class Link {
     func welcome(_ id:String) { onWelcome(["os":"mac", "macId":id]) }
     var savedDial: TailnetDial?
     var connected: Bool { state == "connected" }
-    var embeddedDial: UUID?, lastCode: String?, ws: URLSessionWebSocketTask?
+    var embeddedDial: UUID?, lastCode: String?, ws: FixtureSocket?
     var viaTailnet: Bool { embeddedTarget != nil }
     var store = Store(), state = "idle", pair: Int?, host: Computer?, list = "hosts", mode = "session"
     var embeddedTarget: (node:String, appID:String)?, route = "none"
@@ -92,7 +99,21 @@ class Link {
     func pairedNetemHost(_ h: Computer) -> Computer? { NetemRoute.configured?.peer == h.id ? h : nil }
     func closeSocket() {}
     func setState(_ s:String, _ m:String) { state = s }
-''' + section(ios/'Link.swift', '    private func openEmbedded(', '    private func receive(') + section(
+    var sessionID: UUID?, request = ""
+    var wired: Bool { address == "127.0.0.1" && !viaBle }
+    func raw(_ m: JSON) { request = m["request"] as! String }
+    func changed() {}
+    func localWelcome(_ h: Computer, _ m: JSON) {
+        host = h; ws = FixtureSocket(); pinFp = h.fp; seenFp = h.fp
+        address = "192.168.1.5"; onWelcome(m)
+''' + section(ios/'Link.swift', '        sessionID = UUID()', '        if let dial = netemDial {') + '''
+    }
+    func moveSocket() { ws = FixtureSocket(); requestMacNode() }
+    func receiveNode(_ key:String, _ node:String, _ id:String = "mac") {
+        onMacNode(["request":key, "node":node, "macId":id])
+    }
+''' + section(ios/'Link.swift', '    private var macWelcomed', '    private func onWelcome') + section(
+    ios/'Link.swift', '    private func openEmbedded(', '    private func receive(') + section(
     ios/'Link.swift', '    private func onWelcome(', '        if list == "hosts" {') + '''
     }
     func failedBeforeHello() { onClose("identity") }
@@ -138,6 +159,41 @@ class Core {
         return link.embeddedTarget?.node ?? link.route
     }
 }
+let refresh = Core()
+refresh.nodes = ["rotated"]
+let localLink = refresh.link
+precondition(refresh.candidates(for: mac).isEmpty)
+localLink.localWelcome(mac, ["macId":"mac", "os":"mac"])
+localLink.setRouteNetwork(true); localLink.q.sync {}
+let first = localLink.request
+localLink.state = "connecting"
+localLink.localWelcome(mac, ["macId":"mac", "os":"mac"])
+localLink.receiveNode(first, "old-session")
+precondition(refresh.store.saved?.tailnetNode == "bound")
+let retired = localLink.request
+precondition(!retired.isEmpty)
+localLink.moveSocket()
+let key = localLink.request
+localLink.receiveNode(retired, "late")
+localLink.receiveNode(key, "bad/")
+localLink.receiveNode(key, "wrong", "other")
+precondition(refresh.store.saved?.tailnetNode == "bound")
+refresh.store.saved?.address = "192.168.1.6"
+localLink.receiveNode(key, "rotated")
+precondition(refresh.candidates(for: refresh.store.saved!) == ["rotated"])
+precondition(localLink.host?.tailnetNode == "rotated" && refresh.store.saved?.address == "192.168.1.6")
+localLink.setRouteNetwork(false); localLink.q.sync {}
+localLink.receiveNode(key, "stopped")
+localLink.setRouteNetwork(true); localLink.q.sync {}
+localLink.receiveNode(key, "previous")
+precondition(refresh.store.saved?.tailnetNode == "rotated")
+refresh.store.saved = mac
+localLink.receiveNode(localLink.request, "replaced")
+precondition(refresh.store.saved == mac)
+refresh.store.saved = nil
+localLink.receiveNode(localLink.request, "forgotten")
+precondition(refresh.store.saved == nil && !refresh.store.welcomeLocalMac(mac))
+print("iOS local refresh and stale event checks passed")
 var failures = 0
 for automatic in [false, true] {
     for beacon in [false, true] {
@@ -246,9 +302,9 @@ exit(failures == 0 ? 0 : 1)
 
 kotlin = '''
 data class Host(val id:String="mac", val fp:String="pin", val token:String="saved", val os:String="mac",
-                val address:String="192.0.2.1", val relay:String?=null, val embeddedNode:String?="bound",
-                val port:Int=47800, val rc:Boolean=true) {
-''' + section(android/'Store.kt', '    internal fun sameEmbeddedPair', '    internal fun sameWidgetPair') + '''
+                val address:String="192.0.2.1", val relay:String?=null, var embeddedNode:String?="bound",
+                val port:Int=47800, val rc:Boolean=true, val diagnosticOs:String?=null) {
+''' + section(android/'Store.kt', '    internal fun sameSavedPair', '    internal fun sameWidgetPair') + '''
 }
 object Tailnet {
     fun address(h:Host):String? = null
@@ -320,7 +376,91 @@ class Core {
 ''' + section(android/'Core.kt', '    private fun cellularOnly()', '    @Synchronized\n    internal fun connectFromWidget') + section(
     android/'Core.kt', '    @Synchronized internal fun returnTick(', '    @Volatile private var triedNet') + '''
 }
+typealias WebSocket = Any
+class JSONObject(val fields:Map<String,String>) { fun opt(key:String):Any? = fields[key] }
+fun msg(type:String, field:Pair<String,String>) = JSONObject(mapOf(field))
+object Proto { var next = 0; fun randomHex(n:Int) = (++next).toString() }
+object Lan { fun isPrivate(ip:String) = ip.startsWith("192.168."); fun isLinkLocal(ip:String) = false }
+''' + section(android/'embedded/EmbeddedRoute.kt', 'internal val stableNode', 'private val fingerprint') + '''
+object Log {
+    val lines = mutableListOf<String>()
+    fun i(tag:String, line:String) { check(tag == "TwinDeskNetwork"); lines.add(line) }
+}
+class EmbeddedNetwork {
+    var runningEpoch:Any? = Any()
+    val store = this; fun hosts() = listOf(Host())
+    var status = Status("running", setOf("rotated")); val desired = true
+''' + section(android/'embedded/EmbeddedNetwork.kt', '    data class Status(', '    private val ctx') + section(
+    android/'embedded/EmbeddedNetwork.kt', '    private var remainingLines', '    private fun call(') + '''
+''' + section(android/'embedded/EmbeddedNetwork.kt', '    fun onlineCandidates', '    fun dial(') + '''
+}
+class LocalLink {
+    val store = this
+    var saved: Host? = Host(); var host: Host? = saved?.copy()
+    fun hosts() = listOfNotNull(saved?.copy())
+    fun saveHosts(hosts:List<Host>) { saved = hosts.single() }
+    var ws:Any? = Any(); var parting = false; var state = "connected"; var request = ""
+    val embedded = false; var ble = true; val wired = false; val lastCode:String? = null
+    fun cableOnly() = false
+    fun endpoint():Pair<String,Int>? = "192.168.1.5" to 47800
+    fun raw(m:JSONObject) { request = m.opt("request") as String }
+    fun welcome(m:JSONObject) {
+        val h = host!!; val hostsKey = "hosts"; val dial:Any? = null; val netemDial:Any? = null; val seenFp = h.fp
+''' + section(android/'Link.kt', '        macWelcomed = hostsKey', '        setState("connected", "")') + '''
+        requestMacNode()
+    }
+    fun move() { ws = Any(); ble = false; requestMacNode() }
+    fun receive(socket:Any, key:String, node:String, id:String = "mac") =
+        onMacNode(socket, JSONObject(mapOf("request" to key, "node" to node, "macId" to id)))
+''' + section(android/'Link.kt', '    class TrustedRoute', '    fun accepts(route:') + section(
+    android/'Link.kt', '    internal var routeNetwork:', '    private fun onEmbeddedMedia') + section(
+    android/'Store.kt', '    internal fun refreshMacNode', '    @Synchronized\n    fun forgetHost') + '''
+}
 fun main() {
+    with(EmbeddedNetwork()) {
+        reportRoutes(); reportRoutes()
+        check(Log.lines.single() == "state=running selfPresent=false online=1 saved=1 bound=1 matched=0 missing=1")
+        status = EmbeddedNetwork.Status("running", setOf("bound"), selfPresent=true); reportRoutes()
+        check(Log.lines.last().endsWith("matched=1 missing=0"))
+        status = EmbeddedNetwork.Status("running"); reportRoutes()
+        check("online=0" in Log.lines.last())
+        status = EmbeddedNetwork.Status("private-value", setOf("private-value")); reportRoutes()
+        reportDial(false); reportDial(false); reportBinding(true, false); reportBinding(true, false)
+        check(Log.lines.size == 6 && Log.lines.none { "private-value" in it })
+        repeat(100) { reportDial(it % 2 == 0) }
+        check(Log.lines.size == 64)
+        println("Android bounded transition diagnostics passed")
+    }
+    val network = EmbeddedNetwork()
+    with(LocalLink()) {
+        routeNetwork = network
+        check(network.onlineCandidates(saved!!.embeddedNode).isEmpty())
+        welcome(JSONObject(mapOf("os" to "mac", "macId" to "mac")))
+        val first = request
+        ws = Any()
+        welcome(JSONObject(mapOf("os" to "mac", "macId" to "mac")))
+        receive(ws!!, first, "old-session")
+        check(saved!!.embeddedNode == "bound")
+        val old = ws!!; val previous = request
+        check(previous.isNotEmpty())
+        move()
+        receive(old, request, "late"); receive(ws!!, previous, "late"); receive(ws!!, request, "bad/")
+        receive(ws!!, request, "wrong", "other")
+        check(saved!!.embeddedNode == "bound")
+        saved = saved!!.copy(address="192.168.1.6")
+        receive(ws!!, request, "rotated")
+        check(network.onlineCandidates(saved!!.embeddedNode) == listOf("rotated"))
+        check(host!!.embeddedNode == "rotated" && saved!!.address == "192.168.1.6")
+        val beforeStop = request
+        network.runningEpoch = null; receive(ws!!, request, "stopped")
+        network.runningEpoch = Any(); networkChanged(); receive(ws!!, beforeStop, "previous")
+        check(saved!!.embeddedNode == "rotated")
+        saved = saved!!.copy(token="new")
+        receive(ws!!, request, "replaced")
+        check(saved!!.embeddedNode == "rotated")
+        saved = null; receive(ws!!, request, "forgotten"); check(saved == null)
+        println("Android local refresh and stale event checks passed")
+    }
     var failures = 0
     for (seen in listOf(false, true)) {
         val c = Core(); c.beacon = seen; c.connect(c.saved)

@@ -152,6 +152,24 @@ final class Store {
         return writeHosts(saved)
     }
 
+    // Local welcome and later route updates both compare the original pairing under the Keychain lock.
+    // Discovery may have updated the LAN address between these two writes.
+    func welcomeLocalMac(_ host: Computer) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var saved = readHosts("hosts")
+        guard let index = saved.firstIndex(where: { $0.sameMacPair(host) }) else { return false }
+        saved.remove(at: index)
+        return writeHosts([host] + saved)
+    }
+
+    func refreshMacNode(_ host: Computer, node: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var saved = readHosts("hosts")
+        guard let index = saved.firstIndex(where: { $0.sameMacPair(host) }) else { return false }
+        saved[index].tailnetNode = node
+        return writeHosts(saved)
+    }
+
     func forgetHost(_ id: String, _ list: String = "hosts") {
         lock.lock(); defer { lock.unlock() }
         writeHosts(readHosts(list).filter { $0.id != id }, list)

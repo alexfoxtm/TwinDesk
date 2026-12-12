@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
+import android.util.Log
 import com.twindesk.android.Store
 import org.json.JSONObject
 import java.io.File
@@ -17,7 +18,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 internal class EmbeddedNetwork(context: Context, private val store: Store, private val changed: () -> Unit) {
-    data class Status(val state: String, val peers: Set<String> = emptySet(), val logoutPending: Boolean = false)
+    data class Status(val state: String, val peers: Set<String> = emptySet(), val logoutPending: Boolean = false,
+                      val selfPresent: Boolean = false)
     private val ctx = context.applicationContext
     private val dir = File(ctx.noBackupFilesDir, "twindesk-network")
     private val main = Handler(Looper.getMainLooper())
@@ -26,6 +28,9 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
     }
     private val interfaces = NativeInterfaces(ctx)
     @Volatile var status = Status("stopped")
+        private set
+    // A partial status can omit self and peers. It cannot authorize a dial, but a pinned local session still knows its Mac.
+    @Volatile var runningEpoch: Any? = null
         private set
     @Volatile private var desired = false
     val enabled get() = desired
@@ -161,12 +166,13 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
         val peers = buildSet {
             for (i in 0 until (list?.length() ?: 0)) {
                 val peer = list?.optJSONObject(i) ?: continue
-                val id = peer.optString("id")
+                val id = peer.opt("id") as? String ?: continue
                 if (peer.optBoolean("online") && stableNode.matches(id)) add(id)
             }
         }
         val state = reply.optString("state", "error")
-        publish(current, Status(state, peers))
+        val selfPresent = (reply.opt("selfID") as? String)?.matches(stableNode) == true
+        publish(current, Status(state, peers, selfPresent = selfPresent))
         if (!loginRequested || !current(current)) return
         val url = reply.optString("authURL").takeIf(::officialLogin)
         if (url != null) {
@@ -189,8 +195,57 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
 
     private fun update(next: Status) {
         if (status == next) return
+        runningEpoch = if (desired && next.state == "running") runningEpoch ?: Any() else null
         status = next
+        reportRoutes()
         main.post(changed)
+    }
+
+    // Keep separate transitions so a repeated poll or retry never logs a peer or a native error.
+    private var remainingLines = 64
+    private var lastRoutes = ""
+    private var lastBinding = ""
+    private var lastDial: Boolean? = null
+
+    private fun logTransition(line: String) {
+        if (remainingLines <= 0) return
+        remainingLines--
+        Log.i("TwinDeskNetwork", line)
+    }
+
+    @Synchronized
+    fun reportRoutes() {
+        val snapshot = status
+        val state = when (snapshot.state) {
+            "starting", "running", "needsLogin", "needsApproval", "stopping", "stopped", "error" -> snapshot.state
+            else -> "unknown"
+        }
+        val macs = store.hosts().filter { it.os == "mac" }
+        val bound = macs.mapNotNull { it.embeddedNode }
+        val matches = bound.count { it in snapshot.peers }
+        val line = "state=$state selfPresent=${snapshot.selfPresent} online=${snapshot.peers.size} " +
+            "saved=${macs.size} bound=${bound.size} matched=$matches missing=${bound.size - matches}"
+        if (line != lastRoutes) {
+            lastRoutes = line
+            logTransition(line)
+        }
+    }
+
+    @Synchronized
+    fun reportBinding(bound: Boolean, equal: Boolean) {
+        val line = "localRoute bound=$bound equal=$equal"
+        if (line != lastBinding) {
+            lastBinding = line
+            logTransition(line)
+        }
+    }
+
+    @Synchronized
+    fun reportDial(connected: Boolean) {
+        if (connected != lastDial) {
+            lastDial = connected
+            logTransition("embeddedDial connected=$connected")
+        }
     }
 
     private fun call(op: String, vararg fields: Pair<String, String>): JSONObject? = runCatching {

@@ -247,6 +247,11 @@ class Pairing extends EventEmitter {
     // The pairing lifetime a notification click is bound to (shared/notif-origin.js users):
     // stable across a reconnect, different after Forget and a fresh pairing.
     ctx.pairId = P.sha256Hex('notif pair:' + e.tokenHash);
+    // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
+    const { tokenHash, os } = e;
+    ctx.canShareMacRoute = currentToken && P.isPhoneOs(os) && msg.os === os
+      ? () => this.paired.includes(e) && e.tokenHash === tokenHash && e.os === os && ctx.deviceId === e.id
+      : null;
     let gate;
     if (msg.rc === 1) {
       if (e.os !== P.OS.ANDROID || msg.os !== P.OS.ANDROID) {

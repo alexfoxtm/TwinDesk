@@ -20,6 +20,12 @@ Bluetooth LE. Discovery uses UDP **47801**. Control messages are JSON (`shared/p
 guest sends **hello**, and the host answers with **welcome**. New capabilities are added as fields in
 those two messages, so an app that doesn't know a field ignores it.
 
+A paired phone running TwinDesk Network can send `embedded.route.want {request}` after a pinned local
+Mac welcome. The request is fresh for each transport and network run. Direct and Mesh reply with
+`embedded.route {request, macId, node}` when the listener is ready and again when the Mac node changes.
+Only that live socket and request may refresh the saved Mac route. Older versions ignore these messages.
+The phone’s identity on the Mac still comes from witnessed ingress.
+
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.
 

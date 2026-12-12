@@ -22,7 +22,7 @@ data class Host(
     var lastSeen: Long,
     var tail: List<String> = emptyList(), // its Tailscale addresses (Tailnet.kt)
     var relay: RelayInfo? = null, // its own relay, if it has one (Relay.kt)
-    val embeddedNode: String? = null,
+    @Volatile var embeddedNode: String? = null,
     val diagnosticOs: String? = null,
 ) {
     internal fun sameSavedPair(other: Host) =
@@ -150,6 +150,18 @@ class Store(private val ctx: Context) {
         val binding = if (key == "hosts" && h.os == "mac") verifiedNode ?:
             old.find { it.id == h.id && it.fp == h.fp && it.os == h.os }?.embeddedNode else null
         saveHosts(listOf(h.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
+    }
+
+    // Keep the latest endpoint and host ordering. A changed binding uses the normal widget revocation rule.
+    @Synchronized
+    internal fun refreshMacNode(host: Host, node: String): Boolean {
+        val saved = hosts()
+        val current = saved.firstOrNull { it.sameSavedPair(host) && it.sameEmbeddedPair(host) }
+            ?: return false
+        if (current.embeddedNode == node) return true
+        current.embeddedNode = node
+        saveHosts(saved)
+        return true
     }
 
     @Synchronized

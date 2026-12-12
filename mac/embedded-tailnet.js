@@ -9,6 +9,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const P = require('../shared/protocol.js');
+const { localRoute } = require('../shared/local-net.js');
 const { EmbeddedMedia } = require('./embedded-media.js');
 const { PATH: MIRROR_PATH } = require('../shared/nativescreen.js');
 const { EMBEDDED_FOLDER } = require('../shared/foldershare.js');
@@ -52,6 +53,11 @@ class EmbeddedTailnet {
     });
     server.on('closed', (ctx) => this.media.close(ctx));
     server.on('message', (msg, ctx, ws) => {
+      if (msg.t === 'embedded.route.want' && ws && ws === ctx.ws &&
+          typeof msg.request === 'string' && /^[a-f0-9]{32}$/.test(msg.request)) {
+        ctx.macRouteRequest = { ws, request: msg.request };
+        this._shareRoute(ctx);
+      }
       if (msg.t === P.T.ADB_STATE) this.media.adbState(ctx, ws, msg);
     });
     server.embeddedAdbGrant = (ws) => this.media.adbGrant(ws);
@@ -60,6 +66,17 @@ class EmbeddedTailnet {
       if (socket.localPort !== this.backend?.address()?.port || socket.remoteAddress !== local) return null;
       return this.sockets.get(socket.remotePort)?.peer || null;
     };
+  }
+
+  // Direct owns one session. Mesh can have several phones, including non-primary ones.
+  _shareRoute(ctx) {
+    const current = this.server.clients ? this.server.clients.get(ctx.deviceId) : this.server.current;
+    const want = ctx.macRouteRequest;
+    if (!want || want.ws !== ctx.ws || current !== ctx || !ctx.authed || ctx.released || ctx.expectedClose ||
+        ctx.ws.detached || ctx.ws.released || ctx.ws.readyState !== ctx.ws.OPEN ||
+        !P.isPhoneOs(ctx.os) || !ctx.canShareMacRoute?.() || !localRoute(ctx) || ctx.netemRequested ||
+        this.state !== 'running' || !this.generation || !validNode(this.selfID)) return;
+    this.server.send(ctx, { t: 'embedded.route', macId: this.identity.macId, node: this.selfID, request: want.request });
   }
 
   view() {
@@ -213,7 +230,13 @@ class EmbeddedTailnet {
           return;
         }
         if (epoch !== this.epoch) return;
+        const changed = this.selfID !== status.selfID || !wasReady || oldState !== 'running';
         this.selfID = status.selfID;
+        if (changed) {
+          for (const ctx of this.server.clients?.values() ?? [this.server.current]) {
+            if (ctx) this._shareRoute(ctx);
+          }
+        }
         this.wantLogin = false;
       } else {
         this._closeBackend();

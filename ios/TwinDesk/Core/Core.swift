@@ -138,6 +138,7 @@ final class Core: ObservableObject, LinkEvents {
         link.events = self
         embeddedNetwork.onChange = { [weak self] in
             guard let self else { return }
+            self.link.setRouteNetwork(self.embeddedNetwork.state == .running)
             if let dial = self.tailnetDial { dial.restrict(to: self.embeddedNetwork.candidates(for: dial.host)) }
             self.autoConnectTailnet()
         }

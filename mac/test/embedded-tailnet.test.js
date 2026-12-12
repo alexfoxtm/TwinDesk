@@ -286,3 +286,63 @@ test('support lines distinguish serving from signed in and report only authentic
     '[network] state=unknown serveReady=false',
   ]);
 });
+
+test('only the current paired local phone learns the serving Mac node, including late startup and moves', async () => {
+  for (const mesh of [false, true]) {
+    const server = new EventEmitter();
+    const sent = [];
+    server.send = (ctx, m) => sent.push([ctx.ws, m]);
+    if (mesh) server.clients = new Map();
+    const host = new EmbeddedTailnet({ server, dir: '.', identity: { macId: 'mac' }, onChange() {} });
+    let node = 'new-mac';
+    host._request = async () => ({ ok: true, state: 'running', selfID: node });
+    host._serve = async () => { host.generation = 'serving'; return true; };
+    let paired = true;
+    const phone = { deviceId: 'phone', os: 'android', authed: true, ws: { OPEN: 1, readyState: 1 }, address: '127.0.0.1',
+      transport: 'ble', canShareMacRoute: () => paired };
+    const current = (ctx) => { if (mesh) server.clients.set('phone', ctx); else server.current = ctx; };
+    const want = (ws, request = 'a'.repeat(32)) => server.emit('message', { t: 'embedded.route.want', request }, phone, ws);
+    current(phone);
+    want(phone.ws);
+    assert.equal(sent.length, 0);
+    await host._refresh(host.epoch);
+    await host._refresh(host.epoch);
+    assert.deepEqual(sent, [[phone.ws, { t: 'embedded.route', macId: 'mac', node, request: 'a'.repeat(32) }]]);
+    const old = phone.ws;
+    Object.assign(phone, { ws: { OPEN: 1, readyState: 1 }, transport: 'ip', address: '192.168.1.9' });
+    want(old);
+    node = 'rotated';
+    await host._refresh(host.epoch);
+    assert.equal(sent.length, 1);
+    want(phone.ws, 'b'.repeat(32));
+    assert.deepEqual(sent[1], [phone.ws, { t: 'embedded.route', macId: 'mac', node, request: 'b'.repeat(32) }]);
+    node = 'rotated-again';
+    await host._refresh(host.epoch);
+    assert.equal(sent[2][1].node, node);
+    for (const patch of [{ embeddedPeer: 'remote' }, { address: '100.64.0.1' }, { released: true },
+      { expectedClose: true }, { authed: false }, { os: 'mac' }, { netemRequested: true }]) {
+      const copy = { ...phone, ...patch };
+      current(copy);
+      server.emit('message', { t: 'embedded.route.want', request: 'a'.repeat(32) }, copy, copy.ws);
+    }
+    want(phone.ws);
+    current(phone);
+    paired = false;
+    want(phone.ws);
+    node = 'after-forget';
+    await host._refresh(host.epoch);
+    assert.equal(sent.length, 3);
+    paired = true;
+    node = 'next-session';
+    const refreshing = host._refresh(host.epoch);
+    const successor = { ...phone, ws: { OPEN: 1, readyState: 1 }, macRouteRequest: null };
+    current(successor);
+    await refreshing;
+    assert.equal(sent.length, 3, 'a delayed refresh cannot follow a replaced session');
+    server.emit('message', { t: 'embedded.route.want', request: 'c'.repeat(32) }, successor, successor.ws);
+    assert.equal(sent.length, 4);
+    assert.equal(sent[3][0], successor.ws);
+    assert.equal(sent[3][1].node, node);
+    host.close();
+  }
+});

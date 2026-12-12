@@ -23,6 +23,7 @@ import com.twindesk.android.embedded.EmbeddedOffer
 import com.twindesk.android.embedded.EmbeddedTurn
 import com.twindesk.android.embedded.embeddedMediaKey
 import com.twindesk.android.embedded.rewriteEmbeddedOffer
+import com.twindesk.android.embedded.stableNode
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -428,6 +429,7 @@ class Link(
         }
         closeSocket(closeCode = "route-handoff")
         ws = move.socket
+        seenFp = move.host.fp
         host = move.host
         pair = null
         wired = false
@@ -1310,6 +1312,8 @@ class Link(
         // A resume belongs to the authenticated session identified by its secret and pinned certificate.
         // Older hosts send only resumed:true. If identity or role is supplied, it must agree.
         if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
+            (welcome.has("os") && welcome.opt("os") != "mac")) macWelcomed = false
+        if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
             (welcome.has("os") && welcome.opt("os") != h?.diagnosticOs)) diagnosticPair = null
         lanOffer = null
         lanAskAfter = 0L
@@ -1320,6 +1324,7 @@ class Link(
         ws = w
         lockTunnel.get()?.takeIf { it.marker === alt }?.cancel()
         ble = false
+        requestMacNode()
         movedAt = System.currentTimeMillis()
         address?.let { (ip, port) ->
             h?.let { it.address = ip; it.port = port }
@@ -1352,6 +1357,7 @@ class Link(
         ws = a
         lockTunnel.get()?.takeIf { it.marker === previous }?.cancel()
         ble = altBle
+        requestMacNode()
         Log.i("TwinDesk", "session back on ${if (ble) "Bluetooth" else "the network"}")
         events.onChange()
         return true
@@ -1503,6 +1509,7 @@ class Link(
         val t = m.optString("t")
         // Replace any wire value with the local ingress time before posting to the feature.
         if (t == "lock.ticket") m.put(LOCK_TICKET_RECEIVED_AT, receivedAt)
+        if (t == "embedded.route") return onMacNode(ingress, m)
         if (t == "embedded.media") {
             onEmbeddedMedia(ingress, m)
             return
@@ -1572,6 +1579,46 @@ class Link(
         } else if (t == Proto.T.PHONE_APPS_LIST) {
             logInventoryDrop(m, "not-connected")
         }
+    }
+
+    internal var routeNetwork: EmbeddedNetwork? = null
+    internal var macNodeChanged: () -> Unit = {}
+    private var macWelcomed = false
+    private var routeRequest: Pair<Any, String>? = null
+
+    internal fun networkChanged() = run {
+        if (routeRequest?.first !== routeNetwork?.runningEpoch) requestMacNode()
+    }
+
+    // Every promotion (including a return to a previous socket) and Network restart gets a new request.
+    private fun requestMacNode() {
+        routeRequest = null
+        val epoch = routeNetwork?.runningEpoch ?: return
+        val address = endpoint()?.first ?: return
+        if (!macWelcomed || currentTrustedRoute() == null || embedded || cableOnly() || lastCode != null ||
+            !(ble || wired || Lan.isPrivate(address) || Lan.isLinkLocal(address))) return
+        val request = Proto.randomHex(16)
+        routeRequest = epoch to request
+        raw(msg("embedded.route.want", "request" to request))
+    }
+
+    private fun onMacNode(source: WebSocket, m: JSONObject) {
+        val node = (m.opt("node") as? String)?.takeIf(stableNode::matches) ?: return
+        val old = synchronized(store) {
+            val h = host ?: return
+            val request = routeRequest ?: return
+            if (request.first !== routeNetwork?.runningEpoch || request.second != m.opt("request") ||
+                !macWelcomed || trustedRoute(source) == null || embedded || cableOnly() || lastCode != null ||
+                m.opt("macId") != h.id || !store.refreshMacNode(h, node)) return
+            val previous = h.embeddedNode
+            // Keep the active host object. Lock and file transfers may still own this exact session.
+            h.embeddedNode = node
+            previous
+        }
+        routeNetwork?.reportBinding(old != null, old == node)
+        if (old == node) return
+        routeNetwork?.reportRoutes()
+        macNodeChanged()
     }
 
     private fun onEmbeddedMedia(source: WebSocket, m: JSONObject) {
@@ -1663,7 +1710,10 @@ class Link(
             val port = if (p.wired || p.ble) Proto.PORT else p.port
             Host(id, m.optString("macName").take(64).ifEmpty { p.name }, m.optString("os", "mac"),
                 address, port, seenFp, token, System.currentTimeMillis(), diagnosticOs = Host.diagnosticRole(m.opt("os")))
-                .also { store.putHost(it, hostsKey) }
+                .also {
+                    store.putHost(it, hostsKey)
+                    it.embeddedNode = store.savedPair(it, hostsKey)?.embeddedNode
+                }
         }
         pair = null
         mode = "session"
@@ -1787,7 +1837,11 @@ class Link(
         scheduleBeat(Proto.PING_MS)
         peerBackup = m.opt("pb") == 1
         peerFolderSync = m.opt("folderSync") == 1
+        macWelcomed = hostsKey == "hosts" && dial == null && netemDial == null && h.os == "mac" &&
+            m.opt("macId") == h.id && m.opt("os") == "mac" && h.token.isNotBlank() && h.fp == seenFp
         setState("connected", "")
+        requestMacNode()
+        dial?.network?.reportDial(true)
         netemElapsed(ws)?.let { Log.i("TwinDeskNetem", "welcome_ms=$it") }
         events.onWelcome(welcomed)
     }
@@ -2045,6 +2099,7 @@ class Link(
             if (openNextEmbedded(dial, embeddedHost.fp)) return
         }
         Log.i("TwinDesk", "link closed: mode=$mode state=$state ble=$ble failure=$failure code=$lastCode")
+        if (dial != null && state == "connecting" && !parting && !dial.cancelled) dial.network.reportDial(false)
         val wasReclaim = reclaimHello
         val wasEmbedded = embedded
         val discoveryMiss = wasEmbedded && embeddedHost?.embeddedNode == null && !helloSent
@@ -2057,6 +2112,8 @@ class Link(
         dialAdmit = null
         helloSent = false
         diagnosticPair = null
+        macWelcomed = false
+        routeRequest = null
         ws = null
         lockTunnel.get()?.cancel()
         closeEmbedded()
@@ -2122,6 +2179,8 @@ class Link(
         dialAdmit = null
         helloSent = false
         diagnosticPair = null
+        macWelcomed = false
+        routeRequest = null
         val w = ws
         ws = null
         lockTunnel.get()?.cancel()
