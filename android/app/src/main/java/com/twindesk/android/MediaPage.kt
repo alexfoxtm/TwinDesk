@@ -116,7 +116,7 @@ private fun PlayTab(core: Core, name: String) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 RoundButton(Ico.prev, tr("Previous"), connected, big = false) { m.control("previous") }
                 RoundButton(if (now?.playing == true) Ico.pause else Ico.play, if (now?.playing == true) tr("Pause") else tr("Play"), connected, big = true) { m.control("toggle") }
-                RoundButton(Ico.next, "Next", connected, big = false) { m.control("next") }
+                RoundButton(Ico.next, tr("Next track"), connected, big = false) { m.control("next") }
             }
         }
     }

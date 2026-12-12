@@ -43,8 +43,10 @@ const row = afterTimeline?.match(/^\s*Row\s*\([^{]*\)\s*\{((?:[^{}]|\{[^{}]*})*)
 assert.ok(row, 'the transport Row must follow the conditional timeline unconditionally');
 const buttons = row[1].matchAll(/^\s*RoundButton\s*\([^{]*?,\s*connected\s*,\s*big\s*=\s*\w+\s*\)\s*\{\s*m\.control\("(\w+)"\)\s*}/gm);
 assert.deepStrictEqual(Array.from(buttons, b => b[1]), transport, 'each transport button needs only a connected host');
+assert.match(row[1], /^\s*RoundButton\(\s*Ico\.next,\s*tr\("Next track"\),/m, 'Next needs a localized track description');
 const round = page.match(/private fun RoundButton\([\s\S]*?^}/m)[0];
 assert.match(round, /\.clickable\(enabled = enabled, onClick = onClick\)/);
+assert.match(round, /\bIcon\(icon,\s*label,/);
 
 media.now = { title: 'On & On', artist: 'Cartoon', album: '', app: 'Firefox', playing: true };
 media.emit('change');
