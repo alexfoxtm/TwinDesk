@@ -69,6 +69,17 @@ func ordinaryShouldSuppress(now t: Double, lastCross: Double, cooldown: Double,
   return false
 }
 
+/// Whether an armed portal's stop still lies in front of an injected move. `pending` is a v1
+/// Direct portal whose post-accept modifier snapshot has not arrived: the walk keeps its stop so
+/// the pointer stays on the selected display instead of stepping onto a neighbor, but only the
+/// walk passes `retainPending`, so a pending state never authorizes the return itself. Once the
+/// snapshot is in, the flags decide: held keeps the stop, a confirmed release lets the pointer
+/// continue onto the neighboring display.
+func portalStopArmed(pending: Bool, requiresModifier: Bool, allowed: Bool, retainPending: Bool) -> Bool {
+  if !requiresModifier || allowed { return true }
+  return pending && retainPending
+}
+
 /// A local file drag counts its inward travel once per event, like a mouse move, but only when
 /// it could be handed off: file drags on, the edge open, and the crossing allowed. A drag never
 /// starts a portal; this only feeds the arrival guard.

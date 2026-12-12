@@ -118,6 +118,8 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     'KVM_TAKE carries the crossing modifiers held on the driver');
   assert.equal(A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length, watchesBeforeHold + 1,
     'the accept starts the driver watch');
+  assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0, pending: true },
+    'a portal take marks its modifier snapshot pending so the return edge stays armed');
   A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 1 } }); // the watch's snapshot
   await tick();
   assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 1 },
@@ -184,8 +186,8 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
     await tick();
     assert.equal(B.kvm.mode, 'driven');
-    assert.equal(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args.flags, 0,
-      'the take bits are not trusted before the accept watch snapshot');
+    assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0, pending: true },
+      'the take bits are not trusted before the accept watch snapshot, but the stop stays armed');
     assert.ok(accept, 'the accept was withheld');
     send(accept);
     await tick();
@@ -193,11 +195,11 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
       'the accept starts the watch');
     A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 0 } });
     await tick();
-    assert.equal(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args.flags, 0,
-      'the released Command stays released');
+    assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0 },
+      'the released Command stays released, and the confirmed release stops retaining the edge');
     A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 1 } });
     await tick();
-    assert.equal(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args.flags, 1,
+    assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 1 },
       'a continuous hold still reaches the return edge');
     B.helper.emit('event', 'return', { offset: 0.5 });
     await tick();

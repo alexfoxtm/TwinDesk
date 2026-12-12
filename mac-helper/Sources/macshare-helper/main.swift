@@ -210,6 +210,7 @@ func handle(_ line: String) {
     Capture.shared.watchCrossingFlags()
   case "crossingFlags":
     Capture.shared.remoteCrossingFlags = crossingFlags((msg["flags"] as? Int) ?? 0)
+    Capture.shared.crossingFlagsPending = (msg["pending"] as? Bool) ?? false
   case "emergencyActive":
     Capture.shared.setEmergencyActive((msg["on"] as? Bool) ?? false)
     reply(id)

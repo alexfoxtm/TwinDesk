@@ -75,6 +75,10 @@ final class Capture {
   var stayFullscreen = false        // #373: the pointer stays while an app is fullscreen (FullscreenGuard.swift)
   var returnRequiresModifier = false // false for an older driver without modifier-state support
   var remoteCrossingFlags: CGEventFlags = []
+  /// True from an accepted v1 portal take until the driver's first post-accept modifier snapshot.
+  /// While it is set the portal stop stays in front of the walk, so the pointer cannot step onto a
+  /// neighboring display, but it never authorizes a return: only the snapshot can.
+  var crossingFlagsPending = false
   private var crossingWatch = false
   // capture
   private(set) var capturing = false
@@ -325,6 +329,7 @@ final class Capture {
     capKeyboard = keyboard
     captureSide = side
     crossingWatch = false
+    crossingFlagsPending = false
     lastCross = now()
     arrival = nil
     if mouse {
@@ -352,6 +357,7 @@ final class Capture {
     guard capturing else { return }
     capturing = false
     crossingWatch = false
+    crossingFlagsPending = false
     hkPending = nil
     deferredKeys.reset()
     for action in syntheticMods.releaseAll(remoteDown: &remoteDown) {
@@ -436,15 +442,17 @@ final class Capture {
 #endif
   }
 
-  func portalReturnStops(for flags: CGEventFlags) -> [PortalReturnStop] {
+  func portalReturnStops(for flags: CGEventFlags, retainPending: Bool = false) -> [PortalReturnStop] {
 #if MULTI
     // The return chord is checked against this Mac's own physical keys (or asked of the driver) in
     // evaluatePortalReturn, so every portal range still stops an injected move.
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return [] }
     return portalReturns.compactMap(Capture.stop)
 #else
-    guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags),
-          let portal = portalReturn, returnSide != nil, let stop = Capture.stop(portal) else { return [] }
+    guard let portal = portalReturn, returnSide != nil, let stop = Capture.stop(portal),
+          portalStopArmed(pending: crossingFlagsPending, requiresModifier: returnRequiresModifier,
+                          allowed: allowsCrossing(required: crossingModifier, flags: flags),
+                          retainPending: retainPending) else { return [] }
     return [stop]
 #endif
   }

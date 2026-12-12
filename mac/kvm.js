@@ -731,10 +731,13 @@ class Kvm extends EventEmitter {
     this.drivenMouse = m.mouse !== false;
     this.drivenModifierState = m.crossingModifierV1 === true;
     // An ordinary edge needs the held key even before the first watch update. A portal's
-    // fast return must wait for fresh flags in case the key was released during placement.
+    // fast return must wait for fresh flags in case the key was released during placement, but
+    // its return edge stays armed meanwhile so the pointer cannot step onto the next display;
+    // an older helper ignores `pending` and keeps its old behavior.
     const initialFlags = !this.portalReturn && this.drivenModifierState && Number.isInteger(m.crossingFlags)
       ? m.crossingFlags & 15 : 0;
-    this.helper.send('crossingFlags', { flags: initialFlags });
+    const pending = !!this.portalReturn && this.drivenModifierState;
+    this.helper.send('crossingFlags', pending ? { flags: initialFlags, pending: true } : { flags: initialFlags });
     if (m.mouse !== false) {
       if (portalAccepted) { /* the portal placement was acknowledged before accepting input */ }
       else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: Number(m.offset) || 0.5 });

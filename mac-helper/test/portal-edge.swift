@@ -118,6 +118,31 @@ struct PortalEdgeTest {
                  "a drag while capturing does not count")
     precondition(!portalDragCountsArrival(capturing: false, edgeEnabled: true, dragFiles: true, allowed: false),
                  "a blocked crossing does not count")
+    // A v1 Direct portal waiting for the first post-accept snapshot: the stop stays in front of the
+    // pointer so it cannot step onto the display below, but the same pending state never authorizes
+    // the return. The snapshot decides: held keeps the stop, a confirmed release lets the move go.
+    precondition(portalStopArmed(pending: true, requiresModifier: true, allowed: false, retainPending: true),
+                 "a pending snapshot keeps the portal stop for the walk")
+    precondition(!portalStopArmed(pending: true, requiresModifier: true, allowed: false, retainPending: false),
+                 "a pending snapshot never authorizes the return")
+    precondition(portalStopArmed(pending: false, requiresModifier: true, allowed: true, retainPending: false),
+                 "the held snapshot can return")
+    precondition(!portalStopArmed(pending: false, requiresModifier: true, allowed: false, retainPending: true),
+                 "a confirmed release lets the pointer continue onto the neighbor")
+    precondition(portalStopArmed(pending: true, requiresModifier: false, allowed: false, retainPending: false),
+                 "without a required key the stop stays as before")
+    let upper = CGRect(x: 0, y: 0, width: 100, height: 100), lower = CGRect(x: 0, y: 100, width: 100, height: 100)
+    let stacked = [upper, lower]
+    let bottomStop = PortalReturnStop(display: upper, side: "bottom", range: 0...1)
+    var held = CGPoint(x: 50, y: 98)
+    held = Screens.walk(from: held, to: CGPoint(x: 50, y: held.y - 12), stops: [], portalStops: [bottomStop], displays: stacked)
+    precondition(held == CGPoint(x: 50, y: 86), "inward travel stays on the selected display")
+    held = Screens.walk(from: held, to: CGPoint(x: 50, y: held.y + 16), stops: [], portalStops: [bottomStop], displays: stacked)
+    precondition(held == CGPoint(x: 50, y: 99), "a pending stop holds the pointer at the shared edge")
+    held = Screens.walk(from: held, to: CGPoint(x: 50, y: held.y + 9), stops: [], portalStops: [bottomStop], displays: stacked)
+    precondition(held == CGPoint(x: 50, y: 99), "continued pushing stays on the selected display")
+    let released = Screens.walk(from: held, to: CGPoint(x: 50, y: held.y + 9), stops: [], portalStops: [], displays: stacked)
+    precondition(released == CGPoint(x: 50, y: 108), "a confirmed release continues onto the display below")
     print("shared-edge portal geometry: ok")
   }
 }

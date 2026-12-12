@@ -38,7 +38,7 @@ extension Injector {
     let crossFlags = Capture.shared.remoteCrossingFlags
 #endif
     let to = Screens.walk(from: cur, to: CGPoint(x: cur.x + dx, y: cur.y + dy), stops: Capture.shared.returnStops,
-                          portalStops: Capture.shared.portalReturnStops(for: crossFlags))
+                          portalStops: Capture.shared.portalReturnStops(for: crossFlags, retainPending: true))
     var type = CGEventType.mouseMoved
     var b = 0
     if let held = heldButtons.min() {
