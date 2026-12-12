@@ -161,6 +161,77 @@ test('Direct and Mesh dispatch Copy for the selected row even when history moves
   }
 });
 
+test('Direct and Mesh open only the selected row by history ID', () => {
+  const opened = [];
+  for (const board of boards()) {
+    const root = board instanceof Clip ? '../mesh' : '..';
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    const senderFrame = { url: pathToFileURL(path.resolve(__dirname, root, 'control.html')).href };
+    const sender = { mainFrame: senderFrame };
+    const event = { sender, senderFrame };
+    let api, deliver;
+    Object.assign(electron, {
+      ipcMain,
+      shell: { openExternal(url) { opened.push(url); } },
+      contextBridge: { exposeInMainWorld(_, methods) { api = methods; } },
+      ipcRenderer: { send(name, request) { deliver = () => ipcMain.emit(name, event, request); } },
+    });
+    // The Copy test loaded both preloads and both IPC modules already.
+    for (const file of ['/preload-control.js', '/ipc.js']) delete require.cache[require.resolve(root + file)];
+    require(root + '/preload-control.js');
+    require(root + '/ipc.js').setupIpc({
+      clipboard: board, server: new EventEmitter(), state: { connect: {} }, getControlWindow: () => ({ webContents: sender }),
+    });
+
+    assert.equal(typeof api.openClip, 'function', board.constructor.name);
+    board._remember('in', 'https://selected.invalid/');
+    const id = board.view.history[0].historyId;
+    api.openClip({ id });
+    board._remember('in', 'https://arrival.invalid/');
+    deliver();
+    assert.deepEqual(opened.splice(0), ['https://selected.invalid/'], board.constructor.name);
+
+    event.senderFrame = { ...senderFrame };
+    deliver();
+    event.senderFrame = senderFrame;
+    event.sender = { mainFrame: senderFrame };
+    deliver();
+    event.sender = sender;
+    board.history[1].text = 'x'.repeat(20000); // Same ID, no longer complete.
+    deliver();
+    board.history[1].text = null;
+    deliver();
+    board._remember('in', 'replacement');
+    deliver();
+    for (const bad of [0, '0', null, {}, { index: 0 }, { id: String(board.view.history[0].historyId) }, { id, index: 0 }]) {
+      api.openClip(bad);
+      deliver();
+    }
+    assert.deepEqual(opened, [], board.constructor.name);
+
+    board.history = [{ text: 'https://again.invalid/', dir: 'in', at: 1 }];
+    api.openClip({ id: board.view.history[0].historyId, url: 'https://evil.invalid/', text: 'https://evil.invalid/' });
+    deliver();
+    assert.deepEqual(opened.splice(0), ['https://again.invalid/'], board.constructor.name); // The page's address is ignored.
+
+    board.history = [{ image: true, png: Buffer.from([1]), dir: 'in', at: 5 }];
+    api.openClip({ id: board.view.history[0].historyId });
+    deliver();
+
+    const item = { text: 'https://one.invalid/', dir: 'in', at: 2 };
+    board.history = [item];
+    const duplicate = board.view.history[0].historyId;
+    board.history = [item, { ...item }];
+    api.openClip({ id: duplicate });
+    deliver();
+    assert.deepEqual(opened, [], board.constructor.name);
+
+    board.history = [{ text: 'x'.repeat(301), dir: 'in', at: 3 }];
+    assert.equal(board.view.history[0].clipped, true);
+  }
+});
+
 test('Clear drops unpinned rows and keeps pinned ones', () => {
   const picture = { image: true, at: 5, dir: 'in', pinned: true, text: 'picture' };
   const pinA = clip('pin a', 4);

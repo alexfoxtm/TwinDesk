@@ -39,8 +39,9 @@ function load(file, language = I18n) {
     peer: (s) => ({ name: s.client.name }), icon: () => node('icon'), fill: (s) => s, ago: () => '刚刚', bytes: (v) => String(v),
   };
   const sources = ['shared/ui-adb.js', 'shared/ui-device-parts.js', file];
+  const ClipAct = require('../clipact.js');
   vm.runInNewContext(sources.map((source) => fs.readFileSync(path.join(__dirname, '../..', source), 'utf8')).join('\n'),
-    { UI, I18n: language, window: { I18n: language, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) } }, { filename: file });
+    { UI, I18n: language, ClipAct, window: { I18n: language, ClipAct, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) } }, { filename: file });
   const render = tab.build(node('body'), node('page'));
   return { UI, tab, render(s) { UI.state = s; render(s); }, rows, nodes };
 }
@@ -99,6 +100,16 @@ for (const historyId of [11, 12]) {
   for (const list of lists) list.children[0].children.find((n) => n?.text === 'Copy').onclick();
 }
 assert.deepStrictEqual(copies, [{ id: 11 }, { id: 11 }, { id: 12 }, { id: 12 }]);
+// A replacement at the same timestamp must refresh both Open buttons, and each sends only its row ID.
+const opens = [];
+clipboard.UI.api.openClip = (request) => opens.push(structuredClone(request));
+for (const historyId of [21, 22]) {
+  copyState.clipboard.history = [{ historyId, at: 1, dir: 'in', text: 'https://example.invalid/' }];
+  clipboard.render(copyState);
+  overview.update(copyState, { devName: device });
+  for (const list of lists) list.children[0].children.find((n) => n?.text === 'Open').onclick();
+}
+assert.deepStrictEqual(opens, [{ id: 21 }, { id: 21 }, { id: 22 }, { id: 22 }]);
 const receive = load('mac/ui-display-pc.js');
 const receiveState = { client: { name: device }, receive: { status: 'live', stats: { decoder: 'VideoToolbox (hw)' } } };
 receive.render(receiveState);

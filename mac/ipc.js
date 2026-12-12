@@ -16,6 +16,7 @@ const LINKS = {
   upstream: 'https://github.com/InukaAsith/TwinDesk/releases',
 };
 const store = require('./store');
+const { historyOpenItem } = require('./clipboard-history.js');
 const { createLocationRequest } = require('./location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('./connect-plan');
 
@@ -805,10 +806,11 @@ function setupIpc(ctx) {
     pinHistory(request) {
       ctx.clipboard.pinHistory(request);
     },
-    // Recent's Open / Email / Call (shared/clipact.js): from the app's own copy of the item.
-    openClip(index) {
-      const h = (ctx.clipboard.history || [])[Number(index)];
-      const a = h && !h.image && require('../shared/clipact.js').of(h.text);
+    // Recent's Open / Email / Call (shared/clipact.js): the row the page displayed, by its local
+    // history ID, classified again from the app's own copy of the text.
+    openClip(request) {
+      const h = historyOpenItem(ctx.clipboard.history, request);
+      const a = h && require('../shared/clipact.js').of(h.text);
       if (a) shell.openExternal(a.url);
     },
     clearHistory() {
@@ -1056,7 +1058,7 @@ function setupIpc(ctx) {
       if ((name === 'phoneOpenApp' || name === 'phoneAppMenu') && arg && Object.hasOwn(arg, 'profile')
           && !fromCurrentControl(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if ((name === 'iosSign' || name === 'copyHistory') && !fromCurrentControl(event)) return;
+      if ((name === 'iosSign' || name === 'copyHistory' || name === 'openClip') && !fromCurrentControl(event)) return;
       fn(arg);
     });
   }

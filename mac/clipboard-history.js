@@ -40,7 +40,8 @@ let nextHistoryId = 0;
 function historyItemView(item, preview) {
   item[historyId] ??= ++nextHistoryId;
   const truncated = historyTextTruncated(item);
-  return { ...itemView(item, preview), truncated, historyId: item[historyId], pinned: !!item.pinned };
+  const clipped = !item.image && typeof item.text === 'string' && item.text.length > preview;
+  return { ...itemView(item, preview), truncated, clipped, historyId: item[historyId], pinned: !!item.pinned };
 }
 
 // Only local callers can pass an index. A control-window request always names
@@ -52,6 +53,18 @@ function historyCopyItem(history, target) {
   if (!item) return;
   if (item.image) return item.png ? item : undefined;
   if (typeof item.text === 'string' && !historyTextTruncated(item)) return item;
+}
+
+// Open / Email / Call comes only from the control window, so it names one row by its local ID and
+// nothing else: never an index, a picture, a saved prefix or a URL the page supplies. Two rows with
+// that ID are ambiguous and stay inert.
+function historyOpenItem(history, target) {
+  if (!target || typeof target !== 'object' || !Number.isSafeInteger(target.id)) return;
+  const matches = (history || []).filter((h) => h?.[historyId] === target.id);
+  if (matches.length !== 1) return;
+  const item = matches[0];
+  if (item.image || typeof item.text !== 'string' || historyTextTruncated(item)) return;
+  return item;
 }
 
 function pinHistoryItem(history, request) {
@@ -76,4 +89,4 @@ function clearUnpinned(history) {
   return history.filter((item) => item.pinned);
 }
 
-module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, historyCopyItem, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };
+module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, historyCopyItem, historyOpenItem, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };

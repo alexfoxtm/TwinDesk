@@ -588,10 +588,10 @@
           const cb = s.clipboard || {};
           const recent = (cb.history || []).slice(0, 4);
           clipCard.hidden = !cb.enabled || ov.clipboard === false;
-          const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
+          const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
           if (!clipCard.hidden && ck !== clipKey) {
             clipKey = ck;
-            clipList.replaceChildren(...(recent.length ? recent.map((h, i) => el('div', { class: 'hist-item' }, [
+            clipList.replaceChildren(...(recent.length ? recent.map((h) => el('div', { class: 'hist-item' }, [
               el('span', { class: 'hist-dir ' + h.dir, title: t(h.dir === 'out' ? 'Sent to {name}' : 'From {name}', { name: devName }) }, [UI.icon(h.dir === 'out' ? 'up' : 'down')]),
               h.image && h.image.thumb ? el('img', { class: 'hist-thumb', src: h.image.thumb, alt: '' }) : null,
               el('div', { class: 'hist-text' }, [
@@ -599,8 +599,8 @@
                 el('div', { class: 'hint', text: t(h.dir === 'out' ? 'To {name}' : 'From {name}', { name: devName }) + ', ' + UI.ago(h.at) }),
               ]),
               (() => { // Open / Email / Call for a link, an address, a number (shared/clipact.js)
-                const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
-                return a ? UI.button(t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i), 'small') : null;
+                const a = !h.image && !h.truncated && !h.clipped && api.openClip && window.ClipAct && ClipAct.of(h.text);
+                return a ? UI.button(t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId }), 'small') : null;
               })(),
               (h.image ? h.image.copy : !h.truncated) ? UI.button(t('Copy'), () => api.copyHistory({ id: h.historyId }), 'small') : null,
             ])) : [row(cb.historySize === 0 ? t('Recent items are off') : t('Nothing yet'), cb.historySize === 0 ? t('Turn them on in Clipboard') : t('What’s copied on either side shows here'))]));

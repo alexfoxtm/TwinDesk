@@ -3,7 +3,7 @@
 // phone's page in Multi-device): a web link → Open, an email address → Email, a phone number → Call
 // (the computer's own app for tel:, FaceTime or Phone Link). Only when the whole text is that one
 // thing: a sentence with a link in it gets no button. The app opens it again from its own copy
-// (openClip, by the item's place in the list), never from a URL the page hands over.
+// (openClip, by the row's local history ID), never from a URL the page hands over.
 //   ClipAct.of(text) → {kind: 'link'|'mail'|'call', url} | null
 'use strict';
 

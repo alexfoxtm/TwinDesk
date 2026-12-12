@@ -9,6 +9,7 @@ const vm = require('node:vm');
 
 const filename = require.resolve('../ui-feed.js');
 const source = fs.readFileSync(filename, 'utf8');
+const ClipAct = require('../clipact.js');
 
 function el(tag, props = {}, children = []) {
   const node = {
@@ -74,7 +75,9 @@ function mount() {
     window: {
       innerHeight: 800,
       addEventListener() {},
+      ClipAct,
     },
+    ClipAct,
     localStorage: { getItem() { return null; }, setItem() {} },
     setTimeout,
     requestAnimationFrame(fn) { fn(); },
@@ -137,4 +140,21 @@ test('Recent refreshes Copy when completeness or identity changes and keeps Pin'
     actions.find((a) => a.title === 'Copy').onclick({ stopPropagation() {} });
   }
   assert.deepEqual(copies, [{ id: 1 }, { id: 2 }]);
+});
+
+test('Recent refreshes Open when identity changes and hides it for a clipped preview', () => {
+  const { body, render, api } = mount();
+  const opens = [];
+  api.openClip = (request) => opens.push(structuredClone(request));
+  for (const historyId of [1, 2]) {
+    render({ clipboard: { history: [{ historyId, at: 1, text: 'https://example.invalid/', truncated: false }] } });
+    const actions = bubblesOf(body)[0].children.at(-1).children;
+    actions.find((a) => a.title === 'Open').onclick({ stopPropagation() {} });
+  }
+  assert.deepEqual(opens, [{ id: 1 }, { id: 2 }]);
+  for (const row of [{ truncated: true }, { clipped: true }]) {
+    render({ clipboard: { history: [{ historyId: 3, at: 1, text: 'https://example.invalid/', ...row }] } });
+    const actions = bubblesOf(body)[0].children.at(-1).children;
+    assert.equal(actions.some((a) => a.title === 'Open'), false);
+  }
 });

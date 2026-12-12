@@ -247,7 +247,7 @@
     const time = (at) => new Date(at).toLocaleTimeString(I18n.locale || undefined, { hour: 'numeric', minute: '2-digit' });
     const clock = (at) => (UI.clock ? UI.clock(at) : new Date(at).toLocaleDateString());
 
-    function clipBubble(h, i, s) {
+    function clipBubble(h, s) {
       // This row's dir, the same test as clipRecipientLabel. That helper's `out` stays local to it.
       const out = h.dir === 'out';
       const label = UI.clipRecipientLabel(h, UI.peer(s).name);
@@ -255,8 +255,8 @@
       if (h.image && h.image.thumb) kids.push(el('img', { class: 'hub-pic', src: h.image.thumb, alt: '' }));
       kids.push(el('div', { class: 'hub-text' + (h.image ? ' hint' : ''), text: h.image ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` : (h.text || '').trim() || t('(whitespace)') }));
       const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(h.at), title: new Date(h.at).toLocaleString() })]);
-      const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
-      if (a) acts.append(act('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i)));
+      const a = !h.image && !h.truncated && !h.clipped && api.openClip && window.ClipAct && ClipAct.of(h.text);
+      if (a) acts.append(act('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId })));
       if (h.image ? h.image.copy : !h.truncated) acts.append(act('copy', t('Copy'), () => api.copyHistory({ id: h.historyId })));
       if (o.pinClip) {
         const pin = UI.button(t(h.pinned ? 'Unpin' : 'Pin'), () => o.pinClip({ id: h.historyId, pinned: !h.pinned }), 'small');
@@ -312,7 +312,7 @@
     let feedKey = '';
     function paint(s) {
       const items = o.kind === 'clip' ? ((s.clipboard && s.clipboard.history) || []) : ((s.notifs && s.notifs.history) || []);
-      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned, x.to, x.truncated, x.image?.copy]), mesh(s)]);
+      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned, x.to, x.truncated, x.clipped, x.image?.copy]), mesh(s)]);
       if (key === feedKey) return;
       feedKey = key;
       const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -334,11 +334,11 @@
       }
       // Oldest at the top, as a conversation; a day line between days.
       const visible = o.pinClip ? items : items.slice(0, 100);
-      const list = visible.map((x, i) => [x, i]).reverse();
-      for (const [x, i] of list) {
+      const list = visible.slice().reverse();
+      for (const x of list) {
         const d = new Date(x.at).toDateString();
         if (d !== day) { day = d; nodes.push(el('div', { class: 'hub-day', text: clock(x.at) })); }
-        nodes.push(clipBubble(x, i, s));
+        nodes.push(clipBubble(x, s));
       }
       const focusedPin = o.pinClip && document.activeElement?.dataset.clipPin;
       bubbles.replaceChildren(...nodes);
