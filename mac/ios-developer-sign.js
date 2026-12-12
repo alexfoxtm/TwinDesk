@@ -140,6 +140,17 @@ function completeCause(text, truncated, max = CAUSE_LIMIT, provisioning = false)
     || '';
 }
 
+// plainCause permits embedded paths and identifiers. Only promote plain prose
+// and the provisioning project's fixed target names over an otherwise safe banner.
+function plainBuildError(line) {
+  const prose = line.replace(/ \(in target '(?:App|Share|Broadcast)' from project 'TwinDeskProvision'\)$/, '')
+    .replace(/(['"])(App|Share|Broadcast)\1/g, '$2')
+    .replace(/\bdevelopment team(?=\.| in the Signing & Capabilities editor\.|$)/gi, 'development');
+  return /^(?:fatal error|error): [A-Za-z][A-Za-z &]*(?:\. [A-Za-z][A-Za-z &]*)*\.?$/.test(prose)
+    && !/\b(?:accounts?|apple ?id|apple development|users?|username|login|email|devices?|iPhone|iPad|udid|serial|profiles?)\b/i.test(prose)
+    && !/\b(?:cookies?|session|myacinfo|keychain|passcode|teams?)\b/i.test(prose);
+}
+
 function commandFailure({ executable, operation, code, signal, stdout, stderr, truncated }) {
   const tool = path.basename(String(executable || 'command')).replace(/[^A-Za-z0-9._-]/g, '') || 'command';
   const action = String(operation || '').split(/[\s/]/).pop().replace(/[^A-Za-z0-9._-]/g, '');
@@ -154,7 +165,10 @@ function commandFailure({ executable, operation, code, signal, stdout, stderr, t
   if (!cause) cause = completeCause(stdout, false, max, provisioning);
   else if (provisioning && !/^(?:fatal error|error):/.test(cause)) {
     // Xcode can put the failure banner on stderr and the project error on stdout.
-    cause = missingProfileCause(completeCause(stdout, false, max, true)) || cause;
+    const output = completeCause(stdout, false, max, true);
+    const profile = missingProfileCause(output);
+    if (profile) cause = profile;
+    else if (cause === '** BUILD FAILED **' && plainBuildError(output)) cause = output;
   }
   const text = cause ? `${head}: ${cause}` : head;
   return text.length <= CAUSE_LIMIT ? text : head;

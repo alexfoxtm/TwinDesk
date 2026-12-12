@@ -1670,6 +1670,28 @@ test('Xcode renewal keeps ordinary pathless target errors and warnings on either
   }
 });
 
+test('Xcode renewal prefers a plain stdout error only over the exact build banner', () => {
+  const build = { executable: 'xcodebuild', operation: 'build', code: 65, stderr: '** BUILD FAILED **' };
+  const head = 'xcodebuild build failed (exit 65): ';
+  const signing = "error: Signing for 'App' requires a development team. (in target 'App' from project 'TwinDeskProvision')";
+  const fatal = 'fatal error: could not build module';
+  for (const stdout of [signing, fatal]) {
+    assert.equal(commandFailure({ ...build, stdout }), head + stdout);
+  }
+  for (const stderr of ['warning: deployment target deprecated', 'error: compilation failed', '** BUILD FAILED ** extra']) {
+    assert.equal(commandFailure({ ...build, stderr, stdout: fatal }), head + stderr);
+  }
+  assert.equal(commandFailure({ ...build, executable: 'codesign', operation: 'sign', stdout: fatal }),
+    'codesign sign failed (exit 65): ' + build.stderr);
+  for (const stdout of [
+    'warning: signing failed', 'error: Cannot open /tmp/private', 'error: Contact private@example.invalid',
+    "error: No Account for Team 'ABCDE12345'.", 'error: Account Alice unavailable', 'error: Device Test Tablet unavailable',
+    `error: Cannot find ${IPAD}`, 'error: token rejected', "error: No profiles for 'org.private.app' were found",
+    `Authorization: Bearer\n  ${fatal}`, `{\n${signing}\n}`, `<dict>\n${fatal}\n</dict>`,
+  ]) assert.equal(commandFailure({ ...build, stdout }), head + build.stderr);
+  assert.equal(commandFailure({ ...build, stdout: fatal, truncated: true }), 'xcodebuild build failed (exit 65)');
+});
+
 test('Xcode renewal withholds untrusted, embedded and incomplete project diagnostics', () => {
   const build = { executable: 'xcodebuild', operation: 'build', code: 65 };
   const head = 'xcodebuild build failed (exit 65)';
