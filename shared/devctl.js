@@ -12,13 +12,15 @@
 // says asks reads its own volume, Bluetooth… (processes: PowerShell on Windows) only while asked
 // within ASKED_MS, instead of every POLL_MS for the whole session. A peer without asks (an older
 // TwinDesk or iOS): every POLL_MS as before.
-// link: on(type | 'welcome' | 'closed', fn), send(msg), current? (the session's ctx: os)
+// link: on(type | 'welcome' | 'closed', fn), send(msg), current? (the session's ctx: os),
+// meshSession?() (the live session behind a per-device Mesh link)
 // local: DevLocal (shared/devlocal.js); adb() → {adb, serial} while a phone's wireless debugging is
 // ready (what an app can't switch on the phone goes that way: shared/devadb.js), else null.
 // Events: 'change'.
 'use strict';
 
 const { EventEmitter } = require('events');
+const { connectionOf } = require('./asked-send.js');
 const { viaAdb } = require('./devadb.js');
 const AppInfo = require('./appinfo.js');
 
@@ -76,7 +78,7 @@ class DevCtl extends EventEmitter {
     link.on('welcome', () => {
       if (this.rang) this.local.stop();
       this.rang = false;
-      this._reset({ socket: this._socket() });
+      this._reset(this._route());
       this._sendState(true);
       this.emit('change');
     });
@@ -121,29 +123,55 @@ class DevCtl extends EventEmitter {
     this.askedAt = -Infinity;
   }
 
-  // Mesh exposes a new view on each access. Compare the outbound socket, not the view.
-  _socket() {
+  // Both Mesh adapters expose fresh views. Bind work to the underlying session
+  // and its send socket, even when the view has no socket fields.
+  _route() {
     const c = this.link.current;
-    if (c && (c.released || c.authed === false)) return null;
-    return c && ('conn' in c ? c.conn : c.ws);
+    if (this.link.meshSession) {
+      const peer = this.link.meshSession();
+      if (!peer?.connected || peer.id !== c?.deviceId) return null;
+      const socket = require('./hub-route.js').outboundOf(peer);
+      return { peer, socket, epoch: peer.outboundEpoch };
+    }
+    if (c === null || c?.released || c?.authed === false) return null;
+    // Legacy links supply only metadata and signal each replacement with welcome.
+    if (!c || !('ws' in c || 'conn' in c)) return { peer: c?.deviceId };
+    const socket = connectionOf(c)?.conn;
+    return { peer: c, socket: socket && !socket.detached ? socket : null };
   }
 
   _accepts(ctx, ws) {
-    if (ctx && typeof ctx === 'object' && 'ingress' in ctx) return !!ctx.ingress && ctx.ingress === this._socket();
-    return !ws || (ctx === this.link.current && ws === this._socket());
+    const owner = this._owner();
+    if (!owner) return false;
+    if (this.link.meshSession) {
+      // A scoped bus can deliver just the message. Route.deliver stamps
+      // the actual ingress, including null when the source failed validation.
+      if (ctx === undefined && ws === undefined) return true;
+      if (ctx?.deviceId !== owner.peer.id || ctx.released || ctx.authed === false) return false;
+      const socket = 'ingress' in ctx ? ctx.ingress : ctx.conn;
+      if (ws !== undefined && ws !== socket) return false;
+      return !!socket && require('./hub-route.js').ingressOf(owner.peer, socket) === socket;
+    }
+    if (owner.socket === undefined) return ctx === undefined && ws === undefined;
+    return ctx === owner.peer && !!ws && !ws.detached && !!connectionOf(ctx, ws);
   }
 
   // A resume can change sockets without a new welcome. Keep peer capabilities, but
   // retire the old socket's cached report, demand and outstanding work.
   _owner() {
-    const socket = this._socket();
-    if (this.session && this.session.socket !== socket) {
-      this.session = { socket };
+    if (!this.session) return null;
+    const route = this._route();
+    if (!route || route.peer !== this.session.peer) {
+      this._reset(null);
+      return null;
+    }
+    if (this.session.socket !== route.socket || this.session.epoch !== route.epoch) {
+      this.session = route;
       this.mine = null;
       this.askedAt = -Infinity;
     }
-    // Legacy links may omit current/ws (undefined). An explicitly absent socket is down.
-    return socket === null ? null : this.session;
+    // A closing primary can be replaced by a live fallback without another welcome.
+    return route.socket === null ? null : this.session;
   }
 
   // Our own state is read every POLL_MS only while someone may be looking at it.

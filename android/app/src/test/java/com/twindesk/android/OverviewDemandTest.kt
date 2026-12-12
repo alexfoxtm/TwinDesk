@@ -106,7 +106,7 @@ class OverviewDemandTest {
             advance(59_800, 1)
             assertEquals(49, core.dev.computer?.optInt("battery"))
             showing.value = false
-            advance(120_200, 4)
+            advance(120_300, 4) // Just past the third minute tick.
             assertTrue(worker.isEmpty())
             offscreen.value = true
             advance(180_000, 4)

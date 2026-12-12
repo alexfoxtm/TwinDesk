@@ -819,6 +819,7 @@ app.whenReady().then(() => {
           link: {
             on: (ev, fn) => (ev === 'welcome' ? p.on('client', fn) : ev === 'closed' ? p.on('closed', fn) : p.on('t:' + ev, fn)),
             send: (m) => p.sendToClient(m),
+            meshSession: () => p.route.session,
             get current() { return p.current; },
           },
           local: devLocal,

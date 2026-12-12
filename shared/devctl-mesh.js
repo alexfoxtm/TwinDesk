@@ -68,7 +68,11 @@ class DevCtlSet extends EventEmitter {
 
 function onHub(hub, { make, local = null }) {
   const set = new DevCtlSet({ selectedId: () => hub.selectedId, local, make: () => null });
-  eachDevice(hub, (id, link) => set.ensure(id, () => make(link, id)));
+  eachDevice(hub, (id, link) => {
+    // scopedLink.current is display metadata. Resolve the live session on every use.
+    link.meshSession = () => hub.sessions.get(link.id);
+    set.ensure(id, () => make(link, id));
+  });
   return set;
 }
 

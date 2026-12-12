@@ -8,7 +8,8 @@
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const { DevCtl } = require('../devctl.js');
-const { devCtlSet } = require('../devctl-mesh.js');
+const { devCtlSet, onHub } = require('../devctl-mesh.js');
+const { Route } = require('../hub-route.js');
 
 function fakeLink(id) {
   const e = new EventEmitter();
@@ -68,6 +69,51 @@ async function main() {
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(links.A.e.sent.length + links.B.e.sent.length >= before + 2, 'both told');
   set.stop();
+
+  // The scoped link exposes metadata only. A mutual pair sends on the guest link
+  // while the host socket can still deliver state and commands.
+  const host = { readyState: 1 };
+  const sent = [];
+  const session = {
+    id: 'P', connected: true, displayName: () => 'Phone', status: {}, peerOs: 'android',
+    hostUp: true, ctx: { ws: host, authed: true },
+    linkUp: true, link: { ws: { readyState: 1 }, authed: true },
+    send(m) { sent.push(m); return true; },
+  };
+  const hub = new EventEmitter();
+  hub.selectedId = session.id;
+  hub.sessions = new Map([[session.id, session]]);
+  hub._connectedIds = () => [session.id];
+  const route = new Route(hub, () => session.id);
+  route.refresh();
+  hub.scoped = (id) => ({
+    id, send: (m) => route.send(m),
+    on: (t, fn) => route.on(t === 'welcome' ? 'client' : t === 'closed' ? t : 't:' + t, fn),
+  });
+  const mesh = onHub(hub, { local, make: (link) => new DevCtl({ link, local, sharedLocal: true, watching: () => true }) });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  route.deliver({ t: 'dev.state', battery: 42, asks: 1 }, host);
+  route.deliver({ t: 'dev.do', do: 'ring' }, host);
+  await flush();
+  assert.strictEqual(mesh.view?.battery, 42);
+  assert.strictEqual(local.ringFrom, 'Phone');
+  assert.strictEqual(sent.length, 2);
+  const old = session.link.ws;
+  let finish;
+  local.state = () => new Promise((resolve) => { finish = resolve; });
+  route.deliver({ t: 'dev.state', battery: 43, asks: 1, ask: true }, old);
+  session.link.ws = { readyState: 1 };
+  local.state = async () => ({ battery: 49 });
+  route.deliver({ t: 'dev.state', battery: 12 }, old);
+  route.deliver({ t: 'dev.do', do: 'lock' }, old);
+  mesh.look();
+  finish({ battery: 61 });
+  await flush();
+  assert.strictEqual(mesh.view.battery, 43);
+  assert.deepStrictEqual(local.did, ['ring', 'ring']);
+  assert.strictEqual(mesh.selected.polls, false, 'the old demand expired on handoff');
+  assert.deepStrictEqual(sent.slice(2).map((m) => [m.battery, m.ask]), [[49, true]]);
+  mesh.stop();
   console.log('devctl-mesh: ok');
 }
 
