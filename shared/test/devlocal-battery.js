@@ -8,7 +8,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { battery, linuxBattery } = require('../devlocal.js');
+const { battery, linuxBattery, macPowerSample, macNoBattery } = require('../devlocal.js');
 
 assert.deepStrictEqual(battery(85, true), { battery: 85, charging: true });
 assert.deepStrictEqual(battery('100', false), { battery: 100, charging: false });
@@ -149,5 +149,76 @@ function mac(readings) {
       }
     }
   }
+  // The strict low-battery sample: one internal battery, a known source, a consistent state.
+  const bat = (n, s = 'discharging') => `Now drawing from 'Battery Power'\n -InternalBattery-0\t${n}%; ${s};`;
+  const ac = (n, s = 'charging') => `Now drawing from 'AC Power'\n -InternalBattery-0\t${n}%; ${s};`;
+  assert.deepStrictEqual(macPowerSample(bat(20), 1, 2), { level: 20, source: 'battery', charging: false, discharging: true, startedAt: 1, atMs: 2 });
+  assert.deepStrictEqual(macPowerSample(ac(50, 'charged'), 1, 2), { level: 50, source: 'ac', charging: false, discharging: false, startedAt: 1, atMs: 2 });
+  assert.deepStrictEqual(macPowerSample(ac(50, 'AC attached; not charging'), 1, 2), { level: 50, source: 'ac', charging: false, discharging: false, startedAt: 1, atMs: 2 });
+  assert.strictEqual(macPowerSample(bat(20, 'charging'), 1, 2), null, 'battery power but charging');
+  assert.strictEqual(macPowerSample(ac(50, 'discharging'), 1, 2), null, 'AC power but discharging');
+  assert.strictEqual(macPowerSample("Now drawing from 'AC Power'", 1, 2), null, 'a desktop: no battery');
+  assert.strictEqual(macNoBattery("Now drawing from 'AC Power'"), true);
+  assert.strictEqual(macNoBattery(bat(20)), false);
+  assert.strictEqual(macPowerSample("Now drawing from 'UPS Power'\n -InternalBattery-0\t50%; discharging;", 1, 2), null, 'not a known source');
+  assert.strictEqual(macPowerSample(" -InternalBattery-0\t50%; discharging;", 1, 2), null, 'partial: no source');
+  assert.strictEqual(macPowerSample(bat(101), 1, 2), null, 'out of range');
+  assert.strictEqual(macPowerSample(bat(20) + "\n -InternalBattery-1\t30%; discharging;", 1, 2), null, 'ambiguous: two batteries');
+
+  // The watch lease and the minute tick: a gap read only while watched, never on a desktop.
+  {
+    const { local, reads, advance } = mac([[null, bat(30)], [null, bat(29)], [null, bat(28)]]);
+    const state = await local.state(); // read 1: hasBattery, sample at now
+    assert.strictEqual(state.battery, 30);
+    assert.strictEqual(local.powerSupported(), true);
+    const at = local.batterySnapshot().atMs;
+    local.batterySnapshot().atMs = -1; // a copy: editing it changes nothing
+    assert.strictEqual(local.batterySnapshot().atMs, at);
+    advance(60_000);
+    local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 1, 'unwatched: no battery-only read');
+    local.watchPower('route', true, Date.now());
+    advance(60_000);
+    local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'watched: one gap read');
+    assert.strictEqual(local.batterySnapshot().level, 29);
+    local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'at most one a minute');
+    local.watchPower('route', false);
+    advance(60_000);
+    local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'the last watch going stops gap reads');
+    local.stop();
+  }
+  {
+    const { local, reads, advance } = mac([[null, "Now drawing from 'AC Power'"]]);
+    await local.state();
+    assert.strictEqual(local.powerSupported(), false, 'a desktop never advertises');
+    for (let i = 0; i < 3; i++) { advance(60_000); local.powerTick(true); await flush(); }
+    assert.strictEqual(reads(), 1, 'a confirmed desktop is never probed again');
+  }
+  {
+    const { local, reads, advance } = mac([[new Error('timeout'), ''], [null, bat(22)]]);
+    const state = await local.state(); // fails: hardware stays unknown
+    assert.ok(!('battery' in state));
+    advance(60_000);
+    local.powerTick(false); await flush();
+    assert.strictEqual(reads(), 1, 'no phone: no probe');
+    local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'a connected phone retries unknown hardware');
+    assert.strictEqual(local.powerSupported(), true);
+  }
+  {
+    const { local, reads, advance } = mac([[null, bat(40)], [null, bat(39)]]);
+    await local.state(); // sample starts before the watch
+    advance(10);
+    local.watchPower('route', true, Date.now());
+    advance(60_000);
+    local.powerTick(true); await flush();
+    assert.strictEqual(reads(), 2, 'a pre-watch read does not satisfy the watch');
+    assert.strictEqual(local.batterySnapshot().level, 39);
+    local.stop();
+  }
+
   console.log('devlocal-battery: ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

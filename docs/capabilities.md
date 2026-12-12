@@ -135,6 +135,22 @@ before reading and sending a fresh reply. A different resume or Stop cancels the
 Mesh checks the arrival against the device's session, so a host socket can receive while the guest link sends.
 A change of outbound socket retires cached replies and pending work even without a new welcome.
 
+## Low laptop battery (ping and pong)
+
+A receiving device opts in per paired Mac in Notifications; the decision and the notification are
+the receiving device's. The Mac only samples and attaches the sample.
+
+| Field | Sent in | Meaning | An app without it |
+|---|---|---|---|
+| `laptopPowerV: 1` | numeric `ping` (Mac) | This Mac has an internal battery and can report it | Nothing is offered, and the ping is unchanged |
+| `laptopWatch {v: 1, on, epoch}` | matching numeric `pong` (phone) | Opt in (`on: true`, a fresh UUID `epoch`) or withdraw (`on: false`, or the field missing) | An older Mac ignores it, and the ping is unchanged |
+| `laptopPower {v, epoch, seq, atMs, level, source, charging, discharging}` | numeric `ping` (Mac) | One fresh, unambiguous internal-battery sample, on a ping that was due anyway | An older phone ignores it |
+
+The alert fires once at 20% or below on battery while discharging, and re-arms only at 25% or above,
+including on AC. It needs a fresh, strict sample: one internal battery line and a consistent source,
+never a UPS or a peripheral. A stale, contradictory or pre-watch reading is dropped. A phone that
+is suspended, or a quiet link, can delay it; the Mac never promises delivery.
+
 ## Features that say hello on their own
 
 Some features don't wait for hello and welcome. They send their own first message once switched on,
