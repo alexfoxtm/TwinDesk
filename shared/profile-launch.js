@@ -226,6 +226,27 @@ const recordUsers = (line) => tokens(line)
   .map((token) => /^u(0|[1-9]\d*)$/.exec(token)?.[1]).filter((id) => id !== undefined).map(Number);
 const recordNames = (line, names) => tokens(line).filter((token) => names.includes(token));
 
+const COMPONENT_FIELD = /^[\w.]+\/[\w.$]+$/;
+
+// One well-formed activity record per line. A second activity or a second component field on
+// the same line is ambiguous, and an unbalanced brace is an incomplete record.
+function wellFormedRecord(line) {
+  if ((line.match(/ActivityRecord\{/g) || []).length !== 1) return false;
+  let depth = 0;
+  for (const ch of line) {
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth < 0) return false;
+  }
+  if (depth !== 0) return false;
+  return tokens(line).filter((token) => COMPONENT_FIELD.test(token)).length === 1;
+}
+
+// A record the system says is stopped, finishing or not visible is not evidence of placement.
+function inactiveRecord(line) {
+  return /(?:^|[\s{])(?:state|mState)=(?:STOPPED|STOPPING|FINISHING|DESTROYED)\b/.test(line) ||
+    /(?:^|[\s{])(?:visible|nowVisible|mVisible|isVisible)=false\b/.test(line);
+}
+
 function placedOnDisplay(out, { displayId, user, comp, pkg }) {
   if (typeof out !== 'string' || DUMP_ERROR.test(out) || !validId(displayId, 1) || !validId(user, 1) || !validComponent(comp, pkg)) return false;
   // One session display. A duplicate header is ambiguous, and another display proves nothing.
@@ -233,19 +254,18 @@ function placedOnDisplay(out, { displayId, user, comp, pkg }) {
   if (blocks.length !== 1) return false;
   const lines = blocks[0].lines;
   const records = lines.filter((line) => line.includes('ActivityRecord{'));
+  if (!records.length || records.some((line) => !wellFormedRecord(line))) return false;
   const names = componentNames(comp, pkg);
   const named = records.filter((line) => recordNames(line, names).length === 1);
   if (!named.length) return false;
-  // Every record naming this component must also name the checked Android user.
+  // Every record naming this component must also name exactly the checked Android user.
   if (named.some((line) => recordUsers(line).length !== 1 || recordUsers(line)[0] !== user)) return false;
+  // Active foreground evidence is required. History alone, a stopped or hidden record, or a
+  // foreground record for anything else is not placement.
   const foreground = lines.filter((line) => FOREGROUND.test(line));
-  if (foreground.length) {
-    // A resumed or top record that is not this exact app and user contradicts placement.
-    return foreground.every((line) => named.includes(line) && recordUsers(line)[0] === user);
-  }
-  // Without a resumed marker, the topmost activity of the session display is the witness:
-  // history order is top to bottom.
-  return records[0] === named[0];
+  if (!foreground.length) return false;
+  return foreground.every((line) => named.includes(line) && !inactiveRecord(line) &&
+    recordUsers(line).length === 1 && recordUsers(line)[0] === user);
 }
 
 // The availability filter: one entry per profile the bound route proves eligible right now.

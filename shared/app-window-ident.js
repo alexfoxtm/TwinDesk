@@ -57,8 +57,9 @@ function acceptApps(raw, namedOnly = false) {
     keys.add(id);
     if (apps.size >= 2000 || !validComponent(comp, id)) continue;
     const name = typeof label === 'string' ? label.slice(0, 100) : '';
-    // A profile row without a display name is stripped: its package is not a name to show.
-    if (namedOnly && !name.trim()) continue;
+    // A profile row without a real display name is stripped: a blank label and the package
+    // substituted for one are both not names to show.
+    if (namedOnly && (!name.trim() || name.trim() === id)) continue;
     apps.set(id, {
       id, comp,
       name: name || id,

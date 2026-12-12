@@ -64,12 +64,14 @@ test('malformed inventory, stale identities, and ineligible rows grant no profil
 
 test('an unnamed profile row is stripped rather than named by its package', () => {
   const profiles = acceptProfiles([
-    { ...profile, key: '12', apps: [{ ...row, name: '' }, { ...row, id: 'com.named', name: 'Named', comp: 'com.named/.Main' }] },
+    { ...profile, key: '12', apps: [{ ...row, name: '' }, { ...row, id: 'com.named', name: 'Named', comp: 'com.named/.Main' },
+      { ...row, id: 'com.fallback', name: 'com.fallback', comp: 'com.fallback/.Main' }] },
     { ...profile, key: '13', apps: [{ ...row, name: undefined }] },
   ]);
   assert.deepEqual(profiles.map(({ key, apps }) => [key, apps.map(({ id }) => id)]), [['12', ['com.named']], ['13', []]]);
   // The personal inventory keeps its package fallback.
   assert.equal(acceptApps([{ id: 'com.app', name: '', comp: 'com.app/.Main' }])[0].name, 'com.app');
+  assert.equal(acceptApps([{ id: 'com.app', name: 'com.app', comp: 'com.app/.Main' }])[0].name, 'com.app');
 });
 
 test('the availability filter is normalized, cannot duplicate a serial and covers only listed rows', () => {

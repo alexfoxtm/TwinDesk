@@ -22,6 +22,8 @@ const APPS_DEADLINE_MS = 14000;
 const APPS_REPLY_MS = 8000;
 const APPS_RETRY_MS = 1000;
 const APPS_ATTEMPTS = 3;
+const PROFILE_CHECK_MS = 30000; // one bounded availability recheck while a catalog is live
+const PROFILE_EVIDENCE_MS = 90000; // access no longer renewed by a check is retired
 const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os);
 // A routed message can explicitly name no authorized ingress. Its primary socket is not evidence.
 const socketOf = (ctx) => ctx && Object.hasOwn(ctx, 'conn') ? ctx.conn : ctx?.ws;
@@ -49,7 +51,13 @@ class Phone extends EventEmitter {
     this.appsSession = null;
     this.profileApps = null;
     this.profileAccess = null; // the last verified availability filter for this Apps session
+    this._accessRevision = null; // the consent revision that filter was verified for
+    this._accessSerial = null; // the bound ADB serial that filter was verified on
+    this._accessExpires = 0; // the filter is evidence only until a bounded check renews it
     this._accessToken = 0; // a newer check, a retirement or a session end cancels older checks
+    this._profileTimer = null; // the next bounded recheck
+    this._profileExpiry = null; // the hard retirement when no check renews the evidence
+    this._accessCheck = null; // the one availability read in flight for a revision and route
     this._bridgeKey = '';
     this._onBridgeChange = () => this._bridgeChanged();
     this.assets = 0; // bumps when the wallpaper or the app list changed (the window fetches them: assetsView)
@@ -157,14 +165,21 @@ class Phone extends EventEmitter {
       }
       if (s.profileRevision && s.requestedProfileRevision === s.profileRevision &&
           m.profileRevision === s.profileRevision && Array.isArray(m.profiles)) {
-        const profiles = acceptProfiles(m.profiles);
-        for (const profile of profiles) {
-          for (const app of profile.apps) Object.freeze(app);
-          Object.freeze(profile.apps);
-          Object.freeze(profile);
+        // A reply may publish profile details only for the exact live route, revision and
+        // verified set its request carried. The personal apps above are accepted regardless.
+        const admission = this._profileAdmission(s);
+        const requested = s.requestedAccess;
+        if (admission && requested !== null) {
+          const profiles = acceptProfiles(m.profiles).filter((row) =>
+            row.state !== 'ready' || (accessCovers(requested, [row]) && accessCovers(admission.access, [row])));
+          for (const profile of profiles) {
+            for (const app of profile.apps) Object.freeze(app);
+            Object.freeze(profile.apps);
+            Object.freeze(profile);
+          }
+          if (profiles.length) this.profileApps = Object.freeze({ device: s.id, pair: s.pair, revision: s.profileRevision,
+            requestId: s.requestId, access: requested, profiles: Object.freeze(profiles) });
         }
-        this.profileApps = Object.freeze({ device: s.id, pair: s.pair, revision: s.profileRevision,
-          requestId: s.requestId, profiles: Object.freeze(profiles) });
       }
       // A version-only confirmation of the cached catalog publishes eligibility too.
       this.assets++;
@@ -181,6 +196,11 @@ class Phone extends EventEmitter {
     this.appsSession = null;
     this.profileApps = null;
     this.profileAccess = null;
+    this._accessRevision = null;
+    this._accessSerial = null;
+    this._accessExpires = 0;
+    this._accessCheck = null;
+    this._clearProfileTimers();
     this._accessToken++; // stop checks that belonged to the retired catalog
     this.appsDeviceId = null;
     this.apps = [];
@@ -206,11 +226,14 @@ class Phone extends EventEmitter {
       c.route === s.route && c.id === s.id && c.epoch === s.epoch && c.auth.appsPair === s.pair;
   }
 
-  // The accepted catalog is still the live one for this authenticated Apps pairing.
+  // The accepted catalog is still the live one for this authenticated Apps pairing, and the
+  // verified availability that admitted it still covers every row it exposes.
   profileLive(inventory = this.profileApps) {
     const s = this.appsSession;
-    return !!this.profileInventory && !!inventory && inventory === this.profileApps &&
-      !!s?.profileRevision && inventory.revision === s.profileRevision && this._liveApps(s);
+    const admission = this._profileAdmission(s);
+    return !!this.profileInventory && !!inventory && inventory === this.profileApps && !!admission &&
+      inventory.revision === admission.revision && accessCovers(admission.access, inventory.profiles) &&
+      this._liveApps(s);
   }
 
   get bridge() { return this._bridge; }
@@ -239,40 +262,122 @@ class Phone extends EventEmitter {
     return route && typeof route.adb?.shell === 'function' && route.live() === true ? route : null;
   }
 
-  // Rebuild the availability filter on route readiness, a resumed transport, a retry or a fresh
-  // revision. Missing or ambiguous evidence retires an earlier filter; it never keeps one alive.
+  // The one generation-bound admission: an Apps session, its consent revision, the exact bound
+  // Direct route and unexpired verified access all have to agree before any profile is exposed.
+  _profileAdmission(s = this.appsSession) {
+    if (!this.profileInventory || !s || !s.profileRevision || !this._liveApps(s)) return null;
+    if (this._accessRevision !== s.profileRevision || this.profileAccess === null) return null;
+    if (!(this._accessExpires > Date.now())) return null;
+    const route = this._profileAccessRoute();
+    if (!route || route.serial !== this._accessSerial) return null;
+    return Object.freeze({ revision: s.profileRevision, access: this.profileAccess });
+  }
+
+  // Rebuild the availability filter on route readiness, a resumed transport, a retry, a fresh
+  // revision or the bounded ongoing check. Missing or ambiguous evidence retires an earlier
+  // filter; it never keeps one alive.
   _revalidateProfileAccess() {
     if (!this.profileInventory) return;
     const s = this.appsSession;
-    if (!s || !s.profileRevision || !this._liveApps(s)) return this._setProfileAccess(null);
+    if (!s || !s.profileRevision || !this._liveApps(s)) {
+      this._accessToken++;
+      this._accessCheck = null;
+      return this._setProfileAccess(null);
+    }
     const route = this._profileAccessRoute();
-    if (!route) return this._setProfileAccess(null);
-    const token = ++this._accessToken;
+    if (!route) {
+      this._accessToken++;
+      this._accessCheck = null;
+      return this._setProfileAccess(null);
+    }
     const revision = s.profileRevision;
+    const serial = route.serial;
+    // One bounded read per revision and route: repeated readiness events coalesce.
+    if (this._accessCheck?.revision === revision && this._accessCheck.serial === serial) return;
+    const token = ++this._accessToken;
+    this._accessCheck = { revision, serial, token };
     const live = () => token === this._accessToken && this._liveApps(s) && s.profileRevision === revision && route.live();
     const shell = (command, options) => route.adb.shell(route.serial, command, options);
-    readProfileAccess({ shell, live }).then((access) => { if (live()) this._setProfileAccess(access); }, () => {});
+    readProfileAccess({ shell, live }).then((access) => {
+      if (this._accessCheck?.token === token) this._accessCheck = null;
+      if (!live()) return;
+      // A null answer is no evidence: it must not leave an older revision bound to the filter.
+      this._accessRevision = access === null ? null : revision;
+      this._accessSerial = access === null ? null : serial;
+      this._setProfileAccess(access);
+    }, () => { if (this._accessCheck?.token === token) this._accessCheck = null; });
   }
 
   _setProfileAccess(next) {
     const value = next === null ? null : acceptProfileAccess(next);
-    if (sameProfileAccess(this.profileAccess, value)) return;
+    if (value === null) {
+      this._accessExpires = 0;
+      this._clearProfileTimers();
+    } else {
+      this._accessExpires = Date.now() + PROFILE_EVIDENCE_MS;
+    }
+    if (sameProfileAccess(this.profileAccess, value)) {
+      this._armProfileTimers();
+      this._maybeRequestProfiles();
+      return;
+    }
     const previous = this.profileAccess;
     this.profileAccess = value;
+    if (value === null) {
+      this._accessRevision = null;
+      this._accessSerial = null;
+    }
     const inventory = this.profileApps;
     const lost = previous !== null && inventory !== null && !accessCovers(value, inventory.profiles);
-    const gained = previous === null && value !== null;
     if (lost) this.retireProfileCatalog(inventory);
     else this.emit('change');
-    // A changed filter is worth one fresh request; an unchanged one is not.
-    if ((lost || gained) && value !== null && this._liveApps(this.appsSession)) this._beginApps(this.appsSession, false);
+    this._armProfileTimers();
+    this._maybeRequestProfiles();
+  }
+
+  // One fresh profile request when the last one did not carry this exact verified set and
+  // revision. A deferred first request keeps its frame gate; an unchanged set starts nothing.
+  _maybeRequestProfiles(s = this.appsSession) {
+    if (this.profileAccess === null || !this._liveApps(s)) return;
+    if (s.requestedProfileRevision === s.profileRevision && sameProfileAccess(this.profileAccess, s.requestedAccess)) return;
+    if (s.status === 'loading' && s.deferred && !s.requested) return;
+    this._beginApps(s, false);
+  }
+
+  _armProfileTimers() {
+    this._clearProfileTimers();
+    if (this.profileAccess === null) return;
+    const left = Math.max(0, this._accessExpires - Date.now());
+    this._profileTimer = setTimeout(() => { this._profileTimer = null; this._profileCheck(); }, Math.min(PROFILE_CHECK_MS, left));
+    this._profileTimer.unref?.();
+    this._profileExpiry = setTimeout(() => { this._profileExpiry = null; this._expireProfileAccess(); }, left + 1);
+    this._profileExpiry.unref?.();
+  }
+
+  _clearProfileTimers() {
+    clearTimeout(this._profileTimer);
+    clearTimeout(this._profileExpiry);
+    this._profileTimer = null;
+    this._profileExpiry = null;
+  }
+
+  _profileCheck() {
+    if (this.profileAccess === null) return;
+    if (!(this._accessExpires > Date.now())) return this._expireProfileAccess();
+    this._revalidateProfileAccess();
+  }
+
+  _expireProfileAccess() {
+    if (this.profileAccess !== null && !(this._accessExpires > Date.now())) this._setProfileAccess(null);
   }
 
   // The one public retirement: only the exact current catalog, whose pending checks stop here.
+  // The filter that admitted it must be verified again before another catalog can use it.
   retireProfileCatalog(inventory = this.profileApps) {
     if (!this.profileInventory || !inventory || inventory !== this.profileApps) return false;
     this.profileApps = null;
     this._accessToken++;
+    this._accessRevision = null;
     this.assets++;
     this.emit('change');
     return true;
@@ -348,7 +453,7 @@ class Phone extends EventEmitter {
       this.assets++;
     }
     Object.assign(s, { status: 'loading', attempts: 0, requested: false, requestId: null,
-      requestedProfileRevision: null, waitingForFrame: false, deferred });
+      requestedProfileRevision: null, requestedAccess: null, waitingForFrame: false, deferred });
     if (!deferred) return this._requestApps(s);
     s.deadline = setTimeout(() => this._requestApps(s), APPS_DEADLINE_MS);
     s.deadline.unref?.();
@@ -369,13 +474,16 @@ class Phone extends EventEmitter {
     s.allowUnsolicited = false;
     s.requestId = randomUUID();
     s.attempts++;
-    const profileRevision = s.requestedProfileRevision = s.profileRevision;
-    const access = profileRevision ? this.profileAccess : null;
+    // Profile markers go out only with the exact admission this request carries. Without one
+    // the request is personal-only: the phone never gets a filter-less profile request.
+    const revision = s.profileRevision;
+    const admission = revision ? this._profileAdmission(s) : null;
+    const profileRevision = s.requestedProfileRevision = admission ? revision : null;
+    const access = s.requestedAccess = admission ? admission.access : null;
     const version = !profileRevision && s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
     const compact = s.attempts === APPS_ATTEMPTS;
     const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}),
-      ...(profileRevision ? { profiles: true, profileWindows: 1, profileRevision,
-        ...(access !== null ? { profileAccess: access } : {}) } : {}) };
+      ...(profileRevision ? { profiles: true, profileWindows: 1, profileRevision, profileAccess: access } : {}) };
     const route = s.route ? 'mesh' : 'direct';
     const via = ['ble', 'ip', 'usb'].includes(target.transport) ? target.transport : 'other';
     console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))} requestId=${msg.requestId} compact=${compact} device=${logId(s.id)} platform=${target.os} route=${route}/${via} epoch=${s.epoch ?? '-'}`);

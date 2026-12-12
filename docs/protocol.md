@@ -51,12 +51,17 @@ launcher app’s system App info. Older phones ignore the message.
 Mac Direct recognizes the reserved `apps.profiles` capability and its opaque `profileRevision`
 in Android's `phone.info`. With those fields, API 35 or later and request-ID support on the same
 Apps pairing, it can ask for `phone.apps.list {requestId, profiles: true, profileWindows: 1,
-profileRevision, profileAccess}`. Both markers are required: `profiles` enables profile discovery
-and the numeric `profileWindows: 1` names this window-aware request. `profileAccess` is the Mac's
-fresh availability filter, at most eight `{key, kind}` entries, one per managed or clone serial it
-verified on the bound Direct ADB session: a canonical positive decimal serial string and the
-catalog's kind name. Duplicate, ambiguous or invalid entries authorize nothing. A missing or empty
-filter never grants app metadata; it cannot grant phone consent or select an app either.
+profileRevision, profileAccess}` only while it holds a verified filter. Both markers are required
+with it: `profiles` enables profile discovery and the numeric `profileWindows: 1` names this
+window-aware request. `profileAccess` is the Mac's fresh availability filter, at most eight
+`{key, kind}` entries, one per managed or clone serial it verified on the bound Direct ADB
+session: a canonical positive decimal serial string and the catalog's kind name. Duplicate,
+ambiguous or invalid entries authorize nothing. A missing or empty filter never grants app
+metadata; it cannot grant phone consent or select an app either. Without verified evidence the
+Mac sends the ordinary personal request, never the profile markers alone. The filter is bound to
+one consent revision and one ADB serial, rechecked while a catalog is live, and retired on loss
+or expiry. Profile rows in a reply are accepted only for the request ID, revision and filter
+that request carried; uncovered rows are dropped while personal apps are accepted.
 Profile inventory replies echo both the request ID and the revision and carry a full snapshot in
 `profiles: [{key, kind, state, apps?}]`. A ready row's apps carry
 `{id, name, comp}`. The key is the Android user serial. It has no place in a package string or

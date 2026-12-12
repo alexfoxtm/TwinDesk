@@ -189,7 +189,7 @@ test('refuses policy, stale ownership, ambiguous evidence and unsafe launch argu
 
 const activities = 'dumpsys activity activities com.app';
 const records = (display, user, component, extra = '') =>
-  `Display #${display} (activities from top to bottom):\n  * Task{1 #1 type=standard A=10123:com.app u${user}}\n    * ActivityRecord{abc u${user} ${component} t1}\n${extra}`;
+  `Display #${display} (activities from top to bottom):\n  mResumedActivity: ActivityRecord{r u${user} ${component} t0}\n  * Task{1 #1 type=standard A=10123:com.app u${user}}\n    * ActivityRecord{abc u${user} ${component} t1}\n${extra}`;
 
 test('the placement witness needs the exact app and user on the session display', async () => {
   const { shell, replies } = fakeShell();
@@ -203,13 +203,18 @@ test('the placement witness needs the exact app and user on the session display'
     [records(7, 11, 'com.app/.Main'), 'failed'], // another user
     [records(7, 10, 'com.app/.Other'), 'failed'], // another app
     [records(0, 10, 'com.app/.Main'), 'failed'], // the physical display
-    [`Display #7 (activities from top to bottom):\n    * ActivityRecord{a u10 com.app/.Main t1}\n    * ActivityRecord{b u11 com.app/.Main t2}`, 'failed'], // ambiguous
+    [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u10 com.app/.Main t1}\n    * ActivityRecord{b u11 com.app/.Main t2}`, 'failed'], // ambiguous
     [records(7, 10, 'com.app/.MainAlias'), 'failed'], // a prefix is not the component
     [`${records(7, 10, 'com.app/.Main')}\n${records(7, 10, 'com.app/.Main')}`, 'failed'], // duplicate display headers
     [`${records(7, 10, 'com.app/.Main')}\nDUMP TIMEOUT`, 'failed'], // an incomplete dump
     [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u0 com.app/.Other t2}\n    * ActivityRecord{b u10 com.app/.Main t1}`, 'failed'], // the resumed app is another
     [`Display #7 (activities from top to bottom):\n  topResumedActivity=ActivityRecord{b u10 com.app/.Main t1}`, 'ok'], // the foreground witness itself
     [`Display #7 (activities from top to bottom):\n  * ActivityRecord{a u11 com.app/.Other t1}\n  * ActivityRecord{b u10 com.app/.Main t2}`, 'failed'], // a higher history record
+    [`Display #7 (activities from top to bottom):\n  * ActivityRecord{a u10 com.app/.Main t1}`, 'failed'], // history alone is not placement
+    [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u10 com.app/.Main t1 state=STOPPED visible=false}`, 'failed'], // stopped and hidden
+    [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u10 com.app/.Main t1`, 'failed'], // an unclosed record
+    [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u10 com.app/.Main com.other/.Other t1}`, 'failed'], // two component fields
+    [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u10 com.app/.Main t1}\n  * ActivityRecord{old u10 com.app/.Main t0 state=STOPPED visible=false}`, 'ok'], // stopped history below the active witness
     ['', 'failed'],
   ]) {
     replies[activities] = out;
