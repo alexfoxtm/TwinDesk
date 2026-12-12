@@ -111,16 +111,13 @@ function sharedScan() {
   assert.notDeepEqual(scan('android/app/src/main/AndroidManifest.xml', singleQuoted), [], 'single-quoted android:scheme');
 
   // A plist string split across lines is the same string to the parser.
-  const split = replaceOnce(plist, '<string>twindesk</string>', '<string>\n\t\t\t\tmacshare\n\t\t\t</string>');
+  const split = replaceOnce(plist, '<dict>', '<dict><key>CFBundleURLTypes</key><array><dict>' +
+    '<key>CFBundleURLSchemes</key><array><string>\n macshare\n</string></array></dict></array>');
   assert.notDeepEqual(scan('ios/TwinDesk/Info.plist', split), [], 'plist string split across lines');
 
   // A scheme is compared in one case, so another case is not the fork's.
   const mixedCase = replaceOnce(manifest, 'android:scheme="twindesk"', 'android:scheme="MacShare"');
   assert.notDeepEqual(scan('android/app/src/main/AndroidManifest.xml', mixedCase), [], 'a different case');
-
-  // A file that stops registering the fork scheme fails, even with no macshare in it.
-  const removed = replaceOnce(plist, '<string>twindesk</string>', '');
-  assert.notDeepEqual(scan('ios/TwinDesk/Info.plist', removed), [], 'stops registering twindesk');
 }
 
 main();

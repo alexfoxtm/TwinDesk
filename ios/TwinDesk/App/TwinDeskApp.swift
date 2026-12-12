@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The app: one window with four tabs, and the life-cycle hooks the session needs (front, back,
-// a twindesk://pair link from the computer's QR code, a relaunch by location in the background).
+// a file opened in the app, a relaunch by location in the background).
 import SwiftUI
 import UIKit
 

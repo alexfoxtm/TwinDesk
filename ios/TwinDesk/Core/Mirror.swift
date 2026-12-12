@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // This iPhone's screen on the computer, Meet-style (the whole screen, every app). The broadcast
-// extension (Broadcast/SampleHandler.swift) encodes it and hands it to us on 127.0.0.1:47830; we
+// extension (Broadcast/SampleHandler.swift) encodes it and hands it to us on 127.0.0.1:47832; we
 // send it to the computer as an Android phone does without wireless debugging (Mirror.kt; the
 // computer's shared/nativescreen.js), so its phone window shows it:
 //   phone.mirror {open}                         to the computer: shared from here (the person
@@ -16,7 +16,7 @@ import Network
 import UIKit
 
 final class Mirror: Feature {
-    static let port: UInt16 = 47830
+    static let port: UInt16 = 47832
     private static let requestSeconds: TimeInterval = 120 // NativeScreen's original Start deadline
     private static let pickerSeconds: TimeInterval = 30 // the existing window for the system picker
 

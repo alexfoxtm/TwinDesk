@@ -6,6 +6,9 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+import AVFoundation
+import Vision
+import VisionKit
 
 struct OverviewView: View {
     @EnvironmentObject var core: Core
@@ -541,9 +544,9 @@ struct ConnectionView: View {
 
     private var addressCard: some View {
         DenseCard(title: tr("Pair a computer")) {
-            DenseRow(symbol: "qrcode.viewfinder", title: tr("Scan the computer’s QR code"),
-                     hint: tr("In TwinDesk on the computer: Connection › Pair with a QR code. Scan it with the Camera app."),
-                     divider: false, wrapsText: true) { EmptyView() }
+            DenseRow(title: tr("Scan the computer’s QR code"),
+                     hint: tr("In TwinDesk on the computer: Connection › Pair with a QR code."),
+                     divider: false, wrapsText: true) { PairScanButton() }
             VStack(alignment: .leading, spacing: 0) {
                 Divider().overlay(TDColor.line)
                 Text(tr("Pair by address"))
@@ -595,6 +598,78 @@ struct ConnectionView: View {
     }
 }
 
+// The system Camera app opens the original TwinDesk. Keep the QR payload inside this copy.
+private struct PairScanButton: View {
+    @EnvironmentObject var core: Core
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            Image(systemName: "qrcode.viewfinder").font(.title2).frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(tr("Scan the computer’s QR code"))
+        .sheet(isPresented: $showing) {
+            NavigationStack {
+                PairScanner { url in
+                    guard showing, core.openURL(url) else { return false }
+                    showing = false
+                    return true
+                }
+                .navigationTitle(tr("Scan the computer’s QR code"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { showing = false } }
+                }
+            }
+        }
+    }
+}
+
+private struct PairScanner: View {
+    let accept: (URL) -> Bool
+    @State private var scanner: DataScannerViewController?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if failed {
+                VStack {
+                    Text(tr("Couldn’t start the camera"))
+                    Text(tr("Pair by address")).foregroundStyle(.secondary)
+                }
+            } else if let scanner {
+                Preview(scanner: scanner)
+                    .task {
+                        do { try scanner.startScanning() } catch { failed = true; return }
+                        defer { scanner.stopScanning() }
+                        for await items in scanner.recognizedItems {
+                            guard !Task.isCancelled else { return }
+                            // Core.openURL also imports files. Never send other QR types to it.
+                            guard case let .barcode(code)? = items.first,
+                                  let text = code.payloadStringValue, let url = URL(string: text),
+                                  url.scheme == "twindesk", url.host == "pair" else { continue }
+                            if accept(url) { return }
+                        }
+                    }
+            } else {
+                ProgressView()
+            }
+        }
+        .task {
+            guard DataScannerViewController.isSupported, await AVCaptureDevice.requestAccess(for: .video),
+                  DataScannerViewController.isAvailable else { failed = true; return }
+            guard !Task.isCancelled else { return }
+            scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
+        }
+    }
+
+    private struct Preview: UIViewControllerRepresentable {
+        let scanner: DataScannerViewController
+        func makeUIViewController(context: Context) -> DataScannerViewController { scanner }
+        func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
+    }
+}
+
 private struct EmbeddedConnectionCard: View {
     @EnvironmentObject var core: Core
     @ObservedObject var network: EmbeddedNetwork
@@ -638,8 +713,9 @@ private struct EmbeddedConnectionCard: View {
                 }
             }
             if network.state == .running {
-                DenseRow(symbol: "qrcode.viewfinder", title: tr("Pair a Mac over Tailscale"),
-                         hint: tr("Scan the Tailscale pairing QR code from Connection on the Mac.")) { EmptyView() }
+                DenseRow(title: tr("Pair a Mac over Tailscale"),
+                         hint: tr("Scan the Tailscale pairing QR code from Connection on the Mac."),
+                         wrapsText: true) { PairScanButton() }
                 ForEach(core.hosts.filter { $0.tailnetNode != nil && NetemRoute.configured?.peer != $0.id }) { host in
                     let online = host.tailnetNode.map(network.isOnline) ?? false
                     let selected = core.link.viaTailnet && core.host?.id == host.id

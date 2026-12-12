@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Screen sharing (Meet-style: the whole screen, every app), as a ReplayKit broadcast extension.
 // iOS gives us the screen's frames; VideoToolbox makes H.264 of them; it goes to TwinDesk (the app,
-// on 127.0.0.1:47830), which sends it to the computer over the session (Mirror.swift, the
+// on 127.0.0.1:47832), which sends it to the computer over the session (Mirror.swift, the
 // computer's shared/nativescreen.js), where the phone window shows it as it shows an Android
 // phone's. Through the app, not straight to the computer: the extension then needs no pairing of
 // its own, no App Group and no certificate pinning, and it stays inside its 50 MB.
@@ -45,7 +45,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var poolKey = ""
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
-        let c = NWConnection(host: "127.0.0.1", port: 47830, using: .tcp)
+        let c = NWConnection(host: "127.0.0.1", port: 47832, using: .tcp)
         conn = c
         c.stateUpdateHandler = { [weak self] st in
             guard let self = self else { return }

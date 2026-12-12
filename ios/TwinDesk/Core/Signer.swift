@@ -20,7 +20,7 @@ import Foundation
 import Security
 
 enum SignerVault {
-    private static let service = "com.twindesk.ios.signing"
+    private static let service = "io.github.alexfoxtm.twindesk.ios.signing"
     private static let stateAccount = "state"
 
     private static func item(_ account: String) -> [String: Any] {

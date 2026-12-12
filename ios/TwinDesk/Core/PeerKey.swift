@@ -7,7 +7,7 @@ import Foundation
 import Security
 
 enum PeerKey {
-    private static let tag = Data("com.twindesk.ios.peer.key".utf8)
+    private static let tag = Data("io.github.alexfoxtm.twindesk.ios.peer.key".utf8)
     private static let certKey = "peer.cert"
     private static var cached: (SecIdentity, Data)?
     private static let lock = NSLock()

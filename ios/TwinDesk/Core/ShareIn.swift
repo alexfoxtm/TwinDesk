@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The share sheet's Send to Computer (ios/Share/ShareViewController.swift) hands what was shared to
-// us on 127.0.0.1:47831: files land in Caches/Outbox and go to the computer as File Sharing's (now,
+// us on 127.0.0.1:47833: files land in Caches/Outbox and go to the computer as File Sharing's (now,
 // or once connected); text and links go to its clipboard. Loopback only.
 //   in:  {"t":"hello"}  {"t":"file","name","size"} <size bytes>  {"t":"text","text"}  {"t":"end"}
 //   out: {"ok":true,"to","connected"} after hello, {"done":true,"sent"} after end
@@ -9,7 +9,7 @@ import Network
 import UIKit
 
 final class ShareIn: Feature {
-    static let port: UInt16 = 47831
+    static let port: UInt16 = 47833
     private let q = DispatchQueue(label: "td.sharein")
     private var listener: NWListener?
     private var pendingText: [String] = [] // main: for when the session is back

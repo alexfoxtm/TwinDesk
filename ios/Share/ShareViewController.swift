@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Send to Computer, in the share sheet: what's shared (files, photos, videos, a link, text) goes to
-// TwinDesk (the app, on 127.0.0.1:47831, ShareIn.swift there), which sends it over its session:
+// TwinDesk (the app, on 127.0.0.1:47833, ShareIn.swift there), which sends it over its session:
 // files as File Sharing's, text and links to the computer's clipboard. Through the app, as Share
 // Screen does: no pairing, App Group or certificate of the extension's own. When the app isn't
 // running (iOS ended it) there's nothing to hand them to: it says to open TwinDesk.
@@ -161,7 +161,7 @@ final class ShareViewController: UIViewController {
     private func deliver(_ items: [Item]) {
         if items.isEmpty { return show(tr("Nothing to send"), tr("TwinDesk couldn’t read what was shared."), done: true) }
         for it in items { if case .file(let u, _) = it { total += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } }
-        let c = NWConnection(host: "127.0.0.1", port: 47831, using: .tcp)
+        let c = NWConnection(host: "127.0.0.1", port: 47833, using: .tcp)
         conn = c
         var started = false
         c.stateUpdateHandler = { [weak self] st in

@@ -2,7 +2,7 @@
 # never has to be opened in Xcode: `xcodegen generate` then `./build.sh` (or the Build iOS workflow).
 name: TwinDesk
 options:
-  bundleIdPrefix: com.twindesk
+  bundleIdPrefix: io.github.alexfoxtm.twindesk
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
@@ -46,7 +46,7 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.twindesk.ios
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alexfoxtm.twindesk.ios
         INFOPLIST_FILE: TwinDesk/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -63,7 +63,7 @@ targets:
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.twindesk.ios.broadcast
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alexfoxtm.twindesk.ios.broadcast
         INFOPLIST_FILE: Broadcast/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         SKIP_INSTALL: "YES"
@@ -80,7 +80,7 @@ targets:
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.twindesk.ios.share
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alexfoxtm.twindesk.ios.share
         INFOPLIST_FILE: Share/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         SKIP_INSTALL: "YES"

@@ -72,7 +72,7 @@ final class Store {
 
     // ---- hosts (Keychain) ----
 
-    private let service = "com.twindesk.ios.hosts"
+    private let service = "io.github.alexfoxtm.twindesk.ios.hosts"
 
     // list: "hosts" (computers), or "peerHosts" (phones, Peer.swift), kept apart.
     func hosts(_ list: String = "hosts") -> [Computer] {
