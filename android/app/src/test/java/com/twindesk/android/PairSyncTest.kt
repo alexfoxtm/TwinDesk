@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PairSyncTest {
-    @Test fun reconnectRefreshesPaceAndResolutionWhenSwitchesMatch() {
+    @Test fun reconnectRefreshesSharedValuesWhenSwitchesMatch() {
         val core = core()
         try {
             val socket = RecordingSocket()
@@ -44,9 +44,20 @@ class PairSyncTest {
             assertEquals("1440", core.sync.value("res"))
             assertEquals("both values together", before + 3, core.version.value)
 
+            var revision = core.version.value
+            for ((key, value) in listOf("keyboard" to true, "speed" to 1.5, "reverseScroll" to true, "ble" to false, "gestures" to false)) {
+                values.put(key, value)
+                assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, snapshot))
+                assertEquals(value.toString(), core.sync.value(key))
+                revision++
+                assertEquals("$key alone", revision, core.version.value)
+                assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, snapshot))
+                assertEquals("$key replay", revision, core.version.value)
+            }
+
             assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, JSONObject("""{"key":"res","value":1080}""")))
             assertEquals("1080", core.sync.value("res"))
-            assertEquals("single key", before + 4, core.version.value)
+            assertEquals("single key", revision + 1, core.version.value)
             assertTrue(core.store.flag("screen.smooth", false))
             assertTrue(socket.frames.none { JSONObject(it).optString("t") == Proto.T.PAIR_SYNC })
         } finally {
