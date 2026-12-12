@@ -1641,6 +1641,40 @@ test('a command failure keeps one plain cause and withholds credentials, records
   assert.equal(completeCause(`{"a": "}}}",\n${spaced} more words\n}\n${cause}`, false), cause);
 });
 
+test('Xcode renewal keeps a known missing profile ahead of the build banner in either stream', () => {
+  const build = { executable: 'xcodebuild', operation: 'build', code: 65 };
+  const banner = '** BUILD FAILED **';
+  const project = `/Users/fixture/${'long folder/'.repeat(20)}TwinDeskProvision.xcodeproj`;
+  for (const [target, id] of [['App', APP], ['Share', APP + '.share'], ['Broadcast', APP + '.broadcast']]) {
+    const reason = `error: No profiles for '${id}' were found`;
+    const suffix = ` (in target '${target}' from project 'TwinDeskProvision')`;
+    const detail = `: Xcode couldn't find any iOS App Development provisioning profiles matching '${id}'.`;
+    const expected = `xcodebuild build failed (exit 65): ${reason}`;
+    assert.equal(commandFailure({ ...build, stdout: `${project}: ${reason}${suffix}\n${banner}` }), expected);
+    assert.equal(commandFailure({ ...build, stdout: `${project}: ${reason}`, stderr: banner }), expected);
+    assert.equal(commandFailure({ ...build, stderr: reason + suffix, stdout: banner }), expected);
+    assert.equal(commandFailure({ ...build, stdout: `${project}: ${reason}${detail}${suffix}`, stderr: banner }), expected);
+  }
+});
+
+test('Xcode renewal withholds untrusted, embedded and incomplete project diagnostics', () => {
+  const build = { executable: 'xcodebuild', operation: 'build', code: 65 };
+  const head = 'xcodebuild build failed (exit 65)';
+  const line = `/tmp/TwinDeskProvision.xcodeproj: error: No profiles for '${APP}' were found`;
+  for (const stdout of [
+    line.replace('TwinDeskProvision', 'Other'), line.replace(APP, 'private@example.invalid'),
+    line + " (in target 'Share' from project 'TwinDeskProvision')",
+    line + ': private@example.invalid', line.replace('/tmp/', '/token/'),
+    "error: No profiles for 'private@example.invalid' were found (in target 'App' from project 'TwinDeskProvision')",
+    `Authorization: Bearer\n  ${line}`, `{\n${line}\n}`, `<dict>\n${line}\n</dict>`,
+  ]) assert.equal(commandFailure({ ...build, stdout }), head);
+  assert.equal(commandFailure({ ...build, stdout: line, truncated: true }), head);
+  assert.equal(commandFailure({ ...build, stderr: '** BUILD FAILED **', stdout: 'ordinary build output' }),
+    head + ': ** BUILD FAILED **');
+  assert.equal(commandFailure({ executable: 'codesign', operation: 'sign', code: 1, stderr: line }),
+    'codesign sign failed (exit 1)');
+});
+
 test('Refresh now skips xcodebuild only inside the recorded check', async (t) => {
   const now = Date.parse('2026-06-01T00:00:00Z');
   t.mock.method(Date, 'now', () => now);

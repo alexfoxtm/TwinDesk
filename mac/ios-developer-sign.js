@@ -97,7 +97,21 @@ function readStructure(line, state) {
   }
 }
 
-function completeCause(text, truncated, max = CAUSE_LIMIT) {
+// Only the provisioning project needs a path exception. Reconstruct the reason from
+// its fixed targets so neither a temporary path nor arbitrary Xcode detail is copied.
+function missingProfileCause(line) {
+  const diagnostic = line.replace(/^\/(?:[\w. -]+\/)*TwinDeskProvision\.xcodeproj: /, '');
+  if (!diagnostic.startsWith("error: No profiles for '")) return '';
+  for (const [target, id] of [['App', APP], ['Share', APP + '.share'], ['Broadcast', APP + '.broadcast']]) {
+    const reason = `error: No profiles for '${id}' were found`;
+    const suffix = ` (in target '${target}' from project 'TwinDeskProvision')`;
+    const message = diagnostic.endsWith(suffix) ? diagnostic.slice(0, -suffix.length) : diagnostic;
+    if (message === reason || message === `${reason}: Xcode couldn't find any iOS App Development provisioning profiles matching '${id}'.`) return reason;
+  }
+  return '';
+}
+
+function completeCause(text, truncated, max = CAUSE_LIMIT, provisioning = false) {
   if (truncated || typeof text !== 'string' || !text.trim() || max < 12) return '';
   const state = { depth: 0, xml: 0, xmlDoc: false, quote: false, escape: false, header: false };
   const candidates = [];
@@ -109,7 +123,13 @@ function completeCause(text, truncated, max = CAUSE_LIMIT) {
     if (authorizationHeader(line) || httpHeader(line)) { state.header = true; continue; }
     if (state.header && headerContinuation(raw, line)) continue;
     state.header = false;
-    if (inside || line.length > max || !plainCause(line)) continue;
+    if (inside) continue;
+    if (provisioning && (line.startsWith('/') || line.includes("from project 'TwinDeskProvision'"))) {
+      const reason = missingProfileCause(line);
+      if (reason && reason.length <= max && plainCause(line.replace(/^\//, ''))) return reason;
+      continue;
+    }
+    if (line.length > max || !plainCause(line)) continue;
     candidates.push(line);
   }
   return candidates.find((line) => /^(?:fatal error|error):\s+\S/.test(line))
@@ -126,7 +146,14 @@ function commandFailure({ executable, operation, code, signal, stdout, stderr, t
   const status = knownSignal ? `signal ${knownSignal}` : (Number.isInteger(code) ? `exit ${code}` : (truncated ? 'truncated' : 'failed'));
   const head = `${command} failed (${status})`;
   if (truncated) return head;
-  const cause = completeCause(stderr, false, CAUSE_LIMIT - head.length - 2) || completeCause(stdout, false, CAUSE_LIMIT - head.length - 2);
+  const max = CAUSE_LIMIT - head.length - 2;
+  const provisioning = tool === 'xcodebuild' && action === 'build';
+  let cause = completeCause(stderr, false, max, provisioning);
+  if (!cause) cause = completeCause(stdout, false, max, provisioning);
+  else if (provisioning && !/^(?:fatal error|error):/.test(cause)) {
+    // Xcode can put the failure banner on stderr and the project error on stdout.
+    cause = missingProfileCause(completeCause(stdout, false, max, true)) || cause;
+  }
   const text = cause ? `${head}: ${cause}` : head;
   return text.length <= CAUSE_LIMIT ? text : head;
 }
