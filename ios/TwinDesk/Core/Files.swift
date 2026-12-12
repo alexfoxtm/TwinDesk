@@ -302,8 +302,12 @@ final class Files: Feature {
                 cancel(file.batch)
             } else { outgoing.removeAll { $0.id == m.str("id") } }
         case Proto.T.fileAccept:
-            if let file = outgoing.first(where: { $0.id == m.str("id") && $0.state == "offered" }), current(file) {
-                file.state = "accepted"
+            if let file = outgoing.first(where: { $0.id == m.str("id") && $0.state == "offered" }) {
+                if current(file) { file.state = "accepted" }
+                // The ingress route check above already returned for a stale route, so a failure
+                // here is the fence (Photos withdrawn, the photo left the selection) or a cancel.
+                // Exclusion: an ordinary send has no fence and keeps its old behaviour.
+                else if file.fence != nil { cancel(file.batch) }
             }
             pump()
         case Proto.T.fileRefuse:
@@ -316,7 +320,7 @@ final class Files: Feature {
                 core.changed()
             } else { outgoing.removeAll { $0.id == m.str("id") } }
         case Proto.T.fileDone: pendingFileAcks.removeValue(forKey: m.str("id"))
-        case Proto.T.filesDone: outDone(m)
+        case Proto.T.filesDone: return outDone(m)
         case "drag.policy": break
         case "drag.start":
             // The computer's pointer crossed over dragging files: they land in Received.
@@ -729,6 +733,7 @@ final class Files: Feature {
 
     private func stopOutgoing(_ batch: String, tell: Bool) {
         let files = outgoing.filter { $0.batch == batch }
+        let fenced = Set(files.filter { $0.fence != nil }.map { $0.id })
         for file in files { file.state = "cancelled" }
         outgoing.removeAll { $0.batch == batch }
         let fallback = batchCancelIDs.removeValue(forKey: batch)
@@ -739,7 +744,11 @@ final class Files: Feature {
         let ids = Set(files.map { $0.id }).union(pending)
         let cancelIDs = ids.isEmpty ? fallback.map { [$0] } ?? [] : Array(ids)
         for id in cancelIDs {
-            let cancel = msg(Proto.T.fileCancel, ["id": id, "batch": batch])
+            // A fenced Save As photo is not in the Mac's batch table (drop.js keeps no batch for
+            // it), so an id-only cancel is what ends that request; an ordinary send keeps the
+            // batch form its receiver keys on.
+            let cancel = fenced.contains(id) ? msg(Proto.T.fileCancel, ["id": id])
+                                             : msg(Proto.T.fileCancel, ["id": id, "batch": batch])
             if let route = batchRoutes[batch]?.route { core.link.sendFile(cancel, route: route) }
             else { core.send(cancel) }
         }
@@ -891,18 +900,21 @@ final class Files: Feature {
         return Data(h.finalize()).hex
     }
 
-    private func outDone(_ m: JSON) {
+    // false only for a batch Files does not own: Hub handles Save As's receipt while the export
+    // runs (no out batch exists yet). A batch Files owns is consumed here.
+    @discardableResult
+    private func outDone(_ m: JSON) -> Bool {
         let id = m.str("batch", max: 128)
-        guard let i = batches.firstIndex(where: { $0.id == id && $0.dir == "out" && !$0.finished }) else { return }
+        guard let i = batches.firstIndex(where: { $0.id == id && $0.dir == "out" && !$0.finished }) else { return false }
         if let bound = batchRoutes[id],
-           m["_filesRoute"] as? Link.FileRoute != bound.route || !core.link.fileRouteCurrent(bound.route) { return }
+           m["_filesRoute"] as? Link.FileRoute != bound.route || !core.link.fileRouteCurrent(bound.route) { return true }
         let deadline = batchRoutes[id]?.deadline
         if let deadline {
             if ProcessInfo.processInfo.systemUptime >= deadline {
                 cancel(id)
-                return
+                return true
             }
-            if m.bool("ok") && !outgoing.contains(where: { $0.batch == id && $0.state == "awaitingDone" }) { return }
+            if m.bool("ok") && !outgoing.contains(where: { $0.batch == id && $0.state == "awaitingDone" }) { return true }
         }
         let recipient = batchRoutes.removeValue(forKey: id)?.name ?? core.link.host?.name ?? tr("the computer")
         let ok = m.bool("ok")
@@ -918,6 +930,7 @@ final class Files: Feature {
         core.capture.fileFinished(id, ok: batches[i].ok)
         Notifier.shared.filesOut(batches[i].name, ok: batches[i].ok, to: recipient)
         core.changed()
+        return true
     }
 }
 

@@ -71,6 +71,71 @@ struct PhotoSaveAsTest {
         check(answer["ok"] as? Bool == false, "the answer says no")
         check(answer.count == 2, "the answer carries nothing else")
 
+        // The staging writer: a failed write is recorded, never raised.
+        var written = Data()
+        let happy = PhotoSaveAs.Stage(write: { written.append($0) }, close: {})
+        check(happy.append(Data("ab".utf8)) == .ok, "a good chunk is written")
+        check(happy.finish(delivery: nil) == true, "delivered, closed and non-empty finishes true")
+        check(happy.finish(delivery: nil) == nil, "finish happens once")
+        check(happy.append(Data("c".utf8)) == .ignored, "nothing is written after finish")
+        check(happy.failure == nil, "a good write has no failure")
+
+        var calls = 0
+        let failing = PhotoSaveAs.Stage(write: { _ in
+            calls += 1
+            if calls == 2 { throw NSError(domain: "test", code: 2) }
+        }, close: {})
+        check(failing.append(Data("a".utf8)) == .ok, "the first chunk")
+        check(failing.append(Data("b".utf8)) == .failedNow, "the first error is reported once")
+        check(failing.append(Data("c".utf8)) == .ignored, "later chunks are dropped")
+        check(failing.failure != nil, "the failure is kept")
+        check(failing.finish(delivery: nil) == false, "a failed write finishes false")
+        check(failing.finish(delivery: nil) == nil, "finish is still once")
+
+        // A real read-only handle: the throwing write returns, the process survives, the file stays.
+        let readOnly = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("photo-save-as-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: readOnly.path, contents: Data("keep".utf8))
+        defer { try? FileManager.default.removeItem(at: readOnly) }
+        if let handle = try? FileHandle(forReadingFrom: readOnly) {
+            let stage = PhotoSaveAs.Stage(handle)
+            check(stage.append(Data("x".utf8)) == .failedNow, "a read-only handle fails the write, it does not raise")
+            _ = stage.finish(delivery: nil)
+            let after = try? Data(contentsOf: readOnly)
+            check(after == Data("keep".utf8), "the file is unchanged")
+        } else {
+            check(false, "a read-only handle opens")
+        }
+
+        let closeFails = PhotoSaveAs.Stage(write: { _ in }, close: { throw NSError(domain: "test", code: 3) })
+        _ = closeFails.append(Data("a".utf8))
+        check(closeFails.finish(delivery: nil) == false, "a close failure finishes false")
+
+        let undelivered = PhotoSaveAs.Stage(write: { _ in }, close: {})
+        _ = undelivered.append(Data("a".utf8))
+        check(undelivered.finish(delivery: NSError(domain: "test", code: 4)) == false, "a delivery error finishes false")
+
+        let empty = PhotoSaveAs.Stage(write: { _ in }, close: {})
+        check(empty.finish(delivery: nil) == false, "no bytes finishes false")
+
+        // One Save As lifetime, every row of its table.
+        func step(_ p: PhotoSaveAs.Phase, _ e: PhotoSaveAs.Event) -> (PhotoSaveAs.Phase, [PhotoSaveAs.Action]) {
+            PhotoSaveAs.next(p, e)
+        }
+        check(step(.exporting, .receiverEnded(sameRoute: true, ok: false)) == (.ended, [.cancelExport]), "a receipt on the same route ends the export")
+        check(step(.exporting, .receiverEnded(sameRoute: false, ok: false)) == (.exporting, []), "a receipt from another route is ignored")
+        check(step(.exporting, .receiverEnded(sameRoute: true, ok: true)) == (.exporting, []), "a successful receipt during the export is ignored")
+        check(step(.exporting, .expired) == (.ended, [.cancelExport]), "expiry ends the export")
+        check(step(.exporting, .withdrawn) == (.ended, [.cancelExport]), "withdrawal ends the export")
+        check(step(.exporting, .exported(handedOff: true)) == (.handedOff, []), "a handoff keeps the lifetime")
+        check(step(.exporting, .exported(handedOff: false)) == (.ended, []), "a failed export ends it")
+        check(step(.handedOff, .expired) == (.ended, [.cancelBatch]), "expiry cancels a handed-off batch")
+        check(step(.handedOff, .withdrawn) == (.ended, [.cancelBatch]), "withdrawal cancels a handed-off batch")
+        check(step(.handedOff, .receiverEnded(sameRoute: true, ok: false)) == (.handedOff, []), "Files owns a handed-off receipt")
+        check(step(.handedOff, .receiverEnded(sameRoute: false, ok: false)) == (.handedOff, []), "another route changes nothing")
+        check(step(.ended, .expired) == (.ended, []), "ended absorbs expiry")
+        check(step(.ended, .withdrawn) == (.ended, []), "ended absorbs withdrawal")
+        check(step(.ended, .exported(handedOff: true)) == (.ended, []), "ended absorbs an export")
+
         if failures > 0 {
             FileHandle.standardError.write(Data("\(failures) failed\n".utf8))
             exit(1)
