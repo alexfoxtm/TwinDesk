@@ -28,6 +28,7 @@ class NWPathMonitor {
     func usesInterfaceType(_ type: Transport) -> Bool { type == transport }
 }
 struct NetemRoute { var peer: String; static var configured: NetemRoute? }
+struct Background { static let shared = Background(); let enabled = true }
 ''' + section(ios/'Store.swift', 'struct Computer:', 'final class Store') + '''
 let mac = Computer(id:"mac", name:"Mac", os:"mac", address:"192.0.2.1", port:47800,
                    fp:"pin", token:"saved", lastSeen:0, tailnetNode:"bound")
@@ -48,7 +49,8 @@ class Discovery {
     func get(_ id: String) -> Computer? { beacon }
     static func interfaces() -> [Int] { [] }
 }
-''' + section(ios/'Link.swift', 'final class TailnetDial', 'final class Link:') + '''
+''' + section(ios/'BleGuard.swift', 'enum ReverseBle', 'struct BleAttempt') + section(
+    ios/'Link.swift', 'final class TailnetDial', 'final class Link:') + '''
 // A bridge is just its candidate. Only the synthetic pinned endpoint reaches ready.
 enum EmbeddedNetwork {
     static func dial(_ node:String, on: DispatchQueue, done: (String?) -> Void) { done(node) }
@@ -84,7 +86,9 @@ class Link {
     var store = Store(), state = "idle", pair: Int?, host: Computer?, list = "hosts", mode = "session"
     var embeddedTarget: (node:String, appID:String)?, route = "none"
     let q = DispatchQueue(label:"fixture")
-    func connect(_ h: Computer) { route = "lan" }
+    func connect(_ h: Computer, force: Bool = false) { route = "lan" }
+    var resumable = false
+    func move(to:String, port:UInt16, ble:Bool, _ done:(Bool)->Void) { done(false) }
     func pairedNetemHost(_ h: Computer) -> Computer? { NetemRoute.configured?.peer == h.id ? h : nil }
     func closeSocket() {}
     func setState(_ s:String, _ m:String) { state = s }
@@ -119,7 +123,14 @@ class Core {
     func has(_ id:String) -> Bool { bluetooth }
     func connectWired(_ h: Computer, user: Bool = false) { link.route = "usb" }
     func connectBle(_ h: Computer) { link.route = "ble" }
+    var mirror: Core { self }
+    func networkBack() {}
+    var unfocused = false, bleOffScreen = true
+    func recheckBluetooth() { offBle() }
 ''' + section(ios/'Core.swift', '    func connect(_ h:', '    private func revokeTailnet') + section(
+    ios/'Core.swift', '    func bleLinked(', '    // The computer asked over Bluetooth') + section(
+    ios/'Core.swift', '    func bleInvite(', '    // Off the screen') + section(
+    ios/'Core.swift', '    private var wantNetwork', '    // Onto the USB cable') + section(
     ios/'Core.swift', '    private func reconnect(', '    private func retryLater') + '''
     func dial(_ automatic: Bool, _ h: Computer = mac) -> String {
         if automatic { reconnect(h, preferBluetooth:true) } else { connect(h) }
@@ -187,8 +198,9 @@ for revoke in [false, true] {
     let c = Core(); c.online = false; c.store.saved = lan
     precondition(c.dial(true, lan) == "none")
     if revoke { c.revoke() }
+    c.bluetooth = true
     c.ready()
-    precondition(c.link.embeddedTarget?.node == (revoke ? nil : "bound"))
+    if c.link.embeddedTarget?.node != (revoke ? nil : "bound") { failures += 1 }
 }
 for transport in [NWPathMonitor.Transport.wifi, .wiredEthernet] {
     let local = Core(); local.local(transport)
@@ -206,14 +218,36 @@ precondition(netem.dial(false) == "lan")
 NetemRoute.configured = nil
 let wired = Core(); wired.computerId = mac.id
 precondition(wired.dial(false) == "usb")
-let ble = Core(); ble.bluetooth = true
-precondition(ble.dial(true) == "ble")
+for host in [mac, lan] {
+    for automatic in [false, true] {
+        let c = Core(); c.store.saved = host; c.bluetooth = true; c.discovery.beacon = nil
+        let result = c.dial(automatic, host)
+        print("iOS visible BLE automatic=\\(automatic) route=\\(result)")
+        if result != "bound" { failures += 1 }
+        let offline = Core(); offline.bluetooth = true; offline.online = false
+        precondition(offline.dial(automatic) == "ble")
+    }
+}
+let linked = Core(); linked.bluetooth = true; linked.discovery.beacon = nil
+linked.bleLinked(mac.id); linked.link.q.sync {}
+if linked.link.embeddedTarget?.node != "bound" || linked.link.route != "none" { failures += 1 }
+let invited = Core(); invited.bluetooth = true; invited.discovery.beacon = nil
+invited.bleInvite(mac.id); invited.link.q.sync {}
+precondition(invited.link.route == "ble" && invited.link.embeddedTarget == nil)
+let active = Core(); active.link.state = "connected"; active.link.host = mac; active.link.viaBle = true
+active.recheckBluetooth()
+if active.link.route != "none" { failures += 1 }
+active.local(.wifi); active.recheckBluetooth()
+precondition(active.link.route == "lan")
+let connected = Core(); connected.link.state = "connected"; connected.link.host = mac
+if connected.dial(false) != "none" { failures += 1 }
 exit(failures == 0 ? 0 : 1)
 '''
 
 kotlin = '''
 data class Host(val id:String="mac", val fp:String="pin", val token:String="saved", val os:String="mac",
-                val address:String="192.0.2.1", val relay:String?=null, val embeddedNode:String?="bound") {
+                val address:String="192.0.2.1", val relay:String?=null, val embeddedNode:String?="bound",
+                val port:Int=47800, val rc:Boolean=true) {
 ''' + section(android/'Store.kt', '    internal fun sameEmbeddedPair', '    internal fun sameWidgetPair') + '''
 }
 object Tailnet {
@@ -224,6 +258,8 @@ object Tailnet {
 object NetworkCapabilities {
     const val TRANSPORT_CELLULAR = 0; const val TRANSPORT_WIFI = 1; const val TRANSPORT_ETHERNET = 2
 }
+object MainActivity { var shown = true }
+object NetemRoute { val configured:Host? = null; const val CONTROL_PORT = 47800 }
 class ConnectivityManager {
     var activeNetwork = 0
     var allNetworks = listOf(0)
@@ -244,12 +280,45 @@ class Core {
     val cm = ConnectivityManager()
     fun getSystemService(cls:Class<ConnectivityManager>):ConnectivityManager? = cm
     fun stopReturn() {}
-    fun connect(h:Host, skipNet:Boolean) { route = "ordinary" }
+    fun connect(h:Host, skipNet:Boolean) {
+        val admit: (() -> Boolean)? = null
+''' + section(android/'Core.kt', '        val seen = if (skipNet)', '        val target = if (seen') + section(
+    android/'Core.kt', '        val viaBle = seen == null', '        triedNet = !viaBle') + '''
+        route = if (viaBle) "ble" else "ordinary"
+    }
     fun connectEmbedded(h:Host):Boolean {
         if (!online) return false
         route = h.embeddedNode ?: "unbound"; return true
     }
-''' + section(android/'Core.kt', '    private fun cellularOnly()', '    @Synchronized\n    internal fun connectFromWidget') + '''
+    val discovery = this; val peer = this
+    val found get() = if (beacon) mapOf(saved.id to saved) else emptyMap()
+    val RETURN_OS = setOf("mac")
+    enum class ReturnRoute { IP, EMBEDDED }
+    var lastReturnRoute:ReturnRoute? = null
+    var returnAfter = 0L; var returnGeneration = 0; var returnTailTurn = false; var denyCode = ""
+    var awayAttempts = 0; val interactive = true
+    fun canReturn() = !connected
+    fun returnHost():Host? = saved
+    fun returnEmbeddedNode():String? = null
+    class HomeRoute(val address:String, val port:Int, val network:Int)
+    fun preferredHomeRoute(h:Host, allowSaved:Boolean):HomeRoute? = null
+    fun hasRoute(address:String) = true // a cellular default route matches the stale address
+    fun pairedNetemHost(h:Host):Host? = null
+    fun isNetemPeer(h:Host) = false
+    fun inBackground() = false
+    fun staleDialDelay(away:Boolean, attempts:Int) = 5000L
+    fun embeddedCandidates(h:Host) = if (online) listOf("bound") else emptyList()
+    fun nextEmbeddedCandidates(h:Host, nodes:List<String>) = nodes
+    val embeddedNetwork = this
+    var embeddedTargetId:String? = null
+    fun savedEmbeddedHost(h:Host) = saved.takeIf { it.sameEmbeddedPair(h) }
+    fun connectEmbedded(network:Core, nodes:List<String>, h:Host, reclaim:Boolean, admit:()->Boolean) {
+        check(reclaim && nodes == listOf("bound") && admit())
+        route = "reclaim"
+    }
+    fun connect(h:Host, reclaim:Boolean, network:Int?, admit:()->Boolean) { if (admit()) route = "ip" }
+''' + section(android/'Core.kt', '    private fun cellularOnly()', '    @Synchronized\n    internal fun connectFromWidget') + section(
+    android/'Core.kt', '    @Synchronized internal fun returnTick(', '    @Volatile private var triedNet') + '''
 }
 fun main() {
     var failures = 0
@@ -259,7 +328,7 @@ fun main() {
         if (c.route != "bound") failures++
     }
     for (change in listOf<Core.() -> Unit>(
-        { cm.activeNetwork = 1 }, { cm.allNetworks = listOf(0, 1) }, { cm.allNetworks = listOf(0, 2) }, { cableOnly = true }, { bluetooth = true }, { online = false },
+        { cm.activeNetwork = 1 }, { cm.allNetworks = listOf(0, 1) }, { cm.allNetworks = listOf(0, 2) }, { cableOnly = true }, { online = false },
         { saved = saved.copy(relay = "legacy") }, { saved = saved.copy(address = "100.64.0.1") }
     )) {
         val c = Core(); c.change(); c.connect(c.saved)
@@ -269,6 +338,26 @@ fun main() {
     lan.connect(lan.saved)
     println("Android LAN-only route=${lan.route}")
     check(lan.route == "unbound")
+    for (node in listOf("bound", null)) {
+        val c = Core(); c.bluetooth = true; c.beacon = false; c.saved = c.saved.copy(embeddedNode = node)
+        c.connect(c.saved)
+        println("Android visible BLE route=${c.route}")
+        if (c.route != (node ?: "unbound")) failures++
+        for (cached in listOf(false, true)) {
+            val offline = Core(); offline.saved = c.saved; offline.bluetooth = true; offline.beacon = cached; offline.online = false
+            offline.connect(offline.saved)
+            if (offline.route != "ble") failures++
+        }
+        val returning = Core(); returning.saved = c.saved; returning.bluetooth = true
+        returning.returnTick()
+        println("Android cached beacon on return route=${returning.route}")
+        if (returning.route != "reclaim") failures++
+    }
+    val local = Core(); local.cm.allNetworks = listOf(0, 1); local.returnTick()
+    check(local.route == "ip")
+    val active = Core(); active.connected = true; active.host = active.saved; active.bluetooth = true
+    active.connect(active.saved); active.returnTick()
+    check(active.route == "none")
     check(failures == 0)
 }
 '''

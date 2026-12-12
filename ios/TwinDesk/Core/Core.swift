@@ -214,7 +214,8 @@ final class Core: ObservableObject, LinkEvents {
 
     // One session at a time: a phone's (Peer) ends when this one is welcomed (linkWelcome), and
     // nothing brings a computer back by itself while a phone holds it (resume, invites, the cable).
-    func connect(_ h: Computer, automatic: Bool = false, inviteOnly: Bool = false) {
+    func connect(_ h: Computer, automatic: Bool = false, inviteOnly: Bool = false, preferBluetooth: Bool = false) {
+        if NetemRoute.configured?.peer != h.id, link.connected, link.host?.sameMacPair(h) == true { return }
         routeRevision += 1
         if let paired = link.pairedNetemHost(h) {
             resumeUntil = .distantPast
@@ -224,21 +225,21 @@ final class Core: ObservableObject, LinkEvents {
         let deadline = automatic ? resumeUntil : .distantPast
         resumeUntil = .distantPast
         var h = h
-        // Linked over Bluetooth and not on this network (or no network at all: discovery keeps what it
-        // saw a while after Wi-Fi goes off): the session through it.
-        if ble.has(h.id), discovery.get(h.id) == nil || Discovery.interfaces().isEmpty { return connectBle(h) }
-        // An invite is for its own transport. Only Connect and a selected session's
-        // foreground return may bypass a beacon left over from the previous Wi-Fi.
-        if !inviteOnly, h.os == "mac", cellularOnly {
+        let bluetooth = ble.has(h.id) && (preferBluetooth || discovery.get(h.id) == nil || Discovery.interfaces().isEmpty)
+        // A nearby radio and a cached beacon can both outlive Wi-Fi. Explicit invites
+        // keep their transport, and background returns can still use Bluetooth.
+        let backgroundBluetooth = automatic && !inFront && bluetooth
+        if !inviteOnly, !backgroundBluetooth, h.os == "mac", cellularOnly {
             if !embeddedNetwork.candidates(for: h).isEmpty {
                 return connectTailnet(h, automatic: automatic, deadline: deadline)
             }
-            if automatic, inFront, store.lastHostId == h.id, store.flag("autoConnect", true),
+            if automatic, !bluetooth, inFront, store.lastHostId == h.id, store.flag("autoConnect", true),
                embeddedNetwork.state == .starting || embeddedNetwork.state == .running {
                 waitingForTailnet = (h, deadline == .distantPast ? Date().addingTimeInterval(Proto.phoneGrace) : deadline)
                 return
             }
         }
+        if bluetooth { return connectBle(h) }
         if let f = discovery.get(h.id) {
             guard let fresh = store.updateHostAddress(h, f.address, f.port) else { return }
             h = fresh
@@ -289,7 +290,7 @@ final class Core: ObservableObject, LinkEvents {
 
     private func autoConnectTailnet() {
         if let pending = waitingForTailnet, Date() < pending.until, cellularOnly,
-           usb.computerId != pending.host.id, !ble.has(pending.host.id),
+           usb.computerId != pending.host.id,
            !embeddedNetwork.candidates(for: pending.host).isEmpty {
             return connectTailnet(pending.host, automatic: true, deadline: pending.until)
         }
@@ -339,8 +340,8 @@ final class Core: ObservableObject, LinkEvents {
     // A paired computer just linked over Bluetooth: connected through it if we're waiting for it
     // (not on this network: offBle moves it onto the network as soon as it's seen there).
     func bleLinked(_ id: String) {
-        guard !link.connected, link.state != "connecting", discovery.get(id) == nil else { return }
-        bleInvite(id)
+        guard !link.connected, link.state != "connecting", tailnetDial == nil, discovery.get(id) == nil else { return }
+        bleInvite(id, automatic: true)
     }
 
     // The computer asked over Bluetooth (its invite on CTRL, which also wakes the app): back on it
@@ -360,11 +361,14 @@ final class Core: ObservableObject, LinkEvents {
         return true
     }
 
-    func bleInvite(_ id: String) {
+    func bleInvite(_ id: String, automatic: Bool = false) {
         guard let h = store.host(id), link.pair == nil, !peer.connected,
               ReverseBle.accept(selected: store.lastHostId, invited: id, linkState: link.state, linkHost: link.host?.id),
               !prefersTailnet(id) else { return }
-        connect(h, inviteOnly: true)
+        // Merely linking is not an invite from the Mac. Keep any pending return's deadline.
+        if automatic, let pending = waitingForTailnet, pending.host.id == id, cellularOnly,
+           !embeddedNetwork.candidates(for: pending.host).isEmpty { return autoConnectTailnet() }
+        connect(h, automatic: automatic, inviteOnly: !automatic)
     }
 
     // Off the screen, iOS's own way (General › Background › Off screen: Bluetooth, the default): the
@@ -434,7 +438,7 @@ final class Core: ObservableObject, LinkEvents {
     // Off screen (General › Background: Bluetooth) it stays on Bluetooth unless something needs the
     // network (needNetwork).
     private func offBle() {
-        guard link.viaBle, link.connected, let h = link.host, let saved = store.host(h.id), let f = discovery.get(h.id) else { return }
+        guard link.viaBle, link.connected, !cellularOnly, let h = link.host, let saved = store.host(h.id), let f = discovery.get(h.id) else { return }
         guard wantNetwork || (inFront && !unfocused) || !bleOffScreen || !Background.shared.enabled else { return }
         wantNetwork = false
         guard !f.address.isEmpty, f.address != "127.0.0.1",
@@ -445,7 +449,8 @@ final class Core: ObservableObject, LinkEvents {
         link.move(to: w.address, port: w.port, ble: false) { [weak self] ok in
             if ok { self?.mirror.networkBack(); return }
             guard let self = self, !ok, self.link.viaBle, self.link.connected, self.link.host?.id == w.id else { return }
-            if self.link.resumable { return } // it can, the network just didn't answer: stays on Bluetooth
+            // Wi-Fi may have disappeared while the move was pending.
+            if self.link.resumable || self.cellularOnly { return }
             self.link.connect(w, force: true)
         }
     }
@@ -724,10 +729,7 @@ final class Core: ObservableObject, LinkEvents {
               fresh.token == h.token, fresh.tailnetNode == h.tailnetNode else { return }
         if prefersTailnet(h.id) { autoConnectTailnet(); return }
         if usb.computerId == h.id { connectWired(fresh) }
-        // Dropped and linked over Bluetooth: back through it at once (offBle moves it onto the network
-        // again as soon as discovery sees the computer there).
-        else if preferBluetooth && ble.has(h.id) { connectBle(fresh) }
-        else { connect(fresh, automatic: true) }
+        else { connect(fresh, automatic: true, preferBluetooth: preferBluetooth) }
     }
 
     private func retryLater(_ h: Computer) {

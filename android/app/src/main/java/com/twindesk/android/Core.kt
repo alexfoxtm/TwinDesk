@@ -571,26 +571,27 @@ class Core private constructor(val ctx: Context) : Link.Events {
             }
     }.getOrDefault(false)
 
-    // The UI's Connect prefers nearby routes. The Network card can switch this exact Mac.
+    private fun hasLegacyRoute(h: Host) = h.relay != null ||
+        ((Tailnet.isTailnet(h.address) || tailscale && Tailnet.address(h) != null) && Tailnet.onIt())
+
+    // The Network card can switch this exact Mac. Ordinary Connect keeps a working session.
     @Synchronized fun connect(h: Host) {
         if (cableOnly) return
         if (link.connected && link.host?.id == h.id && link.host?.fp == h.fp) return
+        var skipNet = false
         if (h.os == "mac") {
             val saved = store.hosts().firstOrNull { it.sameEmbeddedPair(h) } ?: return
             // Keep the ordinary Connect action for an available legacy route; the Network card
             // always offers its own route for the selected Mac.
-            val legacy = saved.relay != null ||
-                ((Tailnet.isTailnet(saved.address) || tailscale && Tailnet.address(saved) != null) && Tailnet.onIt())
-            if (!legacy) {
+            if (!hasLegacyRoute(saved)) {
                 val noAddress = saved.address.isBlank() && !isNear(saved.id)
-                // A cached beacon can outlive Wi-Fi. The embedded dial still verifies this saved pair.
-                val away = cellularOnly() &&
-                    !(bleOn && (ble.get(saved.id) != null || serve.get(saved.id) != null))
-                if ((noAddress || away) && connectEmbedded(saved)) return
+                // Neither a cached beacon nor a visible Bluetooth radio proves a local IP route.
+                skipNet = cellularOnly()
+                if ((noAddress || skipNet) && connectEmbedded(saved)) return
             }
         }
         stopReturn()
-        connect(h, false)
+        connect(h, skipNet)
     }
 
     @Synchronized
@@ -708,7 +709,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         it.sameEmbeddedPair(h)
     }
 
-    // skipNet: the network just failed to reach it (a stale address after the Wi-Fi went): Bluetooth first.
+    // On cellular alone or after a failed network attempt, ignore a stale LAN beacon.
     private fun connect(h: Host, skipNet: Boolean, admit: (() -> Boolean)? = null): Boolean {
         if (cableOnly || admit?.invoke() == false || store.savedPair(h) == null) return false
         resumeUntil = 0
@@ -1325,13 +1326,14 @@ class Core private constructor(val ctx: Context) : Link.Events {
             return
         }
         val nodes = if (MainActivity.shown) embeddedCandidates(h) else emptyList()
-        // A default cellular route can still match a stale Wi-Fi address. Try embedded
-        // once the local attempt fails, and alternate on later retries.
+        // A cellular default route can match a stale Wi-Fi address even on first open.
+        // Elsewhere keep alternating after a failed local attempt.
         val savedAddress = h.address.lowercase().removeSurrounding("[", "]")
         val canDialLan = returnEndpoint(savedAddress, h.port)
-        if (nodes.isNotEmpty() &&
+        val cellular = nodes.isNotEmpty() && !hasLegacyRoute(h) && cellularOnly()
+        if (cellular || (nodes.isNotEmpty() &&
             (lastReturnRoute == ReturnRoute.IP || (seen == null && (!canDialLan || !routeAvailable(savedAddress)))) &&
-            (lastReturnRoute != ReturnRoute.EMBEDDED || !canDialLan)) {
+            (lastReturnRoute != ReturnRoute.EMBEDDED || !canDialLan))) {
             returnAfter = now + 5000L
             returnOverEmbedded(h, nextEmbeddedCandidates(h, nodes))
             return
