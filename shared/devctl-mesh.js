@@ -63,6 +63,7 @@ class DevCtlSet extends EventEmitter {
 
   stop() {
     for (const d of this.byId.values()) d.stop();
+    if (this.local) this.local.stop(); // the shared sampler goes once, at shutdown
   }
 }
 

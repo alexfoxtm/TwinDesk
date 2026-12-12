@@ -122,6 +122,36 @@ ping(22);
 pong(22, { v: 1, on: true, epoch: E });
 assert.deepStrictEqual(watches.pop(), [false, undefined]);
 
+// A delayed, ordered link: the round trip is longer than the ping interval, so each pong answers a
+// ping that is no longer the newest. Every answer is still consumed once, in send order, and an
+// older answer never undoes a newer one.
+{
+  const w = { OPEN: 1, readyState: 1 };
+  const c = { authed: true, os: P.OS.ANDROID, ws: w, deviceId: 'phone2' };
+  const calls = [];
+  let s2 = null;
+  const l2 = new LaptopPower({
+    local: { powerSupported: () => true, batterySnapshot: () => s2, watchPower: (o, on) => calls.push(on) },
+    now: () => clock,
+  });
+  const pi = (ts) => l2.ping(c, w, { t: P.T.PING, ts });
+  const po = (ts, laptopWatch) => l2.pong(c, w, { t: P.T.PONG, ts, ...(laptopWatch === undefined ? {} : { laptopWatch }) });
+  pi(1); po(1, { v: 1, on: true, epoch: E });
+  assert.deepStrictEqual(calls, [true], 'granted');
+  // Ping i+1 goes out before the answer to ping i arrives.
+  for (let i = 2; i <= 10; i++) { pi(i); if (i > 2) po(i - 1, { v: 1, on: false }); }
+  assert.deepStrictEqual(calls, [true, false], 'the first delayed withdrawal is consumed, the rest are no-ops');
+  clock += 1000;
+  s2 = sample({ level: 12, startedAt: clock, atMs: clock });
+  assert.strictEqual(pi(11).laptopPower, undefined, 'a withdrawn watch attaches nothing');
+  // A newer answer wins over an older one still in flight.
+  pi(12); po(12, { v: 1, on: true, epoch: E });
+  pi(13); pi(14); po(14, { v: 1, on: false }); po(13, { v: 1, on: true, epoch: E });
+  clock += 1000;
+  s2 = sample({ level: 11, startedAt: clock, atMs: clock });
+  assert.strictEqual(pi(15).laptopPower, undefined, 'an older grant cannot undo a newer withdrawal');
+}
+
 // No support, no advertisement.
 const off = new LaptopPower({ local: { ...local, powerSupported: () => false }, now: () => clock });
 assert.strictEqual(off.ping(ctx, ws, { t: P.T.PING, ts: clock }).laptopPowerV, undefined);

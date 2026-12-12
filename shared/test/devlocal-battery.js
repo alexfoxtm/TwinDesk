@@ -164,6 +164,54 @@ function mac(readings) {
   assert.strictEqual(macPowerSample(" -InternalBattery-0\t50%; discharging;", 1, 2), null, 'partial: no source');
   assert.strictEqual(macPowerSample(bat(101), 1, 2), null, 'out of range');
   assert.strictEqual(macPowerSample(bat(20) + "\n -InternalBattery-1\t30%; discharging;", 1, 2), null, 'ambiguous: two batteries');
+  // Uncertain input is refused, not turned into credible telemetry.
+  assert.strictEqual(macPowerSample(bat(20).replace('20%', '95.2%'), 1, 2), null, 'a fraction is not a level');
+  assert.strictEqual(macPowerSample(bat(20).replace('20%', '-12%'), 1, 2), null, 'a sign is not a level');
+  assert.strictEqual(macPowerSample(bat(20) + ' present: false', 1, 2), null, 'explicitly absent');
+  assert.strictEqual(macPowerSample(bat(20).replace('-InternalBattery-0', '-PeripheralInternalBattery-0'), 1, 2), null, 'a peripheral is not the computer');
+  assert.strictEqual(macPowerSample(bat(20) + "\nNow drawing from 'AC Power'", 1, 2), null, 'conflicting headers');
+  assert.strictEqual(macPowerSample(ac(30, 'unknown'), 1, 2), null, 'an unknown state is not guessed');
+  // A Battery Power header alone is not a desktop: a laptop's battery line may be unreadable.
+  assert.strictEqual(macNoBattery("Now drawing from 'Battery Power'"), false);
+  assert.strictEqual(macNoBattery("Now drawing from 'AC Power'"), true);
+
+  // One start generation across every read, independent of wall time and completion order: a
+  // same-millisecond read that started earlier can never win, and a late callback keeps the start.
+  {
+    let finishRoster, finishOverview;
+    const { local } = mac([(done) => { finishRoster = done; }, (done) => { finishOverview = done; }]);
+    local.batteryNow(); // roster first
+    const overview = local.state(); // Overview second, in the same millisecond
+    await flush();
+    finishOverview(null, "Now drawing from 'AC Power'\n -InternalBattery-0\t51%; charging;");
+    await flush();
+    finishRoster(null, sample(19));
+    await flush();
+    await overview;
+    assert.strictEqual(local.batterySnapshot().level, 51, 'the older roster read cannot replace the newer Overview read');
+  }
+  {
+    let finish;
+    const { local, advance } = mac([(done) => { finish = done; }]);
+    const p = local.state();
+    await flush();
+    advance(6000);
+    finish(null, bat(20));
+    await p;
+    const snap = local.batterySnapshot();
+    assert.strictEqual(snap.atMs, snap.startedAt, 'the read start, not the late callback, is the sample time');
+  }
+  {
+    let finish;
+    const { local, advance } = mac([(done) => { finish = done; }]);
+    const p = local.state();
+    await flush();
+    local.powerChanged(); // AC plugged or unplugged
+    advance(1);
+    finish(null, bat(20));
+    await p;
+    assert.strictEqual(local.batterySnapshot(), null, 'a source change retires the in-flight read');
+  }
 
   // The watch lease and the minute tick: a gap read only while watched, never on a desktop.
   {

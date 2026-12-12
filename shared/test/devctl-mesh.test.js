@@ -19,10 +19,11 @@ function fakeLink(id) {
 }
 
 const local = {
-  did: [], stops: 0, ringFrom: '',
+  did: [], stops: 0, ringStops: 0, ringFrom: '',
   can: () => ({ ring: true, ringStop: true }),
   state: async () => ({ ringing: false }),
   do: async (m) => { local.did.push(m.do); },
+  stopRing() { local.ringStops++; },
   stop() { local.stops++; },
 };
 
@@ -50,7 +51,8 @@ async function main() {
   links.A.e.emit('closed');
   assert.strictEqual(local.stops, 0, 'another device going doesn’t stop B’s ring');
   links.B.e.emit('closed');
-  assert.strictEqual(local.stops, 1, 'the device that rang going does');
+  assert.strictEqual(local.stops, 0, 'the shared sampler is not shut down');
+  assert.strictEqual(local.ringStops, 1, 'the ring the departing device started stops');
 
   // Overview: the selected device's state.
   links.A.e.emit('welcome', {});

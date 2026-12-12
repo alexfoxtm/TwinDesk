@@ -243,6 +243,7 @@ class Server extends EventEmitter {
     if (msg.t === P.T.PING) return this.send(ctx, { t: P.T.PONG, ts: msg.ts });
     if (msg.t === P.T.BYE) { // Disconnect there: nothing to wait for
       ctx.released = true;
+      this.laptopPower?.dropCtx(ctx); // the watch goes now, not at the close event
       this.retireEmbeddedMedia?.(ctx);
       if (ctx.os === P.OS.ANDROID && this.clients.get(ctx.deviceId) === ctx &&
           !(ctx.automaticReturn && msg.retry === true)) this.emit('noreclaim', ctx.deviceId);
@@ -315,7 +316,12 @@ class Server extends EventEmitter {
   // (shared/laptop-power.js). Synchronous: liveness is never delayed.
   _ping(ctx, ws, ts) {
     const msg = { t: P.T.PING, ts };
-    return this.laptopPower && this.clients.get(ctx.deviceId) === ctx ? this.laptopPower.ping(ctx, ws, msg) : msg;
+    if (!this.laptopPower || this.clients.get(ctx.deviceId) !== ctx) return msg;
+    if (!ctx || ws !== ctx.ws) return msg; // only the session's primary socket
+    // The actual destination decides: with Bluetooth input a heartbeat can be routed to the
+    // fallback, and it must not advertise a watch the pong could never match.
+    if (this.socketFor(ctx, msg) !== ws) return msg;
+    return this.laptopPower.ping(ctx, ws, msg);
   }
 
   _raw(ws, msg) {
@@ -351,6 +357,7 @@ class Server extends EventEmitter {
   // Send an error and close the socket(s) of that client.
   fail(ctx, code, message) {
     ctx.expectedClose = true;
+    this.laptopPower?.dropCtx(ctx); // a displaced or refused session stops watching at once
     this.retireEmbeddedMedia?.(ctx);
     CloseInfo.mark(ctx.ws, 'local-' + code);
     this.send(ctx, { t: P.T.ERROR, code, message });
@@ -450,6 +457,7 @@ class Server extends EventEmitter {
   sleep(on) {
     this.asleep = !!on;
     if (!on) return [];
+    this.laptopPower?.powerChanged?.(); // no read from before the sleep survives it
     const guests = [...this.clients.keys()];
     for (const ctx of this.sockets) {
       const waiting = !ctx.authed && ctx.fx2Waited;

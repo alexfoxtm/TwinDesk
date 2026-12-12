@@ -77,7 +77,8 @@ class DevCtl extends EventEmitter {
     this._reset(null);
     link.on('welcome', () => {
       if (this.stopped) return;
-      if (this.rang) this.local.stop();
+      // One shared DevLocal (Mesh): only this device's ring stops here, never another phone's watch.
+      if (this.rang) { if (this.sharedLocal) this._stopRing(); else this.local.stop(); }
       this.rang = false;
       this._reset(this._route());
       this._sendState(true);
@@ -88,7 +89,9 @@ class DevCtl extends EventEmitter {
       // Direct can finish closing the displaced client after its replacement welcomed.
       if (ctx && ctx.ws && !('conn' in ctx) && link.current && ctx !== link.current) return;
       this._reset(null);
-      if (!this.sharedLocal || this.rang) this.local.stop();
+      // The departing route's lease is retired by the server; a shared sampler must keep the others.
+      if (this.sharedLocal) { if (this.rang) this._stopRing(); }
+      else this.local.stop();
       this.rang = false;
       this.emit('change');
     });
@@ -121,12 +124,13 @@ class DevCtl extends EventEmitter {
     this.timer = setInterval(() => {
       const owner = this._owner();
       if (!owner || owner.waiting) return;
-      // The low laptop battery watch fills its gaps here, at most once a minute (shared/devlocal.js).
-      if (this.local && this.local.powerTick) {
+      // A state poll reads the battery anyway, so the low laptop battery watch fills its gaps
+      // here only when this tick will not poll (shared/devlocal.js): never two commands a tick.
+      if (this.polls) this._sendState(false);
+      else if (this.local && this.local.powerTick) {
         const cur = this.link.current;
         this.local.powerTick(!!(cur && (cur.os === 'android' || cur.os === 'ios')));
       }
-      if (this.polls) this._sendState(false);
       if (this._looking()) this._ask();
     }, POLL_MS);
   }
@@ -316,11 +320,17 @@ class DevCtl extends EventEmitter {
     return this.remote ? { ...this.remote, appCheck: this.app } : null;
   }
 
+  // Stop the ring this device may have started, without touching the shared sampler's watches.
+  _stopRing() {
+    if (this.local && this.local.stopRing) this.local.stopRing();
+  }
+
   stop() {
     this.stopped = true;
     clearInterval(this.timer);
     this._reset(null);
-    if (this.local) this.local.stop();
+    // A shared DevLocal outlives this device: DevCtlSet stops it once at shutdown.
+    if (this.local) { if (this.sharedLocal) this._stopRing(); else this.local.stop(); }
   }
 }
 
